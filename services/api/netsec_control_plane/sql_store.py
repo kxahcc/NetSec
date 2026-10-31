@@ -782,9 +782,11 @@ class SqlControlPlaneStore:
                 .where(events.c.event_type.in_(tuple(event_types)))
                 .order_by(events.c.engagement_id, events.c.sequence_id)
             ).scalars()
-            return _normalize_event_sequence_clocks(
-                tuple(AgentEvent.model_validate(row) for row in rows)
-            )
+            # Deliberately do not normalize clocks here.  The rows are grouped
+            # by engagement, not by the global append sequence, so comparing a
+            # row with the next engagement's older event would copy that old
+            # timestamp onto this engagement's newer event.
+            return tuple(AgentEvent.model_validate(row) for row in rows)
 
     def list_latest_events_by_type_globally(self, event_type: str) -> tuple[AgentEvent, ...]:
         """Fetch the newest event of one type for every engagement."""
@@ -805,9 +807,12 @@ class SqlControlPlaneStore:
         statement = select(ranked.c.event).where(ranked.c.row_number == 1)
         with self.engine.begin() as conn:
             rows = conn.execute(statement).scalars()
-            return _normalize_event_sequence_clocks(
-                tuple(AgentEvent.model_validate(row) for row in rows)
-            )
+            # Each row is already the newest event within its own engagement.
+            # Sequence-clock normalization is only valid on one engagement's
+            # append-ordered history; applying it across these grouped rows
+            # corrupted a new engagement's timestamp with the next row's old
+            # historical timestamp.
+            return tuple(AgentEvent.model_validate(row) for row in rows)
 
     def list_recent_events(
         self,

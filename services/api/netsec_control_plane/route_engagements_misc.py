@@ -793,6 +793,20 @@ def register_engagement_misc_routes(
                     current_phase = "host_run_review"
                 else:
                     current_phase = str(graph_payload.get("current_phase") or "asset_discovery")
+                final_state = (
+                    graph_payload.get("final_state")
+                    if isinstance(graph_payload.get("final_state"), dict)
+                    else {}
+                )
+                state_metadata = (
+                    final_state.get("metadata")
+                    if isinstance(final_state.get("metadata"), dict)
+                    else {}
+                )
+                ready_for_handoff = (
+                    not host_runs
+                    and bool(state_metadata.get("stage2_ready_asset_ids"))
+                )
                 explicit_node_recovery = (
                     current_phase == "host_run_review"
                     and _explicit_node_recovery(task_update_event)
@@ -802,7 +816,7 @@ def register_engagement_misc_routes(
                     scope_snapshot=record.scope_snapshot,
                     created_at=record.created_at,
                     current_phase=current_phase,
-                    ready_for_handoff=False,
+                    ready_for_handoff=ready_for_handoff,
                     metrics={
                         "host_run_count": len(host_runs),
                         "running_host_run_count": running,

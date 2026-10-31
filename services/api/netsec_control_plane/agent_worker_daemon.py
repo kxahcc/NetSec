@@ -7,7 +7,7 @@ import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -49,6 +49,28 @@ _OPERATOR_REVIEW_PHASES = {
     "cancelled",
     "failed",
 }
+
+# A global graph with no running/prepared Host run and no worker for a day is a
+# parked historical projection, not live work.  It must not consume scheduler
+# polls or graph kickoffs ahead of a newly created engagement.
+_DAEMON_STALE_WAITING_GRAPH_SECONDS = 24 * 60 * 60
+
+
+def _timestamp_epoch(value: Any) -> float:
+    try:
+        parsed = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except Exception:  # noqa: BLE001 - an unreadable timestamp contributes no age
+        return 0.0
+
+
+def _row_risk_mode(row: dict[str, Any]) -> str:
+    scope = row.get("scope_snapshot")
+    if isinstance(scope, Mapping):
+        return str(scope.get("risk_mode") or "")
+    return str(getattr(scope, "risk_mode", "") or "")
 
 #: How many graph nodes one advance may execute.  The node handlers run in process, so an
 #: advance's duration is what its slowest model turn decides, and the driver's cadence is a
@@ -145,12 +167,23 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
         return False
     if running > 0:
         return True
+    prepared = safe_int(metrics.get("prepared_host_run_count"), default=0)
+    if (
+        prepared == 0
+        and phase in _ACTIVE_PHASES
+        and str(metrics.get("latest_graph_run_status") or "") == "waiting_worker"
+        and time.time()
+        - _timestamp_epoch(metrics.get("latest_graph_run_at"))
+        > _DAEMON_STALE_WAITING_GRAPH_SECONDS
+    ):
+        return False
     if _row_structurally_finished(row):
         return False
     if phase in _ACTIVE_PHASES:
         return True
     if phase in _OPERATOR_REVIEW_PHASES:
-        return bool(metrics.get("explicit_node_recovery"))
+        auto_handoff_ready = bool(row.get("ready_for_handoff")) and _row_risk_mode(row) == "open_mode"
+        return bool(metrics.get("explicit_node_recovery") or auto_handoff_ready)
     if phase == "asset_discovery" and str(
         metrics.get("latest_graph_run_status") or ""
     ).strip():
@@ -742,12 +775,16 @@ class AgentWorkerDaemon:
         # engagements are now skipped entirely unless they have running hosts,
         # open work, or a non-terminal phase.  This is the single biggest
         # memory consumer.
-        def _activity_key(row: dict[str, Any]) -> tuple[int, int, str]:
+        def _activity_key(row: dict[str, Any]) -> tuple[int, int, float]:
             metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
             running = int(metrics.get("running_host_run_count") or 0)
             phase = str(row.get("current_phase") or "")
             active = running > 0 or phase in _ACTIVE_PHASES
-            return (0 if active else 1, -running, str(row.get("created_at") or ""))
+            return (
+                0 if active else 1,
+                -running,
+                -_timestamp_epoch(row.get("created_at")),
+            )
 
         rows.sort(key=_activity_key)
         # Skip terminal engagements: they are the memory sink.

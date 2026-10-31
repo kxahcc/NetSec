@@ -98,3 +98,37 @@ def test_daemon_engagement_list_batches_scheduler_reads() -> None:
     # Even if a TTL refresh runs, it must use the batched scheduler reads.
     assert store.single_signature_reads == 0
     assert store.recent_event_reads == 0
+
+
+def test_daemon_summary_exposes_open_mode_handoff_readiness() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
+    created = client.post(
+        "/engagements",
+        json={"root_domains": ["example.test"], "risk_mode": "open_mode"},
+    )
+    assert created.status_code == 200
+    engagement_id = created.json()["engagement_id"]
+    store.append_event(
+        engagement_id,
+        event_type="agent_framework.graph_run",
+        actor="runtime",
+        payload={
+            "status": "waiting_worker",
+            "current_phase": "stage1_summary",
+            "final_state": {
+                "metadata": {"stage2_ready_asset_ids": ["asset-url-1"]},
+            },
+        },
+    )
+
+    listed = client.get("/engagements?daemon=1")
+
+    assert listed.status_code == 200
+    summary = next(
+        row
+        for row in listed.json()["engagements"]
+        if row["engagement_id"] == engagement_id
+    )
+    assert summary["current_phase"] == "stage1_summary"
+    assert summary["ready_for_handoff"] is True

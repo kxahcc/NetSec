@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowl
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import EngagementCreateRequest, ServerSettings, SqlControlPlaneStore, create_app  # noqa: E402
+import netsec_control_plane.store as store_module  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
@@ -108,6 +109,47 @@ def test_latest_global_event_query_returns_one_row_per_engagement(tmp_path: Path
 
         assert len(latest) == 1
         assert latest[0].payload["status"] == "completed"
+
+
+def test_global_latest_events_do_not_cross_engagement_clocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new engagement must not inherit the next old engagement's timestamp."""
+
+    with disposable_sqlite_path() as path:
+        store = SqlControlPlaneStore(sqlite_url(path))
+        now = datetime.now(timezone.utc)
+        store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-new", root_domains=("example.test",))
+        )
+        store.append_event(
+            "eng-new",
+            event_type="agent_framework.graph_run",
+            actor="runtime",
+            payload={"status": "waiting_worker"},
+        )
+
+        old = datetime(2026, 9, 21, 8, 0, 55, tzinfo=timezone.utc)
+        monkeypatch.setattr(store_module, "_utc_now", lambda: old)
+        store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-old", root_domains=("example.test",))
+        )
+        store.append_event(
+            "eng-old",
+            event_type="agent_framework.graph_run",
+            actor="runtime",
+            payload={"status": "waiting_worker"},
+        )
+
+        latest = {
+            event.engagement_id: event
+            for event in store.list_latest_events_by_type_globally(
+                "agent_framework.graph_run"
+            )
+        }
+
+        assert abs((latest["eng-new"].created_at - now).total_seconds()) < 5
+        assert latest["eng-old"].created_at == old
 
 
 def test_event_type_read_model_scopes_before_decoding_payloads(tmp_path: Path) -> None:

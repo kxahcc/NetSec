@@ -79,6 +79,39 @@ def test_operator_review_project_polls_only_for_explicit_recovery() -> None:
     assert _engagement_row_needs_polling(row) is True
 
 
+def test_open_mode_stage1_summary_with_handoff_is_pollable() -> None:
+    row = {
+        "current_phase": "stage1_summary",
+        "ready_for_handoff": True,
+        "scope_snapshot": SimpleNamespace(risk_mode="open_mode"),
+        "metrics": {"running_host_run_count": 0},
+        "worker_pool": {"enabled": True, "paused": False},
+    }
+
+    assert _engagement_row_needs_polling(row) is True
+
+    row["scope_snapshot"] = SimpleNamespace(risk_mode="manual_review")
+    assert _engagement_row_needs_polling(row) is False
+
+
+def test_old_waiting_global_graph_does_not_consume_daemon_demand() -> None:
+    row = {
+        "current_phase": "web_surface_assessment",
+        "metrics": {
+            "running_host_run_count": 0,
+            "prepared_host_run_count": 0,
+            "latest_graph_run_status": "waiting_worker",
+            "latest_graph_run_at": "2026-09-21T16:00:55.400584+08:00",
+        },
+        "worker_pool": {"enabled": True, "paused": False},
+    }
+
+    assert _engagement_row_needs_polling(row) is False
+
+    row["metrics"]["latest_graph_run_at"] = datetime.now(timezone.utc).isoformat()
+    assert _engagement_row_needs_polling(row) is True
+
+
 def test_cancelled_project_is_never_polled_even_for_explicit_recovery() -> None:
     row = {
         "current_phase": "cancelled",
