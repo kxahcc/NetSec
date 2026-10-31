@@ -9996,6 +9996,29 @@ def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> No
     }
     task = {"task_id": "task-web-existence", "agent_role": "host_pentest", "worker_kind": "web_existence_validation"}
 
+    missing = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "Finished without verdicts",
+            "web_existence_refs": ["web_existence:1"],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope={
+            **envelope,
+            "context_refs": {
+                "attack_channels": [
+                    {"channel_id": "candidate:missing", "category": "sqli"}
+                ]
+            },
+        },
+        task=task,
+    )
+    assert missing["status"] == "deferred"
+    assert missing["blocker"] == "channel_verdict_minimum_effort_not_met"
+    assert missing["failure_attribution"]["required_channel_verdicts"] == [
+        {"channel_id": "candidate:missing", "category": "sqli"}
+    ]
+
     weak = _normalize_final_agent_response(
         {
             "status": "completed",

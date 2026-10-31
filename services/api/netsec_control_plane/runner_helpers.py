@@ -7583,13 +7583,14 @@ def _normalize_node_contract(
                     )
                 )
                 state.blocker = state.blocker or "web_auth_session_not_resolved"
+        envelope_channels = _proof_channel_candidates(
+            _envelope_attack_channels(envelope)
+        )
         verdicts = parsed.get("channel_verdicts")
         if not isinstance(verdicts, list):
             problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
+            verdicts = []
         else:
-            envelope_channels = _proof_channel_candidates(
-                _envelope_attack_channels(envelope)
-            )
             problems = _channel_verdict_minimum_effort_problems(
                 verdicts,
                 channels=envelope_channels,
