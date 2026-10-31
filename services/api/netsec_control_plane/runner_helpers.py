@@ -9412,9 +9412,17 @@ def _drop_orphan_l3_candidate_refs(
     outvote the complete object later in the proof-identity gate.
     """
 
+    observation_updates = (
+        parsed.get("observation_updates")
+        if isinstance(parsed.get("observation_updates"), dict)
+        else {}
+    )
     object_ids = {
         str(row.get("id") or row.get("candidate_id") or "").strip()
-        for row in _dict_tuple(parsed.get("l3_candidates"))
+        for row in (
+            *_dict_tuple(parsed.get("l3_candidates")),
+            *_dict_tuple(observation_updates.get("l3_candidates")),
+        )
         if str(row.get("id") or row.get("candidate_id") or "").strip()
     }
     if not object_ids:
