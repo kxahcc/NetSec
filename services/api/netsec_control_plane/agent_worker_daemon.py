@@ -53,7 +53,7 @@ _OPERATOR_REVIEW_PHASES = {
 # A global graph with no running/prepared Host run and no worker for a day is a
 # parked historical projection, not live work.  It must not consume scheduler
 # polls or graph kickoffs ahead of a newly created engagement.
-_DAEMON_STALE_WAITING_GRAPH_SECONDS = 24 * 60 * 60
+_DAEMON_STALE_NO_HOST_ENGAGEMENT_SECONDS = 12 * 60 * 60
 
 
 def _timestamp_epoch(value: Any) -> float:
@@ -171,10 +171,10 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
     if (
         prepared == 0
         and phase in _ACTIVE_PHASES
+        and not bool(row.get("ready_for_handoff"))
+        and time.time() - _timestamp_epoch(row.get("created_at"))
+        > _DAEMON_STALE_NO_HOST_ENGAGEMENT_SECONDS
         and str(metrics.get("latest_graph_run_status") or "") == "waiting_worker"
-        and time.time()
-        - _timestamp_epoch(metrics.get("latest_graph_run_at"))
-        > _DAEMON_STALE_WAITING_GRAPH_SECONDS
     ):
         return False
     if _row_structurally_finished(row):

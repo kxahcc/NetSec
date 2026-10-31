@@ -97,6 +97,7 @@ def test_open_mode_stage1_summary_with_handoff_is_pollable() -> None:
 def test_old_waiting_global_graph_does_not_consume_daemon_demand() -> None:
     row = {
         "current_phase": "web_surface_assessment",
+        "created_at": "2026-09-21T16:00:55.400584+08:00",
         "metrics": {
             "running_host_run_count": 0,
             "prepared_host_run_count": 0,
@@ -108,7 +109,7 @@ def test_old_waiting_global_graph_does_not_consume_daemon_demand() -> None:
 
     assert _engagement_row_needs_polling(row) is False
 
-    row["metrics"]["latest_graph_run_at"] = datetime.now(timezone.utc).isoformat()
+    row["created_at"] = datetime.now(timezone.utc).isoformat()
     assert _engagement_row_needs_polling(row) is True
 
 
