@@ -548,6 +548,31 @@ def test_subagent_fanout_plan_endpoint_is_available_and_disabled_by_default() ->
     assert payload["policy"]["min_channels"] >= 1
     assert payload["policy"]["max_groups"] >= 1
     assert payload["request_count"] == 0
+
+
+def test_subagent_fanout_plan_endpoint_publishes_objective_categories() -> None:
+    from netsec_control_plane import create_app
+
+    client = TestClient(create_app())
+    eng_id = "eng-report-fanout-objectives"
+    created = client.post(
+        "/engagements",
+        json={
+            "engagement_id": eng_id,
+            "root_domains": ["example.test"],
+            "risk_mode": "open_mode",
+            "objectives": (
+                "Prove SQL injection. Authentication is only a prerequisite. "
+                "Do not test XSS, CSRF, or other unrelated classes."
+            ),
+        },
+    )
+    assert created.status_code == 200, created.text
+
+    response = client.post(f"/engagements/{eng_id}/subagent-fanout:plan")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["policy"]["allowed_categories"] == ["sqli"]
 def test_same_channel_with_reworded_titles_is_one_finding() -> None:
     """A finding's identity is (category family, target, channel) -- not the
     model-authored title. One command-injection channel previously surfaced as

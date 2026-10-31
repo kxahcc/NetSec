@@ -18,6 +18,8 @@ from .subagent_parallel import (
     build_subagent_fanout_requests_from_channels,
     dispatched_fanout_categories,
 )
+from .class_vocabulary import class_alias
+from .runner_helpers import l2_required_categories
 
 from typing import Any
 from .app_helpers import (
@@ -119,11 +121,21 @@ def register_engagement_host_routes(
         ]
         scope_snapshot_id = str(getattr(engagement.scope_snapshot, "snapshot_id", "") or "")
         risk_mode = str(getattr(getattr(engagement.scope_snapshot, "risk_mode", ""), "value", "") or "")
+        scope_objectives = str(getattr(engagement.scope_snapshot, "objectives", "") or "")
+        allowed_categories = (
+            frozenset(
+                class_alias(category)
+                for category in l2_required_categories(scope_objectives)
+            )
+            if scope_objectives
+            else None
+        )
         requests = build_subagent_fanout_requests_from_channels(
             channels,
             policy=policy,
             profile_resolver=_category_fanout_profile,
             dispatched_categories=dispatched,
+            allowed_categories=allowed_categories,
             parent_agent_id=parent_agent_id,
             scope_snapshot_id=scope_snapshot_id,
             risk_mode=risk_mode,
@@ -134,6 +146,9 @@ def register_engagement_host_routes(
             "policy": {
                 "min_channels": policy.min_channels,
                 "max_groups": policy.max_groups,
+                "allowed_categories": (
+                    sorted(allowed_categories) if allowed_categories is not None else []
+                ),
             },
             "parent_agent_id": parent_agent_id,
             "scope_snapshot_id": scope_snapshot_id,
