@@ -27,7 +27,9 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     _available_evidence_ref_ids,
     _enforce_proof_identity_contract,
     _l3_coverage_problems,
+    _normalize_chosen_action_downgrade,
     _normalize_l3_candidate_identities,
+    _normalize_node_contract,
     _normalize_proof_identity_aliases,
     _structured_refs_from_response,
 )
@@ -230,6 +232,70 @@ def test_available_evidence_ids_come_from_platform_sources() -> None:
         "ev_task_direct",
         "ev_alias",
     }
+
+
+def test_l4_evidence_only_downgrade_completes_without_fake_refs() -> None:
+    envelope = {
+        "node_id": "l4_control_validation",
+        "attack_channels": [
+            {
+                "finding_id": "candidate:login",
+                "channel_id": "obligation:web:input:login",
+                "url": "http://target.test/login.php",
+                "category": "login",
+            }
+        ],
+    }
+    parsed = {
+        "status": "completed",
+        "summary": "Differential exists, but attribution is not closed.",
+        "next_action": "continue_with_evidence_only_finding",
+        "chosen_action": {
+            "action": "declare_downgrade_to_evidence_only",
+            "target": "http://target.test/login.php",
+            "reason": "attribution is not closed",
+        },
+        "evidence_ref_ids": ["ev_l4"],
+        "repair_actions": [],
+    }
+    _normalize_chosen_action_downgrade(parsed, envelope=envelope)
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=list(parsed["repair_actions"]),
+        metadata={},
+        evidence_judgements=(),
+    )
+    _normalize_node_contract(
+        state,
+        node_id="l4_control_validation",
+        parsed=parsed,
+        envelope=envelope,
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+        structured_refs={"l4_control_refs": ()},
+        evidence_ref_ids=("ev_l4",),
+    )
+
+    assert state.status == "completed"
+    assert state.metadata["downgraded_to_evidence_only"] is True
+    assert state.next_action == "continue_with_evidence_only_finding"
+
+
+def test_chosen_action_downgrade_requires_target_and_reason() -> None:
+    parsed = {
+        "chosen_action": {
+            "action": "declare_downgrade_to_evidence_only",
+            "target": "",
+            "reason": "",
+        },
+        "repair_actions": [],
+    }
+    _normalize_chosen_action_downgrade(parsed, envelope={})
+
+    assert parsed["repair_actions"] == []
 
 
 def test_unbound_proof_contract_is_repairable_not_accepted() -> None:

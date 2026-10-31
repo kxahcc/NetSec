@@ -7937,7 +7937,21 @@ def _normalize_node_contract(
         ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
         proof_refs = structured_refs.get(ref_key) or ()
         evidence_bound = bool(evidence_ref_ids or _accepted_evidence_judgement_refs(state.evidence_judgements, accepted_levels))
-        if not proof_refs:
+        downgrade_actions = tuple(
+            action
+            for action in state.repair_actions
+            if str(action).startswith("downgrade_to_evidence_only:")
+        )
+        if not proof_refs and downgrade_actions and evidence_bound:
+            state.metadata["downgraded_to_evidence_only"] = True
+            state.summary = _localized(
+                envelope,
+                "模型显式降级为 evidence-only：已有目标绑定证据，但未达到本节点的控制/影响证明标准。",
+                "The model explicitly downgraded this node to evidence-only: target-bound evidence exists, "
+                "but the control/impact proof standard was not met.",
+            )
+            state.next_action = "continue_with_evidence_only_finding"
+        elif not proof_refs:
             state.status = "deferred"
             state.summary = _localized(
                 envelope,
@@ -8332,6 +8346,44 @@ def _available_evidence_ref_ids(
     return frozenset(_strings(values))
 
 
+def _normalize_chosen_action_downgrade(
+    parsed: dict[str, Any],
+    *,
+    envelope: dict[str, Any],
+) -> None:
+    """Translate a model-declared evidence-only downgrade into repair actions."""
+
+    chosen = parsed.get("chosen_action")
+    if not isinstance(chosen, dict):
+        return
+    action = str(chosen.get("action") or "").strip().lower()
+    if "downgrade_to_evidence_only" not in action:
+        return
+    target = str(chosen.get("target") or "").strip()
+    reason = str(chosen.get("reason") or "").strip()
+    if not target or not reason:
+        return
+
+    channel_token = target
+    for channel in _envelope_attack_channels(envelope):
+        values = {
+            str(channel.get("url") or "").strip(),
+            str(channel.get("finding_id") or "").strip(),
+            str(channel.get("channel_id") or "").strip(),
+        }
+        if target in values:
+            channel_token = str(channel.get("finding_id") or channel.get("channel_id") or target)
+            break
+
+    repair = f"downgrade_to_evidence_only:{channel_token}:reason={reason}"
+    repairs = parsed.get("repair_actions")
+    if not isinstance(repairs, list):
+        repairs = []
+        parsed["repair_actions"] = repairs
+    if repair not in repairs:
+        repairs.append(repair)
+
+
 def _normalize_final_agent_response(
     parsed: dict[str, Any],
     *,
@@ -8373,6 +8425,7 @@ def _normalize_final_agent_response(
         envelope=envelope,
     )
     _normalize_proof_identity_aliases(parsed, node_id=node_id)
+    _normalize_chosen_action_downgrade(parsed, envelope=envelope)
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
     _drop_orphan_l3_candidate_refs(parsed, structured_refs)
     _bind_l3_candidate_rows_to_sole_work_order(parsed, node_id=node_id, envelope=envelope)
