@@ -243,6 +243,81 @@ def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
     assert assigned.get("param") == "id"
 
 
+def test_spawn_subagent_fanout_binds_from_assigned_channel_not_channel_id(tmp_path, monkeypatch):
+    import types
+
+    from netsec_control_plane import subagent_parallel
+    from netsec_control_plane.sql_store import SqlControlPlaneStore
+    from netsec_control_plane.app_helpers import spawn_subagent_fanout
+    from netsec_control_plane.engagements import EngagementCreateRequest
+
+    store = SqlControlPlaneStore(f"sqlite:///{tmp_path / 'fanout-binding.db'}")
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng_fanout_binding", root_urls=["http://x/"], risk_mode="open_mode")
+    )
+    host_run = types.SimpleNamespace(
+        handoff=types.SimpleNamespace(scope_snapshot=types.SimpleNamespace(snapshot_id="scope1"))
+    )
+    store.get_host_run = lambda engagement_id, run_id: host_run
+
+    stage_state = types.SimpleNamespace(
+        engagement_id="eng_fanout_binding",
+        host_run_id="run1",
+        mission_id="m1",
+        conversation_id="c1",
+        graph_run_id="g1",
+        risk_mode="open_mode",
+        attack_channels=(),
+    )
+    request = {
+        "name": "path_traversal-validator",
+        "task": "Validate the assigned path traversal channel.",
+        "profile": "path_traversal_validator",
+        "skills": [],
+        "agent_role": "web_asset_intelligence",
+        "worker_kind": "safe_validation",
+        "priority": 55,
+        "metadata": {
+            "spawned_by": "run1",
+            "spawn_reason": "coverage_fanout",
+            "parent_context": {
+                "assigned_channel": {
+                    "url": "http://x/vulnerabilities/fi/?page=/etc/hostname",
+                    "category": "path_traversal",
+                }
+            },
+            "subagent_parallel_group": "path_traversal:obligation:does-not-match-board-id",
+            "subagent_parallel_category": "path_traversal",
+            "subagent_parallel_channel_id": "obligation:does-not-match-board-id",
+        },
+    }
+    monkeypatch.setattr(
+        subagent_parallel,
+        "build_subagent_fanout_requests_from_channels",
+        lambda *args, **kwargs: (request,),
+    )
+
+    spawned = spawn_subagent_fanout(
+        engagement_id="eng_fanout_binding",
+        run_id="run1",
+        actor_id="op",
+        stage_state=stage_state,
+        policy=SubagentFanoutPolicy(min_channels=1),
+        store=store,
+        profile_resolver=lambda category: "path_traversal_validator",
+    )
+
+    assert spawned == 1
+    created = next(
+        event.payload["task"]
+        for event in store.list_events("eng_fanout_binding")
+        if event.event_type == "agent_runtime.task_created"
+    )
+    metadata = created["metadata"]
+    assert metadata["obligation_binding"] == "not_in_ledger"
+    assert "path_traversal" in metadata["obligation_id_candidate"]
+
+
 def test_partition_channel_dicts_and_build_requests_from_channels():
     channels = [
         {

@@ -9043,8 +9043,13 @@ def spawn_subagent_fanout(
         spawn_metadata = dict(request.get("metadata") or {})
         objective = str(request.get("task") or "")
         channel_id = str((request.get("metadata") or {}).get("subagent_parallel_channel_id") or "")
+        assigned_channel = (
+            ((request.get("metadata") or {}).get("parent_context") or {}).get("assigned_channel")
+        )
+        if not isinstance(assigned_channel, Mapping):
+            assigned_channel = channel_by_id.get(channel_id, {})
         binding = bind_subagent_to_obligation(
-            channel_by_id.get(channel_id, {}), ledger=obligation_ledger
+            assigned_channel, ledger=obligation_ledger
         )
         result_schema: dict[str, Any] = {}
         if profile is not None:
