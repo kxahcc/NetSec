@@ -28,6 +28,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
 )
 from netsec_control_plane.app import (  # noqa: E402
     _host_stage_agent_execution_envelope,
+    _apply_l2_reopen_budget_state,
     _arm_host_stage_run_agent_for_explicit_start,
     _sync_host_stage_run_agent_after_graph,
     _host_stage_l2_category_coverage_missing,
@@ -1265,6 +1266,34 @@ def test_explicit_objective_narrows_l2_category_coverage() -> None:
     assert "sql_injection" in missing
     assert "csrf" not in missing
     assert "path_traversal" not in missing
+
+
+def test_l2_reopen_budget_marker_clears_after_coverage_is_repaired() -> None:
+    state = _state(
+        credential_accepted_refs=("credential:accepted",),
+        authenticated_surface_refs=("authenticated:surface",),
+        attack_channels=(
+            {
+                "channel_id": "obligation:sqli",
+                "title": "SQL injection",
+                "category": "sqli",
+                "validation_strategy": "sqlmap_safe_probe",
+            },
+        ),
+        metadata={"scope_objectives": "Only validate SQL injection."},
+        blockers=("l2_reopen_budget_exhausted",),
+        terminal_markers=("l2_coverage_gap_terminal",),
+    )
+    state.metadata["l2_coverage_gap_terminal"] = True
+
+    _apply_l2_reopen_budget_state(
+        state,
+        reopen_counts={"l2_hypothesis_generation": 2},
+    )
+
+    assert state.blockers == ()
+    assert state.terminal_markers == ()
+    assert "l2_coverage_gap_terminal" not in state.metadata
 
 
 def test_judgement_queue_respects_objective_allowlist() -> None:

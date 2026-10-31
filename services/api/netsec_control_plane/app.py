@@ -4002,6 +4002,21 @@ def _host_stage_channels_for_lane_stage(
     board = state.metadata.get("proof_lane_workboard") if isinstance(state.metadata, dict) else None
     if not isinstance(board, dict) or board.get("schema_version") != "netsec.proof_lane_workboard/1":
         return None
+    scope_objectives = str((state.metadata or {}).get("scope_objectives") or "")
+    objective_categories = (
+        {
+            class_alias(category)
+            for category in l2_required_categories(scope_objectives)
+        }
+        if scope_objectives
+        else None
+    )
+
+    def _objective_allows(channel: Mapping[str, Any]) -> bool:
+        return not objective_categories or class_alias(
+            str(channel.get("category") or "")
+        ) in objective_categories
+
     eligible: set[str] = set()
     for item in board.get("items") or ():
         if not isinstance(item, dict) or str(item.get("current_stage") or "") != stage:
@@ -4013,8 +4028,11 @@ def _host_stage_channels_for_lane_stage(
     return tuple(
         channel
         for channel in state.attack_channels
-        if str(channel.get("channel_id") or "").strip() in eligible
-        or str(channel.get("finding_id") or "").strip() in eligible
+        if _objective_allows(channel)
+        and (
+            str(channel.get("channel_id") or "").strip() in eligible
+            or str(channel.get("finding_id") or "").strip() in eligible
+        )
     )
 
 def _require_admin() -> None:
@@ -9871,17 +9889,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
             "proof_lane_workboard": lane_workboard,
         },
     )
-    if (
-        safe_int(reopen_counts.get("l2_hypothesis_generation"), default=0) >= 2
-        and _host_stage_l2_category_coverage_missing(state)
-    ):
-        state.metadata["l2_coverage_gap_terminal"] = True
-        state.blockers = _dedupe_preserve_order(
-            (*state.blockers, "l2_reopen_budget_exhausted")
-        )
-        state.terminal_markers = _dedupe_preserve_order(
-            (*state.terminal_markers, "l2_coverage_gap_terminal")
-        )
+    _apply_l2_reopen_budget_state(state, reopen_counts=reopen_counts)
     source_sha256 = hashlib.sha256(
         json.dumps(
             {
@@ -10927,6 +10935,42 @@ def _host_stage_l2_category_coverage_missing(
         if not any(token in channel_text or token in no_surface_text for token in tokens):
             missing.append(category)
     return tuple(missing)
+
+
+def _apply_l2_reopen_budget_state(
+    state: HostPentestStageState,
+    *,
+    reopen_counts: Mapping[str, int],
+) -> None:
+    """Keep the L2 reopen guard aligned with the *current* coverage reading.
+
+    A run can legitimately reopen L2 twice and then produce the missing class.
+    The old projection only appended the budget blocker and never removed it,
+    so a later state still advertised a terminal L2 gap after coverage had been
+    repaired.
+    """
+
+    still_missing = _host_stage_l2_category_coverage_missing(state)
+    if safe_int(reopen_counts.get("l2_hypothesis_generation"), default=0) >= 2 and still_missing:
+        state.metadata["l2_coverage_gap_terminal"] = True
+        state.blockers = _dedupe_preserve_order(
+            (*state.blockers, "l2_reopen_budget_exhausted")
+        )
+        state.terminal_markers = _dedupe_preserve_order(
+            (*state.terminal_markers, "l2_coverage_gap_terminal")
+        )
+        return
+    state.metadata.pop("l2_coverage_gap_terminal", None)
+    state.blockers = tuple(
+        blocker
+        for blocker in state.blockers
+        if blocker != "l2_reopen_budget_exhausted"
+    )
+    state.terminal_markers = tuple(
+        marker
+        for marker in state.terminal_markers
+        if marker != "l2_coverage_gap_terminal"
+    )
 
 
 def _host_stage_reopen_blocker(

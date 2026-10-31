@@ -159,3 +159,46 @@ def test_lane_workboard_filters_node_inputs_by_current_stage() -> None:
     assert _host_stage_channels_for_lane_stage(state, POC_STAGE) == (
         {"channel_id": "obligation:poc", "finding_id": "candidate:poc"},
     )
+
+
+def test_lane_workboard_filters_node_inputs_by_objective_categories() -> None:
+    state = SimpleNamespace(
+        attack_channels=(
+            {
+                "channel_id": "obligation:sqli",
+                "finding_id": "candidate:sqli",
+                "category": "sqli",
+            },
+            {
+                "channel_id": "obligation:xss",
+                "finding_id": "candidate:xss",
+                "category": "xss",
+            },
+        ),
+        metadata={
+            "scope_objectives": "Only validate SQL injection. Do not test other classes.",
+            "proof_lane_workboard": {
+                "schema_version": "netsec.proof_lane_workboard/1",
+                "items": [
+                    {
+                        "channel_id": "obligation:sqli",
+                        "finding_id": "candidate:sqli",
+                        "current_stage": L3_STAGE,
+                    },
+                    {
+                        "channel_id": "obligation:xss",
+                        "finding_id": "candidate:xss",
+                        "current_stage": L3_STAGE,
+                    },
+                ],
+            },
+        },
+    )
+
+    assert _host_stage_channels_for_lane_stage(state, L3_STAGE) == (
+        {
+            "channel_id": "obligation:sqli",
+            "finding_id": "candidate:sqli",
+            "category": "sqli",
+        },
+    )
