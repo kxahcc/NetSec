@@ -16,6 +16,14 @@ from .mission_identity import graph_run_id_for, mission_id_for, runtime_conversa
 
 
 _MISSING = object()
+_RUN_AGENT_USAGE_METADATA_KEYS = (
+    "run_cumulative_llm_tokens",
+    "run_cumulative_tool_calls",
+    "host_stage_node_model_call_count",
+    "host_stage_node_uncached_tokens",
+    "last_model_call_at",
+    "tool_schema_hash",
+)
 
 #: The step a derived task reports when the flow has no recommendation of its own.  It is a code
 #: the console phrases, not a platform-written sentence (ledger C.150 domain D1); the model gets
@@ -652,6 +660,7 @@ def build_agent_runtime_snapshot(
             context_window=context_window,
         )
         tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
+    tasks = _reconcile_run_agent_usage_from_tool_loop_events(tasks, events=events)
     tasks = _expire_stale_task_leases(tasks, now=_current_utc_time())
     tasks = _link_child_tasks(tasks)
     # ``needs_operator`` is a *projection*, computed once here from the same task
@@ -2388,6 +2397,52 @@ def _explicit_tasks_from_events(
             if task is not None:
                 by_id[task.task_id] = task
     return tuple(sorted(by_id.values(), key=lambda task: (task.priority * -1, task.created_at, task.task_id)))
+
+
+def _reconcile_run_agent_usage_from_tool_loop_events(
+    tasks: tuple[AgentRuntimeTask, ...],
+    *,
+    events: tuple[AgentEvent, ...],
+) -> tuple[AgentRuntimeTask, ...]:
+    """Recover durable run-agent usage from the latest tool-loop event.
+
+    A no-usage segment boundary used to replace task metadata without the
+    cumulative counters.  Future reports seed those fields, but historical
+    checkpoints still contain the bad projection.  Tool-loop events retain the
+    last provider-reported totals, so replaying them after task updates makes
+    the snapshot self-healing without inventing new accounting.
+    """
+
+    by_id = {task.task_id: task for task in tasks}
+    for event in events:
+        if event.event_type != "agent_runtime.tool_loop_turn_recorded":
+            continue
+        payload = _dict(event.payload)
+        task_id = str(payload.get("task_id") or "")
+        task = by_id.get(task_id)
+        if task is None:
+            continue
+        task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        persistent_run_agent = bool(
+            task_metadata.get("host_stage_run_agent")
+            or task_metadata.get("asm_depth_run_agent")
+            or str(task_metadata.get("source") or "").strip().lower()
+            == "agent_framework_service_handler"
+        )
+        if not persistent_run_agent:
+            continue
+        event_metadata = _dict(payload.get("metadata"))
+        usage_update = {
+            key: event_metadata[key]
+            for key in _RUN_AGENT_USAGE_METADATA_KEYS
+            if event_metadata.get(key) is not None
+        }
+        if not usage_update:
+            continue
+        by_id[task_id] = task.model_copy(
+            update={"metadata": {**task_metadata, **usage_update}}
+        )
+    return tuple(by_id.values())
 
 
 def _apply_task_runtime_events(
