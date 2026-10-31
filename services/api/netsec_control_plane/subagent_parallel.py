@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
+from .class_vocabulary import class_alias
 from .workspace_state import WorkspaceState, apply_event
 
 
@@ -235,6 +236,7 @@ def build_subagent_fanout_requests_from_channels(
     policy: SubagentFanoutPolicy,
     profile_resolver: Callable[[str], str] | None = None,
     dispatched_categories: frozenset[str] = frozenset(),
+    allowed_categories: frozenset[str] | None = None,
     parent_agent_id: str = "",
     scope_snapshot_id: str = "",
     risk_mode: str = "",
@@ -250,6 +252,7 @@ def build_subagent_fanout_requests_from_channels(
         channels,
         max_groups=policy.max_groups,
         dispatched_categories=dispatched_categories,
+        allowed_categories=allowed_categories,
     )
     if sum(len(ids) for _, ids in groups) < policy.min_channels:
         return ()
@@ -306,6 +309,7 @@ def partition_channel_dicts(
     *,
     max_groups: int = 4,
     dispatched_categories: frozenset[str] = frozenset(),
+    allowed_categories: frozenset[str] | None = None,
 ) -> tuple[tuple[str, tuple[str, ...]], ...]:
     """Partition attack-channel dicts from the host-stage channel source.
 
@@ -317,6 +321,8 @@ def partition_channel_dicts(
         if not isinstance(channel, Mapping):
             continue
         category = str(channel.get("category") or "").strip()
+        if allowed_categories is not None and class_alias(category) not in allowed_categories:
+            continue
         if not is_fanout_worthy_category(category):
             continue
         channel_id = str(

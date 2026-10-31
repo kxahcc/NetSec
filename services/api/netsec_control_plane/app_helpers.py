@@ -8601,6 +8601,8 @@ def _host_stage_attack_channels(
     only sees an empty attack_channels list and tests whatever it guesses.
     """
 
+    from .obligations import key_from_obligation_id
+
     channels: list[dict[str, Any]] = []
     for finding in host_run.handoff.hypotheses:
         channel_type = str(finding.channel_type or "").strip().lower()
@@ -8699,7 +8701,18 @@ def _host_stage_attack_channels(
         if str(channel.get("channel_id") or "").strip()
     }
     for order in _host_stage_work_orders_from_events(events):
-        url = str(order.get("channel_url") or order.get("url") or "").strip()
+        order_id = str(order.get("id") or order.get("work_order_id") or "").strip()
+        order_key = key_from_obligation_id(order_id)
+        if order_key is None:
+            order_key = key_from_obligation_id(
+                str(order.get("channel_id") or order.get("channel_ref") or "").strip()
+            )
+        url = str(
+            order.get("channel_url")
+            or order.get("url")
+            or (order_key.unit_id if order_key is not None else "")
+            or ""
+        ).strip()
         strategy = str(order.get("validation_strategy") or "").strip().lower()
         # The class is what the work order *declares*.  ``category`` is a
         # presentation/coverage label and can legitimately remain
@@ -8709,13 +8722,35 @@ def _host_stage_attack_channels(
         category = _work_order_channel_class(order)
         if _is_proof_lane_context_only(category):
             continue
+        if (
+            (not category or category == "unclassified")
+            and order_key is not None
+            and is_vulnerability_class(order_key.claim_class)
+        ):
+            category = class_alias(order_key.claim_class)
         if not url and not strategy:
             continue
+        method = str(
+            order.get("method")
+            or (order_key.method if order_key is not None else "")
+            or "GET"
+        )
+        param = str(
+            order.get("param")
+            or order.get("channel_param")
+            or (order_key.name if order_key is not None else "")
+            or ""
+        )
+        location = str(
+            order.get("location")
+            or (order_key.location if order_key is not None else "")
+            or ""
+        )
         identity = _channel_identity(
             url=url,
-            method=str(order.get("method") or "GET"),
-            param=str(order.get("param") or order.get("channel_param") or ""),
-            location=str(order.get("location") or ""),
+            method=method,
+            param=param,
+            location=location,
             category=category,
         )
         if identity and identity in seen_identities:
@@ -8724,7 +8759,7 @@ def _host_stage_attack_channels(
             seen_identities.add(identity)
         channels.append(
             {
-                "finding_id": str(order.get("id") or order.get("work_order_id") or "") or identity,
+                "finding_id": order_id or identity,
                 # The id the registry will use, so the model can echo it back
                 # instead of inventing one that can never bind.
                 "channel_id": identity or str(order.get("id") or order.get("work_order_id") or ""),
@@ -8734,8 +8769,9 @@ def _host_stage_attack_channels(
                 "stage_cap": "l3_candidate",
                 "channel_type": category,
                 "url": url,
-                "param": str(order.get("param") or order.get("channel_param") or ""),
-                "method": str(order.get("method") or "GET"),
+                "param": param,
+                "method": method,
+                "location": location,
                 "validation_strategy": str(order.get("validation_strategy") or ""),
                 "hypothesis_id": str(order.get("hypothesis_id") or ""),
                 "evidence_level": str(order.get("evidence_level") or ""),
@@ -8992,8 +9028,17 @@ def spawn_subagent_fanout(
     dispatched = dispatched_fanout_categories(event_dicts)
     host_run = store.get_host_run(engagement_id, run_id)
     scope_snapshot_id = ""
+    allowed_categories: frozenset[str] | None = None
     try:
         scope_snapshot_id = str(getattr(host_run.handoff.scope_snapshot, "snapshot_id", "") or "")
+        scope_objectives = str(getattr(host_run.handoff.scope_snapshot, "objectives", "") or "")
+        if scope_objectives:
+            from .runner_helpers import l2_required_categories
+
+            allowed_categories = frozenset(
+                class_alias(category)
+                for category in l2_required_categories(scope_objectives)
+            )
     except Exception:  # noqa: BLE001 - best-effort
         pass
     requests = build_subagent_fanout_requests_from_channels(
@@ -9001,6 +9046,7 @@ def spawn_subagent_fanout(
         policy=policy,
         profile_resolver=profile_resolver,
         dispatched_categories=dispatched,
+        allowed_categories=allowed_categories,
         parent_agent_id=run_id,
         scope_snapshot_id=scope_snapshot_id,
         risk_mode=str(stage_state.risk_mode or ""),

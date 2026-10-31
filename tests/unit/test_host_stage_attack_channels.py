@@ -317,6 +317,65 @@ def test_l2_work_orders_preserve_the_shared_hypothesis_contract() -> None:
     assert channel["evidence_level_cap"] == "l4_hypothesis"
     assert channel["evidence_criteria"] == ["database-specific response delta"]
     assert channel["falsification_criteria"] == ["identical request-pair responses"]
+
+
+def test_l2_work_order_recovers_input_identity_from_obligation_id() -> None:
+    """An L2 order must not lose the input point encoded in its own identity.
+
+    Measured on the P8 targeted run: the order id said
+    ``POST /login.php query username sqli``, but the order body carried no
+    method/param fields.  The old projection defaulted those to ``GET`` and an
+    empty parameter, so the SQLi lane received an endpoint identity instead of
+    the input obligation it was supposed to prove.
+    """
+
+    order_id = (
+        "obligation:web:input:http://127.0.0.1:19100/login.php:"
+        "POST:query:username:sqli"
+    )
+    host_run = SimpleNamespace(
+        engagement_id="eng-l2-input-identity",
+        run_id="run-l2-input-identity",
+        handoff=SimpleNamespace(
+            hypotheses=(),
+            asm_hypotheses=(),
+            scope_snapshot=SimpleNamespace(lab_profile_ref=""),
+        ),
+    )
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            run_id="run-l2-input-identity",
+            payload={
+                "metadata": {
+                    "agent_work_orders": [
+                        {
+                            "id": order_id,
+                            # The referenced auth channel must not override the
+                            # sqli obligation carried by the work-order identity.
+                            "channel_id": (
+                                "obligation:web:input:http://127.0.0.1:19100/login.php:"
+                                "POST:query:username:auth"
+                            ),
+                            "category": "sqli",
+                            "channel_url": "http://127.0.0.1:19100/login.php",
+                            "channel_type": "form",
+                            "validation_strategy": "sqlmap_safe_probe",
+                        }
+                    ]
+                }
+            },
+        ),
+    )
+
+    channels = _host_stage_attack_channels(host_run, events, store=_store(()))
+
+    channel = next(item for item in channels if item["source"] == "l2_work_order")
+    assert channel["channel_id"] == order_id
+    assert channel["method"] == "POST"
+    assert channel["param"] == "username"
+    assert channel["location"] == "query"
+    assert channel["proof_lane_id"] == "web.sqli"
     assert _observed_path_module("/api/upload/") is None
     assert _observed_path_module("/admin/remote-command/") is None
     assert _observed_path_module("/totally-unknown-thing/") is None

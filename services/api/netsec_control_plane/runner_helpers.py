@@ -48,7 +48,7 @@ from .claim_registry import (
 )
 from .external_policy import load_tool_policy
 from .evidence_standard import render_evidence_skeleton
-from .class_vocabulary import class_alias, is_known_class
+from .class_vocabulary import class_alias, is_known_class, is_vulnerability_class
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
 from .proof_lanes import proof_lane_for_class, proof_lane_plan, proof_lane_stage_plan
@@ -7180,6 +7180,39 @@ def _proof_identity_missing_fields(
     return tuple(missing)
 
 
+def _proof_row_is_observation_only(row: Mapping[str, Any]) -> bool:
+    """Whether a proof row is inventory/context rather than a vulnerability claim.
+
+    L3 can legitimately return a target observation (for example a Server header
+    fingerprint) alongside vulnerability candidates.  Such a row is not a proof
+    object and must not be forced through the vulnerability-class contract; doing
+    so turned an already-recorded observation into repeated contract retries.
+    """
+
+    proof_class = next(
+        (
+            str(row.get(key) or "").strip()
+            for key in (
+                "class",
+                "category",
+                "type",
+                "vulnerability_type",
+                "proof_class",
+                "proof_category",
+                "proof_vulnerability_type",
+            )
+            if str(row.get(key) or "").strip()
+        ),
+        "",
+    )
+    canonical_class = class_alias(proof_class)
+    if is_vulnerability_class(canonical_class):
+        return False
+    claim_kind = str(row.get("claim_kind") or "").strip().lower()
+    information_source = str(row.get("information_source") or "").strip().lower()
+    return claim_kind == "observation" or information_source == "observation"
+
+
 def _proof_evidence_tokens(value: Any) -> set[str]:
     if isinstance(value, (list, tuple, set)):
         return {
@@ -7220,9 +7253,13 @@ def _enforce_proof_identity_contract(
     rows = _proof_identity_contract_rows(parsed, list_keys=(*list_keys, ref_key))
     by_ref: dict[str, dict[str, Any]] = {}
     problems: list[tuple[str, tuple[str, ...]]] = []
+    observation_refs: set[str] = set()
     for row in rows:
         token = ref_token(row)
         if not token:
+            continue
+        if _proof_row_is_observation_only(row):
+            observation_refs.add(token)
             continue
         by_ref[token] = row
         missing = list(_proof_identity_missing_fields(
@@ -7264,7 +7301,7 @@ def _enforce_proof_identity_contract(
             missing.append("proof_evidence_unresolved")
         if missing:
             problems.append((token, missing))
-    expected_refs = set(_strings(structured_refs.get(ref_key)))
+    expected_refs = set(_strings(structured_refs.get(ref_key))) - observation_refs
     for token in sorted(expected_refs - set(by_ref)):
         problems.append((token, ("proof_identity_object_missing",)))
     if not problems:

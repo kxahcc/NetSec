@@ -672,6 +672,107 @@ def test_proof_identity_accepts_a_known_cwe_as_its_canonical_class() -> None:
     assert state.status == "completed"
 
 
+def test_proof_identity_normalizes_declared_class_spellings() -> None:
+    """Equivalent class spellings are identity normalization, not retries."""
+
+    parsed = {
+        "l3_candidates": [
+            {
+                "id": "l3_cve",
+                "channel_ref": "obligation:web:endpoint:http://target.test/:known_cve",
+                "category": "other:known_cve",
+                "endpoint": "http://target.test/",
+                "method": "GET",
+                "parameter": "none",
+                "evidence_ref": "ev_cve",
+            },
+            {
+                "id": "l3_default_creds",
+                "channel_ref": "obligation:web:input:http://target.test/login:POST:form:username:auth",
+                "category": "weak_credentials",
+                "endpoint": "http://target.test/login",
+                "method": "POST",
+                "parameter": "username",
+                "evidence_ref": "ev_credentials",
+            },
+            {
+                "id": "l3_xss",
+                "channel_ref": "obligation:web:input:http://target.test/search:GET:query:q:xss",
+                "category": "xss_reflected",
+                "endpoint": "http://target.test/search",
+                "method": "GET",
+                "parameter": "q",
+                "evidence_ref": "ev_xss",
+            },
+        ]
+    }
+    _normalize_proof_identity_aliases(parsed, node_id="l3_safe_validation")
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed=parsed,
+        structured_refs={
+            "l3_candidate_refs": ("l3_cve", "l3_default_creds", "l3_xss")
+        },
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_cve", "ev_credentials", "ev_xss"},
+    )
+
+    assert state.status == "completed"
+    assert state.failure_attribution == {}
+
+
+def test_observation_only_l3_row_is_not_a_vulnerability_proof_retry() -> None:
+    parsed = {
+        "l3_candidates": [
+            {
+                "id": "l3_apache_version",
+                "channel_ref": (
+                    "obligation:web:endpoint:http://target.test/:GET::apache_detect"
+                ),
+                "category": "other:apache_detect",
+                "endpoint": "http://target.test/",
+                "method": "GET",
+                "parameter": "none: Server response header",
+                "evidence_ref": "ev_server_header",
+                "claim_kind": "observation",
+                "information_source": "observation",
+            }
+        ]
+    }
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed=parsed,
+        structured_refs={"l3_candidate_refs": ("l3_apache_version",)},
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_server_header"},
+    )
+
+    assert state.status == "completed"
+    assert state.failure_attribution == {}
+
+
 def test_confirmed_verdict_covers_context_channel_without_promoting_it() -> None:
     channel = {
         "channel_id": "obligation:web:endpoint:http://target.test/:GET::apache_detect",

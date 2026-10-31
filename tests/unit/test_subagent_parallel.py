@@ -355,6 +355,69 @@ def test_partition_channel_dicts_and_build_requests_from_channels():
     assert assigned.get("param") == "id"
 
 
+def test_partition_channel_dicts_respects_objective_categories():
+    channels = [
+        {"finding_id": "candidate:sqli", "category": "sqli"},
+        {"finding_id": "candidate:xss", "category": "xss"},
+        {"finding_id": "candidate:csrf", "category": "csrf"},
+    ]
+
+    groups = partition_channel_dicts(
+        channels,
+        max_groups=4,
+        allowed_categories=frozenset({"sqli"}),
+    )
+
+    assert dict(groups) == {"sqli": ("candidate:sqli",)}
+
+
+def test_spawn_subagent_fanout_passes_objective_categories(monkeypatch):
+    import types
+
+    from netsec_control_plane import subagent_parallel
+    from netsec_control_plane.app_helpers import spawn_subagent_fanout
+
+    captured = {}
+
+    def fake_build(*args, **kwargs):
+        captured.update(kwargs)
+        return ()
+
+    monkeypatch.setattr(
+        subagent_parallel,
+        "build_subagent_fanout_requests_from_channels",
+        fake_build,
+    )
+    store = types.SimpleNamespace(
+        list_events=lambda engagement_id: (),
+        get_host_run=lambda engagement_id, run_id: types.SimpleNamespace(
+            handoff=types.SimpleNamespace(
+                scope_snapshot=types.SimpleNamespace(
+                    snapshot_id="scope-1",
+                    objectives="Only validate SQL injection. Do not test other classes.",
+                )
+            )
+        ),
+    )
+    stage_state = types.SimpleNamespace(
+        risk_mode="open_mode",
+        attack_channels=(),
+    )
+
+    spawned = spawn_subagent_fanout(
+        engagement_id="eng-objective-fanout",
+        run_id="run-objective-fanout",
+        actor_id="operator",
+        stage_state=stage_state,
+        policy=SubagentFanoutPolicy(min_channels=1),
+        store=store,
+        profile_resolver=lambda category: f"{category}_validator",
+    )
+
+    assert spawned == 0
+    assert captured["allowed_categories"] == frozenset({"sqli"})
+
+
 def test_fanout_task_template_forces_batched_probe_and_verdict():
     plan = build_subagent_spawn_plan((("sqli", ("sqli",)),))
     task = plan[0].task

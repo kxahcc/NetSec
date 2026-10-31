@@ -294,6 +294,10 @@ def test_class_knowledge_lives_in_one_module() -> None:
 
     assert class_alias("rce") == class_family("rce") == "command_injection"
     assert class_alias("blind_sqli") == "sqli"
+    assert class_alias("weak_credentials") == "default_credentials"
+    assert class_alias("xss_reflected") == "xss"
+    assert class_alias("other:known_cve") == "known_cve"
+    assert class_alias("other:apache_detect") == "other:apache_detect"
     # A product's module name is not a generic spelling of a class and must not
     # be carried in the vocabulary (the generality guard fails the build for it).
     assert class_alias("xss_r") == "xss_r"

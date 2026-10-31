@@ -172,6 +172,7 @@ CLASS_ALIASES: dict[str, str] = {
     "reflected_xss": "xss",
     "stored_xss": "xss",
     "dom_xss": "xss",
+    "xss_reflected": "xss",
     "file_inclusion": "path_traversal",
     "directory_traversal": "path_traversal",
     "lfi": "path_traversal",
@@ -180,6 +181,7 @@ CLASS_ALIASES: dict[str, str] = {
     "insecure_direct_object_reference": "idor",
     "information_disclosure": "info_disclosure",
     "misconfiguration": "security_misconfiguration",
+    "weak_credentials": "default_credentials",
 }
 
 #: Classes that a report may treat as one *family* when de-duplicating
@@ -248,6 +250,11 @@ def class_alias(value: Any) -> str:
     """
 
     key = normalize_class_token(value)
+    if key.startswith("other:"):
+        suffix = key.split(":", 1)[1]
+        aliased = CLASS_ALIASES.get(suffix) or CWE_CLASSES.get(suffix) or suffix
+        if aliased in VULNERABILITY_CLASS_VOCABULARY and aliased not in OBSERVATION_CATEGORIES:
+            return aliased
     return CLASS_ALIASES.get(key) or CWE_CLASSES.get(key) or key
 
 
