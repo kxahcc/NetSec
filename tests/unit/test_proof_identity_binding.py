@@ -24,9 +24,11 @@ from netsec_control_plane.app_helpers import (  # noqa: E402
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     _FinalResponseState,
     _accepted_l3_finding_is_target_backed,
+    _available_evidence_ref_ids,
     _enforce_proof_identity_contract,
     _l3_coverage_problems,
     _normalize_l3_candidate_identities,
+    _normalize_proof_identity_aliases,
     _structured_refs_from_response,
 )
 from netsec_control_plane.store import AgentEventView  # noqa: E402
@@ -97,6 +99,137 @@ def test_typed_proof_lists_keep_their_declared_identity() -> None:
     assert declared[0]["candidate_ref"] == "candidate_sqli"
     assert declared[0]["parameter"] == "id"
     assert declared[0]["evidence_ref"] == "ev_l4"
+
+
+def test_command_primitive_proof_aliases_survive_normalization() -> None:
+    parsed = {
+        "status": "completed",
+        "proofs": [
+            {
+                "id": "command_primitive:sqli",
+                "proof_channel_ref": "channel:sqli",
+                "proof_lane_id": "sqli",
+                "proof_class": "sql_injection",
+                "proof_endpoint": "http://target.test/vulnerabilities/sqli/",
+                "proof_method": "GET",
+                "proof_parameter": "id",
+                "proof_evidence_refs": ["ev_sqli", "ev_sqli_scanner"],
+            }
+        ],
+    }
+    _normalize_proof_identity_aliases(parsed, node_id="command_primitive_verification")
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope={"node_id": "command_primitive_verification"},
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+    )
+
+    assert list(refs["command_primitive_refs"]) == ["command_primitive:sqli"]
+    declared = refs["declared_claim_objects"][0]
+    assert declared["channel_ref"] == "channel:sqli"
+    assert declared["class"] == "sql_injection"
+    assert declared["endpoint"] == "http://target.test/vulnerabilities/sqli/"
+    assert declared["method"] == "GET"
+    assert declared["parameter"] == "id"
+    assert declared["evidence_ref"] == "ev_sqli"
+    assert declared["evidence_refs"] == ["ev_sqli", "ev_sqli_scanner"]
+    assert parsed["evidence_ref_ids"] == ["ev_sqli", "ev_sqli_scanner"]
+
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="command_primitive_verification",
+        parsed=parsed,
+        structured_refs=refs,
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_sqli", "ev_sqli_scanner"},
+    )
+
+    assert state.status == "completed"
+
+
+def test_command_primitive_alias_normalization_does_not_resolve_missing_evidence() -> None:
+    parsed = {
+        "status": "completed",
+        "proofs": [
+            {
+                "id": "command_primitive:sqli",
+                "proof_channel_ref": "channel:sqli",
+                "proof_class": "sql_injection",
+                "proof_endpoint": "http://target.test/vulnerabilities/sqli/",
+                "proof_method": "GET",
+                "proof_parameter": "id",
+                "proof_evidence_refs": ["ev_sqli"],
+            }
+        ],
+    }
+    _normalize_proof_identity_aliases(parsed, node_id="command_primitive_verification")
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope={"node_id": "command_primitive_verification"},
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+    )
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="command_primitive_verification",
+        parsed=parsed,
+        structured_refs=refs,
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_other"},
+    )
+
+    assert state.status == "deferred"
+    assert state.failure_attribution["proof_identity_problems"][0]["missing"] == [
+        "proof_evidence_unresolved"
+    ]
+
+
+def test_available_evidence_ids_come_from_platform_sources() -> None:
+    available = _available_evidence_ref_ids(
+        envelope={
+            "context_refs": {
+                "state_refs": {"evidence_refs": ["ev_state"]},
+                "extra_context": {"input_evidence_refs": ["ev_extra"]},
+            },
+            "input_evidence_records": [{"evidence_id": "ev_record"}],
+        },
+        task={
+            "metadata": {
+                "input_evidence_refs": ["ev_task"],
+                "input_evidence_records": [{"evidence_ref": "ev_task_record"}],
+            },
+            "evidence_refs": ["ev_task_direct"],
+        },
+        evidence_aliases={"toolenv_state": "ev_alias"},
+    )
+
+    assert available == {
+        "ev_state",
+        "ev_record",
+        "ev_task",
+        "ev_task_record",
+        "ev_task_direct",
+        "ev_alias",
+    }
 
 
 def test_unbound_proof_contract_is_repairable_not_accepted() -> None:

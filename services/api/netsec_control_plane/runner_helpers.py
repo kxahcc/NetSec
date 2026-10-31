@@ -6674,7 +6674,7 @@ _PROOF_IDENTITY_NODE_ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "command_primitive_verification": (
         "command_primitive_refs",
-        ("command_primitives", "command_primitive_proofs", "rce_proofs"),
+        ("command_primitives", "command_primitive_proofs", "rce_proofs", "proofs"),
     ),
     "l4_control_validation": (
         "l4_control_refs",
@@ -6700,6 +6700,138 @@ def _proof_identity_contract_rows(
         for key in list_keys:
             rows.extend(item for item in _dict_tuple(observation_updates.get(key)) if isinstance(item, dict))
     return rows
+
+
+def _normalize_proof_identity_aliases(
+    parsed: dict[str, Any],
+    *,
+    node_id: str,
+) -> None:
+    """Normalize equivalent proof fields the model already declared.
+
+    The output contract names ``class``/``url``/``method``/``parameter``, while
+    models often write the same facts with a ``proof_`` prefix.  Copying those
+    already-declared values into the canonical keys is schema normalization; no
+    field is inferred and no verdict is changed.
+    """
+
+    class_aliases = ("proof_class", "proof_category", "proof_vulnerability_type")
+    endpoint_aliases = ("proof_endpoint", "proof_url", "proof_target")
+    method_aliases = ("proof_method", "proof_http_method")
+    parameter_aliases = ("proof_parameter", "proof_param")
+    evidence_aliases = ("proof_evidence_ref", "proof_evidence_id")
+    evidence_list_aliases = ("proof_evidence_refs", "proof_evidence_ids")
+    channel_aliases = (
+        "proof_channel_ref",
+        "proof_candidate_ref",
+        "proof_hypothesis_ref",
+        "proof_work_order_ref",
+        "proof_channel_id",
+        "proof_channel_finding_id",
+        "proof_finding_id",
+    )
+    canonical_channel_keys = (
+        "channel_ref",
+        "candidate_ref",
+        "hypothesis_ref",
+        "work_order_ref",
+        "channel_id",
+        "channel_finding_id",
+        "finding_id",
+    )
+
+    def normalize_rows(rows: tuple[dict[str, Any], ...]) -> None:
+        for row in rows:
+            if not row.get("id") and row.get("proof_id"):
+                row["id"] = row["proof_id"]
+            for canonical, aliases in (
+                ("class", class_aliases),
+                ("endpoint", endpoint_aliases),
+                ("method", method_aliases),
+                ("parameter", parameter_aliases),
+                ("evidence_ref", evidence_aliases),
+            ):
+                if canonical in row:
+                    continue
+                value = next((row[alias] for alias in aliases if alias in row), None)
+                if value is not None:
+                    row[canonical] = value
+            if "evidence_ref" not in row:
+                evidence_list = next(
+                    (
+                        row[alias]
+                        for alias in (*evidence_list_aliases, "evidence_refs")
+                        if isinstance(row.get(alias), (list, tuple)) and row[alias]
+                    ),
+                    (),
+                )
+                evidence_values = _strings(evidence_list)
+                if evidence_values:
+                    row["evidence_ref"] = evidence_values[0]
+            if "evidence_refs" not in row:
+                evidence_list = next(
+                    (
+                        row[alias]
+                        for alias in evidence_list_aliases
+                        if isinstance(row.get(alias), (list, tuple)) and row[alias]
+                    ),
+                    (),
+                )
+                if evidence_list:
+                    row["evidence_refs"] = list(evidence_list)
+            if not any(key in row for key in canonical_channel_keys):
+                value = next((row[alias] for alias in channel_aliases if row.get(alias)), None)
+                if value:
+                    row["channel_ref"] = value
+
+    def original_rows(value: Any) -> tuple[Mapping[str, Any], ...]:
+        if isinstance(value, Mapping):
+            return (value,)
+        if isinstance(value, (list, tuple)):
+            return tuple(item for item in value if isinstance(item, Mapping))
+        return ()
+
+    node_config = _PROOF_IDENTITY_NODE_ROWS.get(node_id)
+    if node_config is None:
+        return
+    ref_key, list_keys = node_config
+    row_sources: list[tuple[dict[str, Any], tuple[str, ...]]] = [(parsed, (*list_keys, ref_key))]
+    observation_updates = parsed.get("observation_updates")
+    if isinstance(observation_updates, dict):
+        row_sources.append((observation_updates, (*list_keys, ref_key)))
+    for source, keys in row_sources:
+        if node_id == "command_primitive_verification":
+            proof_rows = list(original_rows(source.get("proofs")))
+            if proof_rows:
+                typed_rows = list(
+                    original_rows(source.get("command_primitives"))
+                    + original_rows(source.get("command_primitive_proofs"))
+                    + original_rows(source.get("rce_proofs"))
+                )
+                known_refs = {ref_token(row) for row in typed_rows if ref_token(row)}
+                typed_rows.extend(row for row in proof_rows if ref_token(row) not in known_refs)
+                source["command_primitives"] = typed_rows
+        for key in keys:
+            normalize_rows(original_rows(source.get(key)))
+    declared_evidence: list[str] = []
+    for source, keys in row_sources:
+        for key in keys:
+            for row in original_rows(source.get(key)):
+                for evidence_key in (
+                    "evidence_ref",
+                    "evidence_refs",
+                    "evidence_id",
+                    "evidence_ref_id",
+                    "proof_evidence_ref",
+                    "proof_evidence_refs",
+                    "proof_evidence_id",
+                    "proof_evidence_ids",
+                ):
+                    declared_evidence.extend(_proof_evidence_tokens(row.get(evidence_key)))
+    if declared_evidence:
+        parsed["evidence_ref_ids"] = list(
+            dict.fromkeys((*_strings(parsed.get("evidence_ref_ids")), *declared_evidence))
+        )
 
 
 def _bind_l3_candidate_rows_to_sole_work_order(
@@ -6755,7 +6887,15 @@ def _proof_identity_missing_fields(
     proof_class = next(
         (
             str(row.get(key) or "").strip()
-            for key in ("class", "category", "type", "vulnerability_type")
+            for key in (
+                "class",
+                "category",
+                "type",
+                "vulnerability_type",
+                "proof_class",
+                "proof_category",
+                "proof_vulnerability_type",
+            )
             if str(row.get(key) or "").strip()
         ),
         "",
@@ -6764,15 +6904,30 @@ def _proof_identity_missing_fields(
 
     if not is_vulnerability_class(class_alias(proof_class)):
         missing.append("proof_class")
-    if not any(str(row.get(key) or "").strip() for key in ("endpoint", "url", "target")):
-        missing.append("proof_endpoint")
-    if not str(row.get("method") or "").strip():
-        missing.append("proof_method")
-    if not any(key in row for key in ("parameter", "param")):
-        missing.append("proof_parameter")
     if not any(
         str(row.get(key) or "").strip()
-        for key in ("evidence_ref", "evidence_id", "evidence")
+        for key in ("endpoint", "url", "target", "proof_endpoint", "proof_url", "proof_target")
+    ):
+        missing.append("proof_endpoint")
+    if not any(
+        str(row.get(key) or "").strip()
+        for key in ("method", "proof_method", "proof_http_method")
+    ):
+        missing.append("proof_method")
+    if not any(key in row for key in ("parameter", "param", "proof_parameter", "proof_param")):
+        missing.append("proof_parameter")
+    if not any(
+        _proof_evidence_tokens(row.get(key))
+        for key in (
+            "evidence_ref",
+            "evidence_id",
+            "evidence",
+            "evidence_refs",
+            "proof_evidence_ref",
+            "proof_evidence_id",
+            "proof_evidence_refs",
+            "proof_evidence_ids",
+        )
     ):
         missing.append("proof_evidence_ref")
     if require_channel_ref and not any(
@@ -6785,6 +6940,13 @@ def _proof_identity_missing_fields(
             "channel_id",
             "channel_finding_id",
             "finding_id",
+            "proof_channel_ref",
+            "proof_candidate_ref",
+            "proof_hypothesis_ref",
+            "proof_work_order_ref",
+            "proof_channel_id",
+            "proof_channel_finding_id",
+            "proof_finding_id",
         )
     ):
         missing.append("proof_channel_ref")
@@ -6843,9 +7005,30 @@ def _enforce_proof_identity_contract(
         evidence_tokens = set().union(
             *(
                 _proof_evidence_tokens(row.get(key))
-                for key in ("evidence_ref", "evidence_id", "evidence")
+                for key in (
+                    "evidence_ref",
+                    "evidence_id",
+                    "evidence",
+                    "evidence_refs",
+                    "proof_evidence_ref",
+                    "proof_evidence_id",
+                    "proof_evidence_refs",
+                    "proof_evidence_ids",
+                )
             )
-        ) if any(key in row for key in ("evidence_ref", "evidence_id", "evidence")) else set()
+        ) if any(
+            _proof_evidence_tokens(row.get(key))
+            for key in (
+                "evidence_ref",
+                "evidence_id",
+                "evidence",
+                "evidence_refs",
+                "proof_evidence_ref",
+                "proof_evidence_id",
+                "proof_evidence_refs",
+                "proof_evidence_ids",
+            )
+        ) else set()
         if evidence_ref_ids and not evidence_tokens.intersection(evidence_ref_ids):
             missing.append("proof_evidence_unresolved")
         if missing:
@@ -6891,6 +7074,7 @@ def _normalize_node_contract(
     task: dict[str, Any],
     structured_refs: dict[str, Any],
     evidence_ref_ids: tuple[str, ...],
+    available_evidence_ref_ids: frozenset[str] | set[str] = frozenset(),
 ) -> None:
     """Apply node-id-specific contract checks to the shared state."""
     l2_category_tokens = _L2_CATEGORY_TOKENS
@@ -7710,6 +7894,7 @@ def _normalize_node_contract(
         proof_lane_rows = (
             *_dict_tuple(parsed.get("command_primitive_refs")),
             *_dict_tuple(parsed.get("command_primitives")),
+            *_dict_tuple(parsed.get("proofs")),
         )
     elif node_id == "l4_control_validation":
         proof_lane_rows = (
@@ -7962,7 +8147,7 @@ def _normalize_node_contract(
             parsed=parsed,
             structured_refs=structured_refs,
             envelope=envelope,
-            evidence_ref_ids=frozenset(evidence_ref_ids),
+        evidence_ref_ids=frozenset(available_evidence_ref_ids),
         )
 
 _APPLICABILITY_RECORD_KEYS = (
@@ -8120,6 +8305,33 @@ def _platform_subagent_usage_from_task(task: dict[str, Any]) -> list[dict[str, s
     return usage
 
 
+def _available_evidence_ref_ids(
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    evidence_aliases: Mapping[str, str] | None = None,
+) -> frozenset[str]:
+    """Evidence ids the platform can actually resolve for this node.
+
+    Model-declared ids remain declarations.  Proof identity resolution compares
+    them against this set so a row cannot make up an id and then cite itself.
+    """
+
+    context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    state_refs = context_refs.get("state_refs") if isinstance(context_refs.get("state_refs"), dict) else {}
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    values: list[Any] = [
+        *(_strings(state_refs.get("evidence_refs"))),
+        *(_strings(metadata.get("input_evidence_refs"))),
+        *(_strings(task.get("evidence_refs"))),
+        *(evidence_aliases or {}).values(),
+    ]
+    for records in (envelope.get("input_evidence_records"), metadata.get("input_evidence_records")):
+        for record in _dict_tuple(records):
+            values.extend(_strings(record.get("evidence_id") or record.get("evidence_ref")))
+    return frozenset(_strings(values))
+
+
 def _normalize_final_agent_response(
     parsed: dict[str, Any],
     *,
@@ -8160,6 +8372,7 @@ def _normalize_final_agent_response(
         node_id=node_id,
         envelope=envelope,
     )
+    _normalize_proof_identity_aliases(parsed, node_id=node_id)
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
     _drop_orphan_l3_candidate_refs(parsed, structured_refs)
     _bind_l3_candidate_rows_to_sole_work_order(parsed, node_id=node_id, envelope=envelope)
@@ -8195,6 +8408,11 @@ def _normalize_final_agent_response(
             continue
         evidence_ref_ids.extend(_strings(judgement.get("evidence_refs")))
     evidence_ref_ids = list(_dedupe_strings(evidence_ref_ids))
+    available_evidence_ref_ids = _available_evidence_ref_ids(
+        envelope=envelope,
+        task=task,
+        evidence_aliases=evidence_aliases,
+    )
     metadata: dict[str, Any] = {
         "agent_final_response_normalized": True,
         "agent_final_node_id": node_id,
@@ -8414,6 +8632,7 @@ def _normalize_final_agent_response(
         task=task,
         structured_refs=structured_refs,
         evidence_ref_ids=evidence_ref_ids,
+        available_evidence_ref_ids=available_evidence_ref_ids,
     )
 
 
@@ -11152,8 +11371,10 @@ _REF_OBJECT_FACT_KEYS: tuple[str, ...] = (
     "location",
     "method",
     "proof_type",
+    "proof_lane_id",
     "evidence",
     "evidence_ref",
+    "evidence_refs",
     "evidence_id",
     "name",
     "title",

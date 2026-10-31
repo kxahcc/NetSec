@@ -1538,6 +1538,7 @@ def _materialize_isolated_host_stage_task(
     run_id: str,
     node_id: str,
     reason: str,
+    input_evidence_refs: list[str] | None = None,
 ) -> dict:
     # 1.3A: host-stage node tasks are UI projections; execution is owned by
     # the persistent run-agent task.  Replay isolates one node by pointing the
@@ -1601,6 +1602,7 @@ def _materialize_isolated_host_stage_task(
                 "host_stage_run_agent": True,
                 "execution_owner": "agent_worker",
                 "recorded_replay_isolated_node": node_id,
+                "input_evidence_refs": list(input_evidence_refs or []),
             },
         },
     )
@@ -1642,6 +1644,7 @@ def _run_host_stage_recorded_replay(
         run_id=run_id,
         node_id=node_id,
         reason=f"unit test Host {node_id} recorded replay materialize",
+        input_evidence_refs=list(final_content.get("evidence_ref_ids") or []),
     )
     replay_path = tmp_path / f"{node_id}_replay.json"
     turns: list[dict] = []
