@@ -196,10 +196,16 @@ class TaskBoardExecutionAuthority:
                 if record.status.value
                 in {"succeeded", "budget_exhausted", "failed", "cancelled"}
             )
+            unstarted_host_run_ids = frozenset(
+                record.run_id
+                for record in self.store.list_host_runs(engagement_id)
+                if record.status.value == "prepared" and not record.execution_requested
+            )
             task, skipped_task_ids, reason = claimable_task_from_snapshot(
                 snapshot,
                 request,
                 terminal_host_run_ids=terminal_host_run_ids,
+                unstarted_host_run_ids=unstarted_host_run_ids,
             )
             if task is None:
                 self.record_claim_miss(

@@ -394,6 +394,33 @@ def test_waiting_agent_task_is_claimable_only_when_inbox_has_messages() -> None:
     assert skipped == ()
 
 
+def test_prepared_host_run_is_not_claimable_until_start() -> None:
+    task = _runtime_task(
+        task_id="task.host",
+        status="ready",
+        metadata={"execution_owner": "agent_worker"},
+    ).model_copy(update={"host_run_id": "run-prepared"})
+    claim = AgentRuntimeTaskClaimRequest(
+        agent_role="web_asset_intelligence",
+        worker_kind="subagent",
+        execution_owner="agent_worker",
+        worker_id="worker-1",
+        holder_id="holder-1",
+        ttl_seconds=1800,
+        actor_id="test",
+    )
+
+    claimed, skipped, reason = claimable_task_from_snapshot(
+        _runtime_snapshot((task,)),
+        claim,
+        unstarted_host_run_ids={"run-prepared"},
+    )
+
+    assert claimed is None
+    assert skipped == ("task.host",)
+    assert "no ready runtime task" in reason
+
+
 def test_agent_spawn_task_keeps_parent_lineage_and_normal_claimability() -> None:
     child = _runtime_task(task_id="task.sub", status="ready")
     child = child.model_copy(
