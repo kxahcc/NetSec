@@ -172,7 +172,7 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
     prepared = safe_int(metrics.get("prepared_host_run_count"), default=0)
     if (
         prepared == 0
-        and phase in _ACTIVE_PHASES
+        and phase in _POOL_KICKOFF_PHASES
         and not bool(row.get("ready_for_handoff"))
         and time.time() - _timestamp_epoch(row.get("created_at"))
         > _DAEMON_STALE_NO_HOST_ENGAGEMENT_SECONDS
@@ -186,10 +186,19 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
     if phase in _OPERATOR_REVIEW_PHASES:
         auto_handoff_ready = bool(row.get("ready_for_handoff")) and _row_risk_mode(row) == "open_mode"
         return bool(metrics.get("explicit_node_recovery") or auto_handoff_ready)
-    if phase == "asset_discovery" and str(
-        metrics.get("latest_graph_run_status") or ""
-    ).strip():
-        return False
+    if phase == "asset_discovery":
+        graph_status = str(metrics.get("latest_graph_run_status") or "").strip()
+        if graph_status:
+            fresh_waiting_worker = (
+                graph_status == "waiting_worker"
+                and (
+                    time.time() - _timestamp_epoch(row.get("created_at"))
+                    <= _DAEMON_STALE_NO_HOST_ENGAGEMENT_SECONDS
+                    or prepared > 0
+                    or bool(row.get("ready_for_handoff"))
+                )
+            )
+            return fresh_waiting_worker
     return True
 
 
