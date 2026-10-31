@@ -15,6 +15,9 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 
+_MAX_SPAWN_OBJECTIVE_CHARS = 4000
+
+
 class SubagentProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -97,6 +100,8 @@ def apply_profile_to_spawn(
     objective = requested_task.strip()
     if profile.objective_template:
         objective = f"{profile.objective_template.strip()}\n\nAgent task:\n{objective}"
+    if len(objective) > _MAX_SPAWN_OBJECTIVE_CHARS:
+        objective = objective[: _MAX_SPAWN_OBJECTIVE_CHARS - 3].rstrip() + "..."
     return {
         "name": requested_name.strip() or profile.name,
         "task": objective,

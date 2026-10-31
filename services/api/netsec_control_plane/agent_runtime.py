@@ -297,7 +297,7 @@ class AgentRuntimeTaskCreateRequest(BaseModel):
     graph_run_id: str = Field(default="", max_length=180)
     parent_mission_id: str = Field(default="", max_length=160)
     title: str = Field(min_length=1, max_length=180)
-    objective: str = Field(min_length=1, max_length=1200)
+    objective: str = Field(min_length=1, max_length=4000)
     phase: str | None = None
     worker_kind: AgentRuntimeWorkerKind | None = None
     parent_task_id: str | None = Field(default=None, max_length=160)
@@ -484,7 +484,7 @@ class AgentRuntimeTaskRetryRequest(BaseModel):
     branch_mode: Literal["retry", "resume", "fork"] = "retry"
     status: AgentRuntimeTaskStatus = "ready"
     title: str = Field(default="", max_length=180)
-    objective: str = Field(default="", max_length=1200)
+    objective: str = Field(default="", max_length=4000)
     next_action: str = Field(default="", max_length=1200)
     reason: str = Field(default="", max_length=800)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
