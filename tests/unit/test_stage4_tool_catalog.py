@@ -218,6 +218,29 @@ def test_defer_with_repair_actions_becomes_completed_unresolved() -> None:
     assert "unresolved" in out["summary"]
 
 
+def test_poc_defer_closes_as_terminal_unresolved_with_a_repair_plan() -> None:
+    normalized = {
+        "status": "deferred",
+        "summary": "strategy was not emitted",
+        "next_action": "let the judge inspect the evidence",
+        "repair_actions": ["emit_poc_strategy_refs"],
+        "evidence_ref_ids": [],
+        "failure_attribution": {"category": "strategy_selection", "blockers": ()},
+        "metadata": {},
+    }
+
+    out = _normalize_model_deferred_status(
+        normalized,
+        envelope={"node_id": "poc_strategy_selection", "risk_mode": "open_mode"},
+    )
+
+    assert out["status"] == "completed"
+    assert out["blocker"] == "poc_strategy_unresolved_terminal"
+    assert out["failure_attribution"]["blockers"] == (
+        "poc_strategy_unresolved_terminal",
+    )
+
+
 def test_defer_with_structured_output_invalid_stays_deferred_for_contract_retry() -> None:
     """Contract-invalid deferrals must NOT be mapped to terminal states.
 

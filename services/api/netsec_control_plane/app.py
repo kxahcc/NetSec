@@ -8130,6 +8130,7 @@ def _host_stage_node_unmet_contract_fields(node_id: str, state: Any) -> tuple[st
 _HOST_TERMINAL_BLOCKERS = frozenset({
     "repair_budget_exhausted",
     "coverage_downgraded",
+    "poc_strategy_unresolved_terminal",
     "host_runtime_failed",
     "host_runtime_cancelled",
     "host_checkpoint_unavailable",

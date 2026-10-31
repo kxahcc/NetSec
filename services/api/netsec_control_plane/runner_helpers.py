@@ -6033,12 +6033,18 @@ def _normalize_model_deferred_status(
         )
         return normalized
     # Otherwise: conclude with unresolved verdicts so the graph advances.
+    node_id = str((envelope or {}).get("node_id") or "").strip()
+    terminal_blocker = (
+        "poc_strategy_unresolved_terminal"
+        if node_id == "poc_strategy_selection"
+        else ""
+    )
     normalized["status"] = "completed"
-    normalized["blocker"] = ""
+    normalized["blocker"] = terminal_blocker
     normalized["failure_attribution"] = {
         **dict(normalized.get("failure_attribution") or {}),
         "category": "unresolved_with_repair",
-        "blockers": (),
+        "blockers": (terminal_blocker,) if terminal_blocker else (),
     }
     normalized["summary"] = str(normalized.get("summary") or "") + (
         " [通道以 unresolved 结论收口并携带修复计划；由证据评审决定后续处理，不再重放本节点。]"
