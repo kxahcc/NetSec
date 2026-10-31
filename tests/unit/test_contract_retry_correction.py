@@ -111,6 +111,29 @@ def test_channel_minimum_effort_retry_names_the_missing_row_fields() -> None:
     assert "repair_actions" in plan["correction"]
 
 
+def test_command_primitive_retry_names_the_required_top_level_keys() -> None:
+    plan = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ["command_primitive_refs_missing"],
+            },
+        },
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+
+    assert plan is not None
+    assert "top-level command_primitive_refs" in plan["correction"]
+    assert "channel_verdicts" in plan["correction"]
+    assert "attempted_alternatives" in plan["correction"]
+    assert "repair_actions" in plan["correction"]
+    assert "l3_channel_coverage" in plan["correction"]
+
+
 def test_channel_minimum_effort_retry_names_every_exact_handoff_channel() -> None:
     normalized = {
         "status": "deferred",

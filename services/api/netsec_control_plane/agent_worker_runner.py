@@ -7944,6 +7944,17 @@ def _contract_retry_plan(
     ]
     count_failure_list = ", ".join(count_contract_failures)
     previous_excerpt = _contract_previous_response_excerpt(normalized)
+    command_primitive_missing = "command_primitive_refs_missing" in blockers
+    command_primitive_correction = (
+        "Your previous response omitted the top-level command_primitive_refs key. "
+        "If a bounded proof confirmed a primitive, emit command_primitive_refs as "
+        "objects with id, channel_ref, proof_lane_id, class, url, method, parameter, "
+        "evidence_ref, and proof_type, and copy their evidence ids into evidence_ref_ids. "
+        "If no primitive was confirmed, emit command_primitive_refs as an empty list and "
+        "close every active channel with channel_verdicts: refuted rows need evidence_ref "
+        "plus attempted_alternatives; unresolved rows need concrete repair_actions. "
+        "Do not replace these top-level keys with l3_channel_coverage, repair_actions, or prose."
+    )
     # A retry that needs NEW target-facing observations (missing channel
     # verdicts, evidence refs, coverage) must allow tool calls: repair-only
     # mode disables tools, so the model can never produce the missing proof
@@ -8098,9 +8109,13 @@ def _contract_retry_plan(
             )
             if source_tools_used
             else (
-                f"Your previous response was rejected: {missing_hint}. Re-read "
-                "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
-                "do not restate the summary instead of the contract."
+                command_primitive_correction
+                if command_primitive_missing
+                else (
+                    f"Your previous response was rejected: {missing_hint}. Re-read "
+                    "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
+                    "do not restate the summary instead of the contract."
+                )
             )
             )
             )
