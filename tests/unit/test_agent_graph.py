@@ -394,6 +394,42 @@ def test_waiting_agent_task_is_claimable_only_when_inbox_has_messages() -> None:
     assert skipped == ()
 
 
+def test_exhausted_contract_repair_is_not_claimable() -> None:
+    task = _runtime_task(
+        task_id="task.repair",
+        status="ready",
+        metadata={
+            "contract_retry_summary": "command_primitive_refs_missing",
+            "contract_retries_exhausted": True,
+        },
+    )
+    claim = AgentRuntimeTaskClaimRequest(
+        agent_role="web_asset_intelligence",
+        worker_kind="subagent",
+        execution_owner="agent_worker",
+        worker_id="worker-1",
+        holder_id="holder-1",
+        ttl_seconds=1800,
+        actor_id="test",
+    )
+
+    claimed, skipped, reason = claimable_task_from_snapshot(
+        _runtime_snapshot((task,)),
+        claim,
+    )
+    assert claimed is None
+    assert skipped == ("task.repair",)
+    assert "no ready runtime task" in reason
+
+    task.metadata["contract_retries_exhausted"] = False
+    claimed, _skipped, _reason = claimable_task_from_snapshot(
+        _runtime_snapshot((task,)),
+        claim,
+    )
+    assert claimed is not None
+    assert claimed.task_id == "task.repair"
+
+
 def test_prepared_host_run_is_not_claimable_until_start() -> None:
     task = _runtime_task(
         task_id="task.host",

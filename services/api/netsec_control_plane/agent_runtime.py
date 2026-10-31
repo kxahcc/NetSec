@@ -1226,6 +1226,11 @@ def claimable_task_from_snapshot(
             # consumes no model turns.
             skipped.append(task.task_id)
             continue
+        if task.status == "ready" and bool(task.metadata.get("contract_retries_exhausted")):
+            # The bounded repair lane already spent its attempts.  A ready row
+            # must not turn that terminal repair state into another claim.
+            skipped.append(task.task_id)
+            continue
         if task.blockers:
             # ``ready`` means the graph has released the task; it does not
             # override an unresolved policy, runtime-start or evidence
@@ -1233,6 +1238,7 @@ def claimable_task_from_snapshot(
             # a stale/materialization race from bypassing a Human Gate.
             auto_retry_eligible = (
                 task.status == "ready"
+                and not bool(task.metadata.get("contract_retries_exhausted"))
                 and (
                     str(task.metadata.get("auto_continue_reason") or "").lower()
                     in {"web_output_contract_retry", "structured_output_contract_retry"}
@@ -1315,9 +1321,13 @@ def claimable_task_for_scheduler_tick(
         ):
             skipped.append(task.task_id)
             continue
+        if task.status == "ready" and bool(task.metadata.get("contract_retries_exhausted")):
+            skipped.append(task.task_id)
+            continue
         if task.blockers:
             auto_retry_eligible = (
                 task.status == "ready"
+                and not bool(task.metadata.get("contract_retries_exhausted"))
                 and (
                     str(task.metadata.get("auto_continue_reason") or "").lower()
                     in {"web_output_contract_retry", "structured_output_contract_retry"}
