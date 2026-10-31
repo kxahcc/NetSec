@@ -215,6 +215,9 @@ def test_budget_exhausted_same_node_rearm_stays_contract_only(monkeypatch) -> No
         metadata={
             "host_stage_node": "l3_safe_validation",
             "tool_budget_exhausted_force_final": True,
+            "node_budget_recovery": True,
+            "node_budget_recovery_reason": "graph_reopened_node_after_budget",
+            "node_budget_recovery_baseline_call_count": 0,
             "host_stage_node_model_call_count": {"l3_safe_validation": 6},
             "host_stage_node_uncached_tokens": {"l3_safe_validation": 50_000},
         },

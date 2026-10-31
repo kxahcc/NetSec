@@ -11445,7 +11445,13 @@ def _sync_host_stage_run_agent_after_graph(
             )
         except ValueError:
             recovery_started_at = None
-    if run_agent.metadata.get("node_budget_recovery") is True:
+    legacy_recovery_reason = str(
+        run_agent.metadata.get("node_budget_recovery_reason") or ""
+    ).strip()
+    legacy_graph_recovery = (
+        legacy_recovery_reason == "graph_reopened_node_after_budget"
+    )
+    if run_agent.metadata.get("node_budget_recovery") is True and not legacy_graph_recovery:
         recovery_node = str(run_agent.metadata.get("host_stage_node") or "").strip()
         if recovery_started_at is not None:
             latest_recovery_progress = _latest_host_stage_tool_loop_progress_event(
