@@ -17,6 +17,7 @@ from netsec_control_plane.agent_worker_daemon import (
     AgentWorkerDaemonConfig,
     _engagement_row_needs_polling,
     _is_closure_task,
+    _is_real_ready_task,
     _prioritize_explicit_recovery_rows,
     _row_structurally_finished,
 )
@@ -77,6 +78,18 @@ def test_operator_review_project_polls_only_for_explicit_recovery() -> None:
     assert _engagement_row_needs_polling(row) is False
     row["metrics"]["explicit_node_recovery"] = True
     assert _engagement_row_needs_polling(row) is True
+
+
+def test_exhausted_contract_repair_is_not_real_ready_work() -> None:
+    task = {
+        "task_id": "task.repair",
+        "status": "ready",
+        "metadata": {"contract_retries_exhausted": True},
+    }
+
+    assert _is_real_ready_task(task) is False
+    task["metadata"]["contract_retries_exhausted"] = False
+    assert _is_real_ready_task(task) is True
 
 
 def test_open_mode_stage1_summary_with_handoff_is_pollable() -> None:

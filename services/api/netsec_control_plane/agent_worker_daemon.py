@@ -121,6 +121,8 @@ def _is_real_ready_task(task: Any) -> bool:
         return False
     if str(metadata.get("execution_owner") or "").strip().lower() == "projection_only":
         return False
+    if bool(metadata.get("contract_retries_exhausted")):
+        return False
     return True
 
 
