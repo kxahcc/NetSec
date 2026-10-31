@@ -5905,12 +5905,16 @@ def _judgement_count_contract(
 
     declared_raw = parsed.get("judgement_counts")
     if not isinstance(declared_raw, dict):
-        return ("judgement_counts_missing",), actual, None
+        # The rows are the authoritative model output; counts are a derived
+        # summary. Do not spend a contract retry asking the model to restate
+        # arithmetic over its own rows.
+        return (), actual, dict(actual)
     declared: dict[str, int] = {}
     blockers: list[str] = []
     for key in _JUDGEMENT_COUNT_KEYS:
         if key not in declared_raw:
-            blockers.append(f"judgement_counts_missing:{key}")
+            # An omitted bucket is an explicit zero for this compact summary.
+            declared[key] = 0
             continue
         try:
             declared[key] = int(declared_raw[key])

@@ -300,7 +300,7 @@ def test_l3_contract_requires_exact_input_evidence_ids() -> None:
     assert "self_review" in policy
 
 
-def test_stage1_judge_count_mismatch_is_a_contract_retry_not_a_prose_guess() -> None:
+def test_stage1_judge_counts_are_derived_when_the_model_omits_the_summary() -> None:
     from netsec_control_plane.runner_helpers import _normalize_final_agent_response
 
     parsed = {
@@ -325,10 +325,11 @@ def test_stage1_judge_count_mismatch_is_a_contract_retry_not_a_prose_guess() -> 
         task={"task_id": "t-judge", "worker_kind": "evidence_judge", "metadata": {"input_evidence_refs": ["ev_1"]}},
     )
     blockers = [str(item) for item in ((normalized.get("failure_attribution") or {}).get("blockers") or [])]
-    assert "judgement_counts_missing" in blockers
-    assert (normalized.get("failure_attribution") or {}).get("category") == "structured_output_invalid"
+    assert not any(item.startswith("judgement_counts_") for item in blockers)
     assert normalized["metadata"]["judgement_counts_actual"]["accepted"] == 1
-    assert "emit_judgement_counts_matching_rows" in (normalized.get("metadata") or {}).get("repair_actions", [])
+    assert normalized["metadata"]["judgement_counts_declared"] == normalized["metadata"][
+        "judgement_counts_actual"
+    ]
 
 
 def test_host_judge_count_mismatch_covers_both_judgement_dialects() -> None:
