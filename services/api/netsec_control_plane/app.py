@@ -3993,6 +3993,44 @@ def _host_stage_proof_evidence_channels(state: HostPentestStageState) -> tuple[d
     )
 
 
+_HOST_STAGE_OBJECTIVE_CHANNEL_NODES = frozenset({
+    "web_attack_channel_review",
+    "web_existence_validation",
+    "web_access_validation",
+    "l2_hypothesis_generation",
+    "l3_safe_validation",
+    "poc_strategy_selection",
+    "command_primitive_verification",
+    "l4_control_validation",
+    "l5_impact_validation",
+    "host_evidence_judge",
+})
+
+
+def _host_stage_objective_channels(
+    state: HostPentestStageState,
+) -> tuple[dict[str, Any], ...]:
+    """Channels an explicitly scoped Host node is allowed to work.
+
+    No objectives means the run stays general.  Explicit objectives narrow the
+    proof lanes; ``host_context_bootstrap`` keeps the unfiltered handoff so the
+    model still sees target context while deciding what is in scope.
+    """
+
+    scope_objectives = str((state.metadata or {}).get("scope_objectives") or "")
+    if not scope_objectives:
+        return tuple(state.attack_channels)
+    objective_categories = {
+        class_alias(category)
+        for category in l2_required_categories(scope_objectives)
+    }
+    return tuple(
+        channel
+        for channel in state.attack_channels
+        if class_alias(str(channel.get("category") or "")) in objective_categories
+    )
+
+
 def _host_stage_channels_for_lane_stage(
     state: HostPentestStageState,
     stage: str,
@@ -9182,6 +9220,11 @@ def _host_stage_agent_execution_envelope(
     obligations: tuple[tuple[str, str], ...] = (),
     active_store: Any = None,
 ) -> AgentNodeExecutionEnvelope:
+    node_id = str(getattr(node, "node_id", "") or "")
+    if node_id in _HOST_STAGE_OBJECTIVE_CHANNEL_NODES:
+        state = state.model_copy(
+            update={"attack_channels": _host_stage_objective_channels(state)}
+        )
     context_plan_summary = _runtime_task_context_plan_summary(agent_context) if agent_context is not None else {}
     framework_summary = (
         _runtime_task_framework_assembly_summary(agent_context) if agent_context is not None else {}
@@ -9304,7 +9347,6 @@ def _host_stage_agent_execution_envelope(
                 active_store=active_store,
             )
             task_metadata.update(input_evidence_context)
-    node_id = str(getattr(node, "node_id", "") or "")
     proof_loop_nodes = {COMMAND_STAGE, L4_STAGE, L5_STAGE}
     candidate_context_nodes = {POC_STAGE, *proof_loop_nodes}
     if node_id in candidate_context_nodes and active_store is not None:
