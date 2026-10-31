@@ -7865,6 +7865,7 @@ def _normalize_final_agent_response(
     evidence_judgements = _normalize_evidence_judgement_schema(evidence_judgements)
     parsed["evidence_judgements"] = list(evidence_judgements)
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
+    _drop_orphan_l3_candidate_refs(parsed, structured_refs)
     _bind_l3_candidate_rows_to_sole_work_order(parsed, node_id=node_id, envelope=envelope)
     evidence_ref_ids = list(_strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs")))
     if not evidence_ref_ids:
@@ -9397,6 +9398,32 @@ def _replace_evidence_aliases(
         return item
 
     replace(value)
+
+
+def _drop_orphan_l3_candidate_refs(
+    parsed: dict[str, Any],
+    structured_refs: dict[str, Any],
+) -> None:
+    """Keep only candidate references backed by a structured l3 object.
+
+    The evidence-judgement normalization may synthesize a complete candidate
+    object from an accepted target-bound row. A model can also echo extra
+    string-only candidate ids; those have no usable identity and must not
+    outvote the complete object later in the proof-identity gate.
+    """
+
+    object_ids = {
+        str(row.get("id") or row.get("candidate_id") or "").strip()
+        for row in _dict_tuple(parsed.get("l3_candidates"))
+        if str(row.get("id") or row.get("candidate_id") or "").strip()
+    }
+    if not object_ids:
+        return
+    for key in ("l3_candidate_refs", "candidate_finding_refs"):
+        values = _strings(structured_refs.get(key))
+        structured_refs[key] = tuple(
+            value for value in values if value in object_ids
+        )
 
 
 def _tool_requires_confirmation(result: Any) -> bool:
