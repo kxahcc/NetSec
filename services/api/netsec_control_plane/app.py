@@ -11575,6 +11575,9 @@ def _sync_host_stage_run_agent_after_graph(
         state,
         events=reopen_events,
     )
+    current_node_waiting_worker = (
+        node_task_statuses.get(current_node) == "waiting_worker"
+    )
     if (
         not recovery_node
         and previous_force_final
@@ -11634,7 +11637,7 @@ def _sync_host_stage_run_agent_after_graph(
         "contract_repair_only": preserve_force_final or preserve_contract_repair,
         **input_evidence_context,
     }
-    if current_node_requires_reopen:
+    if current_node_requires_reopen or current_node_waiting_worker:
         target_metadata.update(
             {
                 "contract_failure_count": 0,
