@@ -4753,6 +4753,183 @@ def _accepted_l3_finding_is_target_backed(
     return False
 
 
+_L3_CANDIDATE_LIST_KEYS: tuple[str, ...] = (
+    "l3_candidate_refs",
+    "l3_candidates",
+    "candidates",
+    "validation_results",
+    "candidate_findings",
+)
+
+_L3_INPUT_BOUND_CLASSES: frozenset[str] = frozenset(
+    {
+        "auth",
+        "auth_bypass",
+        "command_injection",
+        "csrf",
+        "default_credentials",
+        "file_upload",
+        "path_traversal",
+        "sqli",
+        "xss",
+    }
+)
+
+
+def _target_identity(value: Any) -> str:
+    return str(value or "").strip().lower().rstrip("/")
+
+
+def _normalize_l3_candidate_identities(
+    parsed: dict[str, Any],
+    *,
+    node_id: str,
+    envelope: dict[str, Any],
+) -> None:
+    """Join the model's L3 declarations without inventing a verdict.
+
+    Models commonly split one finding across two structured rows: the candidate
+    object declares class/endpoint/method, while its evidence judgement declares
+    the target and evidence ids.  Treating those as unrelated leaves a real,
+    accepted finding without a stable proof identity.  This pass only joins fields
+    that already agree on class, endpoint and method; it never creates evidence or
+    promotes a different target.
+    """
+
+    if node_id != "l3_safe_validation":
+        return
+    containers: list[list[Any]] = [
+        parsed.get(key)  # type: ignore[list-item]
+        for key in _L3_CANDIDATE_LIST_KEYS
+        if isinstance(parsed.get(key), list)
+    ]
+    observation_updates = parsed.get("observation_updates")
+    if isinstance(observation_updates, dict):
+        containers.extend(
+            observation_updates.get(key)  # type: ignore[list-item]
+            for key in _L3_CANDIDATE_LIST_KEYS
+            if isinstance(observation_updates.get(key), list)
+        )
+    rows = [
+        row
+        for container in containers
+        for row in container
+        if isinstance(row, dict) and ref_token(row)
+    ]
+    if not rows:
+        return
+
+    channels = _envelope_attack_channels(envelope)
+    judgements = _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements"))
+    accepted_statuses = {
+        "accepted",
+        "confirmed",
+        "validated",
+        "supported",
+        "completed",
+        "verified",
+        "proven",
+    }
+    for row in rows:
+        row_class = class_alias(
+            row.get("class")
+            or row.get("category")
+            or row.get("vulnerability_type")
+            or row.get("cwe")
+            or ""
+        )
+        if row_class and row_class != str(row.get("class") or ""):
+            row["class"] = row_class
+        endpoint = _target_identity(
+            row.get("endpoint") or row.get("url") or row.get("target")
+        )
+        method = str(row.get("method") or "").strip().upper()
+        if endpoint and not any(row.get(key) for key in ("endpoint", "url", "target")):
+            row["endpoint"] = endpoint
+        if method:
+            row["method"] = method
+
+        matching_channels = [
+            channel
+            for channel in channels
+            if endpoint
+            and _target_identity(channel.get("url") or channel.get("target")) == endpoint
+            and (
+                not method
+                or str(channel.get("method") or "").strip().upper() == method
+            )
+        ]
+        distinct_channel_identities = {
+            str(channel.get("channel_id") or channel.get("finding_id") or "").strip()
+            for channel in matching_channels
+        } - {""}
+        if len(distinct_channel_identities) == 1 and not any(
+            str(row.get(key) or "").strip()
+            for key in ("channel_ref", "candidate_ref", "hypothesis_ref", "work_order_ref")
+        ):
+            channel = matching_channels[0]
+            row["channel_ref"] = str(
+                channel.get("channel_id") or channel.get("finding_id") or ""
+            ).strip()
+            if not any(key in row for key in ("parameter", "param")):
+                row["parameter"] = str(
+                    channel.get("param") or channel.get("parameter") or ""
+                ).strip()
+
+        if not any(row.get(key) for key in ("evidence_ref", "evidence_id", "evidence")):
+            matching_judgements = []
+            for judgement in judgements:
+                if str(judgement.get("status") or judgement.get("judgement") or "").strip().lower() not in accepted_statuses:
+                    continue
+                judgement_class = class_alias(
+                    judgement.get("class")
+                    or judgement.get("category")
+                    or judgement.get("vulnerability_class")
+                    or judgement.get("cwe")
+                    or ""
+                )
+                shape = judgement.get("shape") if isinstance(judgement.get("shape"), dict) else {}
+                judgement_endpoint = _target_identity(
+                    judgement.get("endpoint")
+                    or judgement.get("url")
+                    or judgement.get("target")
+                    or shape.get("target")
+                )
+                judgement_method = str(
+                    judgement.get("method") or shape.get("method") or ""
+                ).strip().upper()
+                if row_class and judgement_class and row_class != judgement_class:
+                    continue
+                if endpoint and judgement_endpoint and endpoint != judgement_endpoint:
+                    continue
+                if method and judgement_method and method != judgement_method:
+                    continue
+                evidence_refs = list(
+                    dict.fromkeys(
+                        _proof_evidence_tokens(
+                            judgement.get("evidence_ref_id")
+                            or judgement.get("evidence_ref")
+                            or judgement.get("evidence_refs")
+                            or judgement.get("evidence_id")
+                        )
+                    )
+                )
+                if len(evidence_refs) == 1:
+                    matching_judgements.append(evidence_refs[0])
+            matching_judgements = list(dict.fromkeys(matching_judgements))
+            if len(matching_judgements) == 1:
+                row["evidence_ref"] = matching_judgements[0]
+
+        if not any(
+            str(row.get(key) or "").strip()
+            for key in ("channel_ref", "candidate_ref", "hypothesis_ref", "work_order_ref")
+        ):
+            row["channel_ref"] = "candidate:" + ref_token(row).removeprefix("candidate:")
+        if not any(key in row for key in ("parameter", "param")):
+            if row_class not in _L3_INPUT_BOUND_CLASSES and method:
+                row["parameter"] = ""
+
+
 def _proof_confirmed_channel_keys(
     parsed: dict[str, Any],
     structured_refs: dict[str, Any],
@@ -7956,6 +8133,11 @@ def _normalize_final_agent_response(
     parsed["evidence_judgements"] = list(evidence_judgements)
     evidence_judgements = _normalize_evidence_judgement_schema(evidence_judgements)
     parsed["evidence_judgements"] = list(evidence_judgements)
+    _normalize_l3_candidate_identities(
+        parsed,
+        node_id=node_id,
+        envelope=envelope,
+    )
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
     _drop_orphan_l3_candidate_refs(parsed, structured_refs)
     _bind_l3_candidate_rows_to_sole_work_order(parsed, node_id=node_id, envelope=envelope)

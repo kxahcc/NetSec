@@ -26,6 +26,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     _accepted_l3_finding_is_target_backed,
     _enforce_proof_identity_contract,
     _l3_coverage_problems,
+    _normalize_l3_candidate_identities,
     _structured_refs_from_response,
 )
 from netsec_control_plane.store import AgentEventView  # noqa: E402
@@ -375,6 +376,99 @@ def test_accepted_l3_finding_requires_class_target_evidence_and_observation() ->
 
     parsed["evidence_judgements"][0]["information_source"] = "knowledge"
     assert not _accepted_l3_finding_is_target_backed(parsed, ("ev_sqli_delta",))
+
+
+def test_l3_candidate_and_judgement_rows_are_joined_by_exact_identity() -> None:
+    channel = {
+        "channel_id": "obligation:web:input:http://target.test/login.php:POST:form:username,password:auth",
+        "category": "auth",
+        "url": "http://target.test/login.php",
+        "method": "POST",
+        "param": "username,password",
+    }
+    parsed = {
+        "l3_candidate_refs": [
+            {
+                "candidate_id": "l3_sqli",
+                "cwe": "CWE-89",
+                "endpoint": "http://target.test/login.php",
+                "method": "POST",
+                "title": "SQL injection in the login form",
+            },
+            {
+                "candidate_id": "l3_bak",
+                "cwe": "CWE-538",
+                "endpoint": "http://target.test/login.php.bak",
+                "method": "GET",
+                "title": "Unauthenticated source disclosure",
+            },
+        ],
+        "evidence_judgements": [
+            {
+                "status": "accepted",
+                "cwe": "CWE-89",
+                "evidence_ref_id": "ev_sqli",
+                "evidence_refs": ["ev_sqli", "ev_sqli_second"],
+                "shape": {
+                    "target": "http://target.test/login.php",
+                    "method": "POST",
+                },
+            },
+            {
+                "status": "accepted",
+                "cwe": "CWE-538",
+                "evidence_ref_id": "ev_bak",
+                "shape": {
+                    "target": "http://target.test/login.php.bak",
+                    "method": "GET",
+                },
+            },
+        ],
+    }
+
+    _normalize_l3_candidate_identities(
+        parsed,
+        node_id="l3_safe_validation",
+        envelope={"context_refs": {"attack_channels": [channel]}},
+    )
+
+    sqli, backup = parsed["l3_candidate_refs"]
+    assert sqli["class"] == "sqli"
+    assert sqli["channel_ref"] == channel["channel_id"]
+    assert sqli["parameter"] == "username,password"
+    assert sqli["evidence_ref"] == "ev_sqli"
+    assert backup["class"] == "info_disclosure"
+    assert backup["channel_ref"] == "candidate:l3_bak"
+    assert backup["parameter"] == ""
+    assert backup["evidence_ref"] == "ev_bak"
+
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope={
+            "node_id": "l3_safe_validation",
+            "context_refs": {"attack_channels": [channel]},
+        },
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+    )
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=tuple(parsed["evidence_judgements"]),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed=parsed,
+        structured_refs=refs,
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_sqli", "ev_bak"},
+    )
+    assert state.status == "completed"
 
 
 def test_l4_and_l5_merge_into_one_target_bound_finding() -> None:
