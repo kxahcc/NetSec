@@ -124,6 +124,60 @@ class TaskBoardExecutionAuthority:
             normalized = normalized.removeprefix("langgraph://checkpoint/")
         return normalized.strip("/")
 
+    def _reconcile_host_run_agent_checkpoint(
+        self,
+        engagement_id: str,
+        task: AgentRuntimeTask,
+        *,
+        core_checkpoint_id: str,
+        actor_id: str,
+    ) -> AgentRuntimeTask:
+        """Refresh a stale task projection from the owning ExecutionCore.
+
+        The execution core owns graph checkpoints.  The task board is a
+        materialized handshake and can briefly carry the checkpoint from the
+        previous graph pass when a pass completes and re-arms its worker.  A
+        hard mismatch rejection leaves a permanently ready task that every worker
+        claim rejects, so the authoritative core id is written back before the
+        lease instead of allowing the projection to deadlock the run.
+        """
+
+        metadata = dict(task.metadata) if isinstance(task.metadata, dict) else {}
+        previous = str(metadata.get("checkpoint_id") or "").strip()
+        metadata.update(
+            {
+                "checkpoint_id": core_checkpoint_id,
+                "checkpoint_refs": [f"langgraph://checkpoint/{core_checkpoint_id}"],
+                "checkpoint_reconciled_from": previous,
+                "checkpoint_reconciled_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        reconciled = task.model_copy(update={"metadata": metadata})
+        emit_control_plane_event(
+            self.store,
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=actor_id,
+            run_id=task.host_run_id,
+            mission_id=task.mission_id or None,
+            conversation_id=task.conversation_id or None,
+            graph_run_id=task.graph_run_id or None,
+            payload={
+                "authority": "execution_core_checkpoint_reconcile",
+                "task_id": task.task_id,
+                "previous_checkpoint_id": previous,
+                "update": {
+                    "status": task.status,
+                    "metadata": {
+                        "checkpoint_id": core_checkpoint_id,
+                        "checkpoint_refs": [f"langgraph://checkpoint/{core_checkpoint_id}"],
+                        "checkpoint_reconciled_from": previous,
+                    },
+                },
+            },
+        )
+        return reconciled
+
     def claim_next(
         self,
         engagement_id: str,
@@ -176,10 +230,18 @@ class TaskBoardExecutionAuthority:
                     or self._normalize_checkpoint_id(core_checkpoint_id)
                     != self._normalize_checkpoint_id(checkpoint_id)
                 ):
-                    raise ContractViolation(
-                        "host_stage_run_agent_checkpoint_mismatch: task metadata "
-                        "does not match the owning ExecutionCore checkpoint"
+                    if not core_checkpoint_id:
+                        raise ContractViolation(
+                            "host_stage_run_agent_requires_execution_core_checkpoint: "
+                            "the owning ExecutionCore has no durable checkpoint"
+                        )
+                    task = self._reconcile_host_run_agent_checkpoint(
+                        engagement_id,
+                        task,
+                        core_checkpoint_id=str(core_checkpoint_id),
+                        actor_id=request.actor_id,
                     )
+                    checkpoint_id = str(core_checkpoint_id)
                 checkpoint_verified = True
             leased_task = task_with_lease(
                 task,

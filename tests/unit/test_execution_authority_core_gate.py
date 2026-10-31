@@ -228,7 +228,7 @@ def test_host_run_agent_claim_records_durable_checkpoint() -> None:
     assert response.event.payload["execution_core_checkpoint_id"] == "checkpoint-core-gate"
 
 
-def test_host_run_agent_checkpoint_must_match_owning_core() -> None:
+def test_host_run_agent_checkpoint_is_reconciled_from_owning_core() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(
         EngagementCreateRequest(engagement_id="eng-core-gate", root_domains=("example.test",))
@@ -252,8 +252,15 @@ def test_host_run_agent_checkpoint_must_match_owning_core() -> None:
     )
     authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
 
-    with pytest.raises(ContractViolation, match="checkpoint_mismatch"):
-        authority.claim_next(engagement.engagement_id, _claim_request())
+    response = authority.claim_next(engagement.engagement_id, _claim_request())
+
+    assert response.claimed is True
+    assert response.task is not None
+    assert response.task.metadata["checkpoint_id"] == "checkpoint-owning-core"
+    assert response.task.metadata["checkpoint_reconciled_from"] == "checkpoint-stale"
+    assert response.event is not None
+    assert response.event.payload["execution_core_checkpoint_id"] == "checkpoint-owning-core"
+    assert response.event.payload["execution_core_checkpoint_verified"] is True
 
 
 def test_host_run_agent_checkpoint_match_is_audited() -> None:
