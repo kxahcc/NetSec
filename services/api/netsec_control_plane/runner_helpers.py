@@ -9763,7 +9763,13 @@ def _replace_evidence_aliases(
 
     def replace(item: Any) -> Any:
         if isinstance(item, str):
-            return aliases.get(item, item)
+            token = item.strip()
+            alias_token = token
+            if token.startswith("netsec://tool-result-envelope/"):
+                alias_token = token.rsplit("/", 1)[-1]
+            elif token.startswith("ev:"):
+                alias_token = token[len("ev:"):]
+            return aliases.get(token, aliases.get(alias_token, item))
         if isinstance(item, list):
             return [replace(child) for child in item]
         if isinstance(item, tuple):

@@ -10079,6 +10079,21 @@ def test_web_verdict_normalization_keeps_coverage_and_evidence_strict() -> None:
     assert parsed["channel_verdicts"][0]["evidence_ref"] == "ev-tool-canonical"
     assert parsed["channel_verdicts"][0]["evidence_refs"] == ("ev-tool-canonical",)
 
+    parsed["evidence_judgements"] = [
+        {
+            "evidence_ref": "netsec://tool-result-envelope/toolenv_observation",
+            "status": "accepted",
+        }
+    ]
+    _replace_evidence_aliases(
+        parsed,
+        {"toolenv_observation": "ev_tool_canonical"},
+    )
+    assert (
+        parsed["evidence_judgements"][0]["evidence_ref"]
+        == "ev_tool_canonical"
+    )
+
 
 def test_endpoint_closure_assessment_does_not_require_an_agent_context() -> None:
     from unittest.mock import MagicMock
