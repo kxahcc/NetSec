@@ -6834,10 +6834,10 @@ def _normalize_proof_identity_aliases(
     """
 
     class_aliases = ("proof_class", "proof_category", "proof_vulnerability_type")
-    endpoint_aliases = ("proof_endpoint", "proof_url", "proof_target")
+    endpoint_aliases = ("proof_endpoint", "proof_url", "proof_target", "target", "url")
     method_aliases = ("proof_method", "proof_http_method")
     parameter_aliases = ("proof_parameter", "proof_param")
-    evidence_aliases = ("proof_evidence_ref", "proof_evidence_id")
+    evidence_aliases = ("proof_evidence_ref", "proof_evidence_id", "probe_ref", "evidence_envelope")
     evidence_list_aliases = ("proof_evidence_refs", "proof_evidence_ids")
     channel_aliases = (
         "proof_channel_ref",
@@ -6847,6 +6847,7 @@ def _normalize_proof_identity_aliases(
         "proof_channel_id",
         "proof_channel_finding_id",
         "proof_finding_id",
+        "channel",
     )
     canonical_channel_keys = (
         "channel_ref",
@@ -6860,8 +6861,13 @@ def _normalize_proof_identity_aliases(
 
     def normalize_rows(rows: tuple[dict[str, Any], ...]) -> None:
         for row in rows:
-            if not row.get("id") and row.get("proof_id"):
-                row["id"] = row["proof_id"]
+            if not row.get("id"):
+                id_alias = next(
+                    (row[alias] for alias in ("proof_id", "loop_id") if alias in row),
+                    None,
+                )
+                if id_alias is not None:
+                    row["id"] = id_alias
             for canonical, aliases in (
                 ("class", class_aliases),
                 ("endpoint", endpoint_aliases),
@@ -6944,6 +6950,8 @@ def _normalize_proof_identity_aliases(
                     "proof_evidence_refs",
                     "proof_evidence_id",
                     "proof_evidence_ids",
+                    "probe_ref",
+                    "evidence_envelope",
                 ):
                     declared_evidence.extend(_proof_evidence_tokens(row.get(evidence_key)))
     if declared_evidence:
@@ -7045,6 +7053,8 @@ def _proof_identity_missing_fields(
             "proof_evidence_id",
             "proof_evidence_refs",
             "proof_evidence_ids",
+            "probe_ref",
+            "evidence_envelope",
         )
     ):
         missing.append("proof_evidence_ref")
@@ -7065,6 +7075,7 @@ def _proof_identity_missing_fields(
             "proof_channel_id",
             "proof_channel_finding_id",
             "proof_finding_id",
+            "channel",
         )
     ):
         missing.append("proof_channel_ref")
@@ -7132,6 +7143,8 @@ def _enforce_proof_identity_contract(
                     "proof_evidence_id",
                     "proof_evidence_refs",
                     "proof_evidence_ids",
+                    "probe_ref",
+                    "evidence_envelope",
                 )
             )
         ) if any(
@@ -7145,6 +7158,8 @@ def _enforce_proof_identity_contract(
                 "proof_evidence_id",
                 "proof_evidence_refs",
                 "proof_evidence_ids",
+                "probe_ref",
+                "evidence_envelope",
             )
         ) else set()
         if evidence_ref_ids and not evidence_tokens.intersection(evidence_ref_ids):
@@ -8060,7 +8075,7 @@ def _normalize_node_contract(
             for action in state.repair_actions
             if str(action).startswith("downgrade_to_evidence_only:")
         )
-        if not proof_refs and downgrade_actions and evidence_bound:
+        if downgrade_actions and evidence_bound:
             state.metadata["downgraded_to_evidence_only"] = True
             state.summary = _localized(
                 envelope,
@@ -8272,7 +8287,7 @@ def _normalize_node_contract(
                 }
                 state.blocker = state.blocker or judge_feedback["blockers"][0]
 
-    if node_id in _PROOF_IDENTITY_NODE_ROWS:
+    if node_id in _PROOF_IDENTITY_NODE_ROWS and not state.metadata.get("downgraded_to_evidence_only"):
         _enforce_proof_identity_contract(
             state,
             node_id=node_id,
@@ -10354,6 +10369,8 @@ def _replace_evidence_aliases(
         "evidence_refs",
         "evidence_ref_ids",
         "basis_refs",
+        "probe_ref",
+        "evidence_envelope",
     }
 
     def replace(item: Any) -> Any:

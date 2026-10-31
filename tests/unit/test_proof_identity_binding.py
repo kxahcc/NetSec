@@ -397,6 +397,57 @@ def test_top_level_decision_downgrade_is_recognized() -> None:
     ]
 
 
+def test_l4_real_shape_probe_ref_and_evidence_envelope_survive_normalization() -> None:
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "concluded_evidence_only",
+            "decision": "downgrade_to_evidence_only",
+            "summary": "control delta is absent",
+            "l4_control_refs": [
+                {
+                    "loop_id": "l4_login_control_loop",
+                    "channel": "auth/login.php SQLi bypass",
+                    "target": "http://target.test/login.php",
+                    "probe_ref": "toolenv_probe",
+                    "control_delta": "none",
+                    "feedback_verdict": "control_holds_not_bypassed",
+                }
+            ],
+            "command_primitive_refs": [
+                {
+                    "ref": "cmd_login_probe",
+                    "evidence_envelope": "toolenv_probe",
+                }
+            ],
+        },
+        message={"role": "assistant", "content": "evidence-only downgrade"},
+        envelope={
+            "node_id": "l4_control_validation",
+            "response_language": "en-US",
+            "context_refs": {
+                "attack_channels": [
+                    {
+                        "finding_id": "candidate:login",
+                        "channel_id": "obligation:web:input:login",
+                        "url": "http://target.test/login.php",
+                    }
+                ]
+            },
+        },
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+        evidence_aliases={"toolenv_probe": "ev_probe"},
+    )
+
+    assert normalized["status"] == "completed"
+    assert normalized["metadata"]["downgraded_to_evidence_only"] is True
+    assert "ev_probe" in normalized["metadata"]["evidence_ref_ids"]
+    assert any(
+        action.startswith("downgrade_to_evidence_only:")
+        for action in normalized["repair_actions"]
+    )
+    assert normalized["metadata"]["l4_control_refs"]
+
+
 def test_unbound_proof_contract_is_repairable_not_accepted() -> None:
     state = _FinalResponseState(
         status="completed",
