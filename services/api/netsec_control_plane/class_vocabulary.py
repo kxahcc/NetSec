@@ -227,6 +227,7 @@ CWE_CLASSES: dict[str, str] = {
     "cwe_352": "csrf",
     "cwe_434": "file_upload",
     "cwe_502": "deserialization",
+    "cwe_538": "info_disclosure",
     "cwe_548": "info_disclosure",
     "cwe_564": "sqli",
     "cwe_601": "open_redirect",

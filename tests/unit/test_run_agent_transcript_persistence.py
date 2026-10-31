@@ -8,11 +8,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _bound_persisted_turns,
+    _evidence_alias_for_envelope,
     _initial_evidence_artifacts_and_reads,
     _is_run_agent_task,
+    _load_persisted_evidence_aliases,
     _load_persisted_evidence_records,
     _load_persisted_tool_loop_turns,
     _persist_run_agent_transcript,
+    _toolenv_aliases_for_evidence_ids,
 )
 from netsec_control_plane.runner_helpers import _estimate_llm_request_tokens  # noqa: E402
 
@@ -169,6 +172,7 @@ def test_context_compaction_replaces_the_persisted_baseline() -> None:
         evidence_artifacts={
             "ev-new": {"artifact_uri": "artifacts/new.json", "artifact_hash": "sha256:new"}
         },
+        evidence_aliases={"toolenv_old": "ev-old"},
     )
 
     persisted = client.posts[0][1]["metadata"]["persisted_tool_loop_transcript"]
@@ -176,6 +180,9 @@ def test_context_compaction_replaces_the_persisted_baseline() -> None:
     assert client.posts[0][1]["metadata"]["persisted_tool_loop_evidence_records"] == {
         "ev-old": {"artifact_uri": "artifacts/old.json", "artifact_hash": "sha256:old"},
         "ev-new": {"artifact_uri": "artifacts/new.json", "artifact_hash": "sha256:new"}
+    }
+    assert client.posts[0][1]["metadata"]["persisted_tool_loop_evidence_aliases"] == {
+        "toolenv_old": "ev-old"
     }
 
 
@@ -214,6 +221,53 @@ def test_persisted_evidence_is_replayable_and_already_read() -> None:
         "artifact_hash": "sha256:good",
     }
     assert reads == {"ev-good"}
+
+
+def test_persisted_evidence_aliases_survive_claim_boundaries() -> None:
+    task = _run_agent_task()
+    task["metadata"]["persisted_tool_loop_evidence_aliases"] = {
+        "toolenv_valid": "ev_tool_valid",
+        "not-a-tool-envelope": "ev_ignored",
+        "toolenv_bad_target": "not-an-evidence-id",
+    }
+
+    assert _load_persisted_evidence_aliases(task) == {
+        "toolenv_valid": "ev_tool_valid"
+    }
+
+
+def test_tool_envelope_alias_prefers_the_observation_artifact_id() -> None:
+    output_hash = "a" * 64
+    envelope_id, evidence_id = _evidence_alias_for_envelope(
+        {
+            "envelope_id": "toolenv_observation",
+            "output_hash": f"sha256:{output_hash}",
+            "evidence_refs": [
+                {"evidence_id": "ev_parser_declared"},
+                {"evidence_id": f"ev_tool_{output_hash[:24]}"},
+            ],
+        }
+    )
+
+    assert envelope_id == "toolenv_observation"
+    assert evidence_id == f"ev_tool_{output_hash[:24]}"
+
+
+def test_tool_envelope_alias_can_be_rebuilt_from_observation_evidence_ids() -> None:
+    digest = "0123456789abcdef01234567"
+
+    aliases = _toolenv_aliases_for_evidence_ids(
+        (
+            "evidence_web_surface_ignored",
+            f"ev_tool_{digest}",
+            f"ev_tool_subagent:worker:{digest}",
+        )
+    )
+
+    assert aliases == {
+        f"toolenv_{digest[:20]}": f"ev_tool_{digest}",
+        f"toolenv_subagent:worker:{digest[:20]}": f"ev_tool_subagent:worker:{digest}",
+    }
 
 
 def test_bound_persisted_turns_drops_oldest_pairs() -> None:

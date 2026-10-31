@@ -814,6 +814,8 @@ _PERSISTED_SENT_MESSAGE_SHAS_KEY = "persisted_tool_loop_sent_message_shas"
 _PERSISTED_SENT_MESSAGE_HEADS_KEY = "persisted_tool_loop_sent_message_heads"
 _PERSISTED_EVIDENCE_RECORDS_KEY = "persisted_tool_loop_evidence_records"
 _MAX_PERSISTED_EVIDENCE_RECORDS = 256
+_PERSISTED_EVIDENCE_ALIASES_KEY = "persisted_tool_loop_evidence_aliases"
+_MAX_PERSISTED_EVIDENCE_ALIASES = 256
 #: Chunk shas of the system message.  The per-message sha only says "this
 #: claim-invariant message changed"; the heads only cover the first 120 chars
 # (measured r13: both heads were byte-identical while the message differed).
@@ -928,6 +930,90 @@ def _load_persisted_evidence_records(task: dict[str, Any]) -> dict[str, dict[str
             "artifact_hash": artifact_hash,
         }
     return records
+
+
+def _load_persisted_evidence_aliases(task: dict[str, Any]) -> dict[str, str]:
+    """Load the stable alias map used by evidence citations across claims.
+
+    A ToolResultEnvelope id is a valid handle while its result is in the
+    transcript, but the EvidenceStore records the underlying ``ev_*`` id.  A
+    later claim can still cite the envelope from the retained transcript, so the
+    alias must survive the claim boundary or replay downgrades a real artifact
+    to ``record_missing``.
+    """
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    raw = metadata.get(_PERSISTED_EVIDENCE_ALIASES_KEY)
+    if not isinstance(raw, dict):
+        return {}
+    aliases: dict[str, str] = {}
+    for envelope_id, evidence_id in raw.items():
+        source = str(envelope_id or "").strip()
+        target = str(evidence_id or "").strip()
+        if source.startswith("toolenv_") and target.startswith(("ev_tool_", "evidence_", "ev_")):
+            aliases[source] = target
+    return dict(list(aliases.items())[:_MAX_PERSISTED_EVIDENCE_ALIASES])
+
+
+def _evidence_alias_for_envelope(envelope: Mapping[str, Any]) -> tuple[str, str]:
+    """Return the primary ``(toolenv_id, evidence_id)`` alias for one result."""
+
+    envelope_id = str(envelope.get("envelope_id") or "").strip()
+    if not envelope_id.startswith("toolenv_"):
+        return "", ""
+    evidence_ids = tuple(
+        str(ref.get("evidence_id") or ref.get("evidence_ref") or "").strip()
+        for ref in (
+            *(envelope.get("evidence_refs") or ()),
+            *(envelope.get("observation_evidence_refs") or ()),
+        )
+        if isinstance(ref, Mapping)
+        and str(ref.get("evidence_id") or ref.get("evidence_ref") or "").strip()
+    )
+    if not evidence_ids:
+        return "", ""
+    output_hash = str(envelope.get("output_hash") or "").strip()
+    hash_token = output_hash.removeprefix("sha256:")[:24]
+    preferred = next(
+        (
+            evidence_id
+            for evidence_id in evidence_ids
+            if evidence_id.startswith("ev_tool_") and hash_token and evidence_id.endswith(hash_token)
+        ),
+        "",
+    )
+    return envelope_id, preferred or evidence_ids[0]
+
+
+def _toolenv_aliases_for_evidence_ids(
+    evidence_ids: Iterable[str],
+) -> dict[str, str]:
+    """Rebuild envelope aliases from the observation evidence id format.
+
+    ToolResultEnvelope ids and their observation evidence ids share the output
+    hash prefix (``toolenv_<hash[:20]>`` and ``ev_tool_<hash[:24]>``).  Older
+    persisted runs have the evidence record but predate the persisted alias map,
+    so this structural reconstruction repairs their citations without guessing
+    a vulnerability conclusion.
+    """
+
+    aliases: dict[str, str] = {}
+    for raw_evidence_id in evidence_ids:
+        evidence_id = str(raw_evidence_id or "").strip()
+        if not evidence_id.startswith("ev_tool_"):
+            continue
+        suffix = evidence_id[len("ev_tool_"):]
+        namespace, separator, digest = suffix.rpartition(":")
+        if separator:
+            if len(digest) < 20:
+                continue
+            envelope_id = f"toolenv_{namespace}:{digest[:20]}"
+        else:
+            if len(digest) < 20:
+                continue
+            envelope_id = f"toolenv_{digest[:20]}"
+        aliases[envelope_id] = evidence_id
+    return aliases
 
 
 def _initial_evidence_artifacts_and_reads(
@@ -1140,6 +1226,7 @@ def _persist_run_agent_transcript(
     *,
     replace_previous: bool = False,
     evidence_artifacts: Mapping[str, Mapping[str, str]] | None = None,
+    evidence_aliases: Mapping[str, str] | None = None,
 ) -> None:
     """Persist the claim's volatile block plus its new turns for the next claim.
 
@@ -1170,6 +1257,14 @@ def _persist_run_agent_transcript(
         }
     persisted_evidence = dict(
         list(persisted_evidence.items())[:_MAX_PERSISTED_EVIDENCE_RECORDS]
+    )
+    persisted_aliases = _load_persisted_evidence_aliases(task)
+    for envelope_id, evidence_id in (evidence_aliases or {}).items():
+        if not str(envelope_id).startswith("toolenv_") or not str(evidence_id).strip():
+            continue
+        persisted_aliases[str(envelope_id)] = str(evidence_id).strip()
+    persisted_aliases = dict(
+        list(persisted_aliases.items())[:_MAX_PERSISTED_EVIDENCE_ALIASES]
     )
     combined = previous_turns + new_turns
     if not combined:
@@ -1215,6 +1310,7 @@ def _persist_run_agent_transcript(
                     ).hexdigest()[:16],
                     _PERSISTED_SENT_PROMPT_CHARS_KEY: len(sent_prompt),
                     _PERSISTED_EVIDENCE_RECORDS_KEY: persisted_evidence,
+                    _PERSISTED_EVIDENCE_ALIASES_KEY: persisted_aliases,
                     _PERSISTED_SENT_MESSAGE_SHAS_KEY: [
                         hashlib.sha256(
                             json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -1816,7 +1912,8 @@ def _run_claimed_task_impl(
     degradation: dict[str, Any] | None = None
     claimed_tool_ids: set[str] = set()
     successful_tool_ids: set[str] = set()
-    evidence_aliases: dict[str, str] = {}
+    evidence_aliases = _load_persisted_evidence_aliases(task)
+    evidence_aliases.update(_toolenv_aliases_for_evidence_ids(evidence_artifacts))
     route_meta: dict[str, Any] | None = None
     final_status = "deferred"
     final_summary = ""
@@ -2784,6 +2881,7 @@ def _run_claimed_task_impl(
                 _transcript_context_ceiling(provider_meta),
                 replace_previous=claim_context_compacted,
                 evidence_artifacts=evidence_artifacts,
+                evidence_aliases=evidence_aliases,
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -2913,6 +3011,7 @@ def _run_claimed_task_impl(
                 _transcript_context_ceiling(provider_meta),
                 replace_previous=claim_context_compacted,
                 evidence_artifacts=evidence_artifacts,
+                evidence_aliases=evidence_aliases,
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -3036,6 +3135,7 @@ def _run_claimed_task_impl(
                 _transcript_context_ceiling(provider_meta),
                 replace_previous=claim_context_compacted,
                 evidence_artifacts=evidence_artifacts,
+                evidence_aliases=evidence_aliases,
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -3784,21 +3884,9 @@ def _run_claimed_task_impl(
             tool_records.append(call_record)
             if envelope_payload:
                 envelopes.append(envelope_payload)
-                envelope_id = str(envelope_payload.get("envelope_id") or "").strip()
-                for evidence_ref in (
-                    *(envelope_payload.get("evidence_refs") or ()),
-                    *(envelope_payload.get("observation_evidence_refs") or ()),
-                ):
-                    if not isinstance(evidence_ref, dict):
-                        continue
-                    evidence_id = str(
-                        evidence_ref.get("evidence_id")
-                        or evidence_ref.get("evidence_ref")
-                        or ""
-                    ).strip()
-                    if envelope_id and evidence_id:
-                        evidence_aliases[envelope_id] = evidence_id
-                        break
+                envelope_id, evidence_id = _evidence_alias_for_envelope(envelope_payload)
+                if envelope_id and evidence_id:
+                    evidence_aliases[envelope_id] = evidence_id
                 for evidence_id, located in artifact_index_from_envelopes([envelope_payload]).items():
                     evidence_artifacts.setdefault(evidence_id, located)
                     turn_evidence_ids.add(str(evidence_id))
@@ -4225,6 +4313,7 @@ def _run_claimed_task_impl(
         _transcript_context_ceiling(provider_meta),
         replace_previous=claim_context_compacted,
         evidence_artifacts=evidence_artifacts,
+        evidence_aliases=evidence_aliases,
     )
 
     return AgentWorkerTaskSummary(

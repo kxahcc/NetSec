@@ -23,7 +23,9 @@ from netsec_control_plane.app_helpers import (  # noqa: E402
 )
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     _FinalResponseState,
+    _accepted_l3_finding_is_target_backed,
     _enforce_proof_identity_contract,
+    _l3_coverage_problems,
     _structured_refs_from_response,
 )
 from netsec_control_plane.store import AgentEventView  # noqa: E402
@@ -240,6 +242,139 @@ def test_l3_accepts_a_work_order_bound_validated_evidence_ref() -> None:
     )
 
     assert state.status == "completed"
+
+
+def test_proof_identity_accepts_a_known_cwe_as_its_canonical_class() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed={
+            "l3_candidates": [
+                {
+                    "id": "l3_sqli",
+                    "channel_ref": "obligation:web:input:sqli",
+                    "class": "CWE-89",
+                    "url": "http://target.test/item",
+                    "method": "GET",
+                    "parameter": "id",
+                    "evidence_ref": "ev_sqli",
+                }
+            ]
+        },
+        structured_refs={"l3_candidate_refs": ("l3_sqli",)},
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_sqli"},
+    )
+
+    assert state.status == "completed"
+
+
+def test_confirmed_verdict_covers_context_channel_without_promoting_it() -> None:
+    channel = {
+        "channel_id": "obligation:web:endpoint:http://target.test/:GET::apache_detect",
+        "finding_id": "finding_apache",
+        "category": "apache-detect",
+        "url": "http://target.test/",
+        "method": "GET",
+        "param": "",
+    }
+    parsed = {
+        "channel_verdicts": [
+            {
+                "channel_id": channel["channel_id"],
+                "verdict": "confirmed",
+                "evidence_ref": "ev_apache_banner",
+                "reason": "The response carries the observed server banner.",
+            }
+        ]
+    }
+    envelope = {
+        "node_id": "l3_safe_validation",
+        "context_refs": {"attack_channels": [channel]},
+    }
+
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope=envelope,
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+    )
+
+    assert _l3_coverage_problems(
+        envelope,
+        parsed,
+        refs,
+        [],
+    ) == []
+    assert refs.get("l3_candidate_refs", ()) == ()
+    assert parsed.get("l3_candidates") is None
+
+
+def test_confirmed_verdict_materializes_only_a_vulnerability_candidate() -> None:
+    channel = {
+        "channel_id": "obligation:web:input:http://target.test/item:GET:query:id:sqli",
+        "finding_id": "candidate_sqli",
+        "category": "sqli",
+        "url": "http://target.test/item",
+        "method": "GET",
+        "param": "id",
+    }
+    parsed = {
+        "channel_verdicts": [
+            {
+                "channel_id": channel["channel_id"],
+                "verdict": "confirmed",
+                "class": "sql_injection",
+                "evidence_ref": "ev_sqli_delta",
+                "reason": "A quote-mark request pair produced a database error delta.",
+            }
+        ]
+    }
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope={
+            "node_id": "l3_safe_validation",
+            "context_refs": {"attack_channels": [channel]},
+        },
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+    )
+
+    rows = parsed["l3_candidates"]
+    assert len(rows) == 1
+    assert rows[0]["channel_ref"] == channel["channel_id"]
+    assert rows[0]["class"] == "sql_injection"
+    assert rows[0]["method"] == "GET"
+    assert rows[0]["parameter"] == "id"
+    assert rows[0]["evidence_ref"] == "ev_sqli_delta"
+    assert refs["l3_candidate_refs"] == (rows[0]["id"],)
+
+
+def test_accepted_l3_finding_requires_class_target_evidence_and_observation() -> None:
+    parsed = {
+        "evidence_judgements": [
+            {
+                "evidence_refs": ["ev_sqli_delta"],
+                "status": "accepted",
+                "information_source": "observation",
+                "claim_kind": "finding",
+                "cwe": "CWE-89",
+            }
+        ]
+    }
+
+    assert _accepted_l3_finding_is_target_backed(parsed, ("ev_sqli_delta",))
+
+    parsed["evidence_judgements"][0]["information_source"] = "knowledge"
+    assert not _accepted_l3_finding_is_target_backed(parsed, ("ev_sqli_delta",))
 
 
 def test_l4_and_l5_merge_into_one_target_bound_finding() -> None:

@@ -4663,6 +4663,96 @@ def _channel_verdict_coverage_keys(verdicts: Any) -> tuple[set[str], set[str]]:
     return refuted, unresolved
 
 
+def _confirmed_channel_verdict_keys(verdicts: Any) -> set[str]:
+    """Channel identities covered by an evidence-bound confirmed verdict.
+
+    Confirmation is a model decision, but it is still a channel verdict.  The
+    proof-identity gate separately requires a complete candidate object for any
+    vulnerability-class confirmation; observation-only channels can close with
+    the verdict and evidence without being promoted into a vulnerability.
+    """
+
+    confirmed: set[str] = set()
+    if not isinstance(verdicts, (list, tuple)):
+        return confirmed
+    for item in verdicts:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
+            continue
+        if not any(
+            str(item.get(key) or "").strip()
+            for key in ("evidence_ref", "evidence_refs", "evidence_id")
+        ):
+            continue
+        channel_id = str(
+            item.get("channel_id")
+            or item.get("channel_finding_id")
+            or item.get("channel")
+            or item.get("finding_id")
+            or item.get("work_order_ref")
+            or ""
+        ).strip().lower()
+        if not channel_id:
+            continue
+        confirmed.add(channel_id)
+        normalized = _proof_channel_normalized_token(channel_id)
+        if normalized:
+            confirmed.add(normalized)
+    return confirmed
+
+
+def _accepted_l3_finding_is_target_backed(
+    parsed: dict[str, Any],
+    evidence_ref_ids: Sequence[str],
+) -> bool:
+    """Whether the model accepted at least one class conclusion on real evidence.
+
+    This is not a promotion supplied by the platform.  It lets L3 retain named
+    coverage gaps and continue when replay can resolve a target-bound finding,
+    instead of spending more turns restating the same judgement until every
+    context observation has a separate verdict.
+    """
+
+    available = {str(ref).strip() for ref in evidence_ref_ids if str(ref).strip()}
+    if not available:
+        return False
+    accepted = {
+        "accepted",
+        "confirmed",
+        "validated",
+        "supported",
+        "completed",
+        "verified",
+        "proven",
+    }
+    from .class_vocabulary import is_vulnerability_class
+
+    for row in _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements")):
+        if str(row.get("information_source") or "observation").strip().lower() != "observation":
+            continue
+        if str(row.get("claim_kind") or "").strip().lower() != "finding":
+            continue
+        if str(row.get("status") or row.get("decision") or "").strip().lower() not in accepted:
+            continue
+        class_signal = str(
+            row.get("class")
+            or row.get("category")
+            or row.get("vulnerability_class")
+            or ""
+        ).strip()
+        if not is_vulnerability_class(class_signal) and not str(row.get("cwe") or "").upper().startswith("CWE-"):
+            continue
+        cited = {
+            token
+            for key in ("evidence_ref", "evidence_refs", "evidence_id", "evidence")
+            for token in _proof_evidence_tokens(row.get(key))
+        }
+        if cited & available:
+            return True
+    return False
+
+
 def _proof_confirmed_channel_keys(
     parsed: dict[str, Any],
     structured_refs: dict[str, Any],
@@ -4810,7 +4900,8 @@ def _l3_coverage_problems(
     refuted = _strings(parsed.get("refuted_refs") or structured_refs.get("refuted_refs"))
     refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
     refuted_keys, unresolved_keys = _channel_verdict_coverage_keys(parsed.get("channel_verdicts"))
-    verdict_keys = refuted_keys | unresolved_keys
+    confirmed_keys = _confirmed_channel_verdict_keys(parsed.get("channel_verdicts"))
+    verdict_keys = refuted_keys | unresolved_keys | confirmed_keys
     row_coverage_keys: set[str] = set()
     for row in _dict_tuple(
         parsed.get("l3_candidates")
@@ -6473,7 +6564,7 @@ def _proof_identity_missing_fields(
     )
     from .class_vocabulary import is_vulnerability_class
 
-    if not is_vulnerability_class(proof_class):
+    if not is_vulnerability_class(class_alias(proof_class)):
         missing.append("proof_class")
     if not any(str(row.get(key) or "").strip() for key in ("endpoint", "url", "target")):
         missing.append("proof_endpoint")
@@ -7581,9 +7672,10 @@ def _normalize_node_contract(
     if node_id in {"web_access_validation", "l3_safe_validation"} and state.status == "completed":
         l3_problems = _l3_coverage_problems(envelope, parsed, structured_refs, state.repair_actions)
         if l3_problems:
-            has_leveled_evidence = bool(structured_refs.get("l3_candidate_refs")) and bool(
-                _strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs"))
-            )
+            has_leveled_evidence = (
+                bool(structured_refs.get("l3_candidate_refs"))
+                and bool(_strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs")))
+            ) or _accepted_l3_finding_is_target_backed(parsed, evidence_ref_ids)
             if has_leveled_evidence:
                 # A confirmed, target-backed candidate is enough to continue the
                 # proof loop. Uncovered channels stay visible as named gaps and
@@ -8379,10 +8471,17 @@ def _structured_refs_from_response(
     # Confirmed channel verdicts carry target-bound evidence refs; fold them
     # into the node refs so a verdict-only model response still routes the
     # run forward instead of silently dropping the validated channels.
+    envelope_channels = _envelope_attack_channels(envelope)
     for verdict in _dict_tuple(parsed.get("channel_verdicts")):
         if str(verdict.get("verdict") or "").strip().lower() != "confirmed":
             continue
-        confirmed_ref = str(verdict.get("evidence_ref") or verdict.get("evidence_id") or "").strip()
+        evidence_refs = _strings(
+            verdict.get("evidence_refs")
+            or verdict.get("evidence_ref")
+            or verdict.get("evidence_id")
+            or verdict.get("evidence")
+        )
+        confirmed_ref = evidence_refs[0] if evidence_refs else ""
         if confirmed_ref:
             refs["web_existence_refs"].append(confirmed_ref)
             credential_accepted = (
@@ -8398,6 +8497,80 @@ def _structured_refs_from_response(
                 refs["web_access_refs"].append(confirmed_ref)
             if credential_accepted:
                 refs["credential_accepted_refs"].append(confirmed_ref)
+            if node_id == "l3_safe_validation":
+                channel_ids = {
+                    str(verdict.get(key) or "").strip().lower()
+                    for key in (
+                        "channel_id",
+                        "channel_finding_id",
+                        "channel",
+                        "finding_id",
+                        "work_order_ref",
+                    )
+                    if str(verdict.get(key) or "").strip()
+                }
+                matching_channel = next(
+                    (
+                        channel
+                        for channel in envelope_channels
+                        if channel_ids
+                        & {
+                            str(channel.get("channel_id") or "").strip().lower(),
+                            str(channel.get("finding_id") or "").strip().lower(),
+                        }
+                    ),
+                    {},
+                )
+                proof_class = str(
+                    verdict.get("class")
+                    or verdict.get("category")
+                    or verdict.get("vulnerability_class")
+                    or matching_channel.get("category")
+                    or ""
+                ).strip()
+                from .class_vocabulary import is_vulnerability_class
+
+                if matching_channel and is_vulnerability_class(proof_class):
+                    channel_ref = str(matching_channel.get("channel_id") or "").strip()
+                    candidate_ref = _stable_ref(
+                        "candidate",
+                        envelope,
+                        task,
+                        node_id,
+                        "confirmed-channel",
+                        channel_ref,
+                    )
+                    candidate_rows = parsed.get("l3_candidates")
+                    if not isinstance(candidate_rows, list):
+                        candidate_rows = []
+                        parsed["l3_candidates"] = candidate_rows
+                    if not any(
+                        isinstance(row, dict) and ref_token(row) == candidate_ref
+                        for row in candidate_rows
+                    ):
+                        candidate_rows.append(
+                            {
+                                "id": candidate_ref,
+                                "channel_ref": channel_ref,
+                                "class": proof_class,
+                                "url": str(matching_channel.get("url") or "").strip(),
+                                "method": str(matching_channel.get("method") or "").strip(),
+                                "parameter": str(
+                                    matching_channel.get("param")
+                                    or matching_channel.get("parameter")
+                                    or ""
+                                ).strip(),
+                                "evidence_ref": confirmed_ref,
+                                "summary": str(
+                                    verdict.get("reason")
+                                    or verdict.get("summary")
+                                    or verdict.get("description")
+                                    or ""
+                                ).strip(),
+                            }
+                        )
+                    refs["l3_candidate_refs"].append(candidate_ref)
+                    refs["candidate_finding_refs"].append(candidate_ref)
     for key in ("l3_candidate_refs", "validation_refs"):
         values = _ref_strings(parsed.get(key))
         refs["l3_candidate_refs"].extend(values)
@@ -8714,7 +8887,7 @@ def _structured_refs_from_response(
                         {
                             "id": candidate_ref,
                             "channel_ref": channel_id,
-                            "class": str(
+                            "class": class_alias(
                                 judgement.get("class")
                                 or judgement.get("vuln_class")
                                 or matching_channel.get("category")
