@@ -14442,6 +14442,17 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             for run in host_runs
         ):
             return
+        with runtime.report_writer_single_flight_guard:
+            writer_lock = runtime.report_writer_single_flight.setdefault(
+                engagement_id,
+                threading.Lock(),
+            )
+        if writer_lock.locked():
+            # A content-changing event can arrive while the current direct
+            # writer is still inside its model call.  Queueing another task and
+            # thread for the same engagement is redundant; the current writer's
+            # dossier is rebuilt from the event store at call time.
+            return
         task_id = f"task.report.writer.{engagement_id}"
         existing = runtime.active_store.list_events(engagement_id)
         if any(
@@ -14556,6 +14567,27 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                     f"[report-writer] background run failed {engagement_id}: {type(exc).__name__}: {exc}",
                     flush=True,
                 )
+                try:
+                    emit_control_plane_event(
+                        runtime.active_store,
+                        engagement_id,
+                        event_type="agent_runtime.task_updated",
+                        actor=actor_id,
+                        payload={
+                            "task_id": task_id,
+                            "update": {
+                                "status": "deferred",
+                                "blockers": ["report_writer_background_failed"],
+                                "next_action": "retry_report_writer_after_reading_the_error",
+                                "metadata": {
+                                    "report_writer_completed": False,
+                                    "report_writer_status": "background_failed",
+                                },
+                            },
+                        },
+                    )
+                except Exception:  # noqa: BLE001 - preserve the original failure
+                    pass
 
         threading.Thread(
             target=_run_report_writer_direct,
@@ -14780,13 +14812,23 @@ def _is_report_maintenance_event(event: Any) -> bool:
     event_type = str(getattr(event, "event_type", "") or "")
     if event_type.startswith("report."):
         return True
+    if event_type.startswith("agent_runtime.report_writer_"):
+        return True
     if event_type in _REPORT_WATERMARK_PLUMBING_EVENTS:
         return True
     payload = getattr(event, "payload", None)
     if not isinstance(payload, Mapping):
         return False
+    task_id = str(payload.get("task_id") or "").strip()
+    if task_id.startswith("task.report.writer."):
+        # A direct writer run emits task/model lifecycle events for the same
+        # engagement while it is working.  Counting those as new content makes
+        # the writer re-open its own gate after every model call.
+        return True
     task = payload.get("task")
     if isinstance(task, Mapping):
+        if str(task.get("task_id") or "").startswith("task.report.writer."):
+            return True
         # The flag lives in the task's metadata, not on the task itself -- reading it from the
         # top level is why the first version of this rule let the writer re-open its own gate.
         metadata = task.get("metadata")

@@ -128,6 +128,38 @@ def test_scheduler_plumbing_does_not_move_the_watermark(monkeypatch) -> None:
     )
 
 
+def test_report_writer_lifecycle_does_not_reopen_its_own_watermark(monkeypatch) -> None:
+    engagement = "eng-writer-own-events"
+    store = _Store()
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    store.events.extend(
+        [
+            _Event(
+                "agent_runtime.task_updated",
+                "ev_report_task_updated",
+                {"task_id": f"task.report.writer.{engagement}"},
+            ),
+            _Event(
+                "agent_runtime.model_call_completed",
+                "ev_report_model",
+                {"task_id": f"task.report.writer.{engagement}"},
+            ),
+            _Event(
+                "agent_runtime.report_writer_deferred",
+                "ev_report_deferred",
+            ),
+        ]
+    )
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert len(_ThreadStub.launched) == 1
+
+
 def test_a_fact_event_still_moves_the_watermark(monkeypatch) -> None:
     engagement = "eng-writer-4"
     store = _Store()
