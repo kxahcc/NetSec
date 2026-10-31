@@ -4134,19 +4134,16 @@ def _run_claimed_task_impl(
         )
         bounded_stage1 = claim_worker_kind in _BOUNDED_STAGE1_WORKER_KINDS
         already_forced_final = bool(task_metadata.get("tool_budget_exhausted_force_final"))
-        within_total_budget = total_turns_consumed < config.max_total_turns_per_task
         service_handler_or_host_stage = (
             str(task_metadata.get("source") or "") == "agent_framework_service_handler"
             or bool(task_metadata.get("host_stage_run_agent"))
             or bool(task_metadata.get("host_stage_node"))
         )
-        if within_total_budget and service_handler_or_host_stage and auto_continue_count >= 1:
-            # Service handlers and Host stage nodes must not auto-continue
-            # indefinitely when the model produces no tool/final progress.
-            # Treat the turn cap as a repairable failure so the task releases
-            # its lease and the bounded auto-retry path can decide next steps.
-            within_total_budget = False
-        if within_total_budget and bounded_stage1 and not already_forced_final:
+        within_total_budget = total_turns_consumed < config.max_total_turns_per_task
+        contract_only_segment = bounded_stage1 or (
+            service_handler_or_host_stage and auto_continue_count >= 1
+        )
+        if within_total_budget and contract_only_segment and not already_forced_final:
             # Bounded stage-1 workers must not replay tool loops: the next
             # segment runs contract-repair-only (tools disabled), which is one
             # cheap finalization attempt instead of another multi-turn probe.
