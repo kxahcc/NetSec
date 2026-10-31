@@ -11533,6 +11533,7 @@ def _validate_subagent_result_contract(
     result_summary: str,
     findings: tuple[str, ...],
     final_recommendations: tuple[str, ...],
+    evidence_refs: tuple[str, ...] = (),
 ) -> list[str]:
     # 2.2: lightweight, explicit completion contract validated by the control
     # plane (mirrors structured-output contracts elsewhere in the product).
@@ -11550,6 +11551,44 @@ def _validate_subagent_result_contract(
         if missing:
             errors.append(
                 f"every finding must include prefix {prefix!r}; {len(missing)} finding(s) lack it"
+            )
+    def normalized_ref(value: Any) -> str:
+        text = str(value or "").strip()
+        if text.startswith("ev_tool_subagent:"):
+            return text[len("ev_tool_") :]
+        return text
+
+    actual_refs = {normalized_ref(ref) for ref in evidence_refs if str(ref or "").strip()}
+    for finding in findings:
+        text = str(finding or "").strip()
+        if not text.startswith("evidence:"):
+            continue
+        try:
+            row = json.loads(text[len("evidence:") :])
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        verdict = str(row.get("verdict") or row.get("status") or "").strip().lower()
+        if verdict not in {"confirmed", "accepted", "validated"}:
+            continue
+        row_refs = {
+            normalized_ref(ref)
+            for ref in (
+                row.get("evidence_ref_ids")
+                or row.get("evidence_refs")
+                or row.get("evidence_ref")
+                or row.get("evidence_id")
+                or ()
+            )
+            if str(ref or "").strip()
+        }
+        if not row_refs:
+            errors.append("confirmed subagent findings must cite evidence_ref_ids")
+            continue
+        if not row_refs.intersection(actual_refs):
+            errors.append(
+                "confirmed subagent findings must cite at least one actual child-namespace evidence ref"
             )
     return errors
 

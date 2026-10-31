@@ -697,6 +697,7 @@ def register_engagement_agent_graph_routes(
                 result_summary=request.result_summary,
                 findings=request.findings,
                 final_recommendations=request.final_recommendations,
+                evidence_refs=request.evidence_refs,
             )
             if contract_errors:
                 raise StarletteHTTPException(
