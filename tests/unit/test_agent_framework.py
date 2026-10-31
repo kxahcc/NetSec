@@ -10162,6 +10162,7 @@ def test_l3_accepts_evidence_judgement_wrapper_with_rows() -> None:
         {
             "status": "completed",
             "summary": "SQL injection was confirmed.",
+            "evidence_ref_ids": ["ev-tool-sqli"],
             "evidence_judgements": {
                 "judgement_counts": {
                     "accepted": 1,
@@ -10176,6 +10177,7 @@ def test_l3_accepts_evidence_judgement_wrapper_with_rows() -> None:
                 "rows": [
                     {
                         "evidence_ref": "ev-tool-sqli",
+                        "channel_id": "channel:sqli",
                         "judgement": "accepted",
                         "shape": "union_data_extraction",
                         "cwe": "CWE-89",
@@ -10191,6 +10193,24 @@ def test_l3_accepts_evidence_judgement_wrapper_with_rows() -> None:
             "agent_role": "host_pentest",
             "node_id": "l3_safe_validation",
             "response_language": "en-US",
+            "context_refs": {
+                "attack_channels": [
+                    {
+                        "channel_id": "channel:sqli",
+                        "category": "sqli",
+                        "url": "http://example.test/search?q=1",
+                        "method": "GET",
+                        "param": "q",
+                    },
+                    {
+                        "channel_id": "channel:xss",
+                        "category": "xss",
+                        "url": "http://example.test/search?q=1",
+                        "method": "GET",
+                        "param": "q",
+                    },
+                ]
+            },
         },
         task={
             "task_id": "task-l3-wrapper",
@@ -10201,6 +10221,8 @@ def test_l3_accepts_evidence_judgement_wrapper_with_rows() -> None:
 
     assert normalized["metadata"]["l3_candidate_refs"]
     assert len(normalized["evidence_judgements"]) == 1
+    assert normalized["status"] == "completed"
+    assert "channel:xss" in normalized["metadata"]["l3_coverage_gaps"]
 
 
 def test_proof_node_refutation_requires_bound_evidence() -> None:

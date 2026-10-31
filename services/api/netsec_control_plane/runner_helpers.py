@@ -7581,23 +7581,58 @@ def _normalize_node_contract(
     if node_id in {"web_access_validation", "l3_safe_validation"} and state.status == "completed":
         l3_problems = _l3_coverage_problems(envelope, parsed, structured_refs, state.repair_actions)
         if l3_problems:
-            state.status = "deferred"
-            state.summary = _localized(
-                envelope,
-                f"Host {node_id} 有渠道未给出 L3 裁决：" + "、".join(l3_problems[:6]) + "。",
-                f"Host {node_id} left channels without L3 verdicts: " + "; ".join(l3_problems[:6]) + ".",
+            has_leveled_evidence = bool(structured_refs.get("l3_candidate_refs")) and bool(
+                _strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs"))
             )
-            state.next_action = "emit_l3_verdict_for_every_channel"
-            state.failure_attribution = {
-                **state.failure_attribution,
-                "category": "structured_output_invalid",
-                "blockers": _dedupe_strings(
-                    (*_strings(state.failure_attribution.get("blockers")), "l3_channel_coverage_incomplete")
-                ),
-                "unverdict_channels": list(l3_problems[:10]),
-            }
-            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_l3_verdict_for_every_channel")))
-            state.blocker = state.blocker or "l3_channel_coverage_incomplete"
+            if has_leveled_evidence:
+                # A confirmed, target-backed candidate is enough to continue the
+                # proof loop. Uncovered channels stay visible as named gaps and
+                # can be repaired later; making the whole node fail until every
+                # channel is restated in one JSON object deadlocks on real runs.
+                state.metadata["l3_coverage_gaps"] = list(l3_problems[:32])
+                state.summary = (
+                    state.summary.rstrip(". ")
+                    + _localized(
+                        envelope,
+                        "；已保留明确 L3 覆盖缺口：" + "、".join(l3_problems[:6]) + "。",
+                        "; named L3 coverage gaps retained: "
+                        + "; ".join(l3_problems[:6])
+                        + ".",
+                    )
+                )
+                state.repair_actions = list(
+                    _dedupe_strings(
+                        (
+                            *state.repair_actions,
+                            "continue_with_named_l3_coverage_gaps",
+                            "repair_uncovered_l3_channels_after_confirmation",
+                        )
+                    )
+                )
+            else:
+                state.status = "deferred"
+                state.summary = _localized(
+                    envelope,
+                    f"Host {node_id} 有渠道未给出 L3 裁决：" + "、".join(l3_problems[:6]) + "。",
+                    f"Host {node_id} left channels without L3 verdicts: "
+                    + "; ".join(l3_problems[:6])
+                    + ".",
+                )
+                state.next_action = "emit_l3_verdict_for_every_channel"
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings(
+                        (*_strings(state.failure_attribution.get("blockers")), "l3_channel_coverage_incomplete")
+                    ),
+                    "unverdict_channels": list(l3_problems[:10]),
+                }
+                state.repair_actions = list(
+                    _dedupe_strings(
+                        (*state.repair_actions, "emit_l3_verdict_for_every_channel")
+                    )
+                )
+                state.blocker = state.blocker or "l3_channel_coverage_incomplete"
 
     if node_id == "host_evidence_judge":
         judge_feedback = _evidence_judge_feedback(state.evidence_judgements)
@@ -8637,6 +8672,72 @@ def _structured_refs_from_response(
             candidate_ref = ref or _stable_ref("candidate", envelope, task, node_id, json.dumps(judgement, sort_keys=True))
             refs["l3_candidate_refs"].append(candidate_ref)
             refs["candidate_finding_refs"].append(candidate_ref)
+            if node_id == "l3_safe_validation":
+                channel_id = str(
+                    judgement.get("channel_id")
+                    or judgement.get("channel_finding_id")
+                    or judgement.get("channel")
+                    or ""
+                ).strip()
+                matching_channel = next(
+                    (
+                        channel
+                        for channel in _envelope_attack_channels(envelope)
+                        if channel_id
+                        and channel_id
+                        in {
+                            str(channel.get("channel_id") or ""),
+                            str(channel.get("finding_id") or ""),
+                        }
+                    ),
+                    {},
+                )
+                candidate_rows = parsed.setdefault("l3_candidates", [])
+                if isinstance(candidate_rows, list) and not any(
+                    isinstance(row, dict)
+                    and str(row.get("id") or "") == candidate_ref
+                    for row in candidate_rows
+                ):
+                    candidate_rows.append(
+                        {
+                            "id": candidate_ref,
+                            "channel_ref": channel_id,
+                            "class": str(
+                                judgement.get("class")
+                                or judgement.get("vuln_class")
+                                or matching_channel.get("category")
+                                or judgement.get("cwe")
+                                or "unknown"
+                            ),
+                            "url": str(
+                                judgement.get("url")
+                                or judgement.get("target")
+                                or matching_channel.get("url")
+                                or ""
+                            ),
+                            "method": str(
+                                judgement.get("method")
+                                or matching_channel.get("method")
+                                or ""
+                            ),
+                            "parameter": str(
+                                judgement.get("parameter")
+                                or judgement.get("param")
+                                or matching_channel.get("param")
+                                or ""
+                            ),
+                            "evidence_ref": str(
+                                judgement.get("evidence_ref")
+                                or judgement.get("evidence_id")
+                                or ""
+                            ),
+                            "summary": str(
+                                judgement.get("description")
+                                or judgement.get("reason")
+                                or ""
+                            ),
+                        }
+                    )
         if level in {"command", "command_primitive"} and ref:
             refs["command_primitive_refs"].append(ref)
         if level in {"l4", "l4_control", "feedback_control", "control"} and ref:
