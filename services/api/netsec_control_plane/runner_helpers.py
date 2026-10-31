@@ -344,6 +344,14 @@ DEFAULT_PER_CLAIM_TOOL_CALLS = 256
 DEFAULT_PER_CLAIM_LLM_TOKENS = 250_000
 MAX_HOST_STAGE_NODE_MODEL_CALLS = 12
 MAX_HOST_STAGE_NODE_UNCACHED_TOKENS = 200_000
+_RUN_AGENT_USAGE_METADATA_KEYS = (
+    "run_cumulative_llm_tokens",
+    "run_cumulative_tool_calls",
+    "host_stage_node_model_call_count",
+    "host_stage_node_uncached_tokens",
+    "last_model_call_at",
+    "tool_schema_hash",
+)
 
 
 def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
@@ -422,6 +430,13 @@ def accumulate_run_agent_usage(
         return merged
     task_metadata = task.get("metadata") if isinstance(task, dict) else None
     task_metadata = task_metadata if isinstance(task_metadata, dict) else {}
+    # A segment boundary has no provider usage, but it is still a worker report
+    # that replaces task metadata.  Seed the durable accounting fields from the
+    # task before applying this segment's metadata; otherwise every re-claim
+    # starts with zero node calls and re-arms an already exhausted proof loop.
+    for key in _RUN_AGENT_USAGE_METADATA_KEYS:
+        if key in task_metadata and key not in merged:
+            merged[key] = task_metadata[key]
     if usage_tokens > 0:
         merged["run_cumulative_llm_tokens"] = (
             safe_int(task_metadata.get("run_cumulative_llm_tokens"), default=0) + usage_tokens

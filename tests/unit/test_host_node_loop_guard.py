@@ -190,7 +190,7 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
     assert deferred_update["metadata"]["host_stage_node"] == "l3_safe_validation"
 
 
-def test_budget_exhausted_rearm_preserves_counts_and_is_bounded(monkeypatch) -> None:
+def test_budget_exhausted_same_node_rearm_stays_contract_only(monkeypatch) -> None:
     state = _state(
         phase="l3_safe_validation",
         metadata={
@@ -245,6 +245,10 @@ def test_budget_exhausted_rearm_preserves_counts_and_is_bounded(monkeypatch) -> 
         "netsec_control_plane.app._host_stage_requires_explicit_runtime_start",
         lambda *args, **kwargs: False,
     )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_node_requires_reopen",
+        lambda *args, **kwargs: False,
+    )
 
     class Store:
         @staticmethod
@@ -263,10 +267,72 @@ def test_budget_exhausted_rearm_preserves_counts_and_is_bounded(monkeypatch) -> 
 
     update = appended["payload"]["update"]  # type: ignore[index]
     metadata = update["metadata"]
-    assert metadata["node_budget_recovery"] is True
-    assert metadata["node_budget_recovery_baseline_call_count"] == 6
+    assert metadata["tool_budget_exhausted_force_final"] is True
+    assert metadata["contract_repair_only"] is True
+    assert "node_budget_recovery_baseline_call_count" not in metadata
     assert metadata["host_stage_node_model_call_count"]["l3_safe_validation"] == 6
     assert metadata["host_stage_node_uncached_tokens"]["l3_safe_validation"] == 50_000
+
+
+def test_genuine_graph_reopen_uses_bounded_recovery(monkeypatch) -> None:
+    state = _state(
+        phase="l3_safe_validation",
+        metadata={
+            "latest_host_stage_node": "l3_safe_validation",
+            "latest_host_stage_node_status": "deferred",
+        },
+    )
+    state_response = SimpleNamespace(
+        state=state,
+        node_tasks=(SimpleNamespace(node_id="l3_safe_validation", status="planned"),),
+    )
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        phase="l3_safe_validation",
+        next_action="continue",
+        lease=None,
+        metadata={
+            "host_stage_node": "l3_safe_validation",
+            "tool_budget_exhausted_force_final": True,
+            "host_stage_node_model_call_count": {"l3_safe_validation": 6},
+        },
+    )
+    appended: dict[str, object] = {}
+    for name, value in {
+        "_build_host_stage_framework_state": lambda *args, **kwargs: state_response,
+        "_host_stage_run_agent_task": lambda *args, **kwargs: run_agent,
+        "_input_evidence_context_from_refs": lambda *args, **kwargs: {},
+        "_host_stage_run_agent_task_status": lambda *args, **kwargs: "ready",
+        "_host_stage_node_waits_for_runtime_start": lambda *args, **kwargs: False,
+        "_host_stage_requires_explicit_runtime_start": lambda *args, **kwargs: False,
+        "_host_stage_node_requires_reopen": lambda *args, **kwargs: True,
+    }.items():
+        monkeypatch.setattr(f"netsec_control_plane.app.{name}", value)
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        last_executed_node="l3_safe_validation",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    metadata = appended["payload"]["update"]["metadata"]  # type: ignore[index]
+    assert metadata["node_budget_recovery"] is True
+    assert metadata["node_budget_recovery_baseline_call_count"] == 6
+    assert metadata["tool_budget_exhausted_force_final"] is False
+    assert metadata["contract_repair_only"] is False
 
 
 def test_explicit_start_re_arms_completed_run_agent(monkeypatch) -> None:

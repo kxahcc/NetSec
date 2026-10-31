@@ -91,6 +91,36 @@ def test_tokens_and_tool_calls_are_accumulated_together() -> None:
     assert _run_agent_budget_blocker({"metadata": {"asm_depth_run_agent": True, **carried}}, provider) == "run_tool_call_budget_exhausted"
 
 
+def test_segment_boundary_preserves_run_usage_metadata() -> None:
+    """A no-usage worker report must not erase durable run accounting."""
+
+    task = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "host_evidence_judge",
+            "run_cumulative_llm_tokens": 1_377_513,
+            "run_cumulative_tool_calls": 8,
+            "host_stage_node_model_call_count": {"host_evidence_judge": 3},
+            "host_stage_node_uncached_tokens": {"host_evidence_judge": 22_467},
+            "tool_schema_hash": "schema-hash",
+        }
+    }
+    merged = accumulate_run_agent_usage(
+        task,
+        {"auto_continue_reason": "max_turns_reached_force_final"},
+        usage_tokens=0,
+        tool_call_count=0,
+        model_call_count=0,
+        uncached_tokens=0,
+    )
+
+    assert merged["run_cumulative_llm_tokens"] == 1_377_513
+    assert merged["run_cumulative_tool_calls"] == 8
+    assert merged["host_stage_node_model_call_count"]["host_evidence_judge"] == 3
+    assert merged["host_stage_node_uncached_tokens"]["host_evidence_judge"] == 22_467
+    assert merged["tool_schema_hash"] == "schema-hash"
+
+
 def test_plain_tasks_do_not_get_run_level_counters() -> None:
     merged = accumulate_run_agent_usage({"metadata": {}}, {}, usage_tokens=250, tool_call_count=3)
     assert "run_cumulative_llm_tokens" not in merged
@@ -139,7 +169,7 @@ def test_bounded_contract_retries_do_not_consume_the_node_call_ceiling() -> None
         uncached_tokens=100,
     )
 
-    assert "host_stage_node_model_call_count" not in merged
+    assert merged["host_stage_node_model_call_count"]["l2_hypothesis_generation"] == 5
     assert merged["host_stage_node_uncached_tokens"]["l2_hypothesis_generation"] == 100
 
 

@@ -11538,14 +11538,21 @@ def _sync_host_stage_run_agent_after_graph(
         or phase_fallback
         or "host_context_bootstrap"
     )
+    current_node_requires_reopen = _host_stage_node_requires_reopen(
+        current_node,
+        state,
+        events=reopen_events,
+    )
     if (
         not recovery_node
         and previous_force_final
         and current_node
         and current_node == previous_node
+        and current_node_requires_reopen
     ):
-        # The graph explicitly re-opened the exhausted node. Treat this as the
-        # bounded recovery path, not as a fresh node with a fresh budget.
+        # Only a genuine graph reopen may buy a bounded recovery lane.  A ready
+        # force-final task on the same node is the contract-only claim itself;
+        # treating that as recovery re-enabled tools after the boundary.
         recovery_node = current_node
     target_blockers: list[str] = []
     if not recovery_node:
@@ -11564,6 +11571,16 @@ def _sync_host_stage_run_agent_after_graph(
         or "host_runtime_start_required" in {str(item) for item in state.blockers}
     ):
         target_blockers = ["host_runtime_start_required"]
+    preserve_force_final = (
+        previous_force_final
+        and current_node == previous_node
+        and not current_node_requires_reopen
+    )
+    preserve_contract_repair = (
+        bool(run_agent.metadata.get("contract_repair_only"))
+        and current_node == previous_node
+        and not current_node_requires_reopen
+    )
     target_metadata = {
         "host_stage_run_agent": True,
         "execution_owner": "agent_worker",
@@ -11573,12 +11590,11 @@ def _sync_host_stage_run_agent_after_graph(
         "checkpoint_id": str(checkpoint_id or state.metadata.get("latest_checkpoint") or ""),
         "host_stage_node_model_call_count": previous_call_counts,
         "host_stage_node_uncached_tokens": previous_uncached_tokens,
-        # A graph re-arm is a new proof segment. The runner's force-final flag
-        # belongs to the exhausted segment only; if task metadata projection
-        # merges instead of replacing, leaving it set would suppress tools in
-        # the reopened node.
-        "tool_budget_exhausted_force_final": False,
-        "contract_repair_only": False,
+        # A genuine graph reopen starts a new bounded proof segment.  Merely
+        # re-arming the same ready node must preserve the contract-only state;
+        # otherwise every segment boundary becomes another tool loop.
+        "tool_budget_exhausted_force_final": preserve_force_final,
+        "contract_repair_only": preserve_force_final or preserve_contract_repair,
         **input_evidence_context,
     }
     if recovery_node:
