@@ -111,7 +111,7 @@ def test_persist_accumulates_previous_and_new_turns() -> None:
     assert persisted[3]["tool_call_id"] == "c1"
 
 
-def test_persist_accumulates_turns_across_a_node_boundary() -> None:
+def test_persist_starts_a_new_transcript_at_a_node_boundary() -> None:
     previous_turns = [
         {"role": "user", "content": "command primitive contract"},
         {"role": "assistant", "content": "prev"},
@@ -141,7 +141,7 @@ def test_persist_accumulates_turns_across_a_node_boundary() -> None:
     )
 
     metadata = client.posts[0][1]["metadata"]
-    assert metadata["persisted_tool_loop_transcript"] == [*previous_turns, *new_turns]
+    assert metadata["persisted_tool_loop_transcript"] == new_turns
     assert metadata["persisted_tool_loop_host_stage_node"] == "l4_control_validation"
 
 

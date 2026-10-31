@@ -830,7 +830,7 @@ def test_claim_boundary_prompt_is_an_append_of_the_previous_claim() -> None:
     assert len(persisted) == 15
 
 
-def test_run_transcript_survives_node_boundaries() -> None:
+def test_run_transcript_is_scoped_to_the_current_node() -> None:
     from netsec_control_plane.agent_worker_runner import (
         _load_node_scoped_persisted_tool_loop_turns,
     )
@@ -843,9 +843,13 @@ def test_run_transcript_survives_node_boundaries() -> None:
             "persisted_tool_loop_transcript": transcript,
         }
     }
+    # A legacy transcript without a node stamp cannot be trusted in a new node;
+    # its typed outputs still travel through task context and durable memory.
+    assert _load_node_scoped_persisted_tool_loop_turns(task) == []
+    task["metadata"]["persisted_tool_loop_host_stage_node"] = "l4_control_validation"
     assert _load_node_scoped_persisted_tool_loop_turns(task) == transcript
     task["metadata"]["persisted_tool_loop_host_stage_node"] = "command_primitive_verification"
-    assert _load_node_scoped_persisted_tool_loop_turns(task) == transcript
+    assert _load_node_scoped_persisted_tool_loop_turns(task) == []
 
 
 def test_claimed_task_assembly_is_pointer_append_at_the_claim_boundary() -> None:
@@ -909,6 +913,7 @@ def test_claimed_task_assembly_is_pointer_append_at_the_claim_boundary() -> None
         "metadata": {
             "host_stage_run_agent": True,
             "host_stage_node": "web_access_validation",
+                runner._PERSISTED_TRANSCRIPT_NODE_KEY: "web_access_validation",
             runner._PERSISTED_TRANSCRIPT_KEY: persisted_1,
         },
     }

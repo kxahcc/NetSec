@@ -892,13 +892,21 @@ def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]
 
 
 def _load_node_scoped_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]]:
-    """Load the run transcript, including turns produced by earlier nodes.
+    """Load only the transcript produced by the current Host node.
 
-    A node change must append a new node contract after the previous request,
-    not discard the previous request.  Dropping the transcript at the boundary
-    made every Host node transition a full provider-cache miss.
+    A durable typed state and compact memory bridge node boundaries.  Raw
+    assistant/tool turns do not: measured on v19, the PoC node inherited L3's
+    final JSON rows and answered with an L3 judgement instead of a PoC strategy,
+    including a target the cited evidence did not cover.  In-node turns remain
+    append-only for provider cache; a node transition intentionally starts a new
+    scoped conversation over the typed state.
     """
 
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    current_node = str(metadata.get("host_stage_node") or "").strip()
+    transcript_node = str(metadata.get(_PERSISTED_TRANSCRIPT_NODE_KEY) or "").strip()
+    if current_node and transcript_node != current_node:
+        return []
     return _load_persisted_tool_loop_turns(task)
 
 
