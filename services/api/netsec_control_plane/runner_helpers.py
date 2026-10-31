@@ -4794,10 +4794,12 @@ def _l3_coverage_problems(
     # inputs made each attempt create new obligations for the next attempt.
     # Handoff channels and L2 work orders remain mandatory; later proof nodes
     # can still see L3 candidates through the workbench channel projection.
-    channels = tuple(
-        channel
-        for channel in channels
-        if str(channel.get("source") or "").strip().lower() != "l3_candidate"
+    channels = _proof_channel_candidates(
+        tuple(
+            channel
+            for channel in channels
+            if str(channel.get("source") or "").strip().lower() != "l3_candidate"
+        )
     )
     finding_id_counts: dict[str, int] = {}
     for channel in channels:

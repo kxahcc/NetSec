@@ -10121,6 +10121,40 @@ def test_endpoint_closure_assessment_does_not_require_an_agent_context() -> None
     assert payload["agent_context_role"] == "endpoint_coverage_closure"
 
 
+def test_l3_does_not_require_verdicts_for_unclassified_context() -> None:
+    from netsec_control_plane.runner_helpers import _l3_coverage_problems
+
+    problems = _l3_coverage_problems(
+        {
+            "context_refs": {
+                "attack_channels": [
+                    {
+                        "channel_id": "obligation:host:endpoint:/style.css::::unclassified",
+                        "category": "unclassified",
+                    },
+                    {
+                        "channel_id": "obligation:web:input:/search:GET:q:sqli",
+                        "category": "sqli",
+                    },
+                ]
+            }
+        },
+        {
+            "l3_candidate_refs": ["candidate:sqli"],
+            "l3_candidates": [
+                {
+                    "id": "candidate:sqli",
+                    "channel_ref": "obligation:web:input:/search:GET:q:sqli",
+                }
+            ],
+        },
+        {"l3_candidate_refs": ["candidate:sqli"]},
+        [],
+    )
+
+    assert not any("style.css" in item for item in problems)
+
+
 def test_proof_node_refutation_requires_bound_evidence() -> None:
     """V2-D B5: a bare refuted_refs token must not close a proof-loop channel.
 
