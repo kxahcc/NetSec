@@ -60,6 +60,60 @@ def _review(row: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return None
 
 
+def _structured_review(row: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """A review already encoded by a differential/static-exposure evidence shape.
+
+    The gate asks what else could explain the same bytes.  For a request-pair
+    proof, the model's own baseline and mutated response answer that question
+    structurally; for an unauthenticated static-source read, the HTTP status,
+    authentication flag and source markers do.  Requiring the same fact again as
+    prose caused real target evidence to be downgraded repeatedly.
+    """
+
+    shape = row.get("shape")
+    if not isinstance(shape, Mapping):
+        return None
+    shape_name = str(
+        shape.get("evidence_shape") or shape.get("type") or ""
+    ).strip().lower()
+    if shape_name == "differential_response":
+        baseline = str(shape.get("baseline") or "").strip()
+        mutated = str(shape.get("mutated") or "").strip()
+        difference = str(
+            shape.get("observable_difference") or shape.get("difference") or ""
+        ).strip()
+        if baseline and mutated and difference:
+            return {
+                "counter_hypothesis": (
+                    "A non-differential response explains the observed bytes; "
+                    "the recorded baseline/mutated pair and observable difference "
+                    "rule that alternative out."
+                ),
+                "ruled_out": True,
+            }
+    if shape_name == "static_file_exposure":
+        status = shape.get("status")
+        authentication_required = shape.get("authentication_required")
+        markers = _missing_parts(shape.get("content_markers"))
+        unauthenticated = authentication_required is False or str(
+            authentication_required
+        ).strip().lower() in {"false", "no", "0"}
+        if (
+            str(status).strip() == "200"
+            and unauthenticated
+            and markers
+        ):
+            return {
+                "counter_hypothesis": (
+                    "An authenticated or ordinary application response explains "
+                    "the bytes; the unauthenticated 200 plus source markers rule "
+                    "that alternative out."
+                ),
+                "ruled_out": True,
+            }
+    return None
+
+
 def _ruled_out(review: Mapping[str, Any]) -> bool:
     value = review.get("ruled_out")
     if isinstance(value, bool):
@@ -134,7 +188,7 @@ def apply_self_review_gate(
             gated.append(item)
             continue
         report["checked"] += 1
-        review = _review(item)
+        review = _review(item) or _structured_review(item)
         if review is None:
             report[SELF_REVIEW_MISSING] += 1
             report["rows_without_review"].append(_row_label(item) or "<unnamed row>")

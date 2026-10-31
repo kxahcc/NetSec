@@ -68,6 +68,46 @@ def test_a_ruled_out_counter_hypothesis_keeps_the_verdict() -> None:
     assert report[SELF_REVIEW_MISSING] == 0 and report["reviewed"] == 1
 
 
+def test_a_differential_response_shape_is_its_own_counter_hypothesis_review() -> None:
+    rows, report = apply_self_review_gate(
+        [
+            _accepted(
+                shape={
+                    "evidence_shape": "differential_response",
+                    "baseline": "normal id returned one row",
+                    "mutated": "quote payload returned a MariaDB error",
+                    "observable_difference": "database error only in the mutated response",
+                }
+            )
+        ]
+    )
+
+    assert rows[0]["status"] == "accepted"
+    assert rows[0]["self_review"]["ruled_out"] is True
+    assert report["reviewed"] == 1
+    assert report[SELF_REVIEW_MISSING] == 0
+
+
+def test_an_unauthenticated_source_read_shape_supplies_the_control() -> None:
+    rows, report = apply_self_review_gate(
+        [
+            _accepted(
+                **{"class": "info_disclosure"},
+                cwe="CWE-538",
+                shape={
+                    "evidence_shape": "static_file_exposure",
+                    "status": 200,
+                    "authentication_required": False,
+                    "content_markers": ["<?php", "SELECT"],
+                },
+            )
+        ]
+    )
+
+    assert rows[0]["status"] == "accepted"
+    assert report["reviewed"] == 1
+
+
 def test_a_counter_hypothesis_the_model_cannot_exclude_becomes_needs_evidence() -> None:
     rows, report = apply_self_review_gate(
         [
