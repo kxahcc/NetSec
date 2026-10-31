@@ -355,7 +355,18 @@ def test_explicit_start_re_arms_completed_run_agent(monkeypatch) -> None:
         status="completed",
         phase="host_evidence_judge",
         lease=None,
-        metadata={"host_stage_run_agent": True, "host_stage_node": "host_report_recovery"},
+        metadata={
+            "host_stage_run_agent": True,
+            "host_stage_node": "host_report_recovery",
+            "tool_budget_exhausted_force_final": True,
+            "contract_repair_only": True,
+            "contract_failure_count": 5,
+            "contract_retries_exhausted": True,
+            "contract_retry_summary": "command_primitive_refs_missing",
+            "contract_retry_correction": "rewrite proof refs",
+            "contract_retry_previous_response": "{}",
+            "contract_failure_signature": "command_primitive_refs_missing",
+        },
     )
     appended: dict[str, object] = {}
 
@@ -386,6 +397,14 @@ def test_explicit_start_re_arms_completed_run_agent(monkeypatch) -> None:
     assert update["metadata"]["host_stage_node"] == "host_evidence_judge"
     assert update["metadata"]["node_budget_recovery"] is True
     assert update["metadata"]["node_budget_recovery_baseline_call_count"] == 0
+    assert update["metadata"]["tool_budget_exhausted_force_final"] is False
+    assert update["metadata"]["contract_repair_only"] is False
+    assert update["metadata"]["contract_failure_count"] == 0
+    assert update["metadata"]["contract_retries_exhausted"] is False
+    assert update["metadata"]["contract_retry_summary"] == ""
+    assert update["metadata"]["contract_retry_correction"] == ""
+    assert update["metadata"]["contract_retry_previous_response"] == ""
+    assert update["metadata"]["contract_failure_signature"] == ""
 
 
 def test_explicit_start_does_not_re_arm_human_or_graph_owned_gates(monkeypatch) -> None:
