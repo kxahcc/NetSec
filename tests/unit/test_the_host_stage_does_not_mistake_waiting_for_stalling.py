@@ -103,6 +103,43 @@ def test_run_agent_model_and_tool_progress_resets_the_node_clock() -> None:
     assert stalled < _THRESHOLD
 
 
+def test_an_in_flight_model_call_is_not_a_stale_node() -> None:
+    """A resumed claim can still be inside its first model call.
+
+    The wall clock since the *previous* completed call may exceed the stall
+    threshold while the current call has only just started.  Counting starts as
+    progress keeps the graph from closing the node before the worker reports.
+    """
+
+    now = datetime.now(timezone.utc)
+    events = (
+        _Event(
+            "agent_runtime.host_stage_node_executed",
+            minutes_ago=12,
+            run_id="run-1",
+            payload={"node_id": "host_evidence_judge", "status": "waiting_worker"},
+        ),
+        _Event(
+            "agent_runtime.task_updated",
+            minutes_ago=11,
+            run_id="run-1",
+            payload={"update": {"metadata": {"host_stage_node": "host_evidence_judge"}}},
+        ),
+        _Event(
+            "agent_runtime.model_call_started",
+            minutes_ago=0.1,
+            run_id="run-1",
+            payload={"metadata": {}},
+        ),
+    )
+
+    stalled = _host_stage_node_stalled_seconds(
+        events, run_id="run-1", node_id="host_evidence_judge", now=now
+    )
+
+    assert stalled < _THRESHOLD
+
+
 def test_a_consumed_report_still_counts_time() -> None:
     """Pin 1, other direction: once the pass ran, the clock is real again."""
 

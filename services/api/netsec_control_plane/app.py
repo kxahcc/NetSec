@@ -9001,7 +9001,12 @@ def _host_stage_node_stalled_seconds(
             n = str(metadata.get("host_stage_node") or payload.get("host_stage_node") or "")
         elif event.event_type in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}:
             n = str(payload.get("node_id") or "")
-        elif event.event_type in {"agent_runtime.tool_call_completed", "agent_runtime.model_call_completed"}:
+        elif event.event_type in {
+            "agent_runtime.tool_call_started",
+            "agent_runtime.tool_call_completed",
+            "agent_runtime.model_call_started",
+            "agent_runtime.model_call_completed",
+        }:
             n = str(metadata.get("host_stage_node") or current_node)
             if not n:
                 continue
@@ -15703,6 +15708,15 @@ def _materialize_host_stage_runtime_tasks(
                 and spec.status != "planned"
                 and spec.status != existing_task.status
             ):
+                target_status = spec.status
+            if (
+                existing_task.status == "cancelled"
+                and "resume" in reason.lower()
+                and spec.status != "cancelled"
+            ):
+                # A resumed Host run reuses durable node identities, but the
+                # previous cancellation must not leak into the new execution.
+                # The graph's current node status is authoritative here.
                 target_status = spec.status
             if (
                 existing_task.status == "completed"
