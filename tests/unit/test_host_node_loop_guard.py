@@ -1287,10 +1287,20 @@ def test_host_input_evidence_keeps_handoff_and_adds_run_evidence() -> None:
     recorded = ("ev_tool_new", "ev_tool_shared", "evidence:handoff")
 
     assert _merge_host_stage_input_evidence_ids(existing, recorded) == (
-        "evidence:handoff",
-        "ev_tool_shared",
         "ev_tool_new",
+        "ev_tool_shared",
+        "evidence:handoff",
     )
+
+
+def test_host_run_evidence_is_not_truncated_behind_handoff_evidence() -> None:
+    existing = tuple(f"evidence:handoff:{index}" for index in range(64))
+    recorded = ("ev_tool_sqli",)
+
+    merged = _merge_host_stage_input_evidence_ids(existing, recorded)
+
+    assert merged[0] == "ev_tool_sqli"
+    assert "evidence:handoff:63" in merged
 
 
 def test_visit_and_output_signature_helpers() -> None:

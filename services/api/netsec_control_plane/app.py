@@ -4562,19 +4562,29 @@ def _input_evidence_context_from_refs(
         "input_evidence_records": records,
     }
 
+_MAX_HOST_STAGE_INPUT_EVIDENCE_IDS = 256
+
+
 def _merge_host_stage_input_evidence_ids(
     existing: tuple[str, ...],
     recorded: tuple[str, ...],
 ) -> tuple[str, ...]:
-    """Keep handoff evidence and add evidence produced by the Host run."""
+    """Keep Host-run evidence first, then fill with the handoff index.
+
+    Stage 1 can already carry dozens of observations.  Appending Host evidence
+    behind them and truncating made the run's own exploitation artifacts
+    unreachable at replay time, even though the tool loop had just produced
+    them.  The prompt still bounds how many refs it shows; this list is the full
+    replay index.
+    """
 
     return tuple(
         dict.fromkeys(
             item
-            for item in (*existing, *recorded)
+            for item in (*recorded, *existing)
             if str(item or "").strip()
         )
-    )[:64]
+    )[:_MAX_HOST_STAGE_INPUT_EVIDENCE_IDS]
 
 def _runtime_task_input_evidence_context(
     engagement_id: str,
@@ -10562,7 +10572,9 @@ def _host_stage_recorded_evidence_ids(
     # Host run that earlier critical evidence (for example its authentication chain)
     # is not displaced by later negative probes; the prompt itself still carries only
     # a compact subset, while the full record list seeds evidence replay.
-    return tuple(dict.fromkeys(item for item in ids if item))[:48]
+    return tuple(dict.fromkeys(item for item in ids if item))[
+        :_MAX_HOST_STAGE_INPUT_EVIDENCE_IDS
+    ]
 
 
 def _host_stage_runtime_task_specs(
