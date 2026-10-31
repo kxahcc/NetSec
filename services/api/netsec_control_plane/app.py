@@ -14132,7 +14132,12 @@ def _run_report_writer(
             auth_env=status.auth_env or "",
             backend=status.backend or "auto",
             timeout_seconds=300.0,
-            max_output_tokens=max(8192, int(getattr(status, "max_output_tokens", 0) or 8192)),
+            # A mature project report contains required observation and finding
+            # sections plus reasoning.  At 8,192 the previous run consumed the
+            # entire completion budget on every report call and returned a
+            # truncated or empty body.  Keep writer headroom independent of the
+            # interactive Host role budget.
+            max_output_tokens=max(16384, int(getattr(status, "max_output_tokens", 0) or 16384)),
             reasoning_effort="low",
             max_retries=0,
         )

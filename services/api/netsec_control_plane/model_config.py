@@ -1312,7 +1312,7 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
         "report_writer": {
             "temperature": 0.2,
             "max_context_tokens": 65536,
-            "max_output_tokens": 8192,
+            "max_output_tokens": 16384,
             "per_run_token_budget": 400000,
             "max_tool_calls": 0,
             "notes": "Generates the mature results and process-audit reports from the evidence dossier using a strong model; never invents findings.",

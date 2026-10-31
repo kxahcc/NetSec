@@ -298,6 +298,7 @@ def test_evidence_judge_has_reasoning_output_headroom() -> None:
     assert profile.max_output_tokens >= 8192
     assert profile.reasoning_effort == "low"
     assert default_role_profile("report_writer").reasoning_effort == "high"
+    assert default_role_profile("report_writer").max_output_tokens >= 16384
 
 
 def test_host_pentest_keeps_room_for_multichannel_verdict_contracts() -> None:
