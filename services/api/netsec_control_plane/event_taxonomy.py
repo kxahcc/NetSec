@@ -40,6 +40,8 @@ _EVENT_CATEGORY_PREFIXES: tuple[tuple[str, EventCategory], ...] = (
     ("external_mcp.", "integration"),
     ("graph_run.", "execution"),
     ("handoffs.", "product"),
+    ("host.", "execution"),
+    ("host.session.", "execution"),
     ("host_run.", "product"),
     ("host_runs.", "product"),
     ("hook.", "integration"),

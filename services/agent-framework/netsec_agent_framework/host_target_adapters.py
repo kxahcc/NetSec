@@ -1,0 +1,484 @@
+"""Adapters for running the persistent Host target loop as a shadow path.
+
+The loop core is deliberately transport-neutral.  These adapters connect it to
+the same model, Tool Gateway, Evidence Judge and LangGraph checkpoint authority
+used by the product path without activating a Host task.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Protocol, TypedDict
+
+from .checkpoints import durable_checkpointer
+from .execution_core import LangGraphExecutionCore
+from .host_target_loop import HostTargetLoopState, open_obligation_ids
+from .tool_gateway import (
+    ExecutionCancellation,
+    ExecutionCancelledError,
+    ToolGateway,
+    ToolGatewayResult,
+)
+
+
+class HostTargetAdapterContractError(RuntimeError):
+    """Raised when an injected product service breaks the target-loop contract."""
+
+
+class HostModelProvider(Protocol):
+    def __call__(self, state: HostTargetLoopState) -> Mapping[str, Any]:
+        """Return one structured Agent decision turn."""
+
+
+class HostClaimProvider(Protocol):
+    def __call__(
+        self,
+        claims: tuple[dict[str, Any], ...],
+        state: HostTargetLoopState,
+    ) -> Iterable[Mapping[str, Any]]:
+        """Judge submitted claims independently from the proving Agent."""
+
+
+EvidenceVerifier = Callable[
+    [tuple[dict[str, Any], ...], HostTargetLoopState],
+    tuple[Iterable[Mapping[str, Any]], Mapping[str, Any]],
+]
+SelfReviewGate = Callable[
+    [Iterable[Mapping[str, Any]]],
+    tuple[Iterable[Mapping[str, Any]], Mapping[str, Any]],
+]
+ToolParallelSafety = Callable[[Mapping[str, Any]], bool]
+HostTargetEventEmitter = Callable[
+    [str, dict[str, Any], HostTargetLoopState],
+    Any,
+]
+
+
+class HostModelTurnAdapter:
+    """Adapt one provider call to the loop's cancellation-aware turn port."""
+
+    def __init__(
+        self,
+        provider: HostModelProvider,
+        *,
+        cancellation: ExecutionCancellation | None = None,
+    ) -> None:
+        self.provider = provider
+        self.cancellation = cancellation or ExecutionCancellation()
+
+    def __call__(self, state: HostTargetLoopState) -> dict[str, Any]:
+        self.cancellation.raise_if_cancelled()
+        turn = self.provider(state.model_copy(deep=True))
+        self.cancellation.raise_if_cancelled()
+        if not isinstance(turn, Mapping):
+            raise HostTargetAdapterContractError("model provider must return a mapping")
+        return dict(turn)
+
+
+class HostToolGatewayAdapter:
+    """Execute one model tool batch through the canonical Tool Gateway.
+
+    Calls are serial by default.  Parallel execution is opt-in through
+    ``parallel_safe`` so a mutating, state-changing or gated call can never be
+    parallelized merely because it appeared in the same model turn.
+    """
+
+    def __init__(
+        self,
+        gateway: ToolGateway,
+        *,
+        cancellation: ExecutionCancellation | None = None,
+        parallel_safe: ToolParallelSafety | None = None,
+        max_workers: int = 4,
+    ) -> None:
+        self.gateway = gateway
+        self.cancellation = cancellation or ExecutionCancellation()
+        self.parallel_safe = parallel_safe
+        self.max_workers = max(1, int(max_workers))
+        self.calls: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+
+    def __call__(
+        self,
+        calls: tuple[dict[str, Any], ...],
+        _state: HostTargetLoopState,
+    ) -> tuple[dict[str, Any], ...]:
+        self.cancellation.raise_if_cancelled()
+        normalized_calls = tuple(self._validate_call(call) for call in calls)
+        if (
+            len(normalized_calls) > 1
+            and self.parallel_safe is not None
+            and all(self.parallel_safe(call) for call in normalized_calls)
+        ):
+            with ThreadPoolExecutor(
+                max_workers=min(self.max_workers, len(normalized_calls)),
+                thread_name_prefix="host-target-tools",
+            ) as pool:
+                futures = [
+                    pool.submit(self._execute_one, call, index)
+                    for index, call in enumerate(normalized_calls)
+                ]
+                results = tuple(future.result() for future in futures)
+        else:
+            results = tuple(
+                self._execute_one(call, index)
+                for index, call in enumerate(normalized_calls)
+            )
+        self.cancellation.raise_if_cancelled()
+        return results
+
+    @staticmethod
+    def _validate_call(call: Mapping[str, Any]) -> dict[str, Any]:
+        tool_id = str(call.get("tool_id") or call.get("name") or "").strip()
+        arguments = call.get("arguments")
+        if not tool_id:
+            raise HostTargetAdapterContractError("tool call has no tool_id")
+        if not isinstance(arguments, Mapping):
+            raise HostTargetAdapterContractError(
+                f"tool call {tool_id!r} arguments must be an object"
+            )
+        return {**dict(call), "tool_id": tool_id, "arguments": dict(arguments)}
+
+    def _execute_one(
+        self,
+        call: dict[str, Any],
+        index: int,
+    ) -> dict[str, Any]:
+        self.cancellation.raise_if_cancelled()
+        raw_result = self.gateway.execute(call["tool_id"], call["arguments"])
+        self.cancellation.raise_if_cancelled()
+        result = (
+            raw_result
+            if isinstance(raw_result, ToolGatewayResult)
+            else ToolGatewayResult.from_mapping(dict(raw_result))
+        )
+        if result.status == "cancelled":
+            raise ExecutionCancelledError(result.error or "execution_cancelled")
+        normalized = self._normalize_result(call, result, index)
+        with self._lock:
+            self.calls.append(dict(normalized))
+        return normalized
+
+    @staticmethod
+    def _normalize_result(
+        call: Mapping[str, Any],
+        result: ToolGatewayResult,
+        index: int,
+    ) -> dict[str, Any]:
+        if result.tool_id and result.tool_id != call["tool_id"]:
+            raise HostTargetAdapterContractError(
+                f"tool gateway changed identity {call['tool_id']!r} to {result.tool_id!r}"
+            )
+        evidence_records = tuple(dict(item) for item in result.evidence_records)
+        record_ids = tuple(
+            str(item.get("evidence_id") or item.get("id") or "").strip()
+            for item in evidence_records
+        )
+        evidence_refs = tuple(str(item).strip() for item in result.evidence_refs if str(item).strip())
+        if any(not evidence_id for evidence_id in record_ids):
+            raise HostTargetAdapterContractError(
+                f"tool {call['tool_id']!r} returned evidence without an evidence_id"
+            )
+        missing_records = tuple(
+            evidence_id for evidence_id in evidence_refs if evidence_id not in record_ids
+        )
+        if missing_records:
+            raise HostTargetAdapterContractError(
+                f"tool {call['tool_id']!r} cited evidence with no canonical record: "
+                + ", ".join(missing_records)
+            )
+        if evidence_refs and not result.envelope:
+            raise HostTargetAdapterContractError(
+                f"tool {call['tool_id']!r} returned target evidence without an envelope"
+            )
+        return {
+            "call_id": str(call.get("call_id") or call.get("id") or f"call-{index + 1}"),
+            "tool_id": call["tool_id"],
+            "status": result.status,
+            "payload": dict(result.payload),
+            "artifact_refs": dict(result.artifact_refs),
+            "evidence_refs": list(evidence_refs),
+            "evidence_records": list(evidence_records),
+            "request_arguments": dict(result.request_arguments or call["arguments"]),
+            "envelope_id": str(result.envelope.get("envelope_id") or ""),
+            "envelope": dict(result.envelope),
+            "error": result.error,
+        }
+
+
+class HostClaimJudgeAdapter:
+    """Run an independent Judge and the platform's evidence gates.
+
+    The model Judge decides the claim.  Evidence replay verifies that accepted
+    or refuted rows cite immutable target artifacts, and self-review prevents an
+    acceptance without a ruled-out counter-hypothesis.
+    """
+
+    def __init__(
+        self,
+        provider: HostClaimProvider,
+        *,
+        cancellation: ExecutionCancellation | None = None,
+        evidence_verifier: EvidenceVerifier | None = None,
+        self_review_gate: SelfReviewGate | None = None,
+    ) -> None:
+        self.provider = provider
+        self.cancellation = cancellation or ExecutionCancellation()
+        self.evidence_verifier = evidence_verifier
+        self.self_review_gate = self_review_gate
+        self.last_evidence_report: dict[str, Any] = {}
+        self.last_self_review_report: dict[str, Any] = {}
+
+    def __call__(
+        self,
+        claims: tuple[dict[str, Any], ...],
+        state: HostTargetLoopState,
+    ) -> tuple[dict[str, Any], ...]:
+        self.cancellation.raise_if_cancelled()
+        raw_verdicts = tuple(
+            dict(item)
+            for item in self.provider(claims, state.model_copy(deep=True))
+            if isinstance(item, Mapping)
+        )
+        self.cancellation.raise_if_cancelled()
+        verdicts: tuple[dict[str, Any], ...] = raw_verdicts
+        if self.evidence_verifier is not None:
+            verified, report = self.evidence_verifier(verdicts, state)
+            verdicts = tuple(
+                dict(item) for item in verified if isinstance(item, Mapping)
+            )
+            self.last_evidence_report = dict(report)
+            self.cancellation.raise_if_cancelled()
+        if self.self_review_gate is not None:
+            reviewed, report = self.self_review_gate(verdicts)
+            verdicts = tuple(
+                dict(item) for item in reviewed if isinstance(item, Mapping)
+            )
+            self.last_self_review_report = dict(report)
+            self.cancellation.raise_if_cancelled()
+        return verdicts
+
+
+class HostTargetTransitionEventSink:
+    """Project target-loop transitions onto the durable event vocabulary."""
+
+    _EVENT_TYPES = {
+        "initialize": "host.session.started",
+        "agent_turn": "host.agent_turn.completed",
+        "tool_actions": "host.tool_batch.completed",
+        "human_gate": "host.gate.requested",
+        "verify_claims": "host.evidence.judged",
+        "finish": "host.session.finished",
+        "cancelled": "host.session.cancelled",
+        "budget_exhausted": "host.session.budget_exhausted",
+        "fork": "host.session.forked",
+    }
+
+    def __init__(
+        self,
+        emitter: HostTargetEventEmitter,
+        *,
+        cancellation: ExecutionCancellation | None = None,
+    ) -> None:
+        self.emitter = emitter
+        self.cancellation = cancellation or ExecutionCancellation()
+
+    def __call__(self, state: HostTargetLoopState, node_id: str) -> None:
+        normalized_node = str(node_id or "").strip().lower()
+        event_type = self._EVENT_TYPES.get(normalized_node)
+        if not event_type:
+            raise HostTargetAdapterContractError(
+                f"no durable Host session event for transition {node_id!r}"
+            )
+        terminal_transition = normalized_node in {
+            "finish",
+            "cancelled",
+            "budget_exhausted",
+            "fork",
+        }
+        if not terminal_transition:
+            self.cancellation.raise_if_cancelled()
+        payload = {
+            "schema_version": "netsec.host_target_session_event/1",
+            "transition": normalized_node,
+            "engagement_id": state.engagement_id,
+            "mission_id": state.mission_id,
+            "host_run_id": state.host_run_id,
+            "target": state.target,
+            "phase_label": state.phase_label,
+            "loop_condition": state.loop_condition,
+            "turn_index": state.turn_index,
+            "terminal_status": state.terminal_status,
+            "hypothesis_count": len(state.hypotheses),
+            "hypothesis_ids": [
+                str(item.get("id") or "")
+                for item in state.hypotheses[:32]
+                if isinstance(item, Mapping) and str(item.get("id") or "")
+            ],
+            "obligation_count": len(state.obligations),
+            "open_obligation_ids": list(open_obligation_ids(state))[:48],
+            "evidence_count": len(state.evidence_refs),
+            "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:48],
+            "recent_result_count": len(state.recent_results),
+            "judge_feedback_count": len(state.judge_feedback),
+            "budget": dict(state.budget),
+        }
+        self.emitter(event_type, payload, state.model_copy(deep=True))
+        if not terminal_transition:
+            self.cancellation.raise_if_cancelled()
+
+
+class HostTargetTransitionRecorder:
+    """Write the event projection, then persist the execution checkpoint."""
+
+    def __init__(
+        self,
+        *,
+        event_sink: HostTargetTransitionEventSink,
+        checkpoint: Callable[[HostTargetLoopState, str], None],
+    ) -> None:
+        self.event_sink = event_sink
+        self.checkpoint = checkpoint
+
+    def __call__(self, state: HostTargetLoopState, node_id: str) -> None:
+        snapshot = state.model_copy(deep=True)
+        self.event_sink(snapshot, node_id)
+        self.checkpoint(snapshot, node_id)
+
+
+class _CheckpointGraphState(TypedDict, total=False):
+    session: dict[str, Any]
+    node_id: str
+
+
+class LangGraphHostTargetCheckpointAdapter:
+    """Persist and restore one Host target state through LangGraph."""
+
+    def __init__(
+        self,
+        checkpointer: Any,
+        *,
+        thread_id: str,
+        cancellation: ExecutionCancellation | None = None,
+    ) -> None:
+        if not thread_id.strip():
+            raise ValueError("thread_id is required for Host target checkpoints")
+        self.thread_id = thread_id.strip()
+        self.cancellation = cancellation or ExecutionCancellation()
+        self._checkpointer = checkpointer
+        self._graph = _compile_checkpoint_graph(checkpointer)
+        self._core = LangGraphExecutionCore(
+            self._graph,
+            run_id=f"host-target-checkpoint:{self.thread_id}",
+            # The checkpoint writer must still record a terminal cancellation.
+            # Cancellation is checked explicitly below for ordinary snapshots.
+            cancellation=ExecutionCancellation(),
+        )
+        self.last_checkpoint_id = ""
+
+    @classmethod
+    def from_uri(
+        cls,
+        checkpoint_uri: str,
+        *,
+        thread_id: str,
+        cancellation: ExecutionCancellation | None = None,
+    ) -> "LangGraphHostTargetCheckpointAdapter":
+        return cls(
+            durable_checkpointer(checkpoint_uri),
+            thread_id=thread_id,
+            cancellation=cancellation,
+        )
+
+    def __call__(self, state: HostTargetLoopState, node_id: str) -> None:
+        self.save(state, node_id=node_id)
+
+    def save(self, state: HostTargetLoopState, *, node_id: str) -> str:
+        normalized_node = str(node_id or "checkpoint")
+        terminal_write = normalized_node in {
+            "cancelled",
+            "finish",
+            "budget_exhausted",
+        }
+        if not terminal_write:
+            self.cancellation.raise_if_cancelled()
+        self._core.run(
+            {
+                "session": state.model_dump(mode="json"),
+                "node_id": normalized_node,
+            },
+            thread_id=self.thread_id,
+        )
+        if not terminal_write:
+            self.cancellation.raise_if_cancelled()
+        self.last_checkpoint_id = self._core.checkpoint_id(thread_id=self.thread_id)
+        return self.last_checkpoint_id
+
+    def load(self, *, checkpoint_id: str = "") -> HostTargetLoopState:
+        configurable: dict[str, str] = {"thread_id": self.thread_id}
+        if checkpoint_id.strip():
+            configurable["checkpoint_id"] = checkpoint_id.strip()
+        snapshot = self._graph.get_state({"configurable": configurable})
+        session = snapshot.values.get("session") if snapshot is not None else None
+        if not isinstance(session, Mapping):
+            raise HostTargetAdapterContractError(
+                f"no Host target checkpoint for thread {self.thread_id!r}"
+            )
+        state = HostTargetLoopState.model_validate(dict(session))
+        self.last_checkpoint_id = str(
+            (snapshot.config.get("configurable") or {}).get("checkpoint_id") or ""
+        )
+        return state
+
+    def delete(self) -> None:
+        """Best-effort cleanup for shadow-only checkpoint threads."""
+
+        checkpointer = getattr(self._graph, "checkpointer", None)
+        delete_thread = getattr(checkpointer, "delete_thread", None)
+        if callable(delete_thread):
+            delete_thread(self.thread_id)
+
+    def fork_to(
+        self,
+        thread_id: str,
+        *,
+        checkpoint_id: str = "",
+    ) -> "LangGraphHostTargetCheckpointAdapter":
+        """Copy a recoverable state to a new thread without mutating the source."""
+
+        source = self.load(checkpoint_id=checkpoint_id)
+        if source.terminal_status in {"finished", "cancelled", "budget_exhausted"}:
+            raise HostTargetAdapterContractError(
+                f"cannot fork terminal Host target state {source.terminal_status!r}"
+            )
+        fork = type(self)(
+            self._checkpointer,
+            thread_id=thread_id,
+            cancellation=ExecutionCancellation(),
+        )
+        fork.save(source, node_id="fork")
+        return fork
+
+
+def _compile_checkpoint_graph(checkpointer: Any) -> Any:
+    try:
+        from langgraph.graph import END, START, StateGraph
+    except ImportError as exc:  # pragma: no cover - dependency guard
+        raise HostTargetAdapterContractError(
+            "LangGraph is required for Host target checkpoints"
+        ) from exc
+
+    graph = StateGraph(_CheckpointGraphState)
+
+    def preserve(state: _CheckpointGraphState) -> dict[str, Any]:
+        return {
+            "session": dict(state.get("session") or {}),
+            "node_id": str(state.get("node_id") or "checkpoint"),
+        }
+
+    graph.add_node("snapshot", preserve)
+    graph.add_edge(START, "snapshot")
+    graph.add_edge("snapshot", END)
+    return graph.compile(checkpointer=checkpointer)

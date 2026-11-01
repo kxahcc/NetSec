@@ -1,0 +1,660 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+from langgraph.checkpoint.memory import MemorySaver
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_agent_framework.host_target_adapters import (  # noqa: E402
+    HostModelTurnAdapter,
+    HostTargetTransitionEventSink,
+    HostTargetTransitionRecorder,
+    HostToolGatewayAdapter,
+    LangGraphHostTargetCheckpointAdapter,
+)
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopRunner,
+    HostTargetLoopState,
+)
+from netsec_agent_framework.tool_gateway import (  # noqa: E402
+    ExecutionCancellation,
+    ExecutionCancelledError,
+    ToolGatewayResult,
+    ToolRuntimeCallableGateway,
+)
+from netsec_control_plane.host_target_adapters import (  # noqa: E402
+    build_host_target_event_emitter,
+    build_control_plane_claim_judge,
+)
+from netsec_control_plane.event_taxonomy import classify_event_type  # noqa: E402
+
+
+def _state(**updates) -> HostTargetLoopState:
+    values = {
+        "engagement_id": "eng-adapter",
+        "host_run_id": "host-adapter",
+        "target": "http://target.test/",
+        "obligations": {
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "pending",
+            }
+        },
+    }
+    values.update(updates)
+    return HostTargetLoopState(**values)
+
+
+def test_tool_gateway_adapter_preserves_canonical_evidence_identity(tmp_path: Path) -> None:
+    artifact = tmp_path / "probe.txt"
+    artifact.write_text("baseline response\ncandidate marker\n", encoding="utf-8")
+    output = SimpleNamespace(
+        tool_id="curl_http_probe",
+        command=("curl", "http://target.test/item"),
+        status="success",
+        returncode=0,
+        stdout=json.dumps({"status": 200, "marker": "candidate"}),
+        stderr="",
+        started_at="2026-11-02T10:00:00Z",
+        ended_at="2026-11-02T10:00:01Z",
+        artifact_paths=(str(artifact),),
+        parsed_findings=(),
+        summary="request completed",
+        request_arguments={"url": "http://target.test/item"},
+    )
+    gateway = ToolRuntimeCallableGateway(
+        lambda _tool_id, _arguments: SimpleNamespace(output=output),
+        engagement_id="eng-adapter",
+        run_id="host-adapter",
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        asset_id="asset-target",
+    )
+    adapter = HostToolGatewayAdapter(gateway)
+
+    results = adapter(
+        (
+            {
+                "call_id": "call-1",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/item"},
+            },
+        ),
+        _state(),
+    )
+
+    assert results[0]["status"] == "success"
+    assert results[0]["call_id"] == "call-1"
+    assert results[0]["evidence_refs"]
+    assert results[0]["envelope_id"].startswith("toolenv_")
+    assert results[0]["evidence_records"][0]["evidence_id"] == results[0]["evidence_refs"][0]
+    assert results[0]["evidence_records"][0]["target_binding"]["asset_id"] == "asset-target"
+    assert adapter.calls[0]["evidence_refs"] == results[0]["evidence_refs"]
+
+
+def test_tool_gateway_adapter_fails_closed_when_evidence_has_no_record() -> None:
+    class BrokenGateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                evidence_refs=("ev_unbacked",),
+                request_arguments=dict(arguments),
+                envelope={"envelope_id": "toolenv_unbacked"},
+            )
+
+    adapter = HostToolGatewayAdapter(BrokenGateway())
+
+    try:
+        adapter(
+            ({"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}},),
+            _state(),
+        )
+    except Exception as exc:
+        assert "no canonical record" in str(exc)
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("unbacked evidence must not enter the target state")
+
+
+def test_claim_judge_runs_evidence_replay_and_self_review(tmp_path: Path) -> None:
+    artifact = tmp_path / "result.txt"
+    content = b"baseline response\ncandidate marker\n"
+    artifact.write_bytes(content)
+    evidence_id = "ev_tool_adapter"
+    evidence_record = {
+        "evidence_id": evidence_id,
+        "artifact_uri": str(artifact),
+        "artifact_hash": "sha256:" + hashlib.sha256(content).hexdigest(),
+        "agent_read": True,
+    }
+    state = _state(evidence_refs=[evidence_id], evidence_index={evidence_id: evidence_record})
+    judge = build_control_plane_claim_judge(
+        lambda _claims, _state: (
+            {
+                "obligation_id": "obligation:custom",
+                "status": "accepted",
+                "evidence_refs": [evidence_id],
+                "claim_kind": "finding",
+                "reason": "the candidate response differs from baseline",
+                "self_review": {
+                    "counter_hypothesis": "a cached response explains the marker",
+                    "ruled_out": True,
+                },
+            },
+        ),
+        read_bytes=lambda _uri: content,
+    )
+
+    verdicts = judge(
+        (
+            {
+                "obligation_id": "obligation:custom",
+                "evidence_refs": [evidence_id],
+            },
+        ),
+        state,
+    )
+
+    assert verdicts[0]["status"] == "accepted"
+    assert judge.last_evidence_report["record_intact"] == 1
+    assert judge.last_self_review_report["reviewed"] == 1
+
+
+def test_claim_judge_downgrades_acceptance_without_counter_hypothesis(
+    tmp_path: Path,
+) -> None:
+    artifact = tmp_path / "result.txt"
+    content = b"candidate marker\n"
+    artifact.write_bytes(content)
+    evidence_id = "ev_tool_no_review"
+    state = _state(
+        evidence_index={
+            evidence_id: {
+                "evidence_id": evidence_id,
+                "artifact_uri": str(artifact),
+                "artifact_hash": "sha256:" + hashlib.sha256(content).hexdigest(),
+                "agent_read": True,
+            }
+        }
+    )
+    judge = build_control_plane_claim_judge(
+        lambda _claims, _state: (
+            {
+                "obligation_id": "obligation:custom",
+                "status": "accepted",
+                "evidence_refs": [evidence_id],
+                "claim_kind": "finding",
+            },
+        ),
+        read_bytes=lambda _uri: content,
+    )
+
+    verdicts = judge(({"obligation_id": "obligation:custom"},), state)
+
+    assert verdicts[0]["status"] == "needs_evidence"
+    assert "self_review_missing" in verdicts[0]["missing"]
+
+
+def test_checkpoint_adapter_restores_plan_hypotheses_and_evidence() -> None:
+    adapter = LangGraphHostTargetCheckpointAdapter(
+        MemorySaver(),
+        thread_id="host-thread",
+    )
+    state = _state(
+        hypotheses=[{"id": "hyp-1", "claim": "custom effect exists"}],
+        evidence_refs=["ev-1"],
+        evidence_index={
+            "ev-1": {
+                "evidence_id": "ev-1",
+                "artifact_uri": "/tmp/ev-1.json",
+                "artifact_hash": "sha256:abc",
+            }
+        },
+        memory=[{"kind": "failure", "summary": "baseline request timed out"}],
+        turn_index=4,
+    )
+
+    checkpoint_id = adapter.save(state, node_id="agent_turn")
+    restored = adapter.load()
+
+    assert checkpoint_id
+    assert restored.hypotheses == state.hypotheses
+    assert restored.evidence_index == state.evidence_index
+    assert restored.memory == state.memory
+    assert restored.turn_index == 4
+
+
+def test_sqlite_checkpoint_survives_adapter_recreation(tmp_path: Path) -> None:
+    uri = "sqlite:///" + (tmp_path / "host-target.sqlite3").as_posix()
+    first = LangGraphHostTargetCheckpointAdapter.from_uri(
+        uri,
+        thread_id="durable-host-thread",
+    )
+    checkpoint_id = first.save(
+        _state(
+            hypotheses=[{"id": "hyp-durable"}],
+            evidence_index={
+                "ev-durable": {
+                    "evidence_id": "ev-durable",
+                    "artifact_uri": "/tmp/evidence.json",
+                    "artifact_hash": "sha256:durable",
+                }
+            },
+            turn_index=5,
+        ),
+        node_id="agent_turn",
+    )
+
+    reopened = LangGraphHostTargetCheckpointAdapter.from_uri(
+        uri,
+        thread_id="durable-host-thread",
+    )
+    restored = reopened.load(checkpoint_id=checkpoint_id)
+
+    assert restored.hypotheses == [{"id": "hyp-durable"}]
+    assert restored.evidence_index["ev-durable"]["artifact_hash"] == "sha256:durable"
+    assert restored.turn_index == 5
+
+
+def test_runner_uses_langgraph_checkpoints_as_the_execution_authority() -> None:
+    saver = MemorySaver()
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        checkpointer=saver,
+    )
+    state = _state(
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        }
+    )
+
+    result = runner.run(state)
+    snapshot = runner.graph.get_state(
+        {"configurable": {"thread_id": state.host_run_id}}
+    )
+
+    assert result.status == "finished"
+    assert snapshot.values["terminal_status"] == "finished"
+    assert snapshot.config["configurable"]["checkpoint_id"]
+
+
+def test_one_host_run_has_only_one_active_runner_across_instances() -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    state = _state(
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        }
+    )
+
+    def blocking_model(_state):
+        entered.set()
+        assert release.wait(timeout=3)
+        return {"decision": "finish"}
+
+    first = HostTargetLoopRunner(
+        model_turn=blocking_model,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    second = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    results: list = []
+    thread = threading.Thread(target=lambda: results.append(first.run(state)))
+    thread.start()
+    assert entered.wait(timeout=3)
+
+    blocked = second.run(state)
+    release.set()
+    thread.join(timeout=3)
+
+    assert blocked.status == "failed"
+    assert blocked.reason == "host_run_already_has_active_runner"
+    assert results[0].status == "finished"
+
+
+def test_host_session_transition_writes_compact_event_before_checkpoint() -> None:
+    order: list[str] = []
+    events: list[tuple[str, dict]] = []
+    sink = HostTargetTransitionEventSink(
+        lambda event_type, payload, _state: (
+            order.append("event"),
+            events.append((event_type, payload)),
+        )
+    )
+    recorder = HostTargetTransitionRecorder(
+        event_sink=sink,
+        checkpoint=lambda _state, _node_id: order.append("checkpoint"),
+    )
+    state = _state(
+        hypotheses=[{"id": "hyp-1", "claim": "candidate"}],
+        evidence_refs=["ev-1"],
+        turn_index=3,
+    )
+
+    recorder(state, "tool_actions")
+
+    assert order == ["event", "checkpoint"]
+    assert events[0][0] == "host.tool_batch.completed"
+    assert events[0][1]["host_run_id"] == "host-adapter"
+    assert events[0][1]["hypothesis_ids"] == ["hyp-1"]
+    assert events[0][1]["evidence_refs"] == ["ev-1"]
+    assert events[0][1]["open_obligation_ids"] == ["obligation:custom"]
+    assert classify_event_type("host.tool_batch.completed") == "execution"
+
+
+def test_event_emitter_binds_store_identity_without_creating_a_second_run() -> None:
+    calls: list[dict] = []
+
+    class Store:
+        def append_event(self, engagement_id: str, **kwargs):
+            calls.append({"engagement_id": engagement_id, **kwargs})
+            return {"ok": True}
+
+    emitter = build_host_target_event_emitter(Store())
+    state = _state(mission_id="mission-1")
+
+    emitter("host.session.started", {"turn_index": 0}, state)
+
+    assert calls[0]["engagement_id"] == "eng-adapter"
+    assert calls[0]["event_type"] == "host.session.started"
+    assert calls[0]["run_id"] == "host-adapter"
+    assert calls[0]["mission_id"] == "mission-1"
+    assert calls[0]["actor"] == "host_target_agent"
+
+
+def test_checkpoint_fork_does_not_rewrite_the_source_thread() -> None:
+    adapter = LangGraphHostTargetCheckpointAdapter(
+        MemorySaver(),
+        thread_id="source-thread",
+    )
+    initial = _state(
+        hypotheses=[{"id": "hyp-1"}],
+        loop_condition="execute_tools",
+        pending_tool_calls=[
+            {
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/item"},
+            }
+        ],
+        turn_index=1,
+    )
+    source_checkpoint = adapter.save(initial, node_id="agent_turn")
+    adapter.save(
+        _state(
+            hypotheses=[{"id": "hyp-1"}, {"id": "hyp-2"}],
+            turn_index=2,
+        ),
+        node_id="agent_turn",
+    )
+
+    fork = adapter.fork_to("fork-thread", checkpoint_id=source_checkpoint)
+
+    assert fork.thread_id == "fork-thread"
+    assert fork.load().hypotheses == [{"id": "hyp-1"}]
+    assert adapter.load().hypotheses == [{"id": "hyp-1"}, {"id": "hyp-2"}]
+
+
+def test_resume_continues_pending_tool_batch_without_new_model_turn() -> None:
+    model_calls = 0
+
+    def model_turn(_state: HostTargetLoopState) -> dict:
+        nonlocal model_calls
+        model_calls += 1
+        return {"decision": "finish"}
+
+    resumed = _state(
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        },
+        loop_condition="execute_tools",
+        pending_tool_calls=[
+            {
+                "call_id": "call-resume",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/item"},
+            }
+        ],
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "evidence_refs": ["ev-resume"],
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+    )
+
+    result = runner.run(resumed)
+
+    assert result.status == "finished"
+    assert model_calls == 1
+    assert result.state.recent_results[0]["evidence_refs"] == ["ev-resume"]
+
+
+def test_needs_evidence_stays_on_the_existing_target_obligation() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:custom",
+                    "evidence_ref": "ev-partial",
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (
+            {
+                "obligation_id": "obligation:custom",
+                "status": "needs_evidence",
+                "missing": ["baseline_pair"],
+            },
+        ),
+        max_turns=1,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "budget_exhausted"
+    assert result.state.obligations["obligation:custom"]["status"] == "needs_evidence"
+    assert result.state.obligations["obligation:custom"]["retry_open"] is True
+    assert result.state.claim_submissions == []
+    assert result.state.host_run_id == "host-adapter"
+
+
+def test_terminal_checkpoint_never_resurrects_the_agent() -> None:
+    model_calls = 0
+
+    def model_turn(_state: HostTargetLoopState) -> dict:
+        nonlocal model_calls
+        model_calls += 1
+        raise AssertionError("terminal state must not call the model")
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(_state(terminal_status="finished"))
+
+    assert result.status == "finished"
+    assert model_calls == 0
+
+
+def test_cancellation_is_checkpointed_as_terminal() -> None:
+    cancellation = ExecutionCancellation()
+    cancellation.cancel("operator_cancelled")
+    checkpoints: list[tuple[str, str]] = []
+    runner = HostTargetLoopRunner(
+        model_turn=HostModelTurnAdapter(
+            lambda _state: {"decision": "finish"},
+            cancellation=cancellation,
+        ),
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        checkpoint=lambda state, node_id: checkpoints.append(
+            (node_id, state.terminal_status)
+        ),
+        cancellation=cancellation,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "cancelled"
+    assert result.state.terminal_status == "cancelled"
+    assert checkpoints == [
+        ("initialize", ""),
+        ("cancelled", "cancelled"),
+    ]
+
+
+def test_cancellation_after_tool_result_keeps_the_real_evidence() -> None:
+    cancellation = ExecutionCancellation()
+    saved: list[HostTargetLoopState] = []
+    turns = iter(
+        (
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/item"},
+                    }
+                ],
+            },
+        )
+    )
+
+    def execute_tools(_calls, _state):
+        cancellation.cancel("operator_cancelled")
+        return (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "evidence_refs": ["ev-before-cancel"],
+                "evidence_records": [
+                    {
+                        "evidence_id": "ev-before-cancel",
+                        "artifact_uri": "/tmp/evidence.json",
+                        "artifact_hash": "sha256:abc",
+                    }
+                ],
+            },
+        )
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=execute_tools,
+        verify_claims=lambda _claims, _state: (),
+        checkpoint=lambda state, _node_id: saved.append(state),
+        cancellation=cancellation,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "cancelled"
+    assert "ev-before-cancel" in result.state.evidence_refs
+    assert "ev-before-cancel" in result.state.evidence_index
+    assert saved[-1].terminal_status == "cancelled"
+    assert "ev-before-cancel" in saved[-1].evidence_index
+
+
+def test_langgraph_cancellation_checkpoint_keeps_real_evidence() -> None:
+    cancellation = ExecutionCancellation()
+    turns = iter(
+        (
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/item"},
+                    }
+                ],
+            },
+        )
+    )
+
+    def execute_tools(_calls, _state):
+        cancellation.cancel("operator_cancelled")
+        return (
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "evidence_refs": ["ev-langgraph-cancel"],
+                "evidence_records": [
+                    {
+                        "evidence_id": "ev-langgraph-cancel",
+                        "artifact_uri": "/tmp/evidence.json",
+                        "artifact_hash": "sha256:abc",
+                    }
+                ],
+            },
+        )
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=execute_tools,
+        verify_claims=lambda _claims, _state: (),
+        cancellation=cancellation,
+        checkpointer=MemorySaver(),
+    )
+    state = _state()
+
+    result = runner.run(state)
+    snapshot = runner.graph.get_state(
+        {"configurable": {"thread_id": state.host_run_id}}
+    )
+
+    assert result.status == "cancelled"
+    assert snapshot.values["terminal_status"] == "cancelled"
+    assert "ev-langgraph-cancel" in snapshot.values["evidence_index"]
+
+
+def test_tool_adapter_blocks_after_cancellation() -> None:
+    class Gateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            raise AssertionError("cancelled batch must not reach the gateway")
+
+    cancellation = ExecutionCancellation()
+    cancellation.cancel("operator_cancelled")
+    adapter = HostToolGatewayAdapter(Gateway(), cancellation=cancellation)
+
+    try:
+        adapter(
+            ({"tool_id": "curl_http_probe", "arguments": {}},),
+            _state(),
+        )
+    except ExecutionCancelledError as exc:
+        assert str(exc) == "operator_cancelled"
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("cancelled tool calls must not be executed")

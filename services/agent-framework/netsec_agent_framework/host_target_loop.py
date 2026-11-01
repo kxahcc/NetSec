@@ -7,6 +7,7 @@ validated as a shadow path before activation.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
 
@@ -19,6 +20,7 @@ from .state import (
     default_human_interrupts,
     default_state_lanes,
 )
+from .tool_gateway import ExecutionCancellation, ExecutionCancelledError
 
 
 INITIALIZE = "initialize"
@@ -35,6 +37,9 @@ HostLoopDecision = Literal[
     "finish",
 ]
 
+_ACTIVE_HOST_TARGET_RUNS: set[str] = set()
+_HOST_TARGET_OWNERSHIP_LOCK = threading.RLock()
+
 
 class HostTargetLoopState(BaseModel):
     """Typed state owned by one persistent Host target session."""
@@ -50,6 +55,7 @@ class HostTargetLoopState(BaseModel):
     hypotheses: list[dict[str, Any]] = Field(default_factory=list)
     obligations: dict[str, dict[str, Any]] = Field(default_factory=dict)
     evidence_refs: list[str] = Field(default_factory=list)
+    evidence_index: dict[str, dict[str, Any]] = Field(default_factory=dict)
     recent_results: list[dict[str, Any]] = Field(default_factory=list)
     memory: list[dict[str, Any]] = Field(default_factory=list)
     pending_tool_calls: list[dict[str, Any]] = Field(default_factory=list)
@@ -59,6 +65,7 @@ class HostTargetLoopState(BaseModel):
     phase_label: str = "observe"
     turn_index: int = 0
     budget: dict[str, Any] = Field(default_factory=dict)
+    loop_condition: str = ""
     terminal_status: str = ""
 
 
@@ -68,6 +75,7 @@ class HostTargetLoopResult:
         "finished",
         "waiting_gate",
         "budget_exhausted",
+        "cancelled",
         "failed",
     ]
     state: HostTargetLoopState
@@ -86,14 +94,15 @@ ClaimJudgeCallback = Callable[
     [tuple[dict[str, Any], ...], HostTargetLoopState],
     Iterable[Mapping[str, Any]],
 ]
+CheckpointCallback = Callable[[HostTargetLoopState, str], None]
 
 
 class HostTargetLoopRunner:
-    """Shadow runner for the persistent target loop.
+    """LangGraph runtime for one persistent Host target session.
 
-    Callbacks are injected until the real Tool Gateway, model provider and
-    Evidence Judge adapters are wired.  Every state transition still uses the
-    product contracts above.
+    Model, Tool Gateway, Judge and checkpoint authority remain injected ports.
+    The graph owns lifecycle routing; one runner can have at most one active
+    invocation for a Host run.
     """
 
     def __init__(
@@ -103,133 +112,371 @@ class HostTargetLoopRunner:
         execute_tools: ToolBatchCallback,
         verify_claims: ClaimJudgeCallback,
         max_turns: int = 32,
+        checkpoint: CheckpointCallback | None = None,
+        cancellation: ExecutionCancellation | None = None,
+        checkpointer: Any | None = None,
     ) -> None:
         self.model_turn = model_turn
         self.execute_tools = execute_tools
         self.verify_claims = verify_claims
         self.max_turns = max(1, int(max_turns))
+        self.checkpoint = checkpoint
+        self.cancellation = cancellation or ExecutionCancellation()
+        self.graph = self._compile_graph(checkpointer)
+        self._checkpointer = checkpointer
+        self._run_lock = threading.RLock()
+        self._active = False
+        self._last_state: HostTargetLoopState | None = None
 
     def run(self, initial: HostTargetLoopState) -> HostTargetLoopResult:
         state = initial.model_copy(deep=True)
-        while state.turn_index < self.max_turns:
-            try:
-                turn = dict(self.model_turn(state) or {})
-                state, condition = validate_agent_decision_turn(state, turn)
-            except Exception as exc:  # noqa: BLE001 - surfaced as loop failure
+        terminal = self._terminal_result(state)
+        if terminal is not None:
+            return terminal
+        with self._run_lock:
+            if self._active:
                 return HostTargetLoopResult(
                     status="failed",
                     state=state,
-                    reason=f"agent_turn_invalid:{type(exc).__name__}:{exc}",
+                    reason="host_target_loop_already_active",
                 )
-
-            if condition == "execute_tools":
-                try:
-                    results = tuple(
-                        dict(row)
-                        for row in self.execute_tools(
-                            tuple(state.pending_tool_calls),
-                            state,
-                        )
-                        if isinstance(row, Mapping)
-                    )
-                except Exception as exc:  # noqa: BLE001
+            with _HOST_TARGET_OWNERSHIP_LOCK:
+                if state.host_run_id in _ACTIVE_HOST_TARGET_RUNS:
                     return HostTargetLoopResult(
                         status="failed",
                         state=state,
-                        reason=f"tool_batch_failed:{type(exc).__name__}:{exc}",
+                        reason="host_run_already_has_active_runner",
                     )
-                state.recent_results.extend(results)
-                state.evidence_refs.extend(
-                    dict.fromkeys(
-                        evidence_ref
-                        for result in results
-                        for evidence_ref in _string_values(
-                            result.get("evidence_refs")
-                            or result.get("evidence_ref")
-                        )
-                    )
-                )
-                state.pending_tool_calls = []
-                continue
-
-            if condition == "request_gate":
+                _ACTIVE_HOST_TARGET_RUNS.add(state.host_run_id)
+            self._active = True
+            self._last_state = state
+        try:
+            graph_input = state.model_dump(mode="json")
+            config = {"configurable": {"thread_id": state.host_run_id}}
+            result = self.graph.invoke(graph_input, config=config)
+            state = HostTargetLoopState.model_validate(dict(result or {}))
+            self._last_state = state
+            terminal = self._terminal_result(state)
+            if terminal is not None:
+                return terminal
+            return HostTargetLoopResult(
+                status="failed",
+                state=state,
+                reason="host_target_loop_stopped_without_terminal_state",
+            )
+        except Exception as exc:  # noqa: BLE001 - surfaced as loop failure
+            state = self._last_state or state
+            if isinstance(exc, ExecutionCancelledError):
+                return self._cancelled_result(state, exc)
+            if isinstance(exc, ValueError):
                 return HostTargetLoopResult(
-                    status="waiting_gate",
+                    status="failed",
                     state=state,
-                    reason="human_gate_pending",
+                    reason=str(exc),
                 )
+            return HostTargetLoopResult(
+                status="failed",
+                state=state,
+                reason=f"host_target_loop_failed:{type(exc).__name__}:{exc}",
+            )
+        finally:
+            with self._run_lock:
+                self._active = False
+                with _HOST_TARGET_OWNERSHIP_LOCK:
+                    _ACTIVE_HOST_TARGET_RUNS.discard(state.host_run_id)
 
-            if condition == "submit_claims":
-                try:
-                    verdicts = tuple(
-                        dict(row)
-                        for row in self.verify_claims(
-                            tuple(state.claim_submissions),
-                            state,
-                        )
-                        if isinstance(row, Mapping)
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    return HostTargetLoopResult(
-                        status="failed",
-                        state=state,
-                        reason=f"claim_judge_failed:{type(exc).__name__}:{exc}",
-                    )
-                if not verdicts:
-                    return HostTargetLoopResult(
-                        status="failed",
-                        state=state,
-                        reason="claim_judge_returned_no_verdict",
-                    )
-                state.judge_feedback.extend(verdicts)
-                for verdict in verdicts:
-                    obligation_id = str(
-                        verdict.get("obligation_id")
-                        or verdict.get("obligation_ref")
-                        or ""
-                    ).strip()
-                    status = str(
-                        verdict.get("status") or verdict.get("verdict") or ""
-                    ).strip()
-                    if not obligation_id or status not in {
-                        "accepted",
-                        "refuted",
-                        "inconclusive",
-                        "not_attempted",
-                        "needs_evidence",
-                    }:
-                        return HostTargetLoopResult(
-                            status="failed",
-                            state=state,
-                            reason="claim_judge_contract_invalid",
-                        )
-                    row = state.obligations.setdefault(
-                        obligation_id,
-                        {"id": obligation_id, "status": "pending"},
-                    )
-                    row["status"] = status
-                    row["evidence_refs"] = _string_values(
-                        verdict.get("evidence_refs")
-                        or verdict.get("evidence_ref")
-                    )
-                    row["missing"] = _string_values(verdict.get("missing"))
-                    row["reason"] = str(verdict.get("reason") or "")
-                    row["retry_open"] = status == "needs_evidence"
-                state.claim_submissions = []
-                continue
+    def _compile_graph(self, checkpointer: Any | None) -> Any:
+        try:
+            from langgraph.graph import END, START, StateGraph
+        except ImportError as exc:  # pragma: no cover - dependency guard
+            raise RuntimeError(
+                "LangGraph is required for the persistent Host target loop"
+            ) from exc
 
-            if condition == "finish":
-                state.terminal_status = "finished"
-                return HostTargetLoopResult(
-                    status="finished",
-                    state=state,
+        graph = StateGraph(HostTargetLoopState)
+        graph.add_node(INITIALIZE, self._initialize_node)
+        graph.add_node(AGENT_TURN, self._agent_turn_node)
+        graph.add_node(TOOL_ACTIONS, self._tool_actions_node)
+        graph.add_node(HUMAN_GATE, self._human_gate_node)
+        graph.add_node(VERIFY_CLAIMS, self._verify_claims_node)
+        graph.add_node(FINISH, self._finish_node)
+        graph.add_node("budget_exhausted", self._budget_node)
+        graph.add_node("cancelled", self._cancelled_node)
+        graph.add_edge(START, INITIALIZE)
+        graph.add_conditional_edges(
+            INITIALIZE,
+            self._route_from_initialize,
+            {AGENT_TURN: AGENT_TURN, "budget_exhausted": "budget_exhausted"},
+        )
+        graph.add_conditional_edges(
+            AGENT_TURN,
+            self._route_from_agent_turn,
+            {
+                TOOL_ACTIONS: TOOL_ACTIONS,
+                HUMAN_GATE: HUMAN_GATE,
+                VERIFY_CLAIMS: VERIFY_CLAIMS,
+                FINISH: FINISH,
+                "budget_exhausted": "budget_exhausted",
+            },
+        )
+        graph.add_conditional_edges(
+            TOOL_ACTIONS,
+            self._route_to_next_turn,
+            {AGENT_TURN: AGENT_TURN, "budget_exhausted": "budget_exhausted"},
+        )
+        graph.add_edge(HUMAN_GATE, END)
+        graph.add_conditional_edges(
+            VERIFY_CLAIMS,
+            self._route_to_next_turn,
+            {AGENT_TURN: AGENT_TURN, "budget_exhausted": "budget_exhausted"},
+        )
+        graph.add_edge(FINISH, END)
+        graph.add_edge("budget_exhausted", END)
+        graph.add_edge("cancelled", END)
+        return graph.compile(checkpointer=checkpointer) if checkpointer else graph.compile()
+
+    def _initialize_node(self, state: HostTargetLoopState) -> dict[str, Any]:
+        self._remember(state)
+        self._save_checkpoint(state, INITIALIZE)
+        return state.model_dump(mode="json")
+
+    def _agent_turn_node(self, state: HostTargetLoopState) -> dict[str, Any]:
+        self._remember(state)
+        self.cancellation.raise_if_cancelled()
+        if state.loop_condition:
+            return state.model_dump(mode="json")
+        turn = dict(self.model_turn(state) or {})
+        self.cancellation.raise_if_cancelled()
+        update, _condition = validate_agent_decision_turn(state, turn)
+        self._remember(update)
+        self._save_checkpoint(update, AGENT_TURN)
+        return update.model_dump(mode="json")
+
+    def _tool_actions_node(self, state: HostTargetLoopState) -> dict[str, Any]:
+        self._remember(state)
+        self.cancellation.raise_if_cancelled()
+        results = tuple(
+            dict(row)
+            for row in self.execute_tools(
+                tuple(state.pending_tool_calls),
+                state,
+            )
+            if isinstance(row, Mapping)
+        )
+        update = state.model_copy(deep=True)
+        update.recent_results.extend(results)
+        update.evidence_refs.extend(
+            dict.fromkeys(
+                evidence_ref
+                for result in results
+                for evidence_ref in _string_values(
+                    result.get("evidence_refs")
+                    or result.get("evidence_ref")
                 )
+            )
+        )
+        for result in results:
+            for record in result.get("evidence_records") or ():
+                if not isinstance(record, Mapping):
+                    continue
+                evidence_id = str(
+                    record.get("evidence_id") or record.get("id") or ""
+                ).strip()
+                if evidence_id:
+                    update.evidence_index[evidence_id] = dict(record)
+        update.pending_tool_calls = []
+        update.loop_condition = ""
+        self._remember(update)
+        # Preserve real observations even when cancellation arrived immediately
+        # after the gateway returned.
+        self.cancellation.raise_if_cancelled()
+        self._save_checkpoint(update, TOOL_ACTIONS)
+        return update.model_dump(mode="json")
 
-        state.terminal_status = "budget_exhausted"
+    def _human_gate_node(self, state: HostTargetLoopState) -> dict[str, Any]:
+        update = state.model_copy(deep=True)
+        update.loop_condition = HUMAN_GATE
+        self._remember(update)
+        self._save_checkpoint(update, HUMAN_GATE)
+        return update.model_dump(mode="json")
+
+    def _verify_claims_node(self, state: HostTargetLoopState) -> dict[str, Any]:
+        self._remember(state)
+        self.cancellation.raise_if_cancelled()
+        verdicts = tuple(
+            dict(row)
+            for row in self.verify_claims(
+                tuple(state.claim_submissions),
+                state,
+            )
+            if isinstance(row, Mapping)
+        )
+        if not verdicts:
+            raise ValueError("claim_judge_returned_no_verdict")
+        update = state.model_copy(deep=True)
+        update.judge_feedback.extend(verdicts)
+        submitted_obligations = {
+            str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or ""
+            ).strip()
+            for claim in update.claim_submissions
+        }
+        judged_obligations: set[str] = set()
+        for verdict in verdicts:
+            obligation_id = str(
+                verdict.get("obligation_id")
+                or verdict.get("obligation_ref")
+                or ""
+            ).strip()
+            status = str(
+                verdict.get("status") or verdict.get("verdict") or ""
+            ).strip()
+            if not obligation_id or status not in {
+                "accepted",
+                "refuted",
+                "inconclusive",
+                "not_attempted",
+                "needs_evidence",
+            }:
+                raise ValueError("claim_judge_contract_invalid")
+            if obligation_id not in update.obligations:
+                raise ValueError(
+                    f"claim_judge_unknown_obligation:{obligation_id}"
+                )
+            row = update.obligations[obligation_id]
+            row["status"] = status
+            row["evidence_refs"] = _string_values(
+                verdict.get("evidence_refs")
+                or verdict.get("evidence_ref")
+            )
+            row["missing"] = _string_values(verdict.get("missing"))
+            row["reason"] = str(verdict.get("reason") or "")
+            row["retry_open"] = status == "needs_evidence"
+            judged_obligations.add(obligation_id)
+        if (
+            not submitted_obligations
+            or "" in submitted_obligations
+            or not submitted_obligations.issubset(judged_obligations)
+        ):
+            raise ValueError("claim_judge_did_not_cover_every_submission")
+        update.claim_submissions = []
+        update.loop_condition = ""
+        self._remember(update)
+        self.cancellation.raise_if_cancelled()
+        self._save_checkpoint(update, VERIFY_CLAIMS)
+        return update.model_dump(mode="json")
+
+    def _finish_node(self, state: HostTargetLoopState) -> dict[str, Any]:
+        update = state.model_copy(deep=True)
+        update.terminal_status = "finished"
+        update.loop_condition = ""
+        self._remember(update)
+        self._save_checkpoint(update, FINISH)
+        return update.model_dump(mode="json")
+
+    def _budget_node(self, state: HostTargetLoopState) -> dict[str, Any]:
+        update = state.model_copy(deep=True)
+        update.terminal_status = "budget_exhausted"
+        update.loop_condition = ""
+        self._remember(update)
+        self._save_checkpoint(update, "budget_exhausted")
+        return update.model_dump(mode="json")
+
+    def _cancelled_node(self, state: HostTargetLoopState) -> dict[str, Any]:
+        update = state.model_copy(deep=True)
+        update.terminal_status = "cancelled"
+        update.loop_condition = ""
+        return update.model_dump(mode="json")
+
+    def _route_from_initialize(self, state: HostTargetLoopState) -> str:
+        if state.turn_index >= self.max_turns and not state.loop_condition:
+            return "budget_exhausted"
+        return AGENT_TURN
+
+    def _route_from_agent_turn(self, state: HostTargetLoopState) -> str:
+        if state.loop_condition == "execute_tools":
+            return TOOL_ACTIONS
+        if state.loop_condition == HUMAN_GATE:
+            return HUMAN_GATE
+        if state.loop_condition == VERIFY_CLAIMS:
+            return VERIFY_CLAIMS
+        if state.loop_condition == FINISH:
+            return FINISH
+        if state.turn_index >= self.max_turns:
+            return "budget_exhausted"
+        raise ValueError(
+            f"Host target loop has no route for condition {state.loop_condition!r}"
+        )
+
+    def _route_to_next_turn(self, state: HostTargetLoopState) -> str:
+        if state.turn_index >= self.max_turns and not state.loop_condition:
+            return "budget_exhausted"
+        return AGENT_TURN
+
+    def _remember(self, state: HostTargetLoopState) -> None:
+        self._last_state = state.model_copy(deep=True)
+
+    def _terminal_result(
+        self,
+        state: HostTargetLoopState,
+    ) -> HostTargetLoopResult | None:
+        if state.terminal_status == "finished":
+            return HostTargetLoopResult(status="finished", state=state)
+        if state.terminal_status == "cancelled":
+            return HostTargetLoopResult(
+                status="cancelled",
+                state=state,
+                reason="execution_cancelled",
+            )
+        if state.terminal_status == "budget_exhausted":
+            return HostTargetLoopResult(
+                status="budget_exhausted",
+                state=state,
+                reason="max_turns_exhausted",
+            )
+        if state.loop_condition == HUMAN_GATE and state.pending_gate:
+            return HostTargetLoopResult(
+                status="waiting_gate",
+                state=state,
+                reason="human_gate_pending",
+            )
+        return None
+
+    def _save_checkpoint(self, state: HostTargetLoopState, node_id: str) -> None:
+        if self.checkpoint is None:
+            return
+        self.checkpoint(state.model_copy(deep=True), node_id)
+
+    def _cancelled_result(
+        self,
+        state: HostTargetLoopState,
+        exc: ExecutionCancelledError,
+    ) -> HostTargetLoopResult:
+        state.terminal_status = "cancelled"
+        state.loop_condition = ""
+        try:
+            self._save_checkpoint(state, "cancelled")
+            if self._checkpointer is not None:
+                self.graph.update_state(
+                    {"configurable": {"thread_id": state.host_run_id}},
+                    state.model_dump(mode="json"),
+                    as_node="cancelled",
+                )
+        except Exception as checkpoint_exc:  # noqa: BLE001
+            return HostTargetLoopResult(
+                status="failed",
+                state=state,
+                reason=(
+                    f"cancellation_checkpoint_failed:"
+                    f"{type(checkpoint_exc).__name__}:{checkpoint_exc}"
+                ),
+            )
         return HostTargetLoopResult(
-            status="budget_exhausted",
+            status="cancelled",
             state=state,
-            reason="max_turns_exhausted",
+            reason=str(exc) or "execution_cancelled",
         )
 
 
@@ -263,6 +510,7 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                 "hypotheses": "Model-authored falsifiable hypotheses.",
                 "obligations": "Workboard keyed by obligation identity.",
                 "evidence_refs": "Target-bound evidence index.",
+                "evidence_index": "Canonical evidence records keyed by evidence id.",
                 "recent_results": "Compact tool results with artifact readback handles.",
                 "memory": "Durable facts and prior attempts for this target.",
                 "budget": "Turn, token, time, cost and tool-call budgets.",
@@ -320,7 +568,11 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                     owns_tools=True,
                     owns_attack_tools=True,
                     state_reads=("pending_tool_calls", "target_state"),
-                    state_writes=("recent_results", "evidence_refs"),
+                    state_writes=(
+                        "recent_results",
+                        "evidence_refs",
+                        "evidence_index",
+                    ),
                 ),
                 AgentGraphNode(
                     node_id=HUMAN_GATE,
@@ -494,6 +746,13 @@ def validate_agent_decision_turn(
     update.pending_tool_calls = []
     update.pending_gate = {}
     update.claim_submissions = []
+    update.loop_condition = decision
+    if decision == "submit_claims":
+        update.loop_condition = VERIFY_CLAIMS
+    elif decision == "request_gate":
+        update.loop_condition = HUMAN_GATE
+    elif decision == "finish":
+        update.loop_condition = FINISH
 
     for row in turn.get("hypothesis_updates") or ():
         if isinstance(row, dict) and str(row.get("id") or "").strip():
