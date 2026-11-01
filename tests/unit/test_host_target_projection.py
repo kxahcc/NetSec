@@ -8,7 +8,9 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
+from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
 from netsec_control_plane.host_target_projection import (  # noqa: E402
     build_host_target_session_projection,
 )
@@ -180,3 +182,43 @@ def test_terminal_event_does_not_rewind_the_target_phase() -> None:
     )
 
     assert projection.phase == "host_checkpoint_resume"
+
+
+def test_target_loop_checkpoint_is_the_authoritative_workboard() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-projection",
+        mission_id="mission-1",
+        host_run_id=RUN_ID,
+        target="http://target.test/login.php",
+        phase_label="validate",
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "claim_class": "custom_business_logic",
+                "claim_kind": "hypothesis",
+                "target": "http://target.test/checkout",
+                "status": "needs_evidence",
+                "missing": ["counterexample"],
+                "evidence_refs": [],
+            }
+        },
+    )
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        (
+            *_events(),
+            {
+                "event_id": "evt_target_turn",
+                "event_type": "host.agent_turn.completed",
+                "engagement_id": "eng-projection",
+                "run_id": RUN_ID,
+                "payload": {"state": state.model_dump(mode="json")},
+            },
+        ),
+    )
+
+    assert projection.phase == "validate"
+    assert projection.open_obligation_count == 1
+    assert projection.obligations[0].claim_class == "custom_business_logic"
+    assert projection.obligations[0].missing == ("counterexample",)

@@ -13,6 +13,7 @@ from .judgement_ledger import (
     ledger_for_events_cached,
 )
 from .host_phase import project_host_event_phase
+from .host_target_session import latest_host_target_state
 
 
 class HostTargetHypothesisProjection(BaseModel):
@@ -133,16 +134,23 @@ def build_host_target_session_projection(
         risk_mode = str(risk_mode.value)
     event_rows = tuple(events)
     effective_ledger = ledger or ledger_for_events_cached(engagement_id, event_rows)
-    obligations = _host_obligations(
-        effective_ledger,
+    loop_state = latest_host_target_state(
+        event_rows,
+        engagement_id=engagement_id,
         run_id=run_id,
-        target=target,
+    )
+    obligations = _merge_target_state_obligations(
+        _host_obligations(
+            effective_ledger,
+            run_id=run_id,
+            target=target,
+        ),
+        loop_state,
     )
     accepted = [
         item
         for item in obligations
         if item.status == "accepted"
-        and item.claim_kind == "finding"
         and item.target
         and item.evidence_refs
     ]
@@ -153,7 +161,10 @@ def build_host_target_session_projection(
         not in {"accepted", "refuted", "inconclusive", "not_attempted"}
         or "needs_evidence" == item.status
     ]
-    evidence = _evidence_timeline(event_rows, run_id=run_id)
+    evidence = _merge_evidence(
+        _evidence_timeline(event_rows, run_id=run_id),
+        loop_state,
+    )
     experiments = _experiments(event_rows, run_id=run_id)
     subagents = _subagents(event_rows, run_id=run_id)
     budget = _budget(event_rows, run_id=run_id, experiments=experiments)
@@ -177,7 +188,10 @@ def build_host_target_session_projection(
         registered_obligation_count=len(obligations),
         accepted_finding_count=len(accepted),
         open_obligation_count=len(open_obligations),
-        hypotheses=_hypotheses(event_rows, run_id=run_id),
+        hypotheses=_merge_hypotheses(
+            _hypotheses(event_rows, run_id=run_id),
+            loop_state,
+        ),
         obligations=tuple(obligations),
         evidence=evidence,
         experiments=experiments,
@@ -255,6 +269,89 @@ def _host_obligations(
         )
     )
     return rows[:128]
+
+
+def _merge_target_state_obligations(
+    rows: Sequence[HostTargetObligationProjection],
+    state: Any,
+) -> list[HostTargetObligationProjection]:
+    if state is None:
+        return list(rows)
+    merged = {row.claim_id: row for row in rows}
+    for obligation_id, raw in state.obligations.items():
+        claim_id = str(raw.get("id") or obligation_id).strip()
+        if not claim_id:
+            continue
+        merged[claim_id] = HostTargetObligationProjection(
+            claim_id=claim_id,
+            claim_class=str(
+                raw.get("claim_class")
+                or raw.get("class")
+                or raw.get("category")
+                or ""
+            ),
+            claim_kind=str(
+                raw.get("claim_kind")
+                or raw.get("kind")
+                or ""
+            ),
+            target=str(raw.get("target") or state.target),
+            status=str(raw.get("status") or "pending"),
+            evidence_refs=tuple(_strings(raw.get("evidence_refs"))[:24]),
+            missing=tuple(_strings(raw.get("missing"))[:16]),
+            reason=str(raw.get("reason") or "")[:600],
+        )
+    result = list(merged.values())
+    result.sort(
+        key=lambda row: (
+            row.status == "accepted",
+            row.status not in {"needs_evidence", "pending", "in_progress"},
+            row.claim_class,
+            row.claim_id,
+        )
+    )
+    return result[:128]
+
+
+def _merge_hypotheses(
+    rows: Sequence[HostTargetHypothesisProjection],
+    state: Any,
+) -> tuple[HostTargetHypothesisProjection, ...]:
+    if state is None:
+        return tuple(rows)
+    merged = {row.hypothesis_id: row for row in rows}
+    for raw in state.hypotheses[-64:]:
+        hypothesis_id = str(raw.get("id") or raw.get("hypothesis_id") or "").strip()
+        if not hypothesis_id:
+            continue
+        merged[hypothesis_id] = HostTargetHypothesisProjection(
+            hypothesis_id=hypothesis_id,
+            claim_class=str(raw.get("claim_class") or raw.get("class") or ""),
+            statement=str(raw.get("claim") or raw.get("statement") or "")[:700],
+            status=str(raw.get("status") or "proposed"),
+            evidence_refs=tuple(_strings(raw.get("evidence_refs"))[:16]),
+        )
+    return tuple(list(merged.values())[:64])
+
+
+def _merge_evidence(
+    rows: Sequence[HostTargetEvidenceProjection],
+    state: Any,
+) -> tuple[HostTargetEvidenceProjection, ...]:
+    if state is None:
+        return tuple(rows)
+    merged = {row.evidence_id: row for row in rows}
+    for evidence_id, raw in list(state.evidence_index.items())[:96]:
+        value = str(evidence_id or raw.get("evidence_id") or "").strip()
+        if not value:
+            continue
+        merged[value] = HostTargetEvidenceProjection(
+            evidence_id=value,
+            observed_at=str(raw.get("observed_at") or ""),
+            tool_id=str(raw.get("tool_id") or ""),
+            artifact_uri=str(raw.get("artifact_uri") or ""),
+        )
+    return tuple(list(merged.values())[:96])
 
 
 def _obligation_identity(record: JudgementRecord) -> str:

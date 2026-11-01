@@ -106,6 +106,26 @@ def test_finish_is_blocked_while_required_obligations_are_open() -> None:
         raise AssertionError("an open target obligation must block finish")
 
 
+def test_model_cannot_mark_an_obligation_terminal_without_the_judge() -> None:
+    try:
+        validate_agent_decision_turn(
+            _state(),
+            {
+                "decision": "finish",
+                "obligation_updates": [
+                    {
+                        "id": "obligation:custom",
+                        "status": "accepted",
+                    }
+                ],
+            },
+        )
+    except ValueError as exc:
+        assert "judge" in str(exc)
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("a proving Agent must not author its own terminal verdict")
+
+
 def test_finish_is_allowed_after_terminal_obligations() -> None:
     state = _state(
         obligations={

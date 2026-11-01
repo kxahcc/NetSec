@@ -41,6 +41,18 @@ HostLoopDecision = Literal[
 
 _ACTIVE_HOST_TARGET_RUNS: set[str] = set()
 _HOST_TARGET_OWNERSHIP_LOCK = threading.RLock()
+_MODEL_OBLIGATION_STATUSES = frozenset(
+    {"", "pending", "in_progress", "testing", "hypothesis", "open"}
+)
+_JUDGE_ONLY_OBLIGATION_STATUSES = frozenset(
+    {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+        "needs_evidence",
+    }
+)
 
 
 class HostTargetLoopState(BaseModel):
@@ -302,6 +314,20 @@ class HostTargetLoopRunner:
                 ).strip()
                 if evidence_id:
                     update.evidence_index[evidence_id] = dict(record)
+            if str(result.get("tool_id") or "") == "resource_read":
+                arguments = (
+                    result.get("request_arguments")
+                    if isinstance(result.get("request_arguments"), Mapping)
+                    else {}
+                )
+                uri = str(arguments.get("uri") or "").strip()
+                for record in update.evidence_index.values():
+                    artifact_uri = str(record.get("artifact_uri") or "").strip()
+                    if artifact_uri and (
+                        artifact_uri == uri
+                        or (uri and artifact_uri.endswith(uri))
+                    ):
+                        record["agent_read"] = True
         update.pending_tool_calls = []
         update.loop_condition = ""
         if any(str(result.get("status") or "") == "waiting_agent" for result in results):
@@ -1085,8 +1111,22 @@ def validate_agent_decision_turn(
             continue
         obligation_id = str(row.get("id") or row.get("obligation_id") or "").strip()
         if obligation_id:
+            existing = update.obligations.get(obligation_id, {})
+            current_status = str(existing.get("status") or "").strip().lower()
+            proposed_status = str(row.get("status") or "").strip().lower()
+            if current_status in _JUDGE_ONLY_OBLIGATION_STATUSES:
+                raise ValueError(
+                    f"obligation_terminal_state_is_judge_owned:{obligation_id}"
+                )
+            if (
+                proposed_status in _JUDGE_ONLY_OBLIGATION_STATUSES
+                or proposed_status not in _MODEL_OBLIGATION_STATUSES
+            ):
+                raise ValueError(
+                    f"obligation_status_requires_judge:{obligation_id}:{proposed_status or '<empty>'}"
+                )
             update.obligations[obligation_id] = {
-                **update.obligations.get(obligation_id, {}),
+                **existing,
                 **dict(row),
             }
     for row in turn.get("memory_updates") or ():

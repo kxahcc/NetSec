@@ -22,7 +22,15 @@ _SYSTEM_POLICY = (
     "never target evidence. Target claims require target-bound evidence references. "
     "Do not turn reachability, version strings or absence signals into vulnerabilities "
     "without a testable hypothesis and evidence at the depth the claim requires. "
-    "Return one structured decision turn using the required JSON contract."
+    "You may call one or more function tools. When you do not call a tool, return "
+    "exactly one JSON object and no prose: "
+    '{"decision":"execute_tools|request_gate|submit_claims|finish",'
+    '"reason":"why this is the next useful move","phase_label":"observe|hypothesize|validate|exploit|verify|close",'
+    '"tool_calls":[],"hypothesis_updates":[],"obligation_updates":[],'
+    '"claim_submissions":[],"memory_updates":[],"pending_gate":{}}. '
+    "Use submit_claims only when every claim names an obligation and target-bound "
+    "evidence. Finish only after every required obligation is terminal or when the "
+    "platform has forced a budget stop."
 )
 
 

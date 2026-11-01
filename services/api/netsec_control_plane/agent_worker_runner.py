@@ -47,6 +47,7 @@ from agent.integrations.mcp import (
 from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 from netsec_agent_framework.tool_gateway import PolicyViolationTracker, ToolRuntimeCallableGateway
+from netsec_agent_framework.host_target_loop import open_obligation_ids
 
 from .agent_interrupts import (
     agent_task_interrupt_pending,
@@ -72,6 +73,7 @@ from .tool_capabilities import (
     stable_tool_catalog_enabled,
 )
 from .worker_pool_runner import StopRequestedCancellation, UrlLibJsonHttpClient
+from .host_target_worker import complete_host_target_session, run_host_target_session
 from .runner_tool_mixins import _Stage1PrioritisationToolMixin, _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CanaryToolMixin, _RunHistoryToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
 from .runner_helpers import (
     AGENT_GRAPH_TOOL_IDS,
@@ -1949,6 +1951,107 @@ def _run_claimed_task_impl(
         execution_id,
     )
     transcript_turn_start = len(messages)
+    if bool((task.get("metadata") or {}).get("host_target_loop")):
+        trace.stage = "host_target_loop"
+        loop_result = run_host_target_session(
+            client=client,
+            config=config,
+            task=task,
+            envelope=envelope,
+            runtime=runtime,
+            provider=provider,
+            provider_meta=provider_meta,
+            tools=tools,
+            max_turns=config.max_turns_per_task,
+        )
+        status = {
+            "finished": "completed",
+            "waiting_gate": "waiting_user",
+            "waiting_subagent": "waiting_agent",
+            "budget_exhausted": "failed",
+            "cancelled": "cancelled",
+            "failed": "failed",
+        }.get(loop_result.status, "failed")
+        next_action = {
+            "finished": "host_target_loop_finished",
+            "waiting_gate": "review_host_target_gate",
+            "waiting_subagent": "wait_for_subagent_result",
+            "budget_exhausted": "host_target_loop_budget_exhausted",
+            "cancelled": "host_run_cancelled",
+            "failed": "inspect_host_target_loop_failure",
+        }.get(loop_result.status, "inspect_host_target_loop_failure")
+        summary = (
+            f"Persistent Host target loop {loop_result.status}: "
+            f"{loop_result.reason or 'terminal state reached'}. "
+            f"turns={loop_result.state.turn_index}, "
+            f"obligations={len(loop_result.state.obligations)}, "
+            f"evidence={len(loop_result.state.evidence_refs)}."
+        )
+        _post_tool_loop_turn(
+            client,
+            config,
+            task_path=task_path,
+            task=task,
+            lease_id=lease_id,
+            worker_id=worker_id,
+            holder_id=holder_id,
+            execution_id=execution_id,
+            turn_index=max(1, loop_result.state.turn_index),
+            llm_message={"role": "assistant", "content": summary},
+            status=status,
+            summary=summary,
+            next_action=next_action,
+            failure_attribution=(
+                {"category": loop_result.reason or "host_target_loop_failed"}
+                if status == "failed"
+                else {}
+            ),
+            repair_actions=(
+                ("inspect_host_target_checkpoint",)
+                if status == "failed"
+                else ()
+            ),
+            update_task=True,
+            release_lease=True,
+            metadata={
+                "provider": provider_meta,
+                "runner_id": runner_id,
+                "host_target_loop_status": loop_result.status,
+                "host_target_loop_reason": loop_result.reason,
+                "host_target_turn_index": loop_result.state.turn_index,
+                "host_target_open_obligation_ids": list(
+                    open_obligation_ids(loop_result.state)
+                )[:64],
+                "host_target_model_usage": dict(loop_result.state.model_usage),
+            },
+        )
+        complete_host_target_session(
+            client=client,
+            task=task,
+            result=loop_result,
+        )
+        return AgentWorkerTaskSummary(
+            task_id=task_id,
+            agent_role=str(task.get("agent_role") or ""),
+            worker_kind=str(task.get("worker_kind") or ""),
+            host_run_id=str(task.get("host_run_id") or ""),
+            lease_id=lease_id,
+            status=status,
+            turn_count=loop_result.state.turn_index,
+            tool_call_count=len(loop_result.state.recent_results),
+            envelope_count=len(loop_result.state.evidence_refs),
+            summary=summary,
+            next_action=next_action,
+            blocker=loop_result.reason if status == "failed" else "",
+            execution_id=execution_id,
+            llm_provider=str(provider_meta.get("provider") or ""),
+            llm_model=str(provider_meta.get("model") or ""),
+            dry_run_llm=_effective_dry_run_llm(config),
+            execute_tools=config.execute_tools,
+            mission_id=str(task.get("mission_id") or ""),
+            conversation_id=str(task.get("conversation_id") or ""),
+            graph_run_id=str(task.get("graph_run_id") or ""),
+        )
     # Persistence starts at this claim's own volatile block, so the block is
     # replayed as part of the append-only transcript instead of being re-sent
     # ahead of it (which would break the prefix on every node change).

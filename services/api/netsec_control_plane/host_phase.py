@@ -153,8 +153,11 @@ def project_host_event_phase(
             continue
         body = _event_body(event)
         metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+        state = body.get("state") if isinstance(body.get("state"), Mapping) else {}
         for value in (
             body.get("current_phase"),
+            body.get("phase_label"),
+            state.get("phase_label"),
             metadata.get("host_stage_node"),
             body.get("host_stage_node"),
             body.get("node_id"),

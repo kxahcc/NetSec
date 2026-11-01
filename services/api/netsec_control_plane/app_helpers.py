@@ -3006,6 +3006,7 @@ _WEB_TASK_METADATA_KEYS = frozenset(
         "source_session_id",
         "host_stage_node",
         "host_stage_node_title",
+        "host_stage_run_agent",
         "turn_status",
         "summary",
         "last_summary",
@@ -3024,6 +3025,9 @@ _WEB_TASK_METADATA_KEYS = frozenset(
         "tool_result_envelope_refs",
         "tool_result_resource_refs",
         "evidence_ref_ids",
+        "input_evidence_refs",
+        "input_evidence_ref_ids",
+        "input_evidence_frozen",
         "checkpoint_refs",
         "resume_plan_refs",
         "failure_attribution_refs",
@@ -3031,6 +3035,8 @@ _WEB_TASK_METADATA_KEYS = frozenset(
         "task_worker_kind",
         "task_agent_role",
         "execution_owner",
+        "host_target_loop",
+        "agent_loop",
         "host_run_id",
         "graph_run_id",
         "risk_mode",
@@ -3052,6 +3058,20 @@ _WEB_TASK_METADATA_KEYS = frozenset(
     }
 )
 
+_WEB_TASK_METADATA_DENY_KEYS = frozenset(
+    {
+        "agent_execution_envelope",
+        "production_service_handler",
+        "input_evidence_records",
+        "agent_work_orders",
+        "evidence_judgements",
+        "declared_claim_objects",
+        "channel_verdicts",
+        "web_assessment_candidate",
+        "observation_feedback",
+    }
+)
+
 
 def _bounded_agent_runtime_task_for_web(task: Any) -> Any:
     """Project one task to the fields the interactive Web read model renders.
@@ -3070,13 +3090,29 @@ def _bounded_agent_runtime_task_for_web(task: Any) -> Any:
         key: value
         for key, value in metadata.items()
         if (
-            str(key) in _WEB_TASK_METADATA_KEYS
-            and not str(key).startswith(_WORKER_RESUME_METADATA_PREFIXES)
+            not str(key).startswith(_WORKER_RESUME_METADATA_PREFIXES)
+            and str(key) not in _WEB_TASK_METADATA_DENY_KEYS
+            and (
+                str(key) in _WEB_TASK_METADATA_KEYS
+                or _small_web_metadata_value(value)
+            )
         )
     }
     if len(trimmed) == len(metadata):
         return task
     return task.model_copy(update={"metadata": trimmed})
+
+
+def _small_web_metadata_value(value: Any) -> bool:
+    if value is None or isinstance(value, (bool, int, float)):
+        return True
+    if isinstance(value, str):
+        return len(value) <= 4000
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return False
+    return len(encoded) <= 4096
 
 def _interaction_public_host(public_base_url: str, bind_host: str) -> str:
     """Resolve the host targets should use for OOB callbacks.

@@ -2741,6 +2741,7 @@ class AgentWorkerDaemon:
             for row in rows
             if isinstance(row, dict)
             and bool((row.get("metadata") or {}).get("host_stage_run_agent"))
+            and not bool((row.get("metadata") or {}).get("host_target_loop"))
             and str(row.get("status") or "").strip().lower() in terminal
             and str(row.get("host_run_id") or "").strip()
         }
@@ -4205,6 +4206,8 @@ def _runtime_task_metadata(task: dict[str, Any]) -> dict[str, Any]:
 
 def _is_host_graph_runtime_task(task: dict[str, Any]) -> bool:
     metadata = _runtime_task_metadata(task)
+    if metadata.get("host_target_loop"):
+        return False
     if bool(str(metadata.get("host_stage_node") or "").strip()):
         return True
     # 1.3A: the run-agent task reports with host_stage_node mirroring the

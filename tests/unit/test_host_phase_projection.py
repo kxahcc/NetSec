@@ -162,6 +162,20 @@ def test_event_phase_is_scoped_to_the_requested_host_run() -> None:
     )
 
 
+def test_persistent_target_loop_phase_uses_model_phase_label() -> None:
+    events = (
+        SimpleNamespace(
+            run_id="run-1",
+            payload={
+                "transition": "agent_turn",
+                "phase_label": "validate",
+            },
+        ),
+    )
+
+    assert project_host_event_phase(events, run_id="run-1") == "validate"
+
+
 def test_host_stage_blockers_use_the_latest_state_not_history() -> None:
     """A successful contract retry must clear the old blocker projection."""
 

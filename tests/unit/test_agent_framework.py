@@ -1320,6 +1320,7 @@ def _prepare_host_stage_fixture(
     port: int = 443,
     risk_mode: str = "manual_review",
     candidate_finding: CandidateFinding | None = None,
+    use_target_loop: bool = False,
 ) -> tuple[str, str]:
     engagement = store.create_engagement(EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",)))
     ingestion = store.ingest_discovered_assets(
@@ -1385,7 +1386,34 @@ def _prepare_host_stage_fixture(
         json={"asset_ids": [asset_id], "actor_id": "operator", "skill_refs": ["web-safe-recon"], "risk_mode": risk_mode},
     )
     assert prepared.status_code == 200
-    return asset_id, prepared.json()["host_runs"][0]["run_id"]
+    run_id = prepared.json()["host_runs"][0]["run_id"]
+    if not use_target_loop:
+        root_task = next(
+            event.payload["task"]
+            for event in reversed(store.list_events(engagement_id))
+            if event.event_type == "agent_runtime.task_created"
+            and isinstance(event.payload.get("task"), dict)
+            and event.payload["task"].get("host_run_id") == run_id
+            and event.payload["task"].get("metadata", {}).get("host_stage_run_agent")
+        )
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor="legacy_host_stage_test_fixture",
+            run_id=run_id,
+            payload={
+                "task_id": root_task["task_id"],
+                "update": {
+                    "metadata": {
+                        "host_stage_run_agent": True,
+                        "execution_owner": "agent_worker",
+                        "host_target_loop": False,
+                        "agent_loop": "legacy_host_stage_graph_test_only",
+                    }
+                },
+            },
+        )
+    return asset_id, run_id
 
 
 def test_host_stage_evidence_selection_is_run_and_asset_scoped() -> None:
@@ -4021,7 +4049,7 @@ def test_engagement_graph_leaves_host_handoff_for_production_agent_worker() -> N
     assert host_runs[0]["status"] in {"prepared", "running"}
 
 
-def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None:
+def test_host_stage_framework_state_materializes_one_target_agent_task() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -4097,9 +4125,26 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     assert state_payload["state"]["status"] == "waiting_user"
     assert "host_runtime_start" in state_payload["state"]["pending_gate_ids"]
     assert "web-safe-recon" in state_payload["state"]["skill_refs"]
-    assert state_payload["node_tasks"]
-    assert state_payload["node_tasks"][0]["mission_id"]
-    assert state_payload["node_tasks"][0]["conversation_id"]
+    assert state_payload["node_tasks"] == []
+    loop_state = client.get(
+        f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/target-loop/state"
+    ).json()
+    assert loop_state["source"] == "handoff"
+    assert loop_state["state"]["host_run_id"] == run_id
+    assert loop_state["state"]["obligations"]
+    checkpoint_state = loop_state["state"]
+    checkpoint_state["turn_index"] = 1
+    checkpoint_state["phase_label"] = "observe"
+    checkpoint = client.post(
+        f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/target-loop:checkpoint",
+        json={"node_id": "agent_turn", "state": checkpoint_state},
+    )
+    assert checkpoint.status_code == 200
+    loaded_loop_state = client.get(
+        f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/target-loop/state"
+    ).json()
+    assert loaded_loop_state["source"] == "checkpoint"
+    assert loaded_loop_state["state"]["turn_index"] == 1
 
     materialized = client.post(
         f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework:materialize",
@@ -4108,7 +4153,7 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     assert materialized.status_code == 200
     payload = materialized.json()
     assert payload["schema_version"] == "netsec.host_stage_materialization/1"
-    initial_node_task_ids = {task["task_id"] for task in state_payload["node_tasks"]}
+    initial_node_task_ids: set[str] = set()
     assert not payload["created_task_ids"]
     assert set(payload["reused_task_ids"]) >= initial_node_task_ids
     assert payload["metrics"]["created_task_count"] == len(payload["created_task_ids"])
@@ -4122,57 +4167,30 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     assert agent_context_payload["host_stage_framework"]["state"]["phase"] == payload["state"]["state"]["phase"]
     assert host_stage_payload["schema_version"] == "netsec.host_stage_framework_context/1"
     assert initial_node_task_ids <= set(host_stage_payload["materialized_task_ids"])
-    assert payload["state"]["node_tasks"]
-    assert host_stage_payload["runtime_node_tasks"]
-    task_nodes = {
-        task["metadata"].get("host_stage_node")
-        for task in payload["snapshot"]["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("source") == "host_stage_langgraph_materializer"
-    }
-    assert {"host_context_bootstrap", "l1_service_recheck", "host_high_risk_gate", "command_primitive_verification"} <= task_nodes
-    gated_tasks = {
-        task["metadata"].get("host_stage_node"): task
-        for task in payload["snapshot"]["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("langgraph_gate_owned")
-    }
-    assert {"host_high_risk_gate", "host_checkpoint_resume"} <= set(gated_tasks)
-    conditional_gate_tasks = {
-        task["metadata"].get("host_stage_node"): task
-        for task in payload["snapshot"]["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("langgraph_gate_required")
-    }
-    assert {"l4_control_validation", "l5_impact_validation"} <= set(conditional_gate_tasks)
-    assert "command_primitive_verification" not in gated_tasks
-    l1_tasks = [
+    assert payload["state"]["node_tasks"] == []
+    assert host_stage_payload["runtime_node_tasks"] == []
+    target_tasks = [
         task
         for task in payload["snapshot"]["tasks"]
-        if task["metadata"].get("host_stage_node") == "l1_service_recheck"
+        if task["host_run_id"] == run_id
+        and task["metadata"].get("source") != "derived_projection"
     ]
-    assert l1_tasks[0]["status"] == "planned"
-    assert l1_tasks[0]["metadata"]["requires_explicit_host_runtime_start"] is True
-    bootstrap_task = next(
-        task
+    assert len(target_tasks) == 1
+    assert target_tasks[0]["metadata"]["host_target_loop"] is True
+    assert target_tasks[0]["metadata"]["agent_loop"] == "host_target_session_v1"
+    assert target_tasks[0]["metadata"]["host_stage_node"] == "observe"
+    assert not any(
+        task["metadata"].get("source") == "host_stage_langgraph_materializer"
         for task in payload["snapshot"]["tasks"]
-        if task["metadata"].get("host_stage_node") == "host_context_bootstrap"
     )
-    # Strix-aligned semantics: before Host runtime start is approved the
-    # bootstrap node is parked for the operator (waiting_user), not merely
-    # queued (planned).
-    assert bootstrap_task["status"] == "waiting_user"
-    assert "host_runtime_start_required" in bootstrap_task["blockers"]
-    assert bootstrap_task["metadata"]["requires_explicit_host_runtime_start"] is True
-    assert l1_tasks[0]["metadata"]["agent_execution_envelope"]["schema_version"] == "netsec.agent_node_execution_envelope/1"
-    assert "react" in l1_tasks[0]["metadata"]["agent_reasoning_patterns"]
-    assert l1_tasks[0]["metadata"]["agent_tool_intent_count"] >= 1
-    assert any(task["agent_execution_envelope_id"] for task in payload["state"]["node_tasks"])
     envelope_response = client.get(
-        f"/engagements/eng-host-stage-materialize-1/agent-runtime/tasks/{l1_tasks[0]['task_id']}/execution-envelope"
+        f"/engagements/eng-host-stage-materialize-1/agent-runtime/tasks/{target_tasks[0]['task_id']}/execution-envelope"
     )
     assert envelope_response.status_code == 200
     assert envelope_response.json()["event"] is None
     envelope_payload = envelope_response.json()["execution_envelope"]
     assert envelope_payload["schema_version"] == "netsec.agent_node_execution_envelope/1"
-    assert envelope_payload["node_id"] == "l1_service_recheck"
+    assert envelope_payload["node_id"] == "host_pentest"
     assert envelope_payload["tool_loop_policy"]["native_kali_tools_are_builtin_adapters"] is True
     assert any(tool["tool_id"] == "tool_search" for tool in envelope_payload["tool_intents"])
     # The state endpoint already created the durable tasks. Re-materializing
@@ -4215,6 +4233,7 @@ def test_host_stage_framework_continuation_does_not_bypass_runtime_start_gate(tm
         client,
         store,
         engagement_id="eng-host-stage-start-gate-1",
+        use_target_loop=True,
     )
 
     response = client.post(
@@ -4228,7 +4247,8 @@ def test_host_stage_framework_continuation_does_not_bypass_runtime_start_gate(tm
         },
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 400
+    assert "host_target_loop_active_path" in response.json()["detail"]
     host_run = store.get_host_run("eng-host-stage-start-gate-1", run_id)
     assert host_run.status is HostRunStatus.PREPARED
     assert host_run.execution_requested is False
@@ -4238,7 +4258,7 @@ def test_host_stage_framework_continuation_does_not_bypass_runtime_start_gate(tm
         task
         for task in runtime["tasks"]
         if task["host_run_id"] == run_id
-        and task["metadata"].get("host_stage_node") == "host_context_bootstrap"
+        and task["metadata"].get("host_target_loop")
     )
     assert bootstrap["status"] == "waiting_user"
     assert "host_runtime_start_required" in bootstrap["blockers"]
@@ -4277,6 +4297,7 @@ def test_host_start_gate_approval_is_idempotent_when_run_is_already_running(tmp_
         client,
         store,
         engagement_id="eng-host-stage-start-idempotent-1",
+        use_target_loop=True,
     )
     host_conversation = next(
         item
@@ -4323,7 +4344,12 @@ def test_host_start_gate_rejection_cancels_run_and_unreleased_tasks(tmp_path: Pa
         )
     )
     engagement_id = "eng-host-stage-start-reject-1"
-    _, run_id = _prepare_host_stage_fixture(client, store, engagement_id=engagement_id)
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+        use_target_loop=True,
+    )
     host_conversation = next(
         item
         for item in client.get("/agent-conversations").json()["conversations"]
@@ -4376,6 +4402,7 @@ def test_host_stage_framework_run_releases_worker_node_without_projecting_placeh
         client,
         store,
         engagement_id="eng-host-stage-run-1",
+        use_target_loop=True,
     )
 
     if not detect_agent_framework_stack().ready:
@@ -4410,125 +4437,51 @@ def test_host_stage_framework_run_releases_worker_node_without_projecting_placeh
     assert decision_payload["action_request"]["status"] == "completed"
     assert executor.started
     payload = decision_payload["host_graph_run"]
-    assert payload["schema_version"] == "netsec.host_stage_run/1"
-    assert payload["materialization"]["state"]["node_tasks"]
-    assert payload["backend"] == "langgraph"
-    assert payload["status"] == "waiting_worker"
-    assert payload["metrics"]["entrypoint"] == "host_context_bootstrap"
-    assert payload["execution_core"]["run_id"] == run_id
-    assert payload["execution_core"]["active"] is False
-    assert payload["execution_core"]["invocation_count"] == 1
-    assert payload["execution_core"]["last_thread_id"] == payload["graph_thread_id"]
-    assert payload["execution_core"]["last_error_type"] == ""
-    assert [record["node_id"] for record in payload["node_executions"]] == ["host_context_bootstrap"]
-    assert payload["node_executions"][0]["status"] == "waiting_worker"
+    assert payload is None
 
     runtime_after_start = client.get("/engagements/eng-host-stage-run-1/agent-runtime").json()
-    host_stage_tasks = [
+    target_tasks = [
         task
         for task in runtime_after_start["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_node")
+        if task["host_run_id"] == run_id
+        and task["metadata"].get("source") != "derived_projection"
     ]
-    assert host_stage_tasks
-    stale_start_tasks = [
-        (task["metadata"].get("host_stage_node"), task["status"], task["blockers"], task["lease"])
-        for task in host_stage_tasks
-        if "host_runtime_start_required" in task["blockers"]
-        or task["metadata"].get("requires_explicit_host_runtime_start")
-    ]
-    assert not stale_start_tasks, stale_start_tasks
+    assert len(target_tasks) == 1
+    assert target_tasks[0]["metadata"]["host_target_loop"] is True
+    assert target_tasks[0]["status"] == "ready"
+    assert target_tasks[0]["blockers"] == []
     rematerialized = client.post(
         f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework:materialize",
-        json={"actor_id": "operator", "reason": "verify completed nodes remain terminal"},
+        json={"actor_id": "operator", "reason": "verify one target task remains authoritative"},
     )
     assert rematerialized.status_code == 200, rematerialized.text
-    rematerialized_bootstrap = next(
+    rematerialized_target = next(
         task
         for task in rematerialized.json()["snapshot"]["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_node") == "host_context_bootstrap"
+        if task["host_run_id"] == run_id
+        and task["metadata"].get("host_target_loop")
     )
-    assert rematerialized_bootstrap["status"] == "ready"
-    rematerialized_run_agent = next(
-        task
-        for task in rematerialized.json()["snapshot"]["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_run_agent")
-    )
-    assert "ev-eng-host-stage-run-1-web-1" in rematerialized_run_agent["metadata"]["input_evidence_refs"]
-    assert any(
-        row.get("evidence_id") == "ev-eng-host-stage-run-1-web-1"
-        and row.get("artifact_uri") == "runtime://web/ev-eng-host-stage-run-1-web-1.json"
-        for row in rematerialized_run_agent["metadata"]["input_evidence_records"]
-    )
-    original_input_refs = list(rematerialized_run_agent["metadata"]["input_evidence_refs"])
-    later_observation = EvidenceReference(
-        evidence_id="ev-later-resource-read-output",
-        stage=EvidenceStage.HOST_PENTEST,
-        target_binding=TargetBinding(asset_id="asset-url-1", run_id=run_id),
-        artifact_uri="artifacts/runs/later/resource-read.json",
-        evidence_type=EvidenceType.RAW_OUTPUT,
-    )
-    store.append_event(
-        "eng-host-stage-run-1",
-        event_type="host_run.evidence_recorded",
-        actor="tool_runtime",
-        run_id=run_id,
-        payload={"schema_version": "netsec.evidence/1"},
-        evidence_refs=(later_observation,),
-    )
-    rematerialized_again = client.post(
-        f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework:materialize",
-        json={"actor_id": "operator", "reason": "verify run-agent input evidence remains immutable"},
-    )
-    assert rematerialized_again.status_code == 200, rematerialized_again.text
-    rematerialized_again_run_agent = next(
-        task
-        for task in rematerialized_again.json()["snapshot"]["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_run_agent")
-    )
-    assert rematerialized_again_run_agent["metadata"]["input_evidence_refs"] == original_input_refs
-    assert "ev-later-resource-read-output" not in rematerialized_again_run_agent["metadata"]["input_evidence_refs"]
+    assert rematerialized_target["status"] == "ready"
+    assert rematerialized_target["metadata"]["agent_loop"] == "host_target_session_v1"
 
     events = client.get("/engagements/eng-host-stage-run-1/events").json()["events"][event_count_before_start:]
-    assert not any(
-        event["event_type"] == "agent_runtime.host_stage_llm_execution_planned"
-        and event["payload"].get("node_id") != "host_context_bootstrap"
-        for event in events
-    )
-    assert not any(
-        event["event_type"] == "agent_runtime.host_stage_observation_feedback"
-        and event["payload"].get("node_id") != "host_context_bootstrap"
-        for event in events
-    )
     assert not any(event["event_type"] == "agent_runtime.tool_loop_turn_recorded" for event in events)
-    assert any(event["event_type"] == "agent_runtime.host_stage_node_executed" for event in events)
+    assert not any(event["event_type"] == "agent_runtime.host_stage_node_executed" for event in events)
     assert not any(event["event_type"] == "agent_runtime.worker_reported" for event in events)
-    assert any(event["event_type"] == "agent_runtime.host_stage_run_completed" for event in events)
     snapshot = client.get("/engagements/eng-host-stage-run-1/agent-runtime").json()
-    stage_tasks = [
+    assert not any(
         task
         for task in snapshot["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("source") == "host_stage_langgraph_materializer"
-    ]
-    assert any(
-        task["metadata"].get("host_stage_node") == "host_context_bootstrap" and task["status"] == "ready"
-        for task in stage_tasks
+        if task["host_run_id"] == run_id
+        and task["metadata"].get("source") == "host_stage_langgraph_materializer"
     )
-    assert any(task["metadata"].get("host_stage_node") == "l1_service_recheck" for task in stage_tasks)
-    l1_task = next(task for task in stage_tasks if task["metadata"].get("host_stage_node") == "l1_service_recheck")
-    assert l1_task["status"] == "planned"
-    assert l1_task["metadata"].get("graph_released") is False
-    tool_loop_history = client.get(
-        f"/engagements/eng-host-stage-run-1/agent-runtime/tasks/{l1_task['task_id']}/tool-loop"
-    )
-    assert tool_loop_history.status_code == 200
-    assert tool_loop_history.json()["latest_turn"] is None
     refreshed_state = client.get(f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework/state").json()
     assert refreshed_state["state"]["metrics"]["real_tool_loop_turn_count"] == 0
     assert refreshed_state["state"]["status"] == "running"
     assert "host_l2_work_order_refs_missing" not in refreshed_state["state"]["blockers"]
 
 
-def test_host_high_risk_action_request_approval_resumes_graph_and_releases_command_primitive(
+def test_host_start_gate_activates_one_persistent_target_session(
     tmp_path: Path,
 ) -> None:
     store = InMemoryControlPlaneStore()
@@ -4545,7 +4498,12 @@ def test_host_high_risk_action_request_approval_resumes_graph_and_releases_comma
         )
     )
     engagement_id = "eng-host-gate-resume-1"
-    _, run_id = _prepare_host_stage_fixture(client, store, engagement_id=engagement_id)
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+        use_target_loop=True,
+    )
 
     if not detect_agent_framework_stack().ready:
         pytest.skip("LangGraph stack is required for durable Host gate resume coverage")
@@ -4567,116 +4525,70 @@ def test_host_high_risk_action_request_approval_resumes_graph_and_releases_comma
         },
     )
     assert started.status_code == 200, started.text
-    assert started.json()["host_graph_run"]["status"] == "waiting_worker"
-    # 1.3A: the Stage-1 graph would have created the persistent run agent;
-    # create it here for this Host-only test so gate approval resumes into
-    # run-agent ownership instead of a legacy node task.
-    created_run_agent = client.post(
-        f"/engagements/{engagement_id}/agent-runtime/tasks",
-        json={
-            "agent_role": "host_pentest",
-            "worker_kind": "host_pentest",
-            "title": "Coordinate Host Pentest proof-loop",
-            "objective": "Drive Stage 2 Host Pentest as one persistent run agent across LangGraph checkpoints.",
-            "host_run_id": run_id,
-            "phase": "host_context_bootstrap",
-            "status": "ready",
-            "priority": 92,
-            "target_asset_ids": [host_run.handoff.target.asset_id],
-            "metadata": {
-                "coordination_only": True,
-                "host_stage_run_agent": True,
-                "execution_owner": "agent_worker",
-                "host_stage_node": "host_context_bootstrap",
-                "requires_explicit_host_runtime_start": False,
-            },
-        },
+    assert started.json()["host_graph_run"] is None
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    target_tasks = [
+        task
+        for task in runtime["tasks"]
+        if task["host_run_id"] == run_id
+        and task["metadata"].get("host_target_loop")
+    ]
+    assert len(target_tasks) == 1
+    assert target_tasks[0]["metadata"]["host_stage_node"] == "observe"
+    assert target_tasks[0]["status"] == "ready"
+    loop_state = client.get(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
+    ).json()["state"]
+    loop_state["loop_condition"] = "human_gate"
+    loop_state["pending_gate"] = {
+        "gate_type": "host_target_policy_gate",
+        "reason": "bounded high-risk target action requires approval",
+    }
+    gate_checkpoint = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:checkpoint",
+        json={"node_id": "human_gate", "state": loop_state},
     )
-    assert created_run_agent.status_code == 200, created_run_agent.text
-    store.append_event(
-        engagement_id,
-        event_type="agent_runtime.host_stage_tool_loop_progress",
-        actor="recorded_replay_worker",
-        run_id=run_id,
-        mission_id=host_run.mission_id,
-        conversation_id=host_run.conversation_id,
-        graph_run_id=host_run.graph_run_id,
-        payload={
-            "schema_version": "netsec.host_stage_tool_loop_progress/1",
-            "host_stage_node": "poc_strategy_selection",
-            "status": "completed",
-            "poc_strategy_refs": ["poc_strategy:host-gate-resume"],
-            "summary": "Recorded strategy is ready for the high-risk Host Human Gate.",
-        },
-    )
-
-    interrupted = client.post(
-        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",
-        json={
-            "actor_id": "agent_worker",
-            "max_nodes": 1,
-            "require_langgraph": True,
-            "start_node": "host_high_risk_gate",
-            "reason": "unit test create durable Host high-risk interrupt",
-        },
-    )
-    assert interrupted.status_code == 200
-    assert interrupted.json()["status"] == "interrupted"
-    assert interrupted.json()["node_executions"][0]["node_id"] == "host_high_risk_gate"
-    assert interrupted.json()["node_executions"][0]["status"] == "waiting_user"
-
-    conversation_requests = client.get(
-        f"/conversations/{host_run.conversation_id}/action-requests"
-    ).json()["action_requests"]
-    high_risk_request = next(
+    assert gate_checkpoint.status_code == 200
+    waiting_request = next(
         item
-        for item in conversation_requests
-        if item["gate_type"] == "high_risk_action" and item["status"] == "waiting_user"
+        for item in client.get(
+            f"/conversations/{host_run.conversation_id}/action-requests"
+        ).json()["action_requests"]
+        if item["gate_type"] == "host_target_policy_gate"
+        and item["status"] == "waiting_user"
     )
-    approved = client.post(
-        f"/action-requests/{high_risk_request['action_request_id']}:decide",
+    approved_gate = client.post(
+        f"/action-requests/{waiting_request['action_request_id']}:decide",
         json={
             "decision": "approve",
             "actor_id": "operator",
-            "reason": "Approve the exact persisted Host strategy once.",
+            "reason": "approve one bounded Host target action",
         },
     )
-
-    assert approved.status_code == 200
-    approval_payload = approved.json()
-    assert approval_payload["graph_resumed"] is True
-    assert approval_payload["execution_error"] == ""
-    assert approval_payload["action_request"]["status"] == "completed"
-    assert approval_payload["host_graph_run"]["status"] in {"waiting_worker", "interrupted"}
-    assert approval_payload["host_graph_run"]["node_executions"][0]["node_id"] == "host_high_risk_gate"
-    assert approval_payload["host_graph_run"]["node_executions"][0]["status"] == "completed"
-
-    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
-    host_tasks = {
-        task["metadata"].get("host_stage_node"): task
-        for task in runtime["tasks"]
-        if task["host_run_id"] == run_id
-    }
-    assert host_tasks["host_high_risk_gate"]["status"] == "completed"
-    # 1.3A: after the gate is approved the persistent run agent takes over
-    # command-primitive execution (the daemon claims it and drives the node);
-    # the run agent must be ready or already leased for that node.
-    run_agent = next(
-        task for task in runtime["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_run_agent")
+    assert approved_gate.status_code == 200
+    loop_state = client.get(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
+    ).json()["state"]
+    assert loop_state["pending_gate"] == {}
+    assert loop_state["loop_condition"] == ""
+    for obligation in loop_state["obligations"].values():
+        obligation["status"] = "accepted"
+    loop_state["terminal_status"] = "finished"
+    finished_checkpoint = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:checkpoint",
+        json={"node_id": "finish", "state": loop_state},
     )
-    assert run_agent["metadata"]["host_stage_node"] == "command_primitive_verification"
-    assert run_agent["status"] in {"ready", "running"}
-    # The node projection is a UI board: deferred here means the run agent
-    # has not executed the command-primitive node yet.
-    assert host_tasks["command_primitive_verification"]["status"] in {"ready", "running", "deferred"}
-    refreshed_requests = client.get(
-        f"/conversations/{host_run.conversation_id}/action-requests"
-    ).json()["action_requests"]
-    assert not any(
-        item["gate_type"] == "high_risk_action" and item["status"] == "waiting_user"
-        for item in refreshed_requests
+    assert finished_checkpoint.status_code == 200
+    completed = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
+        json={
+            "status": "finished",
+            "reason": "terminal Host target session test",
+            "state": loop_state,
+        },
     )
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "succeeded"
 
 
 def test_host_l4_action_request_approval_releases_worker_owned_l4_node(
