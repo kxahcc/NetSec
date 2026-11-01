@@ -187,6 +187,8 @@ def host_target_event_payload(
         "hypotheses": state.hypotheses[-32:],
         "obligations": list(state.obligations.values())[:128],
         "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:96],
+        "recent_results": state.recent_results[-12:],
+        "context_metrics": state.context_metrics[-8:],
         "model_usage": dict(state.model_usage),
         "budget": dict(state.budget),
     }

@@ -191,6 +191,14 @@ def test_target_loop_checkpoint_is_the_authoritative_workboard() -> None:
         host_run_id=RUN_ID,
         target="http://target.test/login.php",
         phase_label="validate",
+        model_usage={
+            "calls": 3,
+            "prompt_tokens": 3000,
+            "cached_prompt_tokens": 2400,
+            "uncached_prompt_tokens": 600,
+            "completion_tokens": 300,
+            "cost_usd": 0.02,
+        },
         obligations={
             "obligation:custom": {
                 "id": "obligation:custom",
@@ -222,3 +230,6 @@ def test_target_loop_checkpoint_is_the_authoritative_workboard() -> None:
     assert projection.open_obligation_count == 1
     assert projection.obligations[0].claim_class == "custom_business_logic"
     assert projection.obligations[0].missing == ("counterexample",)
+    assert projection.budget.model_calls == 3
+    assert projection.budget.cache_hit_rate == 0.8
+    assert projection.budget.cost_usd == 0.02

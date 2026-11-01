@@ -167,7 +167,12 @@ def build_host_target_session_projection(
     )
     experiments = _experiments(event_rows, run_id=run_id)
     subagents = _subagents(event_rows, run_id=run_id)
-    budget = _budget(event_rows, run_id=run_id, experiments=experiments)
+    budget = _budget(
+        event_rows,
+        run_id=run_id,
+        experiments=experiments,
+        state=loop_state,
+    )
     phase = project_host_event_phase(event_rows, run_id=run_id)
     gaps = tuple(
         dict.fromkeys(
@@ -418,6 +423,34 @@ def _experiments(events: Sequence[Any], *, run_id: str) -> tuple[HostTargetExper
     rows: list[HostTargetExperimentProjection] = []
     for event in reversed(events):
         event_type = _event_type(event)
+        if event_type == "host.tool_batch.completed":
+            if not _run_related(event, run_id=run_id):
+                continue
+            body = _body(event)
+            for index, result in enumerate(reversed(body.get("recent_results") or ())):
+                if not isinstance(result, Mapping):
+                    continue
+                rows.append(
+                    HostTargetExperimentProjection(
+                        event_id=f"{_event_id(event)}:{index}",
+                        task_id=str(result.get("call_id") or ""),
+                        status=str(result.get("status") or ""),
+                        summary=(
+                            f"{result.get('tool_id') or 'tool'}: "
+                            f"{result.get('error') or result.get('status') or 'observed'}"
+                        )[:900],
+                        tool_call_count=1,
+                        evidence_refs=tuple(
+                            _strings(result.get("evidence_refs"))[:16]
+                        ),
+                        created_at=str(_get(event, "created_at") or ""),
+                    )
+                )
+                if len(rows) >= 32:
+                    break
+            if len(rows) >= 32:
+                break
+            continue
         if event_type not in {
             "agent_runtime.worker_reported",
             "agent_runtime.tool_loop_turn_recorded",
@@ -476,6 +509,7 @@ def _budget(
     *,
     run_id: str,
     experiments: Sequence[HostTargetExperimentProjection],
+    state: Any = None,
 ) -> HostTargetBudgetProjection:
     calls = prompt = cached = uncached = completion = 0
     cost = 0.0
@@ -502,6 +536,23 @@ def _budget(
             cost += float(usage.get("cost_usd") or 0.0)
         except (TypeError, ValueError):
             pass
+    if state is not None and isinstance(state.model_usage, Mapping):
+        usage = state.model_usage
+        state_calls = _int(usage.get("calls"))
+        if state_calls:
+            prompt = _int(usage.get("prompt_tokens"))
+            cached = _int(usage.get("cached_prompt_tokens"))
+            uncached = _int(usage.get("uncached_prompt_tokens"))
+            return HostTargetBudgetProjection(
+                model_calls=state_calls,
+                tool_calls=sum(row.tool_call_count for row in experiments),
+                prompt_tokens=prompt,
+                cached_prompt_tokens=cached,
+                uncached_prompt_tokens=uncached or max(0, prompt - cached),
+                completion_tokens=_int(usage.get("completion_tokens")),
+                cache_hit_rate=round(cached / prompt, 4) if prompt else 0.0,
+                cost_usd=round(float(usage.get("cost_usd") or 0.0), 6),
+            )
     return HostTargetBudgetProjection(
         model_calls=calls,
         tool_calls=sum(row.tool_call_count for row in experiments),
