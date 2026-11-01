@@ -15,6 +15,7 @@ from netsec_control_plane.obligations import (  # noqa: E402
     ObligationRecord,
 )
 from netsec_control_plane.objective_scope import scope_obligation_ledger  # noqa: E402
+from netsec_control_plane.objective_scope import evaluate_objective_outcome  # noqa: E402
 
 
 def test_targeted_sqli_objective_separates_proof_prerequisite_and_exclusions() -> None:
@@ -95,3 +96,40 @@ def test_completion_ledger_drops_prerequisites_and_terminalizes_out_of_scope() -
     assert scoped.records["obligation:xss"].status == "not_attempted"
     assert scoped.records["obligation:xss"].reason == "objective_out_of_scope:xss"
     assert scoped.records["obligation:xss"].terminal is True
+
+
+def test_objective_outcome_separates_achieved_from_merely_terminal() -> None:
+    def record(category: str, *, accepted: bool = False) -> ObligationRecord:
+        key = ObligationKey.build(
+            domain="web",
+            unit_kind="endpoint",
+            claim_class=category,
+            endpoint=f"http://target.test/{category}",
+        )
+        return ObligationRecord(
+            obligation_id=f"obligation:{category}",
+            key=key,
+            status="accepted" if accepted else "pending",
+            evidence_refs=("ev:sqli",) if accepted else (),
+            origin="judgement" if accepted else "enumeration",
+        )
+
+    scope = ObjectiveScope.parse(
+        "Prove SQL injection. Authentication is only a prerequisite. "
+        "Do not test XSS or other unrelated classes."
+    )
+    open_ledger = ObligationLedger(records={"obligation:sqli": record("sqli")})
+    terminal_ledger = ObligationLedger(
+        records={"obligation:sqli": record("sqli")}
+    )
+    terminal_ledger.records["obligation:sqli"].status = "refuted"
+    terminal_ledger.records["obligation:sqli"].counterexample = {"value": "none"}
+    achieved_ledger = ObligationLedger(
+        records={"obligation:sqli": record("sqli", accepted=True)}
+    )
+
+    assert evaluate_objective_outcome(open_ledger, scope).status == "inconclusive"
+    assert evaluate_objective_outcome(terminal_ledger, scope).status == "not_achieved"
+    achieved = evaluate_objective_outcome(achieved_ledger, scope)
+    assert achieved.status == "achieved"
+    assert achieved.accepted_by_category == {"sqli": 1}

@@ -22,6 +22,7 @@ class ProofLane:
     candidate_tools: tuple[str, ...]
     evidence_shapes: tuple[str, ...]
     proof_steps: tuple[str, ...]
+    preconditions: tuple[str, ...] = ()
     requires_poc_strategy: bool = False
     requires_command_primitive: bool = False
     requires_l4: bool = False
@@ -34,6 +35,7 @@ class ProofLane:
             "candidate_tools": list(self.candidate_tools),
             "evidence_shapes": list(self.evidence_shapes),
             "proof_steps": list(self.proof_steps),
+            "preconditions": list(self.preconditions),
             "requires_poc_strategy": self.requires_poc_strategy,
             "requires_command_primitive": self.requires_command_primitive,
             "requires_l4": self.requires_l4,
@@ -53,6 +55,11 @@ _LANES: tuple[ProofLane, ...] = (
             "web_login_form",
         ),
         evidence_shapes=("differential", "readback", "timing"),
+        preconditions=(
+            "authenticated_session_if_required",
+            "current_csrf_token_if_form_protected",
+            "exact_input_identity",
+        ),
         proof_steps=(
             "establish_authenticated_session_if_required",
             "capture_csrf_token_if_required",
@@ -280,6 +287,7 @@ def proof_lane_plan(
                 "classes": [],
                 "channel_ids": [],
                 "evidence_shapes": list(lane.evidence_shapes),
+                "preconditions": list(lane.preconditions),
                 "proof_steps": list(lane.proof_steps),
             },
         )

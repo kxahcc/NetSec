@@ -68,6 +68,83 @@ def test_terminal_host_graph_with_gaps_is_budget_exhausted() -> None:
     )
 
 
+def test_objective_outcome_separates_success_from_objective_failure() -> None:
+    state = SimpleNamespace(blockers=(), terminal_markers=())
+
+    assert (
+        _host_run_completion_outcome(
+            state,
+            open_obligation_count=0,
+            objective_outcome={"status": "achieved"},
+        )
+        is HostRunStatus.SUCCEEDED
+    )
+    assert (
+        _host_run_completion_outcome(
+            state,
+            open_obligation_count=0,
+            objective_outcome={"status": "not_achieved"},
+        )
+        is HostRunStatus.FAILED
+    )
+    assert (
+        _host_run_completion_outcome(
+            state,
+            open_obligation_count=0,
+            objective_outcome={"status": "inconclusive"},
+        )
+        is HostRunStatus.BUDGET_EXHAUSTED
+    )
+
+
+def test_host_completion_open_count_is_objective_scoped(monkeypatch) -> None:
+    from netsec_control_plane import obligation_runtime
+    from netsec_control_plane.app import _engagement_open_obligation_count
+
+    def record(category: str):
+        from netsec_control_plane.obligations import ObligationKey, ObligationRecord
+
+        key = ObligationKey.build(
+            domain="web",
+            unit_kind="endpoint",
+            claim_class=category,
+            endpoint=f"http://target.test/{category}",
+        )
+        return ObligationRecord(
+            obligation_id=f"obligation:{category}",
+            key=key,
+        )
+
+    from netsec_control_plane.obligations import ObligationLedger
+
+    ledger = ObligationLedger(
+        records={
+            "obligation:sqli": record("sqli"),
+            "obligation:auth": record("auth"),
+            "obligation:xss": record("xss"),
+        }
+    )
+    monkeypatch.setattr(
+        obligation_runtime,
+        "obligation_ledger_from_events",
+        lambda events: ledger,
+    )
+    store = SimpleNamespace(
+        list_recent_events=lambda engagement_id, limit: (),
+        get_engagement=lambda engagement_id: SimpleNamespace(
+            scope_snapshot=SimpleNamespace(
+                objectives=(
+                    "Prove SQL injection. Authentication is only a prerequisite. "
+                    "Do not test XSS."
+                )
+            )
+        ),
+    )
+    runtime = SimpleNamespace(active_store=store)
+
+    assert _engagement_open_obligation_count("eng", runtime=runtime) == 1
+
+
 def test_executed_node_ids_accumulate_across_graph_passes() -> None:
     """r13 (2026-09-16): ``host_run.completed`` reported exactly one node
     ("host_report_recovery") for a run that had walked five, because the field

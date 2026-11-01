@@ -1974,6 +1974,7 @@ def _node_output_contract_node_variant(
                 "lane_id": row["lane_id"],
                 "classes": row["classes"],
                 "channel_ids": row["channel_ids"],
+                "preconditions": row["preconditions"],
             }
             for row in proof_lane_plan(l3_channels)[:8]
         ]
@@ -2106,8 +2107,9 @@ def _node_output_contract_node_variant(
             "proof_lane_requirement": (
                 "Use proof_lane_plan to keep each class group on its own evidence contract. "
                 "Copy proof_lane_id from the matching attack_channel into every l3_candidate row, "
-                "and use that channel's required_evidence_shapes/proof_steps rather than one "
-                "generic request-pair standard for every class."
+                "and use that channel's preconditions, required_evidence_shapes, and proof_steps "
+                "rather than one generic request-pair standard for every class. Do not send a "
+                "stateful probe until the lane's declared preconditions are satisfied."
             )
             if l3_channels
             else None,
@@ -2188,6 +2190,7 @@ def _node_output_contract_node_variant(
                     "classes": row["classes"],
                     "channel_ids": row["channel_ids"],
                     "candidate_tools": list(lane.candidate_tools),
+                    "preconditions": list(lane.preconditions),
                     "evidence_shapes": list(lane.evidence_shapes),
                     "proof_steps": list(lane.proof_steps),
                 }

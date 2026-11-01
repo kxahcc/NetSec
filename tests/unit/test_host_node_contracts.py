@@ -382,11 +382,17 @@ def test_l3_contract_groups_channels_into_explicit_proof_lanes() -> None:
             "lane_id": "web.sqli",
             "classes": ["sqli"],
             "channel_ids": ["obligation:sqli"],
+            "preconditions": [
+                "authenticated_session_if_required",
+                "current_csrf_token_if_form_protected",
+                "exact_input_identity",
+            ],
         },
         {
             "lane_id": "web.xss",
             "classes": ["xss"],
             "channel_ids": ["obligation:xss"],
+            "preconditions": [],
         },
     ]
     candidate_shape = contract["accepted_shapes"]["l3_candidates"][0]
@@ -519,6 +525,11 @@ def test_poc_strategy_contract_splits_distinct_proof_lanes() -> None:
     by_lane = {row["lane_id"]: row for row in contract["proof_lane_plan"]}
     assert set(by_lane) == {"web.sqli", "web.command_injection"}
     assert "sqlmap_safe_probe" in by_lane["web.sqli"]["candidate_tools"]
+    assert by_lane["web.sqli"]["preconditions"] == [
+        "authenticated_session_if_required",
+        "current_csrf_token_if_form_protected",
+        "exact_input_identity",
+    ]
     assert "kali_bash_exec" in by_lane["web.command_injection"]["candidate_tools"]
     shape = contract["accepted_shapes"]["poc_strategies"][0]
     assert "proof_lane_id" in shape

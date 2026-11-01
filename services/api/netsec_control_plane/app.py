@@ -619,7 +619,11 @@ from .app_models import (
     _AppScopedViewCache,
 )
 from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
-from .objective_scope import ObjectiveScope, scope_obligation_ledger
+from .objective_scope import (
+    ObjectiveScope,
+    evaluate_objective_outcome,
+    scope_obligation_ledger,
+)
 from .runner_helpers import (
     MAX_HOST_STAGE_NODE_MODEL_CALLS,
     MAX_HOST_STAGE_NODE_UNCACHED_TOKENS,
@@ -9098,33 +9102,40 @@ def _host_run_skipped_node_ids(
 
 
 def _engagement_open_obligation_count(engagement_id: str, *, runtime) -> int:
-    """How many obligations this engagement's ledger still owes (0 when unreadable)."""
+    """How many in-scope obligations this engagement still owes (0 when unreadable)."""
 
     try:
-        from .obligation_projection import obligation_projection
         from .obligation_runtime import obligation_ledger_from_events
-        from .recon_ratings import minimal_profile_from_assessment, summarize_recon_deliverable
 
         events = tuple(runtime.active_store.list_recent_events(engagement_id, limit=5000))
         ledger = obligation_ledger_from_events(events)
-        scope = runtime.active_store.get_engagement(engagement_id).scope_snapshot
-        projection = obligation_projection(
+        scope_snapshot = runtime.active_store.get_engagement(
+            engagement_id
+        ).scope_snapshot
+        scoped_ledger = scope_obligation_ledger(
             ledger,
-            engagement_id=engagement_id,
-            event_count=len(events),
-            recon=summarize_recon_deliverable(
-                events,
-                ledger=ledger,
-                entry_roots=getattr(scope, "allowed_roots", ()) or (),
-                profile=minimal_profile_from_assessment(
-                    runtime.active_store.get_web_assessment(engagement_id)
-                ),
-            ),
+            ObjectiveScope.parse(getattr(scope_snapshot, "objectives", "")),
         )
     except Exception:  # noqa: BLE001 - an unreadable ledger must not fail a completed run.
         return 0
-    summary = (projection or {}).get("summary") if isinstance(projection, dict) else None
-    return int((summary or {}).get("open_obligation_count") or 0)
+    return len(scoped_ledger.open_records())
+
+
+def _engagement_objective_outcome(engagement_id: str, *, runtime) -> dict[str, Any] | None:
+    """The operator objective's proof outcome, or ``None`` when unreadable."""
+
+    try:
+        from .obligation_runtime import obligation_ledger_from_events
+
+        events = tuple(runtime.active_store.list_recent_events(engagement_id, limit=5000))
+        ledger = obligation_ledger_from_events(events)
+        scope_snapshot = runtime.active_store.get_engagement(
+            engagement_id
+        ).scope_snapshot
+        scope = ObjectiveScope.parse(getattr(scope_snapshot, "objectives", ""))
+        return evaluate_objective_outcome(ledger, scope).to_payload()
+    except Exception:  # noqa: BLE001 - the run still has its ledger outcome.
+        return None
 
 
 def _host_stage_obligations_for_target(
@@ -18376,6 +18387,7 @@ def _host_run_completion_outcome(
     stage_state: Any,
     *,
     open_obligation_count: int,
+    objective_outcome: Mapping[str, Any] | None = None,
 ) -> HostRunStatus:
     """Return an honest durable outcome for a graph that reached its terminal node.
 
@@ -18396,6 +18408,11 @@ def _host_run_completion_outcome(
         if str(item).strip()
     )
     if open_obligation_count > 0 or blockers or terminal_markers:
+        return HostRunStatus.BUDGET_EXHAUSTED
+    objective_status = str((objective_outcome or {}).get("status") or "")
+    if objective_status == "not_achieved":
+        return HostRunStatus.FAILED
+    if objective_status == "inconclusive":
         return HostRunStatus.BUDGET_EXHAUSTED
     return HostRunStatus.SUCCEEDED
 
@@ -21447,9 +21464,14 @@ def _run_host_stage_framework(
             engagement_id,
             runtime=runtime,
         )
+        objective_outcome = _engagement_objective_outcome(
+            engagement_id,
+            runtime=runtime,
+        )
         completion_outcome = _host_run_completion_outcome(
             final_state.state,
             open_obligation_count=open_obligation_count,
+            objective_outcome=objective_outcome,
         )
         # Terminal short-circuit must also close the durable Host run:
         # a run whose terminal node was consumed by an earlier graph pass
@@ -21472,6 +21494,7 @@ def _run_host_stage_framework(
                 metadata={
                     "terminal_completed_short_circuit": True,
                     "open_obligation_count": open_obligation_count,
+                    "objective_outcome": objective_outcome,
                 },
                 outcome=completion_outcome,
             )
@@ -22103,6 +22126,10 @@ def _run_host_stage_framework(
         engagement_id,
         runtime=runtime,
     )
+    objective_outcome = _engagement_objective_outcome(
+        engagement_id,
+        runtime=runtime,
+    )
     completion_outcome = (
         _host_run_completion_outcome(
             _build_host_stage_framework_state(
@@ -22112,6 +22139,7 @@ def _run_host_stage_framework(
                 active_store=runtime.active_store,
             ).state,
             open_obligation_count=open_obligation_count,
+            objective_outcome=objective_outcome,
         )
         if run_status == "completed"
         else None
@@ -22163,6 +22191,7 @@ def _run_host_stage_framework(
                 )
             ),
             "open_obligation_count": open_obligation_count,
+            "objective_outcome": objective_outcome,
             "host_run_completion_outcome": (
                 completion_outcome.value if completion_outcome is not None else ""
             ),
@@ -22199,6 +22228,7 @@ def _run_host_stage_framework(
                 "checkpoint_id": checkpoint_id,
                 "terminal_node": execution_records[-1].node_id if execution_records else entrypoint,
                 "open_obligation_count": open_obligation_count,
+                "objective_outcome": objective_outcome,
                 "executed_node_ids": list(
                     _host_run_executed_node_ids(
                         engagement_id,

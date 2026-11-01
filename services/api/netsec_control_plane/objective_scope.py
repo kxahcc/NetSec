@@ -233,3 +233,79 @@ def scope_obligation_ledger(ledger: Any, scope: ObjectiveScope) -> Any:
             decided_by="operator_objective",
         )
     return type(ledger)(records=records)
+
+
+@dataclass(frozen=True)
+class ObjectiveOutcome:
+    """Whether the operator's proof objective was achieved, not merely finished."""
+
+    status: str
+    required_categories: frozenset[str]
+    accepted_by_category: dict[str, int]
+    open_by_category: dict[str, int]
+    terminal_by_category: dict[str, int]
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "schema_version": "netsec.objective_outcome/1",
+            "status": self.status,
+            "required_categories": sorted(self.required_categories),
+            "accepted_by_category": dict(self.accepted_by_category),
+            "open_by_category": dict(self.open_by_category),
+            "terminal_by_category": dict(self.terminal_by_category),
+        }
+
+
+def evaluate_objective_outcome(ledger: Any, scope: ObjectiveScope) -> ObjectiveOutcome:
+    """Evaluate the proof objective against the scoped obligation ledger.
+
+    ``achieved`` requires an accepted class conclusion in every required
+    category.  A terminal but unaccepted ledger is ``not_achieved``; open work
+    is ``inconclusive``.  This is deliberately separate from Host execution
+    status: a run can finish honestly without proving what the operator asked
+    it to prove.
+    """
+
+    if not scope.explicit:
+        return ObjectiveOutcome(
+            status="general",
+            required_categories=frozenset(),
+            accepted_by_category={},
+            open_by_category={},
+            terminal_by_category={},
+        )
+
+    from .obligations import STATUS_ACCEPTED, is_surface_fact_class
+
+    scoped = scope_obligation_ledger(ledger, scope)
+    accepted: dict[str, int] = {}
+    open_counts: dict[str, int] = {}
+    terminal: dict[str, int] = {}
+    for record in dict(getattr(scoped, "records", {}) or {}).values():
+        key = getattr(record, "key", None)
+        category = class_alias(getattr(key, "claim_class", "") or "")
+        if category not in scope.completion_categories:
+            continue
+        if getattr(record, "terminal", False):
+            terminal[category] = terminal.get(category, 0) + 1
+        else:
+            open_counts[category] = open_counts.get(category, 0) + 1
+        if (
+            str(getattr(record, "status", "") or "") == STATUS_ACCEPTED
+            and not is_surface_fact_class(category)
+        ):
+            accepted[category] = accepted.get(category, 0) + 1
+
+    if open_counts:
+        status = "inconclusive"
+    elif all(accepted.get(category, 0) > 0 for category in scope.completion_categories):
+        status = "achieved"
+    else:
+        status = "not_achieved"
+    return ObjectiveOutcome(
+        status=status,
+        required_categories=frozenset(scope.completion_categories or ()),
+        accepted_by_category=accepted,
+        open_by_category=open_counts,
+        terminal_by_category=terminal,
+    )
