@@ -13,6 +13,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     FINISH,
     HUMAN_GATE,
     INITIALIZE,
+    HostTargetLoopRunner,
     TOOL_ACTIONS,
     VERIFY_CLAIMS,
     HostTargetLoopState,
@@ -123,3 +124,114 @@ def test_finish_is_allowed_after_terminal_obligations() -> None:
 
     assert condition == "finish"
     assert finished.turn_index == 1
+
+
+def test_shadow_runner_completes_tool_claim_verify_loop() -> None:
+    turns = iter(
+        (
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/item"},
+                    }
+                ],
+            },
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:custom",
+                        "evidence_ref": "ev_tool",
+                    }
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=lambda calls, _state: (
+            {
+                "tool_id": calls[0]["tool_id"],
+                "status": "completed",
+                "evidence_refs": ["ev_tool"],
+            },
+        ),
+        verify_claims=lambda claims, _state: (
+            {
+                "obligation_id": claims[0]["obligation_id"],
+                "status": "accepted",
+                "evidence_ref": claims[0]["evidence_ref"],
+                "reason": "target effect reproduced",
+            },
+        ),
+        max_turns=8,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "finished"
+    assert result.state.turn_index == 3
+    assert result.state.evidence_refs == ["ev_tool"]
+    assert result.state.obligations["obligation:custom"]["status"] == "accepted"
+
+
+def test_shadow_runner_returns_waiting_gate_without_losing_state() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "request_gate",
+            "phase_label": "exploit",
+            "pending_gate": {
+                "gate_type": "high_risk_action",
+                "reason": "bounded exploit execution requires approval",
+            },
+        },
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "waiting_gate"
+    assert result.state.pending_gate["gate_type"] == "high_risk_action"
+    assert result.state.phase_label == "exploit"
+
+
+def test_shadow_runner_fails_closed_on_invalid_judge_verdict() -> None:
+    turns = iter(
+        (
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [{"obligation_id": "obligation:custom"}],
+            },
+        )
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: ({"status": "accepted"},),
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "failed"
+    assert result.reason == "claim_judge_contract_invalid"
+
+
+def test_shadow_runner_has_a_turn_budget() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [{"tool_id": "curl_http_probe", "arguments": {}}],
+        },
+        execute_tools=lambda _calls, _state: ({"status": "completed"},),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "budget_exhausted"
+    assert result.reason == "max_turns_exhausted"
