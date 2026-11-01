@@ -30,7 +30,11 @@ from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Sequence
 from typing import Any
 
-from .claim_registry import platform_ref_evidence_id
+from .claim_registry import (
+    evidence_ref_tokens,
+    platform_ref_evidence_id,
+    verdict_evidence_refs,
+)
 
 #: Outcomes, in the order a reader meets them.
 RECORD_OK = "record_intact"
@@ -280,29 +284,14 @@ def _judgement_evidence_ids(row: Mapping[str, Any]) -> tuple[str, ...]:
     for); it just has to be read as the id it is.
     """
 
-    raw: list[Any] = []
-    for key in (
-        "evidence_id",
-        "evidence_ref",
-        "evidence_ref_id",
-        "ref",
-        "evidence",
-        "evidence_refs",
-        "evidence_ref_ids",
-    ):
-        value = row.get(key)
-        if value is None:
-            continue
-        if isinstance(value, (list, tuple, set)):
-            raw.extend(value)
-        else:
-            raw.append(value)
-    ids: list[str] = []
-    for item in raw:
-        text = str(item or "").strip()
-        if not text:
-            continue
-        ids.append(platform_ref_evidence_id(text) or text)
+    raw: list[str] = list(verdict_evidence_refs(row))
+    for key in ("evidence_id", "evidence_ref_id", "ref", "artifact_refs"):
+        raw.extend(evidence_ref_tokens(row.get(key)))
+    ids = [
+        platform_ref_evidence_id(token) or token
+        for token in raw
+        if str(token or "").strip()
+    ]
     return tuple(dict.fromkeys(ids))
 
 

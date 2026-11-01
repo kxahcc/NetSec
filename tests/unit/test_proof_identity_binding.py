@@ -731,6 +731,41 @@ def test_novel_class_requires_an_explicit_mechanism() -> None:
     assert state.status == "completed"
 
 
+def test_a_proof_ref_without_a_complete_declared_object_is_rejected() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l4_control_validation",
+        parsed={
+            "l4_control_refs": ["l4_control:sqli"],
+            "declared_claim_objects": [
+                {
+                    "id": "l4_control:sqli",
+                    "channel_finding_id": "candidate:sqli",
+                    "evidence_ref": "ev_sqli",
+                }
+            ],
+        },
+        structured_refs={"l4_control_refs": ("l4_control:sqli",)},
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_sqli"},
+    )
+
+    assert state.status == "deferred"
+    missing = set(state.failure_attribution["proof_identity_problems"][0]["missing"])
+    assert {"proof_class", "proof_endpoint", "proof_method", "proof_parameter"} <= missing
+
+
 def test_proof_identity_normalizes_declared_class_spellings() -> None:
     """Equivalent class spellings are identity normalization, not retries."""
 

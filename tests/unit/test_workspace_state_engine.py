@@ -139,6 +139,50 @@ def test_completion_advisory_can_be_scoped_to_objective_categories():
     assert scoped["blockers"] == []
 
 
+def test_derived_l3_and_proof_refs_do_not_reopen_a_closed_channel():
+    state = WorkspaceState(
+        engagement_id="eng-derived-refs",
+        phase="validation",
+        channels={
+            "work_order:sqli": Channel(
+                channel_id="work_order:sqli",
+                category="sqli",
+                target="http://target.test/item?id=1",
+                seed_source="work_order_refs",
+            ),
+            "candidate:sqli-proof": Channel(
+                channel_id="candidate:sqli-proof",
+                category="sqli",
+                seed_source="l3_candidate_refs",
+            ),
+            "command_primitive:sqli-readback": Channel(
+                channel_id="command_primitive:sqli-readback",
+                category="sqli",
+                seed_source="command_primitive_refs",
+            ),
+        },
+    )
+    ledger = _FakeLedger(
+        {
+            "work_order:sqli": _FakeRecord(
+                status="accepted",
+                accepted=True,
+                accepted_finding=True,
+                evidence_refs=("ev_tool_sqli",),
+            )
+        }
+    )
+
+    ready, blockers = check_completion(state, DEFS, ledger=ledger)
+    terminal = channel_terminal_states(state, DEFS, ledger=ledger)
+
+    assert ready is True, blockers
+    assert blockers == ()
+    assert terminal["channel_count"] == 1
+    assert terminal["confirmed"] == 1
+    assert terminal["channels"][0]["channel_id"] == "work_order:sqli"
+
+
 def test_check_completion_blocks_empty_attack_surface():
     from netsec_control_plane.workspace_state import WorkspaceState
 

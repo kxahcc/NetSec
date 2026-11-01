@@ -68,6 +68,31 @@ def test_an_intact_record_keeps_the_judgement() -> None:
     assert report[RECORD_OK] == 1 and report["downgraded"] == []
 
 
+def test_a_comma_separated_evidence_ref_replays_every_cited_record() -> None:
+    index = artifact_index_from_envelopes(
+        [
+            _envelope_named("env-1", "ev_tool_1", "a.txt", DIGEST),
+            _envelope_named("env-2", "ev_tool_2", "b.txt", DIGEST),
+        ]
+    )
+    row = {
+        "status": "accepted",
+        "evidence_ref": "ev_tool_1,ev_tool_2",
+        "reason": "two target-bound observations support the same finding",
+    }
+
+    rows, report = verify_judgements(
+        [row],
+        index,
+        read_bytes=lambda _uri: BODY,
+        read_evidence_ids={"ev_tool_1", "ev_tool_2"},
+    )
+
+    assert rows[0]["status"] == "accepted", rows[0]
+    assert report[RECORD_OK] == 1
+    assert report["downgraded"] == []
+
+
 def test_a_changed_artifact_downgrades_the_record_not_the_finding() -> None:
     index = artifact_index_from_envelopes([_envelope("ev_tool_1", "a.txt", DIGEST)])
     rows, report = verify_judgements(

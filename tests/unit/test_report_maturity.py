@@ -405,6 +405,52 @@ def test_host_validation_rows_carry_structured_fields() -> None:
     assert "GET /config/config.inc.php.bak" in row["poc"]
 
 
+def test_host_validation_splits_multiple_evidence_ids_from_one_proof_ref() -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from netsec_control_plane.reporting import _host_validation_findings
+    from netsec_control_plane.store import AgentEventView
+
+    candidate = SimpleNamespace(
+        finding_id="candidate:dvwa-sqli",
+        title="SQL injection in the id parameter",
+        category="sqli",
+        severity_signal="high",
+        url="http://target.test/item?id=1",
+        param="id",
+        method="GET",
+    )
+    event = AgentEventView(
+        event_id="evt-multi-evidence",
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        actor="host",
+        created_at=datetime.now(timezone.utc),
+        payload={
+            "task_id": "task.host",
+            "status": "completed",
+            "summary": "GET /item?id=1' returned a database error and UNION readback.",
+            "metadata": {
+                "l4_control_refs": [
+                    {
+                        "id": "l4_control:sqli",
+                        "channel_finding_id": "candidate:dvwa-sqli",
+                        "class": "sqli",
+                        "endpoint": "http://target.test/item?id=1",
+                        "method": "GET",
+                        "parameter": "id",
+                        "evidence_ref": "ev_tool_error,ev_tool_union",
+                    }
+                ],
+            },
+        },
+    )
+
+    rows = _host_validation_findings((event,), candidate_findings=(candidate,))
+
+    assert rows[0]["evidence_refs"] == ["ev_tool_error", "ev_tool_union"]
+
+
 def test_web_finding_marked_verified_by_host() -> None:
     from types import SimpleNamespace
 

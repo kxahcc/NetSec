@@ -71,6 +71,57 @@ def _channels_with_events(host_run, store, events) -> list[dict]:
     return list(_host_stage_attack_channels(host_run, events, store=store))
 
 
+def test_explicit_objective_filters_executable_channels() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-objective",
+        run_id="run-objective",
+        handoff=SimpleNamespace(
+            hypotheses=(
+                CandidateFinding(
+                    finding_id="candidate-auth",
+                    title="Login form",
+                    category="auth",
+                    channel_type="form",
+                    url="http://target.test/login.php",
+                    param="username",
+                    method="POST",
+                ),
+                CandidateFinding(
+                    finding_id="candidate-sqli",
+                    title="Search parameter",
+                    category="sqli",
+                    channel_type="query_param",
+                    url="http://target.test/search",
+                    param="q",
+                    method="GET",
+                ),
+                CandidateFinding(
+                    finding_id="candidate-xss",
+                    title="Comment field",
+                    category="xss",
+                    channel_type="form",
+                    url="http://target.test/comment",
+                    param="body",
+                    method="POST",
+                ),
+            ),
+            asm_hypotheses=(),
+            scope_snapshot=SimpleNamespace(
+                lab_profile_ref="",
+                objectives=(
+                    "Prove SQL injection on the target. Authentication is a prerequisite. "
+                    "Do not test XSS or other unrelated classes."
+                ),
+            ),
+        ),
+    )
+
+    channels = _channels(host_run, _store(()))
+
+    assert {channel["category"] for channel in channels} == {"auth", "sqli"}
+    assert all(channel["category"] != "xss" for channel in channels)
+
+
 def test_a_target_with_its_own_layout_yields_candidates_without_a_lab_profile():
     """Proof of non-dependence, end to end: no lab profile, no conventional index
     path name, no framework vocabulary in play. The candidates come only from the

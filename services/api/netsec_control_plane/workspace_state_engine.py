@@ -89,6 +89,29 @@ MODEL_CHANNEL_SOURCES = frozenset(
     }
 )
 
+#: Events that describe progress *inside* a channel.  They are kept in the
+#: workspace for inspection, but they must not become extra completion units:
+#: one L3 candidate and two proofs for the same governed channel are one claim
+#: and one verdict, not four obligations.
+_SUBORDINATE_PROGRESS_SOURCES: frozenset[str] = frozenset(
+    {
+        "l3_candidate_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+    }
+)
+
+
+def _completion_channels(state: WorkspaceState) -> tuple[Channel, ...]:
+    return tuple(
+        channel
+        for channel in state.channels.values()
+        if str(channel.seed_source or "").strip().lower()
+        not in _SUBORDINATE_PROGRESS_SOURCES
+    )
+
 
 def channel_source_kind(channel: Mapping[str, Any]) -> str:
     """Classify a channel's registration source into two layers (V2-D A0).
@@ -174,7 +197,8 @@ def check_completion(
     """
 
     blockers: list[dict[str, Any]] = []
-    if not state.channels:
+    completion_channels = _completion_channels(state)
+    if not completion_channels:
         # Nothing was opened: that is an enumeration gap, not a depth demand.
         blockers.append(
             {
@@ -184,7 +208,7 @@ def check_completion(
                 "missing": ["enumeration"],
             }
         )
-    for channel in state.channels.values():
+    for channel in completion_channels:
         record = _ledger_record_for_channel(ledger, channel)
         if record is not None and (
             record.accepted_finding or _is_ledger_refutation(record)
@@ -260,7 +284,7 @@ def channel_terminal_states(
     ledger_judged = 0
     registered_unjudged = 0
     class_gap = 0
-    for channel in state.channels.values():
+    for channel in _completion_channels(state):
         evidence_refs = [str(ref) for ref in (channel.evidence_refs or []) if str(ref).strip()]
         if not class_is_known(channel.category):
             # A classification gap is a *reading*, never a requirement: the

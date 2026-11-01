@@ -237,7 +237,11 @@ from .host_evidence import (
     sync_host_run_evidence,
 )
 from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
-from .localization import ResponseLanguage
+from .localization import (
+    ResponseLanguage,
+    normalize_response_language,
+    response_language_instruction,
+)
 from .project_memory import (
     LocalProjectMemoryStore,
     compact_project_memory_for_prompt,
@@ -510,7 +514,9 @@ _duplicate_host_action_request_ids,
     _host_stage_target_label,
     _host_stage_tool_loop_summary,
     _host_stage_tool_result_resource_refs,
-    _host_stage_workbench_exploit_channels,
+    _host_stage_workbench_control_channels,
+    _host_stage_workbench_impact_channels,
+    _host_stage_workbench_open_channels,
     _l3_ref_to_attack_channel,
     _langgraph_checkpoint_uri,
    _latest_event_of_type,
@@ -9207,6 +9213,43 @@ def _host_stage_declared_candidate_records(
     return records
 
 
+def _host_stage_response_language(
+    engagement_id: str,
+    *,
+    active_store: Any,
+    fallback: ResponseLanguage = "en-US",
+) -> ResponseLanguage:
+    """Resolve the operator language recorded on the engagement itself."""
+
+    events: tuple[Any, ...] = ()
+    read_by_types = getattr(active_store, "list_events_by_types", None)
+    if callable(read_by_types):
+        events = tuple(read_by_types(engagement_id, ("engagement.created",)))
+    else:
+        list_events = getattr(active_store, "list_events", None)
+        if callable(list_events):
+            events = tuple(list_events(engagement_id))
+    for event in reversed(events):
+        event_type = (
+            str(event.get("event_type") or "")
+            if isinstance(event, dict)
+            else str(getattr(event, "event_type", "") or "")
+        )
+        if event_type != "engagement.created":
+            continue
+        payload = (
+            event.get("payload")
+            if isinstance(event, dict)
+            else getattr(event, "payload", None)
+        )
+        if isinstance(payload, dict) and str(payload.get("response_language") or "").strip():
+            return normalize_response_language(
+                str(payload.get("response_language") or ""),
+                default=fallback,
+            )
+    return fallback
+
+
 def _host_stage_agent_execution_envelope(
     *,
     node: Any,
@@ -9361,6 +9404,14 @@ def _host_stage_agent_execution_envelope(
             state = state.model_copy(
                 update={"attack_channels": _host_stage_proof_evidence_channels(state)}
             )
+    response_language = (
+        agent_context.prompt_brief.response_language
+        if agent_context
+        else _host_stage_response_language(
+            state.engagement_id,
+            active_store=active_store,
+        )
+    )
     return build_host_node_execution_envelope(
         node=node,
         state=state,
@@ -9378,9 +9429,11 @@ def _host_stage_agent_execution_envelope(
         # only what it can infer from the handoff.  Bounded: the envelope is a prompt.
         obligations=obligations,
         task_metadata=task_metadata or {},
-        response_language=(agent_context.prompt_brief.response_language if agent_context else "en-US"),
+        response_language=response_language,
         response_language_instruction=(
-            agent_context.prompt_brief.response_language_instruction if agent_context else ""
+            agent_context.prompt_brief.response_language_instruction
+            if agent_context
+            else response_language_instruction(response_language)
         ),
     )
 
@@ -15651,12 +15704,51 @@ def _materialize_host_stage_runtime_tasks(
     actor_id: str,
     include_completed: bool,
     include_terminal_nodes: bool,
-    reason: str, runtime
+    reason: str,
+    runtime,
+    start_node: str = "",
 ) -> HostStageMaterializeResponse:
     state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
     snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
     existing = _existing_host_stage_runtime_tasks(snapshot, run_id)
     root_task = _host_stage_root_runtime_task(snapshot, run_id)
+    host_run = runtime.active_store.get_host_run(engagement_id, run_id)
+    terminal_status = str(getattr(host_run.status, "value", host_run.status) or "")
+    explicit_terminal_reentry = str(start_node or "").strip() in {
+        "host_checkpoint_resume",
+        "host_repair_reflection",
+    }
+    if terminal_status in {
+        "succeeded",
+        "budget_exhausted",
+        "failed",
+        "cancelled",
+    } and not explicit_terminal_reentry:
+        return HostStageMaterializeResponse(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            state=state,
+            created_task_ids=(),
+            reused_task_ids=tuple(
+                task.task_id for task in existing.values()
+            ),
+            events=(),
+            agent_context_file="",
+            host_stage_context_file="",
+            agent_context_fingerprint=str(
+                state.state.metadata.get("context_fingerprint") or ""
+            ),
+            snapshot=snapshot,
+            metrics={
+                "terminal_host_run": True,
+                "created_task_count": 0,
+                "reused_task_count": len(existing),
+                "updated_task_count": 0,
+                "host_stage_node_count": len(build_host_pentest_graph_spec().nodes),
+                "agent_context_file_refreshed": False,
+                "host_stage_context_file_written": False,
+            },
+        )
     created_events: list[AgentEvent] = []
     updated_events: list[AgentEvent] = []
     created_task_ids: list[str] = []
@@ -18882,7 +18974,7 @@ def _evaluate_host_stage_node(
                 "repair_budget_exhausted": True,
                 "coverage_downgrade": {
                     "level": "attempted",
-                    "channels": _host_stage_workbench_exploit_channels(stage_state.attack_channels),
+                    "channels": _host_stage_workbench_open_channels(stage_state.attack_channels),
                     "reason": "coverage_unresolved_after_repair_budget",
                 },
             },
@@ -19865,7 +19957,7 @@ def _evaluate_host_stage_node(
             and str(event.payload.get("status") or "") == "deferred"
         )
         if l4_deferred_count >= 3:
-            l4_uncovered_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
+            l4_uncovered_channels = _host_stage_workbench_control_channels(stage_state.attack_channels)
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -19897,7 +19989,7 @@ def _evaluate_host_stage_node(
             for action in downgrade_actions_l4:
                 channel, reason = _downgrade_action_parts(action)
                 downgrade_reasons[channel or "unknown"] = reason
-            exploit_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
+            exploit_channels = _host_stage_workbench_control_channels(stage_state.attack_channels)
             if exploit_channels:
                 _publish_host_stage_guidance(
                     engagement_id,
@@ -20059,7 +20151,7 @@ def _evaluate_host_stage_node(
             and str(event.payload.get("status") or "") == "deferred"
         )
         if l5_deferred_count >= 3:
-            l5_uncovered_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
+            l5_uncovered_channels = _host_stage_workbench_impact_channels(stage_state.attack_channels)
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -20091,7 +20183,7 @@ def _evaluate_host_stage_node(
             for action in downgrade_actions_l5:
                 channel, reason = _downgrade_action_parts(action)
                 downgrade_reasons[channel or "unknown"] = reason
-            exploit_channels = _host_stage_workbench_exploit_channels(stage_state.attack_channels)
+            exploit_channels = _host_stage_workbench_impact_channels(stage_state.attack_channels)
             if exploit_channels:
                 _publish_host_stage_guidance(
                     engagement_id,
@@ -20255,7 +20347,7 @@ def _evaluate_host_stage_node(
                     "evidence_judge_visits": judge_visits,
                     "coverage_downgrade": {
                         "level": "attempted",
-                        "channels": _host_stage_workbench_exploit_channels(stage_state.attack_channels),
+                        "channels": _host_stage_workbench_open_channels(stage_state.attack_channels),
                         "reason": "coverage_unresolved_after_repair_budget",
                     },
                 },
@@ -21205,7 +21297,9 @@ def _run_host_stage_framework(
         actor_id=request.actor_id,
         include_completed=request.include_completed,
         include_terminal_nodes=request.include_terminal_nodes,
-        reason=f"{request.reason}; ensure Host stage runtime board before graph execution", runtime=runtime
+        reason=f"{request.reason}; ensure Host stage runtime board before graph execution",
+        start_node=request.start_node,
+        runtime=runtime,
     )
     lineage_state = materialization.state.state
     pre_events: list[AgentEvent] = []

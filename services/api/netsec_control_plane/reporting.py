@@ -4314,6 +4314,8 @@ def _host_validation_findings(
     so one finding never repeats the same generic turn summary 5+ times and
     every row carries a complete field set for the mature report template.
     """
+    from .claim_registry import verdict_evidence_refs
+
     seen_refs: set[str] = set()
     raw: list[dict[str, Any]] = []
     proof_records = _proof_record_index(events)
@@ -4337,7 +4339,9 @@ def _host_validation_findings(
                 ref = parsed["id"]
                 proof_type = parsed["proof_type"]
                 note = parsed["note"]
-                ref_evidence = _strings_from_any((parsed["evidence_ref"],)) if parsed["evidence_ref"] else ()
+                ref_evidence = tuple(
+                    verdict_evidence_refs({"evidence": parsed["evidence_ref"]})
+                ) if parsed["evidence_ref"] else ()
                 if not ref or ref in seen_refs or ref.lower() == "none":
                     continue
                 seen_refs.add(ref)

@@ -189,7 +189,9 @@ def _split_ref_tokens(value: Any) -> tuple[str, ...]:
 
     if isinstance(value, (list, tuple, set, frozenset)):
         return tuple(
-            str(entry).strip() for entry in value if str(entry or "").strip()
+            token
+            for entry in value
+            for token in _split_ref_tokens(entry)
         )
     text = str(value or "").strip()
     if not text:
@@ -197,6 +199,12 @@ def _split_ref_tokens(value: Any) -> tuple[str, ...]:
     for separator in (";", ",", "\n", " ", "\t"):
         text = text.replace(separator, "\n")
     return tuple(token.strip() for token in text.split("\n") if token.strip())
+
+
+def evidence_ref_tokens(value: Any) -> tuple[str, ...]:
+    """Flatten evidence ids from strings, comma/space lists and nested lists."""
+
+    return _split_ref_tokens(value)
 
 
 def verdict_evidence_refs(item: Mapping[str, Any]) -> list[str]:

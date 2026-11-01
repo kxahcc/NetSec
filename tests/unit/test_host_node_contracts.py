@@ -1006,3 +1006,76 @@ def test_l2_rejects_a_work_order_that_changes_the_hypothesis_class() -> None:
         for item in state.failure_attribution["hypothesis_contract_problems"]
     }
     assert problems["wo_xss"] == ["class_mismatch"]
+
+
+def test_l2_rejects_hypotheses_and_work_orders_outside_an_explicit_objective() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    sqli_hypothesis = _l2_hypothesis(
+        "hypothesis:sqli",
+        "sqli",
+        title="The id parameter reaches SQL",
+        mechanism="the id value is concatenated into a SQL query",
+    )
+    sqli_order = _l2_work_order(
+        "wo_sqli",
+        "hypothesis:sqli",
+        "sqli",
+        mechanism="the id value is concatenated into a SQL query",
+    )
+    xss_hypothesis = _l2_hypothesis(
+        "hypothesis:xss",
+        "xss",
+        title="The id parameter is reflected",
+        mechanism="the id value is reflected into an HTML execution context",
+    )
+    xss_order = _l2_work_order(
+        "wo_xss",
+        "hypothesis:xss",
+        "xss",
+        mechanism="the id value is reflected into an HTML execution context",
+    )
+
+    _normalize_node_contract(
+        state,
+        node_id="l2_hypothesis_generation",
+        parsed={
+            "hypotheses": [sqli_hypothesis, xss_hypothesis],
+            "work_orders": [sqli_order, xss_order],
+        },
+        envelope={
+            "context_refs": {
+                "scope": {
+                    "objectives": (
+                        "Prove SQL injection. Authentication is a prerequisite. "
+                        "Do not test XSS or other unrelated classes."
+                    ),
+                },
+            },
+        },
+        task={},
+        structured_refs={
+            "hypothesis_refs": ("hypothesis:sqli", "hypothesis:xss"),
+            "work_order_refs": ("wo_sqli", "wo_xss"),
+        },
+        evidence_ref_ids=("ev-1",),
+    )
+
+    assert state.status == "deferred"
+    assert state.blocker == "host_l2_hypothesis_contract_invalid"
+    problems = {
+        item["ref"]: item["missing"]
+        for item in state.failure_attribution["hypothesis_contract_problems"]
+    }
+    assert problems["hypothesis:xss"] == ["objective_out_of_scope"]
+    assert problems["wo_xss"] == ["objective_out_of_scope"]
+    assert "hypothesis:sqli" not in problems
+    assert "wo_sqli" not in problems

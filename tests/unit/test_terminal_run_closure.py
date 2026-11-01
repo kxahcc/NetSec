@@ -150,6 +150,64 @@ def test_a_terminal_host_run_rejects_new_tasks() -> None:
     assert run_id in str(raised.value)
 
 
+def test_materializing_a_terminal_host_run_cannot_rearm_its_work() -> None:
+    from fastapi.testclient import TestClient
+
+    from netsec_control_plane import create_app
+
+    client = TestClient(create_app())
+    engagement_id = f"eng-terminal-materialize-{uuid4().hex[:8]}"
+    client.post(
+        "/engagements",
+        json={
+            "engagement_id": engagement_id,
+            "root_urls": ["http://www.example.test/"],
+        },
+    )
+    store = client.app.state.store
+    engagement = store.get_engagement(engagement_id)
+    asset_id = store.list_assets(engagement_id)[0].asset_id
+    run_id = f"host-terminal-materialize-{uuid4().hex[:8]}"
+    store.create_host_run(
+        HostRunRecord(
+            run_id=run_id,
+            engagement_id=engagement_id,
+            handoff=PentestHandoff(
+                handoff_id=f"handoff-{uuid4().hex[:8]}",
+                source_package_id="pkg-terminal-materialize",
+                target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+                approved_asset_ids=(asset_id,),
+                scope_snapshot=engagement.scope_snapshot,
+                run_isolation=RunIsolation(
+                    run_namespace=run_id,
+                    evidence_namespace="evidence-terminal-materialize",
+                    approval_queue_id="approval-terminal-materialize",
+                ),
+            ),
+            status=HostRunStatus.BUDGET_EXHAUSTED,
+        ),
+        actor="operator",
+    )
+
+    response = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": "verify terminal run cannot be re-armed"},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["created_task_ids"] == []
+    assert body["metrics"]["terminal_host_run"] is True
+    assert (
+        open_tasks_for_run(
+            engagement_id=engagement_id,
+            events=store.list_events(engagement_id),
+            host_run_id=run_id,
+        )
+        == ()
+    )
+
+
 def test_a_settled_engagement_rejects_unbound_work() -> None:
     """I-B at engagement scope: after the settle, unbound work may not grow.
 

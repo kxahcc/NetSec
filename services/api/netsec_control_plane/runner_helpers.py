@@ -1769,7 +1769,9 @@ def _node_output_contract_node_variant(
                 "next_action that mentions several classes does not cover them; emit one structured work_order per "
                 "class you intend to validate, or record an explicit no-surface reason for that class. A class "
                 "outside the fixed vocabulary is allowed only when `mechanism` states the target-specific attack "
-                "mechanism; do not use unclassified/unknown/other as a class."
+                "mechanism; do not use unclassified/unknown/other as a class. When the objective is explicit, both "
+                "hypotheses and work orders must stay inside its execution categories; prerequisites may establish "
+                "access but may not be reported as findings."
             ),
             "authenticated_surface_requirement": (
                 "If credential_accepted_refs and authenticated_surface_refs exist, the session is available: "
@@ -6999,15 +7001,63 @@ def _proof_identity_contract_rows(
     parsed: dict[str, Any],
     *,
     list_keys: tuple[str, ...],
+    ref_ids: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+    by_id: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+
+    def add(row: Mapping[str, Any]) -> None:
+        token = ref_token(row)
+        if not token:
+            return
+        if token not in by_id:
+            by_id[token] = dict(row)
+            order.append(token)
+        else:
+            by_id[token].update(
+                {
+                    key: value
+                    for key, value in row.items()
+                    if value is not None and str(value).strip()
+                }
+            )
+
     for key in list_keys:
-        rows.extend(item for item in _dict_tuple(parsed.get(key)) if isinstance(item, dict))
+        for item in _dict_tuple(parsed.get(key)):
+            add(item)
     observation_updates = parsed.get("observation_updates")
     if isinstance(observation_updates, dict):
         for key in list_keys:
-            rows.extend(item for item in _dict_tuple(observation_updates.get(key)) if isinstance(item, dict))
-    return rows
+            for item in _dict_tuple(observation_updates.get(key)):
+                add(item)
+    expected = set(ref_ids)
+    for key in ("declared_claim_objects",):
+        for item in _dict_tuple(parsed.get(key)):
+            if ref_token(item) in expected:
+                add(item)
+        if isinstance(observation_updates, dict):
+            for item in _dict_tuple(observation_updates.get(key)):
+                if ref_token(item) in expected:
+                    add(item)
+    for token in ref_ids:
+        by_id.setdefault(token, {"id": token})
+        if token not in order:
+            order.append(token)
+    return [by_id[token] for token in order]
+
+
+def _proof_ref_ids(value: Any) -> tuple[str, ...]:
+    if isinstance(value, Mapping):
+        token = ref_token(value)
+        return (token,) if token else ()
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return tuple(
+            token
+            for item in value
+            for token in _proof_ref_ids(item)
+        )
+    token = ref_token(value)
+    return (token,) if token else ()
 
 
 def _normalize_proof_identity_aliases(
@@ -7472,7 +7522,14 @@ def _enforce_proof_identity_contract(
     if state.status != "completed":
         return
     ref_key, list_keys = _PROOF_IDENTITY_NODE_ROWS[node_id]
-    rows = _proof_identity_contract_rows(parsed, list_keys=(*list_keys, ref_key))
+    ref_ids = _proof_ref_ids(structured_refs.get(ref_key))
+    if not ref_ids:
+        ref_ids = _proof_ref_ids(parsed.get(ref_key))
+    rows = _proof_identity_contract_rows(
+        parsed,
+        list_keys=(*list_keys, ref_key),
+        ref_ids=ref_ids,
+    )
     by_ref: dict[str, dict[str, Any]] = {}
     problems: list[tuple[str, tuple[str, ...]]] = []
     observation_refs: set[str] = set()
@@ -7766,6 +7823,33 @@ def _normalize_node_contract(
             hypotheses,
             work_orders,
         )
+        objective_scope = ObjectiveScope.parse(
+            envelope_scope_refs.get("objectives")
+            or envelope_scope_refs.get("objective")
+        )
+        if objective_scope.explicit:
+            for row in (*hypotheses, *work_orders):
+                row_class = _hypothesis_class(row)
+                if not row_class or objective_scope.allows_execution(row_class):
+                    continue
+                ref = (
+                    _first_contract_text(
+                        row,
+                        (
+                            "id",
+                            "hypothesis_id",
+                            "work_order_id",
+                            "work_order_ref",
+                            "ref",
+                        ),
+                    )
+                    or f"row[{len(contract_problems) + 1}]"
+                )
+                contract_problems[ref] = tuple(
+                    dict.fromkeys(
+                        (*contract_problems.get(ref, ()), "objective_out_of_scope")
+                    )
+                )
         if contract_problems:
             state.status = "deferred"
             state.summary = _localized(

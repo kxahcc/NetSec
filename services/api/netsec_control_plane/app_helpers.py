@@ -397,7 +397,6 @@ from .subagent_binding import bind_subagent_to_obligation
 
 __all__ = [
     '_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES',
-    '_DOWNGRADE_OK_MODULE_KEYS',
     '_ENGAGEMENT_CLAIM_LOCKS',
     '_ENGAGEMENT_CLAIM_LOCKS_GUARD',
     '_EXPLICIT_RUNTIME_DISPATCH_WORKERS',
@@ -565,7 +564,9 @@ __all__ = [
     '_host_stage_tool_loop_summary',
     '_host_stage_tool_result_resource_refs',
     '_host_stage_work_orders_from_events',
-    '_host_stage_workbench_exploit_channels',
+    '_host_stage_workbench_control_channels',
+    '_host_stage_workbench_impact_channels',
+    '_host_stage_workbench_open_channels',
     '_interaction_public_host',
     '_json_object_slice',
     '_knowledge_bootstrap_cache',
@@ -8604,6 +8605,15 @@ def _host_stage_attack_channels(
 
     from .obligations import key_from_obligation_id
 
+    objective_scope = ObjectiveScope.parse(
+        getattr(
+            getattr(host_run, "handoff", None),
+            "scope_snapshot",
+            None,
+        )
+        and getattr(host_run.handoff.scope_snapshot, "objectives", "")
+        or ""
+    )
     channels: list[dict[str, Any]] = []
     for finding in host_run.handoff.hypotheses:
         channel_type = str(finding.channel_type or "").strip().lower()
@@ -8645,6 +8655,12 @@ def _host_stage_attack_channels(
     # workbench must use it too or it asks the Agent to settle the same claim
     # twice.
     channels_by_claim: dict[str, dict[str, Any]] = {}
+    if objective_scope.explicit:
+        channels = [
+            channel
+            for channel in channels
+            if objective_scope.allows_execution(channel.get("category"))
+        ]
     for channel in channels:
         channels_by_claim.setdefault(_candidate_claim_identity(channel), channel)
     channels = list(channels_by_claim.values())
@@ -9036,7 +9052,7 @@ def spawn_subagent_fanout(
             getattr(host_run.handoff.scope_snapshot, "objectives", "")
         )
         if objective_scope.raw:
-            allowed_categories = objective_scope.completion_categories
+            allowed_categories = objective_scope.execution_categories
     except Exception:  # noqa: BLE001 - best-effort
         pass
     requests = build_subagent_fanout_requests_from_channels(
@@ -12474,29 +12490,70 @@ def _host_stage_finding_token(value: str) -> str:
             break
     return re.sub(r"-[0-9a-f]{6,}$", "", t)
 
-_DOWNGRADE_OK_MODULE_KEYS = {
-    "", "config_backup", "autoindex", "missing_headers", "security_level",
-    "default_credentials", "setup_unauth", "phpinfo", "login", "known_cve",
-    "content_discovery", "version_disclosure", "headers", "info_disclosure",
-}
+def _host_stage_workbench_channels_requiring(
+    channels: Any,
+    flag: str,
+) -> list[str]:
+    """Channels whose structured proof-lane flags require one deeper stage.
 
-def _host_stage_workbench_exploit_channels(channels: Any) -> list[str]:
-    """Feedback-control classes that must NOT be blanket-downgraded.
+    The decision comes from the channel's structured lane flags, never from a
+    label.  A login/config string that happens to contain an exploit-looking
+    word must not block an evidence-only L5 downgrade, and a novel class can
+    opt in through the same flag without a new code branch.
+    """
+    from .proof_lanes import proof_lane_for_class
 
-    L4/L5 downgrade is only meaningful for config/info/default-credential/
-    missing-header channels. Exploit classes (SQLi/XSS/command injection/CSRF/
-    LFI/upload/CSP/brute/weak session/open redirect/captcha/DOM) need a
-    confirmed proof ref or an explicit refutation with evidence; a whole-node
-    downgrade would silently drop them from the report."""
-    from .agent_worker_runner import _proof_channel_module_key
     out: list[str] = []
     for ch in channels if isinstance(channels, (list, tuple)) else ():
         if not isinstance(ch, dict):
             continue
-        key = _proof_channel_module_key(str(ch.get("finding_id") or ch.get("title") or ""))
-        if key and key not in _DOWNGRADE_OK_MODULE_KEYS:
-            out.append(str(ch.get("finding_id") or ch.get("title") or key))
+        declared = ch.get(flag)
+        required = (
+            bool(declared)
+            if declared is not None
+            else bool(getattr(proof_lane_for_class(ch.get("category")), flag))
+        )
+        if not required:
+            continue
+        token = str(
+            ch.get("channel_id")
+            or ch.get("finding_id")
+            or ch.get("title")
+            or ch.get("url")
+            or ""
+        ).strip()
+        if token:
+            out.append(token)
     return out
+
+
+def _host_stage_workbench_control_channels(channels: Any) -> list[str]:
+    return _host_stage_workbench_channels_requiring(channels, "requires_l4")
+
+
+def _host_stage_workbench_impact_channels(channels: Any) -> list[str]:
+    return _host_stage_workbench_channels_requiring(channels, "requires_l5")
+
+
+def _host_stage_workbench_open_channels(channels: Any) -> list[str]:
+    return [
+        str(
+            ch.get("channel_id")
+            or ch.get("finding_id")
+            or ch.get("title")
+            or ch.get("url")
+            or ""
+        ).strip()
+        for ch in (channels if isinstance(channels, (list, tuple)) else ())
+        if isinstance(ch, dict)
+        and str(
+            ch.get("channel_id")
+            or ch.get("finding_id")
+            or ch.get("title")
+            or ch.get("url")
+            or ""
+        ).strip()
+    ]
 
 def _downgrade_action_parts(action: str) -> tuple[str, str]:
     """Split a model-declared downgrade repair action into (channel, reason).
