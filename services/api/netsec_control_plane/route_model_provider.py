@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 from fastapi import Query, Request
 from agent.core.models import LLMConfig
@@ -33,6 +34,24 @@ from .app_models import (
 )
 
 
+def apply_model_budgets_to_daemon(daemon: Any, status: Any) -> None:
+    """Keep the live worker's hard gates aligned with the saved model config.
+
+    The daemon reads the authoritative model-budget document once at startup.
+    Without this sync, lowering the budget through the API changed the status
+    page but left the already-running daemon on the old caps.
+    """
+
+    if daemon is None:
+        return
+    daemon.config = replace(
+        daemon.config,
+        max_uncached_tokens_per_engagement=int(status.global_uncached_token_budget),
+        max_cost_per_engagement_usd=float(status.global_cost_budget_usd),
+        max_tool_calls_per_engagement=int(status.global_tool_call_budget),
+    )
+
+
 
 
 def register_model_provider_routes(
@@ -41,6 +60,7 @@ def register_model_provider_routes(
     _resolve_model_owner: Any,
     _snapshot_config_before_change: Any,
     active_model_config_store: Any,
+    _on_model_provider_changed: Any = None,
 ) -> None:
     @app.get("/model-provider", response_model=ModelProviderStatusResponse)
     def model_provider_status(
@@ -164,6 +184,8 @@ def register_model_provider_routes(
                 ModelProviderUpdate.model_validate(body.model_dump(exclude_unset=True)),
                 owner=owner,
             )
+            if _on_model_provider_changed is not None:
+                _on_model_provider_changed(status)
             role_profiles = active_model_config_store.list_role_statuses(owner=owner)
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc

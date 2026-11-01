@@ -26544,11 +26544,18 @@ def create_app(
         knowledge_reindex_pending=knowledge_reindex_pending,
         knowledge_catalog_view_cache=knowledge_catalog_view_cache,
     )
+
+    def _sync_agent_worker_model_budgets(status: Any) -> None:
+        from .route_model_provider import apply_model_budgets_to_daemon
+
+        apply_model_budgets_to_daemon(agent_worker_daemon, status)
+
     register_model_provider_routes(
         app,
         _resolve_model_owner=partial(_resolve_model_owner, active_auth_backend=active_auth_backend, active_settings=active_settings),
         _snapshot_config_before_change=partial(_snapshot_config_before_change, active_config_snapshot_store=active_config_snapshot_store),
         active_model_config_store=active_model_config_store,
+        _on_model_provider_changed=_sync_agent_worker_model_budgets,
     )
 
     register_reports_routes(
