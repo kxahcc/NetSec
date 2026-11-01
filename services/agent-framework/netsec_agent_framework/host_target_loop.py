@@ -7,7 +7,8 @@ validated as a shadow path before activation.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Literal, Mapping
 
 from pydantic import BaseModel, Field
 
@@ -59,6 +60,191 @@ class HostTargetLoopState(BaseModel):
     turn_index: int = 0
     budget: dict[str, Any] = Field(default_factory=dict)
     terminal_status: str = ""
+
+
+@dataclass(frozen=True)
+class HostTargetLoopResult:
+    status: Literal[
+        "finished",
+        "waiting_gate",
+        "budget_exhausted",
+        "failed",
+    ]
+    state: HostTargetLoopState
+    reason: str = ""
+
+
+ModelTurnCallback = Callable[
+    [HostTargetLoopState],
+    Mapping[str, Any],
+]
+ToolBatchCallback = Callable[
+    [tuple[dict[str, Any], ...], HostTargetLoopState],
+    Iterable[Mapping[str, Any]],
+]
+ClaimJudgeCallback = Callable[
+    [tuple[dict[str, Any], ...], HostTargetLoopState],
+    Iterable[Mapping[str, Any]],
+]
+
+
+class HostTargetLoopRunner:
+    """Shadow runner for the persistent target loop.
+
+    Callbacks are injected until the real Tool Gateway, model provider and
+    Evidence Judge adapters are wired.  Every state transition still uses the
+    product contracts above.
+    """
+
+    def __init__(
+        self,
+        *,
+        model_turn: ModelTurnCallback,
+        execute_tools: ToolBatchCallback,
+        verify_claims: ClaimJudgeCallback,
+        max_turns: int = 32,
+    ) -> None:
+        self.model_turn = model_turn
+        self.execute_tools = execute_tools
+        self.verify_claims = verify_claims
+        self.max_turns = max(1, int(max_turns))
+
+    def run(self, initial: HostTargetLoopState) -> HostTargetLoopResult:
+        state = initial.model_copy(deep=True)
+        while state.turn_index < self.max_turns:
+            try:
+                turn = dict(self.model_turn(state) or {})
+                state, condition = validate_agent_decision_turn(state, turn)
+            except Exception as exc:  # noqa: BLE001 - surfaced as loop failure
+                return HostTargetLoopResult(
+                    status="failed",
+                    state=state,
+                    reason=f"agent_turn_invalid:{type(exc).__name__}:{exc}",
+                )
+
+            if condition == "execute_tools":
+                try:
+                    results = tuple(
+                        dict(row)
+                        for row in self.execute_tools(
+                            tuple(state.pending_tool_calls),
+                            state,
+                        )
+                        if isinstance(row, Mapping)
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    return HostTargetLoopResult(
+                        status="failed",
+                        state=state,
+                        reason=f"tool_batch_failed:{type(exc).__name__}:{exc}",
+                    )
+                state.recent_results.extend(results)
+                state.evidence_refs.extend(
+                    dict.fromkeys(
+                        evidence_ref
+                        for result in results
+                        for evidence_ref in _string_values(
+                            result.get("evidence_refs")
+                            or result.get("evidence_ref")
+                        )
+                    )
+                )
+                state.pending_tool_calls = []
+                continue
+
+            if condition == "request_gate":
+                return HostTargetLoopResult(
+                    status="waiting_gate",
+                    state=state,
+                    reason="human_gate_pending",
+                )
+
+            if condition == "submit_claims":
+                try:
+                    verdicts = tuple(
+                        dict(row)
+                        for row in self.verify_claims(
+                            tuple(state.claim_submissions),
+                            state,
+                        )
+                        if isinstance(row, Mapping)
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    return HostTargetLoopResult(
+                        status="failed",
+                        state=state,
+                        reason=f"claim_judge_failed:{type(exc).__name__}:{exc}",
+                    )
+                if not verdicts:
+                    return HostTargetLoopResult(
+                        status="failed",
+                        state=state,
+                        reason="claim_judge_returned_no_verdict",
+                    )
+                state.judge_feedback.extend(verdicts)
+                for verdict in verdicts:
+                    obligation_id = str(
+                        verdict.get("obligation_id")
+                        or verdict.get("obligation_ref")
+                        or ""
+                    ).strip()
+                    status = str(
+                        verdict.get("status") or verdict.get("verdict") or ""
+                    ).strip()
+                    if not obligation_id or status not in {
+                        "accepted",
+                        "refuted",
+                        "inconclusive",
+                        "not_attempted",
+                        "needs_evidence",
+                    }:
+                        return HostTargetLoopResult(
+                            status="failed",
+                            state=state,
+                            reason="claim_judge_contract_invalid",
+                        )
+                    row = state.obligations.setdefault(
+                        obligation_id,
+                        {"id": obligation_id, "status": "pending"},
+                    )
+                    row["status"] = status
+                    row["evidence_refs"] = _string_values(
+                        verdict.get("evidence_refs")
+                        or verdict.get("evidence_ref")
+                    )
+                    row["missing"] = _string_values(verdict.get("missing"))
+                    row["reason"] = str(verdict.get("reason") or "")
+                    row["retry_open"] = status == "needs_evidence"
+                state.claim_submissions = []
+                continue
+
+            if condition == "finish":
+                state.terminal_status = "finished"
+                return HostTargetLoopResult(
+                    status="finished",
+                    state=state,
+                )
+
+        state.terminal_status = "budget_exhausted"
+        return HostTargetLoopResult(
+            status="budget_exhausted",
+            state=state,
+            reason="max_turns_exhausted",
+        )
+
+
+def _string_values(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        values = (value,)
+    elif isinstance(value, Mapping):
+        values = tuple(value.values())
+    elif isinstance(value, Iterable):
+        values = tuple(value)
+    else:
+        values = (value,)
+    return [str(item).strip() for item in values if str(item).strip()]
 
 
 def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
