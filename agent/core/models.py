@@ -168,6 +168,12 @@ class ToolSpec:
     policy: dict[str, Any] = field(default_factory=dict)
     notes: str | None = None
     retry_strategies: tuple[str, ...] = ()
+    capabilities: tuple[str, ...] = ()
+    preconditions: tuple[str, ...] = ()
+    evidence_shapes: tuple[str, ...] = ()
+    mutates_target_state: bool = False
+    repeatable: bool = True
+    auth_requirement: str = "none"
 
 
 @dataclass(frozen=True)

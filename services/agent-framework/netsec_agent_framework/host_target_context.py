@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from agent.core.redaction import redact_secrets
@@ -28,6 +28,7 @@ _SYSTEM_POLICY = (
 
 class HostTargetPrompt(BaseModel):
     messages: tuple[dict[str, Any], ...]
+    tools: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     context_message: dict[str, Any]
     segment_metrics: dict[str, Any] = Field(default_factory=dict)
 
@@ -36,12 +37,16 @@ class HostTargetPromptProvider(Protocol):
     def __call__(
         self,
         messages: tuple[dict[str, Any], ...],
+        tools: tuple[dict[str, Any], ...],
     ) -> Mapping[str, Any]:
         """Call the model with an append-only message sequence."""
 
 
 class HostTargetPromptAssembler:
     """Build byte-stable prefix messages plus an append-only turn transcript."""
+
+    def __init__(self, *, tools: Iterable[Mapping[str, Any]] = ()) -> None:
+        self.tools = tuple(dict(tool) for tool in tools if isinstance(tool, Mapping))
 
     def __call__(self, state: HostTargetLoopState) -> HostTargetPrompt:
         system_message = {"role": "system", "content": _SYSTEM_POLICY}
@@ -93,11 +98,16 @@ class HostTargetPromptAssembler:
             "transcript_messages": len(transcript),
             "transcript_chars": len(json.dumps(transcript, ensure_ascii=False)),
             "context_chars": len(context_message["content"]),
+            "tool_count": len(self.tools),
+            "tools_sha": _sha(
+                json.dumps(self.tools, ensure_ascii=False, sort_keys=True)
+            ),
             "turn_index": state.turn_index,
             "phase_label": state.phase_label,
         }
         return HostTargetPrompt(
             messages=messages,
+            tools=self.tools,
             context_message=context_message,
             segment_metrics=metrics,
         )
@@ -117,7 +127,7 @@ class HostTargetPromptModelAdapter:
 
     def __call__(self, state: HostTargetLoopState) -> dict[str, Any]:
         prompt = self.assembler(state)
-        turn = self.provider(prompt.messages)
+        turn = self.provider(prompt.messages, prompt.tools)
         if not isinstance(turn, Mapping):
             raise TypeError("Host target prompt provider must return a mapping")
         result = {

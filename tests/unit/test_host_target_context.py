@@ -61,9 +61,11 @@ def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
 
 def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
     calls: list[tuple[dict, ...]] = []
+    tool_calls: list[tuple[dict, ...]] = []
 
-    def provider(messages):
+    def provider(messages, tools):
         calls.append(messages)
+        tool_calls.append(tools)
         return {
             "decision": "execute_tools",
             "phase_label": "validate",
@@ -75,8 +77,18 @@ def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
             ],
         }
 
-    adapter = HostTargetPromptModelAdapter(provider)
-    assembler = HostTargetPromptAssembler()
+    tools = (
+        {
+            "type": "function",
+            "function": {
+                "name": "curl_http_probe",
+                "description": "HTTP request",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    )
+    assembler = HostTargetPromptAssembler(tools=tools)
+    adapter = HostTargetPromptModelAdapter(provider, assembler=assembler)
     first_state = _state()
     first_prompt = assembler(first_state)
 
@@ -86,6 +98,9 @@ def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
 
     assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
     assert calls[0] == first_prompt.messages
+    assert tool_calls[0] == tools
+    assert first_prompt.segment_metrics["tool_count"] == 1
+    assert first_prompt.segment_metrics["tools_sha"]
     assert second_state.context_metrics[-1]["kind"] == "host_target_prompt"
 
 
@@ -132,7 +147,7 @@ def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
 
 def test_runner_records_prompt_context_and_assistant_turn_in_typed_state() -> None:
     adapter = HostTargetPromptModelAdapter(
-        lambda _messages: {"decision": "finish"}
+        lambda _messages, _tools: {"decision": "finish"}
     )
     runner = HostTargetLoopRunner(
         model_turn=adapter,
@@ -160,7 +175,7 @@ def test_runner_records_prompt_context_and_assistant_turn_in_typed_state() -> No
 
 def test_model_usage_is_accumulated_for_cache_and_cost_readings() -> None:
     adapter = HostTargetPromptModelAdapter(
-        lambda _messages: {
+        lambda _messages, _tools: {
             "decision": "finish",
             "usage": {
                 "prompt_tokens": 10_000,
@@ -223,7 +238,7 @@ def test_tool_and_judge_results_are_appended_to_the_same_transcript() -> None:
         )
     )
     adapter = HostTargetPromptModelAdapter(
-        lambda _messages: next(turns)
+        lambda _messages, _tools: next(turns)
     )
     runner = HostTargetLoopRunner(
         model_turn=adapter,

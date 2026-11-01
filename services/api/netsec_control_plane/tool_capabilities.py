@@ -479,6 +479,12 @@ class AgentToolCapability(BaseModel):
     requires_policy_decision: bool = False
     requires_adapter: bool = False
     requires_review: bool = False
+    capabilities: tuple[str, ...] = Field(default_factory=tuple)
+    preconditions: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_shapes: tuple[str, ...] = Field(default_factory=tuple)
+    mutates_target_state: bool = False
+    repeatable: bool = True
+    auth_requirement: Literal["none", "optional", "required"] = "none"
     input_keys: tuple[str, ...] = Field(default_factory=tuple)
     input_schema: dict[str, Any] = Field(default_factory=dict)
     output_parser: str | None = None
@@ -1644,6 +1650,12 @@ def _external_mcp_tool_capability_from_schema(
         requires_policy_decision=bool(server and server.risk_level in {"medium", "high"}),
         requires_adapter=not allowed,
         requires_review=not bool(server and server.approval_status == "approved"),
+        capabilities=("external.integration", "tool.execute"),
+        preconditions=("mcp_server_approved", "mcp_catalog_probed"),
+        evidence_shapes=(),
+        mutates_target_state=False,
+        repeatable=True,
+        auth_requirement="optional" if missing_credentials else "none",
         input_keys=input_keys,
         input_schema=dict(input_schema),
         output_parser="external_mcp_result_parser",
@@ -1678,6 +1690,7 @@ def _binary_availability(
 
 def _bootstrap_capability(item: dict[str, Any]) -> AgentToolCapability:
     name = str(item.get("name") or "")
+    capabilities, preconditions, evidence_shapes, repeatable = _builtin_capability_contract(name)
     return AgentToolCapability(
         tool_id=name,
         title=str(item.get("title") or _title(name)),
@@ -1692,12 +1705,48 @@ def _bootstrap_capability(item: dict[str, Any]) -> AgentToolCapability:
         risk_level=str(_dict(item.get("annotations")).get("riskLevel") or "low"),
         availability="internal",
         callable=True,
+        capabilities=capabilities,
+        preconditions=preconditions,
+        evidence_shapes=evidence_shapes,
+        mutates_target_state=False,
+        repeatable=repeatable,
+        auth_requirement="none",
         input_keys=tuple(_dict(_dict(item.get("inputSchema")).get("properties")).keys()),
         input_schema=_dict(item.get("inputSchema")),
         notes=str(item.get("description") or ""),
         usage_hint="Bootstrap only: discover/read/route capabilities before target-facing execution.",
         mcp_name=name,
     )
+
+
+def _builtin_capability_contract(
+    name: str,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], bool]:
+    if name.startswith("skill_"):
+        capability = "skill.discover" if name in {"skill_search", "skill_suggest"} else "skill.load"
+        return (capability,), (), (), True
+    if name.startswith("knowledge_"):
+        return ("knowledge.search",), (), (), True
+    if name in {"tool_search", "tool_detail"}:
+        return ("tool.discover",), (), (), True
+    if name == "resource_read":
+        return ("evidence.read",), ("artifact_reference",), ("readback",), True
+    if name.startswith("agent_"):
+        return (
+            "agent.coordinate",
+        ), (), (), name not in {"agent_spawn", "agent_finish"}
+    if name.startswith("interaction_") or name.startswith("canary_"):
+        reading = name.endswith(("poll", "observe"))
+        return (
+            "callback.observe" if reading else "callback.create",
+        ), (("registered_callback",) if reading else ()), (("callback",) if reading else ()), True
+    if name == "run_history_search":
+        return ("history.search",), (), (), True
+    if name.startswith("web_login"):
+        return (
+            "auth.login",
+        ), ("configured_credential",), ("credential_accepted",), False
+    return ("tool.execute",), (), (), True
 
 
 # Stage 1 (ASM) stage boundary, expressed over *intent* instead of tool
@@ -1824,6 +1873,16 @@ def _registry_capabilities(
                 requires_policy_decision=tool.requires_policy_decision,
                 requires_adapter=tool.requires_adapter,
                 requires_review=tool.requires_review,
+                capabilities=tool.capabilities,
+                preconditions=tool.preconditions,
+                evidence_shapes=tool.evidence_shapes,
+                mutates_target_state=tool.mutates_target_state,
+                repeatable=tool.repeatable,
+                auth_requirement=(
+                    tool.auth_requirement
+                    if tool.auth_requirement in {"none", "optional", "required"}
+                    else "optional"
+                ),
                 input_keys=tuple(sorted(tool.input_schema.keys())),
                 output_parser=tool.output_parser,
                 retry_strategies=tool.retry_strategies,
@@ -1865,6 +1924,10 @@ def _available_unregistered_capabilities(registry: ToolRegistry, *, max_unregist
                 risk_level=str(item.get("risk_level") or "unknown"),
                 availability="available",
                 callable=False,
+                capabilities=("tool.execute",),
+                preconditions=("registered_adapter", "authorized_target"),
+                evidence_shapes=(),
+                repeatable=True,
                 resolved_path=str(item.get("path") or "") or None,
                 repair_hint="Add a registry adapter, parser, and policy metadata before exposing this as a direct LLM-callable tool.",
                 notes=str(item.get("notes") or ""),
@@ -1890,6 +1953,10 @@ def _available_unregistered_capabilities(registry: ToolRegistry, *, max_unregist
                 risk_level=str(item.get("risk_level") or "high"),
                 availability="available",
                 callable=False,
+                capabilities=("tool.execute",),
+                preconditions=("registered_adapter", "authorized_target"),
+                evidence_shapes=(),
+                repeatable=True,
                 resolved_path=str(item.get("path") or "") or None,
                 repair_hint="Use only through a registered shell/custom probe capability after scope, policy, and evidence preflight.",
                 notes=str(item.get("notes") or ""),

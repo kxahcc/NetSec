@@ -113,6 +113,146 @@ ARGUMENT_DESCRIPTIONS: dict[str, str] = {
     ),
 }
 
+_TOOL_SEMANTIC_OVERRIDES: dict[str, dict[str, Any]] = {
+    "curl_http_probe": {
+        "capabilities": ("http.request", "http.response_compare"),
+        "evidence_shapes": ("response_bound", "differential"),
+    },
+    "http_replay_workflow": {
+        "capabilities": ("http.request", "http.replay", "http.response_compare"),
+        "evidence_shapes": ("response_bound", "differential"),
+    },
+    "http_state_change_workflow": {
+        "capabilities": ("http.request", "http.state_change", "http.response_compare"),
+        "evidence_shapes": ("state_change_readback", "differential"),
+        "mutates_target_state": True,
+        "repeatable": False,
+    },
+    "web_login_form": {
+        "capabilities": ("auth.login", "auth.session", "http.request"),
+        "preconditions": ("operator_supplied_or_configured_credentials",),
+        "evidence_shapes": ("credential_accepted", "response_bound"),
+        "auth_requirement": "required",
+    },
+    "browser_verify": {
+        "capabilities": ("browser.execute", "http.response_compare"),
+        "preconditions": ("browser_runtime",),
+        "evidence_shapes": ("browser_execution",),
+        "auth_requirement": "optional",
+    },
+    "browser_challenge_solve": {
+        "capabilities": ("browser.execute", "browser.challenge"),
+        "preconditions": ("browser_runtime",),
+        "evidence_shapes": ("browser_execution",),
+    },
+    "sqlmap_safe_probe": {
+        "capabilities": ("http.request", "http.response_compare", "injection.probe"),
+        "evidence_shapes": ("differential", "readback"),
+    },
+    "nuclei_safe_templates": {
+        "capabilities": ("service.fingerprint", "vulnerability.template_scan"),
+        "evidence_shapes": ("version_association", "response_bound"),
+    },
+    "payload_generate": {
+        "capabilities": ("payload.generate",),
+        "evidence_shapes": (),
+        "repeatable": True,
+    },
+    "canary_create": {
+        "capabilities": ("callback.create",),
+        "evidence_shapes": (),
+        "mutates_target_state": True,
+        "repeatable": False,
+    },
+    "canary_observe": {
+        "capabilities": ("callback.observe",),
+        "preconditions": ("registered_canary",),
+        "evidence_shapes": ("callback",),
+    },
+    "interaction_start": {
+        "capabilities": ("callback.create",),
+        "evidence_shapes": (),
+    },
+    "interaction_poll": {
+        "capabilities": ("callback.observe",),
+        "preconditions": ("registered_interaction",),
+        "evidence_shapes": ("callback",),
+    },
+    "resource_read": {
+        "capabilities": ("evidence.read", "artifact.read"),
+        "preconditions": ("artifact_reference",),
+        "evidence_shapes": ("readback",),
+    },
+    "tool_search": {
+        "capabilities": ("tool.discover",),
+        "evidence_shapes": (),
+    },
+    "tool_detail": {
+        "capabilities": ("tool.inspect",),
+        "evidence_shapes": (),
+    },
+    "skill_search": {
+        "capabilities": ("skill.discover",),
+        "evidence_shapes": (),
+    },
+    "skill_suggest": {
+        "capabilities": ("skill.recommend",),
+        "evidence_shapes": (),
+    },
+    "skill_chain": {
+        "capabilities": ("skill.chain",),
+        "evidence_shapes": (),
+    },
+    "skill_load": {
+        "capabilities": ("skill.load",),
+        "evidence_shapes": (),
+    },
+    "skill_unload": {
+        "capabilities": ("skill.unload",),
+        "evidence_shapes": (),
+    },
+    "knowledge_search": {
+        "capabilities": ("knowledge.search",),
+        "evidence_shapes": (),
+    },
+    "run_history_search": {
+        "capabilities": ("history.search",),
+        "evidence_shapes": (),
+    },
+    "agent_spawn": {
+        "capabilities": ("agent.delegate",),
+        "evidence_shapes": (),
+    },
+    "agent_wait": {
+        "capabilities": ("agent.coordinate",),
+        "evidence_shapes": (),
+    },
+    "agent_send_message": {
+        "capabilities": ("agent.coordinate",),
+        "evidence_shapes": (),
+    },
+    "agent_finish": {
+        "capabilities": ("agent.coordinate",),
+        "evidence_shapes": (),
+    },
+}
+
+_TARGET_STATE_MUTATION_IDS = frozenset(
+    {
+        "http_state_change_workflow",
+        "web_login_form",
+        "canary_create",
+        "file_write",
+        "file_edit_patch",
+        "target_shell_command",
+        "kali_bash_exec",
+        "python_probe_runner",
+        "activemq_openwire_command_probe",
+        "metasploit_execute",
+        "poc_sandbox_run",
+    }
+)
+
 
 BUILTIN_TOOL_FALLBACKS: tuple[dict[str, Any], ...] = (
     {
@@ -392,6 +532,12 @@ class ToolRegistry:
                 "policy": dict(tool.policy),
                 "notes": tool.notes,
                 "retry_strategies": list(tool.retry_strategies),
+                "capabilities": list(tool.capabilities),
+                "preconditions": list(tool.preconditions),
+                "evidence_shapes": list(tool.evidence_shapes),
+                "mutates_target_state": tool.mutates_target_state,
+                "repeatable": tool.repeatable,
+                "auth_requirement": tool.auth_requirement,
             }
             for tool in tools
         ]
@@ -421,6 +567,7 @@ class ToolRegistry:
 
 
 def _tool_from_mapping(item: dict[str, Any]) -> ToolSpec:
+    semantics = _infer_tool_semantics(item)
     return ToolSpec(
         id=str(item["id"]),
         binary=str(item["binary"]),
@@ -441,11 +588,105 @@ def _tool_from_mapping(item: dict[str, Any]) -> ToolSpec:
         policy=dict(item.get("policy", {})),
         notes=item.get("notes"),
         retry_strategies=tuple(str(v) for v in item.get("retry_strategies", [])),
+        capabilities=tuple(str(v) for v in item.get("capabilities", semantics["capabilities"])),
+        preconditions=tuple(str(v) for v in item.get("preconditions", semantics["preconditions"])),
+        evidence_shapes=tuple(str(v) for v in item.get("evidence_shapes", semantics["evidence_shapes"])),
+        mutates_target_state=bool(
+            item.get("mutates_target_state", semantics["mutates_target_state"])
+        ),
+        repeatable=bool(item.get("repeatable", semantics["repeatable"])),
+        auth_requirement=str(item.get("auth_requirement", semantics["auth_requirement"])),
     )
+
+
+def _infer_tool_semantics(item: dict[str, Any]) -> dict[str, Any]:
+    tool_id = str(item.get("id") or "")
+    category = str(item.get("category") or "general")
+    input_schema = item.get("input_schema") if isinstance(item.get("input_schema"), dict) else {}
+    output_parser = str(item.get("output_parser") or "")
+    override = dict(_TOOL_SEMANTIC_OVERRIDES.get(tool_id, {}))
+    capabilities = list(override.get("capabilities") or _default_capabilities(category))
+    if tool_id not in override and category in {"web_enumeration", "web_validation"}:
+        capabilities.extend(("http.request", "http.response_compare"))
+    preconditions = list(override.get("preconditions") or ())
+    if any(name in input_schema for name in ("target", "targets", "url", "urls_or_hosts")):
+        preconditions.append("authorized_target")
+    if any(name in input_schema for name in ("auth_mode", "credential_id", "password_ref")):
+        preconditions.append("configured_credential")
+    if any(name in input_schema for name in ("cookie", "cookie_jar", "session_id")):
+        preconditions.append("authenticated_session")
+    evidence_shapes = list(override.get("evidence_shapes") or _default_evidence_shapes(output_parser))
+    mutates = bool(
+        override.get("mutates_target_state")
+        or tool_id in _TARGET_STATE_MUTATION_IDS
+        or bool((item.get("policy") or {}).get("dynamic_risk"))
+    )
+    auth_requirement = str(override.get("auth_requirement") or "none")
+    if auth_requirement == "none" and any(
+        name in input_schema
+        for name in ("auth_mode", "credential_id", "password_ref", "cookie", "cookie_jar")
+    ):
+        auth_requirement = "optional"
+    return {
+        "capabilities": tuple(dict.fromkeys(item for item in capabilities if item)),
+        "preconditions": tuple(dict.fromkeys(item for item in preconditions if item)),
+        "evidence_shapes": tuple(dict.fromkeys(item for item in evidence_shapes if item)),
+        "mutates_target_state": mutates,
+        "repeatable": bool(override.get("repeatable", not mutates)),
+        "auth_requirement": auth_requirement,
+    }
+
+
+def _default_capabilities(category: str) -> tuple[str, ...]:
+    category_map: dict[str, tuple[str, ...]] = {
+        "discovery": ("network.discovery", "network.port_enumeration"),
+        "target_discovery": ("network.discovery",),
+        "service_enumeration": ("service.fingerprint",),
+        "host_surface_enumeration": ("network.discovery", "service.fingerprint"),
+        "web_enumeration": ("web.enumerate",),
+        "web_validation": ("web.validate",),
+        "web_analysis": ("web.analyze",),
+        "browser": ("browser.execute",),
+        "browser_session": ("browser.session",),
+        "knowledge": ("knowledge.search",),
+        "skill": ("skill.discover",),
+        "agent_runtime": ("agent.coordinate",),
+        "custom_probe": ("command.execute", "payload.execute"),
+        "exploitation": ("exploit.execute",),
+        "validation": ("vulnerability.validate",),
+        "file": ("file.read", "file.write"),
+        "local_kali": ("command.execute",),
+    }
+    return category_map.get(category, ("tool.execute",))
+
+
+def _default_evidence_shapes(output_parser: str) -> tuple[str, ...]:
+    parser = output_parser.lower()
+    if "http" in parser or "response" in parser:
+        return ("response_bound",)
+    if "browser" in parser:
+        return ("browser_execution",)
+    if "callback" in parser or "canary" in parser:
+        return ("callback",)
+    if "port" in parser:
+        return ("response_bound",)
+    if "service" in parser or "version" in parser:
+        return ("version_association",)
+    return ()
 
 
 def _description(tool: ToolSpec) -> str:
     contract_bits = [f"category={tool.category}", f"risk={tool.risk_level}"]
+    if tool.capabilities:
+        contract_bits.append(f"capabilities={','.join(tool.capabilities)}")
+    if tool.evidence_shapes:
+        contract_bits.append(f"evidence={','.join(tool.evidence_shapes)}")
+    if tool.mutates_target_state:
+        contract_bits.append("mutates_target_state")
+    if tool.repeatable:
+        contract_bits.append("repeatable")
+    if tool.auth_requirement != "none":
+        contract_bits.append(f"auth={tool.auth_requirement}")
     if tool.min_mode:
         contract_bits.append(f"minimum_mode={tool.min_mode}")
     if tool.direct_execution_from_mode:
