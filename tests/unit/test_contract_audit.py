@@ -41,12 +41,14 @@ def test_web_surface_tools_use_correct_json_flags() -> None:
     assert 'argv=("tlsx", "-json", "-silent")' in web_surface
 
 
-def test_fanout_waiting_metadata_is_read_and_written() -> None:
+def test_host_nodes_do_not_auto_spawn_subagents() -> None:
     app = _read("services/api/netsec_control_plane/app.py")
-    writes = app.count("awaiting_fanout_subagents")
-    reads = len(re.findall(r'\.get\("awaiting_fanout_subagents"\)', app))
-    assert writes >= 2, "awaiting_fanout_subagents must be written and checked"
-    assert reads >= 3, "awaiting_fanout_subagents must be consumed by host state/coordinator/run-status paths"
+    daemon = _read("services/api/netsec_control_plane/agent_worker_daemon.py")
+    assert "spawn_subagent_fanout(" not in app
+    assert "_dispatch_subagent_fanout(" not in daemon
+    assert "agent_spawn" in app or "agent_spawn" in _read(
+        "services/api/netsec_control_plane/tool_capabilities.py"
+    )
 
 
 def test_stage1_runtime_barrier_does_not_treat_deferred_as_terminal() -> None:

@@ -64,6 +64,8 @@ class HostTargetLoopState(BaseModel):
     transcript: list[dict[str, Any]] = Field(default_factory=list)
     context_metrics: list[dict[str, Any]] = Field(default_factory=list)
     model_usage: dict[str, Any] = Field(default_factory=dict)
+    subagents: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    subagent_messages: list[dict[str, Any]] = Field(default_factory=list)
     pending_tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     pending_gate: dict[str, Any] = Field(default_factory=dict)
     claim_submissions: list[dict[str, Any]] = Field(default_factory=list)
@@ -81,6 +83,7 @@ class HostTargetLoopResult:
         "finished",
         "waiting_gate",
         "budget_exhausted",
+        "waiting_subagent",
         "cancelled",
         "failed",
     ]
@@ -228,7 +231,11 @@ class HostTargetLoopRunner:
         graph.add_conditional_edges(
             TOOL_ACTIONS,
             self._route_to_next_turn,
-            {AGENT_TURN: AGENT_TURN, "budget_exhausted": "budget_exhausted"},
+            {
+                AGENT_TURN: AGENT_TURN,
+                "budget_exhausted": "budget_exhausted",
+                "waiting_subagent": END,
+            },
         )
         graph.add_edge(HUMAN_GATE, END)
         graph.add_conditional_edges(
@@ -275,6 +282,7 @@ class HostTargetLoopRunner:
         update.recent_results.extend(results)
         for result in results:
             update.transcript.append(_tool_transcript_message(result))
+            _merge_subagent_result(update, result)
         update.evidence_refs.extend(
             dict.fromkeys(
                 evidence_ref
@@ -296,6 +304,8 @@ class HostTargetLoopRunner:
                     update.evidence_index[evidence_id] = dict(record)
         update.pending_tool_calls = []
         update.loop_condition = ""
+        if any(str(result.get("status") or "") == "waiting_agent" for result in results):
+            update.loop_condition = "waiting_subagent"
         self._remember(update)
         # Preserve real observations even when cancellation arrived immediately
         # after the gateway returned.
@@ -434,6 +444,8 @@ class HostTargetLoopRunner:
         )
 
     def _route_to_next_turn(self, state: HostTargetLoopState) -> str:
+        if state.loop_condition == "waiting_subagent":
+            return "waiting_subagent"
         if state.turn_index >= self.max_turns and not state.loop_condition:
             return "budget_exhausted"
         return AGENT_TURN
@@ -458,6 +470,12 @@ class HostTargetLoopRunner:
                 status="budget_exhausted",
                 state=state,
                 reason="max_turns_exhausted",
+            )
+        if state.loop_condition == "waiting_subagent":
+            return HostTargetLoopResult(
+                status="waiting_subagent",
+                state=state,
+                reason="subagent_wait",
             )
         if state.loop_condition == HUMAN_GATE and state.pending_gate:
             return HostTargetLoopResult(
@@ -584,6 +602,32 @@ def compact_host_target_transcript(
     return update, report
 
 
+def apply_host_subagent_message(
+    state: HostTargetLoopState,
+    message: Mapping[str, Any],
+) -> HostTargetLoopState:
+    """Deliver one child completion/message and wake the same parent loop."""
+
+    update = state.model_copy(deep=True)
+    row = dict(message)
+    update.subagent_messages.append(row)
+    agent_id = str(row.get("agent_id") or row.get("from_agent_id") or "").strip()
+    child = update.subagents.get(agent_id)
+    if child is not None:
+        status = str(row.get("status") or row.get("agent_status") or "").strip()
+        if status:
+            child["status"] = status
+        result = row.get("result")
+        if isinstance(result, Mapping):
+            child["result"] = dict(result)
+        child["evidence_refs"] = _string_values(
+            row.get("evidence_refs") or child.get("evidence_refs")
+        )
+    if update.loop_condition == "waiting_subagent":
+        update.loop_condition = ""
+    return update
+
+
 def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
     content = json.dumps(
         redact_secrets({
@@ -606,6 +650,76 @@ def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
     if call_id:
         message["tool_call_id"] = call_id
     return message
+
+
+def _merge_subagent_result(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    tool_id = str(result.get("tool_id") or "")
+    arguments = (
+        result.get("request_arguments")
+        if isinstance(result.get("request_arguments"), Mapping)
+        else {}
+    )
+    payload = result.get("payload") if isinstance(result.get("payload"), Mapping) else {}
+    if tool_id == "agent_spawn":
+        agent_id = str(payload.get("agent_id") or "").strip()
+        obligation_id = str(arguments.get("obligation_id") or "").strip()
+        if not agent_id:
+            raise ValueError("agent_spawn_result_missing_agent_id")
+        if not obligation_id:
+            raise ValueError("agent_spawn_requires_obligation_id")
+        if obligation_id not in state.obligations:
+            raise ValueError(f"agent_spawn_unknown_obligation:{obligation_id}")
+        state.subagents[agent_id] = {
+            "agent_id": agent_id,
+            "task_id": str(payload.get("task_id") or ""),
+            "name": str(payload.get("name") or arguments.get("name") or ""),
+            "profile": str(arguments.get("profile") or ""),
+            "obligation_id": obligation_id,
+            "evidence_contract": _string_values(arguments.get("evidence_contract")),
+            "status": str(payload.get("status") or "running"),
+            "result": {},
+            "evidence_refs": [],
+        }
+        return
+    if tool_id == "agent_send_message":
+        target = str(
+            payload.get("target_agent_id")
+            or arguments.get("target_agent_id")
+            or ""
+        ).strip()
+        if target:
+            state.subagent_messages.append(
+                {
+                    "direction": "outbound",
+                    "agent_id": target,
+                    "message": str(arguments.get("message") or ""),
+                    "message_type": str(arguments.get("message_type") or "information"),
+                }
+            )
+        return
+    if tool_id == "agent_wait":
+        for message in payload.get("messages") or ():
+            if isinstance(message, Mapping):
+                state.subagent_messages.append(dict(message))
+        return
+    if tool_id in {"agent_finish", "agent_stop"}:
+        target = str(
+            payload.get("agent_id")
+            or arguments.get("target_agent_id")
+            or ""
+        ).strip()
+        child = state.subagents.get(target)
+        if child is None:
+            return
+        child["status"] = "completed" if tool_id == "agent_finish" else "stopped"
+        child["result"] = dict(payload)
+        child["evidence_refs"] = _string_values(
+            arguments.get("evidence_refs")
+            or result.get("evidence_refs")
+        )
 
 
 def _compact_verdicts(
@@ -720,6 +834,8 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                 "transcript": "Append-only model conversation for this target session.",
                 "context_metrics": "Prompt segment, compaction and cache/cost readings.",
                 "model_usage": "Cumulative provider usage for this target session.",
+                "subagents": "Model-delegated child Agents bound to target obligations.",
+                "subagent_messages": "Structured child results and coordination messages.",
                 "budget": "Turn, token, time, cost and tool-call budgets.",
                 "pending_gate": "One unresolved human decision, if any.",
                 "claim_submissions": "Claims awaiting independent judge verification.",

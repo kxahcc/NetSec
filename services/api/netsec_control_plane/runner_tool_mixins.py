@@ -384,6 +384,12 @@ class _AgentGraphToolMixin:
                         "metadata": {
                             "spawned_by": current_agent_id,
                             "spawn_reason": str(arguments.get("reason") or ""),
+                            "obligation_id": str(arguments.get("obligation_id") or ""),
+                            "evidence_contract": [
+                                str(item)
+                                for item in (arguments.get("evidence_contract") or ())
+                                if str(item).strip()
+                            ][:12],
                             "parent_context": parent_context,
                         },
                     },

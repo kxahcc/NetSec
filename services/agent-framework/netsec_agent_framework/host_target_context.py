@@ -177,6 +177,8 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             _compact_result(item) for item in state.recent_results[-10:]
         ],
         "judge_feedback": _compact_verdicts(tuple(state.judge_feedback[-8:])),
+        "subagents": list(state.subagents.values())[:32],
+        "subagent_messages": state.subagent_messages[-24:],
         "model_usage": state.model_usage,
         "budget": state.budget,
         "pending_gate": state.pending_gate,

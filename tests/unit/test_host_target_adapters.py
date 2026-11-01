@@ -24,6 +24,7 @@ from netsec_agent_framework.host_target_adapters import (  # noqa: E402
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
     HostTargetLoopState,
+    apply_host_subagent_message,
 )
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ExecutionCancellation,
@@ -546,6 +547,168 @@ def test_needs_evidence_stays_on_the_existing_target_obligation() -> None:
     assert result.state.obligations["obligation:custom"]["retry_open"] is True
     assert result.state.claim_submissions == []
     assert result.state.host_run_id == "host-adapter"
+
+
+def test_model_spawn_binds_subagent_to_the_existing_obligation() -> None:
+    turns = iter(
+        (
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "agent_spawn",
+                        "arguments": {
+                            "name": "custom-validator",
+                            "task": "validate the custom effect",
+                            "profile": "evidence_reviewer",
+                            "obligation_id": "obligation:custom",
+                            "evidence_contract": ["response_pair"],
+                        },
+                    }
+                ],
+            },
+            {
+                "decision": "request_gate",
+                "pending_gate": {"reason": "wait for delegated proof"},
+            },
+        )
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=lambda _calls, _state: (
+            {
+                "tool_id": "agent_spawn",
+                "status": "success",
+                "request_arguments": {
+                    "name": "custom-validator",
+                    "task": "validate the custom effect",
+                    "profile": "evidence_reviewer",
+                    "obligation_id": "obligation:custom",
+                    "evidence_contract": ["response_pair"],
+                },
+                "payload": {
+                    "agent_id": "subagent_1",
+                    "task_id": "task.subagent_1",
+                    "name": "custom-validator",
+                    "status": "ready",
+                },
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "waiting_gate"
+    assert result.state.subagents["subagent_1"]["obligation_id"] == "obligation:custom"
+    assert result.state.subagents["subagent_1"]["evidence_contract"] == [
+        "response_pair"
+    ]
+
+
+def test_agent_spawn_without_obligation_fails_closed() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "agent_spawn",
+                    "arguments": {"name": "unbound", "task": "do work"},
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "tool_id": "agent_spawn",
+                "status": "success",
+                "request_arguments": {"name": "unbound", "task": "do work"},
+                "payload": {"agent_id": "subagent_unbound", "status": "ready"},
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "failed"
+    assert result.reason == "agent_spawn_requires_obligation_id"
+
+
+def test_subagent_message_wakes_the_same_parent_loop() -> None:
+    waiting = _state(
+        loop_condition="waiting_subagent",
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        },
+        subagents={
+            "subagent_1": {
+                "agent_id": "subagent_1",
+                "obligation_id": "obligation:custom",
+                "status": "running",
+            }
+        },
+    )
+    woken = apply_host_subagent_message(
+        waiting,
+        {
+            "agent_id": "subagent_1",
+            "status": "completed",
+            "result": {"summary": "custom effect reproduced"},
+            "evidence_refs": ["ev-child"],
+        },
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(woken)
+
+    assert waiting.loop_condition == "waiting_subagent"
+    assert woken.loop_condition == ""
+    assert woken.subagents["subagent_1"]["status"] == "completed"
+    assert woken.subagents["subagent_1"]["evidence_refs"] == ["ev-child"]
+    assert result.status == "finished"
+
+
+def test_agent_wait_parks_without_burning_another_model_turn() -> None:
+    model_calls = 0
+
+    def model_turn(_state):
+        nonlocal model_calls
+        model_calls += 1
+        return {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "agent_wait",
+                    "arguments": {"reason": "wait for child", "timeout_seconds": 30},
+                }
+            ],
+        }
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (
+            {
+                "tool_id": "agent_wait",
+                "status": "waiting_agent",
+                "payload": {"wait_outcome": "waiting"},
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "waiting_subagent"
+    assert result.state.loop_condition == "waiting_subagent"
+    assert model_calls == 1
 
 
 def test_terminal_checkpoint_never_resurrects_the_agent() -> None:

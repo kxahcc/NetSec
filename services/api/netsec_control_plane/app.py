@@ -360,7 +360,7 @@ from .gate_policy import (
     RiskPolicy,
     decide_host_high_risk_gate,
 )
-from .subagent_parallel import FANOUT_VALIDATION_NODES, SubagentFanoutPolicy
+from .subagent_parallel import SubagentFanoutPolicy
 from .proof_lanes import proof_lane_requirements
 from .proof_lane_workboard import (
     COMMAND_STAGE,
@@ -628,7 +628,7 @@ from .app_models import (
     WebSurfaceProbeRequest,
     _AppScopedViewCache,
 )
-from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
+from .app_helpers import bootstrap_host_session, select_skills_for_host_node
 from .objective_scope import (
     ObjectiveScope,
     evaluate_objective_outcome,
@@ -715,7 +715,7 @@ from .route_agent_conversations import register_agent_conversations_routes
 from .route_engagements_runtime import register_engagement_agent_runtime_routes
 from .route_engagements_runtime import pause_session_core
 from .route_engagement_lifecycle import register_engagement_lifecycle_routes
-from .route_engagements_hosts import _category_fanout_profile, register_engagement_host_routes
+from .route_engagements_hosts import register_engagement_host_routes
 from .route_engagements_agent_graph import register_engagement_agent_graph_routes
 from .route_engagements_agent_actions import register_engagement_agent_actions_routes
 from .route_engagements_attack_chains import register_engagement_attack_chain_routes
@@ -18792,66 +18792,6 @@ def _evaluate_host_stage_node(
             )
         except Exception:  # noqa: BLE001 - session bootstrap is best-effort
             pass
-    if node_id in FANOUT_VALIDATION_NODES:
-        fanout_spawned = 0
-        try:
-            fanout_spawned = spawn_subagent_fanout(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                actor_id=actor_id,
-                stage_state=stage_state,
-                policy=runtime.active_subagent_fanout_policy,
-                store=runtime.active_store,
-                profile_resolver=_category_fanout_profile,
-            )
-        except Exception:  # noqa: BLE001 - fan-out is best-effort
-            pass
-    else:
-        fanout_spawned = 0
-    if (
-        node_id in FANOUT_VALIDATION_NODES
-        and fanout_spawned > 0
-        and _has_active_coverage_fanout_tasks(
-            engagement_id,
-            active_model_config_store=runtime.active_model_config_store,
-            active_store=runtime.active_store,
-        )
-    ):
-        fanout_wait_seconds = _coverage_fanout_wait_seconds(
-            engagement_id,
-            active_model_config_store=runtime.active_model_config_store,
-            active_store=runtime.active_store,
-            now=datetime.now(timezone.utc),
-        )
-        if fanout_wait_seconds >= _COVERAGE_FANOUT_MAX_WAIT_SECONDS:
-            return _host_stage_node_execution(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                node_id=node_id,
-                actor_id=actor_id,
-                status="completed",
-                summary=f"Host {node_id} coverage fan-out exceeded its convergence budget; downgrading coverage.",
-                next_action="route_to_evidence_judge_downgraded",
-                blockers=("coverage_downgraded",),
-                evidence_refs=stage_state.evidence_refs,
-                metrics={**context_summary, "coverage_downgraded": True, "fanout_stalled": True},
-                metadata={"failure_category": "coverage_downgraded", "repair_actions": ["downgrade_proof_node_to_evidence_only"]},
-                extra_events=(),
-                active_store=runtime.active_store,
-            )
-        return _host_stage_node_execution(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            node_id=node_id,
-            actor_id=actor_id,
-            status="waiting_worker",
-            summary=f"Host {node_id} is waiting for coverage fan-out subagents to reach a terminal state.",
-            next_action="wait_for_subagent_verdicts",
-            metrics={**context_summary, "waiting_for_fanout_subagents": True},
-            metadata={"awaiting_fanout_subagents": True},
-            extra_events=(),
-            active_store=runtime.active_store,
-        )
     run_agent = _host_stage_run_agent_task(
         engagement_id,
         run_id,

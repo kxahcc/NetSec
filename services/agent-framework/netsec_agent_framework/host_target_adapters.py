@@ -379,6 +379,14 @@ class HostTargetTransitionEventSink:
             "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:48],
             "recent_result_count": len(state.recent_results),
             "judge_feedback_count": len(state.judge_feedback),
+            "subagent_count": len(state.subagents),
+            "active_subagent_count": sum(
+                1
+                for subagent in state.subagents.values()
+                if str(subagent.get("status") or "")
+                in {"ready", "running", "waiting", "leased", "claimed"}
+            ),
+            "subagent_message_count": len(state.subagent_messages),
             "model_usage": dict(state.model_usage),
             "latest_prompt": (
                 dict(state.context_metrics[-1])

@@ -213,6 +213,14 @@ def register_engagement_agent_graph_routes(
                 )
         elif graph.agents:
             parent_id = graph.roots[0] if graph.roots else graph.agents[0].agent_id
+        parent_task_record = next(
+            (
+                item
+                for item in current_engagement_agent_runtime(engagement_id).tasks
+                if parent_id and item.task_id == parent_id
+            ),
+            None,
+        )
         agent_id = new_agent_id("subagent")
         requested_skills = tuple(
             str(item).strip()
@@ -334,17 +342,33 @@ def register_engagement_agent_graph_routes(
             request=AgentRuntimeTaskCreateRequest(
                 agent_role=role,
                 status="ready",
-                mission_id="",
+                mission_id=(
+                    parent_task_record.mission_id
+                    if parent_task_record is not None
+                    else ""
+                ),
                 conversation_id=f"session.{engagement_id}.subagent.{agent_id}",
-                graph_run_id="",
-                parent_mission_id="",
+                graph_run_id=(
+                    parent_task_record.graph_run_id
+                    if parent_task_record is not None
+                    else ""
+                ),
+                parent_mission_id=(
+                    parent_task_record.mission_id
+                    if parent_task_record is not None
+                    else ""
+                ),
                 title=name,
                 objective=task_objective,
                 phase="subagent",
                 worker_kind=worker_kind,
                 parent_task_id=parent_id or None,
                 target_asset_ids=(),
-                host_run_id=None,
+                host_run_id=(
+                    parent_task_record.host_run_id
+                    if parent_task_record is not None
+                    else None
+                ),
                 context_fingerprint="",
                 priority=request.priority,
                 actor_id=request.actor_id,
