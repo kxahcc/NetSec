@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 import re
 import sys
 import tokenize
@@ -222,33 +221,29 @@ def test_historical_poc_strategies_are_filtered_by_structured_lane_ownership() -
         run_id="run-poc-filter",
         event_type="agent_runtime.tool_loop_turn_recorded",
         payload={
-            "llm_message": {
-                "content": json.dumps(
+            "metadata": {
+                "declared_poc_strategies": [
                     {
-                        "poc_strategies": [
-                            {
-                                "id": "poc_strategy:auth",
-                                "proof_lane_id": "web.auth",
-                                "channel_refs": ["obligation:auth"],
-                            },
-                            {
-                                "id": "poc_strategy:sqli",
-                                "proof_lane_id": "web.sqli",
-                                "channel_refs": ["obligation:sqli"],
-                            },
-                            {
-                                "id": "poc_strategy:xss",
-                                "proof_lane_id": "web.xss",
-                                "channel_refs": ["obligation:xss"],
-                            },
-                            {
-                                "id": "poc_strategy:csrf",
-                                "proof_lane_id": "web.csrf",
-                                "channel_refs": ["obligation:csrf"],
-                            },
-                        ]
-                    }
-                )
+                        "id": "poc_strategy:auth",
+                        "proof_lane_id": "web.auth",
+                        "channel_refs": ["obligation:auth"],
+                    },
+                    {
+                        "id": "poc_strategy:sqli",
+                        "proof_lane_id": "web.sqli",
+                        "channel_refs": ["obligation:sqli"],
+                    },
+                    {
+                        "id": "poc_strategy:xss",
+                        "proof_lane_id": "web.xss",
+                        "channel_refs": ["obligation:xss"],
+                    },
+                    {
+                        "id": "poc_strategy:csrf",
+                        "proof_lane_id": "web.csrf",
+                        "channel_refs": ["obligation:csrf"],
+                    },
+                ]
             }
         },
     )
