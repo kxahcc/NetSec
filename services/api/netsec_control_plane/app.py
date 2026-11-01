@@ -9863,6 +9863,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     poc_strategy_refs = _dedupe_preserve_order((
         *_host_stage_refs_from_events(events, run_id, ("poc_strategy_refs", "poc_refs")),
     ))
+    unowned_poc_strategy_refs: tuple[str, ...] = ()
     tool_manifest_hashes = tuple(
         item
         for item in (
@@ -9905,12 +9906,17 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
                 attack_channels,
             )
         )
-        poc_strategy_refs = _host_stage_filter_poc_strategy_refs_for_channels(
+        filtered_poc_strategy_refs = _host_stage_filter_poc_strategy_refs_for_channels(
             poc_strategy_refs,
             events=events,
             run_id=run_id,
             channels=attack_channels,
         )
+        kept = set(filtered_poc_strategy_refs)
+        unowned_poc_strategy_refs = tuple(
+            ref for ref in poc_strategy_refs if ref not in kept
+        )
+        poc_strategy_refs = filtered_poc_strategy_refs
     lane_requirements = proof_lane_requirements(attack_channels)
     lane_workboard = build_lane_workboard(
         attack_channels,
@@ -10000,6 +10006,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
                 getattr(host_run.handoff.scope_snapshot, "objectives", "")
             ).to_payload(),
             "classification_candidates": list(classification_candidates[:24]),
+            "unowned_poc_strategy_refs": list(unowned_poc_strategy_refs[:24]),
             "requires_web_channel_review": requires_web_channel_review,
             "recovery_latest_phase": recovery.flow.latest_phase,
             "latest_checkpoint": recovery.flow.latest_checkpoint,

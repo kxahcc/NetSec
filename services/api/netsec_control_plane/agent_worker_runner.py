@@ -3578,6 +3578,24 @@ def _run_claimed_task_impl(
                 release_lease=True,
                 metadata={
                     **normalized["metadata"],
+                    **(
+                        {
+                            "declared_poc_strategies": [
+                                dict(item)
+                                for item in (
+                                    parsed.get("poc_strategies")
+                                    or parsed.get("strategies")
+                                    or ()
+                                )
+                                if isinstance(item, dict)
+                            ]
+                        }
+                        if isinstance(
+                            parsed.get("poc_strategies") or parsed.get("strategies"),
+                            (list, tuple),
+                        )
+                        else {}
+                    ),
                     "provider": provider_meta,
                     "route": route_meta,
                     "usage": usage,

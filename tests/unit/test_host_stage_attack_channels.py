@@ -268,6 +268,26 @@ def test_historical_poc_strategies_are_filtered_by_structured_lane_ownership() -
     assert filtered == ("poc_strategy:auth", "poc_strategy:sqli")
 
 
+def test_unowned_legacy_poc_strategy_refs_do_not_remain_active() -> None:
+    channels = (
+        {
+            "channel_id": "obligation:sqli",
+            "finding_id": "candidate:sqli",
+            "category": "sqli",
+            "proof_lane_id": "web.sqli",
+        },
+    )
+
+    filtered = _host_stage_filter_poc_strategy_refs_for_channels(
+        ("poc_strategy:legacy-xss", "poc_strategy:legacy-sqli"),
+        events=(),
+        run_id="run-legacy-poc",
+        channels=channels,
+    )
+
+    assert filtered == ()
+
+
 def test_l3_candidate_becomes_a_proof_channel_from_structured_facts() -> None:
     host_run = SimpleNamespace(
         engagement_id="eng-structured-candidate",
