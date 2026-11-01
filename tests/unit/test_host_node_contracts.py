@@ -19,6 +19,8 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     _normalize_node_contract,
     _poc_strategy_lane_problems,
     _proof_ref_lane_problems,
+    _proof_depth_contract_problem,
+    _uncovered_attack_channels,
 )
 
 
@@ -41,6 +43,7 @@ def _l2_hypothesis(
         "evidence_shapes": ["differential"],
         "falsification_criteria": ["the bounded probe produces no distinguishable result"],
         "capability_requirements": ["target_bound", "response_comparison"],
+        "required_proof_depth": [],
         "confidence": 0.7,
     }
 
@@ -63,10 +66,49 @@ def _l2_work_order(
         "evidence_shapes": ["differential"],
         "falsification_criteria": ["the bounded probe produces no distinguishable result"],
         "capability_requirements": ["target_bound", "response_comparison"],
+        "required_proof_depth": [],
         "confidence": 0.7,
         "objective": "Run one bounded test of the stated mechanism",
         "validation_strategy": "select a catalog tool that can compare target-bound responses",
     }
+
+
+def test_missing_proof_depth_defaults_to_bounded_validation() -> None:
+    assert _proof_depth_contract_problem({}) == ""
+
+
+def test_invalid_proof_depth_cannot_grant_a_deeper_stage() -> None:
+    assert (
+        _proof_depth_contract_problem(
+            {"required_proof_depth": ["impact"]}
+        )
+        == "required_proof_depth_requires_prior_stage"
+    )
+    assert (
+        _proof_depth_contract_problem(
+            {"required_proof_depth": ["unknown_stage"]}
+        )
+        == "required_proof_depth_unknown:unknown_stage"
+    )
+
+
+def test_a_work_order_url_alone_does_not_cover_a_channel() -> None:
+    channel = {
+        "finding_id": "candidate:sqli",
+        "channel_id": "obligation:sqli-id",
+        "category": "sqli",
+        "url": "http://target.test/item",
+        "param": "id",
+        "method": "GET",
+    }
+    order = {
+        "id": "work_order:wrong-parameter",
+        "category": "sqli",
+        "channel_url": "http://target.test/item",
+        "validation_strategy": "probe some parameter",
+    }
+
+    assert _uncovered_attack_channels((channel,), [order]) == (channel,)
 
 
 def test_node_contract_distinguishes_success_from_failure_attribution() -> None:
@@ -90,10 +132,9 @@ def test_l2_requires_authenticated_category_coverage() -> None:
 
     assert "authenticated_surface_requirement" in contract
     assert "category_coverage_requirement" in contract
-    assert "command injection" in str(contract["category_coverage_requirement"]).lower()
-    assert "path traversal" in str(contract["category_coverage_requirement"]).lower()
-    assert "file upload" in str(contract["category_coverage_requirement"]).lower()
-    assert "CSRF" in str(contract["category_coverage_requirement"])
+    requirement = str(contract["category_coverage_requirement"])
+    assert "target-specific classes" in requirement
+    assert "rather than a fixed list" in requirement
     shape = contract["accepted_shapes"]["hypotheses"][0]
     assert {
         "mechanism",
@@ -103,11 +144,38 @@ def test_l2_requires_authenticated_category_coverage() -> None:
         "evidence_shapes",
         "falsification_criteria",
         "capability_requirements",
+        "required_proof_depth",
         "confidence",
     } <= set(shape)
     contract_text = json.dumps(contract, ensure_ascii=False)
     assert "class-neutral" in contract_text
     assert "sqlmap_safe_probe for sqli" not in contract_text
+
+
+def test_l2_explains_unclassified_surfaces_without_executing_them() -> None:
+    contract = _node_output_contract_node_variant(
+        {},
+        "l2_hypothesis_generation",
+        {
+            "context_refs": {
+                "extra_context": {
+                    "classification_candidates": [
+                        {
+                            "url": "http://target.test/app/item",
+                            "method": "POST",
+                            "param": "item",
+                        }
+                    ]
+                },
+                "scope": {"objectives": "Prove SQL injection."},
+            }
+        },
+        {},
+    )
+
+    requirement = contract["classification_candidate_requirement"]
+    assert "not vulnerabilities" in requirement
+    assert "never infer a class from the endpoint name" in requirement
 
 
 def test_web_channel_review_carries_the_shared_hypothesis_contract() -> None:
@@ -323,7 +391,7 @@ def test_web_channel_review_rejects_work_orders_outside_the_objective() -> None:
     assert "remove_out_of_scope_work_orders" in state.repair_actions
 
 
-def test_l2_web_surface_requires_structured_class_work_orders() -> None:
+def test_general_l2_does_not_impose_an_unobserved_class_checklist() -> None:
     state = _FinalResponseState(
         status="completed",
         summary="",
@@ -364,11 +432,8 @@ def test_l2_web_surface_requires_structured_class_work_orders() -> None:
         evidence_ref_ids=("ev-1",),
     )
 
-    assert state.status == "deferred"
-    assert state.blocker == "l2_category_coverage_missing:sql_injection"
-    blockers = state.failure_attribution["blockers"]
-    assert "l2_category_coverage_missing:sql_injection" in blockers
-    assert "l2_category_coverage_missing:command_injection" in blockers
+    assert state.status == "completed"
+    assert state.blocker == ""
 
 
 def test_l2_objective_allowlist_keeps_focused_run_completed() -> None:
@@ -505,27 +570,15 @@ def test_l3_contract_groups_channels_into_explicit_proof_lanes() -> None:
         {},
     )
 
-    assert contract["proof_lane_plan"] == [
-        {
-            "lane_id": "web.sqli",
-            "classes": ["sqli"],
-            "channel_ids": ["obligation:sqli"],
-            "preconditions": [
-                "target_binding",
-                "reachability_baseline",
-                "exact_input_identity",
-                "authenticated_session_if_required",
-                "current_csrf_token_if_stateful_form",
-                "state_change_rollback_plan",
-            ],
-        },
-        {
-            "lane_id": "web.xss",
-            "classes": ["xss"],
-            "channel_ids": ["obligation:xss"],
-            "preconditions": ["target_binding", "reachability_baseline"],
-        },
+    by_lane = {row["lane_id"]: row for row in contract["proof_lane_plan"]}
+    assert set(by_lane) == {"web.sqli", "web.xss"}
+    assert by_lane["web.sqli"]["channel_ids"] == ["obligation:sqli"]
+    assert by_lane["web.sqli"]["evidence_shapes"] == ["differential", "readback"]
+    assert by_lane["web.sqli"]["proof_steps"] == [
+        "establish_baseline",
+        "send_bounded_probe",
     ]
+    assert by_lane["web.xss"]["evidence_shapes"] == ["browser_execution"]
     candidate_shape = contract["accepted_shapes"]["l3_candidates"][0]
     assert "proof_lane_id" in candidate_shape
     assert "proof_lane_requirement" in contract
@@ -646,10 +699,16 @@ def test_poc_strategy_contract_splits_distinct_proof_lanes() -> None:
                         "method": "POST",
                         "channel_type": "form",
                         "auth_required": True,
+                        "required_proof_depth": ["poc_strategy"],
+                        "capability_requirements": ["authenticated_session", "response_comparison"],
+                        "required_evidence_shapes": ["differential"],
                     },
                     {
                         "channel_id": "obligation:cmdi",
                         "category": "command_injection",
+                        "required_proof_depth": ["poc_strategy", "exploit_primitive"],
+                        "capability_requirements": ["target_effect_readback"],
+                        "required_evidence_shapes": ["readback"],
                     },
                 ]
             }
@@ -659,16 +718,19 @@ def test_poc_strategy_contract_splits_distinct_proof_lanes() -> None:
 
     by_lane = {row["lane_id"]: row for row in contract["proof_lane_plan"]}
     assert set(by_lane) == {"web.sqli", "web.command_injection"}
-    assert "sqlmap_safe_probe" in by_lane["web.sqli"]["candidate_tools"]
+    assert by_lane["web.sqli"]["candidate_tools"] == []
+    assert by_lane["web.sqli"]["capability_requirements"] == [
+        "authenticated_session",
+        "response_comparison",
+    ]
     assert by_lane["web.sqli"]["preconditions"] == [
         "target_binding",
         "reachability_baseline",
         "exact_input_identity",
         "authenticated_session_if_required",
         "current_csrf_token_if_stateful_form",
-        "state_change_rollback_plan",
     ]
-    assert "kali_bash_exec" in by_lane["web.command_injection"]["candidate_tools"]
+    assert by_lane["web.command_injection"]["candidate_tools"] == []
     shape = contract["accepted_shapes"]["poc_strategies"][0]
     assert "proof_lane_id" in shape
     assert "channel_refs" in shape
@@ -712,10 +774,17 @@ def test_command_l4_l5_contracts_only_expose_lanes_that_need_the_stage() -> None
         {
             "channel_id": "obligation:cmdi",
             "category": "command_injection",
+            "required_proof_depth": [
+                "poc_strategy",
+                "exploit_primitive",
+                "control",
+                "impact",
+            ],
         },
         {
             "channel_id": "obligation:sqli",
             "category": "sqli",
+            "required_proof_depth": ["poc_strategy"],
         },
     ]
 
@@ -836,7 +905,8 @@ def test_command_primitive_contract_requires_bounded_execution() -> None:
     scope = str(contract["node_scope"]).lower()
     assert "execute the bounded proof" in scope
     assert "authenticated" in scope
-    assert "command readback" in scope
+    assert "declared effect" in scope
+    assert "not necessarily an os command" in scope
 
 
 def test_l2_hypothesis_requires_matching_work_order() -> None:

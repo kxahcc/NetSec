@@ -106,6 +106,16 @@ def test_excluded_classes_do_not_become_required_categories() -> None:
     assert l2_required_categories(objectives) == {"sql_injection"}
 
 
+def test_general_objective_does_not_create_a_fixed_vulnerability_checklist() -> None:
+    assert (
+        l2_required_categories(
+            "Assess the approved target and exploit confirmed weaknesses."
+        )
+        == frozenset()
+    )
+    assert l2_required_categories("") == frozenset()
+
+
 def test_amendment_detects_new_scope_and_requires_confirmation() -> None:
     response = plan_operator_intake_amendment(
         OperatorIntakeAmendRequest(

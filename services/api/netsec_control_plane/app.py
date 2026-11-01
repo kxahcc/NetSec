@@ -474,7 +474,10 @@ _duplicate_host_action_request_ids,
     _host_runs_signature,
     _host_stage_accepted_evidence_judgement_refs,
     _host_stage_attack_channels,
+    _host_stage_candidate_channel,
+    _host_stage_structured_candidate_records,
     _filter_host_stage_refs_to_objective_channels,
+    _is_proof_lane_context_only,
     _host_stage_autonomy_mode,
     _host_stage_blockers,
     _host_stage_checkpoint_refs,
@@ -518,7 +521,6 @@ _duplicate_host_action_request_ids,
     _host_stage_workbench_control_channels,
     _host_stage_workbench_impact_channels,
     _host_stage_workbench_open_channels,
-    _l3_ref_to_attack_channel,
     _langgraph_checkpoint_uri,
    _latest_event_of_type,
    _latest_graph_run_status,
@@ -4912,18 +4914,24 @@ def _host_stage_guidance(
                 "severity": str(getattr(finding, "severity_signal", "") or ""),
             }
         )
-    # L3 candidates discovered during the run (module-level hypotheses)
-    # must also reach the workbench; otherwise the model only sees the
-    # Stage-1 handoff channels and never issues verdicts for the rest.
-    try:
-        observed_paths = list(
-            getattr(getattr(assessment, "web_surface", None), "observed_paths", ()) or ()
+    # L3 candidates discovered during the run must reach the workbench from
+    # their structured class/endpoint/method/parameter facts.  Ref names are
+    # labels, never a source of vulnerability classification.
+    structured_candidates = {
+        str(record.get("id") or record.get("ref") or "").strip(): record
+        for record in _host_stage_structured_candidate_records(
+            tuple(events),
+            run_id,
         )
-    except Exception:  # noqa: BLE001 - best-effort
-        observed_paths = []
+        if str(record.get("id") or record.get("ref") or "").strip()
+    }
     seen_ids = {str(ch.get("url") or str(ch.get("title") or "")).strip().lower() for ch in channels}
     for ref in _host_stage_l3_candidate_refs(events, run_id):
-        ch = _l3_ref_to_attack_channel(str(ref or ""), observed_paths)
+        ref_id = str(ref or "").strip()
+        ch = _host_stage_candidate_channel(
+            structured_candidates.get(ref_id),
+            fallback_id=ref_id,
+        )
         if not ch:
             continue
         key = str(ch.get("url") or ch.get("title") or "").strip().lower()
@@ -9364,7 +9372,11 @@ def _host_stage_agent_execution_envelope(
                 endpoint=str(channel.get("url") or ""),
                 parameter=str(channel.get("param") or ""),
                 method=str(channel.get("method") or ""),
-                evidence_refs=[],
+                evidence_refs=[
+                    str(item)
+                    for item in (channel.get("evidence_refs") or ())
+                    if str(item).strip()
+                ],
                 summary=str(channel.get("title") or ""),
                 source=str(channel.get("source") or "channel"),
                 proof_lane_id=str(channel.get("proof_lane_id") or ""),
@@ -9396,6 +9408,17 @@ def _host_stage_agent_execution_envelope(
         )[:8]
         if candidate_records:
             task_metadata.setdefault("proof_candidates", candidate_records)
+    if node_id in {
+        "web_attack_channel_review",
+        "l2_hypothesis_generation",
+    }:
+        classification_candidates = state.metadata.get("classification_candidates")
+        if isinstance(classification_candidates, list) and classification_candidates:
+            task_metadata["classification_candidates"] = [
+                dict(item)
+                for item in classification_candidates[:24]
+                if isinstance(item, dict)
+            ]
     lane_stage_nodes = {L3_STAGE, POC_STAGE, COMMAND_STAGE, L4_STAGE, L5_STAGE}
     if node_id in lane_stage_nodes:
         lane_channels = _host_stage_channels_for_lane_stage(state, node_id)
@@ -9854,9 +9877,24 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         target_asset is not None
         and target_asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
     )
-    attack_channels = _host_stage_attack_channels(host_run, events, store=active_store)
     objective_scope = ObjectiveScope.parse(
         getattr(host_run.handoff.scope_snapshot, "objectives", "")
+    )
+    materialized_channels = _host_stage_attack_channels(
+        host_run,
+        events,
+        store=active_store,
+        include_classification_candidates=True,
+    )
+    classification_candidates = tuple(
+        channel
+        for channel in materialized_channels
+        if _is_proof_lane_context_only(channel.get("category"))
+    )
+    attack_channels = tuple(
+        channel
+        for channel in materialized_channels
+        if not _is_proof_lane_context_only(channel.get("category"))
     )
     if objective_scope.explicit:
         work_order_refs, hypothesis_refs = (
@@ -9954,6 +9992,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
             "objective_scope": ObjectiveScope.parse(
                 getattr(host_run.handoff.scope_snapshot, "objectives", "")
             ).to_payload(),
+            "classification_candidates": list(classification_candidates[:24]),
             "requires_web_channel_review": requires_web_channel_review,
             "recovery_latest_phase": recovery.flow.latest_phase,
             "latest_checkpoint": recovery.flow.latest_checkpoint,

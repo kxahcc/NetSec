@@ -94,11 +94,15 @@ def test_rename_invariance_holds_for_claims_refs_and_targets() -> None:
     assert plain_record.verified_by == renamed_record.verified_by
 
 
-def test_tampering_with_a_cited_artifact_downgrades_the_judgement(tmp_path: Path) -> None:
+def test_tampering_with_a_cited_artifact_downgrades_the_judgement(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     """Independent verification must actually read the bytes it is trusting."""
 
     artifacts = tmp_path / "artifacts"
     artifacts.mkdir()
+    monkeypatch.chdir(tmp_path)
     artifact = artifacts / "readback.txt"
     artifact.write_text("uid=33(www-data) gid=33(www-data)\n", encoding="utf-8")
     digest = hashlib.sha256(artifact.read_bytes()).hexdigest()

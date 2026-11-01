@@ -46,7 +46,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_run_entrypoint,
     _host_stage_run_agent_pending_execution,
 )
-from netsec_control_plane.app_helpers import _l3_ref_to_attack_channel  # noqa: E402
+from netsec_control_plane.app_helpers import _host_stage_candidate_channel  # noqa: E402
 
 
 def _state(**patch) -> HostPentestStageState:
@@ -1206,7 +1206,7 @@ def test_run_agent_execution_envelope_uses_fresh_node_identity() -> None:
     assert "_runtime_task_by_id(engagement_id, task_id, force_refresh=True)" in route_source
 
 
-def test_authenticated_surface_reopens_l2_when_core_classes_are_missing() -> None:
+def test_authenticated_surface_does_not_imply_a_fixed_class_checklist() -> None:
     state = _state(
         credential_accepted_refs=("credential:accepted",),
         authenticated_surface_refs=("authenticated:surface",),
@@ -1228,14 +1228,13 @@ def test_authenticated_surface_reopens_l2_when_core_classes_are_missing() -> Non
     )
 
     missing = _host_stage_l2_category_coverage_missing(state)
-    assert "command_injection" in missing
-    assert "xss" in missing
-    assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is True
+    assert missing == ()
+    assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is False
 
     advisory_only = state.model_copy(
         update={"repair_actions": ("consider command injection later",)}
     )
-    assert "command_injection" in _host_stage_l2_category_coverage_missing(advisory_only)
+    assert _host_stage_l2_category_coverage_missing(advisory_only) == ()
 
 
 def test_explicit_objective_narrows_l2_category_coverage() -> None:
@@ -1328,6 +1327,10 @@ def test_judgement_queue_respects_objective_allowlist() -> None:
         def list_events(_engagement_id: str) -> tuple[()]:
             return ()
 
+        @staticmethod
+        def get_web_assessment(_engagement_id: str) -> None:
+            return None
+
     envelope = _host_stage_agent_execution_envelope(
         node=node,
         state=state,
@@ -1349,6 +1352,7 @@ def test_judgement_queue_excludes_prerequisite_auth_from_completion() -> None:
                 "category": "sqli",
                 "url": "http://example.test/vulnerabilities/sqli/",
                 "method": "GET",
+                "evidence_refs": ["ev_l3_proof"],
             },
             {
                 "channel_id": "obligation:auth",
@@ -1374,6 +1378,10 @@ def test_judgement_queue_excludes_prerequisite_auth_from_completion() -> None:
         def list_events(_engagement_id: str) -> tuple[()]:
             return ()
 
+        @staticmethod
+        def get_web_assessment(_engagement_id: str) -> None:
+            return None
+
     envelope = _host_stage_agent_execution_envelope(
         node=node,
         state=state,
@@ -1385,6 +1393,7 @@ def test_judgement_queue_excludes_prerequisite_auth_from_completion() -> None:
     queue = envelope.context_refs["extra_context"]["judgement_queue"]
 
     assert [row["category"] for row in queue] == ["sqli"]
+    assert queue[0]["evidence_refs"] == ["ev_l3_proof"]
 
 
 def test_web_access_envelope_respects_objective_allowlist() -> None:
@@ -1471,7 +1480,7 @@ def test_web_access_envelope_keeps_prerequisite_auth_but_not_excluded_classes() 
     } == {"sqli", "auth"}
 
 
-def test_web_surface_reopens_l2_when_core_classes_are_missing() -> None:
+def test_general_web_surface_does_not_invent_unobserved_classes() -> None:
     state = _state(
         web_existence_refs=("web_existence:login",),
         attack_channels=(
@@ -1486,9 +1495,8 @@ def test_web_surface_reopens_l2_when_core_classes_are_missing() -> None:
     )
 
     missing = _host_stage_l2_category_coverage_missing(state)
-    assert "command_injection" in missing
-    assert "xss" in missing
-    assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is True
+    assert missing == ()
+    assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is False
 
 
 def test_l2_reopen_budget_stops_after_two_durable_reopens() -> None:
@@ -1515,7 +1523,10 @@ def test_l2_reopen_budget_stops_after_two_durable_reopens() -> None:
     state = _state(
         credential_accepted_refs=("credential:accepted",),
         authenticated_surface_refs=("authenticated:surface",),
-        metadata={"host_stage_reopen_counts": {"l2_hypothesis_generation": 2}},
+        metadata={
+            "host_stage_reopen_counts": {"l2_hypothesis_generation": 2},
+            "scope_objectives": "Validate SQL injection and XSS only.",
+        },
     )
     assert _host_stage_l2_category_coverage_missing(state)
     assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is False
@@ -1956,9 +1967,12 @@ def test_evidence_judge_reopens_only_when_real_proof_output_changed() -> None:
 
 def test_l3_ref_without_an_endpoint_does_not_create_a_proof_channel() -> None:
     assert (
-        _l3_ref_to_attack_channel(
-            "candidate:gitignore-config-path-disclosure",
-            ["/login.php", "/config/"],
+        _host_stage_candidate_channel(
+            {
+                "id": "candidate:gitignore-config-path-disclosure",
+                "class": "info_disclosure",
+            },
+            fallback_id="candidate:gitignore-config-path-disclosure",
         )
         is None
     )

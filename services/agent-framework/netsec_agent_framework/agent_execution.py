@@ -1565,6 +1565,13 @@ def _context_refs(
         extra_context["proof_candidates"] = [
             dict(item) for item in proof_candidates[:8] if isinstance(item, dict)
         ]
+    classification_candidates = task_metadata.get("classification_candidates")
+    if isinstance(classification_candidates, list) and classification_candidates:
+        extra_context["classification_candidates"] = [
+            dict(item)
+            for item in classification_candidates[:24]
+            if isinstance(item, dict)
+        ]
     judgement_queue = task_metadata.get("judgement_queue")
     if isinstance(judgement_queue, list) and judgement_queue:
         extra_context["judgement_queue"] = [
@@ -1771,50 +1778,16 @@ def _rank_native_tools_for_node(
     node_id: str,
     obligations: tuple[tuple[str, str], ...],
 ) -> list[str]:
-    """Order tool recommendations by the classes this node actually owes."""
+    """Keep the live catalog order; vulnerability labels are not tool selectors.
 
-    preferences = {
-        "l3_safe_validation": {
-            "sqli": ("sqlmap", "curl"),
-            "sql_injection": ("sqlmap", "curl"),
-            "xss": ("dalfox", "browser", "curl"),
-            "command_injection": ("curl", "payload", "kali"),
-            "path_traversal": ("curl",),
-            "lfi": ("curl",),
-            "file_inclusion": ("curl",),
-            "file_upload": ("curl", "browser"),
-            "csrf": ("http_state_change", "http_replay", "curl"),
-            "auth": ("web_login", "browser", "curl"),
-            "access_control": ("browser", "http_replay", "curl"),
-        },
-        "command_primitive_verification": {
-            "command_injection": ("curl", "kali", "payload"),
-            "sqli": ("sqlmap", "curl"),
-            "file_upload": ("curl", "browser"),
-        },
-        "l4_control_validation": {
-            "command_injection": ("kali", "interaction", "curl"),
-            "file_upload": ("curl", "browser"),
-        },
-        "l5_impact_validation": {
-            "command_injection": ("interaction", "kali", "curl"),
-        },
-    }
-    node_preferences = preferences.get(node_id, {})
-    tokens: list[str] = []
-    for _unit, claim_class in obligations:
-        normalized = str(claim_class or "").strip().lower().replace("-", "_").replace(" ", "_")
-        tokens.extend(node_preferences.get(normalized, ()))
-    tokens.extend(("curl", "browser", "payload", "sqlmap", "nuclei") if node_id == "l3_safe_validation" else ())
+    Tool relevance depends on the model-declared mechanism and capability
+    requirements, which are not represented by ``claim_class``.  Reordering by
+    class here would make known labels privileged and silently push novel
+    classes toward whichever generic tools happen to remain.
+    """
 
-    def score(tool_id: str) -> tuple[int, str]:
-        lowered = tool_id.lower()
-        for index, token in enumerate(tokens):
-            if token in lowered:
-                return (index, tool_id)
-        return (len(tokens) + 1, tool_id)
-
-    return sorted(_dedupe(tool_ids), key=score)
+    del node_id, obligations
+    return _dedupe(tool_ids)
 
 
 def _tool_intents(
@@ -2017,8 +1990,8 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
             "A probe that returns the same response as baseline is negative evidence for that channel, not a finding.",
             "A 302/401/403 redirect to a login page is NOT refuted evidence: the channel exists but sits behind an authentication wall. "
             "A reachable channel MUST still emit a web_existence_ref (request pair proving the application answers at that URL/method, "
-            "including the 302/401/403 response); verdict it unresolved and carry repair_actions for the access stage "
-            "(credential-leak-search, test_identity_read, bounded hydra, browser challenge handling). Only a bounded probe that proves "
+            "including the 302/401/403 response); verdict it unresolved and carry repair_actions describing the missing "
+            "session capability for the access stage. Only a bounded probe that proves "
             "the URL/path does not exist (e.g. consistent 404/410 across methods and a matched negative baseline) may be refuted without "
             "a web_existence_ref, and it must include tool evidence + attempted_alternatives.",
         ),
@@ -2026,13 +1999,12 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
             "Validate EVERY handed-off channel and emit a verdict/ref for each one; do not stop after confirming a few channels.",
             "Access validation requires request pairs (unauthenticated vs authenticated, object A vs object B) with exact URL/method/params.",
             "Client-side hints are hypotheses; only target-side response deltas or browser-observed behavior upgrade evidence.",
-            "Authentication wall first: establish a session before validating protected channels. Follow the chain "
-            "credential-leak-search -> test_identity_read -> bounded hydra -> browser challenge handling; default/lab credentials are a "
-            "valid bounded first attempt on an authorized lab target.",
-            "Channel-type tool mapping: injection -> sqlmap_safe_probe (authenticated session when required); content/paths -> ffuf_content_discovery; "
-            "API -> api_contract_import/plan then endpoint matrix; interactive/JS-rendered pages -> browser_verify; "
-            "embedded secrets -> secret_scan_run; technology/fingerprint -> cve_lookup. Do not conclude a channel with curl-only evidence "
-            "when the contract-required tool exists and is callable.",
+            "Authentication wall first: search the live capability catalog for an evidence-appropriate way "
+            "to establish and record a session before validating protected channels. Default/lab credentials "
+            "are one possible bounded experiment on an authorized lab target, not a mandatory sequence.",
+            "Do not map a vulnerability class or surface type to a fixed tool. Use the observed mechanism, "
+            "required evidence shape and live tool catalog to choose the smallest capable instrument, and "
+            "replace it when its evidence cannot distinguish the hypothesis.",
         ),
         "web_surface": (
             "Enumerate paths before closing: robots.txt, sitemap.xml, login, admin, api, upload, config backups and .env, "
@@ -2269,21 +2241,22 @@ def _native_intent(node_id: str) -> str:
             "A redirect to a login wall is not refutation; mark the channel unresolved for access-stage authentication handling."
         ),
         "web_access_validation": (
-            "Resolve authentication first (credential-leak-search, test_identity_read, bounded hydra, browser challenge), then run "
-            "access/authorization/sensitive-data/injection request pairs with the channel-type tool mapping (sqlmap/ffuf/api-contract/"
-            "browser/secret-scan); use browser-backed proof when response deltas are ambiguous."
+            "Establish any required session first. Then inspect each work order's mechanism, preconditions "
+            "and evidence_shapes, compare them with the live tool catalog's declared capabilities, and "
+            "choose the smallest bounded tools that can produce the required evidence. Do not use a fixed "
+            "tool recipe for a vulnerability class."
         ),
         "l1_service_recheck": "Collect service/fingerprint observations inside the approved target boundary.",
         "l2_hypothesis_generation": "Support hypothesis generation with targeted facts, not fixed exploit mappings.",
         "l3_safe_validation": (
-            "Validate each work order by vulnerability class and evidence shape: injection uses request pairs or "
-            "sqlmap_safe_probe; XSS uses browser execution or a reflected marker; file inclusion/upload uses "
-            "content or state readback; command injection uses a safe marker readback; auth/CSRF uses "
-            "before/after or cross-identity state comparisons. Reuse a recorded browser session with the "
-            "session-aware HTTP tools, then emit the structured candidate contract instead of re-reading raw "
-            "artifacts when the envelope already carries the proof facts. Batch independent probes for multiple "
-            "work orders in one turn. A work order that was not probed becomes an unresolved channel_verdict "
-            "with missing evidence and a repair action -- never an l3_candidate."
+            "Validate each work order from its declared mechanism, preconditions, expected effect and "
+            "evidence_shapes, using the live tool catalog to select tools by declared capability and risk. "
+            "There is no fixed tool chain per vulnerability class. Reuse a recorded session through "
+            "session-aware tools, batch independent experiments, and emit a structured candidate only when "
+            "the target-bound evidence matches the declared evidence shape. An unprobed order becomes an "
+            "unresolved channel_verdict with missing evidence and a repair action -- never an l3_candidate. "
+            "Batch independent probes in one turn when their risk, target state and evidence dependencies "
+            "do not conflict."
         ),
         # lab-shape-ok: 英文单词 modules 指"成熟工具/组件"，不是目标路径
             "poc_strategy_selection": "Inspect the available mature tools and helper capabilities before proposing a gated strategy.",

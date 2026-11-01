@@ -78,7 +78,7 @@ from .engagement_lifecycle import engagement_cancelled
 from .event_emitter import emit_control_plane_event
 from .evidence_diff import evidence_judgement_ref
 from .evidence_standard import EVIDENCE_SHAPE_VOCABULARY
-from .proof_lanes import proof_lane_for_class
+from .proof_lanes import with_generic_proof_identity
 from .claim_registry import ref_token
 
 #: The shapes a proof may be *stated* in, rendered from the one list the judge
@@ -572,7 +572,6 @@ __all__ = [
     '_knowledge_bootstrap_cache',
     '_knowledge_bootstrap_cache_lock',
     '_knowledge_hit_source_id',
-    '_l3_ref_to_attack_channel',
     '_lab_default_credentials',
     '_langgraph_checkpoint_uri',
     '_latest_event_of_type',
@@ -604,7 +603,6 @@ __all__ = [
     '_normalize_tool_result_envelope_lifecycle',
     '_observation_evidence_refs_from_event',
     '_observed_path_module',
-    '_observed_url_for_module',
     '_offline_eval_for_engagement',
     '_operator_conversation_tail',
     '_operator_conversation_turn_for_event',
@@ -1383,173 +1381,26 @@ def _build_stage1_recommendations(
         generated_at=datetime.now(timezone.utc),
     )
 
-#: Which tools *could* validate a class, as candidates for the Agent -- never a decision.
-#:
-#: One table for two readers: the channel work orders handed to the model (ids plus one short
-#: reason, so it still chooses and still has to justify the choice in the tool call), and the
-#: published suggestion (`_validation_plan_for_finding`, which takes its tool from here).  The
-#: platform used to answer "which tool for this class" inside a fixed mapping table and publish
-#: that answer as the plan; the model got no say and no candidate list at all.
-_CLASS_VALIDATION_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "sqli": ("sqlmap_safe_probe", "curl_http_probe"),
-    "xss": ("dalfox_xss_scan", "browser_verify", "curl_http_probe"),
-    "command_injection": ("curl_http_probe", "kali_bash_exec"),
-    "webshell": ("webshell_probe", "kali_bash_exec"),
-    "command_execution": ("kali_bash_exec", "webshell_probe"),
-    "ssti": ("curl_http_probe", "kali_bash_exec"),
-    "path_traversal": ("curl_http_probe",),
-    "xxe": ("curl_http_probe",),
-    "ssrf": ("curl_http_probe", "interaction_start"),
-    "open_redirect": ("curl_http_probe", "browser_verify"),
-    "lfi": ("curl_http_probe",),
-    "brute_force": ("hydra_configured_credential_check", "hydra_wordlist_brute"),
-    "auth": ("web_login_form", "hydra_configured_credential_check"),
-    "credential": (
-        "credential_candidate_query",
-        "hydra_configured_credential_check",
-        "web_login_form",
-    ),
-    "file_upload": ("curl_http_probe", "browser_verify"),
-    "known_cve": ("nuclei_safe_templates", "nuclei_fingerprint"),
-    "subdomain_takeover": ("nuclei_safe_templates",),
-    "content_discovery": (
-        "ffuf_content_discovery",
-        "gobuster_content_discovery",
-        "feroxbuster_content_discovery",
-    ),
-    "security_misconfiguration": ("curl_http_probe", "whatweb_fingerprint"),
-    "access_control": ("curl_http_probe", "browser_verify"),
-    "info_disclosure": ("curl_http_probe", "secret_scan_run"),
-}
-
-#: One short, English reason per class -- what a candidate tool can actually show, in the
-#: model's terms.  It is input, so it says what the instrument measures, not what to conclude.
-_CLASS_VALIDATION_WHY: dict[str, str] = {
-    "sqli": "compares error, boolean and timing deltas on the same parameter",
-    "xss": "submits a marker payload and reads it back in the response or the browser",
-    "command_injection": "sends a marker command and reads its own output back",
-    "webshell": "confirms a write/read pair with a unique marker",
-    "command_execution": "confirms command output through a unique marker",
-    "ssti": "sends an expression and reads the evaluated result back",
-    "path_traversal": "requests a known file by path and reads its bytes back",
-    "xxe": "parses external entities and reads the resolved content or a callback",
-    "ssrf": "uses a callback or readback address and watches for the fetch",
-    "open_redirect": "sends an off-site target and reads the Location it returns",
-    "lfi": "requests a file through the include parameter and reads content back",
-    "brute_force": "tries a bounded credential set and reads which pair was accepted",
-    "auth": "establishes a session through the page's own form and records it",
-    "credential": "looks up operator-approved candidate credentials before any attempt",
-    "file_upload": "uploads a bounded marker file and reads it back or triggers it",
-    "known_cve": "matches the fingerprinted version against the template set",
-    "subdomain_takeover": "checks whether the dangling CNAME can be claimed",
-    "content_discovery": "enumerates paths with a bounded wordlist and reads the answers",
-    "security_misconfiguration": "reads headers, defaults and exposed files back",
-    "access_control": "compares what two identities can reach for the same object",
-    "info_disclosure": "reads the exposed bytes back and says why they are not public",
-}
-
-
-def _validation_candidates_for_class(class_token: str) -> tuple[dict[str, str], ...]:
-    """The candidate tools for one class, as the Agent's input (ids plus a reason)."""
-
-    token = str(class_token or "").strip().lower()
-    ids = _CLASS_VALIDATION_CANDIDATES.get(token, ())
-    if not ids:
-        return ()
-    why = _CLASS_VALIDATION_WHY.get(token, "the class's own effect can be read back from this unit")
-    return tuple({"tool_id": tool_id, "why": why} for tool_id in ids)
-
-
 def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | None:
-    """Map a Stage 1 channel/category to a deterministic Stage 2 validation plan."""
+    """Describe the validation gap without prescribing a class-specific command.
+
+    Stage 1 knows a surface and possibly a class, not the target-specific
+    mechanism or effect that would prove it.  Selecting a tool here would make
+    the platform decide before the model observes the application's behaviour,
+    and would silently omit classes the table does not know.
+    """
 
     channel = (finding.channel_type or "").strip().lower()
     category = (finding.category or "").strip().lower()
-    url = finding.url or ""
-    param = finding.param or ""
-    method = finding.method or "GET"
-    base: dict[str, Any] = {
+    if not (channel or category):
+        return None
+    return {
         "channel_type": channel or category,
-        "phase": "l3_validation",
+        "phase": "capability_directed_validation",
+        "selection_policy": (
+            "derive_mechanism_and_effect_from_observation_then_choose_from_live_tool_catalog"
+        ),
     }
-    if channel in {"sqli"} or category in {"sqli"}:
-        return {
-            **base,
-            "tool": "sqlmap_safe_probe",
-            "command": f"sqlmap -u {url} -p {param} --batch --level 1 --risk 1",
-        }
-    if channel in {"xss"} or category in {"xss"}:
-        return {
-            **base,
-            "tool": "curl_http_probe/manual",
-            "command": f"curl -sS -X {method} '{url}' --data-urlencode '{param}=<script>alert(1)</script>'",
-        }
-    if channel in {"command_injection", "ssti", "path_traversal", "xxe"} or category in {
-        "command_injection",
-        "ssti",
-        "path_traversal",
-        "xxe",
-    }:
-        return {
-            **base,
-            "tool": "curl_http_probe/manual",
-            "command": f"curl -sS -X {method} '{url}' --data-urlencode '{param}=<payload>'",
-        }
-    if channel in {"ssrf", "open_redirect"} or category in {"ssrf", "open_redirect"}:
-        return {
-            **base,
-            "tool": "curl_http_probe",
-            "command": f"curl -sS -i '{url}'",
-        }
-    if channel in {"webshell", "command_execution"} or category in {"webshell", "command_execution"}:
-        return {
-            **base,
-            "tool": "webshell_probe",
-            "command": f"curl -sS -i -X POST '{url}' --data '<payload>'",
-        }
-    if channel in {"brute_force"} or category in {"brute_force"}:
-        return {
-            **base,
-            "tool": "hydra_wordlist_brute",
-            "command": "hydra -L <users> -P <passwords> <target> <service> -t 4",
-        }
-    if category in {"auth", "credential"} or channel in {"auth", "credential"}:
-        return {
-            **base,
-            "tool": "hydra_configured_credential_check",
-            "command": "",
-        }
-    if channel in {"file_upload"} or category in {"file_upload"}:
-        return {
-            **base,
-            "tool": "manual",
-            "command": "",
-        }
-    if category in {"known_cve"}:
-        return {
-            **base,
-            "tool": "nuclei_safe_templates",
-            "command": "nuclei -u <target> -tags cve -severity low,medium,high",
-        }
-    if category in {"subdomain_takeover"}:
-        return {
-            **base,
-            "tool": "nuclei_safe_templates",
-            "command": "nuclei -u <target> -t http/takeovers/ -tags takeover",
-        }
-    if channel in {"content_discovery"} or category in {"content_discovery"}:
-        return {
-            **base,
-            "tool": "ffuf_content_discovery",
-            "command": "ffuf -u <url>/FUZZ -w <wordlist> -mc 200,301,302,401,403",
-        }
-    if category in {"security_misconfiguration", "auth", "access_control", "info_disclosure"}:
-        return {
-            **base,
-            "tool": "curl_http_probe/whatweb",
-            "command": "",
-        }
-    return None
 
 def _with_validation_plans(
     findings: Iterable[CandidateFinding],
@@ -8559,17 +8410,17 @@ _PROOF_LANE_CONTEXT_ONLY_CATEGORIES = frozenset({
     "other",
 })
 
-# Surface kinds that name a concrete place a proof can act on.  Their producer
-# often carries an observation-only category (``login_interface`` and friends),
-# which is correct for a finding row but not for a proof channel.  This mapping
-# promotes the actionable interface to the class its validator works on.
-_ACTIONABLE_WEB_CHANNEL_CLASSES = {
-    "login_form": "auth",
-    "admin_interface": "access_control",
-    "upload_endpoint": "file_upload",
-    "api_endpoint": "info_disclosure",
-}
-
+_TERMINAL_INACTIVE_CANDIDATE_STATUSES = frozenset(
+    {
+        "refuted",
+        "rejected",
+        "not_confirmed",
+        "downgraded",
+        "downgrade",
+        "evidence_only",
+        "closed",
+    }
+)
 
 def _is_proof_lane_context_only(value: Any) -> bool:
     return normalize_class_token(value) in _PROOF_LANE_CONTEXT_ONLY_CATEGORIES
@@ -8594,6 +8445,7 @@ def _host_stage_attack_channels(
     events: tuple[AgentEvent, ...],
     *,
     store: Any,
+    include_classification_candidates: bool = False,
 ) -> tuple[dict[str, Any], ...]:
     """Merge Stage 1 handed-off channels with L2-authored attack work orders.
 
@@ -8614,12 +8466,20 @@ def _host_stage_attack_channels(
         and getattr(host_run.handoff.scope_snapshot, "objectives", "")
         or ""
     )
+    structured_candidates = {
+        str(record.get("id") or record.get("ref") or "").strip(): record
+        for record in _host_stage_structured_candidate_records(events, host_run.run_id)
+        if str(record.get("id") or record.get("ref") or "").strip()
+    }
     channels: list[dict[str, Any]] = []
     for finding in host_run.handoff.hypotheses:
         channel_type = str(finding.channel_type or "").strip().lower()
-        category = str(finding.category or "").strip()
+        category = class_alias(finding.category or "")
+        # Context-only surfaces (including a login form) remain observations.
+        # The model must declare an allowed proof class from observed behaviour
+        # before any of them can enter an executable proof lane.
         if _is_proof_lane_context_only(category):
-            category = _ACTIONABLE_WEB_CHANNEL_CLASSES.get(channel_type, "")
+            channel_type = channel_type or str(finding.category or "").strip().lower()
         if not category or (not finding.channel_type and not finding.url):
             continue
         channels.append({
@@ -8643,24 +8503,12 @@ def _host_stage_attack_channels(
             "param": finding.param,
             "method": finding.method,
             "source": "stage1_handoff",
-            # The instruments that could decide this class -- the model's input, not its
-            # answer.  The platform used to keep this mapping to itself and publish only the
-            # conclusion it derived from it.
-            "candidate_tools": list(
-                _validation_candidates_for_class(category)
-            ),
         })
     # Stage 1 can describe the same endpoint as a bare host:port and as a full
     # URL. The judgement ledger already uses claim identity; the Host channel
     # workbench must use it too or it asks the Agent to settle the same claim
     # twice.
     channels_by_claim: dict[str, dict[str, Any]] = {}
-    if objective_scope.explicit:
-        channels = [
-            channel
-            for channel in channels
-            if objective_scope.allows_execution(channel.get("category"))
-        ]
     for channel in channels:
         channels_by_claim.setdefault(_candidate_claim_identity(channel), channel)
     channels = list(channels_by_claim.values())
@@ -8770,7 +8618,75 @@ def _host_stage_attack_channels(
             location=location,
             category=category,
         )
-        if identity and identity in seen_identities:
+        existing_channel = next(
+            (
+                current
+                for current in channels
+                if identity
+                and str(current.get("channel_id") or "").strip() == identity
+            ),
+            None,
+        )
+        if existing_channel is not None:
+            existing_channel.update(
+                {
+                    "validation_strategy": str(order.get("validation_strategy") or ""),
+                    "hypothesis_id": str(order.get("hypothesis_id") or ""),
+                    "mechanism": str(
+                        order.get("mechanism")
+                        or order.get("attack_mechanism")
+                        or order.get("causal_mechanism")
+                        or ""
+                    ),
+                    "preconditions": list(_strings_from_any(order.get("preconditions"))),
+                    "expected_effect": str(
+                        order.get("expected_effect")
+                        or order.get("expected_observation")
+                        or order.get("expected_result")
+                        or ""
+                    ),
+                    "declared_evidence_shapes": list(
+                        _strings_from_any(
+                            order.get("evidence_shapes")
+                            or order.get("required_evidence_shapes")
+                        )
+                    ),
+                    "capability_requirements": list(
+                        _strings_from_any(
+                            order.get("capability_requirements")
+                            or order.get("required_capabilities")
+                        )
+                    ),
+                    "required_proof_depth": list(
+                        _strings_from_any(
+                            order.get("required_proof_depth")
+                            or order.get("proof_depth_requirements")
+                        )
+                    ),
+                    "confidence": order.get("confidence"),
+                    "evidence_level": str(order.get("evidence_level") or ""),
+                    "evidence_level_cap": str(order.get("evidence_level_cap") or ""),
+                    "evidence_criteria": list(
+                        _strings_from_any(order.get("evidence_criteria"))
+                    ),
+                    "falsification_criteria": list(
+                        _strings_from_any(order.get("falsification_criteria"))
+                    ),
+                    "evidence_refs": list(
+                        dict.fromkeys(
+                            (
+                                *_strings_from_any(existing_channel.get("evidence_refs")),
+                                *_strings_from_any(
+                                    order.get("observation_refs")
+                                    or order.get("evidence_refs")
+                                    or order.get("evidence_ref")
+                                ),
+                            )
+                        )
+                    ),
+                    "source": "stage1_handoff+l2_work_order",
+                }
+            )
             continue
         if identity:
             seen_identities.add(identity)
@@ -8791,6 +8707,38 @@ def _host_stage_attack_channels(
                 "location": location,
                 "validation_strategy": str(order.get("validation_strategy") or ""),
                 "hypothesis_id": str(order.get("hypothesis_id") or ""),
+                "mechanism": str(
+                    order.get("mechanism")
+                    or order.get("attack_mechanism")
+                    or order.get("causal_mechanism")
+                    or ""
+                ),
+                "preconditions": list(_strings_from_any(order.get("preconditions"))),
+                "expected_effect": str(
+                    order.get("expected_effect")
+                    or order.get("expected_observation")
+                    or order.get("expected_result")
+                    or ""
+                ),
+                "declared_evidence_shapes": list(
+                    _strings_from_any(
+                        order.get("evidence_shapes")
+                        or order.get("required_evidence_shapes")
+                    )
+                ),
+                "capability_requirements": list(
+                    _strings_from_any(
+                        order.get("capability_requirements")
+                        or order.get("required_capabilities")
+                    )
+                ),
+                "required_proof_depth": list(
+                    _strings_from_any(
+                        order.get("required_proof_depth")
+                        or order.get("proof_depth_requirements")
+                    )
+                ),
+                "confidence": order.get("confidence"),
                 "evidence_level": str(order.get("evidence_level") or ""),
                 "evidence_level_cap": str(order.get("evidence_level_cap") or ""),
                 "evidence_criteria": list(
@@ -8799,10 +8747,14 @@ def _host_stage_attack_channels(
                 "falsification_criteria": list(
                     _strings_from_any(order.get("falsification_criteria"))
                 ),
+                "evidence_refs": list(
+                    _strings_from_any(
+                        order.get("observation_refs")
+                        or order.get("evidence_refs")
+                        or order.get("evidence_ref")
+                    )
+                ),
                 "source": "l2_work_order",
-                # Which instruments could decide this class.  Input, not a decision: the
-                # model still picks one and has to give a reason with the call.
-                "candidate_tools": list(_validation_candidates_for_class(category)),
             }
         )
     # Include every L3 candidate discovered during the run (module-level
@@ -8824,12 +8776,33 @@ def _host_stage_attack_channels(
         ref_id = str(ref or "").strip()
         if not ref_id or ref_id.lower() in seen_finding_ids:
             continue
-        channel = _l3_ref_to_attack_channel(ref_id, observed_paths)
-        if not channel:
-            continue
-        if _is_proof_lane_context_only(channel.get("category")):
+        channel = _host_stage_candidate_channel(
+            structured_candidates.get(ref_id),
+            fallback_id=ref_id,
+        )
+        if channel is None:
             continue
         seen_finding_ids.add(ref_id.lower())
+        existing_channel = next(
+            (
+                current
+                for current in channels
+                if str(current.get("channel_id") or "").strip()
+                == str(channel.get("channel_id") or "").strip()
+            ),
+            None,
+        )
+        if existing_channel is not None:
+            existing_channel["evidence_refs"] = list(
+                dict.fromkeys(
+                    (
+                        *_strings_from_any(existing_channel.get("evidence_refs")),
+                        *_strings_from_any(channel.get("evidence_refs")),
+                    )
+                )
+            )
+            existing_channel["l3_candidate_ref"] = ref_id
+            continue
         channels.append(channel)
     # Observed module endpoints (e.g. /vulnerabilities/sqli_blind/) are real
     # attack surface even when the attack correlator produced no per-module
@@ -8905,13 +8878,6 @@ def _host_stage_attack_channels(
     # is whatever the run actually saw, and an unrecognised name is a gap in the
     # profile, not a reason to invent a path.
     index_urls: list[str] = []
-    # Derive the index root from observed child paths: a child path proves its
-    # parent directory exists, whatever it is called.  This replaces the old
-    # fixed-suffix search.
-    for path_value in observed_paths:
-        parts = [part for part in str(path_value).strip().split("/") if part]
-        if len(parts) > 1:
-            index_urls.append("/" + "/".join(parts[:-1]))
     # Content-derived index roots: any page the agent actually fetched whose
     # links advertise several child directories. This is what lets a target whose
     # layout is not one of the conventional index paths still produce
@@ -8927,6 +8893,26 @@ def _host_stage_attack_channels(
     # from content discovery.
     profile = _load_module_index_profile(_lab_profile)
     profile_require_children = _module_profile_requires_observed_children(_lab_profile)
+    if profile:
+        profile_names = set(profile)
+        for path_value in observed_paths:
+            observed = str(path_value or "").strip()
+            parsed = urlparse(observed)
+            path = parsed.path if parsed.scheme and parsed.netloc else observed
+            leaf = path.rstrip("/").rsplit("/", 1)[-1].lower()
+            # An observed module page proves the profile exists on this target;
+            # it does not prove that its parent contains every other profile
+            # entry.  Only an observed non-module index may seed the profile.
+            if leaf in profile_names:
+                continue
+            if observed:
+                index_urls.append(observed.rstrip("/"))
+    else:
+        # Without a vocabulary-derived class there is no safe distinction
+        # between an index page and a module page.  Treat an observed page as a
+        # possible index, but only links actually present in its artifact can
+        # create child candidates.
+        index_urls.extend(str(value).strip().rstrip("/") for value in observed_paths if str(value).strip())
     for index_url in sorted(set(index_urls)):
         if not index_url:
             continue
@@ -9003,23 +8989,183 @@ def _host_stage_attack_channels(
                     "source": "module_index_href",
                 }
             )
-    if objective_scope.explicit:
-        channels = [
-            channel
-            for channel in channels
-            if objective_scope.allows_execution(channel.get("category"))
-        ]
-    for channel in channels:
-        lane = proof_lane_for_class(channel.get("category"))
-        channel["proof_lane_id"] = lane.lane_id
-        channel["required_evidence_shapes"] = list(lane.evidence_shapes)
-        channel["proof_steps"] = list(lane.proof_steps)
-        channel["proof_lane_candidate_tools"] = list(lane.candidate_tools)
-        channel["requires_poc_strategy"] = lane.requires_poc_strategy
-        channel["requires_command_primitive"] = lane.requires_command_primitive
-        channel["requires_l4"] = lane.requires_l4
-        channel["requires_l5"] = lane.requires_l5
+    classification_candidates = [
+        channel
+        for channel in channels
+        if _is_proof_lane_context_only(channel.get("category"))
+    ]
+    executable_channels = [
+        channel
+        for channel in channels
+        if not _is_proof_lane_context_only(channel.get("category"))
+        and (
+            objective_scope.allows_execution(channel.get("category"))
+            if objective_scope.explicit
+            else True
+        )
+    ]
+    channels = (
+        [*executable_channels, *classification_candidates]
+        if include_classification_candidates
+        else executable_channels
+    )
+    for index, channel in enumerate(channels):
+        channels[index] = with_generic_proof_identity(channel)
     return tuple(channels)
+
+
+def _host_stage_structured_candidate_records(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> list[dict[str, Any]]:
+    """Read candidate facts from structured objects; never infer them from ids."""
+
+    allowed_run_ids = {None, "", run_id}
+    records: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if getattr(event, "run_id", None) not in allowed_run_ids:
+            continue
+        if str(getattr(event, "event_type", "") or "") not in {
+            "agent_runtime.tool_loop_turn_recorded",
+            "agent_runtime.worker_reported",
+        }:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        observation_updates = (
+            payload.get("observation_updates")
+            if isinstance(payload.get("observation_updates"), dict)
+            else {}
+        )
+        for holder in (payload, metadata, observation_updates):
+            for key in (
+                "declared_claim_objects",
+                "l3_candidates",
+                "candidates",
+                "candidate_findings",
+            ):
+                for row in holder.get(key) or ():
+                    if not isinstance(row, dict):
+                        continue
+                    ref = str(
+                        row.get("id")
+                        or row.get("ref")
+                        or row.get("candidate_id")
+                        or row.get("finding_id")
+                        or ""
+                    ).strip()
+                    if not ref:
+                        continue
+                    records.setdefault(ref, {}).update(row)
+    return list(records.values())
+
+
+def _host_stage_candidate_channel(
+    record: Mapping[str, Any] | None,
+    *,
+    fallback_id: str,
+) -> dict[str, Any] | None:
+    if not isinstance(record, Mapping):
+        return None
+    status = normalize_class_token(
+        record.get("status")
+        or record.get("verdict")
+        or record.get("result")
+        or ""
+    )
+    if status in _TERMINAL_INACTIVE_CANDIDATE_STATUSES:
+        return None
+    category = class_alias(
+        record.get("class")
+        or record.get("category")
+        or record.get("vulnerability_class")
+    )
+    if not category or _is_proof_lane_context_only(category):
+        return None
+    url = str(
+        record.get("endpoint")
+        or record.get("url")
+        or record.get("target")
+        or ""
+    ).strip()
+    if not url:
+        return None
+    method = str(record.get("method") or "GET").strip().upper() or "GET"
+    parameter = str(
+        record.get("parameter")
+        or record.get("param")
+        or ""
+    ).strip()
+    ref_id = str(
+        record.get("id")
+        or record.get("ref")
+        or record.get("candidate_id")
+        or fallback_id
+    ).strip()
+    return {
+        "finding_id": ref_id,
+        "channel_id": _channel_identity(
+            url=url,
+            method=method,
+            param=parameter,
+            location=str(record.get("location") or "").strip(),
+            category=category,
+        ) or ref_id,
+        "title": str(
+            record.get("title")
+            or record.get("claim")
+            or record.get("reason")
+            or ref_id
+        ).strip(),
+        "category": category,
+        "severity_signal": str(record.get("severity") or "unknown"),
+        "stage_cap": "l3_candidate",
+        "channel_type": str(record.get("channel_type") or category),
+        "url": url,
+        "param": parameter,
+        "method": method,
+        "location": str(record.get("location") or ""),
+        "evidence_refs": list(
+            _strings_from_any(
+                record.get("observation_refs")
+                or record.get("evidence_refs")
+                or record.get("evidence_ref")
+            )
+        ),
+        "mechanism": str(
+            record.get("mechanism")
+            or record.get("attack_mechanism")
+            or record.get("causal_mechanism")
+            or ""
+        ),
+        "preconditions": list(_strings_from_any(record.get("preconditions"))),
+        "expected_effect": str(
+            record.get("expected_effect")
+            or record.get("expected_observation")
+            or record.get("expected_result")
+            or ""
+        ),
+        "declared_evidence_shapes": list(
+            _strings_from_any(
+                record.get("evidence_shapes")
+                or record.get("required_evidence_shapes")
+            )
+        ),
+        "capability_requirements": list(
+            _strings_from_any(
+                record.get("capability_requirements")
+                or record.get("required_capabilities")
+            )
+        ),
+        "required_proof_depth": list(
+            _strings_from_any(
+                record.get("required_proof_depth")
+                or record.get("proof_depth_requirements")
+            )
+        ),
+        "confidence": record.get("confidence"),
+        "source": "l3_candidate",
+    }
 
 
 def _filter_host_stage_refs_to_objective_channels(
@@ -9289,79 +9435,6 @@ def _observed_path_module(low_path: str) -> tuple[str, str] | None:
     return None
 
 
-def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[str, Any] | None:
-    """Turn an L3 candidate ref (candidate:<target>-sqli-blind-...) into a
-    validation channel with a derived category/url, so proof-loop nodes carry
-    every module discovered during the run.
-
-    This only derives the channel to validate from observed refs and surface
-    paths; it never declares a finding. The model still produces the verdict
-    and binds target-bound evidence."""
-    name = str(ref_id or "").strip()
-    if not name:
-        return None
-    raw = name
-    for prefix in ("candidate:", "finding:", "work_order:"):
-        if raw.startswith(prefix):
-            raw = raw[len(prefix):]
-            break
-    token = raw.lower().replace("_", "-")
-    # Strip a trailing hash-like suffix (1c2cbb02) for keyword matching.
-    token = re.sub(r"-[0-9a-f]{6,}$", "", token)
-    if not token or token in {"candidate", "finding", "work-order"}:
-        return None
-    # Classify the ref name with the same universal vocabulary used for observed
-    # paths, so a target-derived ref ("candidate:sql-injection-checkout-1c2cbb02")
-    # produces a channel exactly like a framework-derived one.  The previous
-    # all_rules/any_rules tables listed one framework's module names, so a real
-    # target's own naming silently fell through to category "other" with no url.
-    classified = _observed_path_module("/" + token + "/")
-    category, module_hint = classified if classified else ("other", "")
-    url = _observed_url_for_module(module_hint, observed_paths) if module_hint else ""
-    # A candidate ref without an exact endpoint is not a testable channel.  It
-    # used to enter the proof lanes as ``category=other`` with url="", creating
-    # duplicate, unaddressable obligations after L3 had already validated the
-    # real Stage-1 channels.  The observed-surface projection remains the
-    # canonical place where a URL-only discovery becomes a channel.
-    if not url:
-        return None
-    return {
-        "finding_id": name,
-        # The same identity rule as every other channel, so this L3 ref and the
-        # judge's verdict about it are one name (the ref itself stays the label).
-        "channel_id": _channel_identity(url=url, method="GET", category=category) or name,
-        "title": raw,
-        "category": category,
-        "severity_signal": "unknown",
-        "stage_cap": "l3_candidate",
-        "channel_type": category,
-        "url": url,
-        "param": "",
-        "method": "GET",
-        "source": "l3_candidate",
-    }
-
-def _observed_url_for_module(module_hint: str, observed_paths: list[str]) -> str:
-    """Return the first observed path that classifies as ``module_hint``.
-
-    Uses the same universal vocabulary as ``_observed_path_module`` instead of a
-    second, hand-maintained token table.  The previous table listed one
-    framework's module names verbatim, so on any other target the hint produced
-    in one direction could not be resolved back to a URL in the other -- the
-    channel silently lost its url.
-    """
-
-    wanted = str(module_hint or "").strip().lower()
-    if not wanted:
-        return ""
-    for path in observed_paths:
-        classified = _observed_path_module(str(path).lower())
-        if not classified:
-            continue
-        category, hint = classified
-        if wanted in (hint, category):
-            return path
-    return ""
     return ""
 
 def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceReference, ...]:
@@ -10624,11 +10697,29 @@ def _host_stage_repair_actions(
     host_events: tuple[AgentEvent, ...],
 ) -> tuple[str, ...]:
     actions: list[str] = list(recovery.flow.pending_actions)
+    latest_worker_actions: list[str] | None = None
     for event in host_events:
         payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(getattr(event, "event_type", "") or "") == "agent_runtime.worker_reported":
+            metadata = (
+                payload.get("metadata")
+                if isinstance(payload.get("metadata"), dict)
+                else {}
+            )
+            latest_worker_actions = list(
+                dict.fromkeys(
+                    (
+                        *_strings_from_any(payload.get("repair_actions")),
+                        *_strings_from_any(metadata.get("repair_actions")),
+                    )
+                )
+            )
+            continue
         actions.extend(_strings_from_any(payload.get("repair_actions")))
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         actions.extend(_strings_from_any(metadata.get("recommended_repair_actions")))
+    if latest_worker_actions is not None:
+        actions = latest_worker_actions
     if host_run.status.value == "failed" and not actions:
         actions.append("prepare_resume_or_fork_from_latest_checkpoint")
     return _dedupe_preserve_order(actions)
@@ -12552,17 +12643,17 @@ def _host_stage_workbench_channels_requiring(
     word must not block an evidence-only L5 downgrade, and a novel class can
     opt in through the same flag without a new code branch.
     """
-    from .proof_lanes import proof_lane_for_class
+    from .proof_lanes import proof_contract_for_channel
 
     out: list[str] = []
     for ch in channels if isinstance(channels, (list, tuple)) else ():
         if not isinstance(ch, dict):
             continue
         declared = ch.get(flag)
-        required = (
-            bool(declared)
+        required = bool(
+            declared
             if declared is not None
-            else bool(getattr(proof_lane_for_class(ch.get("category")), flag))
+            else getattr(proof_contract_for_channel(ch), flag)
         )
         if not required:
             continue

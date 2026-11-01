@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .proof_lanes import proof_lane_for_class
+from .proof_lanes import proof_contract_for_channel
 
 
 L3_STAGE = "l3_safe_validation"
@@ -184,7 +184,7 @@ def build_lane_workboard(
         if not aliases:
             continue
         category = str(channel.get("category") or "").strip()
-        lane = proof_lane_for_class(category)
+        lane = proof_contract_for_channel(channel)
         required = [L3_STAGE]
         if lane.requires_poc_strategy:
             required.append(POC_STAGE)

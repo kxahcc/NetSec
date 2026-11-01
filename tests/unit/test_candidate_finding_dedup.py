@@ -155,7 +155,12 @@ def test_observed_root_does_not_duplicate_the_target_boundary() -> None:
         )
     )
 
-    channels = _host_stage_attack_channels(host_run, (), store=store)
+    channels = _host_stage_attack_channels(
+        host_run,
+        (),
+        store=store,
+        include_classification_candidates=True,
+    )
 
     assert [channel["url"] for channel in channels if channel["url"] in {"/", "http://127.0.0.1:9100/"}] == [
         "http://127.0.0.1:9100/"
