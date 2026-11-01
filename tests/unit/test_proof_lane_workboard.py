@@ -62,6 +62,42 @@ def test_info_exposure_terminal_after_l3() -> None:
     assert item["terminal"] is True
 
 
+def test_declared_claim_objects_complete_their_lane_stage() -> None:
+    board = build_lane_workboard(
+        (
+            {
+                "channel_id": "obligation:sqli",
+                "category": "sqli",
+                "proof_lane_id": "web.sqli",
+            },
+        ),
+        (
+            {
+                "event_type": "agent_runtime.tool_loop_turn_recorded",
+                "run_id": "run-1",
+                "payload": {
+                    "metadata": {
+                        "declared_claim_objects": [
+                            {
+                                "id": "candidate:sqli",
+                                "work_order_ref": "obligation:sqli",
+                                "class": "sqli",
+                                "evidence_ref": "ev_sqli",
+                            }
+                        ]
+                    }
+                },
+            },
+        ),
+        run_id="run-1",
+    )
+
+    item = board["items"][0]
+    assert item["completed_stages"] == [L3_STAGE]
+    assert item["current_stage"] == ""
+    assert item["terminal"] is True
+
+
 def test_command_lane_advances_to_command_stage_after_poc() -> None:
     board = build_lane_workboard(
         (

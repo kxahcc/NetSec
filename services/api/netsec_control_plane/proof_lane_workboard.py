@@ -134,6 +134,24 @@ def _stage_rows(events: Sequence[Any], *, run_id: str) -> list[tuple[str, dict[s
                             continue
                         seen.add(dedupe)
                         rows.append((stage, row))
+        seen_declared: set[str] = set()
+        for source in sources:
+            for key in ("declared_claim_objects", "declared_poc_strategies"):
+                for raw in source.get(key) or ():
+                    if not isinstance(raw, Mapping):
+                        continue
+                    row = dict(raw)
+                    stage = _declared_claim_stage(row)
+                    if not stage:
+                        continue
+                    identity = str(row.get("id") or row.get("ref") or "").strip()
+                    if not identity:
+                        identity = repr(sorted(row.items()))
+                    dedupe = f"{stage}:{identity}"
+                    if dedupe in seen_declared:
+                        continue
+                    seen_declared.add(dedupe)
+                    rows.append((stage, row))
     return rows
 
 
@@ -142,6 +160,28 @@ def _stage_refs(stage: str, row: Mapping[str, Any]) -> tuple[str, ...]:
     for key in _STAGE_REF_KEYS[stage]:
         refs.extend(_strings(row.get(key)))
     return tuple(dict.fromkeys(refs))
+
+
+def _declared_claim_stage(row: Mapping[str, Any]) -> str:
+    identity = str(row.get("id") or row.get("ref") or "").strip().lower()
+    for prefix, stage in (
+        ("candidate:", L3_STAGE),
+        ("poc_strategy:", POC_STAGE),
+        ("command_primitive:", COMMAND_STAGE),
+        ("l4_control:", L4_STAGE),
+        ("l5_impact:", L5_STAGE),
+    ):
+        if identity.startswith(prefix):
+            return stage
+    level = str(row.get("level") or row.get("evidence_level") or "").strip().lower()
+    return {
+        "l3_candidate": L3_STAGE,
+        "candidate": L3_STAGE,
+        "poc_strategy": POC_STAGE,
+        "command_primitive": COMMAND_STAGE,
+        "l4_control": L4_STAGE,
+        "l5_impact": L5_STAGE,
+    }.get(level, "")
 
 
 @dataclass(frozen=True)
