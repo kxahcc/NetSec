@@ -22,6 +22,53 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
 )
 
 
+def _l2_hypothesis(
+    hypothesis_id: str,
+    class_name: str,
+    *,
+    title: str = "Testable hypothesis",
+    mechanism: str = "user-controlled input reaches a trust boundary",
+) -> dict:
+    return {
+        "id": hypothesis_id,
+        "title": title,
+        "class": class_name,
+        "claim": title,
+        "mechanism": mechanism,
+        "observation_refs": ["evidence:target-surface"],
+        "preconditions": ["the exact input is reachable"],
+        "expected_effect": "a bounded probe produces a distinguishable result",
+        "evidence_shapes": ["differential"],
+        "falsification_criteria": ["the bounded probe produces no distinguishable result"],
+        "capability_requirements": ["target_bound", "response_comparison"],
+        "confidence": 0.7,
+    }
+
+
+def _l2_work_order(
+    work_order_id: str,
+    hypothesis_id: str,
+    class_name: str,
+    *,
+    mechanism: str = "user-controlled input reaches a trust boundary",
+) -> dict:
+    return {
+        "id": work_order_id,
+        "hypothesis_id": hypothesis_id,
+        "category": class_name,
+        "mechanism": mechanism,
+        "observation_refs": ["evidence:target-surface"],
+        "preconditions": ["the exact input is reachable"],
+        "expected_effect": "a bounded probe produces a distinguishable result",
+        "evidence_shapes": ["differential"],
+        "falsification_criteria": ["the bounded probe produces no distinguishable result"],
+        "capability_requirements": ["target_bound", "response_comparison"],
+        "confidence": 0.7,
+        "objective": "Run one bounded test of the stated mechanism",
+        "validation_strategy": "select a catalog tool that can compare target-bound responses",
+    }
+
+
 def test_node_contract_distinguishes_success_from_failure_attribution() -> None:
     contract = _node_output_contract(
         envelope={"node_id": "host_context_bootstrap"},
@@ -47,6 +94,20 @@ def test_l2_requires_authenticated_category_coverage() -> None:
     assert "path traversal" in str(contract["category_coverage_requirement"]).lower()
     assert "file upload" in str(contract["category_coverage_requirement"]).lower()
     assert "CSRF" in str(contract["category_coverage_requirement"])
+    shape = contract["accepted_shapes"]["hypotheses"][0]
+    assert {
+        "mechanism",
+        "observation_refs",
+        "preconditions",
+        "expected_effect",
+        "evidence_shapes",
+        "falsification_criteria",
+        "capability_requirements",
+        "confidence",
+    } <= set(shape)
+    contract_text = json.dumps(contract, ensure_ascii=False)
+    assert "class-neutral" in contract_text
+    assert "sqlmap_safe_probe for sqli" not in contract_text
 
 
 def test_web_channel_review_carries_the_shared_hypothesis_contract() -> None:
@@ -211,14 +272,14 @@ def test_l2_web_surface_requires_structured_class_work_orders() -> None:
     )
     parsed = {
         "hypotheses": [
-            {"id": "hypothesis:login", "title": "Authentication surface is exposed"}
+            _l2_hypothesis(
+                "hypothesis:auth",
+                "auth",
+                title="Default credentials may establish a session",
+            )
         ],
         "work_orders": [
-            {
-                "id": "wo_next",
-                "objective": "Enumerate SQLi, command injection, XSS, upload, and CSRF",
-                "validation_strategy": "authenticate then probe",
-            }
+            _l2_work_order("wo_auth", "hypothesis:auth", "auth")
         ],
     }
 
@@ -233,14 +294,14 @@ def test_l2_web_surface_requires_structured_class_work_orders() -> None:
         },
         task={},
         structured_refs={
-            "hypothesis_refs": ("hypothesis:login",),
-            "work_order_refs": ("wo_next",),
+            "hypothesis_refs": ("hypothesis:auth",),
+            "work_order_refs": ("wo_auth",),
         },
         evidence_ref_ids=("ev-1",),
     )
 
     assert state.status == "deferred"
-    assert state.blocker == "l2_category_work_order_missing:auth"
+    assert state.blocker == "l2_category_coverage_missing:sql_injection"
     blockers = state.failure_attribution["blockers"]
     assert "l2_category_coverage_missing:sql_injection" in blockers
     assert "l2_category_coverage_missing:command_injection" in blockers
@@ -259,15 +320,14 @@ def test_l2_objective_allowlist_keeps_focused_run_completed() -> None:
     )
     parsed = {
         "hypotheses": [
-            {"id": "hypothesis:csrf", "title": "CSRF password change without token"}
+            _l2_hypothesis(
+                "hypothesis:csrf",
+                "csrf",
+                title="Password change accepts a request without a CSRF token",
+            )
         ],
         "work_orders": [
-            {
-                "id": "wo_csrf",
-                "category": "csrf",
-                "objective": "Replay password change without token and read back the state",
-                "validation_strategy": "http_replay_workflow with authenticated session",
-            }
+            _l2_work_order("wo_csrf", "hypothesis:csrf", "csrf")
         ],
     }
 
@@ -728,15 +788,26 @@ def test_l2_hypothesis_requires_matching_work_order() -> None:
     )
     parsed = {
         "hypotheses": [
-            {"id": "hypothesis:xss", "title": "Reflected XSS", "rationale": "input is echoed"},
-            {"id": "hypothesis:sqli", "title": "SQL injection", "rationale": "query parameter"},
+            _l2_hypothesis(
+                "hypothesis:xss",
+                "xss",
+                title="Reflected XSS",
+                mechanism="input is echoed into executable response context",
+            ),
+            _l2_hypothesis(
+                "hypothesis:sqli",
+                "sqli",
+                title="SQL injection",
+                mechanism="query input reaches a SQL parser without parameterization",
+            ),
         ],
         "work_orders": [
-            {
-                "id": "wo:sqli",
-                "category": "sql_injection",
-                "objective": "Run a bounded SQLi differential",
-            }
+            _l2_work_order(
+                "wo:sqli",
+                "hypothesis:sqli",
+                "sql_injection",
+                mechanism="query input reaches a SQL parser without parameterization",
+            )
         ],
     }
 
@@ -756,3 +827,182 @@ def test_l2_hypothesis_requires_matching_work_order() -> None:
     assert state.status == "deferred"
     assert state.blocker == "l2_category_work_order_missing:xss"
     assert "emit_work_order_for_every_hypothesis_class" in state.repair_actions
+
+
+def test_l2_rejects_a_surface_observation_as_a_vulnerability_hypothesis() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    hypothesis = _l2_hypothesis(
+        "hypothesis:tech",
+        "technology",
+        title="Apache is exposed",
+        mechanism="",
+    )
+    order = _l2_work_order(
+        "wo_tech",
+        "hypothesis:tech",
+        "technology",
+        mechanism="",
+    )
+
+    _normalize_node_contract(
+        state,
+        node_id="l2_hypothesis_generation",
+        parsed={"hypotheses": [hypothesis], "work_orders": [order]},
+        envelope={"context_refs": {}},
+        task={},
+        structured_refs={
+            "hypothesis_refs": ("hypothesis:tech",),
+            "work_order_refs": ("wo_tech",),
+        },
+        evidence_ref_ids=("ev-1",),
+    )
+
+    assert state.status == "deferred"
+    assert state.blocker == "host_l2_hypothesis_contract_invalid"
+    problems = {
+        item["ref"]: item["missing"]
+        for item in state.failure_attribution["hypothesis_contract_problems"]
+    }
+    assert problems["hypothesis:tech"] == ["class", "mechanism"]
+    assert problems["wo_tech"] == ["class", "mechanism"]
+
+
+def test_l2_accepts_a_named_novel_class_with_a_concrete_mechanism() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    hypothesis = _l2_hypothesis(
+        "hypothesis:prototype",
+        "prototype_pollution",
+        title="Recursive merge reaches Object.prototype",
+        mechanism="a user-controlled JSON key traverses a recursive merge and mutates Object.prototype",
+    )
+    order = _l2_work_order(
+        "wo_prototype",
+        "hypothesis:prototype",
+        "prototype_pollution",
+        mechanism="a user-controlled JSON key traverses a recursive merge and mutates Object.prototype",
+    )
+
+    _normalize_node_contract(
+        state,
+        node_id="l2_hypothesis_generation",
+        parsed={"hypotheses": [hypothesis], "work_orders": [order]},
+        envelope={
+            "context_refs": {
+                "scope": {"objectives": "Only validate prototype pollution."},
+            }
+        },
+        task={},
+        structured_refs={
+            "hypothesis_refs": ("hypothesis:prototype",),
+            "work_order_refs": ("wo_prototype",),
+        },
+        evidence_ref_ids=("ev-1",),
+    )
+
+    assert state.status == "completed"
+    assert state.blocker == ""
+
+
+def test_l2_category_coverage_does_not_classify_from_prose() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    hypothesis = _l2_hypothesis(
+        "hypothesis:xss",
+        "xss",
+        title="The SQL result page reflects a value without executing SQL",
+        mechanism="user input is reflected into an HTML execution context",
+    )
+    order = _l2_work_order(
+        "wo_xss",
+        "hypothesis:xss",
+        "xss",
+        mechanism="user input is reflected into an HTML execution context",
+    )
+
+    _normalize_node_contract(
+        state,
+        node_id="l2_hypothesis_generation",
+        parsed={"hypotheses": [hypothesis], "work_orders": [order]},
+        envelope={"context_refs": {}},
+        task={},
+        structured_refs={
+            "hypothesis_refs": ("hypothesis:xss",),
+            "work_order_refs": ("wo_xss",),
+        },
+        evidence_ref_ids=("ev-1",),
+    )
+
+    assert state.status == "completed"
+    assert state.blocker == ""
+
+
+def test_l2_rejects_a_work_order_that_changes_the_hypothesis_class() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    hypothesis = _l2_hypothesis(
+        "hypothesis:xss",
+        "xss",
+        title="Response reflection reaches HTML",
+        mechanism="user input is reflected into an HTML execution context",
+    )
+    order = _l2_work_order(
+        "wo_xss",
+        "hypothesis:xss",
+        "sqli",
+        mechanism="query input reaches a SQL parser without parameterization",
+    )
+
+    _normalize_node_contract(
+        state,
+        node_id="l2_hypothesis_generation",
+        parsed={"hypotheses": [hypothesis], "work_orders": [order]},
+        envelope={"context_refs": {}},
+        task={},
+        structured_refs={
+            "hypothesis_refs": ("hypothesis:xss",),
+            "work_order_refs": ("wo_xss",),
+        },
+        evidence_ref_ids=("ev-1",),
+    )
+
+    assert state.status == "deferred"
+    assert state.blocker == "host_l2_hypothesis_contract_invalid"
+    problems = {
+        item["ref"]: item["missing"]
+        for item in state.failure_attribution["hypothesis_contract_problems"]
+    }
+    assert problems["wo_xss"] == ["class_mismatch"]

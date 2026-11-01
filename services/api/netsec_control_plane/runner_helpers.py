@@ -50,6 +50,7 @@ from .external_policy import load_tool_policy
 from .evidence_standard import render_evidence_skeleton
 from .class_vocabulary import (
     class_alias,
+    dedupe_family,
     is_known_class,
     is_novel_proof_class,
     is_vulnerability_class,
@@ -1706,13 +1707,39 @@ def _node_output_contract_node_variant(
             "accepted_shapes": {
                 "hypothesis_refs": ["hypothesis:<stable-id>"],
                 "work_order_refs": ["<copy channel_id verbatim from attack_channels>"],
-                "hypotheses": [{"id": "hypothesis:<id>", "title": "...", "rationale": "...", "ttp": "..."}],
+                "hypotheses": [
+                    {
+                        "id": "hypothesis:<stable-id>",
+                        "title": "...",
+                        "class": "known class or a named target-specific class",
+                        "claim": "the falsifiable vulnerability claim",
+                        "mechanism": "the target-specific causal path that could make the claim true",
+                        "observation_refs": ["exact evidence/channel/finding refs used to form this hypothesis"],
+                        "preconditions": ["facts that must hold before the hypothesis can be tested"],
+                        "expected_effect": "observable effect if the hypothesis is true",
+                        "evidence_shapes": ["observable evidence needed, e.g. differential/readback/callback/browser_execution"],
+                        "falsification_criteria": ["observable result that would refute the hypothesis"],
+                        "capability_requirements": ["generic capabilities needed, e.g. authenticated_session/response_comparison"],
+                        "confidence": 0.0,
+                        "rationale": "...",
+                        "ttp": "...",
+                    }
+                ],
                 "work_orders": [
                     {
                         "id": "<copy channel_id verbatim from attack_channels>",
-                        "category": "known class|novel class (novel requires mechanism)",
+                        "hypothesis_id": "copy the exact hypothesis id this order tests",
+                        "category": "known class or a named target-specific class",
+                        "mechanism": "copy or refine the hypothesis mechanism",
+                        "observation_refs": ["exact source observation refs"],
+                        "preconditions": ["facts that must be established before the bounded experiment"],
+                        "expected_effect": "observable effect that distinguishes true from false",
+                        "evidence_shapes": ["evidence needed to support or refute the claim"],
+                        "falsification_criteria": ["observable result that would refute the claim"],
+                        "capability_requirements": ["generic capabilities needed; tools are selected from the live catalog"],
+                        "confidence": 0.0,
                         "objective": "...",
-                        "validation_strategy": "tool/mode + exact target",
+                        "validation_strategy": "bounded capability-directed experiment; name the initial tool/mode and exact target",
                         "channel_id": "<copy channel_id verbatim from attack_channels; this is the identity, never invent one>",
                         "channel_url": "exact URL from attack_channels when validating a web channel",
                     }
@@ -1720,14 +1747,23 @@ def _node_output_contract_node_variant(
             },
             "channel_work_order_requirement": (
                 "Every attack_channel handed off from Stage 1 (channel_type/url/param/method) must be covered by at "
-                "least one work_order whose channel_finding_id or channel_url matches it and whose validation_strategy "
-                "names the concrete tool and required mode (sqlmap_safe_probe for sqli, nuclei_safe_templates for "
-                "known_cve/fingerprint, burp_active_scan for interactive analysis, curl_http_probe for header/reflection "
-                "checks, ffuf_content_discovery for content paths). A channel without a matching work order is a "
-                "contract failure and the node must retry with the missing channel explicitly addressed."
+                "least one work_order whose channel_finding_id or channel_url matches it. The work_order must carry "
+                "the hypothesis's mechanism, preconditions, expected effect, evidence shapes, falsification criteria "
+                "and capability requirements. This contract is class-neutral: it does not prescribe a tool sequence "
+                "for a vulnerability class, and the executing agent must be able to choose or replace tools based on "
+                "the observed mechanism and evidence. A channel without a matching work order is a contract failure."
             )
             if channels
             else None,
+            "hypothesis_contract_requirement": (
+                "Each hypothesis and work_order must be independently interpretable and falsifiable. Require a stable "
+                "id, concrete vulnerability class, target-specific mechanism, observation refs, preconditions, "
+                "expected effect, evidence shapes, falsification criteria, capability requirements and numeric "
+                "confidence in [0,1]. A class outside the fixed vocabulary is allowed only when its mechanism is "
+                "explicit; unclassified/unknown/other are never proof classes. Do not turn an observation, technology "
+                "fingerprint or reachability fact into a vulnerability claim without a stated mechanism. This contract "
+                "is class-neutral: it does not prescribe a tool sequence for a vulnerability class."
+            ),
             "work_order_category_requirement": (
                 "Every work_order MUST declare `category` as a concrete vulnerability class. A generic objective or "
                 "next_action that mentions several classes does not cover them; emit one structured work_order per "
@@ -5387,6 +5423,165 @@ def _work_order_hypothesis_contract_problems(
     return tuple(problems)
 
 
+def _first_contract_text(row: Mapping[str, Any], keys: Sequence[str]) -> str:
+    return next(
+        (
+            str(row.get(key) or "").strip()
+            for key in keys
+            if str(row.get(key) or "").strip()
+        ),
+        "",
+    )
+
+
+def _has_contract_items(row: Mapping[str, Any], keys: Sequence[str]) -> bool:
+    return any(
+        item.strip()
+        for key in keys
+        for item in _strings(row.get(key))
+    )
+
+
+def _valid_contract_confidence(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    try:
+        confidence = float(value)
+    except (TypeError, ValueError):
+        return False
+    return 0.0 <= confidence <= 1.0
+
+
+def _hypothesis_class(row: Mapping[str, Any]) -> str:
+    return class_alias(
+        _first_contract_text(
+            row,
+            ("class", "category", "vulnerability_class", "proof_class"),
+        )
+    )
+
+
+def _class_matches_l2_category(class_name: str, category: str) -> bool:
+    """Structural class coverage, never a word match over prose."""
+
+    canonical_class = class_alias(class_name)
+    canonical_category = class_alias(category)
+    if not canonical_class or not canonical_category:
+        return False
+    return (
+        canonical_class == canonical_category
+        or canonical_class in dedupe_family(canonical_category)
+        or canonical_category in dedupe_family(canonical_class)
+    )
+
+
+def _hypothesis_row_contract_problems(
+    row: Mapping[str, Any],
+    *,
+    work_order: bool,
+) -> tuple[str, ...]:
+    """Required facts for a falsifiable hypothesis or executable work order."""
+
+    missing: list[str] = []
+    id_keys = (
+        ("id", "hypothesis_id", "work_order_id", "ref")
+        if work_order
+        else ("id", "hypothesis_id", "ref")
+    )
+    if not _first_contract_text(row, id_keys):
+        missing.append("id")
+    proof_class = _hypothesis_class(row)
+    if not proof_class:
+        missing.append("class")
+    elif not is_vulnerability_class(proof_class) and not is_novel_proof_class(proof_class):
+        missing.extend(("class", "mechanism"))
+    if not _first_contract_text(row, ("mechanism", "attack_mechanism", "causal_mechanism")):
+        missing.append("mechanism")
+    if not _has_contract_items(
+        row,
+        ("observation_refs", "source_observation_refs", "evidence_refs", "evidence_ids"),
+    ):
+        missing.append("observation_refs")
+    if not _has_contract_items(row, ("preconditions", "required_conditions")):
+        missing.append("preconditions")
+    if not _first_contract_text(
+        row,
+        ("expected_effect", "expected_observation", "expected_result"),
+    ):
+        missing.append("expected_effect")
+    if not _has_contract_items(
+        row,
+        ("evidence_shapes", "required_evidence_shapes"),
+    ):
+        missing.append("evidence_shapes")
+    if not _has_contract_items(
+        row,
+        ("falsification_criteria", "falsification", "falsifiers"),
+    ):
+        missing.append("falsification_criteria")
+    if not _has_contract_items(
+        row,
+        ("capability_requirements", "required_capabilities"),
+    ):
+        missing.append("capability_requirements")
+    if not _valid_contract_confidence(row.get("confidence")):
+        missing.append("confidence")
+    if work_order:
+        if not _first_contract_text(row, ("hypothesis_id", "hypothesis_ref")):
+            missing.append("hypothesis_id")
+        if not _first_contract_text(row, ("objective", "goal")):
+            missing.append("objective")
+        if not _first_contract_text(row, ("validation_strategy", "experiment", "strategy")):
+            missing.append("validation_strategy")
+    return tuple(dict.fromkeys(missing))
+
+
+def _l2_hypothesis_contract_problems(
+    hypotheses: Sequence[dict[str, Any]],
+    work_orders: Sequence[dict[str, Any]],
+) -> dict[str, tuple[str, ...]]:
+    """Return every row that is not independently falsifiable and executable."""
+
+    by_id: dict[str, dict[str, Any]] = {}
+    problems: dict[str, tuple[str, ...]] = {}
+    for index, hypothesis in enumerate(hypotheses, start=1):
+        ref = (
+            _first_contract_text(hypothesis, ("id", "hypothesis_id", "ref"))
+            or f"hypothesis[{index}]"
+        )
+        row_problems = _hypothesis_row_contract_problems(hypothesis, work_order=False)
+        if row_problems:
+            problems[ref] = row_problems
+        if _first_contract_text(hypothesis, ("id", "hypothesis_id", "ref")):
+            by_id[ref] = hypothesis
+    for index, order in enumerate(work_orders, start=1):
+        ref = (
+            _first_contract_text(
+                order,
+                ("id", "work_order_id", "work_order_ref", "ref"),
+            )
+            or f"work_order[{index}]"
+        )
+        row_problems = list(
+            _hypothesis_row_contract_problems(order, work_order=True)
+        )
+        hypothesis_id = _first_contract_text(
+            order,
+            ("hypothesis_id", "hypothesis_ref"),
+        )
+        linked = by_id.get(hypothesis_id)
+        if hypothesis_id and linked is None:
+            row_problems.append("hypothesis_id")
+        if linked is not None:
+            linked_class = _hypothesis_class(linked)
+            order_class = _hypothesis_class(order)
+            if linked_class and order_class and linked_class != order_class:
+                row_problems.append("class_mismatch")
+        if row_problems:
+            problems[ref] = tuple(dict.fromkeys(row_problems))
+    return problems
+
+
 def _l3_proof_lane_problems(
     channels: Sequence[dict[str, Any]],
     rows: Sequence[dict[str, Any]],
@@ -7541,8 +7736,8 @@ def _normalize_node_contract(
                 )
                 state.next_action = _localized(
                     envelope,
-                    "请为每个交接通道输出 work_order，并明确验证工具与所需模式（sqlmap/nuclei/burp/curl/ffuf）。",
-                    "Emit one work_order per handed-off channel naming the validation tool and required mode.",
+                    "请为每个交接通道输出工作单，并明确机制、前置条件、证据形态和所需能力。",
+                    "Emit one work order per handed-off channel with its mechanism, preconditions, evidence shapes and required capabilities.",
                 )
                 state.failure_attribution = {
                     **state.failure_attribution,
@@ -7562,31 +7757,80 @@ def _normalize_node_contract(
                 )
                 state.blocker = state.blocker or "host_l2_channels_uncovered"
 
+    if node_id == "l2_hypothesis_generation" and state.status == "completed":
+        hypotheses = _dict_tuple(parsed.get("hypotheses"))
+        work_orders = _dict_tuple(
+            parsed.get("work_orders") or parsed.get("attack_work_orders")
+        )
+        contract_problems = _l2_hypothesis_contract_problems(
+            hypotheses,
+            work_orders,
+        )
+        if contract_problems:
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Host L2 的假设或工作单缺少可证伪、可执行所需的合同字段。",
+                "Host L2 hypotheses or work orders are missing the fields required to make them falsifiable and executable.",
+            )
+            state.next_action = "repair_l2_hypothesis_contract"
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (
+                        *_strings(state.failure_attribution.get("blockers")),
+                        "host_l2_hypothesis_contract_invalid",
+                    )
+                ),
+                "hypothesis_contract_problems": [
+                    {"ref": ref, "missing": list(fields)}
+                    for ref, fields in contract_problems.items()
+                ],
+            }
+            state.repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *state.repair_actions,
+                        "add_mechanism_observations_evidence_and_falsifiers",
+                        "copy_hypothesis_contract_into_work_order",
+                    )
+                )
+            )
+            state.blocker = state.blocker or "host_l2_hypothesis_contract_invalid"
+
     if (
         node_id == "l2_hypothesis_generation"
         and state.status == "completed"
     ):
         work_orders = parsed.get("work_orders") if isinstance(parsed.get("work_orders"), list) else []
         hypotheses = parsed.get("hypotheses") if isinstance(parsed.get("hypotheses"), list) else []
-        work_order_category_text = " ".join(
-            str(value or "")
-            for work_order in work_orders
-            if isinstance(work_order, dict)
-            for key in ("category", "class", "vulnerability_class")
-            for value in (work_order.get(key),)
-        ).lower().replace("_", " ")
-        hypothesis_text = " ".join(
-            str(value or "")
-            for hypothesis in hypotheses
-            if isinstance(hypothesis, dict)
-            for value in hypothesis.values()
-        ).lower()
+        hypothesis_classes = tuple(
+            dict.fromkeys(
+                _hypothesis_class(hypothesis)
+                for hypothesis in hypotheses
+                if isinstance(hypothesis, dict) and _hypothesis_class(hypothesis)
+            )
+        )
+        work_order_classes = tuple(
+            dict.fromkeys(
+                _hypothesis_class(work_order)
+                for work_order in work_orders
+                if isinstance(work_order, dict) and _hypothesis_class(work_order)
+            )
+        )
         missing_category_work_orders = tuple(
             category
-            for category, tokens in l2_category_tokens
+            for category, _tokens in l2_category_tokens
             if category in required_l2_categories
-            if any(token in hypothesis_text for token in tokens)
-            and not any(token in work_order_category_text for token in tokens)
+            if any(
+                _class_matches_l2_category(class_name, category)
+                for class_name in hypothesis_classes
+            )
+            and not any(
+                _class_matches_l2_category(class_name, category)
+                for class_name in work_order_classes
+            )
         )
         no_surface_text = " ".join(
             str(value or "")
@@ -7616,14 +7860,15 @@ def _normalize_node_contract(
         )
         missing_category_coverage = tuple(
             category
-            for category, tokens in l2_category_tokens
+            for category, _tokens in l2_category_tokens
             if category in required_l2_categories
             if (authenticated_surface_ready or web_surface_ready)
             and not any(
-                token in text
-                for text in (hypothesis_text, work_order_category_text, no_surface_text)
-                for token in tokens
+                _class_matches_l2_category(class_name, category)
+                for class_name in (*hypothesis_classes, *work_order_classes)
             )
+            and category.replace("_", " ") not in no_surface_text
+            and category not in no_surface_text
         )
         missing_categories = tuple(
             dict.fromkeys((*missing_category_work_orders, *missing_category_coverage))
