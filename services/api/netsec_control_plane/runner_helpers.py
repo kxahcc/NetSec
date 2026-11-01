@@ -7656,6 +7656,22 @@ def _normalize_node_contract(
     if node_id == "web_attack_channel_review" and state.status == "completed":
         channels = _envelope_attack_channels(envelope)
         work_orders = list(parsed.get("work_orders")) if isinstance(parsed.get("work_orders"), list) else []
+        objective_scope = ObjectiveScope.parse(
+            envelope_scope_refs.get("objectives")
+            or envelope_scope_refs.get("objective")
+        )
+        out_of_scope_classes = tuple(
+            dict.fromkeys(
+                _hypothesis_class(order)
+                for order in work_orders
+                if isinstance(order, dict)
+                and _hypothesis_class(order)
+                and objective_scope.explicit
+                and not objective_scope.allows_execution(
+                    _hypothesis_class(order)
+                )
+            )
+        )
         missing_channels = _uncovered_attack_channels(
             tuple(channel for channel in channels if isinstance(channel, dict)),
             [order for order in work_orders if isinstance(order, dict)],
@@ -7684,9 +7700,41 @@ def _normalize_node_contract(
                 problems = _work_order_hypothesis_contract_problems(channel, order)
                 if problems:
                     contract_problems[channel_id or finding_id or str(channel.get("url") or "?")] = problems
-        if missing_channels or contract_problems:
+        if missing_channels or contract_problems or out_of_scope_classes:
             state.status = "deferred"
-            if missing_channels:
+            if out_of_scope_classes and not missing_channels:
+                state.summary = _localized(
+                    envelope,
+                    "Host Web 通道审查生成了操作员目标之外的漏洞类别工作单。",
+                    "Host Web channel review emitted work orders outside the operator objective.",
+                )
+                state.next_action = "remove_out_of_scope_work_orders"
+                state.blocker = (
+                    state.blocker
+                    or f"web_review_objective_out_of_scope:{out_of_scope_classes[0]}"
+                )
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings(
+                        (
+                            *_strings(state.failure_attribution.get("blockers")),
+                            *(
+                                f"web_review_objective_out_of_scope:{category}"
+                                for category in out_of_scope_classes
+                            ),
+                        )
+                    ),
+                }
+                state.repair_actions = list(
+                    _dedupe_strings(
+                        (
+                            *state.repair_actions,
+                            "remove_out_of_scope_work_orders",
+                        )
+                    )
+                )
+            elif missing_channels:
                 state.summary = _localized(
                     envelope,
                     "Host Web 通道审查没有为每个交接通道生成 work order。",

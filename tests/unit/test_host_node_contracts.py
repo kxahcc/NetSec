@@ -259,6 +259,70 @@ def test_web_channel_review_accepts_a_verbatim_hypothesis_contract() -> None:
     assert state.blocker == ""
 
 
+def test_web_channel_review_rejects_work_orders_outside_the_objective() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    parsed = {
+        "work_orders": [
+            {
+                "id": "wo_sqli",
+                "channel_finding_id": "candidate:sqli",
+                "category": "sqli",
+                "channel_url": "http://target.test/item?id=1",
+                "validation_strategy": "bounded response comparison",
+            },
+            {
+                "id": "wo_xss",
+                "channel_finding_id": "candidate:xss",
+                "category": "xss",
+                "channel_url": "http://target.test/comment",
+                "validation_strategy": "browser execution check",
+            },
+        ]
+    }
+
+    _normalize_node_contract(
+        state,
+        node_id="web_attack_channel_review",
+        parsed=parsed,
+        envelope={
+            "context_refs": {
+                "scope": {
+                    "objectives": (
+                        "Prove SQL injection. Authentication is a prerequisite. "
+                        "Do not test XSS or other unrelated classes."
+                    )
+                },
+                "attack_channels": [
+                    {
+                        "finding_id": "candidate:sqli",
+                        "channel_id": "channel:sqli",
+                        "category": "sqli",
+                        "url": "http://target.test/item?id=1",
+                        "method": "GET",
+                        "param": "id",
+                    }
+                ],
+            }
+        },
+        task={},
+        structured_refs={"work_order_refs": ("wo_sqli", "wo_xss")},
+        evidence_ref_ids=(),
+    )
+
+    assert state.status == "deferred"
+    assert state.blocker == "web_review_objective_out_of_scope:xss"
+    assert "remove_out_of_scope_work_orders" in state.repair_actions
+
+
 def test_l2_web_surface_requires_structured_class_work_orders() -> None:
     state = _FinalResponseState(
         status="completed",

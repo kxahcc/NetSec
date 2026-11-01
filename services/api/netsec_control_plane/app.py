@@ -474,6 +474,7 @@ _duplicate_host_action_request_ids,
     _host_runs_signature,
     _host_stage_accepted_evidence_judgement_refs,
     _host_stage_attack_channels,
+    _filter_host_stage_refs_to_objective_channels,
     _host_stage_autonomy_mode,
     _host_stage_blockers,
     _host_stage_checkpoint_refs,
@@ -9854,6 +9855,17 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         and target_asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
     )
     attack_channels = _host_stage_attack_channels(host_run, events, store=active_store)
+    objective_scope = ObjectiveScope.parse(
+        getattr(host_run.handoff.scope_snapshot, "objectives", "")
+    )
+    if objective_scope.explicit:
+        work_order_refs, hypothesis_refs = (
+            _filter_host_stage_refs_to_objective_channels(
+                work_order_refs,
+                hypothesis_refs,
+                attack_channels,
+            )
+        )
     lane_requirements = proof_lane_requirements(attack_channels)
     lane_workboard = build_lane_workboard(
         attack_channels,

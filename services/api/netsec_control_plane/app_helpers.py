@@ -9003,6 +9003,12 @@ def _host_stage_attack_channels(
                     "source": "module_index_href",
                 }
             )
+    if objective_scope.explicit:
+        channels = [
+            channel
+            for channel in channels
+            if objective_scope.allows_execution(channel.get("category"))
+        ]
     for channel in channels:
         lane = proof_lane_for_class(channel.get("category"))
         channel["proof_lane_id"] = lane.lane_id
@@ -9014,6 +9020,36 @@ def _host_stage_attack_channels(
         channel["requires_l4"] = lane.requires_l4
         channel["requires_l5"] = lane.requires_l5
     return tuple(channels)
+
+
+def _filter_host_stage_refs_to_objective_channels(
+    work_order_refs: tuple[str, ...],
+    hypothesis_refs: tuple[str, ...],
+    channels: tuple[dict[str, Any], ...],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Drop historical refs whose channels were excluded by the objective."""
+
+    channel_ids = {
+        str(channel.get(key) or "").strip()
+        for channel in channels
+        for key in ("channel_id", "finding_id")
+        if str(channel.get(key) or "").strip()
+    }
+    hypothesis_ids = {
+        str(channel.get("hypothesis_id") or "").strip()
+        for channel in channels
+        if str(channel.get("hypothesis_id") or "").strip()
+    }
+    return (
+        tuple(
+            ref for ref in work_order_refs
+            if str(ref or "").strip() in channel_ids
+        ),
+        tuple(
+            ref for ref in hypothesis_refs
+            if str(ref or "").strip() in hypothesis_ids
+        ),
+    )
 
 
 def spawn_subagent_fanout(

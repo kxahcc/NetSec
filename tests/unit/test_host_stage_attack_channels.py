@@ -13,6 +13,7 @@ for sub in ("packages/contracts", "services/agent-framework", "services/web-inte
 
 from netsec_control_plane import app_helpers  # noqa: E402
 from netsec_control_plane.app_helpers import (  # noqa: E402
+    _filter_host_stage_refs_to_objective_channels,
     _host_stage_attack_channels,
     _host_stage_hypothesis_refs,
     _observed_path_module,
@@ -120,6 +121,51 @@ def test_explicit_objective_filters_executable_channels() -> None:
 
     assert {channel["category"] for channel in channels} == {"auth", "sqli"}
     assert all(channel["category"] != "xss" for channel in channels)
+
+
+def test_explicit_objective_filters_later_unclassified_surface_and_work_orders() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-objective-surface",
+        run_id="run-objective-surface",
+        handoff=SimpleNamespace(
+            hypotheses=(),
+            asm_hypotheses=(),
+            scope_snapshot=SimpleNamespace(
+                lab_profile_ref="",
+                objectives=(
+                    "Prove SQL injection. Authentication is a prerequisite. "
+                    "Do not test XSS, CSRF, file upload, or other unrelated classes."
+                ),
+            ),
+        ),
+    )
+
+    channels = _channels(
+        host_run,
+        _store(("/admin/", "/vulnerabilities/xss_r/", "/vulnerabilities/exec/")),
+    )
+
+    assert channels == []
+
+
+def test_historical_out_of_scope_refs_are_removed_from_the_host_state() -> None:
+    channels = (
+        {
+            "channel_id": "obligation:sqli",
+            "finding_id": "work_order:sqli",
+            "hypothesis_id": "hypothesis:sqli",
+            "category": "sqli",
+        },
+    )
+
+    work_orders, hypotheses = _filter_host_stage_refs_to_objective_channels(
+        ("work_order:sqli", "work_order:xss"),
+        ("hypothesis:sqli", "hypothesis:xss"),
+        channels,
+    )
+
+    assert work_orders == ("work_order:sqli",)
+    assert hypotheses == ("hypothesis:sqli",)
 
 
 def test_a_target_with_its_own_layout_yields_candidates_without_a_lab_profile():
