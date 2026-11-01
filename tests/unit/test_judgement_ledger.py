@@ -19,6 +19,7 @@ from netsec_control_plane.judgement_ledger import (
     DEPTH_L3,
     DEPTH_L5,
     MISSING_BASELINE_PAIR,
+    MISSING_CLASS_UNSTATED,
     MISSING_COUNTEREXAMPLE,
     MISSING_PLATFORM_JUDGEMENT,
     MISSING_TARGET_BOUND_REF,
@@ -229,6 +230,294 @@ def test_refuted_requires_a_counterexample() -> None:
     counter_record = with_counterexample.record_for_evidence("ev_neg2")
     assert counter_record is not None
     assert counter_record.status == STATUS_REFUTED
+
+
+def test_absence_of_evidence_is_not_a_reproducible_counterexample() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_absence",
+                judgements=[
+                    {
+                        "claim": "login SQL injection",
+                        "evidence_ref": "ev_absence",
+                        "status": "refuted",
+                        "counterexample": (
+                            "no differential was captured and no timing baseline "
+                            "was recorded; absence of evidence is not a refutation"
+                        ),
+                        "reason": "the bounded probes did not reproduce the effect",
+                    }
+                ],
+            ),
+        )
+    )
+    record = ledger.record_for_evidence("ev_absence")
+
+    assert record is not None
+    assert record.status == STATUS_INCONCLUSIVE
+    assert MISSING_COUNTEREXAMPLE in record.missing
+
+
+def test_conditional_or_unobserved_chinese_text_is_not_a_counterexample() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_conditional_zh",
+                judgements=[
+                    {
+                        "claim": "认证绕过",
+                        "class": "auth_bypass",
+                        "evidence_ref": "ev_conditional_zh",
+                        "status": "refuted",
+                        "counterexample": (
+                            "若绕过载荷返回 index.php 则可确认；"
+                            "本轮尚未取得登录后页面回读，因此不能否定。"
+                        ),
+                        "reason": "未完成对照实验",
+                    }
+                ],
+            ),
+        )
+    )
+    record = ledger.record_for_evidence("ev_conditional_zh")
+
+    assert record is not None
+    assert record.status == STATUS_INCONCLUSIVE
+
+
+def test_a_claim_text_with_one_class_becomes_a_typed_finding() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_sqli_text",
+                judgements=[
+                    {
+                        "claim": "SQL injection in the id parameter",
+                        "evidence_ref": "ev_sqli_text",
+                        "status": "accepted",
+                        "evidence_shape": "differential",
+                        "target": "http://target.test/item?id=1",
+                    }
+                ],
+            ),
+        )
+    )
+    record = ledger.record_for_evidence("ev_sqli_text")
+
+    assert record is not None
+    assert record.claim_class == "sqli"
+    assert record.claim_kind == "finding"
+
+
+def test_claim_text_naming_multiple_classes_stays_ambiguous() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_multi_class",
+                judgements=[
+                    {
+                        "claim": "SQL injection, XSS and CSRF may affect this form",
+                        "evidence_ref": "ev_multi_class",
+                        "status": "needs_evidence",
+                    }
+                ],
+            ),
+        )
+    )
+    record = ledger.record_for_evidence("ev_multi_class")
+
+    assert record is not None
+    assert record.claim_class == ""
+    assert MISSING_CLASS_UNSTATED in record.missing
+
+
+def test_same_class_and_target_coalesce_across_retry_turns() -> None:
+    events = (
+        _turn(
+            ref_id="command_primitive:sqli-a",
+            evidence_ref="ev_sqli_a",
+            judgements=[
+                {
+                    "claim": "SQL injection on id",
+                    "class": "sqli",
+                    "target": "http://target.test/item",
+                    "evidence_ref": "ev_sqli_a",
+                    "status": "needs_evidence",
+                }
+            ],
+        ),
+        _turn(
+            ref_id="command_primitive:sqli-b",
+            evidence_ref="ev_sqli_b",
+            judgements=[
+                {
+                    "claim": "the id parameter can inject SQL",
+                    "category": "sql_injection",
+                    "target": "http://target.test/item",
+                    "evidence_ref": "ev_sqli_b",
+                    "status": "inconclusive",
+                }
+            ],
+        ),
+    )
+
+    ledger = ledger_from_events(events)
+    sqli_records = [
+        record
+        for record in ledger.records.values()
+        if record.claim_class in {"sqli", "sql_injection"}
+        and record.target == "http://target.test/item"
+    ]
+
+    assert len(sqli_records) == 1
+    assert sqli_records[0].claim_id_source == "semantic"
+
+
+def test_chinese_class_name_is_typed_without_target_specific_words() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_sqli_zh",
+                judgements=[
+                    {
+                        "claim": "id 参数存在 SQL注入（数据库错误回显）",
+                        "target": "http://target.test/item",
+                        "evidence_ref": "ev_sqli_zh",
+                        "status": "needs_evidence",
+                        "evidence_shape": "differential",
+                    }
+                ],
+            ),
+        )
+    )
+    record = ledger.record_for_evidence("ev_sqli_zh")
+
+    assert record is not None
+    assert record.claim_class == "sqli"
+    assert record.claim_kind == "finding"
+
+
+def test_explicit_observation_cannot_hide_a_typed_differential_finding() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_explicit_mismatch",
+                judgements=[
+                    {
+                        "claim": "SQL injection in the id parameter",
+                        "claim_kind": "observation",
+                        "class": "sqli",
+                        "target": "http://target.test/item?id=1",
+                        "evidence_ref": "ev_explicit_mismatch",
+                        "status": "confirmed",
+                        "evidence_shape": "differential",
+                    }
+                ],
+            ),
+        )
+    )
+    record = ledger.record_for_evidence("ev_explicit_mismatch")
+
+    assert record is not None
+    assert record.claim_kind == "finding"
+
+
+def test_envelope_level_target_binding_binds_a_finding_without_restating_url() -> None:
+    turn = _turn(
+        evidence_ref="ev_envelope_bound",
+        judgements=[
+            {
+                "claim": "SQL injection in the id parameter",
+                "class": "sqli",
+                "evidence_ref": "ev_envelope_bound",
+                "status": "confirmed",
+                "evidence_shape": "differential",
+            }
+        ],
+    )
+    turn.payload["tool_result_envelopes"] = [
+        {
+            "target_binding": {"url": "http://target.test/item"},
+            "evidence_refs": [{"evidence_id": "ev_envelope_bound"}],
+        }
+    ]
+
+    ledger = ledger_from_events((turn,))
+    record = ledger.record_for_evidence("ev_envelope_bound")
+
+    assert record is not None
+    assert record.target == "http://target.test/item"
+
+
+def test_envelope_request_arguments_bind_evidence_without_target_binding() -> None:
+    turn = _turn(
+        evidence_ref="ev_call_bound",
+        judgements=[
+            {
+                "claim": "SQL injection in the id parameter",
+                "class": "sqli",
+                "evidence_ref": "ev_call_bound",
+                "status": "confirmed",
+                "evidence_shape": "differential",
+            }
+        ],
+    )
+    turn.payload["tool_calls"] = [
+        {
+            "result_envelope_id": "toolenv_call_bound",
+            "arguments": {"url": "http://target.test/item?id=1"},
+        }
+    ]
+    turn.payload["tool_result_envelopes"] = [
+        {
+            "envelope_id": "toolenv_call_bound",
+            "request_arguments": {"url": "http://target.test/item?id=1"},
+            "evidence_refs": [{"evidence_id": "ev_call_bound"}],
+        }
+    ]
+
+    ledger = ledger_from_events((turn,))
+    record = ledger.record_for_evidence("ev_call_bound")
+
+    assert record is not None
+    assert record.target == "http://target.test/item?id=1"
+
+
+def test_mapping_events_use_the_same_target_and_shape_indexes() -> None:
+    event = {
+        "event_type": "agent_runtime.tool_loop_turn_recorded",
+        "created_at": "2026-09-15T00:00:00Z",
+        "payload": {
+            "task_id": "task-map",
+            "evidence_judgements": [
+                {
+                    "claim": "SQL injection in id",
+                    "class": "sqli",
+                    "evidence_ref": "ev_mapping",
+                    "status": "confirmed",
+                    "evidence_shape": "differential",
+                }
+            ],
+            "tool_result_envelopes": [
+                {
+                    "target_binding": {"url": "http://target.test/map"},
+                    "evidence_refs": [
+                        {
+                            "evidence_id": "ev_mapping",
+                            "target_binding": {"url": "http://target.test/map"},
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+
+    record = ledger_from_events((event,)).record_for_evidence("ev_mapping")
+
+    assert record is not None
+    assert record.target == "http://target.test/map"
+    assert record.evidence_shapes == ("differential",)
 
 
 def test_version_only_evidence_cannot_confirm() -> None:
