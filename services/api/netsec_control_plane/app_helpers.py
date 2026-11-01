@@ -295,6 +295,7 @@ from .channel_journal import (
     ChannelJournalStore,
 )
 from .class_vocabulary import class_alias, is_vulnerability_class, normalize_class_token
+from .objective_scope import ObjectiveScope
 from .claim_registry import (
     judge_decision_channel_id,
     judge_decision_class,
@@ -9031,14 +9032,11 @@ def spawn_subagent_fanout(
     allowed_categories: frozenset[str] | None = None
     try:
         scope_snapshot_id = str(getattr(host_run.handoff.scope_snapshot, "snapshot_id", "") or "")
-        scope_objectives = str(getattr(host_run.handoff.scope_snapshot, "objectives", "") or "")
-        if scope_objectives:
-            from .runner_helpers import l2_required_categories
-
-            allowed_categories = frozenset(
-                class_alias(category)
-                for category in l2_required_categories(scope_objectives)
-            )
+        objective_scope = ObjectiveScope.parse(
+            getattr(host_run.handoff.scope_snapshot, "objectives", "")
+        )
+        if objective_scope.raw:
+            allowed_categories = objective_scope.completion_categories
     except Exception:  # noqa: BLE001 - best-effort
         pass
     requests = build_subagent_fanout_requests_from_channels(

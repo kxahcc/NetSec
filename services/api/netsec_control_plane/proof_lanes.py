@@ -45,9 +45,17 @@ _LANES: tuple[ProofLane, ...] = (
     ProofLane(
         lane_id="web.sqli",
         classes=("sqli",),
-        candidate_tools=("sqlmap_safe_probe", "curl_http_probe"),
+        candidate_tools=(
+            "sqlmap_safe_probe",
+            "curl_http_probe",
+            "http_intruder",
+            "http_replay_workflow",
+            "web_login_form",
+        ),
         evidence_shapes=("differential", "readback", "timing"),
         proof_steps=(
+            "establish_authenticated_session_if_required",
+            "capture_csrf_token_if_required",
             "establish_baseline",
             "send_bounded_probe",
             "bind_response_delta",

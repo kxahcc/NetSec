@@ -50,6 +50,7 @@ from .external_policy import load_tool_policy
 from .evidence_standard import render_evidence_skeleton
 from .class_vocabulary import class_alias, is_known_class, is_vulnerability_class
 from .context_planner import _required_tool_ids
+from .objective_scope import CATEGORY_TOKENS, ObjectiveScope
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
 from .proof_lanes import proof_lane_for_class, proof_lane_plan, proof_lane_stage_plan
 from .route_health import RouteHealthRegistry
@@ -538,64 +539,13 @@ def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, 
         "per_run_token_budget": min(existing, max_tokens) if existing > 0 else max_tokens,
     }
 MAX_CONTRACT_AUTO_RETRIES = 3
-_L2_CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("sql_injection", ("sqli", "sql injection")),
-    ("command_injection", ("command injection", "rce", "exec")),
-    ("xss", ("xss", "cross-site scripting")),
-    ("path_traversal", ("file inclusion", "lfi", "path traversal")),
-    ("file_upload", ("file upload", "upload")),
-    ("auth", ("auth", "authentication", "credential", "session", "login")),
-    ("csrf", ("csrf",)),
-    ("access_control", ("access control", "idor", "authorization")),
-)
-
-
 def l2_required_categories(scope_objectives: Any) -> frozenset[str]:
     """Categories L2 must cover, narrowed by an explicit operator objective."""
 
-    text = " ".join(str(scope_objectives or "").lower().split())
-    affirmative_sentences: list[str] = []
-    for sentence in re.split(r"(?<=[.!?;。；\n])\s*", text):
-        trimmed = sentence.strip()
-        if not trimmed:
-            continue
-        if any(
-            marker in trimmed
-            for marker in (
-                "do not",
-                "don't",
-                "avoid",
-                "not a vulnerability objective",
-                "unrelated class",
-                "other vulnerability class",
-                "prerequisite",
-                "非漏洞目标",
-                "不是漏洞",
-                "无关",
-                "前置",
-            )
-        ):
-            continue
-        for marker in ("不测试", "不要测试", "避免"):
-            index = trimmed.find(marker)
-            if index >= 0:
-                trimmed = trimmed[:index].strip()
-        if trimmed:
-            affirmative_sentences.append(trimmed)
-    text = " ".join(affirmative_sentences)
-    if not text:
-        return frozenset(category for category, _tokens in _L2_CATEGORY_TOKENS)
-    named = {
-        category
-        for category, tokens in _L2_CATEGORY_TOKENS
-        if any(
-            re.search(rf"\b{re.escape(token)}(?:s|es)?\b", text)
-            for token in tokens
-        )
-    }
-    return frozenset(named) if named else frozenset(
-        category for category, _tokens in _L2_CATEGORY_TOKENS
-    )
+    scope = ObjectiveScope.parse(scope_objectives)
+    if scope.explicit:
+        return scope.required_categories
+    return frozenset(category for category, _tokens in CATEGORY_TOKENS)
 MAX_ARTIFACT_READS = 3
 MAX_RESOURCE_READS_PER_TASK = 15
 ROUTE_HEALTH_REGISTRY = RouteHealthRegistry()
@@ -2135,7 +2085,10 @@ def _node_output_contract_node_variant(
                 "Validate EVERY attack_channel listed in context_refs (including L2 work orders): "
                 "for authenticated HTTP channels use curl_http_probe or sqlmap_safe_probe so the runtime "
                 "can attach the recorded browser session; do not use kali_bash_exec to reconstruct login "
-                "or cookie jars. For sqli channels run sqlmap_safe_probe or a bounded curl request pair; "
+                "or cookie jars. For sqli channels, reuse the recorded session, capture a current "
+                "per-session CSRF token when the form requires one, and run sqlmap_safe_probe (pass "
+                "csrf_token_field/csrf_url for token refresh) or a bounded request pair against the "
+                "exact parameter; a stale-token rejection is not a SQLi verdict; "
                 "for xss/path_traversal run bounded request pairs or browser_verify; for upload channels "
                 "use curl_http_probe with multipart_fields and multipart_file, then read the uploaded "
                 "resource back; for auth channels query credential_candidate_query, then use "
@@ -7311,14 +7264,7 @@ def _enforce_proof_identity_contract(
     context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
     scope = context_refs.get("scope") if isinstance(context_refs.get("scope"), dict) else {}
     scope_objectives = str((scope or {}).get("objectives") or "")
-    objective_categories = (
-        frozenset(
-            class_alias(category)
-            for category in l2_required_categories(scope_objectives)
-        )
-        if scope_objectives
-        else None
-    )
+    objective_categories = ObjectiveScope.parse(scope_objectives).completion_categories
     out_of_scope_refs: set[str] = set()
     for row in rows:
         token = ref_token(row)
@@ -7420,7 +7366,7 @@ def _normalize_node_contract(
     available_evidence_ref_ids: frozenset[str] | set[str] = frozenset(),
 ) -> None:
     """Apply node-id-specific contract checks to the shared state."""
-    l2_category_tokens = _L2_CATEGORY_TOKENS
+    l2_category_tokens = CATEGORY_TOKENS
     envelope_context_refs = (
         envelope.get("context_refs")
         if isinstance(envelope.get("context_refs"), dict)

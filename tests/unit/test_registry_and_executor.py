@@ -2746,6 +2746,8 @@ def test_sqlmap_adapter_accepts_authenticated_request_context() -> None:
             "data": "username=admin&password=pass&user_token=abc",
             "cookie": "PHPSESSID=deadbeef; security=low",
             "headers": "X-Requested-With: XMLHttpRequest",
+            "csrf_token_field": "user_token",
+            "csrf_url": "http://target/login.php",
             "level": 1,
             "risk": 1,
         },
@@ -2755,6 +2757,8 @@ def test_sqlmap_adapter_accepts_authenticated_request_context() -> None:
     assert "--data" in argv and "username=admin" in argv[argv.index("--data") + 1]
     assert "--cookie" in argv and "PHPSESSID=deadbeef" in argv[argv.index("--cookie") + 1]
     assert "--headers" in argv
+    assert "--csrf-token" in argv and "user_token" in argv
+    assert "--csrf-url" in argv and "http://target/login.php" in argv
     # cookie is redacted from display
     display = " ".join(plan.display_argv)
     assert "PHPSESSID=deadbeef" not in display

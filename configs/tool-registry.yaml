@@ -2127,11 +2127,13 @@ tools:
       data: optional_string
       cookie: optional_string
       headers: optional_string
+      csrf_token_field: optional_string
+      csrf_url: optional_url
       level: optional_integer
       risk: optional_integer
       timeout_seconds: optional_integer
     output_parser: generic_command_summary
-    notes: SQL injection validation adapter. Pass method/data/cookie/headers so authenticated and CSRF-protected forms can be expressed; high-risk options should be explicit so PolicyEngine can classify them; safe_mode blocks target control, manual_review gates, open_mode allows scoped execution with evidence/audit.
+    notes: SQL injection validation adapter. Pass method/data/cookie/headers so authenticated forms can be expressed. For a per-session CSRF form, pass csrf_token_field and csrf_url so sqlmap refreshes the token instead of replaying a stale value; high-risk options should be explicit so PolicyEngine can classify them; safe_mode blocks target control, manual_review gates, open_mode allows scoped execution with evidence/audit.
     policy:
       command_template: [sqlmap, "-u", "{url}", "--batch", "--smart", "--level", "{level}", "--risk", "{risk}"]
       max_output_chars: 50000
@@ -2143,6 +2145,8 @@ tools:
         data: ["--data", "{data}"]
         cookie: ["--cookie", "{cookie}"]
         headers: ["--headers", "{headers}"]
+        csrf_token_field: ["--csrf-token", "{csrf_token_field}"]
+        csrf_url: ["--csrf-url", "{csrf_url}"]
         timeout_seconds: ["--timeout", "{timeout_seconds}"]
       secret_fields: [cookie]
       shell_metachar_exempt: [data, cookie, headers]

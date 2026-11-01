@@ -619,7 +619,7 @@ from .app_models import (
     _AppScopedViewCache,
 )
 from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
-from .class_vocabulary import class_alias
+from .objective_scope import ObjectiveScope, scope_obligation_ledger
 from .runner_helpers import (
     MAX_HOST_STAGE_NODE_MODEL_CALLS,
     MAX_HOST_STAGE_NODE_UNCACHED_TOKENS,
@@ -4017,17 +4017,13 @@ def _host_stage_objective_channels(
     model still sees target context while deciding what is in scope.
     """
 
-    scope_objectives = str((state.metadata or {}).get("scope_objectives") or "")
-    if not scope_objectives:
+    scope = ObjectiveScope.parse((state.metadata or {}).get("scope_objectives"))
+    if not scope.raw:
         return tuple(state.attack_channels)
-    objective_categories = {
-        class_alias(category)
-        for category in l2_required_categories(scope_objectives)
-    }
     return tuple(
         channel
         for channel in state.attack_channels
-        if class_alias(str(channel.get("category") or "")) in objective_categories
+        if scope.allows_execution(str(channel.get("category") or ""))
     )
 
 
@@ -4040,20 +4036,10 @@ def _host_stage_channels_for_lane_stage(
     board = state.metadata.get("proof_lane_workboard") if isinstance(state.metadata, dict) else None
     if not isinstance(board, dict) or board.get("schema_version") != "netsec.proof_lane_workboard/1":
         return None
-    scope_objectives = str((state.metadata or {}).get("scope_objectives") or "")
-    objective_categories = (
-        {
-            class_alias(category)
-            for category in l2_required_categories(scope_objectives)
-        }
-        if scope_objectives
-        else None
-    )
+    scope = ObjectiveScope.parse((state.metadata or {}).get("scope_objectives"))
 
     def _objective_allows(channel: Mapping[str, Any]) -> bool:
-        return not objective_categories or class_alias(
-            str(channel.get("category") or "")
-        ) in objective_categories
+        return scope.allows_execution(str(channel.get("category") or ""))
 
     eligible: set[str] = set()
     for item in board.get("items") or ():
@@ -9242,13 +9228,12 @@ def _host_stage_agent_execution_envelope(
         )
         judgement_queue: list[dict[str, Any]] = []
         seen_queue_ids: set[str] = set()
-        objective_categories = {
-            class_alias(category)
-            for category in l2_required_categories((state.metadata or {}).get("scope_objectives"))
-        }
+        objective_scope = ObjectiveScope.parse(
+            (state.metadata or {}).get("scope_objectives")
+        )
 
         def _objective_allows(category: str) -> bool:
-            return not objective_categories or class_alias(category) in objective_categories
+            return objective_scope.allows_completion(category)
 
         def _queue_row(
             *,
@@ -9890,6 +9875,9 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
             "scope_objectives": str(
                 getattr(host_run.handoff.scope_snapshot, "objectives", "") or ""
             ),
+            "objective_scope": ObjectiveScope.parse(
+                getattr(host_run.handoff.scope_snapshot, "objectives", "")
+            ).to_payload(),
             "requires_web_channel_review": requires_web_channel_review,
             "recovery_latest_phase": recovery.flow.latest_phase,
             "latest_checkpoint": recovery.flow.latest_checkpoint,
@@ -18095,23 +18083,23 @@ def _host_report_recovery_completion_gate(
             event_dicts.append(dict(event))
     try:
         from .workspace_state_engine import load_definitions, workspace_completion_advisory
+        from .obligation_runtime import close_state, obligation_ledger_from_events
 
-        scope_objectives = str(
-            (getattr(stage_state, "metadata", None) or {}).get("scope_objectives") or ""
+        scope = ObjectiveScope.parse(
+            (getattr(stage_state, "metadata", None) or {}).get("scope_objectives")
         )
-        allowed_categories = (
-            frozenset(
-                class_alias(category)
-                for category in l2_required_categories(scope_objectives)
-            )
-            if scope_objectives
-            else None
-        )
+        allowed_categories = scope.completion_categories
         advisory = workspace_completion_advisory(
             engagement_id,
             event_dicts,
             load_definitions(),
             allowed_categories=allowed_categories,
+        )
+        scoped_close = close_state(
+            scope_obligation_ledger(
+                obligation_ledger_from_events(event_dicts),
+                scope,
+            )
         )
     except Exception as exc:  # noqa: BLE001 - projection failure must block finalize, not bypass coverage.
         return emit(
@@ -18234,7 +18222,7 @@ def _host_report_recovery_completion_gate(
         for blocker in (getattr(stage_state, "blockers", None) or ())
     ):
         return None
-    if advisory["ready"]:
+    if scoped_close.get("ready") or advisory.get("ready"):
         return None
     if any(
         str(blocker.get("channel_id") or "") == "coverage_empty"
@@ -18320,12 +18308,13 @@ _HOST_STAGE_NODE_VISIT_BUDGETS: dict[str, int] = {
     "web_existence_validation": 6,
     "web_access_validation": 6,
     "host_evidence_judge": 6,
+    "host_report_recovery": 3,
 }
 
 # Nodes whose repetition is the product (they wait for an operator or a
 # checkpoint), so repetition must never be read as a loop.
 _HOST_STAGE_REPEATABLE_WAIT_NODES = frozenset(
-    {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}
+    {"host_high_risk_gate", "host_checkpoint_resume"}
 )
 
 
@@ -18924,6 +18913,7 @@ def _evaluate_host_stage_node(
             "node_reentered_without_new_output" if repeated_without_new_output else "node_visit_budget_exhausted"
         )
         judge_node = node_id == "host_evidence_judge"
+        report_recovery_node = node_id == "host_report_recovery"
         return _host_stage_node_execution(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -18942,9 +18932,17 @@ def _evaluate_host_stage_node(
             next_action=(
                 "route_to_report_recovery_with_gaps"
                 if judge_node
-                else "route_to_evidence_judge_downgraded"
+                else (
+                    "close_with_unresolved_channels"
+                    if report_recovery_node
+                    else "route_to_evidence_judge_downgraded"
+                )
             ),
-            blockers=("repair_budget_exhausted",) if judge_node else ("coverage_downgraded",),
+            blockers=(
+                ("repair_budget_exhausted",)
+                if judge_node or report_recovery_node
+                else ("coverage_downgraded",)
+            ),
             evidence_refs=stage_state.evidence_refs,
             metrics={
                 **context_summary,

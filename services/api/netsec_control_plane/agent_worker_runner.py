@@ -206,9 +206,8 @@ from .runner_helpers import (  # noqa: F401  (re-exported for other modules/test
     _tool_id_lookup_candidates,
     _turn_aligned_tail_start,
     _uncovered_attack_channels,
-    l2_required_categories,
 )
-from .class_vocabulary import class_alias
+from .objective_scope import ObjectiveScope
 
 
 class JsonHttpClient(Protocol):
@@ -857,14 +856,11 @@ def _objective_excluded_tool_ids(envelope: dict[str, Any]) -> tuple[str, ...]:
     objectives = str((scope or {}).get("objectives") or "")
     if not objectives:
         return ()
-    allowed = {
-        class_alias(category)
-        for category in l2_required_categories(objectives)
-    }
+    objective_scope = ObjectiveScope.parse(objectives)
     return tuple(
         tool_id
         for tool_id, classes in _CLASS_SPECIFIC_TOOL_CATEGORIES.items()
-        if not classes & allowed
+        if not any(objective_scope.allows_execution(category) for category in classes)
     )
 
 

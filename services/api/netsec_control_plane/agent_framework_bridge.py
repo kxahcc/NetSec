@@ -1629,9 +1629,24 @@ def _obligation_close_gate(
         events_of_mission,
         obligation_ledger_from_events,
     )
+    from .objective_scope import ObjectiveScope, scope_obligation_ledger
 
     events = events_of_mission(store.list_events(engagement_id), mission_id)
-    return close_state(obligation_ledger_from_events(events))
+    scope_objectives = ""
+    try:
+        engagement = store.get_engagement(engagement_id)
+        scope_objectives = str(
+            getattr(getattr(engagement, "scope_snapshot", None), "objectives", "") or ""
+        )
+    except Exception:  # noqa: BLE001 - old stores/tests without the reader stay general
+        pass
+    scope = ObjectiveScope.parse(scope_objectives)
+    return close_state(
+        scope_obligation_ledger(
+            obligation_ledger_from_events(events),
+            scope,
+        )
+    )
 
 
 def _with_obligation_close_gate(

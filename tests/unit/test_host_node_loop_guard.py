@@ -1341,6 +1341,52 @@ def test_judgement_queue_respects_objective_allowlist() -> None:
     assert [row["category"] for row in queue] == ["csrf"]
 
 
+def test_judgement_queue_excludes_prerequisite_auth_from_completion() -> None:
+    state = _state(
+        attack_channels=(
+            {
+                "channel_id": "obligation:sqli",
+                "category": "sqli",
+                "url": "http://example.test/vulnerabilities/sqli/",
+                "method": "GET",
+            },
+            {
+                "channel_id": "obligation:auth",
+                "category": "auth",
+                "url": "http://example.test/login.php",
+                "method": "POST",
+            },
+        ),
+        metadata={
+            "scope_objectives": (
+                "Prove SQL injection. Authentication is only a prerequisite. "
+                "Do not test other classes."
+            )
+        },
+    )
+    node = next(
+        node for node in build_host_pentest_graph_spec().nodes
+        if node.node_id == "host_evidence_judge"
+    )
+
+    class Store:
+        @staticmethod
+        def list_events(_engagement_id: str) -> tuple[()]:
+            return ()
+
+    envelope = _host_stage_agent_execution_envelope(
+        node=node,
+        state=state,
+        objective="Judge evidence",
+        task_metadata={},
+        obligations=(),
+        active_store=Store(),
+    )
+    queue = envelope.context_refs["extra_context"]["judgement_queue"]
+
+    assert [row["category"] for row in queue] == ["sqli"]
+
+
 def test_web_access_envelope_respects_objective_allowlist() -> None:
     state = _state(
         attack_channels=(
@@ -1376,6 +1422,53 @@ def test_web_access_envelope_respects_objective_allowlist() -> None:
     )
 
     assert [channel["category"] for channel in envelope.context_refs["attack_channels"]] == ["sqli"]
+
+
+def test_web_access_envelope_keeps_prerequisite_auth_but_not_excluded_classes() -> None:
+    state = _state(
+        attack_channels=(
+            {
+                "channel_id": "obligation:sqli",
+                "category": "sqli",
+                "url": "http://example.test/vulnerabilities/sqli/",
+                "method": "GET",
+            },
+            {
+                "channel_id": "obligation:auth",
+                "category": "auth",
+                "url": "http://example.test/login.php",
+                "method": "POST",
+            },
+            {
+                "channel_id": "obligation:xss",
+                "category": "xss",
+                "url": "http://example.test/search",
+                "method": "GET",
+            },
+        ),
+        metadata={
+            "scope_objectives": (
+                "Prove SQL injection. Authentication is only a prerequisite. "
+                "Do not test XSS or other unrelated classes."
+            )
+        },
+    )
+    node = next(
+        node for node in build_host_pentest_graph_spec().nodes
+        if node.node_id == "web_access_validation"
+    )
+
+    envelope = _host_stage_agent_execution_envelope(
+        node=node,
+        state=state,
+        objective="Validate access",
+        task_metadata={},
+    )
+
+    assert {
+        channel["category"]
+        for channel in envelope.context_refs["attack_channels"]
+    } == {"sqli", "auth"}
 
 
 def test_web_surface_reopens_l2_when_core_classes_are_missing() -> None:
