@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -36,6 +37,38 @@ def test_targeted_sqli_objective_separates_proof_prerequisite_and_exclusions() -
     assert scope.allows_execution("xss") is False
     assert scope.allows_completion("sql_injection") is True
     assert scope.allows_completion("auth") is False
+
+
+def test_structured_scope_accepts_target_specific_classes() -> None:
+    scope = ObjectiveScope.parse(
+        {
+            "objective": "Validate the target-specific state machine flaw.",
+            "required_categories": ["prototype_pollution"],
+            "prerequisite_categories": ["auth"],
+            "excluded_categories": ["xss", "csrf"],
+        }
+    )
+
+    assert scope.structured is True
+    assert scope.explicit is True
+    assert scope.required_categories == {"prototype_pollution"}
+    assert scope.execution_categories == {"prototype_pollution", "auth"}
+    assert scope.completion_categories == {"prototype_pollution"}
+    assert scope.allows_execution("xss") is False
+
+
+def test_json_objective_scope_uses_the_same_contract() -> None:
+    payload = json.dumps(
+        {
+            "required_classes": ["custom_desync"],
+            "prerequisite_classes": ["auth"],
+        }
+    )
+    scope = ObjectiveScope.parse(payload)
+
+    assert scope.structured is True
+    assert scope.required_categories == {"custom_desync"}
+    assert scope.prerequisite_categories == {"auth"}
 
 
 def test_negative_only_objective_stays_general_with_exclusions() -> None:
@@ -96,6 +129,32 @@ def test_completion_ledger_drops_prerequisites_and_terminalizes_out_of_scope() -
     assert scoped.records["obligation:xss"].status == "not_attempted"
     assert scoped.records["obligation:xss"].reason == "objective_out_of_scope:xss"
     assert scoped.records["obligation:xss"].terminal is True
+
+
+def test_structured_scope_applies_without_free_text() -> None:
+    key = ObligationKey.build(
+        domain="web",
+        unit_kind="endpoint",
+        claim_class="custom_desync",
+        endpoint="http://target.test/",
+    )
+    ledger = ObligationLedger(
+        records={
+            "obligation:custom": ObligationRecord(
+                obligation_id="obligation:custom",
+                key=key,
+                origin="hypothesis",
+            )
+        }
+    )
+    scope = ObjectiveScope.parse(
+        {"required_categories": ["custom_desync"]}
+    )
+
+    scoped = scope_obligation_ledger(ledger, scope)
+
+    assert set(scoped.records) == {"obligation:custom"}
+    assert scoped.records["obligation:custom"].status == "pending"
 
 
 def test_objective_outcome_separates_achieved_from_merely_terminal() -> None:

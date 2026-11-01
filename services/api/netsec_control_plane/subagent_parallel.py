@@ -22,31 +22,6 @@ _TERMINAL_STATUSES = frozenset({"confirmed", "refuted", "degraded"})
 def _fanout_channel_key(category: str, channel_id: str) -> str:
     return f"{category}:{channel_id}"
 
-# Categories that benefit from a specialized parallel validator.  Info/recon
-# classes (info_disclosure, autoindex, security_misconfiguration, setup_unauth,
-# content_discovery) are usually confirmed by observation and do not need a
-# parallel fan-out, so they are intentionally excluded.
-FANOUT_WORTHY_CATEGORIES = frozenset({
-    "sqli",
-    "xss",
-    "command_injection",
-    "upload",
-    "file_upload",
-    "path_traversal",
-    "lfi",
-    "file_inclusion",
-    "csrf",
-    "brute_force",
-    "weak_session",
-    "captcha",
-    "ssrf",
-    "open_redirect",
-    "csp",
-    "javascript",
-    "access_control",
-})
-
-
 FANOUT_VALIDATION_NODES = frozenset({
     "l3_safe_validation",
     "command_primitive_verification",
@@ -56,8 +31,13 @@ FANOUT_VALIDATION_NODES = frozenset({
 
 
 def is_fanout_worthy_category(category: str) -> bool:
-    value = str(category or "").strip().lower().replace("-", "_").replace(" ", "_")
-    return value in FANOUT_WORTHY_CATEGORIES
+    """Compatibility predicate: any declared channel class may be delegated.
+
+    Whether a channel is worth parallel work depends on its task independence,
+    evidence contract and budget, not on a fixed vulnerability vocabulary.
+    """
+
+    return bool(str(category or "").strip())
 
 
 def dispatched_fanout_categories(events: Sequence[Mapping[str, Any]]) -> frozenset[str]:
@@ -187,7 +167,6 @@ def should_fan_out(
         if channel.status not in _TERMINAL_STATUSES
         and is_fanout_worthy_category(channel.category or "")
         and _fanout_channel_key(channel.category or "", channel.channel_id) not in dispatched_categories
-        and (channel.category or "") not in dispatched_categories
     ]
     return len(unresolved) >= policy.min_channels
 
@@ -295,7 +274,8 @@ def partition_channels(
         category = channel.category or "other"
         if not is_fanout_worthy_category(category):
             continue
-        if category in dispatched_categories:
+        channel_key = _fanout_channel_key(category, channel.channel_id)
+        if channel_key in dispatched_categories:
             continue
         groups.setdefault(category, []).append(channel.channel_id)
     ordered = sorted(groups.items(), key=lambda item: -len(item[1]))
@@ -331,7 +311,7 @@ def partition_channel_dicts(
         if not channel_id:
             continue
         key = _fanout_channel_key(category, channel_id)
-        if key in dispatched_categories or category in dispatched_categories:
+        if key in dispatched_categories:
             continue
         rows.append((category, channel_id))
     ordered = sorted(rows, key=lambda item: item[1])

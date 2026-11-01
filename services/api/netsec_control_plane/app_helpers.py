@@ -7620,11 +7620,15 @@ def _host_run_capability_probe_pass(
     actor_id: str = "operator",
     force: bool = False,
     channel_journal: Any = None,
+    allow_system_execution: bool = False,
 ) -> tuple[list[str], list[AgentEvent]]:
-    """Run bounded system-side class probes for spec-driven capabilities that
-    must not depend on the host model's probe quality (weak_session / dom_xss /
-    setup_unauth). Evidence is appended through the standard tool-envelope
-    contract so the deterministic completion layer and report see it.
+    """Run explicitly requested diagnostic probes.
+
+    The Agent owns target-facing experiments.  The control plane may execute an
+    operator-requested, previously reviewed diagnostic spec, but it must never
+    auto-run class probes before a node or report.  Automatic execution turned a
+    handful of known classes into platform-authored findings and gave unknown
+    classes a different capability path.
 
     Deterministic-first with no silent skips: every class the pass considers
     produces an ``agent_runtime.capability_probe_executed`` event carrying its
@@ -7634,6 +7638,9 @@ def _host_run_capability_probe_pass(
     found nothing" in the recorded run.
     """
     from .agent_worker_runner import _proof_channel_module_key
+
+    if not allow_system_execution:
+        return [], []
     if host_run is None:
         return [], []
     base_url = str(getattr(getattr(host_run, "handoff", None), "target", None) and getattr(host_run.handoff.target, "url", "") or "")

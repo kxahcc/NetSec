@@ -218,6 +218,7 @@ def register_engagement_host_routes(
             events=events,
             actor_id=actor_id,
             force=force,
+            allow_system_execution=True,
         )
         channels = _host_stage_attack_channels(host_run, events, store=active_store)
         return {

@@ -102,6 +102,7 @@ def test_host_probe_pass_discovers_approved_specs(probe_registry, monkeypatch, t
         host_run=host_run,
         events=events,
         force=True,
+        allow_system_execution=True,
     )
 
     keys = {key for key, _url in probed}
@@ -141,6 +142,7 @@ def test_host_probe_pass_records_every_outcome_without_silent_skips(
         host_run=host_run,
         events=events,
         force=True,
+        allow_system_execution=True,
     )
     assert "graphql_introspection_http" in probed
 
@@ -161,35 +163,35 @@ def test_host_probe_pass_records_every_outcome_without_silent_skips(
     assert appended
 
 
-def test_validation_nodes_probe_before_their_context_is_assembled() -> None:
-    """Mechanical reachability: the deterministic probe must run inside the Host
-    validation node, before that node's model context is built.
-
-    The 2026-09-13 acceptance run recorded zero ``capability_probe_executed``
-    events because the only call sites were gated on a terminal Host run status;
-    the run was still mid-flight when it was paused, so the probe pass never
-    ran.  This guard keeps the in-run call site wired.
-    """
-
-    from netsec_control_plane import app as app_module
-
-    assert {
-        "web_existence_validation",
-        "web_access_validation",
-        "l3_safe_validation",
-        "l4_control_validation",
-        "l5_impact_validation",
-    } <= set(app_module._HOST_PROBE_FIRST_NODES)
-
-    source = (ROOT / "services" / "api" / "netsec_control_plane" / "app.py").read_text(
-        encoding="utf-8"
+def test_capability_probes_are_explicit_only(
+    probe_registry, monkeypatch, tmp_path
+) -> None:
+    events, store, host_run, engagement = _probe_flow_fixture(
+        probe_registry, monkeypatch, tmp_path
     )
-    handler = source.split("def _run_host_stage_framework", 1)[1]
-    probe_at = handler.index("_host_run_capability_probe_pass(")
-    context_at = handler.index(
-        "_build_runtime_task_agent_context(engagement_id, node_task, runtime=runtime)"
+
+    def _must_not_run(*_args, **_kwargs):
+        raise AssertionError("automatic class probe execution is forbidden")
+
+    monkeypatch.setattr(app_helpers, "run_class_probe", _must_not_run)
+    probed, appended = app_helpers._host_run_capability_probe_pass(
+        store=store,
+        engagement_id=engagement.engagement_id,
+        host_run=host_run,
+        events=events,
+        force=True,
     )
-    assert probe_at < context_at, "probes must run before the node context is assembled"
+
+    assert probed == []
+    assert appended == []
+    route_source = (
+        ROOT
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "route_engagements_hosts.py"
+    ).read_text(encoding="utf-8")
+    assert "allow_system_execution=True" in route_source
 
 
 def _probe_flow_fixture(probe_registry, monkeypatch, tmp_path):

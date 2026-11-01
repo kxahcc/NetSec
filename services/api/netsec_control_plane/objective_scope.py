@@ -10,8 +10,9 @@ executing XSS/CSRF validators and then failed to close on unrelated obligations.
 from __future__ import annotations
 
 import re
+import json
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 from .class_vocabulary import class_alias
 
@@ -81,6 +82,24 @@ def _categories(clause: str) -> set[str]:
     }
 
 
+def _category_values(value: Any) -> set[str]:
+    if value is None:
+        return set()
+    if isinstance(value, str):
+        values: Sequence[Any] = (value,)
+    elif isinstance(value, Mapping):
+        values = tuple(value.keys())
+    elif isinstance(value, Sequence):
+        values = value
+    else:
+        values = (value,)
+    return {
+        class_alias(str(item).strip())
+        for item in values
+        if str(item).strip()
+    }
+
+
 @dataclass(frozen=True)
 class ObjectiveScope:
     """The objective contract derived once from operator text."""
@@ -89,6 +108,7 @@ class ObjectiveScope:
     required_categories: frozenset[str] = frozenset()
     prerequisite_categories: frozenset[str] = frozenset()
     excluded_categories: frozenset[str] = frozenset()
+    structured: bool = False
 
     @property
     def explicit(self) -> bool:
@@ -153,10 +173,32 @@ class ObjectiveScope:
                 if self.completion_categories is not None
                 else []
             ),
+            "structured": self.structured,
         }
 
     @classmethod
     def parse(cls, value: Any) -> ObjectiveScope:
+        if isinstance(value, Mapping):
+            return cls._from_structured(value)
+        if isinstance(value, Sequence) and not isinstance(
+            value, (str, bytes, bytearray)
+        ):
+            return cls._from_structured({"required_categories": list(value)})
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.startswith(("{", "[")):
+                try:
+                    decoded = json.loads(stripped)
+                except json.JSONDecodeError:
+                    pass
+                else:
+                    if isinstance(decoded, Mapping):
+                        return cls._from_structured(decoded)
+                    if isinstance(decoded, list):
+                        return cls._from_structured(
+                            {"required_categories": decoded}
+                        )
+
         text = " ".join(str(value or "").strip().split())
         if not text:
             return cls()
@@ -195,6 +237,37 @@ class ObjectiveScope:
             excluded_categories=frozenset(excluded),
         )
 
+    @classmethod
+    def _from_structured(cls, value: Mapping[str, Any]) -> ObjectiveScope:
+        required = _category_values(
+            value.get("required_categories")
+            or value.get("required_classes")
+            or value.get("categories")
+            or value.get("classes")
+        )
+        prerequisite = _category_values(
+            value.get("prerequisite_categories")
+            or value.get("prerequisite_classes")
+            or value.get("prerequisites")
+        )
+        excluded = _category_values(
+            value.get("excluded_categories")
+            or value.get("excluded_classes")
+            or value.get("excluded")
+        )
+        prerequisite -= excluded
+        raw = " ".join(
+            str(value.get("raw") or value.get("objective") or "").strip().split()
+        )
+        if not required:
+            prerequisite.clear()
+        return cls(
+            raw=raw,
+            required_categories=frozenset(required),
+            prerequisite_categories=frozenset(prerequisite),
+            excluded_categories=frozenset(excluded),
+            structured=True,
+        )
 
 def scope_obligation_ledger(ledger: Any, scope: ObjectiveScope) -> Any:
     """Return the completion ledger for this objective, without losing audit.
@@ -206,7 +279,7 @@ def scope_obligation_ledger(ledger: Any, scope: ObjectiveScope) -> Any:
     record.
     """
 
-    if not scope.raw:
+    if not scope.raw and not scope.explicit:
         return ledger
 
     from .obligations import STATUS_NOT_ATTEMPTED
