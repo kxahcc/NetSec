@@ -125,6 +125,64 @@ def test_tool_gateway_adapter_fails_closed_when_evidence_has_no_record() -> None
         raise AssertionError("unbacked evidence must not enter the target state")
 
 
+def test_read_only_tool_result_is_reused_unless_fresh_observation_is_requested() -> None:
+    execution_count = 0
+
+    class Gateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            nonlocal execution_count
+            execution_count += 1
+            evidence_id = f"ev-{execution_count}"
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"status": 200},
+                artifact_refs={"workflow_stdout": f"/tmp/{evidence_id}.json"},
+                evidence_refs=(evidence_id,),
+                request_arguments=dict(arguments),
+                envelope={"envelope_id": f"toolenv-{execution_count}"},
+                evidence_records=(
+                    {
+                        "evidence_id": evidence_id,
+                        "artifact_uri": f"/tmp/{evidence_id}.json",
+                        "artifact_hash": "sha256:abc",
+                    },
+                ),
+            )
+
+    adapter = HostToolGatewayAdapter(
+        Gateway(),
+        parallel_safe=lambda _call: True,
+    )
+    call = {
+        "call_id": "call-1",
+        "tool_id": "curl_http_probe",
+        "arguments": {"url": "http://target.test/item"},
+    }
+    first = adapter((call,), _state())[0]
+    state = _state(recent_results=[first])
+
+    reused = adapter(
+        ({**call, "call_id": "call-2"},),
+        state,
+    )[0]
+    refreshed = adapter(
+        (
+            {
+                **call,
+                "call_id": "call-3",
+                "reuse_policy": "refresh",
+            },
+        ),
+        state,
+    )[0]
+
+    assert reused["status"] == "reused_prior_result"
+    assert reused["reused_from_call_id"] == "call-1"
+    assert refreshed["status"] == "success"
+    assert execution_count == 2
+
+
 def test_claim_judge_runs_evidence_replay_and_self_review(tmp_path: Path) -> None:
     artifact = tmp_path / "result.txt"
     content = b"baseline response\ncandidate marker\n"

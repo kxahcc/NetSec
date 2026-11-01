@@ -103,7 +103,7 @@ class HostToolGatewayAdapter:
     def __call__(
         self,
         calls: tuple[dict[str, Any], ...],
-        _state: HostTargetLoopState,
+        state: HostTargetLoopState,
     ) -> tuple[dict[str, Any], ...]:
         self.cancellation.raise_if_cancelled()
         normalized_calls = tuple(self._validate_call(call) for call in calls)
@@ -117,17 +117,73 @@ class HostToolGatewayAdapter:
                 thread_name_prefix="host-target-tools",
             ) as pool:
                 futures = [
-                    pool.submit(self._execute_one, call, index)
+                    pool.submit(self._execute_or_reuse, call, index, state)
                     for index, call in enumerate(normalized_calls)
                 ]
                 results = tuple(future.result() for future in futures)
         else:
             results = tuple(
-                self._execute_one(call, index)
+                self._execute_or_reuse(call, index, state)
                 for index, call in enumerate(normalized_calls)
             )
         self.cancellation.raise_if_cancelled()
         return results
+
+    def _execute_or_reuse(
+        self,
+        call: dict[str, Any],
+        index: int,
+        state: HostTargetLoopState,
+    ) -> dict[str, Any]:
+        can_reuse = bool(
+            self.parallel_safe is not None
+            and self.parallel_safe(call)
+            and str(call.get("reuse_policy") or "reuse_read_only") != "refresh"
+            and not bool(call.get("fresh_observation"))
+        )
+        prior = self._prior_successful_result(state, call) if can_reuse else None
+        if prior is None:
+            return self._execute_one(call, index)
+        reused = {
+            **prior,
+            "call_id": str(
+                call.get("call_id") or call.get("id") or f"call-{index + 1}"
+            ),
+            "status": "reused_prior_result",
+            "reused_from_call_id": str(prior.get("call_id") or ""),
+        }
+        with self._lock:
+            self.calls.append(
+                {
+                    "tool_id": call["tool_id"],
+                    "status": "reused_prior_result",
+                    "reused_from_call_id": reused["reused_from_call_id"],
+                    "evidence_count": len(reused.get("evidence_refs") or ()),
+                }
+            )
+        return reused
+
+    @staticmethod
+    def _prior_successful_result(
+        state: HostTargetLoopState,
+        call: Mapping[str, Any],
+    ) -> dict[str, Any] | None:
+        tool_id = str(call.get("tool_id") or "")
+        arguments = dict(call.get("arguments") or {})
+        for prior in reversed(state.recent_results):
+            if str(prior.get("tool_id") or "") != tool_id:
+                continue
+            if dict(prior.get("request_arguments") or {}) != arguments:
+                continue
+            if str(prior.get("status") or "") not in {
+                "success",
+                "completed",
+                "reused_prior_result",
+            }:
+                continue
+            if prior.get("evidence_refs") or prior.get("artifact_refs"):
+                return dict(prior)
+        return None
 
     @staticmethod
     def _validate_call(call: Mapping[str, Any]) -> dict[str, Any]:
@@ -323,6 +379,17 @@ class HostTargetTransitionEventSink:
             "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:48],
             "recent_result_count": len(state.recent_results),
             "judge_feedback_count": len(state.judge_feedback),
+            "model_usage": dict(state.model_usage),
+            "latest_prompt": (
+                dict(state.context_metrics[-1])
+                if state.context_metrics
+                else {}
+            ),
+            "compaction_count": sum(
+                1
+                for item in state.context_metrics
+                if str(item.get("kind") or "") == "transcript_compaction"
+            ),
             "budget": dict(state.budget),
         }
         self.emitter(event_type, payload, state.model_copy(deep=True))

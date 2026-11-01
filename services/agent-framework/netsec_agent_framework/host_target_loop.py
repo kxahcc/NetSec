@@ -7,10 +7,12 @@ validated as a shadow path before activation.
 
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
 
+from agent.core.redaction import redact_secrets
 from pydantic import BaseModel, Field
 
 from .graph_consistency import ensure_graph_spec_valid
@@ -58,6 +60,10 @@ class HostTargetLoopState(BaseModel):
     evidence_index: dict[str, dict[str, Any]] = Field(default_factory=dict)
     recent_results: list[dict[str, Any]] = Field(default_factory=list)
     memory: list[dict[str, Any]] = Field(default_factory=list)
+    project_memory: list[dict[str, Any]] = Field(default_factory=list)
+    transcript: list[dict[str, Any]] = Field(default_factory=list)
+    context_metrics: list[dict[str, Any]] = Field(default_factory=list)
+    model_usage: dict[str, Any] = Field(default_factory=dict)
     pending_tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     pending_gate: dict[str, Any] = Field(default_factory=dict)
     claim_submissions: list[dict[str, Any]] = Field(default_factory=list)
@@ -245,6 +251,8 @@ class HostTargetLoopRunner:
         self.cancellation.raise_if_cancelled()
         if state.loop_condition:
             return state.model_dump(mode="json")
+        state, _compaction = compact_host_target_transcript(state)
+        self._remember(state)
         turn = dict(self.model_turn(state) or {})
         self.cancellation.raise_if_cancelled()
         update, _condition = validate_agent_decision_turn(state, turn)
@@ -265,6 +273,8 @@ class HostTargetLoopRunner:
         )
         update = state.model_copy(deep=True)
         update.recent_results.extend(results)
+        for result in results:
+            update.transcript.append(_tool_transcript_message(result))
         update.evidence_refs.extend(
             dict.fromkeys(
                 evidence_ref
@@ -315,6 +325,19 @@ class HostTargetLoopRunner:
             raise ValueError("claim_judge_returned_no_verdict")
         update = state.model_copy(deep=True)
         update.judge_feedback.extend(verdicts)
+        update.transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "judge_feedback",
+                        "verdicts": _compact_verdicts(verdicts),
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        )
         submitted_obligations = {
             str(
                 claim.get("obligation_id")
@@ -494,6 +517,186 @@ def _string_values(value: Any) -> list[str]:
     return [str(item).strip() for item in values if str(item).strip()]
 
 
+def compact_host_target_transcript(
+    state: HostTargetLoopState,
+    *,
+    max_chars: int | None = None,
+    compact_to_ratio: float = 0.6,
+    keep_recent_messages: int = 12,
+) -> tuple[HostTargetLoopState, dict[str, Any]]:
+    """Compact a long target transcript once, preserving the durable workboard."""
+
+    configured = int(state.budget.get("transcript_max_chars") or 0)
+    ceiling = max(8_000, int(max_chars or configured or 120_000))
+    transcript_chars = _transcript_chars(state.transcript)
+    if transcript_chars <= ceiling:
+        return state, {
+            "compacted": False,
+            "transcript_chars": transcript_chars,
+            "ceiling_chars": ceiling,
+        }
+    target_chars = max(2_000, int(ceiling * min(0.9, max(0.2, compact_to_ratio))))
+    keep: list[dict[str, Any]] = []
+    used = 0
+    for message in reversed(state.transcript):
+        size = _message_chars(message)
+        if keep and (used + size > target_chars or len(keep) >= keep_recent_messages):
+            break
+        keep.append(dict(message))
+        used += size
+    keep.reverse()
+    omitted = max(0, len(state.transcript) - len(keep))
+    summary = {
+        "role": "user",
+        "content": json.dumps(
+            redact_secrets({
+                "kind": "compacted_target_state",
+                "notice": (
+                    "Earlier target transcript was compacted. Continue from this "
+                    "durable workboard; request artifacts again only when required."
+                ),
+                "hypotheses": state.hypotheses[:32],
+                "obligations": list(state.obligations.values())[:48],
+                "memory": state.memory[-24:],
+                "project_memory": state.project_memory[:32],
+                "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:64],
+                "recent_judge_feedback": _compact_verdicts(
+                    tuple(state.judge_feedback[-8:])
+                ),
+                "omitted_transcript_messages": omitted,
+            }),
+            ensure_ascii=False,
+            sort_keys=True,
+        ),
+    }
+    update = state.model_copy(deep=True)
+    update.transcript = [summary, *keep]
+    report = {
+        "compacted": True,
+        "transcript_chars_before": transcript_chars,
+        "transcript_chars_after": _transcript_chars(update.transcript),
+        "omitted_messages": omitted,
+        "kept_messages": len(keep),
+        "ceiling_chars": ceiling,
+        "target_chars": target_chars,
+    }
+    update.context_metrics.append({"kind": "transcript_compaction", **report})
+    return update, report
+
+
+def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
+    content = json.dumps(
+        redact_secrets({
+            "kind": "tool_result",
+            "tool_id": str(result.get("tool_id") or ""),
+            "status": str(result.get("status") or ""),
+            "summary": _bounded_text(
+                result.get("payload") or result.get("error") or "",
+                limit=4_000,
+            ),
+            "evidence_refs": _string_values(result.get("evidence_refs"))[:24],
+            "artifact_refs": dict(result.get("artifact_refs") or {}),
+            "envelope_id": str(result.get("envelope_id") or ""),
+        }),
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    message = {"role": "tool", "content": content}
+    call_id = str(result.get("call_id") or "").strip()
+    if call_id:
+        message["tool_call_id"] = call_id
+    return message
+
+
+def _compact_verdicts(
+    verdicts: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for verdict in verdicts:
+        rows.append(
+            {
+                "obligation_id": str(
+                    verdict.get("obligation_id")
+                    or verdict.get("obligation_ref")
+                    or ""
+                ),
+                "status": str(
+                    verdict.get("status") or verdict.get("verdict") or ""
+                ),
+                "missing": _string_values(verdict.get("missing"))[:16],
+                "reason": _bounded_text(verdict.get("reason") or "", limit=600),
+                "evidence_refs": _string_values(
+                    verdict.get("evidence_refs")
+                    or verdict.get("evidence_ref")
+                )[:24],
+            }
+        )
+    return rows[:48]
+
+
+def _transcript_chars(messages: Iterable[Mapping[str, Any]]) -> int:
+    return sum(_message_chars(message) for message in messages)
+
+
+def _message_chars(message: Mapping[str, Any]) -> int:
+    return len(json.dumps(dict(message), ensure_ascii=False, default=str))
+
+
+def _bounded_text(value: Any, *, limit: int) -> str:
+    if isinstance(value, str):
+        text = value
+    else:
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    if len(text) <= limit:
+        return text
+    return text[: limit - 15].rstrip() + " ...[truncated]"
+
+
+def _merge_model_usage(
+    current: Mapping[str, Any],
+    usage: Mapping[str, Any],
+) -> dict[str, Any]:
+    def number(*keys: str) -> int:
+        for key in keys:
+            value = usage.get(key)
+            if isinstance(value, (int, float)):
+                return int(value)
+        return 0
+
+    prompt = number("prompt_tokens", "input_tokens")
+    cached = number(
+        "cached_prompt_tokens",
+        "cached_tokens",
+        "cached_input_tokens",
+        "prompt_cache_hit_tokens",
+    )
+    uncached = number(
+        "uncached_prompt_tokens",
+        "uncached_tokens",
+        "uncached_input_tokens",
+        "prompt_cache_miss_tokens",
+    )
+    if not uncached and prompt:
+        uncached = max(0, prompt - cached)
+    completion = number("completion_tokens", "output_tokens")
+    cost = usage.get("cost_usd")
+    merged = {
+        "calls": int(current.get("calls") or 0) + 1,
+        "prompt_tokens": int(current.get("prompt_tokens") or 0) + prompt,
+        "cached_prompt_tokens": int(current.get("cached_prompt_tokens") or 0) + cached,
+        "uncached_prompt_tokens": int(current.get("uncached_prompt_tokens") or 0) + uncached,
+        "completion_tokens": int(current.get("completion_tokens") or 0) + completion,
+        "cost_usd": round(float(current.get("cost_usd") or 0.0) + float(cost or 0.0), 6),
+    }
+    total_prompt = merged["prompt_tokens"]
+    merged["cache_hit_rate"] = (
+        round(merged["cached_prompt_tokens"] / total_prompt, 4)
+        if total_prompt
+        else 0.0
+    )
+    return merged
+
+
 def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
     """Build the six-role lifecycle around one persistent Agent loop."""
 
@@ -513,6 +716,10 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                 "evidence_index": "Canonical evidence records keyed by evidence id.",
                 "recent_results": "Compact tool results with artifact readback handles.",
                 "memory": "Durable facts and prior attempts for this target.",
+                "project_memory": "Reviewable cross-mission project memory.",
+                "transcript": "Append-only model conversation for this target session.",
+                "context_metrics": "Prompt segment, compaction and cache/cost readings.",
+                "model_usage": "Cumulative provider usage for this target session.",
                 "budget": "Turn, token, time, cost and tool-call budgets.",
                 "pending_gate": "One unresolved human decision, if any.",
                 "claim_submissions": "Claims awaiting independent judge verification.",
@@ -795,4 +1002,25 @@ def validate_agent_decision_turn(
         update.claim_submissions = claims
     elif decision == "finish" and open_obligation_ids(update):
         raise ValueError("finish is forbidden while required obligations remain open")
+    prompt_context = turn.get("_host_target_context_message")
+    if isinstance(prompt_context, Mapping):
+        update.transcript.append(dict(prompt_context))
+    prompt_metrics = turn.get("_host_target_prompt_metrics")
+    if isinstance(prompt_metrics, Mapping):
+        update.context_metrics.append(dict(prompt_metrics))
+    model_usage = turn.get("_host_target_model_usage") or turn.get("usage")
+    if isinstance(model_usage, Mapping):
+        update.model_usage = _merge_model_usage(update.model_usage, model_usage)
+    if isinstance(prompt_context, Mapping):
+        public_turn = {
+            key: value
+            for key, value in turn.items()
+            if not str(key).startswith("_host_target_")
+        }
+        update.transcript.append(
+            {
+                "role": "assistant",
+                "content": _bounded_text(redact_secrets(public_turn), limit=12_000),
+            }
+        )
     return update, decision
