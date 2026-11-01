@@ -121,22 +121,30 @@ def test_build_subagent_fanout_requests_respects_min_channels():
     assert requests == ()
 
 
-def test_partition_channels_excludes_info_recon_categories():
+def test_partition_channels_includes_every_declared_class():
     state = WorkspaceState(engagement_id="eng_1", channels={
         "sqli": Channel(channel_id="sqli", category="sqli", status=CANDIDATE),
         "info": Channel(channel_id="info", category="info_disclosure", status=CANDIDATE),
         "autoindex": Channel(channel_id="autoindex", category="autoindex", status=CANDIDATE),
     })
     groups = partition_channels(state, max_groups=4)
-    assert dict(groups) == {"sqli": ("sqli",)}
+    assert dict(groups) == {
+        "sqli": ("sqli",),
+        "info_disclosure": ("info",),
+        "autoindex": ("autoindex",),
+    }
 
 
-def test_partition_channels_dedupes_dispatched_categories():
+def test_partition_channels_dedupes_dispatched_channels_not_whole_categories():
     state = WorkspaceState(engagement_id="eng_1", channels={
         "sqli": Channel(channel_id="sqli", category="sqli", status=CANDIDATE),
         "xss": Channel(channel_id="xss", category="xss", status=CANDIDATE),
     })
-    groups = partition_channels(state, max_groups=4, dispatched_categories=frozenset({"sqli"}))
+    groups = partition_channels(
+        state,
+        max_groups=4,
+        dispatched_categories=frozenset({"sqli:sqli"}),
+    )
     assert dict(groups) == {"xss": ("xss",)}
 
 
@@ -151,8 +159,26 @@ def test_dispatched_fanout_categories_from_events():
 def test_is_fanout_worthy_category():
     assert is_fanout_worthy_category("sqli") is True
     assert is_fanout_worthy_category("command_injection") is True
-    assert is_fanout_worthy_category("info_disclosure") is False
-    assert is_fanout_worthy_category("autoindex") is False
+    assert is_fanout_worthy_category("info_disclosure") is True
+    assert is_fanout_worthy_category("target_specific_abuse") is True
+    assert is_fanout_worthy_category("") is False
+
+
+def test_partition_channel_dicts_allows_unknown_and_same_category_channels():
+    groups = partition_channel_dicts(
+        (
+            {"channel_id": "sqli-1", "category": "sqli"},
+            {"channel_id": "sqli-2", "category": "sqli"},
+            {"channel_id": "custom-1", "category": "target_specific_abuse"},
+        ),
+        max_groups=8,
+    )
+
+    assert groups == (
+        ("target_specific_abuse", ("custom-1",)),
+        ("sqli", ("sqli-1",)),
+        ("sqli", ("sqli-2",)),
+    )
 
 
 def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
@@ -332,8 +358,18 @@ def test_partition_channel_dicts_and_build_requests_from_channels():
         {"finding_id": "candidate:info", "category": "info_disclosure"},
     ]
     groups = partition_channel_dicts(channels, max_groups=4)
-    assert [category for category, _ in groups] == ["sqli", "sqli", "xss"]
-    assert {channel_id for _, ids in groups for channel_id in ids} == {"candidate:sqli", "candidate:sqli_blind", "candidate:xss_r"}
+    assert [category for category, _ in groups] == [
+        "info_disclosure",
+        "sqli",
+        "sqli",
+        "xss",
+    ]
+    assert {channel_id for _, ids in groups for channel_id in ids} == {
+        "candidate:sqli",
+        "candidate:sqli_blind",
+        "candidate:xss_r",
+        "candidate:info",
+    }
 
     requests = build_subagent_fanout_requests_from_channels(
         channels,
@@ -344,8 +380,12 @@ def test_partition_channel_dicts_and_build_requests_from_channels():
         risk_mode="open_mode",
         actor_id="o",
     )
-    assert len(requests) == 3
-    assert {r["name"] for r in requests} == {"sqli-validator", "xss-validator"}
+    assert len(requests) == 4
+    assert {r["name"] for r in requests} == {
+        "sqli-validator",
+        "xss-validator",
+        "info_disclosure-validator",
+    }
     sqli_request = next(
         request for request in requests if request["metadata"]["subagent_parallel_channel_id"] == "candidate:sqli"
     )
