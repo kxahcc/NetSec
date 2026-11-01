@@ -71,6 +71,7 @@ def register_engagement_report_routes(
         after_event_id: str | None = None,
         limit: int = Query(default=1000, ge=1, le=5000),
         event_types: str = Query(default="", max_length=2000),
+        latest: bool = Query(default=False),
     ) -> EventListResponse:
         active_store.get_engagement(engagement_id)
         total_event_count = active_store.count_events(engagement_id)
@@ -88,6 +89,22 @@ def register_engagement_report_routes(
             ]
 
         cursor_found = True
+        if latest and not after_event_id:
+            selected_events = _filter(
+                active_store.list_recent_events(engagement_id, limit=limit)
+            )
+            has_more = total_event_count > len(selected_events)
+            return EventListResponse(
+                engagement_id=engagement_id,
+                events=selected_events,
+                event_count=len(selected_events),
+                total_event_count=total_event_count,
+                after_event_id=None,
+                next_cursor=selected_events[-1].event_id if selected_events else "",
+                cursor_found=True,
+                has_more=has_more,
+                truncated=has_more,
+            )
         if after_event_id:
             cursor_found = active_store.event_exists(engagement_id, after_event_id)
             if not cursor_found:

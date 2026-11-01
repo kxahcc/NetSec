@@ -118,8 +118,7 @@ export function AgentRightRail({
   const activeCockpit =
     cockpit &&
     selectedRuntimeSession &&
-    cockpit.session.session_id === selectedRuntimeSession.session_id &&
-    cockpit.session.status === selectedRuntimeSession.status
+    cockpit.session.session_id === selectedRuntimeSession.session_id
       ? cockpit
       : null;
   const focusedTask = activeCockpit?.focus_task?.task || focusTask || selectedRuntimeTask;
@@ -230,6 +229,7 @@ export function AgentRightRail({
           waitingForUser={hasOperatorGate}
           missionStatus={missionStatus}
           executionReady={modelConfigured}
+          authoritativeStatus={activeCockpit?.product_status}
           operations={operations}
           currentEngagementId={currentEngagementId}
           onPause={onPause}

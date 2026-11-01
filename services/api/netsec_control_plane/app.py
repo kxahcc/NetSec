@@ -236,6 +236,7 @@ from .host_evidence import (
     collect_evidence_refs,
     sync_host_run_evidence,
 )
+from .host_target_projection import build_host_target_session_projection
 from .host_scheduler import GraphHostRunExecutor, HostRunExecutor, HostRunScheduler
 from .localization import (
     ResponseLanguage,
@@ -433,6 +434,7 @@ from .app_helpers import (
     _build_agent_context_response,
     _build_agent_safety_policy,
     _build_flow_state,
+    _bounded_agent_runtime_task_for_web,
     _build_knowledge_langchain_chat_model,
    _build_llm_obligation_selector_from_model_config,
    _build_llm_hypothesis_proposer_from_model_config,
@@ -9499,7 +9501,13 @@ def _runtime_task_context_role(
     return "auto"
 
 
-def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store, active_store) -> AgentRuntimeWorkerPoolStatusResponse:
+def _runtime_worker_pool_status(
+    engagement_id: str,
+    *,
+    active_model_config_store,
+    active_store,
+    lightweight: bool = False,
+) -> AgentRuntimeWorkerPoolStatusResponse:
     events = active_store.list_events(engagement_id)
     latest_config_event = _latest_event_of_type(events, "agent_runtime.worker_pool_configured")
     latest_tick_event = _latest_event_of_types(
@@ -9522,7 +9530,12 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
                 policy = AgentRuntimeWorkerPoolPolicy(enabled=True, paused=False)
         except Exception:  # noqa: BLE001 - best-effort default resolution.
             pass
-    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+    snapshot = current_engagement_agent_runtime(
+        engagement_id,
+        active_model_config_store=active_model_config_store,
+        active_store=active_store,
+        lightweight=lightweight,
+    )
     runners = _collect_worker_pool_runners(events, stale_after_seconds=120, limit=100)
     latest_job = next(iter(_collect_runtime_dispatch_jobs(events, limit=1)), None)
     active_lease_count = int(snapshot.metrics.get("active_lease_count") or 0)
@@ -9643,7 +9656,7 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
         blocker_count=blocker_count,
         next_action=next_action,
         recovery_recommendations=recovery_recommendations,
-        snapshot=snapshot,
+        snapshot=None if lightweight else snapshot,
     )
 
 
@@ -17286,6 +17299,7 @@ def _cockpit_host_phase(
     session: Any,
     events: tuple[Any, ...],
     runtime: Any,
+    target_session: Any = None,
 ) -> tuple[str, str]:
     """Project a Host session's phase through the single authority.
 
@@ -17298,6 +17312,9 @@ def _cockpit_host_phase(
     host_run_id = str(getattr(session, "host_run_id", "") or "")
     if not host_run_id:
         return "", ""
+    projected_phase = str(getattr(target_session, "phase", "") or "").strip()
+    if projected_phase:
+        return projected_phase, "target_session"
     try:
         host_run = runtime.active_store.get_host_run(engagement_id, host_run_id)
     except Exception:  # noqa: BLE001 - a projection must not fail the cockpit
@@ -17321,7 +17338,10 @@ def _runtime_session_cockpit_response(
     include_snapshot: bool = False, runtime
 ) -> AgentRuntimeSessionCockpitResponse:
     events = runtime.active_store.list_events(engagement_id)
-    tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=True)
+    tasks = tuple(
+        _bounded_agent_runtime_task_for_web(task)
+        for task in _runtime_session_tasks(snapshot, session, include_child_tasks=True)
+    )
     root_task = next((task for task in tasks if task.task_id == session.root_task_id), tasks[0])
     focus_task = _runtime_session_focus_task(
         tasks,
@@ -17352,7 +17372,12 @@ def _runtime_session_cockpit_response(
     latest_turns = _agent_tool_loop_turn_records(events, task_id=focus_task.task_id, limit=1)
     latest_turn = latest_turns[-1] if latest_turns else None
     action_candidates = _runtime_session_action_candidates(events, session=session, tasks=tasks, limit=8)
-    worker_pool_status = _runtime_worker_pool_status(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+    worker_pool_status = _runtime_worker_pool_status(
+        engagement_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+        lightweight=True,
+    )
     runners = _collect_worker_pool_runners(events, stale_after_seconds=120, limit=6)
     evidence_ids = _runtime_session_evidence_ids(session, tasks, latest_turn)
     latest_observation_feedback = _runtime_session_latest_observation_feedback(
@@ -17420,22 +17445,56 @@ def _runtime_session_cockpit_response(
         action_candidates=action_candidates,
         graph_run=graph_run,
     )
+    target_session = None
+    if session.host_run_id:
+        try:
+            target_session = build_host_target_session_projection(
+                engagement_id,
+                runtime.active_store.get_host_run(
+                    engagement_id,
+                    session.host_run_id,
+                ),
+                events,
+            )
+        except Exception:  # noqa: BLE001 - projection must not break the cockpit
+            target_session = None
     host_phase, phase_source = _cockpit_host_phase(
         engagement_id,
         session=session,
         events=events,
         runtime=runtime,
+        target_session=target_session,
     )
+    if target_session is not None:
+        product_status = str(getattr(target_session, "status", "") or "")
+        status_source = "host_run"
+    else:
+        product_status = (
+            str(
+                getattr(
+                    getattr(cockpit_mission, "status", ""),
+                    "value",
+                    getattr(cockpit_mission, "status", ""),
+                )
+                or ""
+            )
+            if cockpit_mission is not None
+            else session.status
+        )
+        status_source = "mission_projection" if cockpit_mission is not None else "runtime_session"
     return AgentRuntimeSessionCockpitResponse(
         engagement_id=engagement_id,
         host_phase=host_phase,
         phase_source=phase_source,
+        product_status=product_status,
+        status_source=status_source,
         session=session,
         root_task=root_task,
         focus_task=focus,
         child_tasks=tuple(task for task in tasks if task.task_id != root_task.task_id),
         latest_tool_loop=latest_turn,
         latest_observation_feedback=latest_observation_feedback,
+        target_session=target_session,
         worker_pool=_runtime_session_worker_pool_summary(worker_pool_status),
         runners=tuple(runners),
         actions=action_candidates,

@@ -96,6 +96,7 @@ export function AgentExecutionActivity({
     waitingForUser,
     cockpitHasActiveLease: hasActiveLease,
     missionStatus,
+    authoritativeStatus: cockpit?.product_status,
   });
   const terminalEventTypes = new Set(["report.generated", "stage1.summary", "host_run.completed"]);
   const activeEventTypes = new Set(["agent_runtime.task_created", "agent_runtime.task_leased", "agent_runtime.model_call_started", "agent_runtime.tool_call_started", "agent_runtime.host_stage_run_started"]);
@@ -117,7 +118,7 @@ export function AgentExecutionActivity({
   const failed = ["failed", "cancelled", "canceled"].includes(displayStatus);
   const completed = ["completed", "succeeded"].includes(displayStatus);
   const paused = displayStatus === "paused";
-  const phase = phaseLabel(task?.phase || task?.worker_kind || "", L);
+  const phase = phaseLabel(cockpit?.host_phase || task?.phase || task?.worker_kind || "", L);
   const latestTurn = cockpit?.latest_tool_loop || toolLoop?.latest_turn || toolLoop?.turns?.at(-1) || null;
   const latestToolCall = latestTurn?.tool_calls?.at(-1) || null;
   // The activity timeline is operator-facing: drop bookkeeping events that carry

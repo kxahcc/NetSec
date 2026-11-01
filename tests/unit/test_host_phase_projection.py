@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.host_phase import (  # noqa: E402
     BOOTSTRAP_PHASE,
+    project_host_event_phase,
     project_host_run_phase,
     settle_host_phase,
 )
@@ -137,6 +138,28 @@ def test_fallback_is_used_when_no_node_has_run() -> None:
         == "l1_service_recheck"
     )
     assert settle_host_phase(run_status="prepared") == BOOTSTRAP_PHASE
+
+
+def test_event_phase_is_scoped_to_the_requested_host_run() -> None:
+    events = (
+        SimpleNamespace(
+            run_id="other-run",
+            payload={"metadata": {"host_stage_node": "l5_impact_validation"}},
+        ),
+        SimpleNamespace(
+            run_id="run-1",
+            payload={"metadata": {"host_stage_node": "host_checkpoint_resume"}},
+        ),
+    )
+
+    assert (
+        project_host_event_phase(
+            events,
+            run_id="run-1",
+            fallback="host_context_bootstrap",
+        )
+        == "host_checkpoint_resume"
+    )
 
 
 def test_host_stage_blockers_use_the_latest_state_not_history() -> None:

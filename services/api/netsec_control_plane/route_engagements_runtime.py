@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from collections import deque
 from collections.abc import Mapping
@@ -389,6 +390,21 @@ def register_engagement_agent_runtime_routes(
         claimed_task_with_coverage_guidance=_claimed_task_with_coverage_guidance,
         execution_core_registry=execution_core_registry,
     )
+    cockpit_cache: dict[
+        tuple[str, str, str],
+        tuple[str, AgentRuntimeSessionCockpitResponse],
+    ] = {}
+    cockpit_cache_lock = threading.Lock()
+
+    def _cockpit_ledger_signature(engagement_id: str) -> str:
+        reader = getattr(active_store, "event_ledger_signature", None)
+        if not callable(reader):
+            return ""
+        try:
+            event_count, latest_sequence = reader(engagement_id)
+            return f"{int(event_count)}:{int(latest_sequence)}"
+        except Exception:  # noqa: BLE001 - caching is optional
+            return ""
 
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(
@@ -412,15 +428,29 @@ def register_engagement_agent_runtime_routes(
         task_id: str | None = Query(default=None, max_length=180),
         include_snapshot: bool = Query(default=False),
     ) -> AgentRuntimeSessionCockpitResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
+        cache_key = (engagement_id, session_id, task_id or "")
+        signature = "" if include_snapshot else _cockpit_ledger_signature(engagement_id)
+        if signature:
+            with cockpit_cache_lock:
+                cached = cockpit_cache.get(cache_key)
+                if cached is not None and cached[0] == signature:
+                    return cached[1]
+        snapshot = current_engagement_agent_runtime(engagement_id, lightweight=True)
         session = _runtime_session_by_id(snapshot, session_id)
-        return _runtime_session_cockpit_response(
+        response = _runtime_session_cockpit_response(
             engagement_id,
             snapshot=snapshot,
             session=session,
             requested_task_id=task_id or "",
             include_snapshot=include_snapshot,
         )
+        if signature:
+            with cockpit_cache_lock:
+                cockpit_cache[cache_key] = (signature, response)
+                if len(cockpit_cache) > 64:
+                    for key in list(cockpit_cache)[:32]:
+                        cockpit_cache.pop(key, None)
+        return response
     @app.delete(
         "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}",
         response_model=AgentRuntimeSessionArchiveResponse,
@@ -934,9 +964,13 @@ def register_engagement_agent_runtime_routes(
     )
     def get_engagement_agent_runtime_worker_pool(
         engagement_id: str,
+        include_snapshot: bool = Query(default=False),
     ) -> AgentRuntimeWorkerPoolStatusResponse:
         active_store.get_engagement(engagement_id)
-        return _runtime_worker_pool_status(engagement_id)
+        return _runtime_worker_pool_status(
+            engagement_id,
+            lightweight=not include_snapshot,
+        )
     @app.put(
         "/engagements/{engagement_id}/agent-runtime/worker-pool",
         response_model=AgentRuntimeWorkerPoolUpdateResponse,

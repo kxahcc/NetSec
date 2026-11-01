@@ -662,6 +662,7 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
     first_page = client.get("/engagements/eng-1/events?limit=2").json()
     next_page = client.get(f"/engagements/eng-1/events?after_event_id={first_page['next_cursor']}&limit=10").json()
     recovered_tail = client.get("/engagements/eng-1/events?after_event_id=missing-cursor&limit=2").json()
+    latest_tail = client.get("/engagements/eng-1/events?latest=true&limit=2").json()
     streamed = client.get("/engagements/eng-1/events:stream?max_events=2&idle_timeout_seconds=0")
     reset_stream = client.get("/engagements/eng-1/events:stream?after_event_id=missing-cursor&max_events=1&idle_timeout_seconds=0")
 
@@ -680,6 +681,12 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
         "web_surface.assessed",
         "handoffs.previewed",
     ]
+    assert [event["event_type"] for event in latest_tail["events"]] == [
+        "web_surface.assessed",
+        "handoffs.previewed",
+    ]
+    assert latest_tail["next_cursor"] == latest_tail["events"][-1]["event_id"]
+    assert latest_tail["has_more"] is True
     assert streamed.status_code == 200
     assert streamed.headers["content-type"].startswith("text/event-stream")
     assert "event: agent_event" in streamed.text
@@ -5042,6 +5049,12 @@ def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_wi
     assert created.status_code == 200
 
     initial = client.get("/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool").json()
+    assert initial["snapshot"] is None
+    diagnostic_pool = client.get(
+        "/engagements/eng-agent-runtime-worker-pool-1/agent-runtime/worker-pool",
+        params={"include_snapshot": True},
+    ).json()
+    assert diagnostic_pool["snapshot"]["tasks"]
     # G4: production engagements are enabled by default; an initial tick runs
     # the dispatch loop (maintenance kinds are empty so nothing executes).
     auto_tick = client.post(

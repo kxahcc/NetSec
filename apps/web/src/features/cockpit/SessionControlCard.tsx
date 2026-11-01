@@ -15,6 +15,7 @@ export function SessionControlCard({
   waitingForUser,
   missionStatus,
   executionReady,
+  authoritativeStatus,
   operations,
   onPause,
   onContinue,
@@ -26,6 +27,7 @@ export function SessionControlCard({
   waitingForUser: boolean;
   missionStatus?: string;
   executionReady: boolean;
+  authoritativeStatus?: string;
   operations: Set<string>;
   currentEngagementId: string;
   onPause: () => void;
@@ -38,6 +40,7 @@ export function SessionControlCard({
     task: focusTask,
     waitingForUser,
     missionStatus,
+    authoritativeStatus,
   });
   const capabilities = getSessionControlCapabilities(selectedRuntimeSession, operations);
   const hasLiveExecution = hasLiveTaskExecution(focusTask);

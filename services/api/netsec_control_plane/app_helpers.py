@@ -2973,7 +2973,7 @@ def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> A
                 session.model_copy(update={"context_window": bound_window(session.context_window)})
                 for session in snapshot.sessions
             ),
-            "tasks": tuple(_task_without_worker_resume_state(task) for task in snapshot.tasks),
+            "tasks": tuple(_bounded_agent_runtime_task_for_web(task) for task in snapshot.tasks),
         }
     )
 
@@ -2994,6 +2994,85 @@ def _task_without_worker_resume_state(task: Any) -> Any:
         key: value
         for key, value in metadata.items()
         if not str(key).startswith(_WORKER_RESUME_METADATA_PREFIXES)
+    }
+    if len(trimmed) == len(metadata):
+        return task
+    return task.model_copy(update={"metadata": trimmed})
+
+
+_WEB_TASK_METADATA_KEYS = frozenset(
+    {
+        "source",
+        "source_session_id",
+        "host_stage_node",
+        "host_stage_node_title",
+        "turn_status",
+        "summary",
+        "last_summary",
+        "next_action",
+        "failure_category",
+        "derivation_source",
+        "claim_boundary",
+        "service_finding_refs",
+        "hypothesis_refs",
+        "l2_refs",
+        "work_order_refs",
+        "attack_work_order_refs",
+        "l3_candidate_refs",
+        "candidate_finding_refs",
+        "poc_strategy_refs",
+        "tool_result_envelope_refs",
+        "tool_result_resource_refs",
+        "evidence_ref_ids",
+        "checkpoint_refs",
+        "resume_plan_refs",
+        "failure_attribution_refs",
+        "repair_actions",
+        "task_worker_kind",
+        "task_agent_role",
+        "execution_owner",
+        "host_run_id",
+        "graph_run_id",
+        "risk_mode",
+        "autonomy_mode",
+        "cancellation_reason",
+        "repair_reason",
+        "repair_suggestion",
+        "requires_explicit_host_runtime_start",
+        "agent_final_node_id",
+        "host_graph_id",
+        "checkpoint_id",
+        "handoff_id",
+        "worker_report_id",
+        "last_worker_report_at",
+        "reflection_required",
+        "judge_required",
+        "final_content_json",
+        "blockers",
+    }
+)
+
+
+def _bounded_agent_runtime_task_for_web(task: Any) -> Any:
+    """Project one task to the fields the interactive Web read model renders.
+
+    Task metadata also stores opaque execution envelopes, raw tool evidence and
+    worker replay buffers. Those are authoritative diagnostics, but sending
+    them on every Cockpit/Task Center poll duplicated the same megabytes across
+    root, focus and child tasks. ``include_snapshot`` remains the explicit
+    diagnostic path for the complete record.
+    """
+
+    metadata = getattr(task, "metadata", None)
+    if not isinstance(metadata, dict) or not metadata:
+        return task
+    trimmed = {
+        key: value
+        for key, value in metadata.items()
+        if (
+            str(key) in _WEB_TASK_METADATA_KEYS
+            and not str(key).startswith(_WORKER_RESUME_METADATA_PREFIXES)
+        )
     }
     if len(trimmed) == len(metadata):
         return task

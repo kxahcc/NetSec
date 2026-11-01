@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 from fastapi import Query
 from netsec_agent_framework import (
     AgentGraphRunRequest,
@@ -51,6 +53,19 @@ def register_agent_framework_routes(
     active_store: Any,
     model_routing_enabled: bool = False,
 ) -> None:
+    framework_state_cache: dict[str, tuple[str, EngagementAgentFrameworkStateResponse]] = {}
+    framework_state_cache_lock = threading.Lock()
+
+    def _framework_state_signature(engagement_id: str) -> str:
+        reader = getattr(active_store, "event_ledger_signature", None)
+        if not callable(reader):
+            return ""
+        try:
+            event_count, latest_sequence = reader(engagement_id)
+            return f"{int(event_count)}:{int(latest_sequence)}"
+        except Exception:  # noqa: BLE001 - cache is optional; exact reads still work
+            return ""
+
     @app.get("/agent-framework", response_model=AgentFrameworkOverviewResponse)
     def agent_framework_overview() -> AgentFrameworkOverviewResponse:
         return AgentFrameworkOverviewResponse(
@@ -70,12 +85,25 @@ def register_agent_framework_routes(
         response_model=EngagementAgentFrameworkStateResponse,
     )
     def get_engagement_agent_framework_state(engagement_id: str) -> EngagementAgentFrameworkStateResponse:
-        return build_engagement_agent_framework_state_from_store(
+        signature = _framework_state_signature(engagement_id)
+        if signature:
+            with framework_state_cache_lock:
+                cached = framework_state_cache.get(engagement_id)
+                if cached is not None and cached[0] == signature:
+                    return cached[1]
+        state = build_engagement_agent_framework_state_from_store(
             active_store,
             engagement_id,
             embedding_provider=active_knowledge_embedding_provider,
             model_routing_enabled=model_routing_enabled,
         )
+        if signature:
+            with framework_state_cache_lock:
+                framework_state_cache[engagement_id] = (signature, state)
+                if len(framework_state_cache) > 64:
+                    for key in list(framework_state_cache)[:32]:
+                        framework_state_cache.pop(key, None)
+        return state
     @app.get(
         "/engagements/{engagement_id}/agent-framework/runs",
         response_model=EngagementAgentGraphRunHistoryResponse,

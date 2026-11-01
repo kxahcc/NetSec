@@ -127,7 +127,7 @@ export function useEngagementEventFeed({
     eventCursorRef.current = "";
     setEventCursor("");
     setEventFeedHydrated(false);
-    void pollEngagementEvents(engagementId, "")
+    void pollEngagementEvents(engagementId, "", true)
       .catch((error) => {
         if (!cancelled) {
           setEventFeedStatus((current) => ({
@@ -147,11 +147,19 @@ export function useEngagementEventFeed({
     };
   }, [enabled, engagementId]);
 
-  async function pollEngagementEvents(targetEngagementId = engagementId, cursor = eventCursor) {
+  async function pollEngagementEvents(
+    targetEngagementId = engagementId,
+    cursor = eventCursor,
+    latest = false,
+  ) {
     if (!targetEngagementId) {
       return;
     }
-    const payload = (await api.events(targetEngagementId, { afterEventId: cursor || null, limit: 100 })) as EventListResponse;
+    const payload = (await api.events(targetEngagementId, {
+      afterEventId: cursor || null,
+      limit: latest ? 1 : 100,
+      latest,
+    })) as EventListResponse;
     setEventFeedStatus({
       lastPollAt: new Date().toISOString(),
       lastNewEventCount: payload.event_count,

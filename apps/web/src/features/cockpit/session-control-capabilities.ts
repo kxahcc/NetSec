@@ -54,13 +54,16 @@ export function getSessionDisplayStatus({
   waitingForUser = false,
   cockpitHasActiveLease = false,
   missionStatus = "",
+  authoritativeStatus = "",
 }: {
   session: AgentRuntimeSession | null;
   task: AgentRuntimeTask | null;
   waitingForUser?: boolean;
   cockpitHasActiveLease?: boolean;
   missionStatus?: string;
+  authoritativeStatus?: string;
 }): string {
+  if (authoritativeStatus) return authoritativeStatus;
   // A terminal Mission is the strongest signal for the conversation the
   // operator opened: the ASM mission of a project is `completed` even while a
   // sibling Host run of the same project is paused, and the shared supervisor
