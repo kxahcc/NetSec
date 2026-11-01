@@ -534,7 +534,10 @@ def test_host_model_route_accepts_every_legal_next():
 
 
 def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():
-    from netsec_agent_framework.host_stage_graph import _route_after_host_evidence
+    from netsec_agent_framework.host_stage_graph import (
+        _route_after_host_evidence,
+        _route_after_repair_reflection,
+    )
 
     # Terminal markers are carried separately from transient blockers.
     state = {"blockers": ["repair_l4_control"], "terminal_markers": ["repair_budget_exhausted"]}
@@ -548,6 +551,23 @@ def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():
 
     # Generic missing Host proof must go to reflection/repair, not report.
     assert _route_after_host_evidence({"blockers": ["host_evidence_missing"]}) == "reflection_or_repair_plan_required"
+    assert (
+        _route_after_host_evidence(
+            {
+                "blockers": ["host_evidence_needs_evidence"],
+                "repair_actions": [
+                    {"repair_route": "repair_validation"},
+                ],
+            }
+        )
+        == "reflection_or_repair_plan_required"
+    )
+    assert (
+        _route_after_repair_reflection(
+            {"repair_actions": [{"repair_route": "repair_validation"}]}
+        )
+        == "repair_validation"
+    )
 
     # Judge repair-budget escape remains terminal even without a terminal marker.
     assert _route_after_host_evidence({"blockers": ["repair_budget_exhausted"]}) == "evidence_accepted_or_blocked"

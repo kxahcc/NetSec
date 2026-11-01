@@ -10469,18 +10469,33 @@ def _host_stage_blockers(
         blockers.append("host_runtime_budget_exhausted")
     if recovery.snapshot_check and not recovery.snapshot_check.ok and host_run.execution_requested:
         blockers.append(f"snapshot_check_failed:{recovery.snapshot_check.reason or 'unknown'}")
+    current: list[str] = []
+    latest_worker_blockers: list[str] | None = None
     for event in host_events:
         payload = event.payload if isinstance(event.payload, dict) else {}
+        event_type = str(getattr(event, "event_type", "") or "")
+        if event_type == "agent_runtime.worker_reported":
+            latest_worker_blockers = list(
+                _strings_from_any(payload.get("blockers"))
+            )
+            continue
+        if latest_worker_blockers is not None:
+            # A worker report is the node's verdict. Later task lifecycle
+            # updates clear execution blockers, not the semantic evidence gap
+            # the worker explicitly recorded.
+            continue
         # ``blockers`` is current-state, not an append-only history.  A later
         # task update with an empty list means the contract retry or repair
         # succeeded; accumulating old evidence/read/source blockers across the
         # whole event stream made recovered nodes look still blocked.
         update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
         if "blockers" in update:
-            blockers = list(_strings_from_any(update.get("blockers")))
+            current = list(_strings_from_any(update.get("blockers")))
         elif "blockers" in payload:
-            blockers = list(_strings_from_any(payload.get("blockers")))
-    return _dedupe_preserve_order(blockers)
+            current = list(_strings_from_any(payload.get("blockers")))
+    if latest_worker_blockers is not None:
+        current = latest_worker_blockers
+    return _dedupe_preserve_order((*blockers, *current))
 
 def _latest_pending_host_action_request(
     events: tuple[AgentEvent, ...],

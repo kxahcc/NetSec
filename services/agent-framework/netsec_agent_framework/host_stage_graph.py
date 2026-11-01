@@ -945,7 +945,7 @@ _REPAIR_ROUTE_RULES = (
     (("repair_web_access", "web_access"), "repair_web_access"),
     (("repair_l1", "service_recheck"), "repair_discovery"),
     (("repair_l2", "hypothesis"), "repair_hypothesis"),
-    (("repair_l3", "safe_validation"), "repair_validation"),
+    (("repair_l3", "safe_validation", "repair_validation"), "repair_validation"),
     (("repair_poc", "poc_strategy"), "repair_poc"),
     (("repair_command", "command_primitive"), "repair_command_primitive"),
     (("repair_l4", "l4_control", "feedback_control"), "repair_l4_control"),

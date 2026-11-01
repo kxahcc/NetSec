@@ -151,3 +151,25 @@ def test_host_stage_blockers_use_the_latest_state_not_history() -> None:
     )
 
     assert _host_stage_blockers(host_run, recovery, events) == ()
+
+
+def test_worker_evidence_gap_survives_task_lifecycle_cleanup() -> None:
+    host_run = SimpleNamespace(
+        status=SimpleNamespace(value="running"),
+        execution_requested=True,
+    )
+    recovery = SimpleNamespace(snapshot_check=None)
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.worker_reported",
+            payload={"blockers": ["host_evidence_needs_evidence"]},
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.task_updated",
+            payload={"update": {"blockers": []}},
+        ),
+    )
+
+    assert _host_stage_blockers(host_run, recovery, events) == (
+        "host_evidence_needs_evidence",
+    )
