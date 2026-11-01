@@ -535,6 +535,7 @@ __all__ = [
     '_host_stage_knowledge_refs',
     '_host_stage_l3_candidate_refs',
     '_host_stage_latest_node_execution',
+    '_host_stage_filter_poc_strategy_refs_for_channels',
     '_host_stage_next_action',
     '_host_stage_node_dependencies',
     '_host_stage_node_next_action',
@@ -9738,6 +9739,85 @@ def _host_stage_hypothesis_refs(host_run: HostRunRecord, events: tuple[AgentEven
 def _host_stage_l3_candidate_refs(events: tuple[AgentEvent, ...], run_id: str) -> tuple[str, ...]:
     refs = _host_stage_refs_from_events(events, run_id, ("l3_candidate_refs", "validation_refs"))
     return _dedupe_preserve_order(refs)
+
+
+def _host_stage_filter_poc_strategy_refs_for_channels(
+    refs: tuple[str, ...],
+    *,
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+    channels: tuple[dict[str, Any], ...],
+) -> tuple[str, ...]:
+    """Drop historical strategy refs outside the current channel/lane set."""
+
+    allowed_channels = {
+        str(channel.get(key) or "").strip()
+        for channel in channels
+        for key in ("channel_id", "finding_id")
+        if str(channel.get(key) or "").strip()
+    }
+    allowed_lanes = {
+        str(channel.get("proof_lane_id") or "").strip()
+        for channel in channels
+        if str(channel.get("proof_lane_id") or "").strip()
+    }
+    if not allowed_channels:
+        return ()
+    strategy_rows: dict[str, dict[str, Any]] = {}
+    allowed_run_ids = {None, "", run_id}
+    for event in events:
+        if getattr(event, "run_id", None) not in allowed_run_ids:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        observation_updates = (
+            payload.get("observation_updates")
+            if isinstance(payload.get("observation_updates"), dict)
+            else {}
+        )
+        parsed_message = _parse_tool_loop_message_content(
+            payload.get("llm_message") if isinstance(payload.get("llm_message"), dict) else {}
+        )
+        for holder in (payload, metadata, observation_updates, parsed_message):
+            rows = holder.get("poc_strategies") or holder.get("strategies")
+            if not isinstance(rows, (list, tuple)):
+                continue
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                ref = str(
+                    row.get("strategy_id")
+                    or row.get("id")
+                    or row.get("ref")
+                    or ""
+                ).strip()
+                if ref:
+                    strategy_rows[ref] = row
+    if not strategy_rows:
+        # Older events may carry only ref strings.  Keep them rather than
+        # silently deleting work whose lane cannot be reconstructed.
+        return refs
+    kept: list[str] = []
+    for ref in refs:
+        row = strategy_rows.get(ref)
+        if row is None:
+            continue
+        lane = str(row.get("proof_lane_id") or "").strip()
+        row_channels = {
+            str(item).strip()
+            for key in (
+                "channel_refs",
+                "channel_ref",
+                "channel_id",
+                "channel_finding_id",
+            )
+            for item in _strings_from_any(row.get(key))
+            if str(item).strip()
+        }
+        if lane in allowed_lanes or row_channels.intersection(allowed_channels):
+            kept.append(ref)
+    return _dedupe_preserve_order(kept)
+
 
 def _parse_tool_loop_message_content(message: dict[str, Any]) -> dict[str, Any]:
     content = message.get("content") if isinstance(message, dict) else ""

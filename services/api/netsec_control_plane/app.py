@@ -493,6 +493,7 @@ _duplicate_host_action_request_ids,
     _host_stage_interrupt_spec,
     _host_stage_knowledge_refs,
     _host_stage_l3_candidate_refs,
+    _host_stage_filter_poc_strategy_refs_for_channels,
     _host_stage_latest_node_execution,
     _host_stage_node_records,
     _host_stage_next_action,
@@ -9903,6 +9904,12 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
                 hypothesis_refs,
                 attack_channels,
             )
+        )
+        poc_strategy_refs = _host_stage_filter_poc_strategy_refs_for_channels(
+            poc_strategy_refs,
+            events=events,
+            run_id=run_id,
+            channels=attack_channels,
         )
     lane_requirements = proof_lane_requirements(attack_channels)
     lane_workboard = build_lane_workboard(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import sys
 import tokenize
@@ -14,6 +15,7 @@ for sub in ("packages/contracts", "services/agent-framework", "services/web-inte
 from netsec_control_plane import app_helpers  # noqa: E402
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _filter_host_stage_refs_to_objective_channels,
+    _host_stage_filter_poc_strategy_refs_for_channels,
     _host_stage_attack_channels,
     _host_stage_hypothesis_refs,
     _observed_path_module,
@@ -199,6 +201,71 @@ def test_historical_out_of_scope_refs_are_removed_from_the_host_state() -> None:
 
     assert work_orders == ("work_order:sqli",)
     assert hypotheses == ("hypothesis:sqli",)
+
+
+def test_historical_poc_strategies_are_filtered_by_structured_lane_ownership() -> None:
+    channels = (
+        {
+            "channel_id": "obligation:auth",
+            "finding_id": "candidate:auth",
+            "category": "auth",
+            "proof_lane_id": "web.auth",
+        },
+        {
+            "channel_id": "obligation:sqli",
+            "finding_id": "candidate:sqli",
+            "category": "sqli",
+            "proof_lane_id": "web.sqli",
+        },
+    )
+    event = SimpleNamespace(
+        run_id="run-poc-filter",
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        payload={
+            "llm_message": {
+                "content": json.dumps(
+                    {
+                        "poc_strategies": [
+                            {
+                                "id": "poc_strategy:auth",
+                                "proof_lane_id": "web.auth",
+                                "channel_refs": ["obligation:auth"],
+                            },
+                            {
+                                "id": "poc_strategy:sqli",
+                                "proof_lane_id": "web.sqli",
+                                "channel_refs": ["obligation:sqli"],
+                            },
+                            {
+                                "id": "poc_strategy:xss",
+                                "proof_lane_id": "web.xss",
+                                "channel_refs": ["obligation:xss"],
+                            },
+                            {
+                                "id": "poc_strategy:csrf",
+                                "proof_lane_id": "web.csrf",
+                                "channel_refs": ["obligation:csrf"],
+                            },
+                        ]
+                    }
+                )
+            }
+        },
+    )
+
+    filtered = _host_stage_filter_poc_strategy_refs_for_channels(
+        (
+            "poc_strategy:auth",
+            "poc_strategy:sqli",
+            "poc_strategy:xss",
+            "poc_strategy:csrf",
+        ),
+        events=(event,),
+        run_id="run-poc-filter",
+        channels=channels,
+    )
+
+    assert filtered == ("poc_strategy:auth", "poc_strategy:sqli")
 
 
 def test_l3_candidate_becomes_a_proof_channel_from_structured_facts() -> None:
