@@ -206,6 +206,16 @@ def test_materializing_a_terminal_host_run_cannot_rearm_its_work() -> None:
         )
         == ()
     )
+    runtime = client.get(
+        f"/engagements/{engagement_id}/agent-runtime?lightweight=1"
+    ).json()
+    assert not [
+        task
+        for task in runtime["tasks"]
+        if task["metadata"].get("source") == "derived_projection"
+        and task["status"]
+        in {"planned", "ready", "running", "waiting_user", "waiting_agent", "deferred", "blocked"}
+    ]
 
 
 def test_a_settled_engagement_rejects_unbound_work() -> None:

@@ -1642,8 +1642,8 @@ def _reconcile_projection_lanes(
       terminal -> the projection mirrors that status and records
       ``satisfied_by`` so the board shows the lane that actually ran;
     * the engagement is over and no real lane ever ran -> the route did not use
-      a standalone lane, which the UI already renders as "not used on this
-      route".
+      a standalone lane, so the pending projection is cancelled as "not used on
+      this route" instead of remaining executable-looking work.
     """
 
     real_by_kind: dict[str, AgentRuntimeTask] = {}
@@ -1669,7 +1669,6 @@ def _reconcile_projection_lanes(
         if (
             not _is_derived_plan_projection(task)
             or str(task.status or "") not in _PENDING_TASK_STATUSES
-            or (str(task.worker_kind or ""), str(task.agent_role or "")) not in _PROJECTION_SUPPORT_LANES
         ):
             reconciled.append(task)
             continue

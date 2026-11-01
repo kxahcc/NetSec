@@ -75,9 +75,12 @@ def test_projection_lane_mirrors_the_real_lane_that_ran() -> None:
         assert row.status == "completed"
         assert row.metadata["satisfaction"] == "real_lane"
         assert row.metadata["satisfied_by"]
-    # A projection with no counterpart on the route is not left looking pending…
-    assert by_id["task.web.safe_validation.eng-1"].status == "ready"
-    # …and other projections are never touched by this pass.
+    # A projection with no counterpart on the finished route is explicitly
+    # cancelled; it must not remain a "ready" row that nobody can execute.
+    unused = by_id["task.web.safe_validation.eng-1"]
+    assert unused.status == "cancelled"
+    assert unused.metadata["route_excluded"] is True
+    assert unused.metadata["projection_superseded"] == "engagement_completed"
 
 
 def test_unused_projection_lane_stops_looking_pending_after_the_run_ends() -> None:
