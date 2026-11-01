@@ -100,7 +100,7 @@ def _attempted_section(*, ledger_summary: dict) -> dict:
         ledger_summary=ledger_summary,
         response_language="zh-CN",
     )
-    return next(item for item in section.items if item["class"] == "sqli")
+    return next(item for item in section.items if item["class_code"] == "sqli")
 
 
 def test_an_attempted_class_says_why_nothing_was_accepted() -> None:

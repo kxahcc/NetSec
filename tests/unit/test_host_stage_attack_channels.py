@@ -68,8 +68,26 @@ def _channels(host_run, store) -> list[dict]:
     return list(_host_stage_attack_channels(host_run, (), store=store))
 
 
+def _channels_with_candidates(host_run, store) -> list[dict]:
+    return list(
+        _host_stage_attack_channels(
+            host_run,
+            (),
+            store=store,
+            include_classification_candidates=True,
+        )
+    )
+
+
 def _channels_with_events(host_run, store, events) -> list[dict]:
-    return list(_host_stage_attack_channels(host_run, events, store=store))
+    return list(
+        _host_stage_attack_channels(
+            host_run,
+            events,
+            store=store,
+            include_classification_candidates=True,
+        )
+    )
 
 
 def test_explicit_objective_filters_executable_channels() -> None:
@@ -140,12 +158,27 @@ def test_explicit_objective_filters_later_unclassified_surface_and_work_orders()
         ),
     )
 
+    store = _store(
+        ("/admin/", "/vulnerabilities/xss_r/", "/vulnerabilities/exec/")
+    )
     channels = _channels(
         host_run,
-        _store(("/admin/", "/vulnerabilities/xss_r/", "/vulnerabilities/exec/")),
+        store,
     )
 
     assert channels == []
+    with_candidates = list(
+        _host_stage_attack_channels(
+            host_run,
+            (),
+            store=store,
+            include_classification_candidates=True,
+        )
+    )
+    assert with_candidates
+    assert {channel["category"] for channel in with_candidates} == {
+        "unclassified"
+    }
 
 
 def test_historical_out_of_scope_refs_are_removed_from_the_host_state() -> None:
@@ -166,6 +199,151 @@ def test_historical_out_of_scope_refs_are_removed_from_the_host_state() -> None:
 
     assert work_orders == ("work_order:sqli",)
     assert hypotheses == ("hypothesis:sqli",)
+
+
+def test_l3_candidate_becomes_a_proof_channel_from_structured_facts() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-structured-candidate",
+        run_id="run-structured-candidate",
+        handoff=SimpleNamespace(
+            hypotheses=(),
+            asm_hypotheses=(),
+            target=SimpleNamespace(url="http://target.test/login.php"),
+            scope_snapshot=SimpleNamespace(
+                lab_profile_ref="",
+                objectives="Prove SQL injection. Authentication is a prerequisite.",
+            ),
+        ),
+    )
+    event = SimpleNamespace(
+        run_id=host_run.run_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        payload={
+            "metadata": {
+                "l3_candidate_refs": ["candidate:sqli-id"],
+                "declared_claim_objects": [
+                    {
+                        "id": "candidate:sqli-id",
+                        "class": "sqli",
+                        "endpoint": "http://target.test/item",
+                        "method": "GET",
+                        "parameter": "id",
+                        "evidence_refs": ["ev_tool_sqli"],
+                        "reason": "single quote changes the database response",
+                    }
+                ],
+            }
+        },
+    )
+
+    channels = _channels_with_events(
+        host_run,
+        _store(()),
+        (event,),
+    )
+
+    assert len(channels) == 1
+    channel = channels[0]
+    assert channel["finding_id"] == "candidate:sqli-id"
+    assert channel["category"] == "sqli"
+    assert channel["url"] == "http://target.test/item"
+    assert channel["param"] == "id"
+    assert channel["method"] == "GET"
+    assert channel["evidence_refs"] == ["ev_tool_sqli"]
+    assert channel["source"] == "l3_candidate"
+
+
+def test_l3_candidate_evidence_merges_into_its_governed_work_order() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-candidate-merge",
+        run_id="run-candidate-merge",
+        handoff=SimpleNamespace(
+            hypotheses=(),
+            asm_hypotheses=(),
+            target=SimpleNamespace(url="http://target.test/login.php"),
+            scope_snapshot=SimpleNamespace(
+                lab_profile_ref="",
+                objectives="Prove SQL injection.",
+            ),
+        ),
+    )
+    event = SimpleNamespace(
+        run_id=host_run.run_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        payload={
+            "metadata": {
+                "l3_candidate_refs": ["candidate:sqli-id"],
+                "declared_claim_objects": [
+                    {
+                        "id": "candidate:sqli-id",
+                        "class": "sqli",
+                        "endpoint": "http://target.test/item",
+                        "method": "GET",
+                        "parameter": "id",
+                        "evidence_ref": "ev_l3_proof",
+                    }
+                ],
+                "agent_work_orders": [
+                    {
+                        "id": "obligation:sqli-id",
+                        "channel_url": "http://target.test/item",
+                        "method": "GET",
+                        "param": "id",
+                        "category": "sqli",
+                        "observation_refs": ["ev_surface"],
+                    }
+                ],
+            }
+        },
+    )
+
+    channels = _channels_with_events(host_run, _store(()), (event,))
+
+    assert len(channels) == 1
+    channel = channels[0]
+    assert channel["source"] == "l2_work_order"
+    assert channel["l3_candidate_ref"] == "candidate:sqli-id"
+    assert channel["evidence_refs"] == ["ev_surface", "ev_l3_proof"]
+
+
+def test_refuted_l3_candidate_does_not_reopen_as_an_active_proof_channel() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-refuted-candidate",
+        run_id="run-refuted-candidate",
+        handoff=SimpleNamespace(
+            hypotheses=(),
+            asm_hypotheses=(),
+            target=SimpleNamespace(url="http://target.test/"),
+            scope_snapshot=SimpleNamespace(
+                lab_profile_ref="",
+                objectives="Prove SQL injection.",
+            ),
+        ),
+    )
+    event = SimpleNamespace(
+        run_id=host_run.run_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        payload={
+            "metadata": {
+                "l3_candidate_refs": ["candidate:sqli-refuted"],
+                "declared_claim_objects": [
+                    {
+                        "id": "candidate:sqli-refuted",
+                        "class": "sqli",
+                        "endpoint": "http://target.test/item",
+                        "method": "GET",
+                        "parameter": "id",
+                        "status": "refuted",
+                        "evidence_ref": "ev_negative",
+                    }
+                ],
+            }
+        },
+    )
+
+    channels = _channels_with_events(host_run, _store(()), (event,))
+
+    assert channels == []
 
 
 def test_a_target_with_its_own_layout_yields_candidates_without_a_lab_profile():
@@ -284,9 +462,9 @@ def test_host_stage_attack_channels_carry_the_asm_hypothesis_contract() -> None:
     assert channel["evidence_level"] == "l3_fingerprinted"
     assert channel["evidence_level_cap"] == "l4_hypothesis"
     assert channel["proof_lane_id"] == "web.sqli"
-    assert "differential" in channel["required_evidence_shapes"]
-    assert "send_bounded_probe" in channel["proof_steps"]
-    assert channel["requires_poc_strategy"] is True
+    assert channel["required_evidence_shapes"] == ["other:target-specific-effect"]
+    assert "run_bounded_capability_directed_experiment" in channel["proof_steps"]
+    assert channel["requires_poc_strategy"] is False
     assert channel["requires_command_primitive"] is False
     assert channel["requires_l4"] is False
     assert channel["requires_l5"] is False
@@ -340,7 +518,7 @@ def test_technology_handoff_stays_context_not_a_proof_channel() -> None:
     assert channels == ()
 
 
-def test_login_interface_observation_remains_an_actionable_auth_channel() -> None:
+def test_login_interface_requires_the_model_to_declare_the_auth_class() -> None:
     host_run = SimpleNamespace(
         engagement_id="eng-login-channel",
         run_id="run-login-channel",
@@ -361,13 +539,18 @@ def test_login_interface_observation_remains_an_actionable_auth_channel() -> Non
         ),
     )
 
-    channels = _host_stage_attack_channels(host_run, (), store=_store(()))
+    channels = _host_stage_attack_channels(
+        host_run,
+        (),
+        store=_store(()),
+        include_classification_candidates=True,
+    )
 
     assert len(channels) == 1
     assert channels[0]["channel_type"] == "login_form"
-    assert "web_login_form" in {
-        str(item.get("tool_id") or "") for item in channels[0]["candidate_tools"]
-    }
+    assert channels[0]["category"] == "login_interface"
+    assert "candidate_tools" not in channels[0]
+    assert channels[0]["requires_poc_strategy"] is False
 
 
 def test_l2_work_orders_preserve_the_shared_hypothesis_contract() -> None:
@@ -484,7 +667,7 @@ def test_no_module_names_are_fabricated_without_a_lab_profile():
     happened to expose an index, which is noise on a real engagement and hides
     the coverage gap instead of exposing it."""
 
-    channels = _channels(
+    channels = _channels_with_candidates(
         _host_run(lab_profile_ref=""),
         _store(("http://x/vulnerabilities/sqli/",)),
     )
@@ -505,7 +688,7 @@ def test_index_links_are_kept_even_when_the_vocabulary_does_not_know_them(
         "_module_index_href_names",
         lambda index_url, events: ["sqli", "totally-unknown-module"],
     )
-    channels = _channels(
+    channels = _channels_with_candidates(
         _host_run(lab_profile_ref=""),
         _store(("http://x/vulnerabilities/",)),
     )
@@ -532,7 +715,7 @@ def test_lab_profile_still_seeds_module_names_as_data():
 def test_a_module_page_is_not_treated_as_an_index_root():
     """A lab profile may expand an index, not every observed module page."""
 
-    channels = _channels(
+    channels = _channels_with_candidates(
         _host_run(lab_profile_ref="configs/lab-module-profiles.yaml"),
         _store(("http://x/vulnerabilities/csrf/",)),
     )

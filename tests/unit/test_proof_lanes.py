@@ -26,9 +26,10 @@ def test_aliases_resolve_to_one_stable_lane() -> None:
 
 def test_unknown_class_gets_generic_contract() -> None:
     lane = proof_lane_for_class("custom_protocol_abuse")
-    assert lane.lane_id == "generic.validation"
+    assert lane.lane_id == "declared.custom_protocol_abuse"
     assert lane.evidence_shapes
     assert lane.proof_steps
+    assert lane.candidate_tools == ()
 
 
 def test_plan_groups_channels_and_keeps_channel_identity() -> None:
@@ -55,8 +56,10 @@ def test_plan_groups_channels_and_keeps_channel_identity() -> None:
         "obligation:sqli-1",
         "obligation:sqli-2",
     ]
-    assert by_lane["web.sqli"]["classes"] == ["sql_injection", "sqli"]
-    assert "differential" in by_lane["web.sqli"]["evidence_shapes"]
+    assert by_lane["web.sqli"]["classes"] == ["sqli"]
+    assert by_lane["web.sqli"]["evidence_shapes"] == [
+        "other:target-specific-effect"
+    ]
 
 
 def test_lane_contracts_are_target_independent() -> None:
@@ -65,6 +68,15 @@ def test_lane_contracts_are_target_independent() -> None:
     ).read_text(encoding="utf-8")
     assert "DVWA" not in source
     assert "127.0.0.1" not in source
+    for tool_id in (
+        "sqlmap_safe_probe",
+        "dalfox_xss_scan",
+        "ffuf_content_discovery",
+        "browser_verify",
+        "hydra_wordlist_brute",
+        "nuclei_safe_templates",
+    ):
+        assert tool_id not in source
 
 
 def test_info_exposure_does_not_force_deeper_proof_stages() -> None:
@@ -82,20 +94,45 @@ def test_info_exposure_does_not_force_deeper_proof_stages() -> None:
     assert requirements["requires_l5"] is False
 
 
-def test_command_injection_requests_the_full_proof_chain() -> None:
-    requirements = proof_lane_requirements(({"category": "command_injection"},))
+def test_proof_depth_is_declared_not_inferred_from_the_class() -> None:
+    class_only = proof_lane_requirements(({"category": "command_injection"},))
+    declared = proof_lane_requirements(
+        (
+            {
+                "category": "command_injection",
+                "required_proof_depth": [
+                    "poc_strategy",
+                    "exploit_primitive",
+                    "control",
+                    "impact",
+                ],
+            },
+        )
+    )
 
-    assert requirements["requires_poc_strategy"] is True
-    assert requirements["requires_command_primitive"] is True
-    assert requirements["requires_l4"] is True
-    assert requirements["requires_l5"] is True
+    assert class_only["requires_poc_strategy"] is False
+    assert class_only["requires_command_primitive"] is False
+    assert class_only["requires_l4"] is False
+    assert class_only["requires_l5"] is False
+    assert declared["requires_poc_strategy"] is True
+    assert declared["requires_command_primitive"] is True
+    assert declared["requires_l4"] is True
+    assert declared["requires_l5"] is True
 
 
 def test_stage_plan_excludes_lanes_that_stop_at_evidence() -> None:
     channels = (
         {"channel_id": "auth-1", "category": "auth"},
-        {"channel_id": "cmdi-1", "category": "command_injection"},
-        {"channel_id": "sqli-1", "category": "sqli"},
+        {
+            "channel_id": "cmdi-1",
+            "category": "command_injection",
+            "required_proof_depth": ["poc_strategy", "exploit_primitive", "control", "impact"],
+        },
+        {
+            "channel_id": "sqli-1",
+            "category": "sqli",
+            "required_proof_depth": ["poc_strategy"],
+        },
     )
 
     command_plan = proof_lane_stage_plan(channels, stage="command_primitive")
@@ -106,4 +143,4 @@ def test_stage_plan_excludes_lanes_that_stop_at_evidence() -> None:
     ]
     assert [row["lane_id"] for row in l5_plan] == ["web.command_injection"]
     assert command_plan[0]["channel_ids"] == ["cmdi-1"]
-    assert "curl_http_probe" in command_plan[0]["candidate_tools"]
+    assert command_plan[0]["candidate_tools"] == []

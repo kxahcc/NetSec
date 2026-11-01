@@ -1,10 +1,13 @@
-"""Class-scoped proof-lane contracts for Host validation.
+"""Capability-directed proof contracts for Host validation.
 
-The class vocabulary says *what* must be proven.  This module says *how* a
-proof for that class is shaped, in the evidence vocabulary the judge already
-accepts.  It deliberately contains no target knowledge and no fixed command:
-the model chooses the instrument and the request, while the platform keeps the
-class's evidence standard stable across tools and turns.
+The vulnerability class is an identity label, not an execution recipe.  A
+class alone cannot tell the platform which mechanism is present on a target,
+which observable effect would distinguish a real flaw from normal behaviour,
+or which instrument is available in the current deployment.  Those facts are
+declared by the model on the hypothesis/work order and checked by the Judge.
+
+This module therefore keeps only generic workflow invariants.  It never maps a
+class to a tool, command, payload, target path, or mandatory proof depth.
 """
 
 from __future__ import annotations
@@ -15,6 +18,73 @@ from typing import Any, Iterable, Mapping
 from .class_vocabulary import class_alias, normalize_class_token
 
 
+GENERIC_EVIDENCE_SHAPES: tuple[str, ...] = (
+    "other:target-specific-effect",
+)
+
+GENERIC_PROOF_STEPS: tuple[str, ...] = (
+    "establish_declared_preconditions",
+    "run_bounded_capability_directed_experiment",
+    "bind_target_effect_to_exact_input",
+)
+
+_KNOWN_LANE_IDS: dict[str, str] = {
+    "sqli": "web.sqli",
+    "xss": "web.xss",
+    "command_injection": "web.command_injection",
+    "path_traversal": "web.path_traversal",
+    "file_upload": "web.file_upload",
+    "auth": "web.auth",
+    "default_credentials": "web.auth",
+    "brute_force": "web.auth",
+    "access_control": "web.access_control",
+    "idor": "web.access_control",
+    "bola": "web.access_control",
+    "bopla": "web.access_control",
+    "csrf": "web.csrf",
+    "ssrf": "web.ssrf",
+    "open_redirect": "web.open_redirect",
+    "ssti": "web.ssti",
+    "xxe": "web.xxe",
+    "info_disclosure": "web.info_exposure",
+    "security_misconfiguration": "web.info_exposure",
+    "exposed_config": "web.info_exposure",
+    "autoindex": "web.info_exposure",
+    "secret_leak": "web.info_exposure",
+    "known_cve": "host.known_cve",
+    "subdomain_takeover": "host.subdomain_takeover",
+}
+
+_PROOF_DEPTH_TOKENS = frozenset(
+    {
+        "poc_strategy",
+        "command_primitive",
+        "exploit_primitive",
+        "l4_control",
+        "control",
+        "l5_impact",
+        "impact",
+    }
+)
+
+PROOF_DEPTH_REQUIREMENTS: tuple[str, ...] = (
+    "poc_strategy",
+    "exploit_primitive",
+    "control",
+    "impact",
+)
+
+_DEPTH_FLAGS: dict[str, str] = {
+    "poc_strategy": "requires_poc_strategy",
+    "command_primitive": "requires_command_primitive",
+    "exploit_primitive": "requires_command_primitive",
+    "l4_control": "requires_l4",
+    "control": "requires_l4",
+    "l5_impact": "requires_l5",
+    "impact": "requires_l5",
+}
+
+
 @dataclass(frozen=True)
 class ProofLane:
     lane_id: str
@@ -23,6 +93,7 @@ class ProofLane:
     evidence_shapes: tuple[str, ...]
     proof_steps: tuple[str, ...]
     preconditions: tuple[str, ...] = ()
+    capability_requirements: tuple[str, ...] = ()
     requires_poc_strategy: bool = False
     requires_command_primitive: bool = False
     requires_l4: bool = False
@@ -36,6 +107,7 @@ class ProofLane:
             "evidence_shapes": list(self.evidence_shapes),
             "proof_steps": list(self.proof_steps),
             "preconditions": list(self.preconditions),
+            "capability_requirements": list(self.capability_requirements),
             "requires_poc_strategy": self.requires_poc_strategy,
             "requires_command_primitive": self.requires_command_primitive,
             "requires_l4": self.requires_l4,
@@ -43,233 +115,42 @@ class ProofLane:
         }
 
 
-_LANES: tuple[ProofLane, ...] = (
-    ProofLane(
-        lane_id="web.sqli",
-        classes=("sqli",),
-        candidate_tools=(
-            "sqlmap_safe_probe",
-            "curl_http_probe",
-            "http_intruder",
-            "http_replay_workflow",
-            "web_login_form",
-        ),
-        evidence_shapes=("differential", "readback", "timing"),
-        proof_steps=(
-            "establish_authenticated_session_if_required",
-            "capture_csrf_token_if_required",
-            "establish_baseline",
-            "send_bounded_probe",
-            "bind_response_delta",
-            "readback_effect",
-        ),
-        requires_poc_strategy=True,
-    ),
-    ProofLane(
-        lane_id="web.xss",
-        classes=("xss",),
-        candidate_tools=("dalfox_xss_scan", "browser_verify", "curl_http_probe"),
-        evidence_shapes=("browser_execution", "differential", "response_bound"),
-        proof_steps=(
-            "establish_baseline",
-            "submit_marker_payload",
-            "verify_execution_or_reflection",
-        ),
-    ),
-    ProofLane(
-        lane_id="web.command_injection",
-        classes=("command_injection",),
-        candidate_tools=("curl_http_probe", "kali_bash_exec"),
-        evidence_shapes=("callback", "readback", "differential"),
-        proof_steps=(
-            "establish_baseline",
-            "submit_marker_command",
-            "readback_or_callback",
-            "bind_command_effect",
-        ),
-        requires_poc_strategy=True,
-        requires_command_primitive=True,
-        requires_l4=True,
-        requires_l5=True,
-    ),
-    ProofLane(
-        lane_id="web.path_traversal",
-        classes=("path_traversal",),
-        candidate_tools=("curl_http_probe",),
-        evidence_shapes=("readback", "differential"),
-        proof_steps=(
-            "establish_baseline",
-            "request_known_file_or_traversal",
-            "readback_content",
-        ),
-    ),
-    ProofLane(
-        lane_id="web.file_upload",
-        classes=("file_upload",),
-        candidate_tools=("curl_http_probe", "browser_verify"),
-        evidence_shapes=("readback", "browser_execution", "response_bound"),
-        proof_steps=(
-            "upload_bounded_marker",
-            "access_uploaded_artifact",
-            "prove_content_or_execution",
-        ),
-        requires_poc_strategy=True,
-    ),
-    ProofLane(
-        lane_id="web.auth",
-        classes=("auth", "default_credentials", "brute_force"),
-        candidate_tools=(
-            "web_login_form",
-            "hydra_configured_credential_check",
-            "hydra_wordlist_brute",
-        ),
-        evidence_shapes=("credential_accepted", "unauthenticated_reachable"),
-        proof_steps=(
-            "submit_bounded_credentials",
-            "record_session",
-            "verify_authenticated_surface",
-        ),
-    ),
-    ProofLane(
-        lane_id="web.access_control",
-        classes=("access_control", "idor", "bola", "bopla"),
-        candidate_tools=("curl_http_probe", "browser_verify"),
-        evidence_shapes=("cross_identity", "unauthenticated_reachable", "response_bound"),
-        proof_steps=(
-            "establish_identity_a",
-            "establish_identity_b_or_anonymous",
-            "compare_object_access",
-        ),
-    ),
-    ProofLane(
-        lane_id="web.csrf",
-        classes=("csrf",),
-        candidate_tools=(
-            "http_state_change_workflow",
-            "curl_http_probe",
-            "browser_verify",
-        ),
-        evidence_shapes=("state_change_readback", "response_bound"),
-        proof_steps=(
-            "capture_authorized_state",
-            "perform_bounded_state_change",
-            "readback_change_and_rollback",
-        ),
-    ),
-    ProofLane(
-        lane_id="web.ssrf",
-        classes=("ssrf",),
-        candidate_tools=("curl_http_probe", "interaction_start"),
-        evidence_shapes=("callback", "response_bound", "differential"),
-        proof_steps=(
-            "submit_callback_target",
-            "observe_target_side_fetch",
-            "bind_callback_to_request",
-        ),
-    ),
-    ProofLane(
-        lane_id="web.open_redirect",
-        classes=("open_redirect",),
-        candidate_tools=("curl_http_probe", "browser_verify"),
-        evidence_shapes=("response_bound",),
-        proof_steps=(
-            "submit_offsite_target",
-            "read_redirect_location",
-        ),
-    ),
-    ProofLane(
-        lane_id="web.ssti",
-        classes=("ssti",),
-        candidate_tools=("curl_http_probe", "kali_bash_exec"),
-        evidence_shapes=("readback", "differential"),
-        proof_steps=(
-            "submit_templated_expression",
-            "readback_evaluated_result",
-        ),
-    ),
-    ProofLane(
-        lane_id="web.xxe",
-        classes=("xxe",),
-        candidate_tools=("curl_http_probe", "interaction_start"),
-        evidence_shapes=("readback", "callback"),
-        proof_steps=(
-            "submit_external_entity",
-            "readback_or_callback",
-        ),
-    ),
-    ProofLane(
-        lane_id="web.info_exposure",
-        classes=(
-            "info_disclosure",
-            "security_misconfiguration",
-            "exposed_config",
-            "autoindex",
-            "secret_leak",
-        ),
-        candidate_tools=("curl_http_probe", "whatweb_fingerprint", "secret_scan_run"),
-        evidence_shapes=("readback", "response_bound"),
-        proof_steps=(
-            "read_exposed_bytes",
-            "explain_sensitivity",
-        ),
-    ),
-    ProofLane(
-        lane_id="host.known_cve",
-        classes=("known_cve",),
-        candidate_tools=("nuclei_safe_templates", "nuclei_fingerprint"),
-        evidence_shapes=("version_association", "readback", "response_bound"),
-        proof_steps=(
-            "bind_observed_version",
-            "match_safe_template_or_probe",
-            "verify_target_response",
-        ),
-        requires_poc_strategy=True,
-        requires_command_primitive=True,
-    ),
-    ProofLane(
-        lane_id="host.subdomain_takeover",
-        classes=("subdomain_takeover",),
-        candidate_tools=("nuclei_safe_templates",),
-        evidence_shapes=("version_association", "readback"),
-        proof_steps=(
-            "bind_dangling_dns_evidence",
-            "verify_claimability",
-        ),
-    ),
-)
+def _strings(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, Mapping):
+        values = list(value.values())
+    elif isinstance(value, Iterable):
+        values = list(value)
+    else:
+        values = [value]
+    return [str(item).strip() for item in values if str(item).strip()]
 
-_LANES_BY_CLASS: dict[str, ProofLane] = {
-    class_name: lane
-    for lane in _LANES
-    for class_name in lane.classes
-}
 
-_GENERIC_LANE = ProofLane(
-    lane_id="generic.validation",
-    classes=(),
-    candidate_tools=("curl_http_probe", "browser_verify", "nuclei_safe_templates"),
-    evidence_shapes=("response_bound", "differential", "readback"),
-    proof_steps=(
-        "establish_baseline",
-        "send_bounded_probe",
-        "bind_target_effect",
-    ),
-)
+def proof_lane_id_for_class(value: Any) -> str:
+    key = normalize_class_token(class_alias(value))
+    if not key:
+        return "declared.validation"
+    return _KNOWN_LANE_IDS.get(key, f"declared.{key}")
 
 
 def proof_lane_for_class(value: Any) -> ProofLane:
+    """Return the class identity and the generic no-recipe fallback contract."""
+
     key = normalize_class_token(class_alias(value))
-    return _LANES_BY_CLASS.get(key, _GENERIC_LANE)
+    return ProofLane(
+        lane_id=proof_lane_id_for_class(value),
+        classes=(key,) if key else (),
+        candidate_tools=(),
+        evidence_shapes=GENERIC_EVIDENCE_SHAPES,
+        proof_steps=GENERIC_PROOF_STEPS,
+    )
 
 
 def proof_preconditions_for_channel(channel: Mapping[str, Any]) -> tuple[str, ...]:
-    """Generic state a proof needs before it can interpret a probe.
-
-    These are derived from channel facts, not from a per-vulnerability recipe.
-    A novel class gets the same target/input/session/token/rollback discipline
-    as a known class, while its evidence shape and mechanism remain the model's
-    responsibility.
-    """
+    """Generic state a proof needs before interpreting any observed effect."""
 
     values: list[str] = ["target_binding", "reachability_baseline"]
     parameter = str(channel.get("param") or channel.get("parameter") or "").strip()
@@ -282,17 +163,92 @@ def proof_preconditions_for_channel(channel: Mapping[str, Any]) -> tuple[str, ..
         values.append("authenticated_session_if_required")
     channel_type = str(channel.get("channel_type") or "").strip().lower()
     method = str(channel.get("method") or "").strip().upper()
-    if channel_type in {"form", "html_form"} or (method == "POST" and parameter):
+    if (
+        channel_type in {"form", "html_form"}
+        and method in {"POST", "PUT", "PATCH", "DELETE"}
+    ):
         values.append("current_csrf_token_if_stateful_form")
-    if bool(channel.get("state_changing")) or channel_type in {
-        "upload",
-        "state_change",
-        "form",
-    }:
+    if bool(channel.get("state_changing")) or channel_type in {"upload", "state_change"}:
         values.append("state_change_rollback_plan")
     if bool(channel.get("requires_browser")) or channel_type in {"dom", "javascript", "spa"}:
         values.append("browser_execution_environment")
+    for item in _strings(channel.get("preconditions")):
+        values.append(item)
     return tuple(dict.fromkeys(values))
+
+
+def _depth_tokens(channel: Mapping[str, Any]) -> set[str]:
+    tokens = {
+        normalize_class_token(item.replace("-", "_"))
+        for item in _strings(
+            channel.get("required_proof_depth")
+            or channel.get("proof_depth_requirements")
+        )
+    }
+    for source, token in (
+        ("requires_poc_strategy", "poc_strategy"),
+        ("requires_command_primitive", "command_primitive"),
+        ("requires_l4", "l4_control"),
+        ("requires_l5", "l5_impact"),
+    ):
+        if channel.get(source) is True:
+            tokens.add(token)
+    return {token for token in tokens if token in _PROOF_DEPTH_TOKENS}
+
+
+def proof_contract_for_channel(channel: Mapping[str, Any]) -> ProofLane:
+    """Build one channel's proof contract from declarations, never its class."""
+
+    category = str(channel.get("category") or "").strip()
+    evidence_shapes = tuple(
+        dict.fromkeys(
+            _strings(
+                channel.get("declared_evidence_shapes")
+                or channel.get("evidence_shapes")
+                or channel.get("required_evidence_shapes")
+            )
+            or GENERIC_EVIDENCE_SHAPES
+        )
+    )
+    proof_steps = tuple(
+        dict.fromkeys(
+            _strings(
+                channel.get("proof_steps")
+                or channel.get("validation_steps")
+            )
+            or GENERIC_PROOF_STEPS
+        )
+    )
+    capability_requirements = tuple(
+        dict.fromkeys(
+            _strings(
+                channel.get("capability_requirements")
+                or channel.get("required_capabilities")
+            )
+        )
+    )
+    depth = _depth_tokens(channel)
+    flags = {
+        flag: any(_DEPTH_FLAGS.get(token) == flag for token in depth)
+        for flag in {
+            "requires_poc_strategy",
+            "requires_command_primitive",
+            "requires_l4",
+            "requires_l5",
+        }
+    }
+    return ProofLane(
+        lane_id=proof_lane_id_for_class(category),
+        classes=(normalize_class_token(class_alias(category)),)
+        if category
+        else (),
+        candidate_tools=tuple(_strings(channel.get("candidate_tools"))),
+        evidence_shapes=evidence_shapes,
+        proof_steps=proof_steps,
+        preconditions=proof_preconditions_for_channel(channel),
+        capability_requirements=capability_requirements,
+        **flags,
+    )
 
 
 def proof_lane_plan(
@@ -300,56 +256,79 @@ def proof_lane_plan(
     *,
     channel_limit: int = 32,
 ) -> tuple[dict[str, Any], ...]:
-    """Group channels by lane for one bounded L3 contract block."""
+    """Group channels by identity while retaining declared proof facts."""
 
     rows: dict[str, dict[str, Any]] = {}
     for channel in list(channels)[:channel_limit]:
         if not isinstance(channel, Mapping):
             continue
-        category = str(channel.get("category") or "").strip()
-        lane = proof_lane_for_class(category)
+        lane = proof_contract_for_channel(channel)
         row = rows.setdefault(
             lane.lane_id,
             {
                 "lane_id": lane.lane_id,
                 "classes": [],
                 "channel_ids": [],
-                "evidence_shapes": list(lane.evidence_shapes),
+                "candidate_tools": [],
+                "evidence_shapes": [],
                 "preconditions": [],
-                "proof_steps": list(lane.proof_steps),
+                "proof_steps": [],
+                "capability_requirements": [],
+                "requires_poc_strategy": False,
+                "requires_command_primitive": False,
+                "requires_l4": False,
+                "requires_l5": False,
             },
         )
-        if category and category not in row["classes"]:
-            row["classes"].append(category)
+        for class_name in lane.classes:
+            if class_name and class_name not in row["classes"]:
+                row["classes"].append(class_name)
         channel_id = str(channel.get("channel_id") or channel.get("finding_id") or "").strip()
         if channel_id and channel_id not in row["channel_ids"]:
             row["channel_ids"].append(channel_id)
-        for precondition in proof_preconditions_for_channel(channel):
-            if precondition not in row["preconditions"]:
-                row["preconditions"].append(precondition)
+        for key in (
+            "candidate_tools",
+            "evidence_shapes",
+            "preconditions",
+            "proof_steps",
+            "capability_requirements",
+        ):
+            for value in getattr(lane, key):
+                if value and value not in row[key]:
+                    row[key].append(value)
+        for flag in (
+            "requires_poc_strategy",
+            "requires_command_primitive",
+            "requires_l4",
+            "requires_l5",
+        ):
+            row[flag] = bool(row[flag] or getattr(lane, flag))
     return tuple(rows.values())
 
 
 def proof_lane_requirements(channels: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """Project the maximum proof depth required by the active channels' lanes."""
+    """Project the maximum declared proof depth without class-based inference."""
 
-    lanes = {
-        proof_lane_for_class(channel.get("category"))
+    contracts = [
+        proof_contract_for_channel(channel)
         for channel in channels
         if isinstance(channel, Mapping)
-    }
+    ]
     return {
-        "active_proof_lane_ids": sorted(lane.lane_id for lane in lanes),
-        "requires_poc_strategy": any(lane.requires_poc_strategy for lane in lanes),
-        "requires_command_primitive": any(lane.requires_command_primitive for lane in lanes),
-        "requires_l4": any(lane.requires_l4 for lane in lanes),
-        "requires_l5": any(lane.requires_l5 for lane in lanes),
+        "active_proof_lane_ids": sorted({lane.lane_id for lane in contracts}),
+        "requires_poc_strategy": any(lane.requires_poc_strategy for lane in contracts),
+        "requires_command_primitive": any(
+            lane.requires_command_primitive for lane in contracts
+        ),
+        "requires_l4": any(lane.requires_l4 for lane in contracts),
+        "requires_l5": any(lane.requires_l5 for lane in contracts),
     }
 
 
 _PROOF_DEPTH_FLAGS: dict[str, str] = {
     "poc_strategy": "requires_poc_strategy",
     "command_primitive": "requires_command_primitive",
+    "exploit_primitive": "requires_command_primitive",
     "l4_control": "requires_l4",
     "l5_impact": "requires_l5",
 }
@@ -361,22 +340,32 @@ def proof_lane_stage_plan(
     stage: str,
     limit: int = 8,
 ) -> tuple[dict[str, Any], ...]:
-    """Lane details for one proof stage, excluding lanes that stop earlier."""
+    """Return only channels that declared the requested proof stage."""
 
     flag = _PROOF_DEPTH_FLAGS.get(str(stage or "").strip())
     if flag is None:
         raise ValueError(f"unknown proof stage {stage!r}")
-    rows: list[dict[str, Any]] = []
-    for row in proof_lane_plan(channels, channel_limit=max(limit * 4, 32)):
-        lane = proof_lane_for_class(row["classes"][0] if row["classes"] else "")
-        if not bool(getattr(lane, flag)):
-            continue
-        rows.append(
-            {
-                **row,
-                "candidate_tools": list(lane.candidate_tools),
-            }
-        )
-        if len(rows) >= limit:
-            break
-    return tuple(rows)
+    selected = [
+        channel
+        for channel in channels
+        if isinstance(channel, Mapping)
+        and bool(getattr(proof_contract_for_channel(channel), flag))
+    ]
+    return proof_lane_plan(selected, channel_limit=max(limit * 4, 32))[:limit]
+
+
+def with_generic_proof_identity(channel: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a copy carrying the stable lane id and generic fallback fields."""
+
+    lane = proof_contract_for_channel(channel)
+    return {
+        **dict(channel),
+        "proof_lane_id": lane.lane_id,
+        "required_evidence_shapes": list(lane.evidence_shapes),
+        "proof_steps": list(lane.proof_steps),
+        "capability_requirements": list(lane.capability_requirements),
+        "requires_poc_strategy": lane.requires_poc_strategy,
+        "requires_command_primitive": lane.requires_command_primitive,
+        "requires_l4": lane.requires_l4,
+        "requires_l5": lane.requires_l5,
+    }

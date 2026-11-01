@@ -68,6 +68,10 @@ def test_command_lane_advances_to_command_stage_after_poc() -> None:
             {
                 "channel_id": "obligation:cmdi",
                 "category": "command_injection",
+                "required_proof_depth": [
+                    "poc_strategy",
+                    "exploit_primitive",
+                ],
             },
         ),
         (

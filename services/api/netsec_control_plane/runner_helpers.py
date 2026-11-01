@@ -58,7 +58,11 @@ from .class_vocabulary import (
 from .context_planner import _required_tool_ids
 from .objective_scope import CATEGORY_TOKENS, ObjectiveScope
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
-from .proof_lanes import proof_lane_for_class, proof_lane_plan, proof_lane_stage_plan
+from .proof_lanes import (
+    PROOF_DEPTH_REQUIREMENTS,
+    proof_lane_plan,
+    proof_lane_stage_plan,
+)
 from .route_health import RouteHealthRegistry
 from .tool_capabilities import RESIDENT_TOOL_CAP
 
@@ -546,12 +550,19 @@ def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, 
     }
 MAX_CONTRACT_AUTO_RETRIES = 3
 def l2_required_categories(scope_objectives: Any) -> frozenset[str]:
-    """Categories L2 must cover, narrowed by an explicit operator objective."""
+    """Categories explicitly required by the operator objective.
+
+    A general assessment does not impose every class in ``CATEGORY_TOKENS`` as
+    a completion denominator.  That old default turned a capability vocabulary
+    into a mandatory checklist and made L2 open work for classes with no
+    evidence.  In a general run, work orders come from observed surfaces and
+    model-authored falsifiable mechanisms.
+    """
 
     scope = ObjectiveScope.parse(scope_objectives)
     if scope.explicit:
         return scope.required_categories
-    return frozenset(category for category, _tokens in CATEGORY_TOKENS)
+    return frozenset()
 MAX_ARTIFACT_READS = 3
 MAX_RESOURCE_READS_PER_TASK = 15
 ROUTE_HEALTH_REGISTRY = RouteHealthRegistry()
@@ -805,27 +816,18 @@ TOOL_SELECTION_HINTS: dict[str, str] = {
             "Never pass component/version fields to a cveId-only tool: the call is blocked and burns a turn."
         ),
         "specialized_tools": (
-            # Kept short on purpose: this block is the first thing the volatile budget summarises,
-            # and a stub replaces it entirely -- measured on the second acceptance run, where
-            # `tool_selection_hints` was summarised on every call (187k characters across 37
-            # calls) and the routing advice never reached the model.  The instruments are
-            # resident, so naming which one owns which class is the whole job.
-            "Route each channel to the instrument that owns it, once it has a signal; a channel "
-            "finished with only curl pairs is incomplete. SQLi -> sqlmap_safe_probe (authenticated "
-            "cookie jar, exact url/param/method); path/param/backup/content enumeration -> "
-            "ffuf_content_discovery (or gobuster/feroxbuster), bounded wordlist, not manual guesses; "
-            "JS-rendered/DOM/CAPTCHA -> browser_verify or browser_challenge_solve with the persisted "
-            "jar; versioned component -> nuclei_safe_templates with a severity allowlist; credential "
-            "spraying -> hydra only under the required risk mode, bounded; server-side fetch (SSRF/"
-            "proxy/redirect/include) -> prove influence, then impact (internal target, file read, "
-            "interaction_start callback as cross-proof)."
+            "Do not select a tool from the vulnerability class. Read the work order's mechanism, "
+            "preconditions, expected effect, evidence shapes and capability requirements, then "
+            "search the live tool catalog/registry by those capabilities, risk and current runtime "
+            "state. A tool may be replaced when its output does not distinguish the claim; explain "
+            "the changed capability rather than following a fixed class recipe."
         ),
         "indexed_surface_coverage": (
-            "When a directory index is observed, enumerate its entries with bounded content "
-            "discovery and validate every module with one bounded request pair per class (SQLi, "
-            "XSS reflected/stored, command injection, upload, file inclusion, CSRF, brute force, "
-            "weak session, CAPTCHA, CSP, JS/DOM sinks, open redirect, SSRF), recording "
-            "confirmed/refuted/unresolved with evidence per module -- not just the first hit."
+            "When a directory index is observed, treat every linked entry as an evidence-bearing "
+            "surface candidate. Infer a class only from observed request/response behaviour and "
+            "the model's falsifiable mechanism, never from the entry name. Account for every "
+            "module as confirmed, refuted or unresolved with target-bound evidence or an explicit "
+            "reason; do not assume the index belongs to a known product."
         ),
 }
 
@@ -879,8 +881,8 @@ def _node_output_contract_base() -> dict[str, Any]:
             "`assertions[{step,op,value}]` where op is contains / not_contains / equals / status_in / "
             "resource_absent, or a header assertion {step, source: header, name, op: "
             "absent|present|contains|not_contains}. `{channel_url}` is substituted with the candidate "
-            "URL. Use http_sequence for write-then-read-back (stored XSS, file upload), no-token state "
-            "change (CSRF), failure counting (brute force) and header-plus-execution differences (CSP). "
+            "URL. Use http_sequence when the declared effect requires a bounded write/read, "
+            "state-difference or multi-step assertion that one request cannot establish. "
             "A sequence containing any write step must set `allow_write: true`, and one declaring "
             "`requires: [readback]` must finish with a GET/HEAD step. The system validates "
             "safety/realism; a human reviews it before it becomes reusable. "
@@ -1318,7 +1320,7 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
             "accepted_shapes": {
                 "validation_results": [
                     {
-                        "channel": "sqli|xss|lfi|command_injection|upload|...",
+                        "channel": "<known or target-specific class>",
                         "url": "exact target URL",
                         "param": "exact param when applicable",
                         "verdict": "confirmed|refuted|unresolved|needs_evidence",
@@ -1378,7 +1380,7 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                     },
                     "coverage": [
                         {
-                            "item": "service_identification|tech_fingerprint|content_discovery|api_discovery|auth_surface|upload_surface|security_headers|cors|tls|error_behavior|sqli_channels|xss_channels|command_injection_channels|ssti_channels|path_traversal_channels|xxe_channels|ssrf_channels|open_redirect_channels|known_cve_candidates|subdomain_takeover_candidates",
+                            "item": "service_identification|tech_fingerprint|content_discovery|api_discovery|auth_surface|upload_surface|security_headers|cors|tls|error_behavior|input_surface|<target_specific_class>_candidates|known_cve_candidates|subdomain_takeover_candidates",
                             "status": "observed|not_found|not_applicable|blocked",
                             "note": "short evidence-backed note",
                         }
@@ -1388,7 +1390,7 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                         {
                             "finding_id": "candidate:<stable-id>",
                             "title": "short title",
-                            "category": "sqli|xss|command_injection|ssti|path_traversal|xxe|ssrf|open_redirect|file_upload|auth|access_control|security_misconfiguration|known_cve|subdomain_takeover|content_discovery|info_disclosure|other",
+                            "category": "a known class or a target-specific class supported by these observations; use unclassified/other only for context",
                             "severity_signal": "info|low|medium|high|critical",
                             "stage_cap": "l3_candidate",
                             "channel_type": "form|query_param|json_body|xml_body|upload|header|cookie|path|api|redirect_param|template_input|file_download",
@@ -1409,18 +1411,17 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                 "(4) auth and upload surfaces; "
                 "(5) security headers (HSTS/CSP/X-Frame-Options/X-Content-Type-Options), CORS and TLS observations; "
                 "(6) error behavior (stack traces, framework default pages, verbose messages); "
-                "(7) injection-channel hypotheses: SQLi, XSS (reflected/stored/DOM), command injection, SSTI, path "
-                "traversal, XXE, SSRF, open redirect, file upload - record each candidate with channel_type, exact "
-                "url, param and method; "
+                "(7) observable input surfaces and behaviour-derived class hypotheses, using a known class or a "
+                "target-specific class; record each concrete surface with channel_type, exact url, param and "
+                "method and leave context-only surfaces unclassified until a mechanism is evidenced; "
                 "(8) known-CVE candidates from component versions (verified later by safe validation) and "
                 "subdomain-takeover candidates (dangling CNAME). "
-                "Stage 1 is observation-only in safe_mode: no payload delivery, no sqlmap/nuclei execution, no "
-                "authentication bypass attempts. These channels feed Stage 2 validation where sqlmap/nuclei/Burp run "
-                "under the appropriate mode. "
+                "Stage 1 is observation-only in safe_mode: no payload delivery and no authentication bypass. "
+                "These channels feed capability-directed Stage 2 validation under the selected risk policy. "
                 "web_assessment is OPTIONAL as a JSON shape: the deterministic bootstrap already records urls, "
                 "services, technologies and coverage. But the content-discovery ACTION is mandatory whenever a live "
-                "HTTP(S) service was observed: run at least one bounded ffuf_content_discovery pass (common "
-                "wordlist) or curl path checks to enumerate robots.txt, sitemap, admin/login, API endpoints, "
+                "HTTP(S) service was observed: use a live discovery capability to run at least one bounded "
+                "enumeration pass for robots.txt, sitemap, admin/login, API endpoints, "
                 "backups and app-specific paths BEFORE finishing, and record the discovered endpoints in "
                 "web_assessment.web_surface.observed_paths/api_endpoints/admin_interfaces/login_interfaces/upload_endpoints "
                 "or as candidate_findings with exact url/param/method/channel_type. Do not re-probe URLs already "
@@ -1461,7 +1462,7 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                         ],
                         "validation_sequence": [
                             {
-                                "tool": "sqlmap_safe_probe|curl_http_probe|nuclei_safe_templates|manual",
+                                "tool": "<tool chosen from the live catalog by declared capability>",
                                 "gate": "manual_review",
                                 "command": "exact command template",
                                 "notes": "what to confirm",
@@ -1695,6 +1696,11 @@ def _node_output_contract_node_variant(
             if isinstance(context_refs_for_contract.get("scope"), dict)
             else {}
         )
+        extra_context_for_contract = (
+            context_refs_for_contract.get("extra_context")
+            if isinstance(context_refs_for_contract.get("extra_context"), dict)
+            else {}
+        )
         required_category_names = sorted(
             l2_required_categories(
                 scope_for_contract.get("objectives")
@@ -1720,6 +1726,7 @@ def _node_output_contract_node_variant(
                         "evidence_shapes": ["observable evidence needed, e.g. differential/readback/callback/browser_execution"],
                         "falsification_criteria": ["observable result that would refute the hypothesis"],
                         "capability_requirements": ["generic capabilities needed, e.g. authenticated_session/response_comparison"],
+                        "required_proof_depth": [],
                         "confidence": 0.0,
                         "rationale": "...",
                         "ttp": "...",
@@ -1737,6 +1744,7 @@ def _node_output_contract_node_variant(
                         "evidence_shapes": ["evidence needed to support or refute the claim"],
                         "falsification_criteria": ["observable result that would refute the claim"],
                         "capability_requirements": ["generic capabilities needed; tools are selected from the live catalog"],
+                        "required_proof_depth": [],
                         "confidence": 0.0,
                         "objective": "...",
                         "validation_strategy": "bounded capability-directed experiment; name the initial tool/mode and exact target",
@@ -1758,8 +1766,10 @@ def _node_output_contract_node_variant(
             "hypothesis_contract_requirement": (
                 "Each hypothesis and work_order must be independently interpretable and falsifiable. Require a stable "
                 "id, concrete vulnerability class, target-specific mechanism, observation refs, preconditions, "
-                "expected effect, evidence shapes, falsification criteria, capability requirements and numeric "
-                "confidence in [0,1]. A class outside the fixed vocabulary is allowed only when its mechanism is "
+                "expected effect, evidence shapes, falsification criteria, capability requirements, required proof "
+                "depth and numeric confidence in [0,1]. The proof-depth list is a deliberate subset of "
+                f"{list(PROOF_DEPTH_REQUIREMENTS)}; an empty list means the bounded validation result is terminal. "
+                "A class outside the fixed vocabulary is allowed only when its mechanism is "
                 "explicit; unclassified/unknown/other are never proof classes. Do not turn an observation, technology "
                 "fingerprint or reachability fact into a vulnerability claim without a stated mechanism. This contract "
                 "is class-neutral: it does not prescribe a tool sequence for a vulnerability class."
@@ -1780,15 +1790,27 @@ def _node_output_contract_node_variant(
                 "into the work orders that need it."
             ),
             "category_coverage_requirement": (
-                "For an interactive Web target, cover the vulnerability classes named by this run's objective "
-                "and evidenced by its inputs/modules. When the objective names no class, consider the core "
-                "set: SQL injection, command injection, XSS, path traversal/file inclusion, file upload, "
-                "authentication/session, CSRF, and access control. Emit a work order for every required class "
-                "with an observable input or surface; for a required class with no observable surface, record "
-                "an explicit no-surface reason. Classes outside the objective are out of scope and must not "
-                "be invented."
+                "For an interactive Web target, cover every class named by this run's objective and every "
+                "class supported by an observed surface and an explicit mechanism. When the objective names "
+                "no class, prioritize hypotheses with the strongest target evidence rather than a fixed list "
+                "of common labels; known and target-specific classes both require a concrete work order. For "
+                "a required class with no observable surface, record an explicit no-surface reason. Classes "
+                "outside the objective are out of scope and must not be invented."
             ),
-            "objective_category_allowlist": required_category_names,
+            **(
+                {"objective_category_allowlist": required_category_names}
+                if required_category_names
+                else {}
+            ),
+            "classification_candidate_requirement": (
+                "classification_candidates are observed target surfaces with no declared vulnerability "
+                "class. Treat them as evidence-bearing context, not vulnerabilities and not executable "
+                "generic channels. If the observed structure supports a class allowed by the objective, "
+                "emit a falsifiable hypothesis plus work_order whose observation_refs identify that surface. "
+                "Otherwise leave it unexecuted; never infer a class from the endpoint name."
+            )
+            if extra_context_for_contract.get("classification_candidates")
+            else None,
             "work_order_budget_boundary": (
                 "One work order covers all alias ids for the same endpoint/class/method/parameter; do not "
                 "create parallel orders for obligation aliases. Emit at most 8 semantically distinct, "
@@ -1800,10 +1822,9 @@ def _node_output_contract_node_variant(
             if channels
             else (
                 "No Stage-1 attack channel was handed off. Do NOT return an empty contract: derive "
-                "hypotheses from the observed target itself (fingerprint/technologies/OpenAPI spec/endpoint "
-                "shape/headers), e.g. server-side request behavior -> SSRF, JSON API -> injection/parameter "
-                "abuse, upload/query/file endpoints -> path traversal/inclusion, known component -> known-CVE "
-                "check, auth surface -> credential/session issues. Emit at least 2-4 hypotheses and matching "
+                "mechanism-specific hypotheses from the observed request/response behaviour, endpoint shapes, "
+                "state transitions, trust boundaries and data flows. Known and target-specific classes are "
+                "both valid only when the mechanism is explicit. Emit at least 2-4 hypotheses and matching "
                 "work_orders with validation strategies (which tool/mode and exact URL) even though no "
                 "candidate finding id exists; mark channel_finding_id as derived-from-surface."
             )
@@ -1920,7 +1941,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "candidate:<stable-id>",
                         "channel_ref": "channel:<stable-id>",
-                        "class": "sqli|xss|command_injection|auth|...",
+                        "class": "<known or target-specific class>",
                         "url": "exact URL",
                         "method": "GET|POST|...",
                         "parameter": "parameter or empty string",
@@ -1943,7 +1964,7 @@ def _node_output_contract_node_variant(
                         "url": "exact URL",
                         "method": "GET|POST|...",
                         "payload": "exact payload value you actually used (optional, recommended on confirmed verdicts so the system can learn it)",
-                        "payload_class": "sqli|xss|command_injection|ssti|path_traversal|xxe|ssrf|open_redirect|file_upload|idor|jwt_none|custom (optional)",
+                        "payload_class": "<class or target-specific mechanism name (optional)>",
                         "request_pairs": [
                             {
                                 "label": "unauthenticated vs authenticated | objectA vs objectB | baseline vs payload",
@@ -1989,27 +2010,16 @@ def _node_output_contract_node_variant(
                 "its linked input surfaces, emit authenticated_surface_refs for every discovered module/input "
                 "endpoint, and bind each one to exact evidence. Only then may this node complete. "
                 "Do NOT finish this node with only auth-wall or content-discovery evidence. Validate EVERY "
-                "attack_channel listed in context_refs AND every injection-relevant endpoint you discover or "
-                "confirm during this node (parameterized GET/POST endpoints, input forms, upload endpoints, API "
-                "endpoints). Bind each newly discovered injection-relevant endpoint as a work_order/channel first, "
-                "then run the matching validation: "
-                "(1) sqli channels -> sqlmap_safe_probe with the authenticated cookie jar and the exact "
-                "url/param/method (include CSRF form data when required).  A bounded manual request pair is "
-                "ONLY a supplement AFTER sqlmap_safe_probe failed with a clear reason; never replace sqlmap "
-                "with curl hand-checks on the first attempt; "
-                "(2) xss/upload/path_traversal -> bounded request pairs or browser_verify with payload/upload "
-                "controls; "
-                "(3) auth/access-control -> credential/session request pairs; "
-                "(4) content_discovery -> ffuf_content_discovery with a bounded wordlist or curl path checks. "
+                "attack_channel listed in context_refs AND every input surface you discover or confirm during "
+                "this node. Bind each newly discovered surface as a work_order/channel first. For each order, "
+                "use its declared mechanism, preconditions, expected effect, evidence shapes and capability "
+                "requirements to choose an instrument from the live catalog. Do not follow a fixed tool "
+                "sequence for a vulnerability class or surface type. "
                 "Every validated channel needs a web_access/l3_candidate ref with a target-bound evidence_ref; "
                 "channels that stay unvalidated (no confirmed/refuted/unresolved verdict) are a coverage failure "
-                "and the node must retry. A 'no injection present' conclusion for a channel is only valid after "
-                "the dedicated tool or bounded request pair returned explicit negative evidence. "
-                "Recommended specialist tools for this node (use them FIRST; curl/kali_bash are only for "
-                "surfaces specialist tools cannot handle): sqlmap_safe_probe (SQLi), ffuf_content_discovery / "
-                "gobuster_content_discovery (paths), arjun_parameter_discovery (parameters), "
-                "nuclei_safe_templates (component/CVE templates), zap_active_scan (broader scan), "
-                "hydra_wordlist_brute (login brute-force), browser_verify (DOM/JS/XSS)."
+                "and the node must retry. A negative conclusion is valid only after a bounded experiment "
+                "produced the declared falsification evidence. If no live capability can produce that evidence, "
+                "record the capability gap and the attempted catalog search instead of inventing a verdict."
             ),
         }
     if node_id == "l3_safe_validation":
@@ -2020,6 +2030,9 @@ def _node_output_contract_node_variant(
                 "classes": row["classes"],
                 "channel_ids": row["channel_ids"],
                 "preconditions": row["preconditions"],
+                "evidence_shapes": row["evidence_shapes"],
+                "proof_steps": row["proof_steps"],
+                "capability_requirements": row["capability_requirements"],
             }
             for row in proof_lane_plan(l3_channels)[:8]
         ]
@@ -2120,52 +2133,42 @@ def _node_output_contract_node_variant(
                 "evidence id recorded when the request/response pair produced the "
                 "observation). A candidate without an evidence ref is a contract "
                 "failure and the node must retry with the missing binding. "
-                "For information disclosure / misconfiguration / default-credential / missing-header "
-                "channels you MAY emit repair_action downgrade_to_evidence_only:<channel-id>:reason=<why "
-                "L4/L5 is not meaningful> after binding a confirming evidence ref; the platform will not "
-                "force command/L4/L5 on them. A downgrade WITHOUT an explicit reason is rejected and the "
+                "When the observed effect is terminal at the channel's declared proof depth, you MAY "
+                "emit repair_action downgrade_to_evidence_only:<channel-id>:reason=<why deeper proof "
+                "is not meaningful> after binding a confirming evidence ref. A downgrade WITHOUT an "
+                "explicit reason is rejected and the "
                 "node is deferred. If the channel already produced a distinguishable response/canary/OOB/"
                 "error delta, you MUST declare the finding (l3_candidate_refs + evidence_ref_ids) instead "
                 "of downgrading."
             ),
             "channel_coverage_requirement": (
                 "Validate EVERY attack_channel listed in context_refs (including L2 work orders): "
-                "for authenticated HTTP channels use curl_http_probe or sqlmap_safe_probe so the runtime "
-                "can attach the recorded browser session; do not use kali_bash_exec to reconstruct login "
-                "or cookie jars. For sqli channels, reuse the recorded session, capture a current "
-                "per-session CSRF token when the form requires one, and run sqlmap_safe_probe (pass "
-                "csrf_token_field/csrf_url for token refresh) or a bounded request pair against the "
-                "exact parameter; a stale-token rejection is not a SQLi verdict; "
-                "for xss/path_traversal run bounded request pairs or browser_verify; for upload channels "
-                "use curl_http_probe with multipart_fields and multipart_file, then read the uploaded "
-                "resource back; for auth channels query credential_candidate_query, then use "
-                "web_login_form with the returned bounded candidates and verify the recorded session on "
-                "an authenticated page; one rejected login is not a refutation; for "
-                "content_discovery run ffuf_content_discovery or curl path checks. For CSRF or any "
-                "other durable state change, use http_state_change_workflow with change, rollback, "
-                "and (when possible) readback request objects; never use a one-shot request and promise "
-                "to restore later. A channel with no "
+                "read each work order's mechanism, preconditions, expected effect, evidence shapes and "
+                "capability requirements, then choose tools from the live catalog by those facts. "
+                "There is no tool list for a vulnerability class. Reuse recorded sessions through the "
+                "session-aware capability whose schema accepts them; do not reconstruct login or cookie "
+                "jars with a generic shell. A precondition failure is unresolved evidence, not a "
+                "vulnerability verdict. For state-changing experiments, bind a rollback or safe-state "
+                "plan before execution. A channel with no "
                 "validation result (confirmed, refuted, or unresolved-with-reason) is a coverage "
                 "failure. Emit one l3_candidate_ref per validated channel and record the evidence_ref_ids."
             )
             if l3_channels
             else None,
             "proof_lane_requirement": (
-                "Use proof_lane_plan to keep each class group on its own evidence contract. "
+                "Use proof_lane_plan to keep each declared mechanism/effect contract separate. "
                 "Copy proof_lane_id from the matching attack_channel into every l3_candidate row, "
-                "and use that channel's preconditions, required_evidence_shapes, and proof_steps "
-                "rather than one generic request-pair standard for every class. Do not send a "
+                "and use that channel's preconditions, evidence shapes, capability requirements and "
+                "proof steps rather than a class-derived recipe. Do not send a "
                 "stateful probe until the lane's declared preconditions are satisfied."
             )
             if l3_channels
             else None,
             "session_reuse_requirement": (
-                "If credential_accepted_refs or an authenticated surface exists, do not call "
-                "web_login_form again. Use curl_http_probe, sqlmap_safe_probe, browser_verify, or "
-                "http_state_change_workflow; the runtime attaches the newest recorded browser session "
-                "to those tools. Never copy a browser_session_id into a cookie field; the runtime "
-                "resolves the durable session to its real cookies. "
-                "browser_session_list is only for inspecting the recorded session."
+                "If credential_accepted_refs or an authenticated surface exists, reuse the recorded "
+                "session through a session-aware tool found in the live catalog; do not repeat login. "
+                "Never copy a browser_session_id into a raw cookie field: pass it through the schema "
+                "field designed for a session handle and let the runtime resolve the cookies."
             ),
             "subagent_result_requirement": (
                 "Coverage-validator completion reports arrive in agent_inbox_messages. Consume "
@@ -2190,10 +2193,12 @@ def _node_output_contract_node_variant(
                         "work_order_ref": "<exact input work order id>",
                         "proof_lane_id": "<copy from the matching attack_channel>",
                         "class": "<known class or novel class>",
-                        "mechanism": "<required only for a novel class>",
+                        "mechanism": "<target-specific causal path that was exercised>",
                         "endpoint": "<exact endpoint URL>",
                         "method": "<HTTP method>",
                         "parameter": "<exact parameter, or a non-empty reason>",
+                        "expected_effect": "<copy the hypothesis effect that was tested>",
+                        "evidence_shape": "<which declared evidence shape the result satisfies>",
                         "evidence_ref": "<exact evidence id>",
                         "status": "confirmed|refuted|unresolved",
                         "reason": "<what the target-bound evidence shows>",
@@ -2212,8 +2217,8 @@ def _node_output_contract_node_variant(
             },
             "evidence_read_strategy": (
                 "When you need a marker from a prior HTTP artifact, call resource_read with "
-                "mode=grep and a query for the exact expected marker (for example a DB error, "
-                "uid=, or a benign canary). Do not repeatedly request full artifacts; a truncated "
+                "mode=grep and a query for the exact target effect declared by the hypothesis. "
+                "Do not repeatedly request full artifacts; a truncated "
                 "read means narrow it with grep/range instead of issuing the same read again."
             ),
             "work_order_coverage_requirement": (
@@ -2228,20 +2233,7 @@ def _node_output_contract_node_variant(
         }
     if node_id == "poc_strategy_selection":
         poc_channels = _envelope_attack_channels(envelope)
-        poc_lane_plan = []
-        for row in proof_lane_plan(poc_channels)[:8]:
-            lane = proof_lane_for_class(row["classes"][0] if row["classes"] else "")
-            poc_lane_plan.append(
-                {
-                    "lane_id": lane.lane_id,
-                    "classes": row["classes"],
-                    "channel_ids": row["channel_ids"],
-                    "candidate_tools": list(lane.candidate_tools),
-                    "preconditions": list(row["preconditions"]),
-                    "evidence_shapes": list(lane.evidence_shapes),
-                    "proof_steps": list(lane.proof_steps),
-                }
-            )
+        poc_lane_plan = list(proof_lane_plan(poc_channels)[:8])
         return {
             **base,
             "node_required_refs": ("poc_strategy_refs",),
@@ -2253,7 +2245,7 @@ def _node_output_contract_node_variant(
                         "id": "poc_strategy:<id>",
                         "proof_lane_id": "copy from proof_lane_plan",
                         "channel_refs": ["copy exact channel ids for this lane"],
-                        "tool": "one candidate tool from the lane, or a justified alternative",
+                        "tool": "tool chosen from the live catalog by declared capability and risk",
                         "evidence_shape": "one evidence shape allowed by the lane",
                         "evidence_requirement": "what exact target-bound result would prove this class",
                         "safety_gate": "risk, scope and rollback/fork boundary",
@@ -2263,18 +2255,17 @@ def _node_output_contract_node_variant(
             },
             "proof_lane_strategy_requirement": (
                 "Choose strategies per proof lane. Keep channel_refs bound to the lane's input "
-                "channels, prefer the lane's candidate_tools, and state the lane's evidence_shape "
-                "and proof_steps. Do not reuse one strategy sentence across unrelated classes. "
-                "An alternative tool is allowed only with a concrete reason tied to this target's evidence."
+                "channels and state which declared mechanism, evidence shape and capability the "
+                "strategy exercises. Search the live tool catalog and choose by capability, risk "
+                "and available runtime state. No tool is prescribed by the vulnerability class."
             ),
             "node_scope": (
                 "Strategy selection ONLY: do not execute target probes here. Use the L3/access evidence "
-                "already in your observations. Do not call curl/nmap/sqlmap/ffuf/kali_bash/tool_call or "
-                "re-read artifacts you have already seen (they are in the observation context). If you "
-                "need one tool's exact parameters, call tool_detail once. Emit poc_strategies with tool, "
-                "safety_gate and explicit evidence requirements, then finish. "
-                "If a channel is information disclosure / misconfiguration / default-credential type and "
-                "needs no command primitive or L4/L5, you MAY emit repair_action "
+                "already in your observations. Do not call target-facing tools or re-read artifacts "
+                "already in context. If you need a tool's exact parameters, call tool_detail once. "
+                "Emit poc_strategies with tool, safety_gate and explicit evidence requirements, then "
+                "finish. If the observed effect is already terminal at the declared evidence depth, "
+                "MAY emit repair_action "
                 "downgrade_to_evidence_only:<channel-id>:reason=<why no command primitive is needed> "
                 "instead of a PoC strategy; the finding will be reported at evidence_only level. A "
                 "downgrade WITHOUT an explicit reason is rejected. Channels with a distinguishable "
@@ -2294,17 +2285,14 @@ def _node_output_contract_node_variant(
                 "Execute the bounded proof selected by the active PoC strategies. Do not merely re-read "
                 "prior evidence or close the node because an endpoint requires authentication: if the run "
                 "recorded an accepted credential or authenticated surface, use that session state. For each "
-                "active strategy that needs authentication, call browser_session_list first and reuse the "
-                "returned cookies/headers in the bounded HTTP or scanner request; do not repeat the form "
-                "login or reconstruct it manually. Authenticated target requests must use curl_http_probe, "
-                "sqlmap_safe_probe, or browser_verify so the runtime can attach the recorded session; "
-                "kali_bash_exec is for local evidence processing or an out-of-band callback, not for "
-                "rebuilding the login flow. For each "
-                "active strategy, either produce a target-bound command primitive ref (callback/readback) or "
-                "an explicit refuted/unresolved verdict with the next tool/session/method change. Use the "
-                "class-appropriate bounded tool: command injection needs a command readback/callback, SQLi "
-                "needs a differential or safe scanner result, XSS needs browser execution evidence, and "
-                "upload/file inclusion needs a request pair plus content/access readback."
+                "active strategy that needs authentication, inspect the live session-aware capabilities "
+                "and pass the recorded session handle through the schema field designed for it; do not "
+                "repeat login or reconstruct cookies manually. Do not use a generic shell to bypass the "
+                "runtime's session attachment, scope or evidence accounting. For each "
+                "active strategy, either produce a target-bound proof primitive ref (callback/readback/state "
+                "effect, not necessarily an OS command) or an explicit refuted/unresolved verdict with the "
+                "next capability/session/method change. The accepted evidence is the channel's declared "
+                "effect, not a tool prescribed by its vulnerability label."
             ),
             "accepted_shapes": {
                 "command_primitive_refs": [
@@ -2312,7 +2300,7 @@ def _node_output_contract_node_variant(
                         "id": "command_primitive:<stable-id>",
                         "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
                         "proof_lane_id": "copy from the matching proof_lane_plan row",
-                        "class": "sqli|xss|command_injection|path_traversal|file_upload|auth|csrf|...",
+                        "class": "<known or target-specific class>",
                         "url": "exact endpoint",
                         "method": "GET|POST|...",
                         "parameter": "parameter or empty string",
@@ -2411,7 +2399,7 @@ def _node_output_contract_node_variant(
                         "id": "l4_control:<stable-id>",
                         "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
                         "proof_lane_id": "copy from the matching proof_lane_plan row",
-                        "class": "sqli|xss|command_injection|path_traversal|file_upload|auth|csrf|...",
+                        "class": "<known or target-specific class>",
                         "url": "exact endpoint",
                         "method": "GET|POST|...",
                         "parameter": "parameter or empty string",
@@ -2456,8 +2444,8 @@ def _node_output_contract_node_variant(
                 "controllable, do NOT finalize: switch to the next attack surface (other params, headers "
                 "such as Host/X-Forwarded-Host, cookies, body fields, adjacent endpoints) and try again "
                 "until every candidate surface is bounded or an impact proof exists. "
-                "If the finding is information disclosure / misconfiguration / default-credential / "
-                "missing-header type and feedback-control is genuinely not meaningful, you MAY emit "
+                "If the finding is already terminal at its declared evidence depth and feedback-control "
+                "would not add a distinct target effect, you MAY emit "
                 "repair_action 'downgrade_to_evidence_only:<channel-id>:reason=<why feedback control is "
                 "not meaningful>' and close the node; the system will treat the finding at evidence_only "
                 "level instead of forcing L4. A downgrade WITHOUT an explicit reason is rejected. If the "
@@ -2522,7 +2510,7 @@ def _node_output_contract_node_variant(
                         "id": "l5_impact:<stable-id>",
                         "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
                         "proof_lane_id": "copy from the matching proof_lane_plan row",
-                        "class": "sqli|xss|command_injection|path_traversal|file_upload|auth|csrf|...",
+                        "class": "<known or target-specific class>",
                         "url": "exact endpoint",
                         "method": "GET|POST|...",
                         "parameter": "parameter or empty string",
@@ -2586,8 +2574,7 @@ def _node_output_contract_node_variant(
                 "not be reported as solved. If the verdict is scored on a different route, use the "
                 "verdict route the service declares (or its documented machine-verdict route) and "
                 "record that raw response too. "
-                "If impact is not meaningful for this finding (e.g. pure information disclosure or "
-                "misconfiguration) you MAY emit repair_action "
+                "If impact is not meaningful at this finding's declared depth, you MAY emit repair_action "
                 "'downgrade_to_evidence_only:<channel-id>:reason=<why impact proof is not meaningful>' and "
                 "close the node; the finding will be reported at evidence_only level. A downgrade WITHOUT "
                 "an explicit reason is rejected. If the channel already produced target-observable impact "
@@ -3001,7 +2988,8 @@ def _node_tool_discipline(task: dict[str, Any]) -> str:
         "web_access_validation": (
             "Reuse the recorded authenticated session (browser_session_list/web_login_form) before "
             "probing protected modules. Enumerate every authenticated module and input surface, then "
-            "bind the class-specific work orders and validation evidence. Do not stop at the login "
+            "bind each work order's declared mechanism and evidence without inferring tools from its "
+            "vulnerability class. Do not stop at the login "
             "redirect or re-authenticate with a fresh ad-hoc cookie jar when a recorded session exists."
         ),
         "l2_hypothesis_generation": (
@@ -3411,8 +3399,7 @@ def _initial_messages_user_payload(
             ),
             "skill_usage_policy": (
                 "Use skill_search/skill_suggest/skill_chain to discover relevant skills for the current "
-                "phase. After selecting the 1-3 most relevant hits (WSTG procedures, credential-leak "
-                "search, CAPTCHA handling, file-upload validation, etc.), you MUST call skill_load with the "
+                "phase and declared mechanism. After selecting the 1-3 most relevant hits, you MUST call skill_load with the "
                 "exact name to read the full body before performing the corresponding target action. A "
                 "skill summary in search results is metadata, not the procedure. Only skip loading when the "
                 "search result explicitly says the body is already loaded in this context."
@@ -3437,11 +3424,10 @@ def _initial_messages_user_payload(
             ),
             "interaction_channel": (
                 "For blind findings use the interaction channel: interaction_start returns a "
-                "callback_url (HTTP), ldap_callback_url (LDAP for JNDI/Log4Shell/Fastjson class "
-                "lookups) and optionally a DNS callback domain. Pick the protocol that matches "
-                "the vulnerability class: SSRF/XXE/blind XSS use http:// callbacks; JNDI "
-                "injection (${jndi:ldap://...}) uses the ldap_callback_url; DNS-only resolvers "
-                "use the DNS domain. Embed the token, trigger the authorized target, then "
+                "callback_url (HTTP), ldap_callback_url and optionally a DNS callback domain. "
+                "Choose a protocol from the hypothesis's declared effect and the target's reachable "
+                "parser/resolver path; inspect the live tool/capability details when uncertain. "
+                "Embed the token, trigger the authorized target, then "
                 "interaction_poll to collect proof. A recorded callback with a matching token is "
                 "strong evidence; never use the token outside the authorized target and never "
                 "share it in public payloads."
@@ -3467,13 +3453,11 @@ def _initial_messages_user_payload(
             "trivial one-shot probes, and stay inside the authorized scope shared "
             "by every subagent. Sequential execution is correct whenever subtasks "
             "depend on each other. "
-            "Prefer the preset profiles for common specialists (agent_spawn(profile=...)): "
-            "subdomain_recon, web_surface_prober, access_strategy_researcher, "
-            "sql_injection_validator, xss_validator, web_access_control_validator, "
-            "evidence_reviewer, knowledge_deep_dive; run tool_detail agent_spawn for "
-            "the authoritative list and per-profile tools. "
+            "Inspect the available specialist profiles and choose by the subtask's declared "
+            "capability and evidence need, not by a vulnerability-class name. If no profile "
+            "matches a target-specific mechanism, use a bounded generic specialist. "
             "A high-value pattern is parallel validation: when Stage 1 handed over "
-            "several independent candidate channels (login/API/upload/IDOR), spawn one "
+            "several independent evidence contracts, spawn one "
             "validator per independent channel, wait for all completions, then aggregate "
             "the results into a single evidence-ranked conclusion instead of validating "
             "channels serially in this context."
@@ -5366,6 +5350,12 @@ def _uncovered_attack_channels(
 ) -> tuple[dict[str, Any], ...]:
     """Return handed-off channels that have no covering L2 work order."""
 
+    covered_channel_ids = {
+        str(order.get("channel_id") or order.get("id") or "").strip()
+        for order in work_orders
+        if isinstance(order, dict)
+        and str(order.get("channel_id") or order.get("id") or "").strip()
+    }
     covered_finding_ids = {
         str(order.get("channel_finding_id") or "").strip()
         for order in work_orders
@@ -5375,6 +5365,10 @@ def _uncovered_attack_channels(
     for order in work_orders:
         if not isinstance(order, dict):
             continue
+        if str(order.get("channel_id") or order.get("id") or "").strip() or str(
+            order.get("channel_finding_id") or ""
+        ).strip():
+            continue
         for key in ("channel_url", "objective", "validation_strategy"):
             value = str(order.get(key) or "")
             if value:
@@ -5382,7 +5376,10 @@ def _uncovered_attack_channels(
     uncovered: list[dict[str, Any]] = []
     for channel in channels:
         finding_id = str(channel.get("finding_id") or "").strip()
+        channel_id = str(channel.get("channel_id") or "").strip()
         url = str(channel.get("url") or "").strip().lower()
+        if channel_id and channel_id in covered_channel_ids:
+            continue
         if finding_id and finding_id in covered_finding_ids:
             continue
         if url and any(url in haystack or haystack in url for haystack in covered_urls):
@@ -5422,6 +5419,23 @@ def _work_order_hypothesis_contract_problems(
         }
         if channel_values and not channel_values.issubset(order_values):
             problems.append(field)
+    for channel_key, order_key in (
+        ("declared_evidence_shapes", "evidence_shapes"),
+        ("capability_requirements", "capability_requirements"),
+        ("required_proof_depth", "required_proof_depth"),
+    ):
+        channel_values = {
+            str(item).strip()
+            for item in _strings(channel.get(channel_key))
+            if str(item).strip()
+        }
+        order_values = {
+            str(item).strip()
+            for item in _strings(order.get(order_key))
+            if str(item).strip()
+        }
+        if channel_values and not channel_values.issubset(order_values):
+            problems.append(channel_key)
     return tuple(problems)
 
 
@@ -5452,6 +5466,32 @@ def _valid_contract_confidence(value: Any) -> bool:
     except (TypeError, ValueError):
         return False
     return 0.0 <= confidence <= 1.0
+
+
+def _proof_depth_contract_problem(row: Mapping[str, Any]) -> str:
+    if (
+        "required_proof_depth" not in row
+        and "proof_depth_requirements" not in row
+    ):
+        # Safe compatibility default: bounded validation is terminal.  It can
+        # never silently opt a channel into exploit/control/impact stages.
+        return ""
+    raw = row.get("required_proof_depth", row.get("proof_depth_requirements"))
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return "required_proof_depth"
+    values = list(dict.fromkeys(str(item).strip() for item in raw if str(item).strip()))
+    unknown = [value for value in values if value not in PROOF_DEPTH_REQUIREMENTS]
+    if unknown:
+        return "required_proof_depth_unknown:" + ",".join(unknown)
+    positions = [PROOF_DEPTH_REQUIREMENTS.index(value) for value in values]
+    if positions != sorted(positions):
+        return "required_proof_depth_order"
+    if positions and positions[0] != 0:
+        return "required_proof_depth_requires_prior_stage"
+    for index in range(1, len(positions)):
+        if positions[index] != positions[index - 1] + 1:
+            return "required_proof_depth_requires_prior_stage"
+    return ""
 
 
 def _hypothesis_class(row: Mapping[str, Any]) -> str:
@@ -5526,6 +5566,9 @@ def _hypothesis_row_contract_problems(
         ("capability_requirements", "required_capabilities"),
     ):
         missing.append("capability_requirements")
+    proof_depth_problem = _proof_depth_contract_problem(row)
+    if proof_depth_problem:
+        missing.append(proof_depth_problem)
     if not _valid_contract_confidence(row.get("confidence")):
         missing.append("confidence")
     if work_order:
@@ -7953,13 +7996,8 @@ def _normalize_node_contract(
         )
         missing_category_work_orders = tuple(
             category
-            for category, _tokens in l2_category_tokens
-            if category in required_l2_categories
-            if any(
-                _class_matches_l2_category(class_name, category)
-                for class_name in hypothesis_classes
-            )
-            and not any(
+            for category in hypothesis_classes
+            if not any(
                 _class_matches_l2_category(class_name, category)
                 for class_name in work_order_classes
             )
@@ -11121,7 +11159,7 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
     if categories & {"policy_blocked", "risk_blocked", "mode_gated", "requires_human_gate"} or "risk mode" in summaries:
         hints.append(
             "A tool was blocked or gated by the current risk mode. Try a lower-risk alternative first "
-            "(curl/nuclei-safe/ffuf instead of sqlmap/hydra, browser_verify before exploitation). If the "
+            "whose live catalog capability can produce a less intrusive form of the same evidence. If the "
             "task genuinely requires a higher mode, include mode_change_request in the final response "
             "with target_mode, reason and scope_note so the operator can approve it - do not silently finish."
         )

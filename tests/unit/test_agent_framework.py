@@ -436,8 +436,9 @@ def test_stage1_validation_plans_and_correlations() -> None:
     )
     enriched = _with_validation_plans((finding,))
     assert enriched[0].validation_plan is not None
-    assert enriched[0].validation_plan["tool"] == "sqlmap_safe_probe"
-    # The plan suggests a probe; it does not rule on the run's gate.  The template used to carry
+    assert enriched[0].validation_plan["phase"] == "capability_directed_validation"
+    assert "tool" not in enriched[0].validation_plan
+    # The plan describes the validation gap; it does not rule on the run's gate. The template used to carry
     # "gate": "manual_review" for every class, which put 「人工审核模式」 on every candidate path of
     # a finished open-mode run (measured 2026-09-20 in a real browser).
     assert "gate" not in enriched[0].validation_plan
@@ -497,7 +498,10 @@ def test_stage1_validation_plans_and_correlations() -> None:
     cluster_types = {(cluster.cluster_type, cluster.key) for cluster in correlation.clusters}
     assert ("shared_ip", "1.2.3.4") in cluster_types
     assert ("shared_tech", "openresty") in cluster_types
-    assert any(path.channel_type == "sqli" and path.validation_tool == "sqlmap_safe_probe" for path in correlation.candidate_paths)
+    assert any(
+        path.channel_type == "sqli" and not path.validation_tool
+        for path in correlation.candidate_paths
+    )
     assert all(not str(path.gate or "").strip() for path in correlation.candidate_paths), (
         "a gate the platform invented must not reach the console, not even from a stored plan"
     )
@@ -4714,6 +4718,45 @@ def test_host_l4_action_request_approval_releases_worker_owned_l4_node(
         pytest.skip("LangGraph stack is required for durable Host gate resume coverage")
 
     host_run = store.get_host_run(engagement_id, run_id)
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        actor="recorded_l2",
+        run_id=run_id,
+        mission_id=host_run.mission_id,
+        conversation_id=host_run.conversation_id,
+        graph_run_id=host_run.graph_run_id,
+        payload={
+            "metadata": {
+                "agent_work_orders": [
+                    {
+                        "id": "work_order:host-l4-gate-resume",
+                        "hypothesis_id": "hypothesis:host-l4-gate-resume",
+                        "category": "command_injection",
+                        "channel_url": "https://admin.example.test/exec",
+                        "method": "GET",
+                        "param": "cmd",
+                        "mechanism": "the command parameter reaches a shell boundary",
+                        "observation_refs": ["evidence:host-l4-gate-resume"],
+                        "preconditions": ["the command parameter is reachable"],
+                        "expected_effect": "a bounded marker is read back from command execution",
+                        "evidence_shapes": ["readback", "callback"],
+                        "falsification_criteria": ["no command effect is observed"],
+                        "capability_requirements": ["target_effect_readback"],
+                        "required_proof_depth": [
+                            "poc_strategy",
+                            "exploit_primitive",
+                            "control",
+                            "impact",
+                        ],
+                        "confidence": 0.8,
+                        "objective": "Prove the command primitive and its impact",
+                        "validation_strategy": "select a bounded capability from the live catalog",
+                    }
+                ]
+            }
+        },
+    )
     start_request = next(
         item
         for item in client.get(
@@ -9850,6 +9893,7 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
                         "evidence_shapes": ["differential"],
                         "falsification_criteria": ["the request pair produces an equivalent response"],
                         "capability_requirements": ["response_comparison", "authenticated_session"],
+                            "required_proof_depth": [],
                         "confidence": 0.7,
                     },
                     {
@@ -9862,6 +9906,7 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
                         "evidence_shapes": ["browser_execution"],
                         "falsification_criteria": ["the marker remains inert in the rendered page"],
                         "capability_requirements": ["browser_execution"],
+                            "required_proof_depth": [],
                         "confidence": 0.6,
                     },
             ],
@@ -9880,6 +9925,7 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
                         "evidence_shapes": ["differential"],
                         "falsification_criteria": ["the request pair produces an equivalent response"],
                         "capability_requirements": ["response_comparison", "authenticated_session"],
+                            "required_proof_depth": [],
                         "confidence": 0.7,
                         "objective": "Validate the declared mechanism on /search",
                         "validation_strategy": "choose a catalog tool that can compare target-bound responses",
@@ -9896,6 +9942,7 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
                         "evidence_shapes": ["browser_execution"],
                         "falsification_criteria": ["the marker remains inert in the rendered page"],
                         "capability_requirements": ["browser_execution"],
+                            "required_proof_depth": [],
                         "confidence": 0.6,
                         "objective": "Validate the declared mechanism on /comment",
                         "validation_strategy": "choose a catalog tool that can observe browser execution",

@@ -582,6 +582,6 @@ def test_the_tool_routing_advice_survives_the_volatile_budget() -> None:
     size = len(json.dumps(TOOL_SELECTION_HINTS, ensure_ascii=False))
 
     assert size <= 3600, f"the routing advice is {size} characters; it will be summarised away"
-    # The two that matter for coverage are readable prose, not a pointer.
-    assert "sqlmap_safe_probe" in TOOL_SELECTION_HINTS["specialized_tools"]
+    assert "live tool catalog" in TOOL_SELECTION_HINTS["specialized_tools"]
+    assert "sqlmap_safe_probe" not in TOOL_SELECTION_HINTS["specialized_tools"]
     assert "every module" in TOOL_SELECTION_HINTS["indexed_surface_coverage"]

@@ -31,9 +31,9 @@ def test_command_primitive_contract_tells_the_model_to_reuse_sessions() -> None:
     )
     text = json.dumps(contract, ensure_ascii=False)
 
-    assert "browser_session_list" in text
-    assert "do not repeat the form login" in text
-    assert "kali_bash_exec is for local evidence processing" in text
+    assert "live session-aware capabilities" in text
+    assert "do not repeat login or reconstruct cookies manually" in text
+    assert "generic shell" in text
 
 
 def test_l3_contract_does_not_demand_rereading_current_task_evidence() -> None:

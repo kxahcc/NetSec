@@ -58,7 +58,7 @@ def test_validation_node_requires_specialized_tools() -> None:
         assert by_id[tool_id].required is True, f"{tool_id} should be required at validation nodes"
 
 
-def test_l3_tool_intents_follow_current_obligation_classes() -> None:
+def test_l3_tool_intents_preserve_live_catalog_order_without_class_ranking() -> None:
     context_plan = {
         "tool_preflight": {
             "native_callable_tool_ids": (
@@ -85,9 +85,14 @@ def test_l3_tool_intents_follow_current_obligation_classes() -> None:
     )
     native_order = [item.tool_id for item in intents if item.source == "native_tool_runtime"]
 
-    assert native_order[:3] == ["sqlmap_safe_probe", "curl_http_probe", "browser_verify"]
-    assert "nmap_scan" in native_order
-    assert "msfrpcd_status_check" in native_order
+    assert native_order == [
+        "nmap_scan",
+        "msfrpcd_status_check",
+        "curl_http_probe",
+        "sqlmap_safe_probe",
+        "browser_verify",
+        "kali_bash_exec",
+    ]
 
 
 def test_runtime_target_prefers_the_service_endpoint_over_a_bare_ip_asset() -> None:

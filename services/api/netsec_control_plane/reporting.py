@@ -2415,6 +2415,7 @@ def _coverage_gap_section(
     items = [
         {
             "class": _category_label(row["class"], zh=zh),
+            "class_code": str(row["class"]),
             "status": row["status"],
             "units": row["units"],
             "claims": row["claims"],
@@ -2961,8 +2962,12 @@ def _category_label(category: str, *, zh: bool) -> str:
     if not key:
         return ""
     if zh:
+        if key == "authentication_required":
+            return "需要认证"
         return _zh_category_label(key)
     normalized = key.lower().replace("-", "_").replace(" ", "_")
+    if normalized == "authentication_required":
+        return normalized
     if is_known_class(normalized):
         return (class_alias(normalized) or normalized).replace("_", " ")
     return "Unclassified"
