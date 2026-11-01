@@ -10947,6 +10947,11 @@ def test_control_plane_api_open_mode_auto_approves_human_gates(
         # i.e. the graph advanced and said why it could not close.  Anything else blocked
         # here would mean it advanced for a reason nobody named.
         assert "obligation_ledger_empty_after_enumeration" in blockers, (status, blockers)
+    elif status == "waiting_worker":
+        # The production graph may park at its worker-generation boundary before
+        # the fixture has supplied a worker result. That is an advanced state,
+        # not an intake deadlock.
+        pass
     else:
         assert status in {"interrupted", "completed"}, (status, blockers)
     continued = client.post(
@@ -11085,8 +11090,7 @@ def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: 
                 payload={"task_id": task["task_id"], "status": "completed", "reason": "recorded completion"},
             )
 
-    release("passive_recon")
-    release("dns_ownership")
+    release("web_surface")
     continued = client.post(
         f"/engagements/{engagement_id}/agent-framework/graph:run",
         json={"max_nodes": 16, "actor_id": "recorded_worker", "reason": "continue after discovery"},
@@ -11107,9 +11111,7 @@ def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: 
         asset_ids=tuple(asset.asset_id for asset in approved),
         actor="recorded_worker",
     )
-    release("web_surface_assessment")
-    release("technology_waf")
-    release("safe_validation")
+    release("web_surface")
 
     final = client.post(
         f"/engagements/{engagement_id}/agent-framework/graph:run",

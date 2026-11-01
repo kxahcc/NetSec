@@ -23799,7 +23799,13 @@ def create_app(
         gate and the engagement metrics already use.
         """
 
-        if _effective_uncached_budget <= 0:
+        try:
+            effective_budget = int(
+                active_model_config_store.get_config_document().global_uncached_token_budget
+            )
+        except Exception:  # noqa: BLE001 - fall back to the startup reading.
+            effective_budget = _effective_uncached_budget
+        if effective_budget <= 0:
             return None
         try:
             _total_tokens, uncached_tokens, _cost = _llm_usage_from_ledger(
@@ -23807,7 +23813,7 @@ def create_app(
             )
         except Exception:  # noqa: BLE001 - a budget reading must never fail a claim.
             return None
-        return max(0, int(_effective_uncached_budget) - int(uncached_tokens))
+        return max(0, effective_budget - int(uncached_tokens))
 
     agent_worker_daemon = (
         AgentWorkerDaemon(
