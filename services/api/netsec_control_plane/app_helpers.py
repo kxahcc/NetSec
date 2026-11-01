@@ -9779,7 +9779,11 @@ def _host_stage_filter_poc_strategy_refs_for_channels(
             payload.get("llm_message") if isinstance(payload.get("llm_message"), dict) else {}
         )
         for holder in (payload, metadata, observation_updates, parsed_message):
-            rows = holder.get("poc_strategies") or holder.get("strategies")
+            rows = (
+                holder.get("declared_poc_strategies")
+                or holder.get("poc_strategies")
+                or holder.get("strategies")
+            )
             if not isinstance(rows, (list, tuple)):
                 continue
             for row in rows:
@@ -9794,9 +9798,11 @@ def _host_stage_filter_poc_strategy_refs_for_channels(
                 if ref:
                     strategy_rows[ref] = row
     if not strategy_rows:
-        # Older events may carry only ref strings.  Keep them rather than
-        # silently deleting work whose lane cannot be reconstructed.
-        return refs
+        # Older events may carry only strategy ref strings.  Fail closed: a
+        # history entry without structured lane/channel ownership cannot keep
+        # active work alive, especially under an explicit objective.  The raw
+        # refs remain in the event history for audit.
+        return ()
     kept: list[str] = []
     for ref in refs:
         row = strategy_rows.get(ref)
