@@ -360,6 +360,10 @@ def test_l3_contract_groups_channels_into_explicit_proof_lanes() -> None:
                     {
                         "channel_id": "obligation:sqli",
                         "category": "sqli",
+                            "param": "id",
+                            "method": "POST",
+                            "channel_type": "form",
+                            "auth_required": True,
                         "proof_lane_id": "web.sqli",
                         "required_evidence_shapes": ["differential", "readback"],
                         "proof_steps": ["establish_baseline", "send_bounded_probe"],
@@ -383,16 +387,19 @@ def test_l3_contract_groups_channels_into_explicit_proof_lanes() -> None:
             "classes": ["sqli"],
             "channel_ids": ["obligation:sqli"],
             "preconditions": [
-                "authenticated_session_if_required",
-                "current_csrf_token_if_form_protected",
+                "target_binding",
+                "reachability_baseline",
                 "exact_input_identity",
+                "authenticated_session_if_required",
+                "current_csrf_token_if_stateful_form",
+                "state_change_rollback_plan",
             ],
         },
         {
             "lane_id": "web.xss",
             "classes": ["xss"],
             "channel_ids": ["obligation:xss"],
-            "preconditions": [],
+            "preconditions": ["target_binding", "reachability_baseline"],
         },
     ]
     candidate_shape = contract["accepted_shapes"]["l3_candidates"][0]
@@ -511,6 +518,10 @@ def test_poc_strategy_contract_splits_distinct_proof_lanes() -> None:
                     {
                         "channel_id": "obligation:sqli",
                         "category": "sqli",
+                        "param": "id",
+                        "method": "POST",
+                        "channel_type": "form",
+                        "auth_required": True,
                     },
                     {
                         "channel_id": "obligation:cmdi",
@@ -526,9 +537,12 @@ def test_poc_strategy_contract_splits_distinct_proof_lanes() -> None:
     assert set(by_lane) == {"web.sqli", "web.command_injection"}
     assert "sqlmap_safe_probe" in by_lane["web.sqli"]["candidate_tools"]
     assert by_lane["web.sqli"]["preconditions"] == [
-        "authenticated_session_if_required",
-        "current_csrf_token_if_form_protected",
+        "target_binding",
+        "reachability_baseline",
         "exact_input_identity",
+        "authenticated_session_if_required",
+        "current_csrf_token_if_stateful_form",
+        "state_change_rollback_plan",
     ]
     assert "kali_bash_exec" in by_lane["web.command_injection"]["candidate_tools"]
     shape = contract["accepted_shapes"]["poc_strategies"][0]

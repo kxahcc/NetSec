@@ -672,6 +672,65 @@ def test_proof_identity_accepts_a_known_cwe_as_its_canonical_class() -> None:
     assert state.status == "completed"
 
 
+def test_novel_class_requires_an_explicit_mechanism() -> None:
+    base = {
+        "id": "l3_novel",
+        "channel_ref": "obligation:web:input:http://target.test/item:POST:json:callback:prototype_pollution",
+        "endpoint": "http://target.test/item",
+        "method": "POST",
+        "parameter": "callback",
+        "evidence_ref": "ev_novel",
+    }
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed={"l3_candidates": [{**base, "class": "prototype_pollution"}]},
+        structured_refs={"l3_candidate_refs": ("l3_novel",)},
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_novel"},
+    )
+    assert state.status == "deferred"
+    assert "proof_mechanism" in state.failure_attribution["proof_identity_problems"][0]["missing"]
+
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed={
+            "l3_candidates": [
+                {
+                    **base,
+                    "class": "prototype_pollution",
+                    "mechanism": "user-controlled sink reaches Object.assign without allow-listing",
+                }
+            ]
+        },
+        structured_refs={"l3_candidate_refs": ("l3_novel",)},
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_novel"},
+    )
+    assert state.status == "completed"
+
+
 def test_proof_identity_normalizes_declared_class_spellings() -> None:
     """Equivalent class spellings are identity normalization, not retries."""
 

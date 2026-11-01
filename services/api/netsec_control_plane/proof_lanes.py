@@ -55,11 +55,6 @@ _LANES: tuple[ProofLane, ...] = (
             "web_login_form",
         ),
         evidence_shapes=("differential", "readback", "timing"),
-        preconditions=(
-            "authenticated_session_if_required",
-            "current_csrf_token_if_form_protected",
-            "exact_input_identity",
-        ),
         proof_steps=(
             "establish_authenticated_session_if_required",
             "capture_csrf_token_if_required",
@@ -267,6 +262,39 @@ def proof_lane_for_class(value: Any) -> ProofLane:
     return _LANES_BY_CLASS.get(key, _GENERIC_LANE)
 
 
+def proof_preconditions_for_channel(channel: Mapping[str, Any]) -> tuple[str, ...]:
+    """Generic state a proof needs before it can interpret a probe.
+
+    These are derived from channel facts, not from a per-vulnerability recipe.
+    A novel class gets the same target/input/session/token/rollback discipline
+    as a known class, while its evidence shape and mechanism remain the model's
+    responsibility.
+    """
+
+    values: list[str] = ["target_binding", "reachability_baseline"]
+    parameter = str(channel.get("param") or channel.get("parameter") or "").strip()
+    location = str(channel.get("location") or "").strip()
+    if parameter or location:
+        values.append("exact_input_identity")
+    if bool(channel.get("auth_required")) or str(
+        channel.get("authentication") or ""
+    ).lower() in {"required", "protected"}:
+        values.append("authenticated_session_if_required")
+    channel_type = str(channel.get("channel_type") or "").strip().lower()
+    method = str(channel.get("method") or "").strip().upper()
+    if channel_type in {"form", "html_form"} or (method == "POST" and parameter):
+        values.append("current_csrf_token_if_stateful_form")
+    if bool(channel.get("state_changing")) or channel_type in {
+        "upload",
+        "state_change",
+        "form",
+    }:
+        values.append("state_change_rollback_plan")
+    if bool(channel.get("requires_browser")) or channel_type in {"dom", "javascript", "spa"}:
+        values.append("browser_execution_environment")
+    return tuple(dict.fromkeys(values))
+
+
 def proof_lane_plan(
     channels: Iterable[Mapping[str, Any]],
     *,
@@ -287,7 +315,7 @@ def proof_lane_plan(
                 "classes": [],
                 "channel_ids": [],
                 "evidence_shapes": list(lane.evidence_shapes),
-                "preconditions": list(lane.preconditions),
+                "preconditions": [],
                 "proof_steps": list(lane.proof_steps),
             },
         )
@@ -296,6 +324,9 @@ def proof_lane_plan(
         channel_id = str(channel.get("channel_id") or channel.get("finding_id") or "").strip()
         if channel_id and channel_id not in row["channel_ids"]:
             row["channel_ids"].append(channel_id)
+        for precondition in proof_preconditions_for_channel(channel):
+            if precondition not in row["preconditions"]:
+                row["preconditions"].append(precondition)
     return tuple(rows.values())
 
 

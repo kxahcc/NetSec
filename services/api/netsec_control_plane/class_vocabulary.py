@@ -134,6 +134,23 @@ def is_surface_category(value: Any) -> bool:
     return bool(key) and key in OBSERVATION_CATEGORIES
 
 
+def is_novel_proof_class(value: Any) -> bool:
+    """A well-formed, model-declared class outside the fixed vocabulary.
+
+    Novel classes are how a 0-day or target-specific mechanism avoids being
+    flattened into ``unclassified``.  They are legal only as *proof* classes:
+    the caller must separately require an explicit mechanism, while surface
+    pseudo-categories remain inventory rather than vulnerability claims.
+    """
+
+    key = normalize_class_token(value)
+    if not key or key in OBSERVATION_CATEGORIES:
+        return False
+    if key in {"unclassified", "unknown", "other", "n_a", "none"}:
+        return False
+    return len(key) >= 4 and any(char.isdigit() or char == "_" for char in key)
+
+
 #: Spellings that mean the same *class*: one canonical name per alias.  Used for
 #: severity baselines and for the class family a row belongs to.
 #:

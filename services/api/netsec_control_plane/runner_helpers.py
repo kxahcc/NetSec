@@ -48,7 +48,12 @@ from .claim_registry import (
 )
 from .external_policy import load_tool_policy
 from .evidence_standard import render_evidence_skeleton
-from .class_vocabulary import class_alias, is_known_class, is_vulnerability_class
+from .class_vocabulary import (
+    class_alias,
+    is_known_class,
+    is_novel_proof_class,
+    is_vulnerability_class,
+)
 from .context_planner import _required_tool_ids
 from .objective_scope import CATEGORY_TOKENS, ObjectiveScope
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
@@ -1705,7 +1710,7 @@ def _node_output_contract_node_variant(
                 "work_orders": [
                     {
                         "id": "<copy channel_id verbatim from attack_channels>",
-                        "category": "sqli|command_injection|xss|path_traversal|file_upload|auth|csrf|access_control|other supported class",
+                        "category": "known class|novel class (novel requires mechanism)",
                         "objective": "...",
                         "validation_strategy": "tool/mode + exact target",
                         "channel_id": "<copy channel_id verbatim from attack_channels; this is the identity, never invent one>",
@@ -1726,7 +1731,9 @@ def _node_output_contract_node_variant(
             "work_order_category_requirement": (
                 "Every work_order MUST declare `category` as a concrete vulnerability class. A generic objective or "
                 "next_action that mentions several classes does not cover them; emit one structured work_order per "
-                "class you intend to validate, or record an explicit no-surface reason for that class."
+                "class you intend to validate, or record an explicit no-surface reason for that class. A class "
+                "outside the fixed vocabulary is allowed only when `mechanism` states the target-specific attack "
+                "mechanism; do not use unclassified/unknown/other as a class."
             ),
             "authenticated_surface_requirement": (
                 "If credential_accepted_refs and authenticated_surface_refs exist, the session is available: "
@@ -2027,7 +2034,8 @@ def _node_output_contract_node_variant(
                         "id": "candidate:<stable-id>",
                         "work_order_ref": "copy one exact id from input_work_order_ids",
                         "proof_lane_id": "copy proof_lane_id from the matching attack_channel; required when present",
-                        "class": "sqli|command_injection|xss|path_traversal|file_upload|auth|csrf|access_control|other concrete class",
+                        "class": "known class|novel class (novel requires mechanism)",
+                        "mechanism": "required only for a novel class: the target-specific attack mechanism",
                         "endpoint": "exact URL",
                         "method": "GET|POST|...",
                         "parameter": "exact parameter, or a non-empty reason such as 'none: response-header configuration'",
@@ -2143,7 +2151,8 @@ def _node_output_contract_node_variant(
                         "id": "candidate:<stable-id>",
                         "work_order_ref": "<exact input work order id>",
                         "proof_lane_id": "<copy from the matching attack_channel>",
-                        "class": "<concrete vulnerability class>",
+                        "class": "<known class or novel class>",
+                        "mechanism": "<required only for a novel class>",
                         "endpoint": "<exact endpoint URL>",
                         "method": "<HTTP method>",
                         "parameter": "<exact parameter, or a non-empty reason>",
@@ -2190,7 +2199,7 @@ def _node_output_contract_node_variant(
                     "classes": row["classes"],
                     "channel_ids": row["channel_ids"],
                     "candidate_tools": list(lane.candidate_tools),
-                    "preconditions": list(lane.preconditions),
+                    "preconditions": list(row["preconditions"]),
                     "evidence_shapes": list(lane.evidence_shapes),
                     "proof_steps": list(lane.proof_steps),
                 }
@@ -7111,8 +7120,16 @@ def _proof_identity_missing_fields(
     )
     from .class_vocabulary import is_vulnerability_class
 
-    if not is_vulnerability_class(class_alias(proof_class)):
-        missing.append("proof_class")
+    canonical_proof_class = class_alias(proof_class)
+    novel_proof_class = is_novel_proof_class(canonical_proof_class)
+    if not is_vulnerability_class(canonical_proof_class):
+        if not novel_proof_class:
+            missing.append("proof_class")
+        elif not any(
+            str(row.get(key) or "").strip()
+            for key in ("mechanism", "attack_mechanism", "proof_mechanism")
+        ):
+            missing.extend(("proof_class", "proof_mechanism"))
     if not any(
         str(row.get(key) or "").strip()
         for key in ("endpoint", "url", "target", "proof_endpoint", "proof_url", "proof_target")
