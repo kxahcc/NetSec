@@ -7811,6 +7811,14 @@ def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             "失败调用": int(stats.get("failed_calls") or 0),
             "工具调用数": int(stats.get("tool_call_count") or 0),
             "Token 总量": int(stats.get("total_tokens") or 0),
+            "提示 Token": int(
+                stats.get("prompt_tokens")
+                or (
+                    int(stats.get("cached_prompt_tokens") or 0)
+                    + int(stats.get("uncached_prompt_tokens") or 0)
+                )
+            ),
+            "完成 Token": int(stats.get("completion_tokens") or 0),
             "缓存命中 Token": int(stats.get("cached_prompt_tokens") or 0),
             "未命中 Token": int(stats.get("uncached_prompt_tokens") or 0),
             "缓存命中率": f"{float(stats.get('cache_hit_rate') or 0) * 100:.1f}%",
