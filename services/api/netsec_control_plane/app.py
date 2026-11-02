@@ -2148,6 +2148,10 @@ def _workspace_state_readable(workspace: dict[str, Any], *, include_details: boo
             "主机运行跳过节点数": coverage.get("host_run_skipped_node_count"),
             "主机运行跳过节点": coverage.get("host_run_skipped_nodes") or [],
             "主机运行完成时未结义务数": coverage.get("host_run_open_obligation_count"),
+            "Host 目标终态": coverage.get("host_target_terminal_status"),
+            "Host 回合数": coverage.get("host_target_turn_count"),
+            "Host 模型调用数": coverage.get("host_target_model_call_count"),
+            "Host 工具调用数": coverage.get("host_target_tool_call_count"),
         }
     if include_details:
         readable["未裁定渠道"] = workspace.get("unadjudicated_channels") or []
@@ -7717,11 +7721,50 @@ def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             level = str(item.get("原始风险等级") or item.get("风险") or "info").lower()
             counts[level] = counts.get(level, 0) + 1
         return counts
-    judgements = []
+    judgements: list[dict[str, Any] | str] = []
+    evidence_number_map = dossier.get("evidence_number_map") or {}
     for row in dossier.get("judgement_rows", []):
         summary = str(row.get("summary") or "")
         if any(token in summary for token in ("机器裁决", "Machine verdict", "Benchmark proof submission", "判定提交")):
             judgements.append(summary[:400])
+            continue
+        status = str(row.get("status") or "").strip().lower()
+        if status not in {
+            "accepted",
+            "refuted",
+            "inconclusive",
+            "needs_evidence",
+            "not_attempted",
+        }:
+            continue
+        evidence_numbers = [
+            evidence_number_map[evidence_id]
+            for evidence_id in (row.get("proof_refs") or ())
+            if evidence_number_map.get(evidence_id)
+        ]
+        judgements.append(
+            {
+                "判定": {
+                    "accepted": "接受",
+                    "refuted": "否定",
+                    "inconclusive": "证据不足",
+                    "needs_evidence": "需要补充证据",
+                    "not_attempted": "未尝试",
+                }[status],
+                "类别": str(
+                    row.get("category")
+                    or row.get("claim_kind")
+                    or ""
+                ),
+                "目标": str(row.get("target") or ""),
+                "证据": (
+                    "、".join(f"证据 {number}" for number in evidence_numbers)
+                    if evidence_numbers
+                    else "-"
+                ),
+                "理由": _report_bounded_sentences(summary, 360),
+            }
+        )
     return {
         "项目名": dossier.get("project_name", ""),
         "确认发现数": dossier.get("confirmed_count", 0),
