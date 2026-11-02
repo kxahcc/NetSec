@@ -160,6 +160,9 @@ def _provider_message(message: Mapping[str, Any]) -> dict[str, Any]:
         value = str(message.get(key) or "").strip()
         if value:
             result[key] = value
+    tool_calls = message.get("tool_calls")
+    if isinstance(tool_calls, (list, tuple)):
+        result["tool_calls"] = [dict(row) for row in tool_calls if isinstance(row, Mapping)]
     return result
 
 

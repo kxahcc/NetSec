@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
 
 from agent.core.redaction import redact_secrets
+from agent.core.tool_call import provider_tool_function_name
 from pydantic import BaseModel, Field
 
 from .graph_consistency import ensure_graph_spec_valid
@@ -1134,11 +1135,16 @@ def validate_agent_decision_turn(
             update.memory.append(dict(row))
 
     if decision == "execute_tools":
-        tool_calls = [
-            dict(row)
-            for row in (turn.get("tool_calls") or ())
-            if isinstance(row, dict)
-        ]
+        tool_calls: list[dict[str, Any]] = []
+        for index, row in enumerate(turn.get("tool_calls") or ()):
+            if not isinstance(row, dict):
+                continue
+            call = dict(row)
+            call["call_id"] = (
+                str(call.get("call_id") or call.get("id") or "").strip()
+                or f"host-call-{update.turn_index}-{index + 1}"
+            )
+            tool_calls.append(call)
         if not tool_calls:
             raise ValueError("execute_tools requires at least one tool call")
         update.pending_tool_calls = tool_calls
@@ -1167,16 +1173,49 @@ def validate_agent_decision_turn(
     model_usage = turn.get("_host_target_model_usage") or turn.get("usage")
     if isinstance(model_usage, Mapping):
         update.model_usage = _merge_model_usage(update.model_usage, model_usage)
-    if isinstance(prompt_context, Mapping):
-        public_turn = {
-            key: value
-            for key, value in turn.items()
-            if not str(key).startswith("_host_target_")
-        }
-        update.transcript.append(
+    public_turn = {
+        key: value
+        for key, value in turn.items()
+        if not str(key).startswith("_host_target_")
+    }
+    assistant_message = {
+        "role": "assistant",
+        "content": _bounded_text(redact_secrets(public_turn), limit=12_000),
+    }
+    if decision == "execute_tools":
+        # Provider protocols require each tool-role result to answer an
+        # assistant tool call with the same id.  Keeping only the JSON
+        # decision text made the following tool rows invalid on the next
+        # request (DeepSeek rejects them with HTTP 400).
+        assistant_message["tool_calls"] = provider_tool_calls(
+            update.pending_tool_calls
+        )
+    update.transcript.append(assistant_message)
+    return update, decision
+
+
+def provider_tool_calls(calls: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Convert loop calls to the provider's paired assistant tool-call shape."""
+
+    rows: list[dict[str, Any]] = []
+    for call in calls:
+        call_id = str(call.get("call_id") or call.get("id") or "").strip()
+        tool_id = str(call.get("tool_id") or "").strip()
+        if not call_id or not tool_id:
+            raise ValueError("provider_tool_call_requires_call_id_and_tool_id")
+        arguments = call.get("arguments")
+        rows.append(
             {
-                "role": "assistant",
-                "content": _bounded_text(redact_secrets(public_turn), limit=12_000),
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": provider_tool_function_name(tool_id),
+                    "arguments": (
+                        arguments
+                        if isinstance(arguments, str)
+                        else json.dumps(arguments or {}, ensure_ascii=False, default=str)
+                    ),
+                },
             }
         )
-    return update, decision
+    return rows

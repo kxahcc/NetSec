@@ -72,6 +72,11 @@ def test_agent_turn_can_batch_independent_tools() -> None:
 
     assert condition == "execute_tools"
     assert len(state.pending_tool_calls) == 2
+    assert all(call["call_id"] for call in state.pending_tool_calls)
+    assistant = next(row for row in state.transcript if row.get("role") == "assistant")
+    assert [row["id"] for row in assistant["tool_calls"]] == [
+        call["call_id"] for call in state.pending_tool_calls
+    ]
     assert state.phase_label == "validate"
 
 

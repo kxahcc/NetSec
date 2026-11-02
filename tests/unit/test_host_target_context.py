@@ -102,6 +102,11 @@ def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
     assert first_prompt.segment_metrics["tool_count"] == 1
     assert first_prompt.segment_metrics["tools_sha"]
     assert second_state.context_metrics[-1]["kind"] == "host_target_prompt"
+    assistant = next(
+        row for row in second_prompt.messages if row.get("role") == "assistant"
+    )
+    assert assistant["tool_calls"][0]["id"] == second_state.pending_tool_calls[0]["call_id"]
+    assert assistant["tool_calls"][0]["function"]["name"] == "curl_http_probe"
 
 
 def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
