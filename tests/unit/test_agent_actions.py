@@ -367,3 +367,53 @@ def test_retry_failures_on_one_host_run_render_as_one_current_action() -> None:
 
     assert len(candidates) == 1
     assert candidates[0].source_run_id == "host-run-1"
+
+
+def test_a_later_completed_report_supersedes_old_report_retry_cards() -> None:
+    from types import SimpleNamespace
+
+    from netsec_control_plane.app_helpers import _actionable_agent_action_candidates
+
+    failed_at = datetime(2026, 11, 2, 18, 40, tzinfo=timezone.utc)
+    completed_at = datetime(2026, 11, 2, 19, 45, tzinfo=timezone.utc)
+    candidate = AgentActionCandidate(
+        action_id="agent_action_old_report_retry",
+        engagement_id="eng-report-actions",
+        agent_role="report_writer",
+        action_type="retry_runtime_task",
+        title="Retry report writer",
+        status=AgentActionCandidateStatus.PROPOSED,
+        operator_action="Retry the old report task.",
+        agent_instruction="Retry the old report task.",
+        suggested_profile_updates={
+            "runtime.task_id": "retry.report.writer.old",
+            "runtime.worker_kind": "report_writer",
+        },
+        created_at=failed_at,
+    )
+    snapshot = SimpleNamespace(
+        tasks=(
+            SimpleNamespace(
+                task_id="retry.report.writer.old",
+                worker_kind="report_writer",
+                status="failed",
+                updated_at=failed_at,
+                blockers=(),
+            ),
+            SimpleNamespace(
+                task_id="task.report.writer.current",
+                worker_kind="report_writer",
+                status="completed",
+                updated_at=completed_at,
+                blockers=(),
+            ),
+        )
+    )
+
+    kept = _actionable_agent_action_candidates(
+        "eng-report-actions",
+        (candidate,),
+        runtime_snapshot_builder=lambda *args, **kwargs: snapshot,
+    )
+
+    assert kept == ()

@@ -3021,15 +3021,59 @@ def _actionable_agent_action_candidates(
     except Exception:  # noqa: BLE001 - never let a projection failure resurface stale cards as errors.
         snapshot = None
     tasks_by_id = {task.task_id: task for task in snapshot.tasks} if snapshot is not None else {}
+    latest_completed_report_writer = (
+        max(
+            (
+                task
+                for task in snapshot.tasks
+                if str(getattr(task, "worker_kind", "") or "") == "report_writer"
+                and str(getattr(task, "status", "") or "") == "completed"
+            ),
+            key=lambda task: getattr(task, "updated_at", None),
+            default=None,
+        )
+        if snapshot is not None
+        else None
+    )
     kept: list[AgentActionCandidate] = []
     for candidate in candidates:
+        action_updates = candidate.suggested_profile_updates or {}
+        if (
+            candidate.status in actionable_statuses
+            and latest_completed_report_writer is not None
+            and str(
+                candidate.agent_role
+                or action_updates.get("runtime.agent_role")
+                or ""
+            )
+            == "report_writer"
+        ):
+            candidate_at = getattr(candidate, "created_at", None)
+            completed_at = getattr(
+                latest_completed_report_writer,
+                "updated_at",
+                None,
+            )
+            try:
+                superseded_by_success = bool(
+                    candidate_at
+                    and completed_at
+                    and candidate_at <= completed_at
+                )
+            except TypeError:
+                superseded_by_success = True
+            if superseded_by_success:
+                # A later report-writer completion supersedes repair cards from
+                # failed generations.  The failed reports remain in audit, but
+                # they are no longer operator work.
+                continue
         # After every Host run succeeded, an operator gate raised while the
         # proof-loop was still running (e.g. l4/l5 operator_gate deferred) is no
         # longer actionable: the run is over and there is nothing to resume
         # from inside it.  Keep the card only for failed/cancelled runs where
         # resume/recovery still matters.
         if all_host_runs_succeeded and candidate.status in actionable_statuses:
-            updates = candidate.suggested_profile_updates or {}
+            updates = action_updates
             blocker_category = str(updates.get("runtime.blocker_category") or "")
             action_type = str(candidate.action_type or "")
             if blocker_category == "operator_gate" or action_type == "inspect_host_runtime":
