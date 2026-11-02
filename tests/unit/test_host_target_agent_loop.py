@@ -270,6 +270,93 @@ def test_artifact_resource_scheme_credits_the_read_even_with_double_artifacts() 
     assert result.state.evidence_index["ev-probe"]["agent_read"] is True
 
 
+def test_artifact_resource_scheme_credits_workspace_artifact_path() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-read",
+                    "tool_id": "resource_read",
+                    "arguments": {
+                        "uri": "netsec://artifacts/runs/probe.txt"
+                    },
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-read",
+                "tool_id": "resource_read",
+                "status": "success",
+                "evidence_refs": ["ev-read-envelope"],
+                "request_arguments": {
+                    "uri": "netsec://artifacts/runs/probe.txt"
+                },
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(
+        _state(
+            evidence_index={
+                "ev-probe": {
+                    "evidence_id": "ev-probe",
+                    "artifact_uri": "artifacts/runs/probe.txt",
+                }
+            }
+        )
+    )
+
+    assert result.state.evidence_index["ev-probe"]["agent_read"] is True
+
+
+def test_evidence_resource_uri_credits_that_evidence_id() -> None:
+    evidence_id = "ev_tool_run:probe"
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-read",
+                    "tool_id": "resource_read",
+                    "arguments": {
+                        "uri": f"netsec://evidence/{evidence_id}"
+                    },
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-read",
+                "tool_id": "resource_read",
+                "status": "success",
+                "evidence_refs": ["ev-read-envelope"],
+                "request_arguments": {
+                    "uri": f"netsec://evidence/{evidence_id}"
+                },
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(
+        _state(
+            evidence_index={
+                evidence_id: {
+                    "evidence_id": evidence_id,
+                    "artifact_uri": "artifacts/runs/probe.txt",
+                }
+            }
+        )
+    )
+
+    assert result.state.evidence_index[evidence_id]["agent_read"] is True
+
+
 def test_execute_tools_does_not_duplicate_commands_in_assistant_json() -> None:
     state, _condition = validate_agent_decision_turn(
         _state(),
