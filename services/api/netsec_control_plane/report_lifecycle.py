@@ -125,6 +125,14 @@ def project_report_lifecycle(
             revision = ReportLifecycleRevision.model_validate(payload)
         except Exception:
             continue
+        event_created_at = event.created_at
+        revision_created_at = revision.created_at
+        if event_created_at.tzinfo is None:
+            event_created_at = event_created_at.replace(tzinfo=timezone.utc)
+        if revision_created_at.tzinfo is None:
+            revision_created_at = revision_created_at.replace(tzinfo=timezone.utc)
+        if (revision_created_at - event_created_at).total_seconds() > 300:
+            revision = revision.model_copy(update={"created_at": event_created_at})
         if revision.engagement_id != engagement_id:
             continue
         if mission_id and revision.mission_id != mission_id:
@@ -193,6 +201,23 @@ def lifecycle_report_payload(events: tuple[AgentEvent, ...], report_id: str) -> 
         report = event.payload.get("report")
         if isinstance(report, dict):
             snapshot = dict(report)
+            generated_at = snapshot.get("generated_at")
+            if isinstance(generated_at, str) and generated_at:
+                try:
+                    parsed = datetime.fromisoformat(
+                        generated_at.replace("Z", "+00:00")
+                    )
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=timezone.utc)
+                    event_created_at = event.created_at
+                    if event_created_at.tzinfo is None:
+                        event_created_at = event_created_at.replace(
+                            tzinfo=timezone.utc
+                        )
+                    if (parsed - event_created_at).total_seconds() > 300:
+                        snapshot["generated_at"] = event_created_at.isoformat()
+                except ValueError:
+                    pass
             if str(snapshot.get("markdown") or "").strip():
                 return snapshot
             if first_snapshot is None:

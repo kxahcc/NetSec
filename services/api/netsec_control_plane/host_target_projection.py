@@ -653,6 +653,7 @@ def _budget(
                         or usage.get("output_tokens")
                     ),
                     cached_tokens=event_cached,
+                    timestamp=getattr(event, "created_at", None),
                 )
             except Exception:  # noqa: BLE001 - telemetry must not break projection
                 pass

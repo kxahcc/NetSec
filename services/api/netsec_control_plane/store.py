@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -119,7 +119,23 @@ def _normalize_event_sequence_clocks(events: tuple[AgentEvent, ...]) -> tuple[Ag
     future and back.
     """
 
-    rows = list(events)
+    # Normalize every future event first, including the final row. The backward
+    # pass below cannot repair a future timestamp on the last event because there
+    # is no following row to compare against. Historical past timestamps remain
+    # untouched: they are old facts, not clock-skewed writes.
+    now = _utc_now()
+    last_valid = now - timedelta(seconds=MAX_EVENT_CLOCK_SKEW_SECONDS + 1)
+    normalized: list[AgentEvent] = []
+    for event in events:
+        created_at = event.created_at
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        if (created_at - now).total_seconds() > MAX_EVENT_CLOCK_SKEW_SECONDS:
+            normalized.append(event.model_copy(update={"created_at": last_valid}))
+        else:
+            normalized.append(event)
+            last_valid = created_at
+    rows = normalized
     for index in range(len(rows) - 2, -1, -1):
         current = rows[index].created_at
         following = rows[index + 1].created_at
