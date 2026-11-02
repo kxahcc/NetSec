@@ -508,6 +508,74 @@ def test_judgement_section_includes_machine_verdict() -> None:
     assert any("机器判定（权威）" in str(item.get("summary") or "") for item in judgement_items)
     assert any(item.get("authoritative") is True for item in judgement_items)
     assert any(item.get("status") == "completed" for item in judgement_items)
+
+
+def test_judgement_section_reads_host_judge_without_external_channel() -> None:
+    from datetime import datetime, timezone
+
+    from netsec_control_plane.reporting import _judgement_section
+    from netsec_control_plane.store import AgentEventView
+
+    accepted_id = "obligation:sqli:rev-1"
+    refuted_id = "obligation:xss:rev-1"
+    event = AgentEventView(
+        event_id="evt-host-judged",
+        event_type="host.evidence.judged",
+        actor="host_target_agent",
+        created_at=datetime.now(timezone.utc),
+        payload={
+            "terminal_status": "finished",
+            "turn_index": 12,
+            "obligations": [
+                {"id": accepted_id, "status": "accepted"},
+                {"id": refuted_id, "status": "refuted"},
+            ],
+            "evidence_judgements": [
+                {
+                    "claim_id": accepted_id,
+                    "channel_id": accepted_id,
+                    "status": "accepted",
+                    "claim_kind": "hypothesis",
+                    "class": "sqli",
+                    "target": "http://target.test/item?id=1",
+                    "evidence_shape": "readback",
+                    "evidence_refs": ["ev-readback"],
+                    "reason": "the selected backend row was read back",
+                },
+                {
+                    "claim_id": refuted_id,
+                    "channel_id": refuted_id,
+                    "status": "refuted",
+                    "claim_kind": "hypothesis",
+                    "class": "xss",
+                    "target": "http://target.test/search",
+                    "evidence_shape": "response_bound",
+                    "evidence_refs": ["ev-control"],
+                    "reason": "the control value was encoded",
+                    "counterexample": {
+                        "request": "GET /search?q=<script>",
+                        "observed_result": "the payload was HTML encoded",
+                        "evidence_refs": ["ev-control"],
+                    },
+                },
+            ],
+        },
+    )
+
+    section = _judgement_section(
+        SimpleNamespace(proof_channels=()),
+        (event,),
+    )
+    rows = [
+        row
+        for item in section.items
+        for row in (item.get("judgements") or ())
+    ]
+    assert {row["claim_id"] for row in rows} == {accepted_id, refuted_id}
+    assert "未声明外部证明通道" in section.summary
+    assert "2 条 Host/Judge 判定结果" in section.summary
+
+
 def test_host_mission_report_includes_web_assessment_context(monkeypatch) -> None:
     monkeypatch.setenv("NETSEC_REPORT_NARRATIVE", "0")
     client = TestClient(create_app())
@@ -580,6 +648,57 @@ def test_build_report_writer_workspace_context_projects_compact_facts() -> None:
     assert context["completion_blocker_count"] >= 1
     assert context["completion_advisory"]["phase"]
     assert context["completion_advisory"]["blockers"]
+
+
+def test_report_writer_context_uses_latest_host_workboard() -> None:
+    from netsec_control_plane.reporting import build_report_writer_workspace_context
+
+    accepted_id = "obligation:sqli:rev-1"
+    context = build_report_writer_workspace_context(
+        "eng-report-writer-host",
+        [
+            {
+                "event_type": "host.evidence.judged",
+                "payload": {
+                    "terminal_status": "finished",
+                    "turn_index": 9,
+                    "obligations": [
+                        {
+                            "id": accepted_id,
+                            "status": "accepted",
+                            "claim_class": "sqli",
+                            "target": "http://target.test/item?id=1",
+                            "evidence_refs": ["ev-readback"],
+                        }
+                    ],
+                    "evidence_judgements": [
+                        {
+                            "claim_id": accepted_id,
+                            "channel_id": accepted_id,
+                            "status": "accepted",
+                            "claim_kind": "hypothesis",
+                            "class": "sqli",
+                            "target": "http://target.test/item?id=1",
+                            "evidence_shape": "readback",
+                            "evidence_refs": ["ev-readback"],
+                            "reason": "the backend row was read back",
+                        }
+                    ],
+                    "model_usage": {"calls": 4},
+                    "budget": {"tool_calls_used": 7},
+                },
+            }
+        ],
+    )
+
+    assert context["phase"] != "recon"
+    assert context["completion_ready"] is True
+    assert context["coverage_readings"]["obligation_total"] == 1
+    assert context["coverage_readings"]["obligation_open_count"] == 0
+    assert context["coverage_readings"]["obligation_terminal_rate"] == 1.0
+    assert context["coverage_readings"]["host_target_terminal_status"] == "finished"
+    assert context["coverage_readings"]["host_target_model_call_count"] == 4
+    assert context["coverage_readings"]["host_target_tool_call_count"] == 7
 
 
 def test_subagent_fanout_plan_endpoint_is_available_and_disabled_by_default() -> None:
