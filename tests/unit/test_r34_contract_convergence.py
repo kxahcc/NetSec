@@ -14,7 +14,10 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     validate_agent_decision_turn,
 )
-from netsec_control_plane.app_helpers import _analytics_task_rows  # noqa: E402
+from netsec_control_plane.app_helpers import (  # noqa: E402
+    _analytics_task_rows,
+    _engagement_run_analytics_payload,
+)
 from netsec_control_plane.host_target_projection import (  # noqa: E402
     HostTargetObligationProjection,
     _budget,
@@ -341,3 +344,26 @@ def test_host_budget_derives_cost_when_provider_usage_omits_it() -> None:
 
     assert budget.model_calls == 1
     assert budget.cost_usd > 0
+
+
+def test_stage_filter_applies_to_task_table_and_totals_together() -> None:
+    events = tuple(
+        SimpleNamespace(
+            event_type="agent_runtime.task_created",
+            payload={
+                "task": {
+                    "task_id": f"task-{kind}",
+                    "worker_kind": kind,
+                    "status": "completed",
+                }
+            },
+        )
+        for kind in ("web_surface", "host_pentest")
+    )
+
+    payload = _engagement_run_analytics_payload(events, stage="stage1_asm")
+
+    assert [row["worker_kind"] for row in payload["by_worker_kind"]] == [
+        "web_surface"
+    ]
+    assert payload["totals"]["task_count"] == 1

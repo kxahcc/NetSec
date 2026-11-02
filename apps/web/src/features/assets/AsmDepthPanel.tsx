@@ -488,7 +488,11 @@ export function AsmDepthPanel({
               ) : null}
             </>
           ) : (
-            <Empty>{L("asmDepth.exposureEmpty")}</Empty>
+            <Empty>
+              {view.exposure_versions.length
+                ? L("asmDepth.exposureNoMatches")
+                : L("asmDepth.exposureEmpty")}
+            </Empty>
           )}
         </AdvancedSection>
 

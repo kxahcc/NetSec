@@ -17809,6 +17809,22 @@ def _engagement_run_analytics_payload(
     """Aggregate per-worker-kind runtime cost/progress from durable events."""
     tasks = _analytics_task_rows(events)
     by_kind = _analytics_by_worker_kind(events, tasks, usage_ledger)
+    stage_kinds = _ANALYTICS_STAGE_KINDS.get(stage)
+    if stage_kinds is not None:
+        # Keep the task table under the same stage filter as llm_usage and
+        # tool_costs. Publishing all worker kinds in the table while the totals
+        # and header used one stage made the same panel show 154K and 1.53M
+        # tokens side by side.
+        tasks = {
+            task_id: row
+            for task_id, row in tasks.items()
+            if str(row.get("worker_kind") or "") in stage_kinds
+        }
+        by_kind = {
+            kind: row
+            for kind, row in by_kind.items()
+            if kind in stage_kinds
+        }
     return {
         "schema_version": "netsec.run_analytics/1",
         "task_count": len(tasks),
