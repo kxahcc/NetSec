@@ -380,6 +380,31 @@ def test_execute_tools_does_not_duplicate_commands_in_assistant_json() -> None:
     assert assistant["tool_calls"][0]["id"] == "call-1"
 
 
+def test_historical_tool_arguments_are_bounded_after_execution() -> None:
+    long_command = "echo " + ("x" * 20_000)
+    state, _condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-large",
+                    "tool_id": "kali_bash_exec",
+                    "arguments": {"command": long_command},
+                }
+            ],
+        },
+    )
+
+    assistant = next(row for row in state.transcript if row["role"] == "assistant")
+    historical_arguments = assistant["tool_calls"][0]["function"]["arguments"]
+    parsed = json.loads(historical_arguments)
+    assert assistant["tool_calls"][0]["id"] == "call-large"
+    assert len(historical_arguments) <= 8_000
+    assert parsed["original_chars"] > 20_000
+    assert "truncated_historical_arguments" in parsed
+
+
 def test_contract_repair_names_the_judge_owned_path() -> None:
     correction = _contract_repair_correction(
         "obligation_status_requires_judge:"

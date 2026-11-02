@@ -257,6 +257,43 @@ def test_failed_writer_releases_its_watermark_for_retry(monkeypatch) -> None:
     assert len(launched) == 2
 
 
+def test_new_writer_supersedes_stale_ready_report_task(monkeypatch) -> None:
+    engagement = "eng-writer-stale-task"
+    store = _Store()
+    store.events.append(
+        _Event("agent_runtime.report_writer_completed", "ev_report_completed")
+    )
+    runtime = _Runtime(store)
+    runtime.active_model_config_store = object()
+    app_module._report_writer_watermarks.pop(engagement, None)
+    stale = type(
+        "Task",
+        (),
+        {
+            "task_id": "task.report.writer.old",
+            "worker_kind": "report_writer",
+            "status": "ready",
+        },
+    )()
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+    monkeypatch.setattr(
+        app_module,
+        "current_engagement_agent_runtime",
+        lambda *_args, **_kwargs: type("Snapshot", (), {"tasks": (stale,)})(),
+    )
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    update = next(
+        event
+        for event in store.events
+        if event.event_type == "agent_runtime.task_updated"
+        and event.payload.get("task_id") == stale.task_id
+    )
+    assert update.payload["update"]["status"] == "cancelled"
+    assert update.payload["update"]["next_action"] == "report_writer_superseded"
+
+
 def test_a_fact_event_still_moves_the_watermark(monkeypatch) -> None:
     engagement = "eng-writer-4"
     store = _Store()

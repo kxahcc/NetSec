@@ -64,6 +64,7 @@ _MAX_MODEL_CONTRACT_REPAIRS = 3
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
 _MAX_CLAIMS_PER_TURN = 48
+_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 8_000
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
 )
@@ -1800,17 +1801,32 @@ def provider_tool_calls(calls: Iterable[Mapping[str, Any]]) -> list[dict[str, An
         if not call_id or not tool_id:
             raise ValueError("provider_tool_call_requires_call_id_and_tool_id")
         arguments = call.get("arguments")
+        rendered_arguments = (
+            arguments
+            if isinstance(arguments, str)
+            else json.dumps(arguments or {}, ensure_ascii=False, default=str)
+        )
+        if len(rendered_arguments) > _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS:
+            rendered_arguments = json.dumps(
+                {
+                    "truncated_historical_arguments": rendered_arguments[
+                        : _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS - 200
+                    ],
+                    "original_chars": len(rendered_arguments),
+                    "note": (
+                        "Historical call arguments were truncated after execution. "
+                        "Use the paired tool result as the observation of record."
+                    ),
+                },
+                ensure_ascii=False,
+            )
         rows.append(
             {
                 "id": call_id,
                 "type": "function",
                 "function": {
                     "name": provider_tool_function_name(tool_id),
-                    "arguments": (
-                        arguments
-                        if isinstance(arguments, str)
-                        else json.dumps(arguments or {}, ensure_ascii=False, default=str)
-                    ),
+                    "arguments": rendered_arguments,
                 },
             }
         )
