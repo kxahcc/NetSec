@@ -394,6 +394,8 @@ def test_judge_prompt_prioritizes_and_includes_the_cited_evidence_content() -> N
     )
     payload = json.loads(messages[1]["content"])
 
+    assert '"counterexample"' in messages[0]["content"]
+    assert "Judge the exact obligation text" in messages[0]["content"]
     assert payload["cited_evidence_ids"] == ["ev-119"]
     assert "ev-119" in payload["evidence"]
     assert payload["evidence"]["ev-119"]["content_preview"] == "proof marker\n"

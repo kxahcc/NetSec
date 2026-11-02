@@ -594,9 +594,15 @@ def _judge_messages(
                 "\"status\":\"accepted|refuted|inconclusive|needs_evidence|not_attempted\","
                 "\"evidence_refs\":[\"...\"],\"missing\":[\"...\"],\"reason\":\"...\","
                 "\"evidence_shape\":\"the observed evidence shape\","
+                "\"counterexample\":{\"request\":\"the exact control/replay\",\"observed_result\":\"what falsified the claim\",\"evidence_refs\":[\"...\"]},"
                 "\"self_review\":{\"counter_hypothesis\":\"another explanation for the same bytes\","
                 "\"ruled_out\":true|false}}]}. "
-                "Every submission must receive exactly one verdict. Never infer a "
+                "Every submission must receive exactly one verdict. Judge the exact "
+                "obligation text: if the evidence establishes only a narrower or "
+                "different condition (for example authenticated-only rather than "
+                "pre-auth), refute that exact obligation with a reproducible "
+                "counterexample; do not force an acceptance. "
+                "A refuted verdict must include the counterexample object. Never infer a "
                 "vulnerability from reachability, a version string, or a platform opinion."
             ),
         },
