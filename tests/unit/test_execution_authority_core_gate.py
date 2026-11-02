@@ -205,6 +205,32 @@ def test_host_run_agent_claim_requires_durable_checkpoint() -> None:
         authority.claim_next(engagement.engagement_id, _claim_request())
 
 
+def test_persistent_target_loop_can_claim_before_its_first_checkpoint() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-target-loop-claim", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={
+            "metadata": {
+                "host_stage_run_agent": True,
+                "host_target_loop": True,
+                "agent_loop": "host_target_session_v1",
+            }
+        }
+    )
+    registry = FakeExecutionCoreRegistry(None)
+    authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
+
+    response = authority.claim_next(engagement.engagement_id, _claim_request())
+
+    assert response.claimed is True
+    assert response.task is not None
+    assert response.task.lease is not None
+    assert response.event is not None
+    assert response.event.payload["execution_core_checkpoint_id"] == ""
+
+
 def test_host_run_agent_claim_records_durable_checkpoint() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(

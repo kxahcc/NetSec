@@ -108,6 +108,17 @@ class TaskBoardExecutionAuthority:
         metadata = task.metadata if isinstance(task.metadata, dict) else {}
         if not bool(metadata.get("host_stage_run_agent")):
             return ""
+        # The persistent target loop persists its own typed state through the
+        # target-loop checkpoint route.  It does not need a pre-existing legacy
+        # ExecutionCore checkpoint before its first initialize/agent_turn call;
+        # requiring one here deadlocked every newly handed-off Host session
+        # before the worker could even create that checkpoint.
+        if (
+            bool(metadata.get("host_target_loop"))
+            or str(metadata.get("agent_loop") or "")
+            == "host_target_session_v1"
+        ):
+            return ""
         checkpoint_id = str(metadata.get("checkpoint_id") or "").strip()
         if not checkpoint_id:
             raise ContractViolation(
