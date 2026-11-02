@@ -15353,6 +15353,48 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             str(watermark or "initial").encode("utf-8")
         ).hexdigest()[:12]
         task_id = f"task.report.writer.{engagement_id}.{revision_key}"
+        # A direct report task from a previous process can remain ready after
+        # the process dies.  The daemon then calls this enqueue route once per
+        # poll, and each call created another revision task while the old one
+        # stayed ready.  Supersede non-terminal report tasks when a new content
+        # watermark actually earns a new authoring pass.
+        try:
+            runtime_snapshot = current_engagement_agent_runtime(
+                engagement_id,
+                lightweight=True,
+                active_model_config_store=runtime.active_model_config_store,
+                active_store=runtime.active_store,
+            )
+        except Exception:  # noqa: BLE001 - cleanup is best-effort
+            runtime_snapshot = None
+        for stale_task in (
+            runtime_snapshot.tasks if runtime_snapshot is not None else ()
+        ):
+            if (
+                str(stale_task.task_id or "") == task_id
+                or str(stale_task.worker_kind or "") != "report_writer"
+                or str(stale_task.status or "").lower()
+                not in {"planned", "ready", "running", "waiting_user", "deferred", "blocked"}
+            ):
+                continue
+            emit_control_plane_event(
+                runtime.active_store,
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                payload={
+                    "task_id": stale_task.task_id,
+                    "update": {
+                        "status": "cancelled",
+                        "next_action": "report_writer_superseded",
+                        "metadata": {
+                            "report_writer_completed": False,
+                            "report_writer_status": "superseded",
+                            "superseded_by_task_id": task_id,
+                        },
+                    },
+                },
+            )
         task_payload = {
             "task_id": task_id,
             "engagement_id": engagement_id,

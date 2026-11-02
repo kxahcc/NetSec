@@ -1162,8 +1162,9 @@ class AgentWorkerDaemon:
             report_writer_tasks = [
                 item for item in tasks if isinstance(item, dict) and _is_report_writer_task(item) and str(item.get("status") or "").lower() == "ready"
             ]
-            for report_task in report_writer_tasks[:1]:
-                self._dispatch_report_writer_task(client, engagement_id=engagement_id, task=report_task)
+            if own_running_host_runs == 0:
+                for report_task in report_writer_tasks[:1]:
+                    self._dispatch_report_writer_task(client, engagement_id=engagement_id, task=report_task)
             tasks = tuple(
                 item for item in tasks if not (isinstance(item, dict) and _is_report_writer_task(item))
             )

@@ -304,6 +304,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "memory": _bounded_json_value(state.memory[-24:]),
         "project_memory": _bounded_json_value(state.project_memory[:32]),
         "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:64],
+        "agent_read_evidence_ids": [
+            evidence_id
+            for evidence_id, record in state.evidence_index.items()
+            if bool(record.get("agent_read"))
+        ][-96:],
         "recent_results": [
             _compact_result(item) for item in state.recent_results[-10:]
         ],
