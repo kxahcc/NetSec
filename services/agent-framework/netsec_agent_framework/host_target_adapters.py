@@ -287,6 +287,11 @@ class HostToolGatewayAdapter:
             "call_id": str(call.get("call_id") or call.get("id") or f"call-{index + 1}"),
             "tool_id": effective_tool_id,
             "status": result.status,
+            "summary": str(
+                result.payload.get("summary")
+                or result.error
+                or ""
+            )[:4000],
             "payload": dict(result.payload),
             "artifact_refs": dict(result.artifact_refs),
             "evidence_refs": list(evidence_refs),

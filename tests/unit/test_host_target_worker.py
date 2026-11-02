@@ -167,6 +167,11 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
     assert host_target_worker._session_turn_limit(state, fallback=8) == 32
 
 
+def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
+    assert host_target_worker._target_session_tool_limit(8, 8) == 256
+    assert host_target_worker._target_session_tool_limit(512, 8) == 512
+
+
 def test_failed_target_loop_also_closes_the_host_run() -> None:
     class _Client:
         def __init__(self) -> None:

@@ -133,7 +133,7 @@ def test_dynamic_tool_call_preserves_the_concrete_capability_identity() -> None:
             return ToolGatewayResult(
                 tool_id="curl_http_probe",
                 status="success",
-                payload={"status": 200},
+                payload={"status": 200, "summary": "HTTP 200 login form"},
                 request_arguments={"url": "http://target.test/"},
             )
 
@@ -154,6 +154,7 @@ def test_dynamic_tool_call_preserves_the_concrete_capability_identity() -> None:
 
     assert result["tool_id"] == "curl_http_probe"
     assert result["call_id"] == "call-dynamic"
+    assert result["summary"] == "HTTP 200 login form"
 
 
 def test_read_only_tool_result_is_reused_unless_fresh_observation_is_requested() -> None:

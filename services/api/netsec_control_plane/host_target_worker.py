@@ -33,6 +33,8 @@ from netsec_agent_framework.tool_gateway import (
 
 from .host_target_adapters import build_control_plane_claim_judge
 
+_HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
+
 
 def host_target_loop_paths(
     engagement_id: str,
@@ -131,11 +133,10 @@ def run_host_target_session(
     # allowance (256); merging the claim value as-is made a comprehensive Host
     # session stop after eight calls.  Other claim-scoped budgets remain
     # authoritative.
-    if "max_tool_calls" in (envelope_budget or {}):
-        state.budget["max_tool_calls"] = max(
-            _non_negative_int(state.budget.get("max_tool_calls")),
-            _non_negative_int(envelope_budget.get("max_tool_calls")),
-        )
+    state.budget["max_tool_calls"] = _target_session_tool_limit(
+        state.budget.get("max_tool_calls"),
+        (envelope_budget or {}).get("max_tool_calls"),
+    )
     cancellation = getattr(runtime, "_native_tool_cancellation", None)
     if not isinstance(cancellation, ExecutionCancellation):
         cancellation = ExecutionCancellation()
@@ -365,6 +366,15 @@ def _non_negative_int(value: Any) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _target_session_tool_limit(*values: Any) -> int:
+    """Keep the lifetime target-session allowance above node-level claims."""
+
+    return max(
+        _HOST_TARGET_SESSION_MIN_TOOL_CALLS,
+        *(_non_negative_int(value) for value in values),
+    )
 
 
 def _session_turn_limit(
