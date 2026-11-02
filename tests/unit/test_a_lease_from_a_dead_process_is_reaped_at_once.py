@@ -126,6 +126,20 @@ def test_a_lease_this_process_is_still_holding_is_left_alone() -> None:
     assert task_ids == ()
 
 
+def test_a_long_model_call_is_not_reaped_before_the_lease_expires() -> None:
+    heartbeat = runtime_module._PROCESS_STARTED_AT + timedelta(seconds=5)
+    now = heartbeat + timedelta(seconds=600)
+
+    task_ids, _events = sweep_expired_task_leases(
+        engagement_id="eng-1",
+        snapshot=_snapshot(heartbeat),
+        actor_id="daemon",
+        now=now,
+    )
+
+    assert task_ids == ()
+
+
 def test_a_future_heartbeat_is_not_reaped_after_a_clock_step() -> None:
     """A backward wall-clock step must not turn a live lease into a dead one."""
 

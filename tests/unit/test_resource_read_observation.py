@@ -9,6 +9,9 @@ sys.path.insert(0, str(ROOT / "packages/contracts"))
 sys.path.insert(0, str(ROOT / "services/api"))
 
 from netsec_control_plane.runner_helpers import _synthetic_finding  # noqa: E402
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    _TaskToolRuntime,
+)
 
 
 def test_resource_read_observation_exposes_the_read_text_not_a_wrapper() -> None:
@@ -47,3 +50,57 @@ def test_resource_read_json_value_renders_directly() -> None:
     )
 
     assert json.loads(finding["resource"]["text"]) == {"status_code": 302}
+
+
+def test_worker_resource_read_sends_plain_and_netsec_artifact_paths_to_control_plane() -> None:
+    class Client:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.calls.append((path, payload))
+            return {
+                "status": "ok",
+                "uri": payload["uri"],
+                "resolved_uri": "artifacts/runs/aw-host_pentest-1/evidence/x.txt",
+                "text": "proof",
+            }
+
+    client = Client()
+    runtime = type(
+        "Runtime",
+        (),
+        {
+            "client": client,
+            "config": type(
+                "Config",
+                (),
+                {
+                    "engagement_id": "eng-resource",
+                    "actor_id": "unit-test",
+                },
+            )(),
+            "task": {"host_run_id": "host-run-current"},
+            "session": type(
+                "Session",
+                (),
+                {"record_event": lambda *_args, **_kwargs: None},
+            )(),
+        },
+    )()
+    for uri in (
+        "artifacts/runs/aw-host_pentest-1/evidence/x.txt",
+        "netsec://artifacts/runs/aw-host_pentest-1/evidence/x.txt",
+    ):
+        response = _TaskToolRuntime._read_control_plane_resource(
+            runtime,
+            {"uri": uri, "reason": "inspect evidence"},
+        )
+        assert response is not None
+        assert response["status"] == "ok"
+
+    assert len(client.calls) == 2
+    assert all(
+        path.endswith("/resources:read")
+        for path, _payload in client.calls
+    )

@@ -460,6 +460,7 @@ def test_judge_prompt_prioritizes_and_includes_the_cited_evidence_content() -> N
     assert '"counterexample"' in messages[0]["content"]
     assert "Judge the exact obligation text" in messages[0]["content"]
     assert payload["cited_evidence_ids"] == ["ev-119"]
+    assert list(payload["evidence"]) == ["ev-119"]
     assert "ev-119" in payload["evidence"]
     assert payload["evidence"]["ev-119"]["content_preview"] == "proof marker\n"
     assert payload["claim_obligations"][0]["claim_class"] == "custom_mechanism"
@@ -540,3 +541,145 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     assert [row["metadata"]["purpose"] for row in client.model_calls].count(
         "claim_judge"
     ) == 1
+
+
+def test_multiple_claims_are_judged_in_separate_bounded_calls(
+    tmp_path,
+) -> None:
+    evidence = {}
+    for evidence_id in ("ev-one", "ev-two"):
+        artifact = tmp_path / f"{evidence_id}.txt"
+        artifact.write_text(f"{evidence_id} proof\n", encoding="utf-8")
+        evidence[evidence_id] = {
+            "evidence_id": evidence_id,
+            "artifact_uri": str(artifact),
+            "artifact_hash": (
+                "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest()
+            ),
+            "agent_read": True,
+        }
+    state = HostTargetLoopState(
+        engagement_id="eng-multi-judge",
+        host_run_id="run-multi-judge",
+        target="http://target.test/",
+        evidence_refs=["ev-one", "ev-two"],
+        evidence_index=evidence,
+        obligations={
+            "obligation:one": {
+                "id": "obligation:one",
+                "claim_class": "security_misconfiguration",
+                "claim_kind": "finding",
+                "claim": "first effect",
+                "target": "http://target.test/one",
+                "status": "pending",
+            },
+            "obligation:two": {
+                "id": "obligation:two",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "claim": "second effect",
+                "target": "http://target.test/two",
+                "status": "pending",
+            },
+        },
+    )
+    client = _Client(state)
+    agent_calls = 0
+    judge_calls = 0
+
+    class Provider:
+        def chat(self, **kwargs):
+            nonlocal agent_calls, judge_calls
+            if kwargs.get("tools") is None:
+                judge_calls += 1
+                payload = json.loads(kwargs["messages"][-1]["content"])
+                claim = payload["claims"][0]
+                obligation_id = claim["obligation_id"]
+                evidence_id = claim["evidence_refs"][0]
+                return LLMResult(
+                    raw={},
+                    message={
+                        "role": "assistant",
+                        "content": json.dumps(
+                            {
+                                "verdicts": [
+                                    {
+                                        "obligation_id": obligation_id,
+                                        "status": "accepted",
+                                        "claim_kind": "finding",
+                                        "evidence_shape": "readback",
+                                        "evidence_refs": [evidence_id],
+                                        "reason": "the cited artifact proves the claim",
+                                        "self_review": {
+                                            "counter_hypothesis": "a cached fixed response",
+                                            "ruled_out": True,
+                                        },
+                                    }
+                                ]
+                            }
+                        ),
+                    },
+                    tool_calls=(),
+                    usage={
+                        "prompt_tokens": 50,
+                        "cached_prompt_tokens": 20,
+                        "completion_tokens": 10,
+                    },
+                )
+            agent_calls += 1
+            if agent_calls == 1:
+                decision = {
+                    "decision": "submit_claims",
+                    "claim_submissions": [
+                        {
+                            "obligation_id": "obligation:one",
+                            "evidence_refs": ["ev-one"],
+                        },
+                        {
+                            "obligation_id": "obligation:two",
+                            "evidence_refs": ["ev-two"],
+                        },
+                    ],
+                }
+            else:
+                decision = {"decision": "finish"}
+            return LLMResult(
+                raw={},
+                message={
+                    "role": "assistant",
+                    "content": json.dumps(decision),
+                },
+                tool_calls=(),
+                usage={
+                    "prompt_tokens": 40,
+                    "cached_prompt_tokens": 10,
+                    "completion_tokens": 5,
+                },
+            )
+
+    result = host_target_worker.run_host_target_session(
+        client=client,
+        config=SimpleNamespace(
+            engagement_id="eng-multi-judge",
+            actor_id="unit-test",
+        ),
+        task={
+            "engagement_id": "eng-multi-judge",
+            "host_run_id": "run-multi-judge",
+        },
+        envelope={},
+        runtime=SimpleNamespace(
+            registry=_Registry(),
+            _call_tool_runtime=lambda _tool_id, _arguments: None,
+            _native_tool_cancellation=None,
+        ),
+        provider=Provider(),
+        provider_meta={"temperature": 0.2},
+        tools=(),
+        max_turns=8,
+    )
+
+    assert result.status == "finished", result.reason
+    assert judge_calls == 2
+    assert result.state.obligations["obligation:one"]["status"] == "accepted"
+    assert result.state.obligations["obligation:two"]["status"] == "accepted"

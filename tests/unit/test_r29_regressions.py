@@ -157,6 +157,35 @@ def test_process_stats_attributes_host_target_tool_batches_to_stage2() -> None:
     assert row["tool_call_count"] == 2
 
 
+def test_host_tool_metrics_dedupe_replayed_results_and_count_failures() -> None:
+    row = {
+        "call_id": "call-1",
+        "tool_id": "resource_read",
+        "status": "success",
+    }
+    failed = {
+        "call_id": "call-2",
+        "tool_id": "kali_bash_exec",
+        "status": "failed",
+    }
+    summary = _capability_usage_summary(
+        (
+            SimpleNamespace(
+                event_type="host.tool_batch.completed",
+                payload={"recent_results": [row, failed]},
+            ),
+            SimpleNamespace(
+                event_type="host.tool_batch.completed",
+                payload={"recent_results": [row]},
+            ),
+        )
+    )
+
+    assert summary["tool_call_completed_count"] == 1
+    assert summary["tool_call_failed_count"] == 1
+    assert summary["resource_read_count"] == 1
+
+
 def test_failed_host_run_wins_over_cancelled_closure_tasks(monkeypatch) -> None:
     task = agent_runtime.AgentRuntimeTask(
         task_id="host-stage.run.run_agent",

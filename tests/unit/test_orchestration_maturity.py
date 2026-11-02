@@ -59,7 +59,7 @@ def test_product_mission_status_running_without_terminal_authority_stays_running
     assert status is MissionStatus.RUNNING
 
 
-def test_expire_stale_task_leases_marks_heartbeat_stale_lease_expired() -> None:
+def test_expire_stale_task_leases_keeps_a_valid_lease_during_a_long_run() -> None:
     now = datetime.now(timezone.utc)
     lease = AgentRuntimeTaskLease(
         lease_id="lease-1",
@@ -71,7 +71,28 @@ def test_expire_stale_task_leases_marks_heartbeat_stale_lease_expired() -> None:
     )
     task = _task("running", updated=now - timedelta(seconds=600))
     task = task.model_copy(update={"lease": lease})
-    expired = _expire_stale_task_leases((task,), now=now, heartbeat_stale_seconds=300.0)
+    expired = _expire_stale_task_leases((task,), now=now)
+    assert len(expired) == 1
+    assert expired[0].status == "running"
+    assert expired[0].lease is not None
+    assert expired[0].lease.status == "active"
+
+
+def test_expire_stale_task_leases_marks_an_actually_expired_lease() -> None:
+    now = datetime.now(timezone.utc)
+    lease = AgentRuntimeTaskLease(
+        lease_id="lease-expired",
+        task_id="task-expired",
+        worker_id="w0",
+        holder_id="h0",
+        expires_at=now - timedelta(seconds=1),
+        heartbeat_at=now - timedelta(seconds=600),
+    )
+    task = _task("running", updated=now - timedelta(seconds=600))
+    task = task.model_copy(update={"lease": lease})
+
+    expired = _expire_stale_task_leases((task,), now=now)
+
     assert len(expired) == 1
     assert expired[0].status == "ready"
     assert expired[0].lease is not None
@@ -90,7 +111,7 @@ def test_expire_stale_task_leases_keeps_fresh_lease_active() -> None:
     )
     task = _task("running", updated=now)
     task = task.model_copy(update={"lease": lease})
-    result = _expire_stale_task_leases((task,), now=now, heartbeat_stale_seconds=300.0)
+    result = _expire_stale_task_leases((task,), now=now)
     assert len(result) == 1
     assert result[0].status == "running"
     assert result[0].lease is not None
@@ -110,7 +131,7 @@ def test_expire_stale_task_leases_tolerates_backward_clock_step() -> None:
     task = _task("running", updated=now)
     task = task.model_copy(update={"lease": lease})
 
-    result = _expire_stale_task_leases((task,), now=now, heartbeat_stale_seconds=300.0)
+    result = _expire_stale_task_leases((task,), now=now)
 
     assert result[0].status == "running"
     assert result[0].lease is not None

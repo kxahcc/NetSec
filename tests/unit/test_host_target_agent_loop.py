@@ -601,6 +601,41 @@ def test_hypothesis_update_cannot_bypass_the_operator_objective_scope() -> None:
         raise AssertionError("excluded proof work must fail closed")
 
 
+def test_hypothesis_cannot_use_a_surface_or_coverage_pseudo_class() -> None:
+    try:
+        validate_agent_decision_turn(
+            _state(
+                objective_scope={
+                    "non_claim_classes": ["target_review", "technology"],
+                }
+            ),
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/"},
+                    }
+                ],
+                "hypothesis_updates": [
+                    {
+                        "id": "hyp-reset",
+                        "claim": "an anonymous request can reset the database",
+                        "claim_class": "target_review",
+                        "target": "http://target.test/setup.php",
+                    }
+                ],
+            },
+        )
+    except ValueError as exc:
+        assert (
+            "hypothesis_update_uses_surface_class:0:target_review"
+            in str(exc)
+        )
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("surface pseudo-classes must not open proof work")
+
+
 def test_hypothesis_update_is_materialized_before_claim_validation() -> None:
     state, condition = validate_agent_decision_turn(
         _state(

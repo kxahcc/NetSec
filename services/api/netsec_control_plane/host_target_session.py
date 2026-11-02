@@ -10,7 +10,7 @@ from typing import Any
 from netsec_agent_framework.host_target_loop import HostTargetLoopState
 from netsec_v2_contracts import ContractViolation
 
-from .class_vocabulary import class_alias
+from .class_vocabulary import OBSERVATION_CATEGORIES, class_alias
 from .objective_scope import ObjectiveScope
 
 
@@ -194,6 +194,14 @@ def build_initial_host_target_state(
             "proof_channels": list(handoff.scope_snapshot.proof_channels),
             "approved_asset_ids": list(handoff.approved_asset_ids),
             **objective_scope.to_payload(),
+            "non_claim_classes": sorted(
+                {
+                    *OBSERVATION_CATEGORIES,
+                    "candidate",
+                    "coverage",
+                    "target_review",
+                }
+            ),
         },
         target_state={
             "asset_id": target.asset_id,

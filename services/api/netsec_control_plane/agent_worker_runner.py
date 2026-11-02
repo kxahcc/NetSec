@@ -141,7 +141,6 @@ from .runner_helpers import (
     _load_dotenv_into_environment,
     _local_worker_artifact_run_id,
     _localized,
-    _looks_like_local_artifact,
     _model_cache_status,
     _node_blocked_tool_prefixes,
     _normalize_final_agent_response,
@@ -5829,8 +5828,6 @@ class _TaskToolRuntime(
     def _read_control_plane_resource(self, arguments: dict[str, Any]) -> dict[str, Any] | None:
         uri = str(arguments.get("uri") or "").strip()
         if not uri:
-            return None
-        if not uri.startswith("netsec://") and _looks_like_local_artifact(uri):
             return None
         # Reject evidence paths from OTHER host runs before calling the
         # control plane. Models repeatedly mixed old run ids into resource

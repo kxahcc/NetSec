@@ -2800,7 +2800,6 @@ def _expire_stale_task_leases(
     tasks: tuple[AgentRuntimeTask, ...],
     *,
     now: datetime,
-    heartbeat_stale_seconds: float = 300.0,
 ) -> tuple[AgentRuntimeTask, ...]:
     expired: list[AgentRuntimeTask] = []
     for task in tasks:
@@ -2814,15 +2813,16 @@ def _expire_stale_task_leases(
             # worker's own task while it is still running.
             expired.append(task)
             continue
-        heartbeat_age = (now - lease.heartbeat_at).total_seconds()
-        if lease.expires_at > now and heartbeat_age <= heartbeat_stale_seconds:
+        # ``expires_at`` is the lease contract.  A heartbeat-age heuristic
+        # killed live Host sessions after five minutes even though their lease
+        # was valid for thirty; r32's Judge then completed against a released
+        # lease and the Host task entered a retry storm.  Long model calls and
+        # multi-minute proof loops are legitimate, so only the agreed expiry
+        # (or the process-restart rule in the sweeper) may release the lease.
+        if lease.expires_at > now:
             expired.append(task)
             continue
-        stale_reason = (
-            "lease heartbeat stale; worker not responding"
-            if heartbeat_age > heartbeat_stale_seconds
-            else "lease expired without heartbeat"
-        )
+        stale_reason = "lease expired without heartbeat"
         expired_lease = lease.model_copy(update={"status": "expired", "release_reason": stale_reason})
         expired.append(
             task.model_copy(
@@ -2892,7 +2892,6 @@ def sweep_expired_task_leases(
         for task in expired_tasks
         if task.lease is None
         or task.lease.expires_at <= timestamp
-        or (timestamp - task.lease.heartbeat_at).total_seconds() > 300
         or (boot_is_settled and task.lease.heartbeat_at < _PROCESS_STARTED_AT)
     ]
     # A task that claims to be running/claimed but carries no lease at all is
