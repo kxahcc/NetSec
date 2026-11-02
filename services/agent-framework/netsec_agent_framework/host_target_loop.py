@@ -69,6 +69,7 @@ _PHASE_LABELS = frozenset(
 )
 _TOOL_READ_COMPLETED_STATUSES = frozenset({"success", "completed", "ok"})
 _ARTIFACT_RESOURCE_PREFIX = "netsec://artifacts/"
+_EVIDENCE_RESOURCE_PREFIX = "netsec://evidence/"
 
 
 class HostTargetLoopState(BaseModel):
@@ -398,6 +399,7 @@ class HostTargetLoopRunner:
                 uri = str(arguments.get("uri") or "").strip()
                 explicit_refs = direct_evidence_refs
                 normalized_uris = _artifact_uri_aliases(uri)
+                evidence_uri_id = _evidence_uri_id(uri)
                 for evidence_id, record in update.evidence_index.items():
                     artifact_uri = str(
                         record.get("artifact_uri") or ""
@@ -410,6 +412,10 @@ class HostTargetLoopRunner:
                         or (
                             result_status in _TOOL_READ_COMPLETED_STATUSES
                             and artifact_uri in normalized_uris
+                        )
+                        or (
+                            result_status in _TOOL_READ_COMPLETED_STATUSES
+                            and evidence_id == evidence_uri_id
                         )
                     ):
                         record["agent_read"] = True
@@ -907,11 +913,26 @@ def _artifact_uri_aliases(uri: str) -> set[str]:
     aliases = {normalized, normalized.lstrip("/")}
     if normalized.startswith(_ARTIFACT_RESOURCE_PREFIX):
         relative = normalized[len(_ARTIFACT_RESOURCE_PREFIX):].lstrip("/")
-        aliases.update({relative, f"/{relative}"})
+        aliases.update(
+            {
+                relative,
+                f"/{relative}",
+                f"artifacts/{relative}",
+            }
+        )
     else:
         relative = normalized.lstrip("/")
         aliases.add(f"{_ARTIFACT_RESOURCE_PREFIX}{relative}")
     return {item for item in aliases if item}
+
+
+def _evidence_uri_id(uri: str) -> str:
+    """The evidence id named by ``netsec://evidence/<id>``, if any."""
+
+    normalized = str(uri or "").strip()
+    if not normalized.startswith(_EVIDENCE_RESOURCE_PREFIX):
+        return ""
+    return normalized[len(_EVIDENCE_RESOURCE_PREFIX):].strip("/")
 
 
 def _contract_repair_correction(error: str) -> str:
