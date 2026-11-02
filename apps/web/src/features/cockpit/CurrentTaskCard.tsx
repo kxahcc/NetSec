@@ -96,16 +96,25 @@ export function CurrentTaskCard({
   // the sync anomaly the reviewer hit.  Something that still needs the operator
   // (`attentionSummary`) keeps its place; everything else ends.
   const finished = isRunFinished(status);
+  const failed = String(status || "").trim().toLowerCase() === "failed";
+  const failureRecoveryAction =
+    failed && cockpit?.session?.host_run_id
+      ? `inspect_host_run_recovery:${cockpit.session.host_run_id}`
+      : "";
   const nextAction = modelConfigured
     ? nextActionLabel(
         attentionSummary ||
-          (finished
-            ? ""
-            : flowNextAction ||
+          (failed
+            ? failureRecoveryAction ||
               (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") ||
               focusTask?.next_action ||
-              (flowState?.recommended_actions?.length ? flowState.recommended_actions[0] : "") ||
-              ""),
+              (flowState?.recommended_actions?.length ? flowState.recommended_actions[0] : "")
+            : finished
+              ? ""
+              : flowNextAction ||
+                (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") ||
+                focusTask?.next_action ||
+                (flowState?.recommended_actions?.length ? flowState.recommended_actions[0] : "")),
         L,
       )
     : L("settings.action.providerRouteMissing");
@@ -178,7 +187,9 @@ export function CurrentTaskCard({
               {compact(
                 nextAction
                   ? nextActionLabel(nextAction, L)
-                  : finished
+                  : failed
+                    ? L("cockpit.activity.failedDetail")
+                    : finished
                     ? L("generated.runFinishedNothingToDo")
                     : L("generated.waitingForTheAgentToProposeTheNextStep"),
                 120,
@@ -191,6 +202,11 @@ export function CurrentTaskCard({
                 onClick={() => onPrepareHandoff(handoffAssetIds)}
               >
                 {L("generated.previewHostHandoff")}
+              </Button>
+            ) : null}
+            {failed ? (
+              <Button icon={<ReloadOutlined />} onClick={() => onOpenWorkspace("host")}>
+                {L("cockpit.activity.openHostRecovery")}
               </Button>
             ) : null}
             {(flowState?.selected_target_routes || []).length ? (

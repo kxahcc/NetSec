@@ -160,6 +160,8 @@ def build_host_target_session_projection(
         if item.status == "accepted"
         and item.target
         and item.evidence_refs
+        and item.claim_kind != "coverage"
+        and item.claim_class != "target_review"
     ]
     open_obligations = [
         item
@@ -603,6 +605,7 @@ def _budget(
             prompt = _int(usage.get("prompt_tokens"))
             cached = _int(usage.get("cached_prompt_tokens"))
             uncached = _int(usage.get("uncached_prompt_tokens"))
+            state_cost = float(usage.get("cost_usd") or 0.0)
             return HostTargetBudgetProjection(
                 model_calls=state_calls,
                 tool_calls=(
@@ -614,7 +617,12 @@ def _budget(
                 uncached_prompt_tokens=uncached or max(0, prompt - cached),
                 completion_tokens=_int(usage.get("completion_tokens")),
                 cache_hit_rate=round(cached / prompt, 4) if prompt else 0.0,
-                cost_usd=round(float(usage.get("cost_usd") or 0.0), 6),
+                # The target state records provider token usage.  The shared
+                # model-call event ledger owns the priced amount, because the
+                # provider response does not always include a cost.  Prefer the
+                # state when it has one, but never turn a real ledger cost into
+                # zero merely because the checkpoint lacks that optional field.
+                cost_usd=round(max(state_cost, cost), 6),
             )
     return HostTargetBudgetProjection(
         model_calls=calls,

@@ -131,6 +131,28 @@ def test_gateway_rejects_invalid_arguments_before_calling_the_executor() -> None
     assert gateway.calls[0]["status"] == "invalid_arguments"
 
 
+def test_gateway_turns_unknown_and_broken_tools_into_recoverable_observations() -> None:
+    def executor(tool_id: str, _arguments: dict[str, object]) -> object:
+        raise RuntimeError(f"executor exploded for {tool_id}")
+
+    gateway = ToolRuntimeCallableGateway(
+        executor,
+        engagement_id="eng-gateway",
+        run_id="run-gateway",
+        known_tool_ids={"tool_search"},
+    )
+
+    unknown = gateway.execute("not_in_payload", {})
+    broken = gateway.execute("tool_search", {"query": "csrf cookie jar"})
+
+    assert unknown.status == "unknown_tool"
+    assert "current function tool payload" in unknown.payload["correction"]
+    assert broken.status == "failed"
+    assert broken.payload["error_type"] == "RuntimeError"
+    assert "executor exploded" in broken.error
+    assert len(gateway.calls) == 2
+
+
 def test_gateway_normalizes_tool_runtime_evidence_identity() -> None:
     output = SimpleNamespace(
         tool_id="http_state_change_workflow",

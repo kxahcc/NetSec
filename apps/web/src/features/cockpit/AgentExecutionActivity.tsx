@@ -195,7 +195,11 @@ export function AgentExecutionActivity({
       children: compact(
         waitingForUser
           ? L("cockpit.activity.waitingUserDetail")
-          : failed || completed
+          : failed
+            ? task?.host_run_id
+              ? nextActionLabel(`inspect_host_run_recovery:${task.host_run_id}`, L)
+              : L("cockpit.activity.failedDetail")
+            : completed
             ? L("generated.runFinishedNothingToDo")
             : paused
               ? L("cockpit.activity.pausedDetail")

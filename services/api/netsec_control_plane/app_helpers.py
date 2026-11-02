@@ -2552,6 +2552,124 @@ def web_probe_session_binding(
         "reason": reason,
     }
 
+
+def bind_operator_test_identities_for_web_probe(
+    engagement_id: str,
+    assets: Sequence[Asset],
+    *,
+    runtime: Any,
+) -> tuple[dict[str, Any], ...]:
+    """Establish sessions from operator-registered identities before a crawl.
+
+    The deterministic Stage-1 surface probe historically only reused an already
+    recorded browser session.  A login-walled target therefore stayed at the
+    login page even when the operator had registered a valid test account for
+    the engagement.  This bridge uses exactly those registered identities, with
+    the same bounded form-login service and credential redaction as the Agent's
+    ``web_login_form`` tool.
+
+    It deliberately invents no credentials and does not fall back to a site
+    name.  An identity with an empty target is considered only when the probe
+    batch contains a single origin, so a global identity is never sprayed across
+    an unrelated multi-target scope.
+    """
+
+    from .web_login import origin_of
+    from .web_login_service import run_form_login
+
+    identity_store = getattr(runtime, "active_test_identity_store", None)
+    session_store = getattr(runtime, "active_browser_session_store", None)
+    if identity_store is None or session_store is None:
+        return ()
+    try:
+        identities = tuple(identity_store.list(engagement_id))
+    except Exception:
+        return ()
+    if not identities:
+        return ()
+    origins = sorted(
+        {
+            origin_of(str(getattr(asset, "value", "") or ""))
+            for asset in assets
+            if str(getattr(asset, "asset_type", "") or "") in {
+                AssetType.URL.value,
+                AssetType.SERVICE.value,
+                "url",
+                "service",
+            }
+            or "://" in str(getattr(asset, "value", "") or "")
+        }
+        - {""}
+    )
+    if not origins:
+        return ()
+    results: list[dict[str, Any]] = []
+    for origin in origins[:8]:
+        matching = tuple(
+            identity
+            for identity in identities
+            if str(getattr(identity, "kind", "") or "") == "login"
+            and bool(str(getattr(identity, "username", "") or ""))
+            and bool(str(getattr(identity, "secret", "") or ""))
+            and (
+                origin_of(str(getattr(identity, "target", "") or "")) == origin
+                or (
+                    not str(getattr(identity, "target", "") or "").strip()
+                    and len(origins) == 1
+                )
+            )
+        )
+        if not matching:
+            continue
+        first_extra = (
+            matching[0].extra
+            if isinstance(getattr(matching[0], "extra", None), dict)
+            else {}
+        )
+        login_target = str(getattr(matching[0], "target", "") or "").strip()
+        if origin_of(login_target) != origin:
+            login_target = origin
+        try:
+            result = run_form_login(
+                store=runtime.active_store,
+                engagement_id=engagement_id,
+                target=login_target,
+                credentials=tuple(
+                    {
+                        "username": str(getattr(identity, "username", "") or ""),
+                        "password": str(getattr(identity, "secret", "") or ""),
+                        "why": (
+                            f"operator-registered test identity "
+                            f"{str(getattr(identity, 'label', '') or getattr(identity, 'identity_id', ''))}"
+                        ),
+                    }
+                    for identity in matching
+                ),
+                actor_id="web_surface_auth_bootstrap",
+                reason="use the operator's registered test identity for the approved Web target",
+                session_store=session_store,
+                username_field=str(first_extra.get("username_field") or "username"),
+                password_field=str(first_extra.get("password_field") or "password"),
+                extra_fields=(
+                    first_extra.get("extra_fields")
+                    if isinstance(first_extra.get("extra_fields"), Mapping)
+                    else None
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001 - auth failure is a probe observation.
+            result = {
+                "origin": origin,
+                "outcome": "error",
+                "reason": f"{type(exc).__name__}: {str(exc)[:300]}",
+                "attempts_used": 0,
+                "session_id": "",
+            }
+        results.append(dict(result))
+        if result.get("session_id"):
+            break
+    return tuple(results)
+
+
 def _commands_for_tool_readiness(profile: WebSurfaceProbeProfile) -> tuple[WebSurfaceProbeCommand, ...]:
     asset = Asset(
         asset_id="readiness-preview",
@@ -10977,6 +11095,12 @@ def _host_stage_next_action(
 
     if host_run.status.value in {"prepared", "queued"}:
         return f"keep_scheduled_host_mission:{host_run.run_id}"
+    if host_run.status.value == "failed":
+        return f"inspect_host_run_recovery:{host_run.run_id}"
+    if host_run.status.value == "cancelled":
+        return f"inspect_host_run_cancellation:{host_run.run_id}"
+    if host_run.status.value == "budget_exhausted":
+        return f"raise_budget_or_fork_host_run:{host_run.run_id}"
     if status == "blocked":
         return f"inspect_host_run_recovery:{host_run.run_id}"
     if phase == "host_evidence_judge":
@@ -14100,11 +14224,6 @@ def _build_flow_state(
     prepared_runs = tuple(run for run in host_runs if run.status.value == "prepared")
     running_runs = tuple(run for run in host_runs if run.status.value == "running")
     paused_runs = tuple(run for run in host_runs if run.status.value == "paused")
-    completed_runs = tuple(
-        run
-        for run in host_runs
-        if run.status.value in {"succeeded", "budget_exhausted", "failed", "cancelled"}
-    )
     succeeded_runs = tuple(run for run in host_runs if run.status.value == "succeeded")
     failed_runs = tuple(run for run in host_runs if run.status.value == "failed")
     cancelled_runs = tuple(run for run in host_runs if run.status.value == "cancelled")
@@ -14128,6 +14247,8 @@ def _build_flow_state(
         # in this projection (``approved_unassessed_asset_count``).  An English sentence here
         # travelled all the way to a Chinese screen.
         blockers.append("web_surface_assessment_pending")
+    if failed_runs:
+        blockers.append("host_runtime_failed")
     current_phase = _current_flow_phase(
         assets=assets,
         candidate_assets=candidate_assets,
@@ -14215,7 +14336,7 @@ def _build_flow_state(
     result = FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,
-        ready_for_handoff=bool(handoff_ready_asset_ids),
+        ready_for_handoff=bool(handoff_ready_asset_ids) and not host_runs,
         handoff_ready_asset_ids=handoff_ready_asset_ids,
         selected_target_routes=tuple(
             SelectedTargetRoute(**row)
@@ -14293,6 +14414,13 @@ def _build_flow_state(
                 1
                 for event in events
                 if str(getattr(event, "event_type", "") or "") == "agent_runtime.tool_call_started"
+            )
+            + sum(
+                len(getattr(event, "payload", {}).get("recent_results") or ())
+                for event in events
+                if str(getattr(event, "event_type", "") or "")
+                == "host.tool_batch.completed"
+                and isinstance(getattr(event, "payload", None), dict)
             ),
             "uncached_llm_tokens_per_call": (
                 round(uncached_llm_tokens / _usage_breakdown["model_call_count"], 1)
@@ -14328,7 +14456,9 @@ def _build_flow_state(
                 host_runs=host_runs,
                 prepared_runs=prepared_runs,
                 running_runs=running_runs,
-                completed_runs=completed_runs,
+                succeeded_runs=succeeded_runs,
+                failed_runs=failed_runs,
+                cancelled_runs=cancelled_runs,
                 current_phase=current_phase,
             )
         ),
@@ -14504,6 +14634,11 @@ def _flow_recommendations(
         recommendations.append("keep_prepared_host_missions")
     if running_runs:
         recommendations.append("monitor_host_runs")
+    if any(
+        str(getattr(run.status, "value", run.status) or "") == "failed"
+        for run in host_runs
+    ):
+        recommendations.append("inspect_failed_host_run")
     if approved_assets and not model_configured:
         recommendations.append("configure_model_provider")
     return recommendations
@@ -14521,7 +14656,9 @@ def _flow_steps(
     host_runs: tuple[HostRunRecord, ...],
     prepared_runs: tuple[HostRunRecord, ...],
     running_runs: tuple[HostRunRecord, ...],
-    completed_runs: tuple[HostRunRecord, ...],
+    succeeded_runs: tuple[HostRunRecord, ...],
+    failed_runs: tuple[HostRunRecord, ...],
+    cancelled_runs: tuple[HostRunRecord, ...],
     current_phase: str = "",
 ) -> list[FlowStateStep]:
     past_stage1 = current_phase in {
@@ -14635,12 +14772,29 @@ def _flow_steps(
         FlowStateStep(
             step_id="host_runs",
             title="Host Agent runs",
-            status="active" if running_runs else ("ready" if prepared_runs else ("done" if completed_runs else "pending")),
+            status=(
+                "active"
+                if running_runs
+                else "blocked"
+                if failed_runs
+                else "ready"
+                if prepared_runs
+                else "done"
+                if succeeded_runs and len(succeeded_runs) == len(host_runs)
+                else "pending"
+            ),
             detail=(
                 f"{len(host_runs)} Host run(s): {len(prepared_runs)} prepared, "
-                f"{len(running_runs)} running, {len(completed_runs)} completed."
+                f"{len(running_runs)} running, {len(succeeded_runs)} succeeded, "
+                f"{len(failed_runs)} failed, {len(cancelled_runs)} cancelled."
             ),
-            action_label="Host runtime is scheduling" if prepared_runs else None,
+            action_label=(
+                "Inspect failed Host run"
+                if failed_runs
+                else "Host runtime is scheduling"
+                if prepared_runs
+                else None
+            ),
         ),
     ]
 

@@ -29,6 +29,11 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   monitor_host_run: "task.next.monitorHostRun",
   sync_host_run_evidence: "task.next.syncHostRunEvidence",
   inspect_host_run_recovery: "task.next.inspectHostRunRecovery",
+  inspect_host_run_cancellation: "task.next.inspectHostRunCancellation",
+  raise_budget_or_fork_host_run: "task.next.raiseBudgetOrForkHostRun",
+  defer_raw_context_to_resource_read: "task.next.deferRawContextToResourceRead",
+  review_host_handoff_before_start: "task.next.reviewHostHandoffBeforeStart",
+  create_retry_branch_for_expired_work: "task.next.createRetryBranchForExpiredWork",
   prepare_host_run: "task.next.prepareHostRun",
   // Terminal/administrative task states the platform used to narrate in English.
   host_mission_cancelled: "task.next.hostMissionCancelled",
@@ -206,6 +211,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   // through evidence collection, gates, subagents and close-out.
   start_host_target_goal_loop: "task.next.startHostTargetGoalLoop",
   continue_host_target_agent_loop: "task.next.continueHostTargetAgentLoop",
+  continue_forked_host_target_session: "task.next.continueForkedHostTargetSession",
   resume_host_target_agent_loop: "task.next.resumeHostTargetAgentLoop",
   review_host_target_gate: "task.next.reviewHostTargetGate",
   wait_for_subagent_result: "task.next.waitForSubagentResult",

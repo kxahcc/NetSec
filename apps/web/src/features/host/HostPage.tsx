@@ -69,7 +69,7 @@ export function HostPage({
         description={L("generated.manageHostRunsCreatedFromApprovedAssetsIncludingLanggraphProofLoopEvidence")}
         metrics={[
           { label: L("generated.hostRuns.78b20f45"), value: String(hostRunCount) },
-          { label: L("generated.evidence.fe46ceba"), value: String(evidenceCount) },
+          { label: L("ui.projectEvidence"), value: String(evidenceCount) },
           { label: L("generated.evidencePackages"), value: String(evidenceSyncCount) },
           { label: L("generated.model"), value: hostModelReady ? L("generated.ready.557e044f") : L("generated.missing.6ff3317a") },
         ]}

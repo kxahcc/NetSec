@@ -409,6 +409,18 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
         hypotheses=[{"id": "hyp-1", "claim": "candidate"}],
         evidence_refs=["ev-1"],
         turn_index=3,
+        recent_results=[
+            {
+                "call_id": "call-1",
+                "turn_index": 3,
+                "tool_id": "resource_read",
+                "status": "success",
+                "summary": "read evidence",
+                "request_arguments": {"uri": "netsec://tool-result-envelope/env-1"},
+                "evidence_refs": ["ev-1"],
+                "envelope_id": "env-1",
+            }
+        ],
     )
 
     recorder(state, "tool_actions")
@@ -418,6 +430,10 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
     assert events[0][1]["host_run_id"] == "host-adapter"
     assert events[0][1]["hypothesis_ids"] == ["hyp-1"]
     assert events[0][1]["evidence_refs"] == ["ev-1"]
+    assert events[0][1]["recent_results"][0]["tool_id"] == "resource_read"
+    assert events[0][1]["recent_results"][0]["request_arguments"]["uri"].endswith(
+        "env-1"
+    )
     assert events[0][1]["open_obligation_ids"] == ["obligation:custom"]
     assert classify_event_type("host.tool_batch.completed") == "execution"
 

@@ -259,6 +259,45 @@ def test_target_loop_checkpoint_is_the_authoritative_workboard() -> None:
     assert projection.budget.cost_usd == 0.02
 
 
+def test_target_loop_keeps_priced_usage_when_checkpoint_omits_cost() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-projection",
+        mission_id="mission-1",
+        host_run_id=RUN_ID,
+        target="http://target.test/login.php",
+        model_usage={
+            "calls": 1,
+            "prompt_tokens": 1000,
+            "cached_prompt_tokens": 800,
+            "uncached_prompt_tokens": 200,
+            "completion_tokens": 100,
+        },
+    )
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        (
+            {
+                "event_id": "evt_priced_model",
+                "event_type": "agent_runtime.model_call_completed",
+                "payload": {
+                    "task_id": f"host_stage.{RUN_ID}.run_agent",
+                    "usage": {
+                        "prompt_tokens": 1000,
+                        "cached_prompt_tokens": 800,
+                        "uncached_prompt_tokens": 200,
+                        "completion_tokens": 100,
+                        "cost_usd": 0.004,
+                    },
+                },
+            },
+        ),
+        target_loop_state=state,
+    )
+
+    assert projection.budget.cost_usd == 0.004
+
+
 def test_target_loop_tool_batches_do_not_recount_recent_results() -> None:
     first_batch = {
         "event_id": "evt_batch_1",
@@ -356,7 +395,15 @@ def test_target_state_table_is_authoritative_without_state_in_events() -> None:
                 "target": "http://target.test/checkout",
                 "status": "needs_evidence",
                 "missing": ["differential_pair"],
-            }
+            },
+            "obligation:review": {
+                "id": "obligation:review",
+                "claim_class": "target_review",
+                "claim_kind": "coverage",
+                "target": "http://target.test/login.php",
+                "status": "accepted",
+                "evidence_refs": ["ev-review"],
+            },
         },
     )
 
@@ -381,7 +428,11 @@ def test_target_state_table_is_authoritative_without_state_in_events() -> None:
 
     assert projection.phase == "validate"
     assert projection.open_obligation_count == 1
-    assert projection.obligations[0].claim_id == "obligation:table"
+    assert {item.claim_id for item in projection.obligations} == {
+        "obligation:table",
+        "obligation:review",
+    }
+    assert projection.accepted_finding_count == 0
     assert projection.budget.model_calls == 2
     assert projection.budget.tool_calls == 57
     assert projection.hypotheses[0].hypothesis_id == "surface-login"

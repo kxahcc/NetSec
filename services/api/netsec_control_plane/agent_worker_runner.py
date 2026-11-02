@@ -6727,6 +6727,46 @@ def _post_tool_call_event(
 
 _TOOL_OUTPUT_URL_RE = re.compile(r"https?://[^\s'\"<>)\]},;|\\]+", re.IGNORECASE)
 _TOOL_OUTPUT_HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_NON_ENDPOINT_URL_HOSTS = frozenset(
+    {
+        "www.w3.org",
+        "w3.org",
+        "json-schema.org",
+        "schemas.xmlsoap.org",
+        "www.xml.org",
+    }
+)
+
+
+def _request_base_url(effective_arguments: Mapping[str, Any]) -> str:
+    """The URL the tool was asked to request, not the first URL in its output."""
+
+    def _from_mapping(value: Any) -> str:
+        if not isinstance(value, Mapping):
+            return ""
+        for key in ("url", "target", "endpoint"):
+            candidate = str(value.get(key) or "").strip()
+            if candidate.startswith(("http://", "https://")):
+                return candidate
+        for key in ("arguments", "request", "change"):
+            nested = _from_mapping(value.get(key))
+            if nested:
+                return nested
+        return ""
+
+    direct = _from_mapping(effective_arguments)
+    if direct:
+        return direct
+    command = effective_arguments.get("command")
+    tokens = command if isinstance(command, (list, tuple)) else (command,)
+    return next(
+        (
+            str(token).strip()
+            for token in tokens
+            if str(token).strip().startswith(("http://", "https://"))
+        ),
+        "",
+    )
 
 
 def _observed_urls_from_tool_output(
@@ -6754,11 +6794,21 @@ def _observed_urls_from_tool_output(
         for value in _TOOL_OUTPUT_URL_RE.findall(f"{source_blob}\n{summary}")
         if value
     ]
-    origin = next((value for value in absolute if value.startswith(("http://", "https://"))), "")
+    request_url = _request_base_url(effective_arguments)
+    origin = request_url or next(
+        (
+            value
+            for value in absolute
+            if urlparse(value).hostname not in _NON_ENDPOINT_URL_HOSTS
+        ),
+        "",
+    )
     observed: list[str] = []
 
     def _add(value: str) -> None:
         text = str(value or "").strip()
+        if urlparse(text).hostname in _NON_ENDPOINT_URL_HOSTS:
+            return
         if text and text not in observed:
             observed.append(text)
 

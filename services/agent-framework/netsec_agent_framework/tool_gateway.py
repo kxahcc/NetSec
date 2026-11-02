@@ -4,7 +4,7 @@ import json
 import hashlib
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -358,6 +358,7 @@ class ToolRuntimeCallableGateway:
         asset_id: str = "",
         registry: ToolRegistry | None = None,
         policy_tracker: PolicyViolationTracker | None = None,
+        known_tool_ids: Iterable[str] | None = None,
     ) -> None:
         self.executor = executor
         self.engagement_id = engagement_id
@@ -368,6 +369,11 @@ class ToolRuntimeCallableGateway:
         self.asset_id = asset_id
         self.registry = registry
         self.policy_tracker = policy_tracker or PolicyViolationTracker()
+        self.known_tool_ids = (
+            frozenset(str(item).strip() for item in known_tool_ids if str(item).strip())
+            if known_tool_ids is not None
+            else None
+        )
         self.calls: list[dict[str, Any]] = []
         self.last_runtime_result: Any = None
 
@@ -381,7 +387,23 @@ class ToolRuntimeCallableGateway:
         if suppressed is not None:
             self.calls.append(self._trace(suppressed, started))
             return suppressed
-        if self.registry is not None:
+        if self.known_tool_ids is not None and tool_id not in self.known_tool_ids:
+            result = ToolGatewayResult(
+                tool_id=tool_id,
+                status="unknown_tool",
+                payload={
+                    "error": "unknown_tool",
+                    "correction": "Use a tool id present in the current function tool payload.",
+                },
+                request_arguments=dict(arguments),
+                error=f"unknown_tool:{tool_id}",
+            )
+            self.calls.append(self._trace(result, started))
+            return result
+        registry_has_tool = bool(
+            self.registry is not None and self.registry.has(tool_id)
+        )
+        if registry_has_tool:
             invalid = validate_tool_arguments(
                 tool_id=tool_id,
                 arguments=arguments,
@@ -397,7 +419,24 @@ class ToolRuntimeCallableGateway:
                 )
                 self.calls.append(self._trace(result, started))
                 return result
-        runtime_result = self.executor(tool_id, arguments)
+        try:
+            runtime_result = self.executor(tool_id, arguments)
+        except ExecutionCancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a bad tool is an observation, not a run stop.
+            result = ToolGatewayResult(
+                tool_id=tool_id,
+                status="failed",
+                payload={
+                    "error": "tool_execution_failed",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc)[:1200],
+                },
+                request_arguments=dict(arguments),
+                error=f"{type(exc).__name__}: {exc}"[:1200],
+            )
+            self.calls.append(self._trace(result, started))
+            return result
         self.last_runtime_result = runtime_result
         result = normalize_tool_runtime_result(
             runtime_result,

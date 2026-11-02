@@ -264,6 +264,34 @@ def test_dynamic_tool_wrapper_uses_the_nested_capability_for_parallel_safety() -
     )
 
 
+def test_first_party_discovery_tools_are_parallel_safe_without_registry_entries() -> None:
+    class _Registry:
+        def resolve(self, value: str) -> str:
+            return value
+
+        def has(self, value: str) -> bool:
+            return False
+
+    assert host_target_worker._parallel_safe_tool(
+        _Registry(),
+        {"tool_id": "tool_search", "arguments": {"query": "cookie jar csrf"}},
+    )
+    assert host_target_worker._parallel_safe_tool(
+        _Registry(),
+        {
+            "tool_id": "tool_call",
+            "arguments": {
+                "tool_id": "resource_read",
+                "arguments": {"uri": "netsec://tool-result-envelope/env-1"},
+            },
+        },
+    )
+    assert not host_target_worker._parallel_safe_tool(
+        _Registry(),
+        {"tool_id": "tool_not_in_registry", "arguments": {}},
+    )
+
+
 def test_judge_prompt_prioritizes_and_includes_the_cited_evidence_content() -> None:
     evidence_index = {
         f"ev-{index}": {
