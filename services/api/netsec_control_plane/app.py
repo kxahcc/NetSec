@@ -215,7 +215,7 @@ from .conversation_memory import (
     ConversationMemorySnapshot,
     build_conversation_memory_snapshot,
 )
-from .context_planner import _required_tool_ids
+from .context_planner import _required_sections, _required_tool_ids
 from .event_emitter import emit_control_plane_event
 from .host_phase import project_host_run_phase, settle_host_phase
 from .hooks import HookRegistry, dispatch_hooks
@@ -5900,7 +5900,10 @@ def _runtime_session_cockpit_context_connectors(
     latest_plan = _operator_intake_plan_from_event(_latest_operator_intake_event(events))
     knowledge_refs: set[str] = set()
     skill_refs: set[str] = set()
+    context_section_ids: list[str] = []
     for section in session.context_window.sections:
+        if section.section_id:
+            context_section_ids.append(section.section_id)
         if section.section_id == "knowledge_skill":
             for ref in section.refs:
                 if ref.startswith(("skill:", "netsec-skill:", "approved-skill:")):
@@ -5908,8 +5911,34 @@ def _runtime_session_cockpit_context_connectors(
                 else:
                     knowledge_refs.add(ref)
     for task in tasks:
+        metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        # The session row is created before the first execution envelope is
+        # assembled.  Its context window can therefore be empty while the task
+        # already carries the durable assembly summary.  The cockpit used to
+        # read only the session window and rendered "no context sections" even
+        # though knowledge, skills and policy had been assembled for the task.
+        for summary_key in (
+            "framework_context_assembly_summary",
+            "agent_execution_envelope",
+        ):
+            summary = metadata.get(summary_key)
+            if not isinstance(summary, dict):
+                continue
+            raw_keys = (
+                summary.get("context_section_keys")
+                or summary.get("context_sections")
+                or ()
+            )
+            if isinstance(raw_keys, dict):
+                raw_keys = raw_keys.keys()
+            if isinstance(raw_keys, (list, tuple, set, frozenset)):
+                context_section_ids.extend(
+                    str(item).strip()
+                    for item in raw_keys
+                    if str(item).strip()
+                )
         for key in ("skill_refs", "loaded_skill_refs", "knowledge_refs", "knowledge_source_ids"):
-            raw = task.metadata.get(key)
+            raw = metadata.get(key)
             if isinstance(raw, list):
                 for item in raw:
                     value = str(item)
@@ -5917,6 +5946,10 @@ def _runtime_session_cockpit_context_connectors(
                         skill_refs.add(value)
                     else:
                         knowledge_refs.add(value)
+        if not context_section_ids:
+            context_section_ids.extend(
+                _required_sections(str(task.agent_role or ""))
+            )
     try:
         active_knowledge_source_count = len(active_knowledge_registry.list_sources())
     except Exception:
@@ -5936,7 +5969,7 @@ def _runtime_session_cockpit_context_connectors(
         context_cache_enabled=bool(latest_plan.runtime_config.use_context_cache) if latest_plan is not None else False,
         context_fingerprint=session.context_fingerprint or snapshot.context_window.schema_version,
         context_overflow_state=session.context_window.overflow_state,
-        context_sections=tuple(section.section_id for section in session.context_window.sections),
+        context_sections=tuple(dict.fromkeys(context_section_ids)),
         active_knowledge_source_count=active_knowledge_source_count,
         approved_skill_count=approved_skill_count,
         retrieved_knowledge_ref_count=len(knowledge_refs),
@@ -15275,13 +15308,11 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             # thread for the same engagement is redundant; the current writer's
             # dossier is rebuilt from the event store at call time.
             return
-        task_id = f"task.report.writer.{engagement_id}"
         existing = runtime.active_store.list_events(engagement_id)
-        if any(
+        prior_writer_completed = any(
             str(event.event_type or "") == "agent_runtime.report_writer_completed"
             for event in existing
-        ):
-            return
+        )
         # One launch per content watermark.  A parked (`paused`) Host run is a state that may
         # publish, so an advance during the park used to launch a fresh model pass each time:
         # the same facts produced "Report Writer Agent generated full mission results report"
@@ -15290,6 +15321,16 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         watermark = _report_draft_watermark(engagement_id, runtime=runtime)
         if watermark and _report_writer_watermarks.get(engagement_id) == watermark:
             return
+        # A completed writer is not a terminal tombstone for the project.  A
+        # resumed Host run can add evidence or fail after the first draft.  A
+        # changed watermark must be allowed to author and persist a new
+        # revision; the old blanket "any completion" return left the visible
+        # report frozen at an earlier, now-false process state.
+        regenerate = prior_writer_completed
+        revision_key = hashlib.sha256(
+            str(watermark or "initial").encode("utf-8")
+        ).hexdigest()[:12]
+        task_id = f"task.report.writer.{engagement_id}.{revision_key}"
         task_payload = {
             "task_id": task_id,
             "engagement_id": engagement_id,
@@ -15355,11 +15396,20 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                         engagement_id,
                         actor_id=actor_id,
                         include_missions=False,
+                        regenerate=regenerate,
                         runtime=runtime,
                     )
                 status = str((result or {}).get("status") or "")
                 if status not in {"completed", "already_completed", "skipped_no_model"}:
                     print(f"[report-writer] direct run {engagement_id}: status={status}", flush=True)
+                if watermark and status not in {"completed", "already_completed"}:
+                    # A failed/deferred authoring pass did not publish the
+                    # current facts.  Release the launch latch so the next
+                    # scheduler pass can retry instead of silently preserving
+                    # an obsolete report forever.
+                    with runtime.report_writer_single_flight_guard:
+                        if _report_writer_watermarks.get(engagement_id) == watermark:
+                            _report_writer_watermarks.pop(engagement_id, None)
                 task_status = (
                     "completed"
                     if status in {"completed", "already_completed"}
@@ -15395,6 +15445,10 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                         flush=True,
                     )
             except Exception as exc:  # noqa: BLE001 - one failure must not break the request
+                if watermark:
+                    with runtime.report_writer_single_flight_guard:
+                        if _report_writer_watermarks.get(engagement_id) == watermark:
+                            _report_writer_watermarks.pop(engagement_id, None)
                 print(
                     f"[report-writer] background run failed {engagement_id}: {type(exc).__name__}: {exc}",
                     flush=True,
@@ -15421,16 +15475,17 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                 except Exception:  # noqa: BLE001 - preserve the original failure
                     pass
 
+        if watermark:
+            # Latch on the watermark that authorised this launch, so the next advance of an
+            # unchanged event stream does not start another model pass.  Recorded here, not in
+            # the thread, because the point is to bound the *launches*.  Set it before starting
+            # the thread so an immediate failure cannot race its own release.
+            _report_writer_watermarks[engagement_id] = watermark
         threading.Thread(
             target=_run_report_writer_direct,
             name=f"report-writer:{engagement_id[:12]}",
             daemon=True,
         ).start()
-        if watermark:
-            # Latch on the watermark that authorised this launch, so the next advance of an
-            # unchanged event stream does not start another model pass.  Recorded here, not in
-            # the thread, because the point is to bound the *launches*.
-            _report_writer_watermarks[engagement_id] = watermark
     except Exception as exc:  # noqa: BLE001 - best-effort queue
         print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 

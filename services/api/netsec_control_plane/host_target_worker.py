@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from agent.core.tool_call import (
     internal_tool_id_from_function_name,
@@ -100,6 +100,16 @@ def run_host_target_session(
     state = HostTargetLoopState.model_validate(
         state_payload.get("state") if isinstance(state_payload, Mapping) else {}
     )
+    auth_context = _load_host_auth_context(
+        client,
+        engagement_id=str(config.engagement_id),
+        target=state.target,
+    )
+    if auth_context:
+        state.target_state = {
+            **state.target_state,
+            "auth_context": auth_context,
+        }
     envelope_budget = (
         envelope.get("budget")
         if isinstance(envelope.get("budget"), Mapping)
@@ -359,6 +369,77 @@ def _cache_status(usage: Mapping[str, Any]) -> str:
     if prompt <= 0:
         return "unknown"
     return "hit" if cached > 0 else "miss"
+
+
+def _load_host_auth_context(
+    client: Any,
+    *,
+    engagement_id: str,
+    target: str,
+) -> dict[str, Any]:
+    """Expose safe authentication handles, never cookie or password bytes."""
+
+    origin = urlparse(str(target or "")).netloc.lower()
+    result: dict[str, Any] = {
+        "auto_attached_to_web_tools": True,
+        "target_origin": origin,
+        "identities": [],
+        "sessions": [],
+    }
+    engagement = quote(engagement_id, safe="")
+    try:
+        payload = client.get_json(f"/engagements/{engagement}/test-identities")
+    except Exception:  # noqa: BLE001 - auth context is an optimization, not a gate.
+        payload = {}
+    identities = payload.get("identities") if isinstance(payload, Mapping) else ()
+    for row in identities if isinstance(identities, Sequence) else ():
+        if not isinstance(row, Mapping):
+            continue
+        identity_target = str(row.get("target") or "")
+        if origin and urlparse(identity_target).netloc.lower() not in {"", origin}:
+            continue
+        result["identities"].append(
+            {
+                "identity_id": str(row.get("identity_id") or ""),
+                "label": str(row.get("label") or ""),
+                "username": str(row.get("username") or ""),
+                "target": identity_target,
+                "kind": str(row.get("kind") or ""),
+                "status": str(row.get("status") or ""),
+                "has_secret": bool(row.get("has_secret")),
+            }
+        )
+    try:
+        payload = client.get_json(f"/engagements/{engagement}/browser-sessions")
+    except Exception:  # noqa: BLE001 - auth context is an optimization, not a gate.
+        payload = {}
+    sessions = payload.get("sessions") if isinstance(payload, Mapping) else ()
+    for row in sessions if isinstance(sessions, Sequence) else ():
+        if not isinstance(row, Mapping):
+            continue
+        session_target = str(row.get("target") or "")
+        if origin and urlparse(session_target).netloc.lower() != origin:
+            continue
+        cookies = row.get("cookies")
+        challenge_kind = str(row.get("challenge_kind") or "none")
+        solved = bool(row.get("challenge_solved"))
+        result["sessions"].append(
+            {
+                "session_id": str(row.get("session_id") or ""),
+                "target": session_target,
+                "source": str(row.get("source") or ""),
+                "challenge_kind": challenge_kind,
+                "challenge_solved": solved,
+                "cookie_names": sorted(str(name) for name in cookies)
+                if isinstance(cookies, Mapping)
+                else [],
+                "usable": bool(cookies)
+                and (challenge_kind in {"", "none"} or solved),
+                "created_by": str(row.get("created_by") or ""),
+                "last_verified_at": str(row.get("last_verified_at") or ""),
+            }
+        )
+    return result
 
 
 def _non_negative_int(value: Any) -> int:

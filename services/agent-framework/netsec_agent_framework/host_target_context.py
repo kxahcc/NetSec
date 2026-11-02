@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from .host_target_loop import (
     HostTargetLoopState,
+    _bounded_text,
     _compact_verdicts,
     _string_values,
     provider_tool_calls,
@@ -29,6 +30,12 @@ _SYSTEM_POLICY = (
     "falsifiable vulnerability hypothesis before opening proof work. "
     "Do not turn reachability, version strings or absence signals into vulnerabilities "
     "without a testable hypothesis and evidence at the depth the claim requires. "
+    "Recorded authentication sessions are attached automatically to matching web tools; "
+    "do not search for or copy cookie secrets. A successful tool observation is already "
+    "read, while evidence inherited from another stage must be opened with resource_read "
+    "before it can support an accepted claim. "
+    "Only the independent Judge writes an obligation's terminal verdict. To request one, "
+    "use submit_claims and do not set the obligation status yourself. "
     "You may call one or more function tools. When you do not call a tool, return "
     "exactly one JSON object and no prose: "
     '{"decision":"execute_tools|request_gate|submit_claims|finish",'
@@ -298,6 +305,26 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             _compact_result(item) for item in state.recent_results[-10:]
         ],
         "judge_feedback": _compact_verdicts(tuple(state.judge_feedback[-8:])),
+        "obligation_contract": {
+            "model_statuses": [
+                "pending",
+                "in_progress",
+                "testing",
+                "hypothesis",
+                "open",
+            ],
+            "judge_statuses": [
+                "accepted",
+                "refuted",
+                "inconclusive",
+                "not_attempted",
+                "needs_evidence",
+            ],
+            "claim_action": (
+                "submit_claims with obligation_id + target-bound evidence; "
+                "never submit a Judge-owned status in obligation_updates"
+            ),
+        },
         "subagents": _bounded_json_value(
             list(state.subagents.values())[:32]
         ),
@@ -579,6 +606,14 @@ def _compact_result(result: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "tool_id": str(result.get("tool_id") or ""),
         "status": str(result.get("status") or ""),
+        "summary": _bounded_text(
+            redact_secrets(
+                result.get("payload")
+                or result.get("error")
+                or ""
+            ),
+            limit=1_200,
+        ),
         "evidence_refs": _string_values(result.get("evidence_refs"))[:16],
         "artifact_refs": dict(result.get("artifact_refs") or {}),
         "envelope_id": str(result.get("envelope_id") or ""),

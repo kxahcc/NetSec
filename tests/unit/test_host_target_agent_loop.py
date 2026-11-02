@@ -21,6 +21,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     build_host_target_agent_loop_graph_spec,
     open_obligation_ids,
     validate_agent_decision_turn,
+    _contract_repair_correction,
 )
 
 
@@ -188,6 +189,118 @@ def test_resource_read_marks_only_the_explicit_evidence_record_as_read() -> None
 
     assert result.state.evidence_index["ev-one"]["agent_read"] is True
     assert "agent_read" not in result.state.evidence_index["ev-two"]
+
+
+def test_successful_tool_evidence_is_already_read_without_a_second_resource_read() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-probe",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item?id=1"},
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-probe",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "evidence_refs": ["ev-tool"],
+                "evidence_records": [
+                    {
+                        "evidence_id": "ev-tool",
+                        "artifact_uri": "artifacts/runs/probe.txt",
+                        "artifact_hash": "sha256:abc",
+                    }
+                ],
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(_state())
+
+    assert result.state.evidence_index["ev-tool"]["agent_read"] is True
+
+
+def test_artifact_resource_scheme_credits_the_read_even_with_double_artifacts() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-read",
+                    "tool_id": "resource_read",
+                    "arguments": {
+                        "uri": "netsec://artifacts/artifacts/runs/probe.txt"
+                    },
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-read",
+                "tool_id": "resource_read",
+                "status": "success",
+                "evidence_refs": ["ev-read-envelope"],
+                "request_arguments": {
+                    "uri": "netsec://artifacts/artifacts/runs/probe.txt"
+                },
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(
+        _state(
+            evidence_index={
+                "ev-probe": {
+                    "evidence_id": "ev-probe",
+                    "artifact_uri": "artifacts/runs/probe.txt",
+                }
+            }
+        )
+    )
+
+    assert result.state.evidence_index["ev-probe"]["agent_read"] is True
+
+
+def test_execute_tools_does_not_duplicate_commands_in_assistant_json() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "reason": "probe once",
+            "tool_calls": [
+                {
+                    "call_id": "call-1",
+                    "tool_id": "kali_bash_exec",
+                    "arguments": {"command": "printf 'large-command-marker'"},
+                }
+            ],
+        },
+    )
+
+    assistant = next(row for row in state.transcript if row["role"] == "assistant")
+    content = json.loads(assistant["content"])
+    assert content["decision"] == "execute_tools"
+    assert "tool_calls" not in content
+    assert assistant["tool_calls"][0]["id"] == "call-1"
+
+
+def test_contract_repair_names_the_judge_owned_path() -> None:
+    correction = _contract_repair_correction(
+        "obligation_status_requires_judge:"
+        "obligation:custom:validated"
+    )
+
+    assert "Judge-owned" in correction
+    assert "submit_claims" in correction
 
 
 def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() -> None:

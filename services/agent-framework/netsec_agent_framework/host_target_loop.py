@@ -67,6 +67,8 @@ _MAX_CLAIMS_PER_TURN = 48
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
 )
+_TOOL_READ_COMPLETED_STATUSES = frozenset({"success", "completed", "ok"})
+_ARTIFACT_RESOURCE_PREFIX = "netsec://artifacts/"
 
 
 class HostTargetLoopState(BaseModel):
@@ -362,6 +364,13 @@ class HostTargetLoopRunner:
             )
         )
         for result in results:
+            result_status = str(result.get("status") or "").strip().lower()
+            direct_evidence_refs = set(
+                _string_values(
+                    result.get("evidence_refs")
+                    or result.get("evidence_ref")
+                )
+            )
             for record in result.get("evidence_records") or ():
                 if not isinstance(record, Mapping):
                     continue
@@ -369,7 +378,17 @@ class HostTargetLoopRunner:
                     record.get("evidence_id") or record.get("id") or ""
                 ).strip()
                 if evidence_id:
-                    update.evidence_index[evidence_id] = dict(record)
+                    evidence_record = dict(record)
+                    if (
+                        result_status in _TOOL_READ_COMPLETED_STATUSES
+                        and evidence_id in direct_evidence_refs
+                    ):
+                        # A successful tool call returned this observation to
+                        # the agent in the same turn.  It is not an unread
+                        # citation merely because its raw artifact has not been
+                        # opened a second time with resource_read.
+                        evidence_record["agent_read"] = True
+                    update.evidence_index[evidence_id] = evidence_record
             if str(result.get("tool_id") or "") == "resource_read":
                 arguments = (
                     result.get("request_arguments")
@@ -377,22 +396,20 @@ class HostTargetLoopRunner:
                     else {}
                 )
                 uri = str(arguments.get("uri") or "").strip()
-                explicit_refs = set(
-                    _string_values(
-                        result.get("evidence_refs")
-                        or result.get("evidence_ref")
-                    )
-                )
-                normalized_uri = uri.replace("\\", "/").lstrip("/")
+                explicit_refs = direct_evidence_refs
+                normalized_uris = _artifact_uri_aliases(uri)
                 for evidence_id, record in update.evidence_index.items():
                     artifact_uri = str(
                         record.get("artifact_uri") or ""
                     ).strip().replace("\\", "/").lstrip("/")
                     if (
-                        evidence_id in explicit_refs
+                        (
+                            result_status in _TOOL_READ_COMPLETED_STATUSES
+                            and evidence_id in explicit_refs
+                        )
                         or (
-                            normalized_uri
-                            and artifact_uri == normalized_uri
+                            result_status in _TOOL_READ_COMPLETED_STATUSES
+                            and artifact_uri in normalized_uris
                         )
                     ):
                         record["agent_read"] = True
@@ -452,6 +469,7 @@ class HostTargetLoopRunner:
                         "attempt": failures,
                         "max_attempts": _MAX_MODEL_CONTRACT_REPAIRS,
                         "error": str(error),
+                        "correction": _contract_repair_correction(str(error)),
                         "required_response": (
                             "Return one valid JSON decision, or a valid provider "
                             "tool call. Use only the documented decision names and "
@@ -880,6 +898,56 @@ def _merge_target_observations(
     state.target_state = target_state
 
 
+def _artifact_uri_aliases(uri: str) -> set[str]:
+    """Every equivalent spelling of one artifact resource reference."""
+
+    normalized = str(uri or "").strip().replace("\\", "/")
+    if not normalized:
+        return set()
+    aliases = {normalized, normalized.lstrip("/")}
+    if normalized.startswith(_ARTIFACT_RESOURCE_PREFIX):
+        relative = normalized[len(_ARTIFACT_RESOURCE_PREFIX):].lstrip("/")
+        aliases.update({relative, f"/{relative}"})
+    else:
+        relative = normalized.lstrip("/")
+        aliases.add(f"{_ARTIFACT_RESOURCE_PREFIX}{relative}")
+    return {item for item in aliases if item}
+
+
+def _contract_repair_correction(error: str) -> str:
+    """Turn a fail-closed contract error into the next legal action."""
+
+    if error.startswith("obligation_status_requires_judge:"):
+        return (
+            "Obligation terminal states are Judge-owned. Leave "
+            "obligation_updates out of a claim submission (or use only "
+            "pending/in_progress/testing/hypothesis/open). To ask for a "
+            "verdict, submit decision=submit_claims with claim_submissions "
+            "and let the independent Judge write accepted/refuted/"
+            "inconclusive/not_attempted/needs_evidence."
+        )
+    if error.startswith("terminal_obligation_cannot_be_resubmitted:"):
+        return (
+            "That obligation already has a Judge terminal verdict. Do not "
+            "resubmit it. Work another open obligation, or finish when no "
+            "required obligation remains open."
+        )
+    if error.startswith("finish is forbidden while required obligations remain open"):
+        return (
+            "Continue the open obligations: gather target-bound evidence, "
+            "then submit a claim for independent Judge verification."
+        )
+    if "artifact_not_read" in error:
+        return (
+            "Read every cited artifact with resource_read, then submit the "
+            "claim again with its target-bound evidence references."
+        )
+    return (
+        "Use only the documented decision names and typed state fields. "
+        "Do not model a terminal obligation status."
+    )
+
+
 def _trim_evidence_index(state: HostTargetLoopState) -> None:
     """Bound transient evidence lookup while retaining cited evidence."""
 
@@ -1059,7 +1127,7 @@ def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
             "status": str(result.get("status") or ""),
             "summary": _bounded_text(
                 result.get("payload") or result.get("error") or "",
-                limit=4_000,
+                limit=1_200,
             ),
             "evidence_refs": _string_values(result.get("evidence_refs"))[:24],
             "artifact_refs": dict(result.get("artifact_refs") or {}),
@@ -1663,9 +1731,20 @@ def validate_agent_decision_turn(
         for key, value in turn.items()
         if not str(key).startswith("_host_target_")
     }
+    transcript_turn = public_turn
+    if decision == "execute_tools":
+        # Provider function calls carry the tool name and arguments in their
+        # own paired field. Keeping a second copy inside the assistant JSON
+        # doubled large shell commands in the append-only transcript and
+        # worsened cache/context pressure on every later turn.
+        transcript_turn = {
+            key: value
+            for key, value in public_turn.items()
+            if key != "tool_calls"
+        }
     assistant_message = {
         "role": "assistant",
-        "content": _bounded_text(redact_secrets(public_turn), limit=12_000),
+        "content": _bounded_text(redact_secrets(transcript_turn), limit=12_000),
     }
     if decision == "execute_tools":
         # Provider protocols require each tool-role result to answer an
