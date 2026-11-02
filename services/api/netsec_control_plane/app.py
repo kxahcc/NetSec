@@ -9584,26 +9584,136 @@ def _report_writer_full_markdown(
                 }
                 for item in (dossier.get("observations") or ())
             ]
+            confirmed_markdown: list[str] = []
+            for offset in range(
+                0,
+                len(confirmed_rows),
+                REPORT_WRITER_CONFIRMED_FINDING_BATCH,
+            ):
+                confirmed_markdown.append(
+                    _finding_entries(
+                        f"已确认漏洞 {offset + 1}-"
+                        f"{min(offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH, len(confirmed_rows))}",
+                        confirmed_rows[
+                            offset : offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH
+                        ],
+                        start_number=offset + 1,
+                        verified=True,
+                    )
+                )
+            candidate_markdown: list[str] = []
+            for offset in range(
+                0,
+                len(candidate_rows),
+                REPORT_WRITER_CANDIDATE_FINDING_BATCH,
+            ):
+                candidate_markdown.append(
+                    _finding_entries(
+                        f"候选发现 {offset + 1}-"
+                        f"{min(offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH, len(candidate_rows))}",
+                        candidate_rows[
+                            offset : offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH
+                        ],
+                        start_number=len(confirmed_rows) + offset + 1,
+                        verified=False,
+                    )
+                )
+
+            def _entry_reading(markdown: str, label: str) -> list[str]:
+                values: list[str] = []
+                for block in (
+                    item.strip()
+                    for item in re.split(r"(?m)(?=^####\s+)", markdown)
+                    if item.strip()
+                ):
+                    match = re.search(
+                        rf"^- \*\*{re.escape(label)}\*\*[：:]\s*(.+)$",
+                        block,
+                        flags=re.MULTILINE,
+                    )
+                    if match:
+                        values.append(match.group(1).strip().strip("`"))
+                return values
+
+            confirmed_risks = _entry_reading(
+                "\n\n".join(confirmed_markdown),
+                "风险等级",
+            )
+            candidate_risks = _entry_reading(
+                "\n\n".join(candidate_markdown),
+                "风险等级",
+            )
+            confirmed_cvss = _entry_reading(
+                "\n\n".join(confirmed_markdown),
+                "CVSS 3.1",
+            )
+
+            def _risk_key(value: str) -> str:
+                lowered = str(value or "").strip().lower()
+                if lowered.startswith(("严重", "critical")):
+                    return "严重"
+                if lowered.startswith(("高", "high")):
+                    return "高"
+                if lowered.startswith(("中", "medium")):
+                    return "中"
+                if lowered.startswith(("低", "low")):
+                    return "低"
+                if lowered.startswith(("信息", "info", "未定级")):
+                    return "信息"
+                return "未定级"
+
+            risk_counts: dict[str, int] = {}
+            for value in (*confirmed_risks, *candidate_risks):
+                key = _risk_key(value)
+                risk_counts[key] = risk_counts.get(key, 0) + 1
+            highest_generated_risk = next(
+                (
+                    level
+                    for level in ("严重", "高", "中", "低", "信息")
+                    if risk_counts.get(level)
+                ),
+                "未定级",
+            )
+            summary_confirmed = [
+                {
+                    **row,
+                    "报告条目风险等级": (
+                        confirmed_risks[index]
+                        if index < len(confirmed_risks)
+                        else "未定级"
+                    ),
+                    "报告条目CVSS": (
+                        confirmed_cvss[index]
+                        if index < len(confirmed_cvss)
+                        else "未评分"
+                    ),
+                }
+                for index, row in enumerate(confirmed_rows)
+            ]
             sections: list[tuple[str, str, dict[str, Any]]] = [
                 (
                     "执行摘要",
                     "写执行摘要，说明测了什么、确认了哪些具体问题、仍不确定什么以及下一步。"
                     "必须概括下面提供的已确认发现概要（类别、目标、参数、影响），"
-                    "不得声称这些事实未提供。",
+                    "不得声称这些事实未提供。风险统计必须使用下面“报告条目风险统计”，"
+                    "不得把原始结构化字段为空误写成整份报告未评级。",
                     {
                         key: readable.get(key)
-                        for key in ("项目名", "确认发现数", "候选发现数", "最高风险", "目标", "风险统计", "证明通道", "工作台状态")
+                        for key in ("项目名", "确认发现数", "候选发现数", "目标", "证明通道", "工作台状态")
                     }
                     | {
+                        "报告条目风险统计": risk_counts,
+                        "报告条目最高风险": highest_generated_risk,
                         "已确认发现概要": [
                             {
                                 key: row.get(key)
                                 for key in (
                                     "标题", "类别", "目标", "参数", "方法",
                                     "影响", "现有描述", "验证摘要",
+                                    "报告条目风险等级", "报告条目CVSS",
                                 )
                             }
-                            for row in confirmed_rows
+                            for row in summary_confirmed
                         ],
                         "候选发现概要": [
                             {
@@ -9670,40 +9780,6 @@ def _report_writer_full_markdown(
                 + " |"
                 for row in observation_rows
             ]
-            confirmed_markdown: list[str] = []
-            for offset in range(
-                0,
-                len(confirmed_rows),
-                REPORT_WRITER_CONFIRMED_FINDING_BATCH,
-            ):
-                confirmed_markdown.append(
-                    _finding_entries(
-                        f"已确认漏洞 {offset + 1}-"
-                        f"{min(offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH, len(confirmed_rows))}",
-                        confirmed_rows[
-                            offset : offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH
-                        ],
-                        start_number=offset + 1,
-                        verified=True,
-                    )
-                )
-            candidate_markdown: list[str] = []
-            for offset in range(
-                0,
-                len(candidate_rows),
-                REPORT_WRITER_CANDIDATE_FINDING_BATCH,
-            ):
-                candidate_markdown.append(
-                    _finding_entries(
-                        f"候选发现 {offset + 1}-"
-                        f"{min(offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH, len(candidate_rows))}",
-                        candidate_rows[
-                            offset : offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH
-                        ],
-                        start_number=len(confirmed_rows) + offset + 1,
-                        verified=False,
-                    )
-                )
             project = str(dossier.get("project_name") or readable.get("项目名") or "安全评估项目").strip()
             title_suffix = "测试报告" if zh else "Test Report"
             pieces = [f"# {project} {title_suffix}", ""]
@@ -15282,7 +15358,11 @@ def _report_writer_dossier(
                     "阶段": _zh_report_stage_label(stage),
                     "推进次数": str(item.get("推进次数") or item.get("count") or ""),
                     "状态分布": str(item.get("状态分布") or item.get("statuses") or ""),
-                    "起止": str(item.get("起止") or ""),
+                    "起止": str(
+                        item.get("起止")
+                        or item.get("window")
+                        or ""
+                    ),
                     "耗时": str(item.get("耗时") or item.get("duration") or ""),
                 }
             )
