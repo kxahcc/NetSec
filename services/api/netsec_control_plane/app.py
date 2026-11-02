@@ -7046,9 +7046,19 @@ def current_engagement_agent_runtime(
     *,
     lightweight: bool = False,
     force_refresh: bool = False,
+    event_snapshot: tuple[AgentEvent, ...] | None = None,
  active_model_config_store, active_store) -> AgentRuntimeSnapshot:
     cache_key = f"{engagement_id}:{1 if lightweight else 0}"
-    events = active_store.list_recent_events(engagement_id, limit=600)
+    if event_snapshot is None:
+        full_rebuild_events: tuple[AgentEvent, ...] | None = None
+        events = tuple(active_store.list_recent_events(engagement_id, limit=600))
+    else:
+        # A caller that already decoded the ledger for a Host projection can
+        # lend that immutable snapshot to the runtime projection.  Re-reading
+        # it here doubled JSON decoding in every Host state request and made
+        # InMemory/list-based stores reread the complete ledger twice.
+        full_rebuild_events = tuple(event_snapshot)
+        events = full_rebuild_events[-600:]
     signature = _stateful_event_signature(events)
     with _agent_runtime_cache_lock:
         cached = _agent_runtime_cache.get(cache_key)
@@ -7087,7 +7097,11 @@ def current_engagement_agent_runtime(
         # fall outside it and the run agent vanishes from the snapshot,
         # so the daemon can never claim the node (deadlock).  Rebuild
         # from the full event ledger once, then keep the projection warm.
-        rebuild_events = active_store.list_events(engagement_id) or events
+        rebuild_events = (
+            full_rebuild_events
+            if full_rebuild_events is not None
+            else (active_store.list_events(engagement_id) or events)
+        )
         result = build_current_engagement_agent_runtime(
             engagement_id=engagement_id,
             engagement=engagement,
@@ -10027,9 +10041,15 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         "host_pentest",
         host_run.run_id,
     )
+    # This projection is rebuilt many times during one graph pass.  Reading the
+    # complete event ledger once per projection used to decode every tool,
+    # evidence, and model payload as JSON; this function then read it twice
+    # more for recovery and direct-entry detection.  Keep one immutable
+    # snapshot for every derived reading in this call instead.
+    all_events = tuple(active_store.list_events(engagement_id))
     events = tuple(
         event
-        for event in active_store.list_events(engagement_id)
+        for event in all_events
         if event.run_id == run_id
         or event.mission_id == host_mission
         or event.conversation_id == host_conversation
@@ -10039,7 +10059,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     recovery = build_host_run_recovery_response(
         engagement_id,
         host_run,
-        events=active_store.list_events(engagement_id),
+        events=all_events,
     )
     evidence_refs = _host_stage_evidence_refs(host_run, events)
     knowledge_refs = _host_stage_knowledge_refs(host_run, events, recovery)
@@ -10147,7 +10167,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         if item
     )
     host_conversation_id = host_conversation
-    direct_host_entry = _latest_intake_is_direct_host(active_store.list_events(engagement_id))
+    direct_host_entry = _latest_intake_is_direct_host(all_events)
     target_asset = active_store.get_asset(engagement_id, host_run.handoff.target.asset_id)
     requires_web_channel_review = bool(
         target_asset is not None
@@ -10344,6 +10364,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
             engagement_id,
             active_model_config_store=active_model_config_store,
             active_store=active_store,
+            event_snapshot=all_events,
         ),
         run_id,
         _host_stage_node_records(host_events),
@@ -21654,6 +21675,30 @@ def _run_host_stage_framework(
     request: HostStageRunRequest, runtime
 ) -> HostStageRunResponse:
     host_record = runtime.active_store.get_host_run(engagement_id, run_id)
+    recover_exhausted_run = (
+        request.node_recovery
+        and host_record.status is HostRunStatus.BUDGET_EXHAUSTED
+    )
+    explicit_checkpoint_resume = (
+        request.start_node == "host_checkpoint_resume"
+        and bool(request.approved_gate_ids)
+    )
+    if (
+        host_record.status in _TERMINAL_HOST_RUN_STATUSES
+        and not recover_exhausted_run
+        and not explicit_checkpoint_resume
+    ):
+        # Recovery and continuation are different acts.  A completed, failed,
+        # cancelled, or exhausted Host run must not be replayed by the daemon's
+        # best-effort continuation path.  Replaying one decoded the complete
+        # project ledger and rebuilt the framework state merely to discover
+        # that its terminal node was already consumed.  The explicit
+        # budget-recovery action above is the only transition allowed to
+        # reopen a terminal run.
+        raise ContractViolation(
+            "host_run_terminal: "
+            f"Host run {run_id} is {host_record.status.value} and cannot be advanced"
+        )
     root_task = _host_stage_root_runtime_task(
         current_engagement_agent_runtime(
             engagement_id,
@@ -21668,7 +21713,7 @@ def _run_host_stage_framework(
             "host_target_loop_active_path: the legacy Host stage graph cannot run "
             "for a persistent target session"
         )
-    if request.node_recovery and host_record.status is HostRunStatus.BUDGET_EXHAUSTED:
+    if recover_exhausted_run:
         recovery_started_at = datetime.now(timezone.utc)
         host_record = runtime.active_store.update_host_run(
             host_record.model_copy(
