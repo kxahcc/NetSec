@@ -116,7 +116,13 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
     counts = {key: 0 for key in _CAPABILITY_USAGE_EVENT_KEYS.values()}
     knowledge_sources: set[str] = set()
 
-    def _collect_knowledge_sources(payload: Mapping[str, Any]) -> None:
+    def _collect_knowledge_sources(
+        payload: Mapping[str, Any],
+        *,
+        depth: int = 0,
+    ) -> None:
+        if depth >= 6:
+            return
         for key in ("knowledge_refs", "knowledge_source_ids", "source_ids"):
             raw = payload.get(key)
             if isinstance(raw, (list, tuple)):
@@ -138,6 +144,21 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
                 ) or str(hit.get("source_id") or "").strip()
                 if source_id:
                     knowledge_sources.add(source_id)
+        for key, value in payload.items():
+            if key in {
+                "content",
+                "stdout",
+                "stderr",
+                "summary",
+                "result_preview",
+            }:
+                continue
+            if isinstance(value, Mapping):
+                _collect_knowledge_sources(value, depth=depth + 1)
+            elif isinstance(value, (list, tuple)):
+                for item in value[:64]:
+                    if isinstance(item, Mapping):
+                        _collect_knowledge_sources(item, depth=depth + 1)
 
     for event in events:
         event_type = str(event.event_type or "")
