@@ -844,7 +844,12 @@ export const api = {
   readiness: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/readiness`),
   events: (
     engagementId: string,
-    options: { afterEventId?: string | null; limit?: number; latest?: boolean } = {},
+    options: {
+      afterEventId?: string | null;
+      limit?: number;
+      latest?: boolean;
+      eventTypes?: readonly string[];
+    } = {},
   ) => {
     const params = new URLSearchParams();
     if (options.afterEventId) {
@@ -855,6 +860,9 @@ export const api = {
     }
     if (options.latest && !options.afterEventId) {
       params.set("latest", "true");
+    }
+    if (options.eventTypes?.length) {
+      params.set("event_types", options.eventTypes.join(","));
     }
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return requestJson(`/engagements/${encodeURIComponent(engagementId)}/events${suffix}`);

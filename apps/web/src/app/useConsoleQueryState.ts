@@ -44,6 +44,7 @@ import type {
   ToolAvailability,
   WebAssessmentResponse,
 } from "../types";
+import { VISIBLE_ACTIVITY_EVENT_TYPES } from "../product/activity-event-types";
 
 const EMPTY_QUERY_LIST = Object.freeze([]) as unknown as never[];
 const EMPTY_QUERY_METRICS = Object.freeze({}) as Record<string, number>;
@@ -307,8 +308,9 @@ export function useConsoleQueryState({
     engagement.events(scopedEngagementId),
     () =>
       api.events(scopedEngagementId, {
-        limit: 10,
+        limit: 200,
         latest: true,
+        eventTypes: VISIBLE_ACTIVITY_EVENT_TYPES,
       }) as Promise<EventListResponse>,
     hasEngagement && isCockpit,
   );
