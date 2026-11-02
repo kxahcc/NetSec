@@ -116,6 +116,7 @@ from netsec_v2_contracts import (
     EvidenceReference,
     HostRunRecord,
     HostRunStatus,
+    RunIsolation,
     AgentGraphRunRecord,
     GraphRunStatus,
     Mission,
@@ -2494,6 +2495,10 @@ def _runtime_session_cockpit_operations(
         and task.status in {"leased", "running"}
         for task in tasks
     )
+    is_host_target_session = bool(
+        focus_task.metadata.get("host_target_loop")
+        and focus_task.host_run_id
+    )
     return (
         AgentRuntimeSessionCockpitOperation(
             operation_id="refresh_cockpit",
@@ -2558,14 +2563,22 @@ def _runtime_session_cockpit_operations(
             label="Fork from focus task",
             endpoint=f"/conversations/{session.conversation_id or session.session_id}:fork",
             enabled=bool(
-                graph_run is not None
-                and graph_run.backend == "langgraph"
-                and graph_run.checkpoint_durable
-                and graph_run.checkpoint_id
+                is_host_target_session
+                or (
+                    graph_run is not None
+                    and graph_run.backend == "langgraph"
+                    and graph_run.checkpoint_durable
+                    and graph_run.checkpoint_id
+                )
             ),
             tone="neutral",
             task_id=focus_task.task_id,
-            reason="Create an independent Conversation and LangGraph thread from a durable checkpoint.",
+            reason=(
+                "Clone this Host target session from its durable target state "
+                "into an independent run and conversation."
+                if is_host_target_session
+                else "Create an independent Conversation and LangGraph thread from a durable checkpoint."
+            ),
             request_template={
                 "actor_id": "operator",
                 "reason": "operator_forked_runtime_session",
@@ -7732,6 +7745,248 @@ def _runtime_session_fork_source_task(
     return source
 
 
+def _fork_host_target_session(
+    *,
+    engagement_id: str,
+    session: AgentRuntimeSession,
+    request: AgentRuntimeSessionControlRequest,
+    source: AgentRuntimeTask,
+    runtime: Any,
+    current_runtime: Any,
+) -> AgentRuntimeSessionMutationResponse:
+    """Clone one persistent Host target state into an independent branch."""
+
+    source_run = runtime.active_store.get_host_run(
+        engagement_id,
+        str(source.host_run_id or ""),
+    )
+    source_state_document = runtime.active_store.get_host_target_state(
+        engagement_id,
+        source_run.run_id,
+    )
+    if not isinstance(source_state_document, dict):
+        raise ContractViolation(
+            "Host target fork requires a durable target-session state"
+        )
+    source_state = HostTargetLoopState.model_validate(
+        source_state_document
+    )
+    forked_task = task_from_retry_request(
+        source,
+        AgentRuntimeTaskRetryRequest(
+            branch_mode="fork",
+            status="ready",
+            title=f"Fork: {source.title}",
+            objective=source.objective,
+            next_action="continue_forked_host_target_session",
+            reason=request.reason or f"fork Host target session {session.session_id}",
+            actor_id=request.actor_id,
+            metadata={
+                **request.metadata,
+                "session_control_action": "fork",
+                "source_session_id": session.session_id,
+                "requested_source_task_id": request.source_task_id,
+                "source_host_run_id": source_run.run_id,
+                "fork_state_source": "host_target_state",
+            },
+        ),
+        engagement_id=engagement_id,
+    )
+    branch_id = str(forked_task.branch_id or "")
+    new_run_id = stable_product_id(
+        "host_run_fork",
+        source_run.run_id,
+        branch_id,
+    )
+    run_isolation = RunIsolation(
+        run_namespace=new_run_id,
+        evidence_namespace=f"fork:{new_run_id}",
+        approval_queue_id=f"approval:{new_run_id}",
+        budget_token_limit=source_run.handoff.run_isolation.budget_token_limit,
+    )
+    handoff = source_run.handoff.model_copy(
+        update={
+            "handoff_id": stable_product_id(
+                "handoff_fork",
+                source_run.handoff.handoff_id,
+                branch_id,
+            ),
+            "run_isolation": run_isolation,
+        }
+    )
+    forked_host_run = HostRunRecord(
+        run_id=new_run_id,
+        engagement_id=engagement_id,
+        mission_id=forked_task.mission_id or source_run.mission_id,
+        conversation_id=forked_task.conversation_id,
+        graph_run_id=forked_task.graph_run_id,
+        handoff=handoff,
+    )
+    runtime.active_store.create_host_run(
+        forked_host_run,
+        actor=request.actor_id,
+    )
+    forked_task = forked_task.model_copy(
+        update={
+            "host_run_id": new_run_id,
+            "metadata": {
+                **forked_task.metadata,
+                "execution_owner": "agent_worker",
+                "host_stage_run_agent": True,
+                "host_target_loop": True,
+                "agent_loop": "host_target_session_v1",
+                "host_stage_node": "observe",
+                "requires_explicit_host_runtime_start": False,
+                "source_host_run_id": source_run.run_id,
+                "source_task_id": source.task_id,
+                "branch_id": branch_id,
+            },
+        }
+    )
+    budget = {
+        key: value
+        for key, value in source_state.budget.items()
+        if key
+        not in {
+            "tool_calls_used",
+            "claim_uncached_baseline",
+            "claim_uncached_remaining",
+            "exhausted_reason",
+            "failure_reason",
+            "model_contract_failures",
+        }
+    }
+    budget["max_turns"] = max(
+        int(budget.get("max_turns") or 0),
+        32,
+    )
+    branch_state = source_state.model_copy(
+        deep=True,
+        update={
+            "engagement_id": engagement_id,
+            "mission_id": forked_task.mission_id or "",
+            "host_run_id": new_run_id,
+            "turn_index": 0,
+            "terminal_status": "",
+            "loop_condition": "",
+            "pending_tool_calls": [],
+            "pending_gate": {},
+            "claim_submissions": [],
+            "last_judge_feedback": [],
+            "subagents": {},
+            "subagent_messages": [],
+            "model_usage": {},
+            "budget": budget,
+            "memory": [
+                *source_state.memory,
+                {
+                    "kind": "host_target_fork",
+                    "source_host_run_id": source_run.run_id,
+                    "source_task_id": source.task_id,
+                    "branch_id": branch_id,
+                    "reason": request.reason,
+                },
+            ],
+            "context_metrics": [
+                *source_state.context_metrics,
+                {
+                    "kind": "host_target_fork",
+                    "source_host_run_id": source_run.run_id,
+                    "source_turn_index": source_state.turn_index,
+                    "branch_id": branch_id,
+                },
+            ],
+        },
+    )
+    runtime.active_store.save_host_target_state(
+        engagement_id,
+        new_run_id,
+        branch_state.model_dump(mode="json"),
+    )
+    started_run = runtime.active_host_scheduler.start_host_run(
+        engagement_id,
+        new_run_id,
+        actor=request.actor_id,
+    )
+    events = [
+        emit_control_plane_event(
+            runtime.active_store,
+            engagement_id,
+            event_type="host.session.forked",
+            actor=request.actor_id,
+            run_id=new_run_id,
+            mission_id=forked_task.mission_id,
+            conversation_id=forked_task.conversation_id,
+            graph_run_id=forked_task.graph_run_id,
+            payload={
+                "schema_version": "netsec.host_target_session_fork/1",
+                "source_host_run_id": source_run.run_id,
+                "forked_host_run_id": new_run_id,
+                "source_state_turn_index": source_state.turn_index,
+                "branch_id": branch_id,
+                "reason": request.reason,
+            },
+        ),
+        emit_control_plane_event(
+            runtime.active_store,
+            engagement_id,
+            event_type="agent_runtime.task_created",
+            actor=request.actor_id,
+            run_id=new_run_id,
+            mission_id=forked_task.mission_id,
+            conversation_id=forked_task.conversation_id,
+            graph_run_id=forked_task.graph_run_id,
+            payload={"task": forked_task.model_dump(mode="json")},
+        ),
+        emit_control_plane_event(
+            runtime.active_store,
+            engagement_id,
+            event_type="agent_runtime.session_forked",
+            actor=request.actor_id,
+            run_id=new_run_id,
+            mission_id=forked_task.mission_id,
+            conversation_id=forked_task.conversation_id,
+            graph_run_id=forked_task.graph_run_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_session_control/1",
+                "session_id": forked_task.session_id,
+                "source_session_id": session.session_id,
+                "source_task_id": source.task_id,
+                "requested_source_task_id": request.source_task_id,
+                "forked_task_id": forked_task.task_id,
+                "branch_id": branch_id,
+                "source_host_run_id": source_run.run_id,
+                "forked_host_run_id": started_run.run_id,
+                "fork_state_source": "host_target_state",
+                "reason": request.reason,
+                "metadata": request.metadata,
+            },
+        ),
+    ]
+    worker_pool_status = _apply_session_worker_pool_control(
+        engagement_id,
+        control=request.worker_pool_control,
+        actor_id=request.actor_id,
+        reason=request.reason or f"operator forked session {session.session_id}",
+        events=events,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+    )
+    updated_snapshot = current_runtime(
+        engagement_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+    )
+    return AgentRuntimeSessionMutationResponse(
+        engagement_id=engagement_id,
+        session=_runtime_session_by_id(updated_snapshot, forked_task.session_id),
+        affected_task_ids=(forked_task.task_id,),
+        events=tuple(events),
+        worker_pool_status=worker_pool_status,
+        snapshot=updated_snapshot,
+    )
+
+
 def _runtime_session_latest_observation_feedback(
     events: tuple[AgentEvent, ...],
     *,
@@ -12262,6 +12517,14 @@ def _runtime_task_light_by_id(engagement_id: str, task_id: str, *, active_model_
     """
 
     cache_key = f"{engagement_id}:{task_id}"
+
+    def remember(value: AgentRuntimeTask) -> AgentRuntimeTask:
+        _runtime_task_light_cache[cache_key] = (time.monotonic(), value)
+        if len(_runtime_task_light_cache) > 256:
+            for stale_key in list(_runtime_task_light_cache)[:128]:
+                _runtime_task_light_cache.pop(stale_key, None)
+        return value
+
     cached = _runtime_task_light_cache.get(cache_key)
     if cached is not None and time.monotonic() - cached[0] <= 30.0:
         return cached[1]
@@ -12273,8 +12536,7 @@ def _runtime_task_light_by_id(engagement_id: str, task_id: str, *, active_model_
         )
     except Exception:  # noqa: BLE001 - fall back to the full projection.
         resolved = _runtime_task_by_id(engagement_id, task_id, active_model_config_store=active_model_config_store, active_store=active_store)
-        _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
-        return resolved
+        return remember(resolved)
     for event in reversed(events):
         if event.event_type != "agent_runtime.task_created":
             continue
@@ -12286,13 +12548,11 @@ def _runtime_task_light_by_id(engagement_id: str, task_id: str, *, active_model_
             continue
         try:
             resolved = AgentRuntimeTask.model_validate(task_payload)
-            _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
-            return resolved
+            return remember(resolved)
         except ValueError:
             continue
     resolved = _runtime_task_by_id(engagement_id, task_id, active_model_config_store=active_model_config_store, active_store=active_store)
-    _runtime_task_light_cache[cache_key] = (time.monotonic(), resolved)
-    return resolved
+    return remember(resolved)
 
 
 def _try_sync_asset_graph_neo4j(engagement_id: str, *, active_knowledge_graph_replica, active_store, _asset_graph_sync_cooldown) -> None:
@@ -24672,6 +24932,20 @@ def create_app(
     ) -> AgentRuntimeSessionMutationResponse:
         snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
         session = _runtime_session_by_id(snapshot, session_id)
+        source = _runtime_session_fork_source_task(
+            snapshot,
+            session,
+            source_task_id=request.source_task_id,
+        )
+        if source.metadata.get("host_target_loop") and source.host_run_id:
+            return _fork_host_target_session(
+                engagement_id=engagement_id,
+                session=session,
+                request=request,
+                source=source,
+                runtime=runtime,
+                current_runtime=current_engagement_agent_runtime,
+            )
         projection = current_mission_projection(engagement_id, runtime=runtime)
         conversation_id = session.conversation_id or session.session_id
         source_graph_run = next(
@@ -24691,11 +24965,6 @@ def create_app(
         fork_checkpoint_id = request.checkpoint_id or source_graph_run.checkpoint_id or ""
         if not fork_checkpoint_id:
             raise ValueError(f"conversation {conversation_id} has no durable checkpoint to fork")
-        source = _runtime_session_fork_source_task(
-            snapshot,
-            session,
-            source_task_id=request.source_task_id,
-        )
         forked_task = task_from_retry_request(
             source,
             AgentRuntimeTaskRetryRequest(
