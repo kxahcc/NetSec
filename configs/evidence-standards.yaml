@@ -150,10 +150,10 @@ families:
 
   info_disclosure:
     source: review-02 §3 (E7) + decision 2 (2026-09-17)
-    required_shapes: [unauthenticated_reachable]
+    required_shapes: [unauthenticated_reachable, readback]
     not_enough: [version_association]
     requires_sensitivity_rationale: true
-    notes: Unauthenticated reachability alone is not the finding; the model must say why the content is not meant to be public.
+    notes: Either public reachability or a read-back proves exposure; in both cases the model must say why the content is not meant to be public.
 
   subdomain_takeover:
     source: review-02 §3 (E1/E2)

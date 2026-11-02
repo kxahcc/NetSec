@@ -698,6 +698,37 @@ def test_daemon_does_not_branch_a_persistent_host_run_agent() -> None:
     assert client.posts == []
 
 
+def test_report_semantic_coverage_block_does_not_spawn_a_retry_storm() -> None:
+    from netsec_control_plane.agent_worker_daemon import (
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000")
+    )
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-report",
+        tasks=[
+            {
+                "task_id": "task.report.writer.eng-report",
+                "status": "deferred",
+                "attempt": 1,
+                "worker_kind": "report_writer",
+                "blockers": ("coverage_empty",),
+                "metadata": {
+                    "failure_category": "coverage_empty",
+                    "retryable": False,
+                },
+            }
+        ],
+    )
+
+    assert client.posts == []
+
+
 def test_daemon_does_not_branch_a_projected_host_node_task() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 

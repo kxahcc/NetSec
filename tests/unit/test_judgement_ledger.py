@@ -94,6 +94,97 @@ def test_persistent_host_target_judgements_enter_the_single_ledger() -> None:
     assert record.claim_kind == "finding"
 
 
+def test_hypotheses_and_descriptive_legacy_shapes_remain_findings() -> None:
+    """The r30 shape encoded structure in prose instead of one enum token."""
+
+    claim_id = "obligation:hypothesis:sqli:rev-1"
+    ledger = ledger_from_events(
+        (
+            _Event(
+                "host.evidence.judged",
+                {
+                    "evidence_judgements": [
+                        {
+                            "claim_id": claim_id,
+                            "channel_id": claim_id,
+                            "status": "accepted",
+                            "claim_kind": "hypothesis",
+                            "class": "sqli",
+                            "target": "http://target.test/item?id=1",
+                            "evidence_refs": ["ev-readback"],
+                            "evidence_shape": (
+                                "Baseline and payload responses differ; a UNION "
+                                "result returned backend rows that were read back."
+                            ),
+                            "reason": "boolean differential plus backend row readback",
+                        }
+                    ]
+                },
+            ),
+        )
+    )
+
+    record = ledger.record_for_claim(claim_id)
+    assert record is not None
+    assert record.claim_kind == "finding"
+    assert record.evidence_shapes[0] in {"readback", "differential"}
+    assert record.status == STATUS_ACCEPTED
+    assert record.accepted_finding is True
+
+
+def test_host_event_transport_keeps_the_judges_acceptance_metadata() -> None:
+    claim_id = "obligation:info-disclosure"
+    state = HostTargetLoopState(
+        engagement_id="eng-host-ledger",
+        host_run_id="host-run-ledger",
+        target="http://target.test/phpinfo.php",
+        obligations={
+            claim_id: {
+                "id": claim_id,
+                "claim": "authenticated phpinfo discloses configuration",
+                "claim_class": "info_disclosure",
+                "claim_kind": "hypothesis",
+                "target": "http://target.test/phpinfo.php",
+                "status": "accepted",
+            }
+        },
+        judge_feedback=[
+            {
+                "obligation_id": claim_id,
+                "status": "accepted",
+                "claim_kind": "finding",
+                "evidence_refs": ["ev-info"],
+                "evidence_shape": "readback",
+                "sensitivity_basis": [
+                    "the body exposes php.ini and document-root paths"
+                ],
+                "reason": "the authenticated page returned configuration markers",
+                "self_review": {
+                    "counter_hypothesis": "a generic page explains the bytes",
+                    "ruled_out": True,
+                },
+            }
+        ],
+    )
+    payload = host_target_event_payload(
+        state,
+        node_id="verify_claims",
+        include_state=False,
+    )
+    row = payload["evidence_judgements"][0]
+
+    assert row["claim_kind"] == "finding"
+    assert row["evidence_shapes"] == ["readback"]
+    assert row["sensitivity_basis"] == [
+        "the body exposes php.ini and document-root paths"
+    ]
+    assert row["self_review"]["ruled_out"] is True
+    ledger = ledger_from_events((_Event("host.evidence.judged", payload),))
+    record = ledger.record_for_claim(claim_id)
+    assert record is not None
+    assert record.accepted_finding is True
+
+
 def _turn(
     *,
     ref_id: str = "command_primitive:proof-1",

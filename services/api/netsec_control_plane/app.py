@@ -14915,9 +14915,10 @@ def _run_report_writer(
             advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
             if not advisory["ready"] and advisory.get("registration_problems"):
                 return {
-                    "status": "deferred",
+                    "status": "blocked",
                     "engagement_id": engagement_id,
                     "reason": "model_channel_without_identity",
+                    "retryable": False,
                     "blockers": [str(item or "model_channel_without_identity") for item in advisory["registration_problems"]],
                 }
             if not advisory["ready"]:
@@ -14933,9 +14934,10 @@ def _run_report_writer(
                 )
                 if judge_visits < 3 and not _host_report_recovery_completed(event_dicts):
                     return {
-                        "status": "deferred",
+                        "status": "blocked",
                         "engagement_id": engagement_id,
                         "reason": "completion_invariant_not_met",
+                        "retryable": False,
                         "blockers": [str(item.get("channel_id") or "") for item in advisory["blockers"][:20]],
                     }
         except Exception:  # noqa: BLE001 - projection failure must not block reporting.
@@ -15478,7 +15480,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                     "completed"
                     if status in {"completed", "already_completed"}
                     else "blocked"
-                    if status == "skipped_no_model"
+                    if status in {"skipped_no_model", "blocked"}
                     else "deferred"
                 )
                 try:
@@ -15499,6 +15501,8 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                                 "metadata": {
                                     "report_writer_completed": task_status == "completed",
                                     "report_writer_status": status,
+                                    "retryable": bool((result or {}).get("retryable", True)),
+                                    "failure_category": str((result or {}).get("reason") or ""),
                                 },
                             },
                         },

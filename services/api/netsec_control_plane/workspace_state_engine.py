@@ -323,6 +323,9 @@ def channel_terminal_states(
             row["ledger_record_missing"] = False
             row["ledger_status"] = record.status
             row["missing"] = list(record.missing)
+            record_depth = str(getattr(record, "depth", "") or "")
+            if record_depth:
+                row["validation_depth"] = record_depth
             # the ledger is the source that knows the binding.  The channel
             # registry may hold neither a target nor a ref while the record
             # derived them (F36② / declared-target transfer), and a projection

@@ -154,6 +154,24 @@ def test_information_disclosure_needs_the_sensitivity_reason() -> None:
     assert MISSING_SENSITIVITY_RATIONALE not in record.missing
 
 
+def test_authenticated_information_disclosure_can_be_proved_by_readback() -> None:
+    ledger = _judged(
+        {
+            "status": "accepted",
+            "evidence_shape": "readback",
+            "reason": "the authenticated page returned configuration markers",
+            "sensitivity_basis": [
+                "the body exposes php.ini and document-root paths"
+            ],
+        },
+        channel_class="info_disclosure",
+    )
+    record = ledger.record_for_claim("wo-1")
+    assert record is not None
+    assert record.status == STATUS_ACCEPTED
+    assert record.accepted_finding is True
+
+
 def test_an_unknown_class_follows_the_declared_shape_meta_rule() -> None:
     """Review 02 §1.1 decision 1: the model proposes the threshold."""
 

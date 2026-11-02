@@ -9,6 +9,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.agent_runtime import AgentRuntimeTaskCreateRequest  # noqa: E402
+from netsec_control_plane.route_engagements_agent_graph import (  # noqa: E402
+    _bounded_subagent_objective,
+)
 from netsec_control_plane.subagent_profiles import (  # noqa: E402
     SubagentProfile,
     apply_profile_to_spawn,
@@ -53,3 +56,17 @@ def test_profile_expansion_is_bounded_to_the_task_contract() -> None:
     assert len(overrides["task"]) == 4000
     assert overrides["task"].endswith("...")
     assert request.objective == overrides["task"]
+
+
+def test_spawn_route_compacts_an_oversized_objective_without_losing_its_edges() -> None:
+    opening = "Validate the assigned SQL injection obligation. "
+    ending = "Stop after the exact obligation reaches a judged terminal state."
+    compacted, changed, original_chars = _bounded_subagent_objective(
+        opening + ("middle detail. " * 200) + ending
+    )
+
+    assert changed is True
+    assert original_chars > 1200
+    assert len(compacted) <= 1200
+    assert compacted.startswith(opening)
+    assert compacted.endswith(ending)

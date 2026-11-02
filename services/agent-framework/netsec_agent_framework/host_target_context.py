@@ -57,7 +57,7 @@ _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
     {"accepted", "refuted", "inconclusive", "not_attempted"}
 )
 _OPEN_OBLIGATION_WINDOW = 96
-_RECENT_TERMINAL_OBLIGATIONS = 8
+_RECENT_TERMINAL_OBLIGATIONS = 6
 _MAX_OPEN_OBLIGATION_IDS = 512
 
 
@@ -304,18 +304,23 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
         "obligation_window": obligations["window"],
-        "memory": _bounded_json_value(state.memory[-24:]),
-        "project_memory": _bounded_json_value(state.project_memory[:32]),
-        "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:64],
+        "memory": _bounded_json_value(state.memory[-24:], max_string=240, max_items=24),
+        "project_memory": _bounded_json_value(
+            state.project_memory[:24],
+            max_string=360,
+            max_items=16,
+        ),
+        "evidence_ref_count": len(set(state.evidence_refs)),
+        "evidence_refs": list(dict.fromkeys(state.evidence_refs))[-48:],
         "agent_read_evidence_ids": [
             evidence_id
             for evidence_id, record in state.evidence_index.items()
             if bool(record.get("agent_read"))
-        ][-96:],
+        ][-48:],
         "recent_results": [
-            _compact_result(item) for item in state.recent_results[-10:]
+            _compact_result(item) for item in state.recent_results[-6:]
         ],
-        "judge_feedback": _compact_verdicts(tuple(state.judge_feedback[-8:])),
+        "judge_feedback": _compact_verdicts(tuple(state.judge_feedback[-4:])),
         "obligation_contract": {
             "model_statuses": [
                 "pending",
@@ -340,7 +345,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             list(state.subagents.values())[:32]
         ),
         "subagent_messages": _bounded_json_value(
-            state.subagent_messages[-24:]
+            state.subagent_messages[-12:],
+            max_string=360,
+            max_items=12,
         ),
         "model_usage": state.model_usage,
         "budget": state.budget,
@@ -504,12 +511,12 @@ def _target_state_context(
     if inventory_counts:
         compact["inventory_counts"] = inventory_counts
         compact["inventory_windows"] = inventory_windows
-    return _bounded_json_value(compact, max_string=500, max_items=32)
+    return _bounded_json_value(compact, max_string=320, max_items=32)
 
 
 def _compact_inventory_row(value: Any, key: str) -> Any:
     if not isinstance(value, Mapping):
-        return _bounded_json_value(value, max_string=360, max_items=12)
+        return _bounded_json_value(value, max_string=240, max_items=8)
     if key in {"candidate_surfaces", "excluded_surface_candidates", "prerequisite_context"}:
         keys = (
             "surface_id",
@@ -543,8 +550,8 @@ def _compact_inventory_row(value: Any, key: str) -> Any:
     return {
         str(name): _bounded_json_value(
             value.get(name),
-            max_string=360,
-            max_items=12,
+            max_string=240,
+            max_items=8,
         )
         for name in keys
         if name in value
@@ -623,7 +630,7 @@ def _compact_result(result: Mapping[str, Any]) -> dict[str, Any]:
                 or result.get("error")
                 or ""
             ),
-            limit=1_200,
+            limit=900,
         ),
         "evidence_refs": _string_values(result.get("evidence_refs"))[:16],
         "artifact_refs": dict(result.get("artifact_refs") or {}),

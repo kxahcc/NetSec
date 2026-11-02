@@ -91,6 +91,8 @@ class _Provider:
                                 {
                                     "obligation_id": "obligation:hyp-1",
                                     "status": "accepted",
+                                    "claim_kind": "finding",
+                                    "evidence_shape": "readback",
                                     "evidence_ref": "ev-1",
                                     "evidence_refs": ["ev-1"],
                                     "reason": "target response proves the claim",
@@ -258,6 +260,52 @@ def test_final_host_target_audit_turn_precedes_terminal_closure() -> None:
     complete = source.index("complete_host_target_session(", turn_write)
 
     assert turn_write < complete
+    assert "update_task=True" in source[turn_write:complete]
+    assert "release_lease=True" in source[turn_write:complete]
+
+
+def test_target_judge_contract_names_canonical_shapes_and_corrects_prose() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-1",
+        host_run_id="run-1",
+        target="http://target.test/",
+        obligations={
+            "obligation:hyp-1": {
+                "id": "obligation:hyp-1",
+                "status": "testing",
+                "claim_class": "sqli",
+                "claim": "id is injectable",
+            }
+        },
+    )
+    messages = host_target_worker._judge_messages((), state)
+    system = messages[0]["content"]
+    assert "readback" in system
+    assert "differential" in system
+    assert "other:<name it>" in system
+    assert "sensitivity_basis" in system
+
+    issues = host_target_worker._judge_contract_issues(
+        [
+            {
+                "obligation_id": "obligation:hyp-1",
+                "status": "accepted",
+                "evidence_shape": (
+                    "a sentence describing the response instead of the enum"
+                ),
+            }
+        ],
+        (
+            {
+                "obligation_id": "obligation:hyp-1",
+                "evidence_refs": ["ev-1"],
+            },
+        ),
+    )
+    assert any(
+        issue.startswith("judge_row_invalid_evidence_shape:")
+        for issue in issues
+    )
 
 
 def test_tool_call_turn_keeps_model_state_updates_from_structured_content() -> None:

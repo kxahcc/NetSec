@@ -32,6 +32,11 @@ from netsec_agent_framework.tool_gateway import (
 )
 
 from .host_target_adapters import build_control_plane_claim_judge
+from .shape_vocabulary import (
+    CUSTOM_SHAPE_PLACEHOLDER,
+    EVIDENCE_SHAPE_NAMES,
+    custom_shape_name,
+)
 
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
 
@@ -232,44 +237,90 @@ def run_host_target_session(
         claims: tuple[dict[str, Any], ...],
         current: HostTargetLoopState,
     ) -> dict[str, Any]:
-        messages = _judge_messages(
+        base_messages = _judge_messages(
             claims,
             current,
             read_bytes=lambda uri: _read_evidence_bytes(runtime, uri),
         )
-        started = time.perf_counter()
-        result = effective_judge_provider.chat(
-            messages=messages,
-            tools=None,
-            temperature=0.0,
-            tool_choice="none",
-        )
-        usage = dict(getattr(result, "usage", {}) or {})
-        _record_target_model_call(
-            client=client,
-            config=config,
-            task_path=task_path,
-            execution_id=execution_id,
-            turn_index=max(1, current.turn_index),
-            provider_meta=effective_judge_provider_meta,
-            usage=usage,
-            duration_ms=round((time.perf_counter() - started) * 1000),
-            purpose="claim_judge",
-        )
-        content = getattr(getattr(result, "message", None), "get", lambda *_: "")(
-            "content",
-            "",
-        )
-        parsed = _parse_json_value(str(content or ""))
-        rows = parsed.get("verdicts") if isinstance(parsed, Mapping) else parsed
-        if not isinstance(rows, list):
-            raise ValueError("Host claim judge did not return a verdict list")
-        return {
-            "verdicts": [
-                dict(row) for row in rows if isinstance(row, Mapping)
-            ],
-            "usage": usage,
-        }
+        messages = list(base_messages)
+        usage_total: dict[str, int] = {}
+        for attempt in range(2):
+            started = time.perf_counter()
+            result = effective_judge_provider.chat(
+                messages=messages,
+                tools=None,
+                temperature=0.0,
+                tool_choice="none",
+            )
+            usage = dict(getattr(result, "usage", {}) or {})
+            for key, value in usage.items():
+                if isinstance(value, int) and not isinstance(value, bool):
+                    usage_total[key] = usage_total.get(key, 0) + value
+            _record_target_model_call(
+                client=client,
+                config=config,
+                task_path=task_path,
+                execution_id=execution_id,
+                turn_index=max(1, current.turn_index),
+                provider_meta=effective_judge_provider_meta,
+                usage=usage,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+                purpose="claim_judge",
+            )
+            content = getattr(
+                getattr(result, "message", None),
+                "get",
+                lambda *_: "",
+            )("content", "")
+            parsed = _parse_json_value(str(content or ""))
+            raw_rows = (
+                parsed.get("verdicts")
+                if isinstance(parsed, Mapping)
+                else parsed
+            )
+            if not isinstance(raw_rows, list):
+                raise ValueError("Host claim judge did not return a verdict list")
+            rows = [
+                dict(row) for row in raw_rows if isinstance(row, Mapping)
+            ]
+            issues = _judge_contract_issues(rows, claims)
+            if not issues:
+                return {"verdicts": rows, "usage": usage_total}
+            if attempt:
+                raise ValueError(
+                    "claim_judge_contract_invalid:" + ";".join(issues[:8])
+                )
+            messages = [
+                *base_messages,
+                {"role": "assistant", "content": str(content or "")},
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "kind": "claim_judge_contract_correction",
+                            "issues": list(issues),
+                            "required": {
+                                "every_claim": "exactly one verdict",
+                                "accepted_evidence_shape": [
+                                    *EVIDENCE_SHAPE_NAMES,
+                                    CUSTOM_SHAPE_PLACEHOLDER,
+                                ],
+                                "accepted_exposure_classes": (
+                                    "include a non-empty sensitivity_basis"
+                                ),
+                                "accepted_reason": "non-empty",
+                            },
+                            "instruction": (
+                                "Correct only the structured fields. Do not change a "
+                                "verdict unless the issue requires a different status."
+                            ),
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                },
+            ]
+        raise ValueError("Host claim judge did not produce a valid verdict list")
 
     judge = build_control_plane_claim_judge(
         judge_provider,
@@ -593,7 +644,9 @@ def _judge_messages(
                 "Return JSON: {\"verdicts\":[{\"obligation_id\":\"...\","
                 "\"status\":\"accepted|refuted|inconclusive|needs_evidence|not_attempted\","
                 "\"evidence_refs\":[\"...\"],\"missing\":[\"...\"],\"reason\":\"...\","
-                "\"evidence_shape\":\"the observed evidence shape\","
+                "\"claim_kind\":\"finding|observation|coverage\","
+                f"\"evidence_shape\":\"one of {', '.join(EVIDENCE_SHAPE_NAMES)} or {CUSTOM_SHAPE_PLACEHOLDER}\","
+                "\"sensitivity_basis\":[\"why an exposed value/function is sensitive, for exposure classes\"],"
                 "\"counterexample\":{\"request\":\"the exact control/replay\",\"observed_result\":\"what falsified the claim\",\"evidence_refs\":[\"...\"]},"
                 "\"self_review\":{\"counter_hypothesis\":\"another explanation for the same bytes\","
                 "\"ruled_out\":true|false}}]}. "
@@ -605,7 +658,9 @@ def _judge_messages(
                 "A refuted verdict must include the counterexample object. One "
                 "reproducible control that contradicts the exact assertion is enough; "
                 "do not require exhaustive path variants or proof of a negative beyond "
-                "the obligation's stated scope. Never infer a "
+                "the obligation's stated scope. An accepted verdict must use one exact "
+                "token from the evidence_shape vocabulary (or other:<mechanism>), not a "
+                "sentence. Never infer a "
                 "vulnerability from reachability, a version string, or a platform opinion."
             ),
         },
@@ -637,6 +692,87 @@ def _judge_messages(
             ),
         },
     ]
+
+
+def _judge_contract_issues(
+    rows: list[Mapping[str, Any]],
+    claims: tuple[dict[str, Any], ...],
+) -> tuple[str, ...]:
+    """Return Judge-row defects the independent Judge must correct itself."""
+
+    issues: list[str] = []
+    submitted = {
+        str(
+            claim.get("obligation_id")
+            or claim.get("obligation_ref")
+            or ""
+        ).strip()
+        for claim in claims
+        if str(
+            claim.get("obligation_id")
+            or claim.get("obligation_ref")
+            or ""
+        ).strip()
+    }
+    judged: list[str] = []
+    for row in rows:
+        obligation_id = str(
+            row.get("obligation_id")
+            or row.get("obligation_ref")
+            or ""
+        ).strip()
+        if not obligation_id:
+            issues.append("judge_row_without_obligation_id")
+            continue
+        judged.append(obligation_id)
+        status = str(row.get("status") or row.get("verdict") or "").strip().lower()
+        if status == "accepted":
+            raw_shapes = row.get("evidence_shapes") or row.get("evidence_shape") or ()
+            shape_values = (
+                raw_shapes
+                if isinstance(raw_shapes, (list, tuple))
+                else str(raw_shapes).replace("|", ",").split(",")
+            )
+            normalized_shapes = [
+                str(value or "").strip().lower().replace("-", "_")
+                for value in shape_values
+                if str(value or "").strip()
+            ]
+            if not normalized_shapes or any(
+                shape not in EVIDENCE_SHAPE_NAMES and not custom_shape_name(shape)
+                for shape in normalized_shapes
+            ):
+                issues.append(f"judge_row_invalid_evidence_shape:{obligation_id}")
+            claim_class = str(
+                row.get("claim_class")
+                or row.get("class")
+                or row.get("category")
+                or ""
+            ).strip().lower().replace("-", "_")
+            if claim_class in {
+                "info_disclosure",
+                "access_control",
+                "idor",
+                "autoindex",
+                "secret_leak",
+            } and not row.get("sensitivity_basis"):
+                issues.append(f"judge_row_without_sensitivity_basis:{obligation_id}")
+            if not str(row.get("reason") or "").strip():
+                issues.append(f"judge_row_without_reason:{obligation_id}")
+    missing = sorted(submitted.difference(judged))
+    extra = sorted(set(judged).difference(submitted))
+    duplicates = sorted(
+        obligation_id
+        for obligation_id in set(judged)
+        if judged.count(obligation_id) > 1
+    )
+    if missing:
+        issues.append("judge_missing_obligations:" + ",".join(missing))
+    if extra:
+        issues.append("judge_unknown_obligations:" + ",".join(extra))
+    if duplicates:
+        issues.append("judge_duplicate_obligations:" + ",".join(duplicates))
+    return tuple(dict.fromkeys(issues))
 
 
 def _judge_obligations(

@@ -2030,8 +2030,12 @@ def _run_claimed_task_impl(
                     if status == "failed"
                     else ()
                 ),
-                update_task=False,
-                release_lease=False,
+                # The terminal checkpoint keeps the runtime task writable until
+                # this audit row is persisted.  Closing the task here also
+                # releases the worker lease; target-loop completion closes the
+                # Host run immediately afterwards.
+                update_task=True,
+                release_lease=True,
                 metadata={
                     "provider": provider_meta,
                     "runner_id": runner_id,

@@ -66,6 +66,27 @@ def test_a_proposed_hypothesis_is_open_and_counted() -> None:
     assert summary["hypotheses_closed_ratio"] == 0.0
 
 
+def test_host_target_hypotheses_use_the_same_lifecycle_reader() -> None:
+    event = SimpleNamespace(
+        event_type="host.evidence.judged",
+        payload={
+            "hypotheses": [
+                {
+                    "id": "host-hyp-1",
+                    "claim": "the id parameter is injectable",
+                    "target": "http://h/item?id=1",
+                    "claim_class": "sqli",
+                    "evidence_criteria": ["backend row readback"],
+                }
+            ]
+        },
+    )
+
+    summary = summarize(ledger_from_events((event,)))
+    assert summary["hypothesis_count"] == 1
+    assert summary["hypotheses_proposed_count"] == 1
+
+
 def test_an_accepted_judgement_confirms_the_matching_hypothesis() -> None:
     ledger = ledger_from_events(
         (_turn([HYPOTHESIS]),),

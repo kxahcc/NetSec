@@ -563,6 +563,10 @@ def _host_judgement_rows(
             or verdict.get("evidence_ref")
         )
         evidence_shape = str(verdict.get("evidence_shape") or "").strip()
+        evidence_shapes = _string_values(
+            verdict.get("evidence_shapes")
+            or verdict.get("shapes")
+        )
         if not evidence_shape:
             for evidence_ref in evidence_refs:
                 record = state.evidence_index.get(evidence_ref, {})
@@ -581,6 +585,14 @@ def _host_judgement_rows(
                 ).strip()
                 if evidence_shape:
                     break
+        if not evidence_shapes and evidence_shape:
+            evidence_shapes = [evidence_shape]
+        missing = _string_values(verdict.get("missing"))
+        sensitivity_basis = _string_values(
+            verdict.get("sensitivity_basis")
+            or verdict.get("sensitivity")
+            or verdict.get("basis")
+        )
         row = {
             "claim_id": obligation_id,
             "channel_id": obligation_id,
@@ -611,6 +623,7 @@ def _host_judgement_rows(
             "evidence_refs": evidence_refs,
             "evidence_shape": (
                 evidence_shape
+                or (evidence_shapes[0] if evidence_shapes else "")
                 or obligation.get("evidence_shape")
                 or (
                     (obligation.get("evidence_shapes") or [""])[0]
@@ -622,15 +635,22 @@ def _host_judgement_rows(
                 )
                 or ""
             ),
-            "missing": _string_values(verdict.get("missing")),
+            "evidence_shapes": evidence_shapes,
+            "missing": missing,
             "reason": str(verdict.get("reason") or ""),
             "claim_kind": str(
-                obligation.get("claim_kind")
+                verdict.get("claim_kind")
+                or obligation.get("claim_kind")
                 or "finding"
             ),
             "decided_by": "host_evidence_judge",
             "information_source": "target_evidence",
         }
+        if sensitivity_basis:
+            row["sensitivity_basis"] = sensitivity_basis
+        self_review = verdict.get("self_review")
+        if isinstance(self_review, Mapping):
+            row["self_review"] = dict(self_review)
         counterexample = verdict.get("counterexample")
         if isinstance(counterexample, Mapping):
             row["counterexample"] = dict(counterexample)

@@ -830,7 +830,14 @@ def _url_from_command_text(
             if candidate in seen:
                 continue
             seen.add(candidate)
-            parsed = urlparse(candidate)
+            try:
+                parsed = urlparse(candidate)
+            except ValueError:
+                # The permissive command-text regex can capture an unfinished
+                # bracketed IPv6 authority (for example ``http://[::1``).
+                # A malformed candidate is not target evidence and must not
+                # fail the entire tool-result envelope.
+                continue
             if parsed.netloc and not parsed.netloc.startswith("$"):
                 return candidate
     return ""

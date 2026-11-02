@@ -1301,9 +1301,9 @@ def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
             "status": str(result.get("status") or ""),
             "summary": _bounded_text(
                 result.get("payload") or result.get("error") or "",
-                limit=1_200,
+                limit=900,
             ),
-            "evidence_refs": _string_values(result.get("evidence_refs"))[:24],
+            "evidence_refs": _string_values(result.get("evidence_refs"))[:16],
             "artifact_refs": dict(result.get("artifact_refs") or {}),
             "envelope_id": str(result.get("envelope_id") or ""),
         }),
