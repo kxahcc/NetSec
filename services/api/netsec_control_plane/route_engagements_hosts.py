@@ -242,9 +242,12 @@ def register_engagement_host_routes(
         elif node_id == "finish":
             task_status = "completed"
             next_action = "host_target_loop_finished"
-        elif node_id in {"cancelled", "budget_exhausted"}:
+        elif node_id == "cancelled":
             task_status = "failed"
-            next_action = f"host_target_loop_{node_id}"
+            next_action = "host_run_cancelled"
+        elif node_id == "budget_exhausted":
+            task_status = "failed"
+            next_action = "host_target_loop_budget_exhausted"
         task_id = f"host_stage.{engagement_id}.{run_id}.run_agent"
         emit_control_plane_event(active_store,
             engagement_id,

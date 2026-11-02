@@ -2348,7 +2348,7 @@ def _node_output_contract_node_variant(
             "response_template": {
                 "status": "completed|deferred|failed",
                 "summary": "one-sentence result",
-                "next_action": "next node or repair action",
+                "next_action": "continue_host_proof_loop",
                 "command_primitive_refs": [
                     {
                         "id": "command_primitive:<stable-id>",
@@ -2459,7 +2459,7 @@ def _node_output_contract_node_variant(
             "response_template": {
                 "status": "completed|deferred|failed",
                 "summary": "one-sentence result",
-                "next_action": "next node or repair action",
+                "next_action": "continue_host_proof_loop",
                 "l4_control_refs": [
                     {
                         "id": "l4_control:<stable-id>",
@@ -2588,7 +2588,7 @@ def _node_output_contract_node_variant(
             "response_template": {
                 "status": "completed|deferred|failed",
                 "summary": "one-sentence result",
-                "next_action": "next node or repair action",
+                "next_action": "continue_host_proof_loop",
                 "l5_impact_refs": [
                     {
                         "id": "l5_impact:<stable-id>",
@@ -7882,11 +7882,7 @@ def _normalize_node_contract(
                     f"Host L2 未为交接的攻击通道生成验证工作单（缺少：{missing_labels}）。",
                     f"Host L2 did not emit validation work orders for handed-off attack channels (missing: {missing_labels}).",
                 )
-                state.next_action = _localized(
-                    envelope,
-                    "请为每个交接通道输出工作单，并明确机制、前置条件、证据形态和所需能力。",
-                    "Emit one work order per handed-off channel with its mechanism, preconditions, evidence shapes and required capabilities.",
-                )
+                state.next_action = "emit_one_work_order_per_handed_off_channel"
                 state.failure_attribution = {
                     **state.failure_attribution,
                     "category": "structured_output_invalid",

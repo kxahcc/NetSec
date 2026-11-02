@@ -753,6 +753,7 @@ _knowledge_bootstrap_cache_lock = threading.Lock()
 _knowledge_bootstrap_degraded_until: WeakKeyDictionary[Any, float] = WeakKeyDictionary()
 
 _KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS = 60.0
+_KNOWLEDGE_BOOTSTRAP_CACHE_LIMIT = 64
 
 _SAFE_RUNTIME_DISPATCH_WORKERS = {
     "passive_recon",
@@ -4708,6 +4709,11 @@ def _agent_context_knowledge(
             knowledge_executor.shutdown(wait=False, cancel_futures=True)
         with _knowledge_bootstrap_cache_lock:
             _knowledge_bootstrap_cache[knowledge_cache_key] = (time.monotonic(), knowledge_hits)
+            if len(_knowledge_bootstrap_cache) > _KNOWLEDGE_BOOTSTRAP_CACHE_LIMIT:
+                for stale_key in list(_knowledge_bootstrap_cache)[
+                    : _KNOWLEDGE_BOOTSTRAP_CACHE_LIMIT // 2
+                ]:
+                    _knowledge_bootstrap_cache.pop(stale_key, None)
     elif not enable_knowledge:
         knowledge_bootstrap_warning = (
             "Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available."
@@ -13770,6 +13776,7 @@ _FLOW_STATE_CACHE_MAX_AGE_SECONDS = 60.0
 _runtime_projection_lock = threading.RLock()
 
 _runtime_task_projection: dict[str, dict[str, Any]] = {}
+_RUNTIME_TASK_PROJECTION_LIMIT = 64
 
 def _projected_runtime_explicit_tasks(
     engagement_id: str,
@@ -13845,6 +13852,7 @@ def _projected_runtime_explicit_tasks(
             "tasks": built,
             "phase": stored_phase or current_phase,
         }
+        _trim_runtime_task_projection_locked()
     return built
 
 
@@ -13897,6 +13905,18 @@ def _store_runtime_projection(
             "tasks": tasks,
             "phase": current_phase,
         }
+        _trim_runtime_task_projection_locked()
+
+
+def _trim_runtime_task_projection_locked() -> None:
+    """Bound the engagement projection cache; callers hold ``_runtime_projection_lock``."""
+
+    if len(_runtime_task_projection) <= _RUNTIME_TASK_PROJECTION_LIMIT:
+        return
+    for stale_key in list(_runtime_task_projection)[
+        : _RUNTIME_TASK_PROJECTION_LIMIT // 2
+    ]:
+        _runtime_task_projection.pop(stale_key, None)
 
 _ENGAGEMENT_CLAIM_LOCKS: dict[str, threading.Lock] = {}
 

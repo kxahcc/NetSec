@@ -165,7 +165,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   pool_idle_nothing_to_claim: "task.next.poolIdleNothingToClaim",
   tick_pool_or_wait_for_runner: "task.next.tickPoolOrWaitForRunner",
   wait_for_leases_before_concurrency: "task.next.waitForLeasesBeforeConcurrency",
-  wait_for_subagent_verdicts: "task.next.waitForSubagentVerdicts",
   wait_for_worker_result_then_resume: "task.next.waitForWorkerResultThenResume",
   inspect_recovery_then_resume_or_fork: "task.next.inspectRecoveryThenResumeOrFork",
   route_channels_to_access_validation: "task.next.routeChannelsToAccessValidation",
@@ -203,6 +202,27 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   create_fresh_run_or_reflect: "task.next.createFreshRunOrReflect",
   inspect_checkpoints_or_fresh_run: "task.next.inspectCheckpointsOrFreshRun",
   continue_mission_from_checkpoint: "task.next.continueMissionFromCheckpoint",
+  // The persistent Host target session.  One logical target owns one task while it moves
+  // through evidence collection, gates, subagents and close-out.
+  start_host_target_goal_loop: "task.next.startHostTargetGoalLoop",
+  continue_host_target_agent_loop: "task.next.continueHostTargetAgentLoop",
+  resume_host_target_agent_loop: "task.next.resumeHostTargetAgentLoop",
+  review_host_target_gate: "task.next.reviewHostTargetGate",
+  wait_for_subagent_result: "task.next.waitForSubagentResult",
+  host_target_gate_rejected: "task.next.hostTargetGateRejected",
+  host_target_loop_finished: "task.next.hostTargetLoopFinished",
+  host_target_loop_budget_exhausted: "task.next.hostTargetLoopBudgetExhausted",
+  host_run_cancelled: "task.next.hostRunCancelled",
+  inspect_host_target_loop_failure: "task.next.inspectHostTargetLoopFailure",
+  // Codes on the evidence path that previously reached the console as raw tokens.
+  continue_host_proof_loop: "task.next.continueHostProofLoop",
+  continue_with_evidence_only_finding: "task.next.continueWithEvidenceOnlyFinding",
+  establish_or_refute_auth_session_before_access_completion: "task.next.establishOrRefuteAuthSessionBeforeAccessCompletion",
+  call_stage1_prioritisation_with_mapped_items: "task.next.callStage1PrioritisationWithMappedItems",
+  remove_out_of_scope_work_orders: "task.next.removeOutOfScopeWorkOrders",
+  repair_l2_hypothesis_contract: "task.next.repairL2HypothesisContract",
+  close_with_unresolved_channels: "task.next.closeWithUnresolvedChannels",
+  retry_report_writer_after_reading_the_error: "task.next.retryReportWriterAfterReadingTheError",
 };
 
 /** The task records' next-step codes, for the shared next-action vocabulary. */

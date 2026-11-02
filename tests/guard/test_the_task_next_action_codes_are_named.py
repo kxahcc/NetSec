@@ -280,7 +280,8 @@ def _value_constants(node: ast.AST) -> list[str]:
     """The codes a value can be: branches, not conditions; an f-string contributes its head.
 
     An f-string value is ``code:detail`` -- the head must be a code and the tail is a fact the
-    words may use.  Its literal fragments are not values on their own.
+    words may use.  Its literal fragments are not values on their own.  A local
+    ``{mode: code}.get(mode)`` table is another branch expression: every value is publishable.
     """
 
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -305,6 +306,17 @@ def _value_constants(node: ast.AST) -> list[str]:
         if not head.strip():
             return ["<f-string with no leading code>"]
         return [head.split(":")[0].strip() or "<f-string with no leading code>"]
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and isinstance(node.func.value, ast.Dict)
+    ):
+        return [
+            value
+            for item in node.func.value.values
+            for value in _value_constants(item)
+        ]
     return []
 
 
@@ -431,7 +443,6 @@ RUN_LANGUAGE_NEXT_ACTIONS = frozenset(
         "Continue the LLM tool loop with compact observations.",
         "Emit a verdict for every channel: confirmed (proof ref + bound evidence), refuted (refuted_refs + negative evidence), or downgrade_to_evidence_only:<channel-id>:reason=<why>; do not skip any channel.",
         "Emit one judgement per pending channel: channel_id (or channel), class, status (accepted/needs_evidence/refuted/inconclusive), evidence (target-bound ids), and one reason. When the evidence is thin, say needs_evidence and name what is missing.",
-        "Emit one work_order per handed-off channel naming the validation tool and required mode.",
         "Emit only the attack_paths JSON contract (path_id/title/chain/validation_sequence).",
         "Emit only the validation_results JSON contract (verdict/evidence_ref_ids).",
         "Enter steering guidance in the conversation and continue; it will be included in the next Worker context.",

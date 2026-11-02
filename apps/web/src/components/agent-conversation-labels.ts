@@ -392,6 +392,7 @@ export function phaseLabel(value: string | null | undefined, L: (keyOrZh: string
     web_surface_assessment: L("generated.webApiSurfaceAssessment"),
     web_surface_coverage: L("generated.webApiSurfaceReview"),
     target_selection: L("generated.targetSelection"),
+    stage1_summary: L("generated.evidenceSummary"),
     stage2_handoff: L("generated.hostHandoff"),
     host_handoff: L("generated.hostHandoff"),
     host_pentest: L("generated.hostPentest"),
@@ -460,6 +461,7 @@ export function roleLabel(value: string | null | undefined, L: (keyOrZh: string,
     skill_distiller: "Skill Distiller",
     skill_reviewer: L("generated.skillReviewer"),
     evidence_judge: "Evidence Judge",
+    report_writer: L("settings.role.report_writer.label"),
   };
   return labels[value || ""] || cleanText(value || "-");
 }

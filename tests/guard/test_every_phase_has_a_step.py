@@ -74,6 +74,16 @@ def test_every_returned_phase_has_a_journey_step() -> None:
     assert missing == [], f"no journey step for: {missing}"
 
 
+def test_every_journey_phase_has_a_label() -> None:
+    """The step table includes event-derived phases the flow endpoint need not return."""
+
+    source = LABELS_TS.read_text(encoding="utf-8")
+    steps = _object_keys(source, "const JOURNEY_STAGE_BY_PHASE")
+    labels = _object_keys(source, "export function phaseLabel")
+    missing = sorted(steps - labels)
+    assert missing == [], f"a journey phase would print its raw token: {missing}"
+
+
 def test_the_scan_is_not_vacuous() -> None:
     """Both halves are exercised on planted sources, so an empty parse cannot pass."""
 

@@ -19,6 +19,7 @@ from agent.core.tool_registry import ToolRegistry
 from agent.core.tool_call import provider_tool_function_name
 
 from .evidence_replay import verify_judgements
+from .event_emitter import emit_control_plane_event
 from .judgement_self_review import apply_self_review_gate
 from .tool_capabilities import AgentToolCapabilityCatalog
 
@@ -35,7 +36,7 @@ def build_host_target_event_emitter(
         payload: dict[str, Any],
         state: HostTargetLoopState,
     ) -> Any:
-        return store.append_event(
+        return emit_control_plane_event(store,
             state.engagement_id,
             event_type=event_type,
             actor=actor,
