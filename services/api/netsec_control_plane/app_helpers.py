@@ -170,6 +170,7 @@ from netsec_web_intel_agent import (
 )
 
 from .agent_actions import (
+    _normalize_runtime_category,
     collect_agent_action_candidates,
 )
 
@@ -2947,7 +2948,9 @@ def _actionable_agent_action_candidates(
             str(candidate.conversation_id or ""),
             source_run_id,
             str(candidate.action_type or ""),
-            str(updates.get("runtime.blocker_category") or ""),
+            _normalize_runtime_category(
+                str(updates.get("runtime.blocker_category") or "")
+            ),
         )
         if source_run_id and key in seen_actionable:
             continue
