@@ -14928,6 +14928,55 @@ def _host_report_recovery_completed(event_dicts: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _current_open_report_at_source(
+    report: EngagementReportResponse,
+    *,
+    active_store: Any,
+) -> tuple[EngagementReportResponse, Any] | None:
+    """Reuse an open revision when its factual source is still current.
+
+    Results and audit authoring are independent model calls.  If one landed and
+    the other failed, retrying the whole writer used to pay for both again.  A
+    matching ``source_sha256`` means the existing body was authored from the
+    same facts and can be carried forward while only the missing kind is
+    regenerated.
+    """
+
+    try:
+        lifecycle = _report_lifecycle_projection(
+            engagement_id=report.engagement_id,
+            mission_id=report.mission_id,
+            conversation_id=report.conversation_id,
+            document_id=report.document_id,
+            active_store=active_store,
+        )
+    except Exception:  # noqa: BLE001 - cache reuse is optional
+        return None
+    open_revisions = sorted(
+        (
+            revision
+            for revision in lifecycle.revisions
+            if revision.status in {"draft", "in_review"}
+        ),
+        key=lambda revision: revision.revision,
+        reverse=True,
+    )
+    for revision in open_revisions:
+        try:
+            persisted = _report_snapshot_by_id(
+                revision.report_id,
+                active_store=active_store,
+            )
+        except Exception:  # noqa: BLE001
+            continue
+        if (
+            persisted.markdown.strip()
+            and persisted.source_sha256 == report.source_sha256
+        ):
+            return persisted, revision
+    return None
+
+
 def _run_report_writer(
     engagement_id: str,
     actor_id: str = "system",
@@ -15078,38 +15127,66 @@ def _run_report_writer(
         response_language=response_language,
         report_kind="audit", runtime=runtime
     )
+    reused_results = _current_open_report_at_source(
+        results_report,
+        active_store=runtime.active_store,
+    )
+    reused_audit = _current_open_report_at_source(
+        audit_report,
+        active_store=runtime.active_store,
+    )
 
-    results_markdown = ""
-    audit_markdown = ""
+    results_markdown = (
+        reused_results[0].markdown
+        if reused_results is not None
+        else ""
+    )
+    audit_markdown = (
+        reused_audit[0].markdown
+        if reused_audit is not None
+        else ""
+    )
     writer_usage_sink = _hook_sink(runtime.active_store, engagement_id, actor_id)
-    try:
-        results_markdown = _report_writer_full_markdown(
-            provider,
-            dossier,
-            "results",
-            response_language=response_language,
-            usage_sink=writer_usage_sink,
-            provider_name=str(status.provider or ""),
-            model_name=str(status.model or ""),
+    if reused_results is not None:
+        results_note = (
+            "Report Writer Agent reused the current results report "
+            "(same factual source)."
         )
-        results_note = "Report Writer Agent generated full results report (LLM)."
-    except Exception as exc:  # noqa: BLE001
-        print(f"[report-writer] results LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
-        results_note = "Report Writer deterministic fallback (results LLM generation failed); fact-only structured report."
-    try:
-        audit_markdown = _report_writer_full_markdown(
-            provider,
-            dossier,
-            "audit",
-            response_language=response_language,
-            usage_sink=writer_usage_sink,
-            provider_name=str(status.provider or ""),
-            model_name=str(status.model or ""),
+    else:
+        try:
+            results_markdown = _report_writer_full_markdown(
+                provider,
+                dossier,
+                "results",
+                response_language=response_language,
+                usage_sink=writer_usage_sink,
+                provider_name=str(status.provider or ""),
+                model_name=str(status.model or ""),
+            )
+            results_note = "Report Writer Agent generated full results report (LLM)."
+        except Exception as exc:  # noqa: BLE001
+            print(f"[report-writer] results LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
+            results_note = "Report Writer deterministic fallback (results LLM generation failed); fact-only structured report."
+    if reused_audit is not None:
+        audit_note = (
+            "Report Writer Agent reused the current audit report "
+            "(same factual source)."
         )
-        audit_note = "Report Writer Agent generated full audit report (LLM)."
-    except Exception as exc:  # noqa: BLE001
-        print(f"[report-writer] audit LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
-        audit_note = "Report Writer deterministic fallback (audit LLM generation failed); fact-only structured report."
+    else:
+        try:
+            audit_markdown = _report_writer_full_markdown(
+                provider,
+                dossier,
+                "audit",
+                response_language=response_language,
+                usage_sink=writer_usage_sink,
+                provider_name=str(status.provider or ""),
+                model_name=str(status.model or ""),
+            )
+            audit_note = "Report Writer Agent generated full audit report (LLM)."
+        except Exception as exc:  # noqa: BLE001
+            print(f"[report-writer] audit LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
+            audit_note = "Report Writer deterministic fallback (audit LLM generation failed); fact-only structured report."
     # A kind whose model call produced nothing persists **nothing**.  A report body is the
     # model's: the platform has no body to fall back to, and the old
     # deterministic fallback persisted a platform-assembled file, which made a template the
@@ -15117,32 +15194,38 @@ def _run_report_writer(
     # yet" -- which the console and the export both say.
     results_draft = audit_draft = None
     if results_markdown.strip():
-        results_report = _report_with_full_markdown(results_report, results_markdown)
-        results_draft = _create_persisted_report_draft(
-            results_report,
-            actor_id=actor_id,
-            note=results_note,
-            attach_narrative=False,
-            active_model_config_store=runtime.active_model_config_store,
-            active_settings=runtime.active_settings,
-            active_store=runtime.active_store,
-        )
+        if reused_results is not None:
+            results_report, results_draft = reused_results
+        else:
+            results_report = _report_with_full_markdown(results_report, results_markdown)
+            results_draft = _create_persisted_report_draft(
+                results_report,
+                actor_id=actor_id,
+                note=results_note,
+                attach_narrative=False,
+                active_model_config_store=runtime.active_model_config_store,
+                active_settings=runtime.active_settings,
+                active_store=runtime.active_store,
+            )
     else:
         print(
             f"[report-writer] no model-authored results report for {engagement_id}; nothing persisted",
             flush=True,
         )
     if audit_markdown.strip():
-        audit_report = _report_with_full_markdown(audit_report, audit_markdown)
-        audit_draft = _create_persisted_report_draft(
-            audit_report,
-            actor_id=actor_id,
-            note=audit_note,
-            attach_narrative=False,
-            active_model_config_store=runtime.active_model_config_store,
-            active_settings=runtime.active_settings,
-            active_store=runtime.active_store,
-        )
+        if reused_audit is not None:
+            audit_report, audit_draft = reused_audit
+        else:
+            audit_report = _report_with_full_markdown(audit_report, audit_markdown)
+            audit_draft = _create_persisted_report_draft(
+                audit_report,
+                actor_id=actor_id,
+                note=audit_note,
+                attach_narrative=False,
+                active_model_config_store=runtime.active_model_config_store,
+                active_settings=runtime.active_settings,
+                active_store=runtime.active_store,
+            )
     else:
         print(
             f"[report-writer] no model-authored audit report for {engagement_id}; nothing persisted",
@@ -15291,7 +15374,13 @@ def _run_report_writer(
         for item in mission_report_ids
         if str(item.get("results_report_id") or "").strip()
     )
+    mission_audit_report_ids = tuple(
+        str(item.get("audit_report_id") or "")
+        for item in mission_report_ids
+        if str(item.get("audit_report_id") or "").strip()
+    )
     has_results_report = results_draft is not None or bool(mission_results_report_ids)
+    has_audit_report = audit_draft is not None or bool(mission_audit_report_ids)
     event_payload = {
         "schema_version": "netsec.report_writer/3",
         # Empty means "the model produced no body for this kind", which is a fact the reader
@@ -15319,6 +15408,26 @@ def _run_report_writer(
             "engagement_id": engagement_id,
             "results_report_id": "",
             "audit_report_id": event_payload["audit_report_id"],
+            "mission_report_ids": mission_report_ids,
+        }
+    if not has_audit_report:
+        emit_control_plane_event(runtime.active_store,
+            engagement_id,
+            event_type="agent_runtime.report_writer_deferred",
+            actor=actor_id,
+            payload={
+                **event_payload,
+                "reason": "report_writer_audit_body_missing",
+                "blockers": ["report_writer_audit_body_missing"],
+            },
+        )
+        return {
+            "status": "deferred",
+            "reason": "report_writer_audit_body_missing",
+            "blockers": ["report_writer_audit_body_missing"],
+            "engagement_id": engagement_id,
+            "results_report_id": event_payload["results_report_id"],
+            "audit_report_id": "",
             "mission_report_ids": mission_report_ids,
         }
     emit_control_plane_event(runtime.active_store,

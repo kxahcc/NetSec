@@ -97,3 +97,110 @@ def test_empty_model_output_is_deferred_not_completed(monkeypatch) -> None:
     assert result["blockers"] == ["report_writer_model_body_missing"]
     assert emitted[-1] == "agent_runtime.report_writer_deferred"
     assert "agent_runtime.report_writer_completed" not in emitted
+
+
+def test_results_cannot_be_called_complete_when_audit_is_missing(
+    monkeypatch,
+) -> None:
+    emitted: list[str] = []
+    generated_kinds: list[str] = []
+
+    monkeypatch.setattr(app_module, "_load_report_language", lambda: "zh-CN")
+    monkeypatch.setattr(
+        app_module,
+        "_benchmark_proof_submission",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_report_writer_dossier",
+        lambda *args, **kwargs: {},
+    )
+    report = SimpleNamespace(
+        engagement_id="eng-report-partial",
+        mission_id="",
+        conversation_id="",
+        document_id="reportdoc-test",
+        source_sha256="same-source",
+        report_id="reportdoc-test:r1",
+        markdown="",
+    )
+    monkeypatch.setattr(
+        app_module,
+        "current_engagement_report",
+        lambda *args, **kwargs: report,
+    )
+
+    def _generate(_provider, _dossier, kind, **_kwargs):
+        generated_kinds.append(kind)
+        if kind == "results":
+            return "# Results\n\nmodel-authored body"
+        raise RuntimeError("audit contract failed")
+
+    monkeypatch.setattr(app_module, "_report_writer_full_markdown", _generate)
+    monkeypatch.setattr(
+        app_module,
+        "_report_with_full_markdown",
+        lambda result, _markdown: result,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_create_persisted_report_draft",
+        lambda _report, **kwargs: SimpleNamespace(
+            report_id="reportdoc-results:r1",
+            document_id="reportdoc-results",
+        ),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_supersede_legacy_template_revisions",
+        lambda **kwargs: None,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "current_mission_projection",
+        lambda *args, **kwargs: SimpleNamespace(missions=()),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "emit_control_plane_event",
+        lambda *args, event_type, **kwargs: emitted.append(str(event_type)),
+    )
+
+    runtime = SimpleNamespace(
+        active_store=_Store(),
+        active_model_config_store=SimpleNamespace(
+            get_role_status=lambda _role: SimpleNamespace(
+                configured=True,
+                provider="test",
+                base_url="",
+                api_path="/chat/completions",
+                model="test-model",
+                auth_env="",
+                backend="litellm",
+                max_output_tokens=8192,
+            ),
+            secret_environment=lambda: {},
+        ),
+        active_channel_journal_store=SimpleNamespace(),
+        active_settings=SimpleNamespace(),
+        active_subagent_fanout_policy=None,
+        report_writer_single_flight_guard=SimpleNamespace(),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "build_provider",
+        lambda _config: SimpleNamespace(),
+    )
+
+    result = app_module._run_report_writer(
+        "eng-report-partial",
+        runtime=runtime,
+        include_missions=False,
+    )
+
+    assert generated_kinds == ["results", "audit"]
+    assert result["status"] == "deferred"
+    assert result["blockers"] == ["report_writer_audit_body_missing"]
+    assert emitted[-1] == "agent_runtime.report_writer_deferred"
+    assert "agent_runtime.report_writer_completed" not in emitted
