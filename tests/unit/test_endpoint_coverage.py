@@ -134,6 +134,34 @@ def test_tool_output_links_are_discovered_endpoints() -> None:
     assert "http://app.test:8080/vulnerabilities/xss_d" in discovered
 
 
+def test_xml_namespace_urls_do_not_become_the_relative_link_base() -> None:
+    event = SimpleNamespace(
+        event_type="agent_runtime.tool_call_completed",
+        payload={
+            "tool_id": "kali_bash_exec",
+            "summary": (
+                '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
+                '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
+                '<html xmlns="http://www.w3.org/1999/xhtml">'
+                '<link rel="stylesheet" href="dvwa/css/login.css">'
+            ),
+            "metadata": {
+                "arguments_preview": {
+                    "command": "curl http://app.test:8080/login.php",
+                }
+            },
+        },
+    )
+
+    coverage = build_endpoint_coverage(_assessment(), events=(event,))
+    discovered = {
+        canonical_endpoint(item) for item in coverage["unprobed"]
+    }
+
+    assert "http://app.test:8080/dvwa/css/login.css" in discovered
+    assert not any("w3.org" in item for item in discovered)
+
+
 def test_unprobed_list_is_bounded_but_the_count_is_not() -> None:
     paths = tuple(f"/p{index}/" for index in range(75))
     coverage = build_endpoint_coverage(_assessment(observed_paths=paths), events=())

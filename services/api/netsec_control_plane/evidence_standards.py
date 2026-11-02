@@ -174,6 +174,13 @@ def evaluate(
     """
 
     got = frozenset(_tuple_of_strings(shapes))
+    effective_shapes = set(got)
+    if "impact_readback" in effective_shapes:
+        # A target-origin impact readback is a stronger instance of a normal
+        # readback.  Keeping the two lexically unrelated made the Judge accept
+        # command injection while the completion projection immediately marked
+        # the same verdict insufficient (r33).
+        effective_shapes.add("readback")
     try:
         standard = standard_for(claim_class)
     except EvidenceStandardsError:
@@ -208,7 +215,7 @@ def evaluate(
         # the status, so report it as unsatisfied for *acceptance*.
         return StandardVerdict(standard=standard, satisfied=False)
     needs_shape = bool(standard.required_shapes) and not (
-        got & set(standard.required_shapes)
+        effective_shapes & set(standard.required_shapes)
     )
     needs_declared = standard.requires_declared_shape and not declared_shape
     needs_sensitivity = (

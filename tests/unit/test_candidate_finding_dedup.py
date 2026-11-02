@@ -304,6 +304,9 @@ def test_class_knowledge_lives_in_one_module() -> None:
     assert class_alias("unrestricted_file_upload") == "file_upload"
     assert class_alias("sensitive_file_exposure") == "info_disclosure"
     assert class_alias("weak_authentication") == "auth"
+    assert class_alias("weak_password_policy") == "default_credentials"
+    assert class_alias("sensitive_interface_exposure") == "info_disclosure"
+    assert class_alias("exposed_sensitive_file") == "info_disclosure"
     assert class_alias("other:known_cve") == "known_cve"
     assert class_alias("other:apache_detect") == "other:apache_detect"
     # A product's module name is not a generic spelling of a class and must not

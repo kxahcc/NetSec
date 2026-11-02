@@ -330,6 +330,21 @@ def test_shapes_the_model_was_told_about_are_not_rejected() -> None:
     assert MISSING_EVIDENCE_SHAPE_UNRECOGNIZED in unexplained_record.missing
 
 
+def test_impact_readback_satisfies_a_readback_requirement() -> None:
+    from netsec_control_plane.evidence_standards import evaluate
+
+    verdict = evaluate(
+        claim_class="command_injection",
+        shapes=("impact_readback",),
+        declared_shape=True,
+        has_sensitivity_basis=True,
+    )
+
+    assert verdict.satisfied is True
+    assert verdict.standard is not None
+    assert verdict.standard.claim_class == "command_injection"
+
+
 def test_the_verdict_contract_offers_the_vocabulary_the_judge_checks() -> None:
     """r25 (2026-09-20): the verdict prompt carried its *own* shape list, including
     ``error_signature``, which the judge's table does not know and which the vocabulary

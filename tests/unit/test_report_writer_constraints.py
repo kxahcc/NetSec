@@ -35,6 +35,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _count_finding_entries,
     _count_listed_items,
     _coverage_gaps,
+    _host_target_report_readiness,
     _report_section_body,
     _report_writer_full_markdown,
 )
@@ -94,6 +95,34 @@ class _FakeProvider:
 def test_section_body_stops_at_the_next_heading() -> None:
     markdown = "## 漏洞发现\nbody\n\n## 修复建议汇总\nother\n"
     assert _report_section_body(markdown, "## 漏洞发现").strip() == "body"
+
+
+def test_host_report_readiness_uses_only_the_host_target_workboard() -> None:
+    events = [
+        {
+            "event_type": "host.session.finished",
+            "payload": {
+                "obligations": {
+                    "obligation:sqli": {
+                        "id": "obligation:sqli",
+                        "status": "accepted",
+                    }
+                }
+            },
+        }
+    ]
+
+    assert _host_target_report_readiness(events) == (True, ())
+
+    events[0]["payload"]["obligations"]["obligation:open"] = {
+        "id": "obligation:open",
+        "status": "pending",
+    }
+    assert _host_target_report_readiness(events) == (
+        False,
+        ("obligation:open",),
+    )
+    assert _host_target_report_readiness([]) is None
 
 
 def test_counts_are_wording_independent() -> None:

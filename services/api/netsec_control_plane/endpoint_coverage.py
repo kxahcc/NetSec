@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Iterable, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from netsec_v2_contracts import canonical_endpoint, endpoint_origin
 
@@ -60,6 +60,9 @@ _CAPABILITY_PROBE_SKIPPED_OUTCOMES = frozenset({"skipped", "not_run", "blocked"}
 # canonical form.
 _URL_RE = re.compile(r"https?://[^\s'\"<>)\]},;|\\]+", re.IGNORECASE)
 _HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_DOCUMENT_NAMESPACE_ORIGINS = frozenset(
+    {"http://www.w3.org", "https://www.w3.org"}
+)
 
 # Structured places a request target may hide inside a tool-call payload.
 # Deliberately conservative: only fields that *are* the request target count.
@@ -118,6 +121,35 @@ def _target_strings(payload: Mapping[str, Any]) -> Iterable[str]:
             stack.extend(node)
 
 
+def _is_document_namespace_url(value: str) -> bool:
+    """XML/XHTML namespace and DTD URLs describe markup, not target endpoints."""
+
+    text = str(value or "").strip().lower()
+    return any(
+        text.startswith(origin + "/")
+        for origin in _DOCUMENT_NAMESPACE_ORIGINS
+    )
+
+
+def _trusted_origin(payload: Mapping[str, Any], absolute: Sequence[str]) -> str:
+    """Prefer a structured request target over URLs embedded in response markup."""
+
+    for text in _target_strings(payload):
+        for value in _URL_RE.findall(str(text)):
+            if _is_document_namespace_url(value):
+                continue
+            origin = _origin_of(value)
+            if origin:
+                return origin
+    for value in absolute:
+        if _is_document_namespace_url(value):
+            continue
+        origin = _origin_of(value)
+        if origin:
+            return origin
+    return ""
+
+
 def _observed_endpoints_from_events(events: Iterable[Any]) -> dict[str, str]:
     """Endpoints observed in tool output, including relative HTML links.
 
@@ -145,15 +177,18 @@ def _observed_endpoints_from_events(events: Iterable[Any]) -> dict[str, str]:
             pass
         blob = "\n".join(texts)
         absolute = _URL_RE.findall(blob)
-        origin = next((_origin_of(value) for value in absolute if _origin_of(value)), "")
+        origin = _trusted_origin(payload, absolute)
 
         def _add(value: str) -> None:
+            if _is_document_namespace_url(value):
+                return
             canonical = canonical_endpoint(value)
             if canonical and canonical not in found:
                 found[canonical] = value
 
         for value in absolute:
-            _add(value)
+            if not origin or _origin_of(value) == origin:
+                _add(value)
         for value in _HREF_RE.findall(blob):
             text = str(value or "").strip()
             if not text or text.startswith(("#", "mailto:", "javascript:", "tel:")):

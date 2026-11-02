@@ -324,6 +324,7 @@ from .reporting import (
     build_engagement_report,
     build_report_writer_workspace_context,
     _host_validation_findings,
+    _latest_host_obligation_rows,
     create_report_draft,
     evidence_number_map_for,
     report_lifecycle_revision,
@@ -14985,6 +14986,29 @@ def _current_open_report_at_source(
     return None
 
 
+def _host_target_report_readiness(
+    events: Sequence[dict[str, Any]],
+) -> tuple[bool, tuple[str, ...]] | None:
+    """Host-lane completion status, or ``None`` when no target board exists."""
+
+    _payload, rows = _latest_host_obligation_rows(events)
+    if not rows:
+        return None
+    terminal = {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+    }
+    open_ids = tuple(
+        str(row.get("id") or row.get("obligation_id") or "")
+        for row in rows
+        if str(row.get("status") or "pending").strip().lower()
+        not in terminal
+    )
+    return not open_ids, open_ids
+
+
 def _run_report_writer(
     engagement_id: str,
     actor_id: str = "system",
@@ -15014,7 +15038,24 @@ def _run_report_writer(
                     event_dicts.append(event.model_dump(mode="json"))
                 elif isinstance(event, dict):
                     event_dicts.append(dict(event))
-            advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
+            host_readiness = _host_target_report_readiness(event_dicts)
+            if host_readiness is not None:
+                ready, open_host_ids = host_readiness
+                if not ready:
+                    return {
+                        "status": "blocked",
+                        "engagement_id": engagement_id,
+                        "reason": "completion_invariant_not_met",
+                        "retryable": False,
+                        "blockers": list(open_host_ids[:20]),
+                    }
+                # A completed target-level Host session owns its completion
+                # invariant.  Stage-1 candidate hypotheses remain visible
+                # coverage gaps, but they are not work the Host report writer
+                # may silently verify or use to block the Host result.
+                advisory = {"ready": True, "blockers": [], "registration_problems": []}
+            else:
+                advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
             if not advisory["ready"] and advisory.get("registration_problems"):
                 return {
                     "status": "blocked",
