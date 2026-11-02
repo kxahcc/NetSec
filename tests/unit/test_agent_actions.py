@@ -295,3 +295,75 @@ def test_host_operator_gate_still_requires_user() -> None:
         metadata={"failure_category": "operator_gate"},
     )
     assert _runtime_requires_user_confirmation(task, "operator_gate", "blocked", {"failure_category": "operator_gate"}) is True
+
+
+def test_retry_failures_on_one_host_run_render_as_one_current_action() -> None:
+    from netsec_control_plane.app_helpers import _actionable_agent_action_candidates
+
+    store = _FakeStore()
+    for index in (1, 2):
+        task = AgentRuntimeTask(
+            task_id=f"resume.host.{index}",
+            engagement_id="eng-test",
+            mission_id="mission-1",
+            conversation_id="conversation-host",
+            graph_run_id="graph-host",
+            agent_role="host_pentest",
+            title="Resume Host target session",
+            objective="continue",
+            worker_kind="host_pentest",
+            status="failed",
+            phase="observe",
+            host_run_id="host-run-1",
+            metadata={
+                "failure_category": "host_target_loop_failed",
+                "failure_attribution": {
+                    "category": "host_target_loop_failed"
+                },
+            },
+        )
+        report = _report(
+            status="failed",
+            summary=f"attempt {index} failed",
+            blockers=("inspect_host_target_checkpoint",),
+            metadata={
+                "failure_category": "host_target_loop_failed",
+                "failure_attribution": {
+                    "category": "host_target_loop_failed"
+                },
+            },
+        ).model_copy(
+            update={
+                "event_id": f"ev-report-{index}",
+                "payload": {
+                    **_report(
+                        status="failed",
+                        summary=f"attempt {index} failed",
+                        blockers=("inspect_host_target_checkpoint",),
+                        metadata={
+                            "failure_category": "host_target_loop_failed",
+                            "failure_attribution": {
+                                "category": "host_target_loop_failed"
+                            },
+                        },
+                    ).payload,
+                    "report_id": f"report-{index}",
+                    "task_id": task.task_id,
+                },
+            }
+        )
+        append_runtime_worker_report_action_candidates(
+            store,
+            "eng-test",
+            task,
+            report,
+            actor="agent_action_planner",
+        )
+
+    candidates = _actionable_agent_action_candidates(
+        "eng-test",
+        collect_agent_action_candidates(store.list_events("eng-test")),
+    )
+
+    assert len(candidates) == 1
+    assert candidates[0].source_run_id == "host-run-1"
