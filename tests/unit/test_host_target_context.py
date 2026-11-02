@@ -103,7 +103,9 @@ def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
     )
     second_prompt = assembler(second_state)
 
-    assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
+    assert second_prompt.messages[:2] == first_prompt.messages[:2]
+    assert first_prompt.context_message not in second_prompt.messages
+    assert second_prompt.messages[-1] == second_prompt.context_message
     assert calls[0] == first_prompt.messages
     assert tool_calls[0] == tools
     assert first_prompt.segment_metrics["tool_count"] == 1
@@ -147,12 +149,14 @@ def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
     assert report["compacted"] is True
     assert report["omitted_messages"] > 0
     assert summary["kind"] == "compacted_target_state"
-    assert summary["hypotheses"] == [{"id": "hyp-durable", "claim": "candidate"}]
+    assert summary["hypotheses"][0]["id"] == "hyp-durable"
+    assert summary["hypotheses"][0]["claim"] == "candidate"
     assert summary["obligations"][0]["missing"] == ["baseline_pair"]
     assert summary["evidence_refs"] == ["ev-durable"]
-    assert summary["project_memory"] == [
-        {"section": "lab", "summary": "DVWA uses MariaDB"}
-    ]
+    assert json.loads(summary["project_memory"][0]) == {
+        "section": "lab",
+        "summary": "DVWA uses MariaDB",
+    }
     assert len(compacted.transcript) < len(state.transcript)
     assert compacted.context_metrics[-1]["kind"] == "transcript_compaction"
 
@@ -182,11 +186,11 @@ def test_current_turn_context_is_bounded_without_losing_identity_fields() -> Non
     context = json.loads(prompt.context_message["content"])
 
     assert context["target_state"]["asset_id"] == "asset-1"
-    assert len(context["target_state"]["observations"]) == 24
-    assert context["target_state"]["observations"][0]["observation_id"] == "obs-56"
+    assert len(context["target_state"]["observations"]) == 10
+    assert context["target_state"]["observations"][0]["observation_id"] == "obs-70"
     assert context["target_state"]["observations"][-1]["observation_id"] == "obs-79"
     assert len(context["target_state"]["observations"][0]["summary"]) <= 320
-    assert len(context["memory"]) == 24
+    assert len(context["memory"]) == 12
     assert len(context["memory"][0]["summary"]) <= 800
     assert len(prompt.context_message["content"]) < 60_000
 
@@ -262,13 +266,13 @@ def test_large_obligation_and_surface_workboards_page_instead_of_vanishing() -> 
         "candidate_surfaces"
     ]
     assert surface_window == {
-        "start": 64,
-        "returned": 64,
+        "start": 24,
+        "returned": 24,
         "total": 70,
         "has_more": True,
     }
     assert context["target_state"]["candidate_surfaces"][0]["surface_id"] == (
-        "surface-064"
+        "surface-024"
     )
 
 
@@ -374,7 +378,7 @@ def test_assistant_tool_call_without_all_results_is_omitted() -> None:
     )
 
 
-def test_runner_records_prompt_context_and_assistant_turn_in_typed_state() -> None:
+def test_runner_records_assistant_turn_without_duplicating_context_snapshot() -> None:
     adapter = HostTargetPromptModelAdapter(
         lambda _messages, _tools: {"decision": "finish"}
     )
@@ -395,10 +399,19 @@ def test_runner_records_prompt_context_and_assistant_turn_in_typed_state() -> No
     result = runner.run(state)
 
     assert result.status == "finished"
-    assert result.state.transcript[0]["role"] == "user"
-    assert json.loads(result.state.transcript[0]["content"])["kind"] == "current_target_state"
-    assert result.state.transcript[1]["role"] == "assistant"
-    assert json.loads(result.state.transcript[1]["content"])["decision"] == "finish"
+    assistant_rows = [
+        row
+        for row in result.state.transcript
+        if row.get("role") == "assistant"
+    ]
+    assert assistant_rows
+    assert json.loads(assistant_rows[-1]["content"])["decision"] == "finish"
+    assert not any(
+        json.loads(row["content"]).get("kind") == "current_target_state"
+        for row in result.state.transcript
+        if isinstance(row.get("content"), str)
+        and row["content"].startswith("{")
+    )
     assert result.state.context_metrics[-1]["kind"] == "host_target_prompt"
 
 

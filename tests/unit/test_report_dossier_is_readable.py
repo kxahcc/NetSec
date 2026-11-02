@@ -154,6 +154,41 @@ def test_the_writer_sees_the_coverage_it_must_state() -> None:
     assert "obligation_open_count" not in blob, "an internal field name reached the model again"
 
 
+def test_the_writer_receives_host_judge_rows_not_only_benchmark_verdicts() -> None:
+    dossier = _dossier()
+    dossier["proof_channels"] = []
+    dossier["submission_rows"] = []
+    dossier["judgement_rows"] = [
+        {
+            "status": "accepted",
+            "category": "sqli",
+            "target": "http://target.test/item?id=1",
+            "proof_refs": ["ev-readback"],
+            "summary": "boolean differential and backend row readback",
+        },
+        {
+            "status": "refuted",
+            "category": "info_disclosure",
+            "target": "http://target.test/phpinfo.php",
+            "proof_refs": ["ev-control"],
+            "summary": "anonymous control redirected to login",
+        },
+    ]
+    dossier["evidence_number_map"] = {
+        "ev-readback": 3,
+        "ev-control": 7,
+    }
+
+    readable = _readable_results_dossier(dossier)
+    rows = readable["判定反馈"]
+
+    assert rows[0]["判定"] == "接受"
+    assert rows[0]["证据"] == "证据 3"
+    assert rows[1]["判定"] == "否定"
+    assert rows[1]["目标"] == "http://target.test/phpinfo.php"
+    assert "claims" not in json.dumps(rows, ensure_ascii=False).lower()
+
+
 def test_the_prompt_forbids_calling_a_partial_run_complete() -> None:
     """A writing rule the model needs: 155 undecided obligations is not 'all complete'."""
 

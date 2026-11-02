@@ -633,6 +633,44 @@ def build_report_writer_workspace_context(
         entry for entry in state.journal
         if entry.get("source") == "evidence_judgement_projection"
     ]
+    host_payload, host_obligations = _latest_host_obligation_rows(event_dicts)
+    host_claim_ids = {
+        str(
+            row.get("id")
+            or row.get("obligation_id")
+            or row.get("claim_id")
+            or ""
+        )
+        for row in host_obligations
+        if str(
+            row.get("id")
+            or row.get("obligation_id")
+            or row.get("claim_id")
+            or ""
+        )
+    }
+    judgement_ledger = ledger_for_events_cached(
+        engagement_id,
+        tuple(event_dicts),
+    )
+    host_judgement_summary = [
+        {
+            "evidence_id": evidence_id,
+            "status": str(record.status or ""),
+            "validation_depth": str(record.depth or ""),
+            "reason": str(record.reason or "")[:220],
+            "claim_id": claim_id,
+            "claim_class": str(record.claim_class or ""),
+            "target": str(record.target or ""),
+        }
+        for claim_id, record in judgement_ledger.records.items()
+        if claim_id in host_claim_ids
+        for evidence_id in (
+            str(record.evidence_refs[0])
+            if record.evidence_refs
+            else ""
+        ,)
+    ]
     coverage_readings = _writer_coverage_readings(
         ledger=None,
         events=event_dicts,
@@ -663,7 +701,10 @@ def build_report_writer_workspace_context(
         "coverage_readings": coverage_readings,
         "evidence_count": len(state.evidence),
         "evidence": evidence_rows[:max_evidence],
-        "evidence_judgement_count": len(judgement_entries),
+        "evidence_judgement_count": max(
+            len(judgement_entries),
+            len(host_judgement_summary),
+        ),
         "judgement_summary": [
             {
                 "evidence_id": str(entry.get("evidence_id") or ""),
@@ -672,7 +713,7 @@ def build_report_writer_workspace_context(
                 "reason": str(entry.get("reason") or "")[:220],
             }
             for entry in judgement_entries[:max_journal]
-        ],
+        ] + host_judgement_summary[:max_journal],
     }
 
 

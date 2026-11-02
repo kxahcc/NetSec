@@ -699,6 +699,8 @@ def test_report_writer_context_uses_latest_host_workboard() -> None:
     assert context["coverage_readings"]["host_target_terminal_status"] == "finished"
     assert context["coverage_readings"]["host_target_model_call_count"] == 4
     assert context["coverage_readings"]["host_target_tool_call_count"] == 7
+    assert context["evidence_judgement_count"] == 1
+    assert context["judgement_summary"][0]["claim_id"] == accepted_id
 
 
 def test_subagent_fanout_plan_endpoint_is_available_and_disabled_by_default() -> None:
