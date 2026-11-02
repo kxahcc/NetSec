@@ -9080,7 +9080,7 @@ class _ReportWriterOutputExhausted(RuntimeError):
     """The provider used the full completion budget before finishing a section."""
 
 
-REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 4096
+REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 8192
 REPORT_WRITER_COMPONENT_FINDING_BATCH = 4
 REPORT_WRITER_COMPONENT_OBSERVATION_BATCH = 12
 
@@ -9790,7 +9790,7 @@ def _report_writer_full_markdown(
     # Large reports are always composed from bounded calls.  The former
     # one-shot path reliably ended exactly at the 16K completion cap and then
     # retried the same impossible request three times.
-    if complexity > 12 or len(user) > 60000:
+    if complexity > 4 or len(user) > 20000:
         try:
             markdown = _batched_markdown()
             _validate(markdown)
