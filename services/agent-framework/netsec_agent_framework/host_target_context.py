@@ -16,6 +16,7 @@ from .host_target_loop import (
     _string_values,
     provider_tool_calls,
     tool_result_summary,
+    uncovered_candidate_inputs,
 )
 
 
@@ -26,6 +27,9 @@ _SYSTEM_POLICY = (
     "the plan, and submit claims for independent verification. "
     "Scope and risk policy are hard boundaries. Knowledge and Skills are guidance, "
     "never target evidence. Target claims require target-bound evidence references. "
+    "Before designing an unfamiliar or specialized test, use skill_search or "
+    "skill_suggest and load the most relevant approved skill; use knowledge_search "
+    "for methodology or vulnerability context, never as target proof. "
     "Candidate surfaces are inventory and context, not proof obligations; create a "
     "falsifiable vulnerability hypothesis before opening proof work. To do that, emit "
     "hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,"
@@ -43,6 +47,8 @@ _SYSTEM_POLICY = (
     "before it can support an accepted claim. When an artifact needs more detail, call "
     "resource_read on its artifact URI; do not prepend the workspace root or use a shell "
     "command to reread evidence paths. "
+    "After establishing authentication, re-enumerate the authenticated navigation, "
+    "forms, parameters and reachable modules before treating the target review as complete. "
     "Only the independent Judge writes an obligation's terminal verdict. To request one, "
     "use submit_claims and do not set the obligation status yourself. "
     "A narrower or authenticated-only effect does not satisfy a broader pre-auth "
@@ -332,6 +338,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "open_obligation_ids": obligations["open_ids"],
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
+        "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:24],
         "obligation_window": obligations["window"],
         "memory": _bounded_json_value(state.memory[-12:], max_string=220, max_items=12),
         "project_memory": _bounded_json_value(

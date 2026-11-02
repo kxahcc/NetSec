@@ -5266,6 +5266,14 @@ def _append_report_lifecycle_event(
     note: str = "",
     active_store,
 ) -> AgentEvent:
+    now = datetime.now(timezone.utc)
+    generated_at = report.generated_at
+    if generated_at.tzinfo is None:
+        generated_at = generated_at.replace(tzinfo=timezone.utc)
+    # A local clock serialized as UTC used to make a just-written draft appear
+    # hours in the future. Keep lifecycle ordering on the durable event clock.
+    if abs((generated_at - now).total_seconds()) > 300:
+        report = report.model_copy(update={"generated_at": now})
     lifecycle = report_lifecycle_revision(report)
     return emit_control_plane_event(active_store,
         report.engagement_id,
@@ -6456,13 +6464,18 @@ def build_current_engagement_agent_runtime(
     events: Any,
     lightweight: bool = False,
     prebuilt_explicit_tasks: tuple[AgentRuntimeTask, ...] | None = None,
- active_model_config_store) -> AgentRuntimeSnapshot:
+    active_model_config_store,
+) -> AgentRuntimeSnapshot:
+    try:
+        flow_model_provider = active_model_config_store.get_role_status("supervisor")
+    except ValueError:
+        flow_model_provider = None
     flow_state = _build_flow_state(
         engagement_id,
         assets=assets,
         assessment=assessment,
         host_runs=host_runs,
-        model_provider=None,
+        model_provider=flow_model_provider,
         events=events,
     )
     try:
@@ -9269,6 +9282,7 @@ def _report_writer_full_markdown(
             "- 过程概述：用一段中文说明目标、范围、Host 运行结果、模型/工具/token 总量、证据与审计规模；\n"
             "- 执行时间线：按“阶段汇总”事实逐条列出（阶段、推进次数、状态分布、耗时），不要暴露内部节点 id；\n"
             "- 模型与成本、工具调用统计：用 Markdown 表格呈现（阶段、模型调用、完成/失败、Token、缓存命中、工具调用）；\n"
+            "- 如事实中有 tool_activity_rows，按工具名称列出调用次数、状态和证据数；只有该列表为空时才可写“未提供工具级明细”；\n"
             "- 证据与产物、Host 运行记录：用可读表格/列表；Agent 动作用简短列表；\n"
             "- 只能使用提供的事实，不得编造指标；不得出现日志式堆砌或原始 JSON。\n"
             "- 禁止出现内部标识符：task_id、eng_、host_stage、reportdoc_、mission_、conversation_id、rpt_、artifact 绝对路径等。"
@@ -9286,6 +9300,8 @@ def _report_writer_full_markdown(
                 "## Process Overview\n## Execution Timeline\n## Model & Cost\n## Tool Usage Statistics\n"
                 "## Evidence & Artifacts\n## Host Run Records\n## Agent Actions & Audit Events\n\n"
                 "Only use the provided process facts; do not invent statistics, timelines, evidence, or actions. "
+                "If tool_activity_rows is present, summarize each tool's calls, status and evidence count; "
+                "only say tool-level detail is unavailable when that list is empty. "
                 "Never expose internal identifiers: task_id, eng_, host_stage, reportdoc_, mission_, conversation_id, rpt_, artifact absolute paths, etc."
             )
             user = "Complete process facts (generate the full process audit report from it):\n" + _json_dumps_readable(_readable_audit_dossier(dossier))
@@ -15275,6 +15291,8 @@ def _report_writer_dossier(
                         "category": str(item.get("category") or ""),
                         "target": str(item.get("target") or ""),
                         "parameter": str(item.get("parameter") or ""),
+                        "evidence_count": int(item.get("evidence_count") or 0),
+                        "evidence_refs": str(item.get("evidence_refs") or ""),
                         "verdict": str(item.get("verdict") or ""),
                         "next_step": str(item.get("next_step") or ""),
                     }
@@ -15385,6 +15403,56 @@ def _report_writer_dossier(
     # rendered from that same map.  Recomputing it here made a second copy that could drift
     # from the rendered one; the writer and the document now share one number space.
     evidence_number_map = dict(results.evidence_number_map)
+    tool_activity: dict[tuple[str, str], dict[str, Any]] = {}
+    seen_tool_calls: set[str] = set()
+    for event in runtime.active_store.list_events(engagement_id):
+        event_type = str(getattr(event, "event_type", "") or "")
+        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
+        if event_type == "agent_runtime.tool_call_completed":
+            tool_id = str(payload.get("tool_id") or "")
+            call_id = str(payload.get("tool_call_id") or "")
+            status = str(payload.get("status") or "completed")
+            evidence_count = len(tuple(getattr(event, "evidence_refs", ()) or ()))
+            if tool_id and (not call_id or call_id not in seen_tool_calls):
+                if call_id:
+                    seen_tool_calls.add(call_id)
+                row = tool_activity.setdefault(
+                    (tool_id, status),
+                    {
+                        "tool": tool_id,
+                        "status": status,
+                        "calls": 0,
+                        "evidence_refs": 0,
+                    },
+                )
+                row["calls"] += 1
+                row["evidence_refs"] += evidence_count
+        elif event_type == "host.tool_batch.completed":
+            for result in payload.get("recent_results") or ():
+                if not isinstance(result, dict):
+                    continue
+                tool_id = str(result.get("tool_id") or "")
+                call_id = str(result.get("call_id") or result.get("envelope_id") or "")
+                status = str(result.get("status") or "")
+                if not tool_id or (call_id and call_id in seen_tool_calls):
+                    continue
+                if call_id:
+                    seen_tool_calls.add(call_id)
+                row = tool_activity.setdefault(
+                    (tool_id, status),
+                    {
+                        "tool": tool_id,
+                        "status": status,
+                        "calls": 0,
+                        "evidence_refs": 0,
+                    },
+                )
+                row["calls"] += 1
+                row["evidence_refs"] += len(result.get("evidence_refs") or ())
+    tool_activity_rows = sorted(
+        tool_activity.values(),
+        key=lambda item: (-int(item["calls"]), str(item["tool"]), str(item["status"])),
+    )
 
     def _audit_items(section_id: str) -> list[dict[str, Any]]:
         section = next((s for s in audit.sections if s.section_id == section_id), None)
@@ -15430,6 +15498,7 @@ def _report_writer_dossier(
         "timeline_rows": timeline_rows,
         "stage_stats": _audit_items("process_stats"),
         "host_run_rows": _audit_items("host_runs"),
+        "tool_activity_rows": tool_activity_rows,
         "tool_runtime_rows": _audit_items("host_tool_runtime"),
         "evidence_rows": _audit_items("host_evidence"),
         "agent_action_rows": _audit_items("agent_actions"),
@@ -16135,7 +16204,10 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             "agent_role": "report_writer",
             "title": "Report Writer: mature results/audit reports",
             "objective": "Generate mature results and audit reports for the project and its ASM/Host missions from the evidence dossier.",
-            "status": "ready",
+            # Direct execution owns this row from creation. A transient `ready`
+            # state let the daemon claim and then reap the same writer task while
+            # the direct thread was still generating the report.
+            "status": "running",
             "phase": "report_writer",
             "worker_kind": "report_writer",
             "session_id": f"session.{engagement_id}.report_writer.main",
@@ -16144,6 +16216,8 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             "metadata": {
                 "source": "report_writer",
                 "report_writer": True,
+                "report_writer_direct_launch": True,
+                "execution_owner": "control_plane_direct",
                 "engagement_id": engagement_id,
             },
         }

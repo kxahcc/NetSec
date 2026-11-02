@@ -94,7 +94,7 @@ export function KnowledgePage({
         description={L("generated.knowledgeIsConnectedToAgentContextByDefaultUseThisPageFor")}
         metrics={[
           { label: L("generated.sources"), value: String(sourceCount) },
-          { label: L("generated.hits"), value: String(retrievalHitCount) },
+          { label: L("knowledge.currentRetrievalHits"), value: String(retrievalHitCount) },
           { label: L("generated.indexRuns.274e3ded"), value: String(indexRunCount) },
           { label: L("generated.networkResults"), value: String(onlineResultCount) },
         ]}

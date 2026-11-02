@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
@@ -23,6 +24,7 @@ from netsec_control_plane.app_helpers import (  # noqa: E402
 
 def _phase(
     *,
+    approved_assets: tuple = (object(),),
     approved_assessed: tuple = (),
     approved_unmeasured: tuple = (),
     assessment: object | None = None,
@@ -32,7 +34,7 @@ def _phase(
     return _current_flow_phase(
         assets=(object(),),
         candidate_assets=candidate_assets,
-        approved_assets=(object(),),
+        approved_assets=approved_assets,
         approved_assessed=approved_assessed,
         approved_unmeasured=approved_unmeasured,
         assessment=assessment,
@@ -84,3 +86,28 @@ def test_a_direct_ip_target_skips_the_survey_entirely() -> None:
     phase = _phase(approved_assessed=(object(),), assessment=None, events=(object(),))
 
     assert phase == "stage2_handoff"
+
+
+def test_an_active_stage1_worker_cannot_be_projected_as_handoff_ready() -> None:
+    asset = SimpleNamespace(asset_id="asset-url")
+    task_event = SimpleNamespace(
+        event_type="agent_runtime.task_created",
+        payload={
+            "task": {
+                "task_id": "operator.web_surface.1",
+                "worker_kind": "web_surface",
+                "target_asset_ids": ["asset-url"],
+                "status": "running",
+                "metadata": {"source": "agent_framework_service_handler"},
+            }
+        },
+    )
+
+    phase = _phase(
+        approved_assets=(asset,),
+        approved_assessed=(asset,),
+        assessment=object(),
+        events=(task_event,),
+    )
+
+    assert phase == "web_surface_assessment"

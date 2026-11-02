@@ -442,7 +442,9 @@ export function Stage1ResultDetails({
                 .join(", ")}${ 
                 unassessed.length > 20 ? L("ui.moreItems", { count: unassessed.length }) : ""
               }`
-            : statusLabel(status, L)
+            : retainedIssues
+              ? statusLabel(status, L)
+              : L("conversation.stage1.coverageCompletedState")
         }
       />
       <Descriptions size="small" bordered column={{ xs: 1, sm: 2, lg: 3 }} items={summaryItems} />

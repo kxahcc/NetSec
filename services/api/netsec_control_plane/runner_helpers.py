@@ -11424,7 +11424,14 @@ def _knowledge_tool_usage_metadata(
 
     if str(tool_id or "") not in NATIVE_KNOWLEDGE_TOOL_IDS:
         return {}
-    stdout = _as_mapping(envelope_payload.get("stdout")) or _as_mapping(envelope_payload.get("output"))
+    stdout = (
+        _as_mapping(envelope_payload.get("stdout"))
+        or _as_mapping(envelope_payload.get("output"))
+        # ToolResultEnvelope persists a compact `result_preview` rather than the
+        # provider-specific stdout field. Parsing it keeps direct callers and
+        # durable-envelope callers on the same source-id extraction path.
+        or _as_mapping(envelope_payload.get("result_preview"))
+    )
     if not stdout:
         # Some adapters hand the *result body itself* as the envelope payload
         # (`{result: {...}, information_source: ...}`).  r11 recorded 3-4 cited

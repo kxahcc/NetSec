@@ -107,6 +107,47 @@ def build_initial_host_target_state(
         }
         collect_surface(row, claim_class)
 
+    # ASM hypotheses and candidate findings often describe the same target
+    # surface. Keeping both made the Host context count one input point twice and
+    # gave the model duplicate work. Merge on semantic identity while retaining
+    # the union of evidence and the richer candidate-finding metadata.
+    deduped_surfaces: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for row in candidate_surfaces:
+        key = (
+            str(row.get("claim_class") or "").strip().lower(),
+            str(row.get("target") or "").strip().rstrip("/").lower(),
+            str(row.get("method") or "").strip().upper(),
+            str(row.get("parameter") or "").strip().lower(),
+        )
+        existing = deduped_surfaces.get(key)
+        if existing is None:
+            deduped_surfaces[key] = dict(row)
+            continue
+        merged = dict(existing)
+        merged["evidence_refs"] = list(
+            dict.fromkeys(
+                [
+                    *list(existing.get("evidence_refs") or ()),
+                    *list(row.get("evidence_refs") or ()),
+                ]
+            )
+        )
+        if (
+            str(row.get("source") or "") == "candidate_finding"
+            and str(existing.get("source") or "") != "candidate_finding"
+        ):
+            merged.update(row)
+            merged["evidence_refs"] = list(
+                dict.fromkeys(
+                    [
+                        *list(row.get("evidence_refs") or ()),
+                        *list(existing.get("evidence_refs") or ()),
+                    ]
+                )
+            )
+        deduped_surfaces[key] = merged
+    candidate_surfaces = list(deduped_surfaces.values())
+
     if objective_scope.explicit:
         existing_classes = {
             str(row.get("claim_class") or "").strip().lower()

@@ -294,7 +294,19 @@ def _merge_target_state_obligations(
 ) -> list[HostTargetObligationProjection]:
     if state is None:
         return list(rows)
-    merged = {row.claim_id: row for row in rows}
+    # The ledger can carry a registration row whose claim id is the hypothesis
+    # id (`H-X`) while the target state carries the canonical obligation id
+    # (`obligation:hypothesis:H-X`). Treating those as separate rows produced a
+    # phantom "not attempted" duplicate next to every accepted finding.
+    state_aliases: dict[str, str] = {}
+    for obligation_id, raw in state.obligations.items():
+        canonical_id = str(raw.get("id") or obligation_id).strip()
+        source_id = str(raw.get("source_hypothesis_id") or "").strip()
+        if canonical_id and source_id:
+            state_aliases[source_id] = canonical_id
+    merged: dict[str, HostTargetObligationProjection] = {}
+    for row in rows:
+        merged[state_aliases.get(row.claim_id, row.claim_id)] = row
     for obligation_id, raw in state.obligations.items():
         claim_id = str(raw.get("id") or obligation_id).strip()
         if not claim_id:
@@ -348,6 +360,17 @@ def _merge_hypotheses(
             status=str(raw.get("status") or "proposed"),
             evidence_refs=tuple(_strings(raw.get("evidence_refs"))[:16]),
         )
+    obligation_status_by_hypothesis = {
+        str(raw.get("source_hypothesis_id") or "").strip(): str(
+            raw.get("status") or ""
+        ).strip()
+        for raw in state.obligations.values()
+        if str(raw.get("source_hypothesis_id") or "").strip()
+    }
+    for hypothesis_id, status in obligation_status_by_hypothesis.items():
+        row = merged.get(hypothesis_id)
+        if row is not None and status:
+            merged[hypothesis_id] = row.model_copy(update={"status": status})
     for raw in (
         state.target_state.get("candidate_surfaces")
         if isinstance(state.target_state, Mapping)
@@ -582,12 +605,14 @@ def _budget(
             continue
         calls += 1
         usage = _body(event).get("usage") if isinstance(_body(event).get("usage"), Mapping) else {}
-        prompt += _int(usage.get("prompt_tokens") or usage.get("input_tokens"))
-        cached += _int(
+        event_prompt = _int(usage.get("prompt_tokens") or usage.get("input_tokens"))
+        event_cached = _int(
             usage.get("cached_prompt_tokens")
             or usage.get("cached_input_tokens")
             or usage.get("prompt_cache_hit_tokens")
         )
+        prompt += event_prompt
+        cached += event_cached
         uncached += _int(
             usage.get("uncached_prompt_tokens")
             or usage.get("uncached_input_tokens")
@@ -595,9 +620,42 @@ def _budget(
         )
         completion += _int(usage.get("completion_tokens") or usage.get("output_tokens"))
         try:
-            cost += float(usage.get("cost_usd") or 0.0)
+            explicit_cost = float(usage.get("cost_usd") or 0.0)
         except (TypeError, ValueError):
-            pass
+            explicit_cost = 0.0
+        metadata = (
+            _body(event).get("metadata")
+            if isinstance(_body(event).get("metadata"), Mapping)
+            else {}
+        )
+        provider = str(
+            _body(event).get("provider")
+            or metadata.get("provider")
+            or ""
+        )
+        model = str(
+            _body(event).get("model")
+            or metadata.get("model")
+            or ""
+        )
+        if explicit_cost > 0:
+            cost += explicit_cost
+        elif provider and model:
+            try:
+                from .costing import estimate_llm_cost
+
+                cost += estimate_llm_cost(
+                    provider,
+                    model,
+                    prompt_tokens=event_prompt,
+                    completion_tokens=_int(
+                        usage.get("completion_tokens")
+                        or usage.get("output_tokens")
+                    ),
+                    cached_tokens=event_cached,
+                )
+            except Exception:  # noqa: BLE001 - telemetry must not break projection
+                pass
     if state is not None and isinstance(state.model_usage, Mapping):
         usage = state.model_usage
         state_calls = _int(usage.get("calls"))

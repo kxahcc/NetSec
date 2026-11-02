@@ -4043,6 +4043,12 @@ def _run_claimed_task_impl(
             suppress_repeated_failure = bool(item.get("suppress_repeated_failure"))
             tool_started = float(item.get("started_at") or time.perf_counter())
             tool_status = str(call_record.get("status") or "completed")
+            knowledge_usage = call_record.get("knowledge_usage")
+            if not isinstance(knowledge_usage, dict):
+                knowledge_usage = _knowledge_tool_usage_metadata(
+                    requested_tool_id,
+                    envelope_payload,
+                )
             _post_tool_call_event(
                 client,
                 config,
@@ -4085,7 +4091,7 @@ def _run_claimed_task_impl(
                     # control plane can journal agent_runtime.knowledge_retrieved
                     # where the retrieval actually happened (see
                     # runner_helpers._knowledge_tool_usage_metadata).
-                    **_knowledge_tool_usage_metadata(requested_tool_id, envelope_payload),
+                    **knowledge_usage,
                 },
             )
             if tool_status == "failed":
@@ -5186,6 +5192,10 @@ class _TaskToolRuntime(
                 }
         envelope = _build_envelope_for_result(output, observation, task=self.task)
         envelope_payload = envelope.model_dump(mode="json")
+        knowledge_usage = _knowledge_tool_usage_metadata(
+            tool_id,
+            {"stdout": output.stdout},
+        )
         observation.tool_result_envelope = envelope_payload
         self.session.record_event(
             "agent_worker_tool_observation_enveloped",
@@ -5226,6 +5236,7 @@ class _TaskToolRuntime(
             "output_summary": _bounded_text(output.summary, 1600),
             "artifact_refs": [str(item) for item in output.artifact_paths[:12]],
             "failure_category": str(observation.failure_category or ""),
+            **({"knowledge_usage": knowledge_usage} if knowledge_usage else {}),
             **({"gateway_trace": gateway_trace} if gateway_trace else {}),
             **({"action_request_id": str(action_request.get("action_request_id") or "")} if action_request else {}),
         }

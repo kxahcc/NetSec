@@ -5502,7 +5502,9 @@ def _stage1_discovery_generation_status(
 
     statuses: dict[str, str] = {}
     for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
         if event.event_type == "agent_runtime.task_created":
             task = _dict(payload.get("task"))
             metadata = _dict(task.get("metadata"))
@@ -5554,7 +5556,9 @@ def graph_worker_generation_status(
     expected_targets = frozenset(target_asset_ids)
     statuses: dict[str, str] = {}
     for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
         if event.event_type == "agent_runtime.task_created":
             task = _dict(payload.get("task"))
             metadata = _dict(task.get("metadata"))

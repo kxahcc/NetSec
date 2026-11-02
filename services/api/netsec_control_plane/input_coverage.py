@@ -132,6 +132,37 @@ def build_input_coverage(
                 name,
             )
             discovered.setdefault(key, str(item.get("source_ref") or endpoint))
+        # Host target sessions carry their model-authored hypotheses in the
+        # durable session events. A hypothesis with evidence was executed even
+        # when the command itself was a shell wrapper whose URL is not parseable
+        # by `_iter_urls`.
+        holder = [body]
+        metadata = body.get("metadata")
+        if isinstance(metadata, Mapping):
+            holder.append(metadata)
+        for container in holder:
+            for hypothesis in (
+                container.get("hypotheses")
+                or container.get("hypothesis_updates")
+                or ()
+            ):
+                if not isinstance(hypothesis, Mapping):
+                    continue
+                endpoint = _endpoint_of(
+                    str(hypothesis.get("target") or "")
+                )
+                parameter = str(hypothesis.get("parameter") or "").strip()
+                if (
+                    endpoint
+                    and parameter
+                    and (
+                        hypothesis.get("evidence_refs")
+                        or hypothesis.get("evidence_ref")
+                    )
+                ):
+                    for candidate in tuple(discovered):
+                        if candidate[0] == endpoint and candidate[3] == parameter:
+                            tested[candidate] = discovered[candidate]
     for url in extra_urls:
         for endpoint, param in _pairs(str(url)):
             discovered.setdefault((endpoint, "GET", "query", param), str(url))

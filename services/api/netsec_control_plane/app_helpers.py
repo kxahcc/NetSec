@@ -14569,6 +14569,20 @@ def _current_flow_phase(
         approved_unmeasured=approved_unmeasured,
     ):
         return "web_surface_assessment"
+    stage1_worker_status = graph_worker_generation_status(
+        events,
+        worker_kind="web_surface",
+        target_asset_ids=tuple(
+            str(getattr(asset, "asset_id", "") or "")
+            for asset in approved_assets
+        ),
+    )
+    if approved_assets and stage1_worker_status == "active":
+        # An assessment row can be written mid-turn, before its owning Stage 1
+        # task reaches a terminal lease state.  Domain facts alone therefore are
+        # not evidence that the first session has finished; the generation's
+        # task ledger is.
+        return "web_surface_assessment"
     if approved_assessed:
         return "stage2_handoff"
     if approved_assets and assessment is None:
@@ -16930,7 +16944,7 @@ def _analytics_task_rows(events: tuple[AgentEvent, ...]) -> dict[str, dict[str, 
                     "task_id": task_id,
                     "worker_kind": str(raw.get("worker_kind") or "unknown"),
                     "agent_role": str(raw.get("agent_role") or ""),
-                    "status": "",
+                    "status": str(raw.get("status") or ""),
                     "tool_call_count": 0,
                     "total_tokens": 0,
                     "latency_ms": 0,
@@ -16938,6 +16952,16 @@ def _analytics_task_rows(events: tuple[AgentEvent, ...]) -> dict[str, dict[str, 
                     "blocker_count": 0,
                 },
             )
+        elif event.event_type in {"agent_runtime.task_updated", "agent_runtime.task_released"}:
+            task_id = str(payload.get("task_id") or "")
+            row = tasks.get(task_id)
+            if row is None:
+                continue
+            update = payload.get("update") if isinstance(payload.get("update"), dict) else payload
+            if update.get("status") is not None:
+                row["status"] = str(update.get("status") or row.get("status") or "")
+            if isinstance(update.get("blockers"), list):
+                row["blocker_count"] = len(update.get("blockers") or ())
         elif event.event_type == "agent_runtime.worker_reported":
             task_id = str(payload.get("task_id") or "")
             if not task_id:

@@ -1445,7 +1445,13 @@ def build_engagement_report(
         1 for item in finding_items if str(item.get("status") or "").strip().lower() == "confirmed"
     )
     candidate_rows = sum(
-        1 for item in finding_items if str(item.get("status") or "").strip().lower() == "candidate"
+        1
+        for item in finding_items
+        if str(item.get("status") or "").strip().lower() == "candidate"
+        or (
+            not str(item.get("status") or "").strip()
+            and not bool(item.get("verified"))
+        )
     )
     # The observation rows now live in their own section; the count follows the
     # rows themselves so the four buckets still add up to every reported row.
@@ -2363,7 +2369,7 @@ def _attack_surface_observations_section(
     # "WAF Detection", "Gitignore Config - Detect", "Wappalyzer Technology
     # Detection" and "WAF detected: None" -- tool artifacts and negative
     # results dressed up as findings.  Exact duplicates are merged too.
-    rows: list[dict[str, str]] = []
+    rows: list[dict[str, Any]] = []
     seen_observations: set[tuple[str, str, str]] = set()
     for item in items:
         title = str(item.get("title") or "").strip()
@@ -2377,17 +2383,34 @@ def _attack_surface_observations_section(
         if key in seen_observations:
             continue
         seen_observations.add(key)
+        evidence_ids = tuple(str(value) for value in item.get("evidence_ids") or () if str(value))
         rows.append(
             {
                 "observation": title,
                 "category": str(item.get("category_label") or item.get("category") or ""),
                 "target": target,
                 "parameter": param,
-                "verdict": "观察（无证据、未定级）" if zh else "observation (no evidence, no verdict)",
+                "evidence_count": len(evidence_ids),
+                "evidence_refs": ", ".join(evidence_ids[:6]),
+                "verdict": (
+                    "观察（未定级；已绑定证据）"
+                    if zh and evidence_ids
+                    else "observation (not a finding; evidence attached)"
+                    if evidence_ids
+                    else "观察（无证据、未定级）"
+                    if zh
+                    else "observation (no evidence, no verdict)"
+                ),
                 "next_step": (
                     "需要升级为发现时，用工具对端点取实证并写入证据引用"
                     if zh
                     else "to promote it, probe the endpoint with a tool and bind evidence"
+                )
+                if not evidence_ids
+                else (
+                    "保留为攻击面事实；只有形成可证伪假设并通过 Judge 后才升级为发现"
+                    if zh
+                    else "keep as surface fact; only a falsifiable hypothesis accepted by the Judge becomes a finding"
                 ),
             }
         )
@@ -2396,10 +2419,10 @@ def _attack_surface_observations_section(
         title="攻击面观测" if zh else "Attack-surface observations",
         summary=(
             f"共 {len(rows)} 条测绘观测：这些是爬取/探测看到的事实，"
-            "没有证据引用也没有结论，因此不计入漏洞发现。"
+            "不等同于漏洞发现；已绑定证据的观测保留其引用。"
             if zh
-            else f"{len(rows)} mapping observation(s): facts the crawl/probe saw, "
-            "with no evidence reference and no verdict, so they are not counted as findings."
+            else f"{len(rows)} mapping observation(s): facts the crawl/probe saw. "
+            "They are not findings; any bound evidence is retained on the row."
         ),
         items=tuple(rows),
     )

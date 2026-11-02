@@ -479,7 +479,13 @@ export function AsmDepthPanel({
                   })}
                 </span>
               )}
-              {!exposureRows.length ? <Empty>{L("asmDepth.exposureEmpty")}</Empty> : null}
+              {!exposureRows.length ? (
+                <Empty>
+                  {view.exposure_versions.length
+                    ? L("asmDepth.exposureNoMatches")
+                    : L("asmDepth.exposureEmpty")}
+                </Empty>
+              ) : null}
             </>
           ) : (
             <Empty>{L("asmDepth.exposureEmpty")}</Empty>

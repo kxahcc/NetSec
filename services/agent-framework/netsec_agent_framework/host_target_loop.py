@@ -12,6 +12,7 @@ import json
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
+from urllib.parse import urlparse
 
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
@@ -615,6 +616,17 @@ class HostTargetLoopRunner:
             row["missing"] = _string_values(verdict.get("missing"))
             row["reason"] = str(verdict.get("reason") or "")
             row["retry_open"] = status == "needs_evidence"
+            source_hypothesis_id = str(
+                row.get("source_hypothesis_id") or ""
+            ).strip()
+            if source_hypothesis_id:
+                for hypothesis in update.hypotheses:
+                    if (
+                        str(hypothesis.get("id") or "").strip()
+                        == source_hypothesis_id
+                    ):
+                        hypothesis["status"] = status
+                        break
             judged_obligations.add(obligation_id)
         if (
             not submitted_obligations
@@ -2053,6 +2065,153 @@ def open_obligation_ids(state: HostTargetLoopState) -> tuple[str, ...]:
     )
 
 
+def _surface_key(target: Any, method: Any, parameter: Any) -> tuple[str, str, str]:
+    target_text = str(target or "").strip()
+    if target_text:
+        parsed = urlparse(target_text)
+        if parsed.scheme and parsed.netloc:
+            target_text = (
+                f"{parsed.scheme}://{parsed.netloc}"
+                f"{parsed.path.rstrip('/') or '/'}"
+            )
+    return (
+        target_text.rstrip("/").casefold(),
+        str(method or "GET").strip().upper(),
+        str(parameter or "").strip().casefold(),
+    )
+
+
+def uncovered_candidate_inputs(
+    state: HostTargetLoopState,
+) -> list[dict[str, str]]:
+    """Input surfaces still lacking a test or explicit disposition.
+
+    The rule is class-agnostic: it never prescribes SQLi/XSS/etc. It only stops
+    a target session from declaring itself complete while an input point found
+    during reconnaissance has never been exercised or explained.
+    """
+
+    objective = (
+        state.objective_scope
+        if isinstance(state.objective_scope, Mapping)
+        else {}
+    )
+    non_claim_classes = {
+        str(item or "").strip().lower().replace("-", "_")
+        for item in objective.get("non_claim_classes") or ()
+    }
+    non_claim_classes.update(
+        {
+            "authentication",
+            "coverage",
+            "endpoint",
+            "info",
+            "information_disclosure",
+            "login_interface",
+            "target_review",
+            "technology",
+            "waf",
+        }
+    )
+    passive_parameters = {
+        "login",
+        "seccode",
+        "seclev_submit",
+        "submit",
+    }
+    candidates: dict[tuple[str, str, str], dict[str, str]] = {}
+    surfaces = (
+        state.target_state.get("candidate_surfaces")
+        if isinstance(state.target_state, Mapping)
+        else ()
+    )
+    for raw in surfaces or ():
+        if not isinstance(raw, Mapping):
+            continue
+        parameter = str(
+            raw.get("parameter") or raw.get("param") or ""
+        ).strip()
+        target = str(raw.get("target") or raw.get("url") or "").strip()
+        method = str(raw.get("method") or "GET").strip().upper()
+        claim_class = (
+            str(raw.get("claim_class") or raw.get("claim_code") or "")
+            .strip()
+            .lower()
+            .replace("-", "_")
+        )
+        if (
+            not parameter
+            or not target
+            or parameter.casefold() in passive_parameters
+            or claim_class in non_claim_classes
+        ):
+            continue
+        key = _surface_key(target, method, parameter)
+        candidates.setdefault(
+            key,
+            {
+                "surface_id": str(
+                    raw.get("surface_id") or raw.get("id") or ""
+                ),
+                "target": target,
+                "method": method,
+                "parameter": parameter,
+                "claim_class": claim_class,
+            },
+        )
+
+    tested: set[tuple[str, str, str]] = set()
+    for hypothesis in state.hypotheses:
+        if not _string_values(hypothesis.get("evidence_refs")):
+            continue
+        tested.add(
+            _surface_key(
+                hypothesis.get("target"),
+                hypothesis.get("method"),
+                hypothesis.get("parameter"),
+            )
+        )
+    for obligation in state.obligations.values():
+        if str(obligation.get("status") or "").strip().lower() not in {
+            "accepted",
+            "refuted",
+            "inconclusive",
+        }:
+            continue
+        tested.add(
+            _surface_key(
+                obligation.get("target"),
+                obligation.get("method"),
+                obligation.get("parameter"),
+            )
+        )
+    # A successful form-login capability exercises all inputs on that form even
+    # when credential values are intentionally redacted from evidence.
+    for result in state.recent_results:
+        if (
+            str(result.get("tool_id") or "") == "web_login_form"
+            and str(result.get("status") or "") == "success"
+        ):
+            arguments = (
+                result.get("request_arguments")
+                if isinstance(result.get("request_arguments"), Mapping)
+                else {}
+            )
+            login_target = str(
+                arguments.get("target") or arguments.get("url") or ""
+            )
+            login_key = _surface_key(login_target, "POST", "")
+            for key in candidates:
+                if key[0] == login_key[0] and key[1] == "POST":
+                    tested.add(key)
+
+    return [
+        candidate
+        for key, candidate in sorted(candidates.items())
+        if key not in tested
+    ]
+
+
 def validate_agent_decision_turn(
     state: HostTargetLoopState,
     turn: dict[str, Any],
@@ -2079,6 +2238,7 @@ def validate_agent_decision_turn(
     update.pending_gate = {}
     update.claim_submissions = []
     update.loop_condition = decision
+    coverage_gap_message: dict[str, Any] | None = None
     if decision == "submit_claims":
         update.loop_condition = VERIFY_CLAIMS
     elif decision == "request_gate":
@@ -2236,8 +2396,35 @@ def validate_agent_decision_turn(
                     f"terminal_obligation_cannot_be_resubmitted:{obligation_id}"
                 )
         update.claim_submissions = claims
-    elif decision == "finish" and open_obligation_ids(update):
-        raise ValueError("finish is forbidden while required obligations remain open")
+    elif decision == "finish":
+        if open_obligation_ids(update):
+            raise ValueError(
+                "finish is forbidden while required obligations remain open"
+            )
+        uncovered_inputs = uncovered_candidate_inputs(update)
+        if uncovered_inputs:
+            rejections = int(
+                update.budget.get("finish_coverage_rejections") or 0
+            ) + 1
+            update.budget["finish_coverage_rejections"] = rejections
+            update.loop_condition = ""
+            update.memory.append(
+                {
+                    "kind": "coverage_requirement",
+                    "reason": "uncovered_candidate_inputs",
+                    "remaining": uncovered_inputs,
+                }
+            )
+            coverage_gap_message = {
+                "kind": "finish_rejected",
+                "reason": "uncovered_candidate_inputs",
+                "attempt": rejections,
+                "instruction": (
+                    "Test each remaining input or record an evidence-backed "
+                    "not-applicable/deferred disposition before finishing."
+                ),
+                "remaining": uncovered_inputs,
+            }
     prompt_metrics = turn.get("_host_target_prompt_metrics")
     if isinstance(prompt_metrics, Mapping):
         update.context_metrics.append(dict(prompt_metrics))
@@ -2273,6 +2460,17 @@ def validate_agent_decision_turn(
             update.pending_tool_calls
         )
     update.transcript.append(assistant_message)
+    if coverage_gap_message is not None:
+        update.transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    coverage_gap_message,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        )
     return update, decision
 
 

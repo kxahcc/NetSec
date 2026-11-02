@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
+
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopState,
+    validate_agent_decision_turn,
+)
+from netsec_control_plane.app_helpers import _analytics_task_rows  # noqa: E402
+from netsec_control_plane.host_target_projection import (  # noqa: E402
+    HostTargetObligationProjection,
+    _budget,
+    _merge_target_state_obligations,
+)
+from netsec_control_plane.input_coverage import build_input_coverage  # noqa: E402
+from netsec_control_plane.runner_helpers import (  # noqa: E402
+    _knowledge_tool_usage_metadata,
+)
+import netsec_control_plane.app as control_plane_app  # noqa: E402
+
+
+def test_knowledge_usage_is_read_from_the_durable_result_preview() -> None:
+    envelope = {
+        "result_preview": json.dumps(
+            {
+                "result": {
+                    "hits": [
+                        {
+                            "source": {"source_id": "kb_methodology"},
+                            "citation": {"source_id": "kb_methodology"},
+                        },
+                        {
+                            "source_id": "kb_dvwa",
+                        },
+                    ]
+                }
+            }
+        )
+    }
+
+    metadata = _knowledge_tool_usage_metadata("knowledge_search", envelope)
+
+    assert metadata["knowledge_hit_count"] == 2
+    assert metadata["knowledge_source_ids"] == [
+        "kb_methodology",
+        "kb_dvwa",
+    ]
+
+
+def test_analytics_applies_task_updated_and_released_status() -> None:
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.task_created",
+            payload={
+                "task": {
+                    "task_id": "task.report.writer.1",
+                    "worker_kind": "report_writer",
+                    "status": "running",
+                }
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.task_updated",
+            payload={
+                "task_id": "task.report.writer.1",
+                "update": {"status": "completed"},
+            },
+        ),
+    )
+
+    rows = _analytics_task_rows(events)
+
+    assert rows["task.report.writer.1"]["status"] == "completed"
+
+
+def test_target_state_obligation_canonicalizes_ledger_alias() -> None:
+    ledger_row = HostTargetObligationProjection(
+        claim_id="H-SQLI-1",
+        claim_class="unclassified",
+        claim_kind="coverage",
+        target="http://target/vulnerabilities/sqli/",
+        status="not_attempted",
+        missing=("platform_judgement",),
+    )
+    state = SimpleNamespace(
+        target="http://target/",
+        obligations={
+            "obligation:hypothesis:H-SQLI-1": {
+                "id": "obligation:hypothesis:H-SQLI-1",
+                "source_hypothesis_id": "H-SQLI-1",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "target": "http://target/vulnerabilities/sqli/",
+                "status": "accepted",
+                "evidence_refs": ["ev-1"],
+            }
+        },
+    )
+
+    rows = _merge_target_state_obligations((ledger_row,), state)
+
+    assert len(rows) == 1
+    assert rows[0].claim_id == "obligation:hypothesis:H-SQLI-1"
+    assert rows[0].status == "accepted"
+
+
+def test_finish_is_rejected_until_a_discovered_input_is_disposed() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-1",
+        host_run_id="host-1",
+        target="http://target/",
+        target_state={
+            "candidate_surfaces": [
+                {
+                    "surface_id": "upload-1",
+                    "claim_class": "file_upload",
+                    "target": "http://target/upload",
+                    "method": "POST",
+                    "parameter": "uploaded",
+                }
+            ]
+        },
+        objective_scope={"non_claim_classes": []},
+        obligations={},
+    )
+
+    update, decision = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "finish",
+            "reason": "investigation appears complete",
+        },
+    )
+
+    assert decision == "finish"
+    assert update.loop_condition == ""
+    assert update.budget["finish_coverage_rejections"] == 1
+    feedback = json.loads(update.transcript[-1]["content"])
+    assert feedback["kind"] == "finish_rejected"
+    assert feedback["remaining"][0]["parameter"] == "uploaded"
+
+
+def test_runtime_projection_uses_the_configured_supervisor_route(
+    monkeypatch,
+) -> None:
+    role_status = SimpleNamespace(
+        configured=True,
+        provider="deepseek_official",
+        model="deepseek-flash",
+    )
+    captured: dict[str, object] = {}
+
+    def fake_flow(*args, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(current_phase="host_run_review")
+
+    monkeypatch.setattr(control_plane_app, "_build_flow_state", fake_flow)
+    monkeypatch.setattr(
+        control_plane_app,
+        "build_agent_runtime_snapshot",
+        lambda **kwargs: SimpleNamespace(**kwargs),
+    )
+    store = SimpleNamespace(
+        get_role_status=lambda role: role_status,
+        list_role_statuses=lambda: (role_status,),
+    )
+
+    snapshot = control_plane_app.build_current_engagement_agent_runtime(
+        engagement_id="eng-1",
+        engagement=SimpleNamespace(engagement_id="eng-1"),
+        assets=(),
+        assessment=None,
+        host_runs=(),
+        events=(),
+        active_model_config_store=store,
+    )
+
+    assert captured["model_provider"] is role_status
+    assert snapshot.flow_state.current_phase == "host_run_review"
+
+
+def test_direct_report_writer_is_running_and_not_claimable_on_creation(
+    monkeypatch,
+) -> None:
+    appended: list[dict[str, object]] = []
+
+    class Store:
+        def list_host_runs(self, engagement_id):
+            return (SimpleNamespace(status="succeeded"),)
+
+        def list_events(self, engagement_id):
+            return ()
+
+        def append_event(self, engagement_id, **kwargs):
+            appended.append({"engagement_id": engagement_id, **kwargs})
+            return SimpleNamespace(event_id=f"evt-{len(appended)}")
+
+    class NoopThread:
+        def __init__(self, *args, **kwargs):
+            self.args = args
+            self.kwargs = kwargs
+
+        def start(self):
+            return None
+
+    runtime = SimpleNamespace(
+        active_store=Store(),
+        report_writer_single_flight={},
+        report_writer_single_flight_guard=threading.Lock(),
+    )
+    monkeypatch.setattr(
+        control_plane_app,
+        "current_engagement_agent_runtime",
+        lambda *args, **kwargs: SimpleNamespace(tasks=()),
+    )
+    monkeypatch.setattr(
+        control_plane_app,
+        "_report_draft_watermark",
+        lambda *args, **kwargs: "watermark-1",
+    )
+    monkeypatch.setattr(control_plane_app.threading, "Thread", NoopThread)
+
+    control_plane_app._enqueue_report_writer(
+        "eng-1",
+        actor_id="test",
+        runtime=runtime,
+    )
+
+    created = next(
+        row
+        for row in appended
+        if row["event_type"] == "agent_runtime.task_created"
+    )
+    task = created["payload"]["task"]
+    assert task["status"] == "running"
+    assert task["metadata"]["execution_owner"] == "control_plane_direct"
+    assert task["metadata"]["report_writer_direct_launch"] is True
+
+
+def test_host_hypothesis_marks_its_input_as_tested() -> None:
+    event = SimpleNamespace(
+        event_type="host.agent_turn.completed",
+        payload={
+            "input_points": [
+                {
+                    "endpoint": "http://target/vulnerabilities/sqli/",
+                    "method": "POST",
+                    "location": "body",
+                    "name": "id",
+                }
+            ],
+            "hypotheses": [
+                {
+                    "target": "http://target/vulnerabilities/sqli/",
+                    "method": "POST",
+                    "parameter": "id",
+                    "evidence_refs": ["ev-1"],
+                }
+            ],
+        },
+    )
+
+    coverage = build_input_coverage((event,))
+
+    assert coverage["discovered_count"] == 1
+    assert coverage["tested_count"] == 1
+    assert coverage["untested_count"] == 0
+
+
+def test_host_budget_derives_cost_when_provider_usage_omits_it() -> None:
+    run_id = "host-1"
+    event = SimpleNamespace(
+        event_type="agent_runtime.model_call_completed",
+        run_id=run_id,
+        payload={
+            "provider": "deepseek_official",
+            "model": "deepseek-flash",
+            "usage": {
+                "prompt_tokens": 1000,
+                "cached_prompt_tokens": 400,
+                "completion_tokens": 200,
+            },
+        },
+    )
+
+    budget = _budget((event,), run_id=run_id, experiments=())
+
+    assert budget.model_calls == 1
+    assert budget.cost_usd > 0

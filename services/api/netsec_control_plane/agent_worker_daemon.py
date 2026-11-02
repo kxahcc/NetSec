@@ -119,7 +119,10 @@ def _is_real_ready_task(task: Any) -> bool:
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     if str(metadata.get("source") or "").strip().lower() == "derived_projection":
         return False
-    if str(metadata.get("execution_owner") or "").strip().lower() == "projection_only":
+    if str(metadata.get("execution_owner") or "").strip().lower() in {
+        "projection_only",
+        "control_plane_direct",
+    }:
         return False
     if bool(metadata.get("contract_retries_exhausted")):
         return False
@@ -136,7 +139,10 @@ def _is_projection_row(row: dict[str, Any]) -> bool:
     metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     if str(metadata.get("source") or "").strip().lower() == "derived_projection":
         return True
-    return str(metadata.get("execution_owner") or "").strip().lower() == "projection_only"
+    return str(metadata.get("execution_owner") or "").strip().lower() in {
+        "projection_only",
+        "control_plane_direct",
+    }
 
 
 def _engagement_pool_allows_polling(row: dict[str, Any]) -> bool:
