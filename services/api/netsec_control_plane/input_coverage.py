@@ -26,6 +26,12 @@ from urllib.parse import parse_qsl, urlparse
 INPUT_COVERAGE_SCHEMA_VERSION = "netsec.input_coverage/1"
 
 MAX_LISTED = 60
+_PASSIVE_INPUT_NAMES = {
+    "login",
+    "seccode",
+    "seclev_submit",
+    "submit",
+}
 
 
 def _iter_urls(value: Any) -> Iterable[str]:
@@ -65,7 +71,7 @@ def _pairs(url: str) -> list[tuple[str, str]]:
     return [
         (endpoint, name)
         for name, _value in parse_qsl(urlparse(url).query, keep_blank_values=True)
-        if name
+        if name and name.casefold() not in _PASSIVE_INPUT_NAMES
     ]
 
 
@@ -89,6 +95,7 @@ def build_input_coverage(
 
     discovered: dict[tuple[str, str, str, str], str] = {}
     tested: dict[tuple[str, str, str, str], str] = {}
+    tested_evidence: dict[tuple[str, str, str, str], tuple[str, ...]] = {}
     for event in events:
         event_type = str(
             getattr(event, "event_type", None)
@@ -115,6 +122,16 @@ def build_input_coverage(
                 discovered.setdefault(key, url)
                 if is_request:
                     tested[key] = url
+                    tested_evidence[key] = tuple(
+                        str(value)
+                        for value in (
+                            getattr(event, "evidence_refs", ())
+                            if not isinstance(event, Mapping)
+                            else event.get("evidence_refs")
+                        )
+                        or ()
+                        if str(value)
+                    )
         # Structured input points recorded by the surface model (form fields,
         # uploads, token fields) join the same inventory as query parameters
         # instead of living in a parallel count (design review 03 §4.2/4.3).
@@ -124,6 +141,8 @@ def build_input_coverage(
             endpoint = str(item.get("endpoint") or "")
             name = str(item.get("name") or "")
             if not endpoint or not name:
+                continue
+            if name.casefold() in _PASSIVE_INPUT_NAMES:
                 continue
             key = (
                 endpoint,
@@ -163,6 +182,46 @@ def build_input_coverage(
                     for candidate in tuple(discovered):
                         if candidate[0] == endpoint and candidate[3] == parameter:
                             tested[candidate] = discovered[candidate]
+                            tested_evidence[candidate] = tuple(
+                                str(value)
+                                for value in (
+                                    hypothesis.get("evidence_refs")
+                                    or hypothesis.get("evidence_ref")
+                                    or ()
+                                )
+                                if str(value)
+                            )
+            # Authentication tools exercise the whole form on their target.  This
+            # is recorded as a successful capability result, not as an arbitrary
+            # URL containing the password.
+            if event_type == "host.tool_batch.completed":
+                for result in container.get("recent_results") or ():
+                    if not isinstance(result, Mapping):
+                        continue
+                    if (
+                        str(result.get("tool_id") or "") != "web_login_form"
+                        or str(result.get("status") or "") != "success"
+                    ):
+                        continue
+                    arguments = (
+                        result.get("request_arguments")
+                        if isinstance(result.get("request_arguments"), Mapping)
+                        else {}
+                    )
+                    endpoint = _endpoint_of(
+                        str(arguments.get("target") or arguments.get("url") or "")
+                    )
+                    if not endpoint:
+                        continue
+                    evidence_refs = tuple(
+                        str(value)
+                        for value in result.get("evidence_refs") or ()
+                        if str(value)
+                    )
+                    for candidate in tuple(discovered):
+                        if candidate[0] == endpoint and candidate[1] == "POST":
+                            tested[candidate] = discovered[candidate]
+                            tested_evidence[candidate] = evidence_refs
     for url in extra_urls:
         for endpoint, param in _pairs(str(url)):
             discovered.setdefault((endpoint, "GET", "query", param), str(url))
@@ -185,6 +244,7 @@ def build_input_coverage(
         for candidate, url in tuple(tested.items()):
             if candidate[0] == endpoint and candidate[3] == name:
                 tested[key] = url
+                tested_evidence.setdefault(key, ())
 
     untested = sorted(
         (
@@ -206,6 +266,19 @@ def build_input_coverage(
         }
         for endpoint, method, location, param, url in untested[:MAX_LISTED]
     ]
+    tested_rows = [
+        {
+            "endpoint": endpoint,
+            "method": method,
+            "location": location,
+            "param": param,
+            "observed_url": url,
+            "evidence_refs": list(tested_evidence.get((endpoint, method, location, param), ())),
+        }
+        for (endpoint, method, location, param), url in sorted(
+            (key, tested[key]) for key in discovered.keys() & tested.keys()
+        )
+    ][:MAX_LISTED]
     # The full discovered inventory (bounded), so a caller can turn "we saw this
     # input point" into work with a state instead of only reading counts.
     discovered_rows = [
@@ -226,5 +299,6 @@ def build_input_coverage(
         "discovered": discovered_rows,
         "discovered_truncated": max(0, len(discovered) - MAX_LISTED),
         "untested": rows,
+        "tested": tested_rows,
         "untested_truncated": max(0, len(untested) - len(rows)),
     }

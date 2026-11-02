@@ -275,6 +275,52 @@ def test_host_hypothesis_marks_its_input_as_tested() -> None:
     assert coverage["untested_count"] == 0
 
 
+def test_login_capability_covers_form_inputs_and_ignores_submit_buttons() -> None:
+    event = SimpleNamespace(
+        event_type="host.tool_batch.completed",
+        payload={
+            "input_points": [
+                {
+                    "endpoint": "http://target/login.php",
+                    "method": "POST",
+                    "location": "body",
+                    "name": "username",
+                },
+                {
+                    "endpoint": "http://target/login.php",
+                    "method": "POST",
+                    "location": "body",
+                    "name": "user_token",
+                },
+            ],
+            "recent_results": [
+                {
+                    "tool_id": "web_login_form",
+                    "status": "success",
+                    "request_arguments": {"target": "http://target/login.php"},
+                    "evidence_refs": ["ev-login"],
+                }
+            ],
+        },
+    )
+    query_event = SimpleNamespace(
+        event_type="web_surface.assessed",
+        payload={
+            "urls": ["http://target/search?q=test&submit=Submit"]
+        },
+    )
+
+    coverage = build_input_coverage((event, query_event))
+
+    assert coverage["discovered_count"] == 3
+    assert coverage["tested_count"] == 3
+    assert {row["param"] for row in coverage["tested"]} == {
+        "q",
+        "username",
+        "user_token",
+    }
+
+
 def test_host_budget_derives_cost_when_provider_usage_omits_it() -> None:
     run_id = "host-1"
     event = SimpleNamespace(

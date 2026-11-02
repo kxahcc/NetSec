@@ -250,8 +250,14 @@ def build_recon_obligations(
         *,
         origin: str,
         created_from: str = "",
+        observed_refs: Sequence[str] = (),
     ) -> None:
-        refs = evidence.get(key.unit_id) or evidence.get(created_from) or ()
+        refs = (
+            tuple(observed_refs)
+            or evidence.get(key.unit_id)
+            or evidence.get(created_from)
+            or ()
+        )
         unit = str(key.unit_id or "").lower()
         handoff = (
             next((payload for host, payload in handed_off.items() if host in unit), None)
@@ -320,11 +326,28 @@ def build_recon_obligations(
             created_from=str(endpoints.get(endpoint) or ""),
         )
     input_rows = list(inputs.get("discovered") or ()) + list(inputs.get("untested") or ())
+    tested_inputs = {
+        (
+            str(row.get("endpoint") or ""),
+            str(row.get("method") or "GET").upper(),
+            str(row.get("location") or "query").lower(),
+            str(row.get("param") or row.get("name") or ""),
+        ): row
+        for row in inputs.get("tested") or ()
+        if isinstance(row, Mapping)
+    }
     for row in input_rows:
         if not isinstance(row, Mapping):
             continue
         _observed = str(row.get("observed_url") or "")
         _observed_endpoint = canonical_endpoint(_observed) if _observed else ""
+        input_key = (
+            str(row.get("endpoint") or ""),
+            str(row.get("method") or "GET").upper(),
+            str(row.get("location") or "query").lower(),
+            str(row.get("param") or row.get("name") or ""),
+        )
+        tested_row = tested_inputs.get(input_key) or {}
         _add(
             ObligationKey.build(
                 domain="recon",
@@ -341,6 +364,9 @@ def build_recon_obligations(
             ),
             origin="enumeration",
             created_from=_observed,
+            observed_refs=tuple(
+                _strings(tested_row.get("evidence_refs"))
+            ),
         )
     for unit in _strings(assets):
         _add(
