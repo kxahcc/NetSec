@@ -440,6 +440,8 @@ def _runtime_blocker_category(
 
 
 def _normalize_runtime_category(value: str) -> str:
+    if value.startswith("host_target_loop_failed"):
+        return "host_target_loop_failed"
     categories = (
         ({"web_output_contract_rejected", "output_contract_rejected", "structured_output_invalid", "contract_rejected", "output_contract", "structured_output"}, "output_contract"),
         ({"missing_tool", "local", "local_env", "dependency", "tooling", "environment"}, "local_environment"),
