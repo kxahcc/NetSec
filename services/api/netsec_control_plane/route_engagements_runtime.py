@@ -352,6 +352,7 @@ def register_engagement_agent_runtime_routes(
     model_stream_lock: Any,
     model_stream_store: Any,
     report_engagement_agent_runtime_worker_result: Any,
+    schedule_control_plane_worker_after_graph: Any,
     tick_engagement_agent_runtime_scheduler: Any,
     tool_gate_consume_lock: Any,
 ) -> None:
@@ -900,6 +901,16 @@ def register_engagement_agent_runtime_routes(
             graph_run_id=retry_task.graph_run_id,
             payload={"task": retry_task.model_dump(mode="json")},
         )
+        if request.branch_mode == "resume" and retry_task.status == "ready":
+            # Projection-mode execution has no daemon claimant.  The graph and
+            # worker-report boundaries already ask the control-plane driver for
+            # the next ready task; an operator resume must do the same or it
+            # creates a valid ready task that nobody ever claims.
+            schedule_control_plane_worker_after_graph(
+                engagement_id=engagement_id,
+                actor_id=request.actor_id,
+                source="operator_resume",
+            )
         return AgentRuntimeMutationResponse(
             engagement_id=engagement_id,
             task=retry_task,

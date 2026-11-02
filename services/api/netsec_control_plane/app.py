@@ -27213,6 +27213,10 @@ def create_app(
         model_stream_lock=model_stream_lock,
         model_stream_store=model_stream_store,
         report_engagement_agent_runtime_worker_result=report_engagement_agent_runtime_worker_result,
+        schedule_control_plane_worker_after_graph=partial(
+            _schedule_control_plane_worker_after_graph,
+            runtime=runtime,
+        ),
         tick_engagement_agent_runtime_scheduler=tick_engagement_agent_runtime_scheduler,
         tool_gate_consume_lock=tool_gate_consume_lock,
     )
