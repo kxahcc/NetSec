@@ -1235,7 +1235,6 @@ def _record_from_item(
             # ("this interface exists") or a coverage claim is not a statement
             # about a vulnerability class, so no class standard applies to it.
             declared_tokens = _declared_shape_tokens(item)
-            declared_token = declared_tokens[0] if declared_tokens else ""
             declared_shape = bool(declared_tokens) or shape != DEFAULT_EVIDENCE_SHAPE
             legacy_descriptive_shape = any(
                 candidate not in EVIDENCE_SHAPES

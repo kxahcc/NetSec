@@ -24,6 +24,7 @@ from netsec_control_plane.app import (  # noqa: E402
 from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
 from netsec_control_plane.app_helpers import (  # noqa: E402
     bind_operator_test_identities_for_web_probe,
+    _tool_call_count_from_events,
 )
 from netsec_control_plane.reporting import (  # noqa: E402
     _capability_usage_summary,
@@ -184,6 +185,40 @@ def test_host_tool_metrics_dedupe_replayed_results_and_count_failures() -> None:
     assert summary["tool_call_completed_count"] == 1
     assert summary["tool_call_failed_count"] == 1
     assert summary["resource_read_count"] == 1
+
+
+def test_flow_tool_count_dedupes_cumulative_host_snapshots() -> None:
+    first = {
+        "call_id": "call-1",
+        "tool_id": "curl_http_probe",
+        "status": "success",
+    }
+    second = {
+        "call_id": "call-2",
+        "tool_id": "tool_search",
+        "status": "success",
+    }
+    count = _tool_call_count_from_events(
+        (
+            SimpleNamespace(
+                event_id="evt-started",
+                event_type="agent_runtime.tool_call_started",
+                payload={},
+            ),
+            SimpleNamespace(
+                event_id="evt-host-1",
+                event_type="host.tool_batch.completed",
+                payload={"recent_results": [first]},
+            ),
+            SimpleNamespace(
+                event_id="evt-host-2",
+                event_type="host.tool_batch.completed",
+                payload={"recent_results": [first, second]},
+            ),
+        )
+    )
+
+    assert count == 3
 
 
 def test_failed_host_run_wins_over_cancelled_closure_tasks(monkeypatch) -> None:

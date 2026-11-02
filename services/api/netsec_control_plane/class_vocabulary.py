@@ -202,6 +202,10 @@ CLASS_ALIASES: dict[str, str] = {
     "misconfiguration": "security_misconfiguration",
     "weak_authentication": "auth",
     "weak_credentials": "default_credentials",
+    "weak_password_policy": "default_credentials",
+    "sensitive_information_exposure": "info_disclosure",
+    "sensitive_interface_exposure": "info_disclosure",
+    "exposed_sensitive_file": "info_disclosure",
 }
 
 #: Classes that a report may treat as one *family* when de-duplicating

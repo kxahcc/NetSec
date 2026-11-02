@@ -14230,6 +14230,39 @@ def _latest_graph_run_status(events: tuple[AgentEvent, ...]) -> str:
     return ""
 
 
+def _tool_call_count_from_events(events: tuple[AgentEvent, ...]) -> int:
+    """Count each logical tool call once across cumulative Host snapshots."""
+
+    count = sum(
+        1
+        for event in events
+        if str(getattr(event, "event_type", "") or "")
+        == "agent_runtime.tool_call_started"
+    )
+    seen: set[str] = set()
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") != (
+            "host.tool_batch.completed"
+        ):
+            continue
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, Mapping):
+            continue
+        for index, row in enumerate(payload.get("recent_results") or ()):
+            if not isinstance(row, Mapping):
+                continue
+            identity = (
+                str(row.get("call_id") or "").strip()
+                or str(row.get("envelope_id") or "").strip()
+                or f"{getattr(event, 'event_id', '')}:{index}"
+            )
+            if identity in seen:
+                continue
+            seen.add(identity)
+            count += 1
+    return count
+
+
 def _build_flow_state(
     engagement_id: str,
     *,
@@ -14284,6 +14317,7 @@ def _build_flow_state(
         host_events=events,
     )
     model_configured = bool(model_provider.configured) if model_provider else False
+    tool_call_count = _tool_call_count_from_events(events)
 
     blockers: list[str] = []
     if approved_unmeasured and not approved_assessed:
@@ -14454,18 +14488,7 @@ def _build_flow_state(
             # Tool calls are counted per engagement: Stage 1's tools are invoked
             # by the derived worker tasks, so a per-run-agent counter never sees
             # them.  The engagement-level tool budget reads this number.
-            "tool_call_count": sum(
-                1
-                for event in events
-                if str(getattr(event, "event_type", "") or "") == "agent_runtime.tool_call_started"
-            )
-            + sum(
-                len(getattr(event, "payload", {}).get("recent_results") or ())
-                for event in events
-                if str(getattr(event, "event_type", "") or "")
-                == "host.tool_batch.completed"
-                and isinstance(getattr(event, "payload", None), dict)
-            ),
+            "tool_call_count": tool_call_count,
             "uncached_llm_tokens_per_call": (
                 round(uncached_llm_tokens / _usage_breakdown["model_call_count"], 1)
                 if _usage_breakdown["model_call_count"]

@@ -2075,7 +2075,14 @@ class AgentWorkerDaemon:
                     for summary in summaries:
                         self._continue_authoritative_graphs(advance_client, engagement_id=engagement_id, tasks=summary.tasks)
                     self._continue_idle_host_graph(advance_client, engagement_id=engagement_id)
-                    if own_running_host_runs == 0:
+                    # ``poll_tasks`` was read before continuation.  A
+                    # continuation can create the Host run-agent (and terminal
+                    # report recovery), so running the idle-global driver from
+                    # that stale board in the same poll duplicates the graph
+                    # advance and can hold the daemon for minutes while a real
+                    # Host task waits ready (r32/r33).  The next poll always
+                    # takes a fresh snapshot; leave idle advance to that poll.
+                    if not summaries and own_running_host_runs == 0:
                         self._continue_idle_global_graph(
                             advance_client,
                             engagement_id=engagement_id,
