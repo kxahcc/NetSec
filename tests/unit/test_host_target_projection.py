@@ -259,6 +259,45 @@ def test_target_loop_checkpoint_is_the_authoritative_workboard() -> None:
     assert projection.budget.cost_usd == 0.02
 
 
+def test_target_loop_keeps_priced_usage_when_checkpoint_omits_cost() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-projection",
+        mission_id="mission-1",
+        host_run_id=RUN_ID,
+        target="http://target.test/login.php",
+        model_usage={
+            "calls": 1,
+            "prompt_tokens": 1000,
+            "cached_prompt_tokens": 800,
+            "uncached_prompt_tokens": 200,
+            "completion_tokens": 100,
+        },
+    )
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        (
+            {
+                "event_id": "evt_priced_model",
+                "event_type": "agent_runtime.model_call_completed",
+                "payload": {
+                    "task_id": f"host_stage.{RUN_ID}.run_agent",
+                    "usage": {
+                        "prompt_tokens": 1000,
+                        "cached_prompt_tokens": 800,
+                        "uncached_prompt_tokens": 200,
+                        "completion_tokens": 100,
+                        "cost_usd": 0.004,
+                    },
+                },
+            },
+        ),
+        target_loop_state=state,
+    )
+
+    assert projection.budget.cost_usd == 0.004
+
+
 def test_target_loop_tool_batches_do_not_recount_recent_results() -> None:
     first_batch = {
         "event_id": "evt_batch_1",

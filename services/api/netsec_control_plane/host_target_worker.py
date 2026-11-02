@@ -126,6 +126,16 @@ def run_host_target_session(
             )
             + _non_negative_int(state.model_usage.get("completion_tokens"))
         )
+    # A runtime claim carries a node-scoped tool allowance (for example 8 for
+    # one Stage-1 node).  The persistent target session owns its own lifetime
+    # allowance (256); merging the claim value as-is made a comprehensive Host
+    # session stop after eight calls.  Other claim-scoped budgets remain
+    # authoritative.
+    if "max_tool_calls" in (envelope_budget or {}):
+        state.budget["max_tool_calls"] = max(
+            _non_negative_int(state.budget.get("max_tool_calls")),
+            _non_negative_int(envelope_budget.get("max_tool_calls")),
+        )
     cancellation = getattr(runtime, "_native_tool_cancellation", None)
     if not isinstance(cancellation, ExecutionCancellation):
         cancellation = ExecutionCancellation()
@@ -181,6 +191,15 @@ def run_host_target_session(
         or (envelope.get("target") or {}).get("asset_id")
         or ""
     )
+    known_tool_ids = {
+        internal_tool_id_from_function_name(
+            str((item.get("function") or {}).get("name") or "")
+        )
+        for item in tools
+        if isinstance(item, Mapping)
+        and isinstance(item.get("function"), Mapping)
+    }
+    known_tool_ids.discard("")
     gateway = ToolRuntimeCallableGateway(
         lambda tool_id, arguments: runtime._call_tool_runtime(tool_id, arguments),
         engagement_id=state.engagement_id,
@@ -190,6 +209,7 @@ def run_host_target_session(
         namespace=state.host_run_id,
         asset_id=asset_id,
         registry=runtime.registry,
+        known_tool_ids=known_tool_ids,
     )
     execute_tools = HostToolGatewayAdapter(
         gateway,
@@ -397,7 +417,7 @@ def _tool_call_from_provider(call: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _parallel_safe_tool(registry: Any, call: Mapping[str, Any]) -> bool:
-    tool_id = registry.resolve(str(call.get("tool_id") or ""))
+    tool_id = str(call.get("tool_id") or "").strip()
     arguments = (
         dict(call.get("arguments") or {})
         if isinstance(call.get("arguments"), Mapping)
@@ -412,8 +432,25 @@ def _parallel_safe_tool(registry: Any, call: Mapping[str, Any]) -> bool:
             return False
         if not nested_tool_id:
             return False
-        tool_id = registry.resolve(nested_tool_id)
+        tool_id = nested_tool_id
         arguments = nested_arguments
+    # First-party discovery/read tools are implemented by the worker runtime,
+    # not by the native ToolRegistry.  Resolving them as registry entries made
+    # a harmless parallel batch (curl_http_probe + tool_search) raise
+    # KeyError("Unknown tool_id: tool_search") before either call could run and
+    # converted the whole Host session into a failed run.  Keep the safe,
+    # read-only part of that surface explicit; everything unknown remains
+    # serial/fail-closed.
+    if tool_id in {
+        "tool_search",
+        "tool_detail",
+        "resource_read",
+        "prompt_get",
+        "online_search",
+        "run_history_search",
+    }:
+        return True
+    tool_id = registry.resolve(tool_id)
     if not registry.has(tool_id):
         return False
     spec = registry.get(tool_id)

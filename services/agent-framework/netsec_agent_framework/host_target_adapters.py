@@ -14,7 +14,11 @@ from typing import Any, Protocol, TypedDict
 
 from .checkpoints import durable_checkpointer
 from .execution_core import LangGraphExecutionCore
-from .host_target_loop import HostTargetLoopState, open_obligation_ids
+from .host_target_loop import (
+    _MAX_TOOL_CALLS_PER_TURN,
+    HostTargetLoopState,
+    open_obligation_ids,
+)
 from .tool_gateway import (
     ExecutionCancellation,
     ExecutionCancelledError,
@@ -404,6 +408,31 @@ class HostTargetTransitionEventSink:
             "evidence_count": len(state.evidence_refs),
             "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:48],
             "recent_result_count": len(state.recent_results),
+            # The projection and report readers need the *facts* of this batch,
+            # not only its size.  Without rows, a target session that really
+            # called curl/resource_read showed zero tool calls and zero resource
+            # reads while the global run counter knew better.
+            "recent_results": [
+                {
+                    "call_id": str(result.get("call_id") or ""),
+                    "turn_index": int(result.get("turn_index") or state.turn_index),
+                    "tool_id": str(result.get("tool_id") or ""),
+                    "status": str(result.get("status") or ""),
+                    "summary": str(result.get("summary") or "")[:900],
+                    "request_arguments": (
+                        dict(result.get("request_arguments") or {})
+                        if isinstance(result.get("request_arguments"), Mapping)
+                        else {}
+                    ),
+                    "evidence_refs": list(result.get("evidence_refs") or ())[:24],
+                    "envelope_id": str(result.get("envelope_id") or ""),
+                    "error": str(result.get("error") or "")[:600],
+                }
+                for result in state.recent_results
+                if isinstance(result, Mapping)
+                and int(result.get("turn_index") or state.turn_index)
+                == int(state.turn_index)
+            ][-_MAX_TOOL_CALLS_PER_TURN:],
             "judge_feedback_count": len(state.judge_feedback),
             "subagent_count": len(state.subagents),
             "active_subagent_count": sum(

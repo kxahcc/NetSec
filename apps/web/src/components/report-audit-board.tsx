@@ -168,6 +168,15 @@ export function ReportPanel({
           {!finalized && hasContent ? (
             <p className="muted report-export-note">{L("generated.reportLiveVersion")}</p>
           ) : null}
+          {!report.is_source_current ? (
+            <Alert
+              type="warning"
+              showIcon
+              className="report-export-note"
+              message={L("report.lifecycle.sourceChanged")}
+              description={L("report.lifecycle.sourceChangedHint")}
+            />
+          ) : null}
           {exportError ? (
             <Alert type="error" showIcon className="report-export-error" message={exportError} />
           ) : null}

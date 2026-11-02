@@ -80,6 +80,20 @@ def test_the_nested_path_dispatches_the_id_based_tools() -> None:
     assert any(path.endswith("knowledge/network-context:fetch") for path, _ in client.posts)
 
 
+def test_direct_tool_search_reaches_the_first_party_catalog_handler() -> None:
+    client = _RecordingClient()
+    runtime = _runtime(client)
+
+    result = runtime._call_tool_runtime(
+        "tool_search",
+        {"query": "cookie jar csrf replay"},
+    )
+
+    assert result.output.tool_id == "tool_search"
+    assert result.output.status == "success"
+    assert any(path.endswith("/agent-tools:inspect") for path, _ in client.posts)
+
+
 def test_a_well_formed_nested_call_reaches_the_control_plane() -> None:
     """The model's own prioritisation must land, not die in the wrapper."""
 

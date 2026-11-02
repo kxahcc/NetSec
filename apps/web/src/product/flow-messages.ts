@@ -30,6 +30,7 @@ const RECOMMENDATION_KEYS: Record<string, string> = {
   prepare_direct_host_run: "flow.next.prepareDirectHostRun",
   keep_prepared_host_missions: "flow.next.keepPreparedHostMissions",
   monitor_host_runs: "flow.next.monitorHostRuns",
+  inspect_failed_host_run: "flow.next.inspectFailedHostRun",
   configure_model_provider: "flow.next.configureModelProvider",
   // The flow's own `next_action` used to be an English sentence keyed by the node it stopped
   // at; it publishes the node's code now (ledger C.150), and these are the four codes that

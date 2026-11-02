@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+
+ROOT = Path(__file__).resolve().parents[2]
+for sub in (
+    "packages/contracts",
+    "services/agent-framework",
+    "services/api",
+):
+    sys.path.insert(0, str(ROOT / sub))
+
+from netsec_control_plane import agent_runtime  # noqa: E402
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    _observed_urls_from_tool_output,
+)
+from netsec_control_plane.app import (  # noqa: E402
+    _coerce_web_surface_service_observations,
+)
+from netsec_control_plane.app_helpers import (  # noqa: E402
+    bind_operator_test_identities_for_web_probe,
+)
+from netsec_control_plane.reporting import (  # noqa: E402
+    _capability_usage_summary,
+    _process_stats_section,
+)
+
+
+def test_stage1_relation_aliases_are_normalized_instead_of_silently_dropped() -> None:
+    assessment = _coerce_web_surface_service_observations(
+        {
+            "relations": [
+                {
+                    "from": "https://app.test/login.php",
+                    "to": "https://app.test/index.php",
+                    "type": "redirects_to",
+                    "evidence_refs": ["ev_tool_session_1"],
+                }
+            ]
+        },
+        resolve_asset_id=lambda value: {
+            "https://app.test/login.php": "asset_url_login",
+            "https://app.test/index.php": "asset_url_index",
+        }.get(value, ""),
+        resolve_evidence_ref=lambda value: (
+            {
+                "evidence_id": value,
+                "stage": "web_asset",
+                "target_binding": {"asset_id": "asset_url_login"},
+                "artifact_uri": "artifacts/session.json",
+                "evidence_type": "session",
+            }
+            if value == "ev_tool_session_1"
+            else None
+        ),
+    )
+
+    relation = assessment["relations"][0]
+    assert relation["from_asset_id"] == "asset_url_login"
+    assert relation["to_asset_id"] == "asset_url_index"
+    assert relation["relation_type"] == "redirects_to"
+    assert relation["relation_id"].startswith("asset_relation_")
+    assert relation["evidence_refs"][0]["evidence_id"] == "ev_tool_session_1"
+
+
+def test_doctype_namespace_cannot_become_the_base_for_relative_links() -> None:
+    observed = _observed_urls_from_tool_output(
+        {
+            "summary": (
+                '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" '
+                '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
+                '<html xmlns="http://www.w3.org/1999/xhtml">'
+                '<link rel="stylesheet" href="css/login.css">'
+            ),
+            "command": ["curl", "http://127.0.0.1:9100/login.php"],
+        },
+        {"url": "http://127.0.0.1:9100/login.php"},
+    )
+
+    assert "http://127.0.0.1:9100/css/login.css" in observed
+    assert not any("w3.org" in value for value in observed)
+
+
+def test_capability_metrics_count_tool_specific_events_and_host_batches() -> None:
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.tool_call_completed",
+            payload={"tool_id": "resource_read"},
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.tool_call_completed",
+            payload={
+                "tool_id": "knowledge_search",
+                "metadata": {"knowledge_tool_id": "knowledge_search"},
+            },
+        ),
+        SimpleNamespace(
+            event_type="host.tool_batch.completed",
+            payload={
+                "recent_results": [
+                    {"tool_id": "resource_read", "status": "success"},
+                    {"tool_id": "skill_load", "status": "completed"},
+                    {"tool_id": "knowledge_search", "status": "success"},
+                ]
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.context_assembled",
+            payload={
+                "knowledge_hits": [
+                    {"source": {"source_id": "owasp-testing-guide"}},
+                    {"source": {"source_id": "portswigger-methodology"}},
+                ]
+            },
+        ),
+    )
+
+    summary = _capability_usage_summary(events)
+    assert summary["resource_read_count"] == 2
+    assert summary["knowledge_retrieved_count"] == 2
+    assert summary["skills_selected_count"] == 1
+    assert summary["tool_call_completed_count"] == 5
+
+
+def test_process_stats_attributes_host_target_tool_batches_to_stage2() -> None:
+    section = _process_stats_section(
+        (
+            SimpleNamespace(
+                event_type="host.tool_batch.completed",
+                payload={
+                    "recent_results": [
+                        {"tool_id": "curl_http_probe", "status": "success"},
+                        {"tool_id": "tool_search", "status": "success"},
+                    ]
+                },
+            ),
+        )
+    )
+    row = next(item for item in section.items if item["stage"] == "stage2_host")
+    assert row["tool_call_count"] == 2
+
+
+def test_failed_host_run_wins_over_cancelled_closure_tasks(monkeypatch) -> None:
+    task = agent_runtime.AgentRuntimeTask(
+        task_id="host-stage.run.run_agent",
+        engagement_id="eng-r29",
+        mission_id="mission-host",
+        conversation_id="conversation-host",
+        graph_run_id="graph-host",
+        agent_role="host_pentest",
+        title="Host target",
+        objective="test target",
+        status="cancelled",
+        phase="observe",
+        worker_kind="host_pentest",
+        host_run_id="host-run-r29",
+        session_id="conversation-host",
+        metadata={"host_target_loop": True},
+    )
+    sessions = agent_runtime._sessions_from_tasks(
+        engagement_id="eng-r29",
+        tasks=(task,),
+        host_runs=(
+            SimpleNamespace(
+                run_id="host-run-r29",
+                status=SimpleNamespace(value="failed"),
+            ),
+        ),
+        events=(),
+        role_profiles=(),
+        context_window=agent_runtime._lightweight_context_window(),
+    )
+
+    assert sessions[0].status == "failed"
+
+
+def test_stage1_bootstrap_uses_an_operator_registered_identity(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    def fake_run_form_login(**kwargs):
+        calls.append(kwargs)
+        return {
+            "origin": kwargs["target"],
+            "outcome": "established",
+            "reason": "",
+            "attempts_used": 1,
+            "session_id": "browser-session-1",
+        }
+
+    monkeypatch.setattr(
+        "netsec_control_plane.web_login_service.run_form_login",
+        fake_run_form_login,
+    )
+    identity = SimpleNamespace(
+        identity_id="identity-1",
+        label="dvwa-test-user",
+        kind="login",
+        target="http://127.0.0.1:9100/login.php",
+        username="admin",
+        secret="password",
+        extra={},
+    )
+    runtime = SimpleNamespace(
+        active_test_identity_store=SimpleNamespace(list=lambda _engagement: (identity,)),
+        active_browser_session_store=object(),
+        active_store=object(),
+    )
+
+    result = bind_operator_test_identities_for_web_probe(
+        "eng-r29",
+        (
+            SimpleNamespace(
+                asset_type="url",
+                value="http://127.0.0.1:9100/login.php",
+            ),
+        ),
+        runtime=runtime,
+    )
+
+    assert result[0]["session_id"] == "browser-session-1"
+    assert calls[0]["credentials"][0]["username"] == "admin"
+    assert "password" not in calls[0]["credentials"][0]["why"]

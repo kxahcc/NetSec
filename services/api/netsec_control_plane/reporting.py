@@ -114,19 +114,80 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
     """
 
     counts = {key: 0 for key in _CAPABILITY_USAGE_EVENT_KEYS.values()}
+    knowledge_sources: set[str] = set()
+
+    def _collect_knowledge_sources(payload: Mapping[str, Any]) -> None:
+        for key in ("knowledge_refs", "knowledge_source_ids", "source_ids"):
+            raw = payload.get(key)
+            if isinstance(raw, (list, tuple)):
+                knowledge_sources.update(
+                    str(item).strip()
+                    for item in raw
+                    if str(item).strip()
+                )
+        hits = payload.get("knowledge_hits")
+        if isinstance(hits, (list, tuple)):
+            for hit in hits:
+                if not isinstance(hit, Mapping):
+                    continue
+                source = hit.get("source")
+                source_id = (
+                    str(source.get("source_id") or "").strip()
+                    if isinstance(source, Mapping)
+                    else ""
+                ) or str(hit.get("source_id") or "").strip()
+                if source_id:
+                    knowledge_sources.add(source_id)
+
     for event in events:
-        metric = _CAPABILITY_USAGE_EVENT_KEYS.get(str(event.event_type or ""))
+        event_type = str(event.event_type or "")
+        raw_payload = getattr(event, "payload", None)
+        if isinstance(raw_payload, Mapping):
+            _collect_knowledge_sources(raw_payload)
+            nested = raw_payload.get("payload")
+            if isinstance(nested, Mapping):
+                _collect_knowledge_sources(nested)
+        metric = _CAPABILITY_USAGE_EVENT_KEYS.get(event_type)
         if metric:
             counts[metric] += 1
+        if event_type == "host.tool_batch.completed":
+            payload = getattr(event, "payload", None)
+            payload = payload if isinstance(payload, dict) else {}
+            for row in payload.get("recent_results") or ():
+                if not isinstance(row, dict):
+                    continue
+                status = str(row.get("status") or "").strip().lower()
+                if status in {"failed", "blocked", "cancelled"}:
+                    continue
+                counts["tool_call_completed_count"] += 1
+                tool_id = str(row.get("tool_id") or "").strip().lower()
+                if tool_id == "resource_read":
+                    counts["resource_read_count"] += 1
+                if tool_id in {"skill_load", "skill_chain"}:
+                    counts["skills_selected_count"] += 1
+                if tool_id.startswith("knowledge_"):
+                    counts["knowledge_retrieved_count"] += 1
             continue
-        if str(event.event_type or "") != "agent_runtime.tool_call_completed":
+        if event_type != "agent_runtime.tool_call_completed":
             continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
+        payload = getattr(event, "payload", None)
+        payload = payload if isinstance(payload, dict) else {}
+        metadata = (
+            payload.get("metadata")
+            if isinstance(payload.get("metadata"), dict)
+            else {}
+        )
         tool_id = str(payload.get("tool_id") or "").strip().lower()
         if tool_id == "resource_read":
             counts["resource_read_count"] += 1
         elif tool_id in {"skill_load", "skill_chain"}:
             counts["skills_selected_count"] += 1
+        if tool_id.startswith("knowledge_") or metadata.get("knowledge_tool_id"):
+            counts["knowledge_retrieved_count"] += 1
+    counts["knowledge_retrieved_count"] = max(
+        counts["knowledge_retrieved_count"],
+        len(knowledge_sources),
+    )
     return counts
 
 
@@ -1191,8 +1252,12 @@ def build_engagement_report(
     # | str]`` has no ``None``, so a report built without flow metrics failed validation
     # outright (measured 2026-09-19: ``build_engagement_report`` with an empty flow raised
     # "Input should be a valid integer ... input_value=None").
-    metrics.setdefault(
-        "channel_level_candidate_count", metrics.get("candidate_finding_count", candidate_rows)
+    metrics["assessment_candidate_count"] = len(candidate_findings)
+    metrics["channel_level_candidate_count"] = max(
+        int(metrics.get("channel_level_candidate_count") or 0),
+        int(metrics.get("candidate_finding_count") or 0),
+        len(candidate_findings),
+        candidate_rows,
     )
     metrics["confirmed_finding_count"] = confirmed_rows
     metrics["candidate_finding_count"] = candidate_rows
@@ -2787,6 +2852,24 @@ def _process_stats_section(
                 {"stage": stage, "model_call_count": 0, "completed_calls": 0, "failed_calls": 0, "total_tokens": 0, "cached_prompt_tokens": 0, "uncached_prompt_tokens": 0, "tool_call_count": 0},
             )
             bucket["tool_call_count"] += 1
+        elif event.event_type == "host.tool_batch.completed":
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            bucket = buckets.setdefault(
+                "stage2_host",
+                {
+                    "stage": "stage2_host",
+                    "model_call_count": 0,
+                    "completed_calls": 0,
+                    "failed_calls": 0,
+                    "total_tokens": 0,
+                    "cached_prompt_tokens": 0,
+                    "uncached_prompt_tokens": 0,
+                    "tool_call_count": 0,
+                },
+            )
+            bucket["tool_call_count"] += len(
+                payload.get("recent_results") or ()
+            )
     for bucket in buckets.values():
         cached = int(bucket.get("cached_prompt_tokens") or 0)
         uncached = int(bucket.get("uncached_prompt_tokens") or 0)

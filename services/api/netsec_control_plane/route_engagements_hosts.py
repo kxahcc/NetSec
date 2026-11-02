@@ -82,6 +82,7 @@ def register_engagement_host_routes(
     app: Any,
     *,
     _cancel_host_runtime_tasks: Any,
+    _enqueue_report_writer: Any,
     _ensure_host_mission_control_records: Any,
     _inherit_host_mission_context: Any,
     _initialize_prepared_host_graph: Any,
@@ -238,6 +239,10 @@ def register_engagement_host_routes(
                         ),
                     },
                     outcome=outcome,
+                )
+                _enqueue_report_writer(
+                    engagement_id,
+                    actor_id="host_target_agent",
                 )
         if node_id == "human_gate" and state.pending_gate:
             action_request_id = (
@@ -430,6 +435,10 @@ def register_engagement_host_routes(
                 "open_obligation_ids": list(open_obligation_ids(state)),
             },
             outcome=outcome,
+        )
+        _enqueue_report_writer(
+            engagement_id,
+            actor_id="host_target_agent",
         )
         return {
             "engagement_id": engagement_id,
@@ -643,6 +652,7 @@ def register_engagement_host_routes(
             actor_id=request.actor_id,
             reason=request.reason,
         )
+        _enqueue_report_writer(engagement_id, actor_id=request.actor_id)
         return HostRunCancelResponse(engagement_id=engagement_id, host_run=record)
     @app.post("/engagements/{engagement_id}/host-runs/{run_id}:prepare-resume", response_model=HostRunResumeResponse)
     def prepare_resume_host_run(

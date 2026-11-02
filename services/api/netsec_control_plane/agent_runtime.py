@@ -47,6 +47,9 @@ _BRANCH_NEXT_ACTIONS = {
 #: before this instant cannot belong to an Agent Worker that is still alive here:
 #: the embedded workers are re-created with the process.
 _PROCESS_STARTED_AT = datetime.now(timezone.utc)
+_DEFER_RAW_CONTEXT_NEXT_ACTION = "defer_raw_context_to_resource_read"
+_REVIEW_HOST_HANDOFF_NEXT_ACTION = "review_host_handoff_before_start"
+_CREATE_RETRY_BRANCH_NEXT_ACTION = "create_retry_branch_for_expired_work"
 _PROCESS_STARTED_MONOTONIC = time.monotonic()
 
 
@@ -3072,7 +3075,11 @@ def _sessions_from_tasks(
             str(getattr(getattr(run, "status", None), "value", "")) == "succeeded"
             for run in host_runs
         )
-        if (
+        if host_run_status == "failed" or (
+            statuses and statuses <= (terminal_statuses | {"failed"}) and "failed" in statuses
+        ):
+            status: Literal["planned", "active", "paused", "completed", "failed"] = "failed"
+        elif (
             host_run_status == "succeeded"
             or terminal_tasks
             or settled
@@ -3083,10 +3090,6 @@ def _sessions_from_tasks(
             )
         ):
             status: Literal["planned", "active", "paused", "completed", "failed"] = "completed"
-        elif host_run_status == "failed" or (
-            statuses and statuses <= (terminal_statuses | {"failed"}) and "failed" in statuses
-        ):
-            status = "failed"
         elif session_paused or host_run_paused or pool_paused:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "paused"
         elif "running" in statuses or "ready" in statuses:
@@ -3380,11 +3383,11 @@ def _runtime_recommended_actions(
         *(task.next_action for task in tasks if task.status in {"ready", "waiting_user", "blocked"} and task.next_action),
     ]
     if context_window.overflow_state in {"watch", "compress", "blocked"}:
-        actions.append("Use resource_read/tool_detail/knowledge_get_chunk/knowledge_get_section instead of injecting raw logs or full schemas into the next prompt.")
+        actions.append(_DEFER_RAW_CONTEXT_NEXT_ACTION)
     if any(worker.worker_kind == "host_pentest" and worker.status == "ready" for worker in workers):
-        actions.append("Start selected Host run only after reviewing handoff, tool catalog, model budget, and Human Gate posture.")
+        actions.append(_REVIEW_HOST_HANDOFF_NEXT_ACTION)
     if any(task.lease is not None and task.lease.status == "expired" for task in tasks):
-        actions.append("Create a retry/resume branch for expired runtime work instead of overwriting prior task history.")
+        actions.append(_CREATE_RETRY_BRANCH_NEXT_ACTION)
     return tuple(_dedupe(actions)[:12])
 
 

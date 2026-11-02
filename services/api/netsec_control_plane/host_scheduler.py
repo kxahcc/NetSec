@@ -445,6 +445,11 @@ class HostRunScheduler:
             run_id,
             actor=actor,
             reason="terminal_closure",
+            next_action=(
+                f"inspect_host_run_recovery:{run_id}"
+                if outcome is HostRunStatus.FAILED
+                else "host_run_terminal_task_closed"
+            ),
         )
         updated = record.model_copy(
             update={
@@ -480,6 +485,7 @@ class HostRunScheduler:
         *,
         actor: str,
         reason: str,
+        next_action: str = "host_run_terminal_task_closed",
     ) -> tuple[str, ...]:
         """Close every task the run still owns (F66 invariant I-A)."""
 
@@ -499,9 +505,7 @@ class HostRunScheduler:
                     "task_id": task.task_id,
                     "update": {
                         "status": "cancelled",
-                        "next_action": (
-                            "host_run_terminal_task_closed"
-                        ),
+                        "next_action": next_action,
                         "metadata": {
                             "terminal_closure": True,
                             "terminal_closure_reason": reason,

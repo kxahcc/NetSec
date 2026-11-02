@@ -474,6 +474,7 @@ from .app_helpers import (
 _duplicate_host_action_request_ids,
     _engagement_claim_lock,
     _engagement_skill_selection,
+    _evidence_refs_from_payload,
     _first_langgraph_interrupt_payload,
     _host_agent_context_file_fingerprint,
     _host_interrupt_action_request,
@@ -589,6 +590,7 @@ _duplicate_host_action_request_ids,
     _write_json_file,
     _live_report_cache,
     web_probe_session_binding,
+    bind_operator_test_identities_for_web_probe,
     hook_model_call_sink as _hook_sink,
 
 )
@@ -773,6 +775,7 @@ def _coerce_web_surface_service_observations(
     raw_assessment: dict[str, Any],
     *,
     resolve_asset_id: Any = None,
+    resolve_evidence_ref: Any = None,
 ) -> dict[str, Any]:
     """Coerce model-friendly shapes back into the strict Web assessment contract.
 
@@ -786,6 +789,20 @@ def _coerce_web_surface_service_observations(
 
     if not isinstance(raw_assessment, dict):
         return raw_assessment
+
+    def _contract_refs(value: Any) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
+        for ref in value if isinstance(value, (list, tuple)) else ():
+            if isinstance(ref, dict):
+                result.append(dict(ref))
+                continue
+            if resolve_evidence_ref is None:
+                continue
+            resolved = resolve_evidence_ref(str(ref or "").strip())
+            if isinstance(resolved, dict):
+                result.append(dict(resolved))
+        return result
+
     surface = raw_assessment.get("web_surface")
     if isinstance(surface, dict):
         observations = surface.get("service_observations")
@@ -801,7 +818,7 @@ def _coerce_web_surface_service_observations(
                         # model; authoritative EvidenceReference records live
                         # at assessment level.  Dropping the strings keeps the
                         # observation valid.
-                        item["evidence_refs"] = [ref for ref in refs if isinstance(ref, dict)]
+                        item["evidence_refs"] = _contract_refs(refs)
                     normalized.append(item)
                     continue
                 text = str(item or "").strip()
@@ -831,11 +848,11 @@ def _coerce_web_surface_service_observations(
                 continue
             refs = finding.get("evidence_refs")
             if isinstance(refs, list):
-                finding["evidence_refs"] = [ref for ref in refs if isinstance(ref, dict)]
+                finding["evidence_refs"] = _contract_refs(refs)
 
     top_level_refs = raw_assessment.get("evidence_refs")
     if isinstance(top_level_refs, list):
-        raw_assessment["evidence_refs"] = [ref for ref in top_level_refs if isinstance(ref, dict)]
+        raw_assessment["evidence_refs"] = _contract_refs(top_level_refs)
 
     relations = raw_assessment.get("relations")
     if isinstance(relations, list):
@@ -843,22 +860,54 @@ def _coerce_web_surface_service_observations(
         for index, relation in enumerate(relations):
             if not isinstance(relation, dict):
                 continue
-            if {"from", "relation", "to"} <= set(relation.keys()):
-                src = str(relation.get("from") or "")
-                dst = str(relation.get("to") or "")
-                rel_type = str(relation.get("relation") or "")
+            normalized = {str(key).strip().lower(): value for key, value in relation.items()}
+            src = str(
+                normalized.get("from_asset_id")
+                or normalized.get("from")
+                or normalized.get("source")
+                or normalized.get("source_asset")
+                or ""
+            ).strip()
+            dst = str(
+                normalized.get("to_asset_id")
+                or normalized.get("to")
+                or normalized.get("target")
+                or normalized.get("target_asset")
+                or ""
+            ).strip()
+            rel_type = str(
+                normalized.get("relation_type")
+                or normalized.get("relation")
+                or normalized.get("type")
+                or ""
+            ).strip().lower()
+            if src and dst and rel_type:
                 src_id = resolve_asset_id(src) if resolve_asset_id else ""
                 dst_id = resolve_asset_id(dst) if resolve_asset_id else ""
                 if not (src_id and dst_id and rel_type):
                     continue
+                evidence_refs = normalized.get("evidence_refs")
                 normalized_relations.append(
                     {
-                        "relation_id": str(relation.get("relation_id") or f"rel-{index}"),
+                        "relation_id": str(
+                            normalized.get("relation_id")
+                            or stable_product_id(
+                                "asset_relation",
+                                src_id,
+                                dst_id,
+                                rel_type,
+                            )
+                        ),
                         "from_asset_id": src_id,
                         "to_asset_id": dst_id,
                         "relation_type": rel_type,
-                        "confidence": float(relation.get("confidence") or 1.0),
-                        "evidence_refs": [],
+                        "confidence": float(normalized.get("confidence") or 1.0),
+                        # A model may cite advisory evidence ids here.  Relation
+                        # identity comes from the asset/type facts, so an
+                        # unresolved advisory citation must not erase the edge;
+                        # the durable EvidenceReference records stay on the
+                        # assessment and are bound separately.
+                        "evidence_refs": _contract_refs(evidence_refs),
                     }
                 )
             else:
@@ -1679,6 +1728,11 @@ def operator_intake_cache_input(
         name: getattr(request, name)
         for name in OperatorIntakeRequest.model_fields
     }
+    # ``stream_id`` identifies where live model output is tailed; it is not an
+    # input to the plan.  The Web creates it for the planner request and may
+    # omit it on confirmation, which made the cache input differ and silently
+    # replanned the operator's already-confirmed card.
+    payload.pop("stream_id", None)
     payload["message"] = " ".join(str(payload.get("message") or "").split())
     if plan is not None:
         # The Web planner deliberately replaces the editable target chips
@@ -6659,14 +6713,21 @@ def _ensure_host_mission_control_records(record: HostRunRecord, *, actor_id: str
         run_id=record.run_id,
     )
     direct_host_entry = _latest_intake_is_direct_host(active_store.list_events(engagement_id))
+    target_loop = record.graph_entrypoint == "host_target_loop"
     mission = Mission(
         mission_id=mission_id,
         engagement_id=engagement_id,
         mission_type=MissionType.HOST_PENTEST,
         title=stage_title("host_pentest", _host_stage_target_label(record)),
         objective=(
-            f"Validate the authorized Host target {_host_stage_target_label(record)} "
-            "through the evidence-backed L1-L5 proof loop."
+            f"Continuously investigate and prove the security-relevant behavior of "
+            f"the authorized Host target {_host_stage_target_label(record)} using "
+            "target-bound evidence."
+            if target_loop
+            else (
+                f"Validate the authorized Host target {_host_stage_target_label(record)} "
+                "through the evidence-backed Host stage workflow."
+            )
         ),
         status=MissionStatus.WAITING_USER,
         scope_snapshot_id=record.handoff.scope_snapshot.snapshot_id,
@@ -6703,10 +6764,10 @@ def _ensure_host_mission_control_records(record: HostRunRecord, *, actor_id: str
         conversation_id=conversation_id,
         thread_id=thread_id,
         status=GraphRunStatus.PLANNED,
-        entrypoint="host_context_bootstrap",
+        entrypoint=record.graph_entrypoint or "host_context_bootstrap",
         branch_id="main",
         host_run_id=record.run_id,
-        current_node="host_context_bootstrap",
+        current_node="observe" if target_loop else "host_context_bootstrap",
         created_at=record.created_at,
         updated_at=record.updated_at,
     )
@@ -12926,6 +12987,8 @@ def _process_web_agent_report(
             asset_value = str(getattr(asset, "value", "") or "")
             if not asset_value:
                 continue
+            if str(getattr(asset, "asset_id", "") or "") == text:
+                return asset.asset_id
             if asset_value == text:
                 return asset.asset_id
             try:
@@ -12940,9 +13003,50 @@ def _process_web_agent_report(
                 return asset.asset_id
         return ""
 
+    registered_events = tuple(active_store.list_events(engagement_id))
+    evidence_by_id: dict[str, dict[str, Any]] = {}
+    for registered_event in registered_events:
+        refs = list(getattr(registered_event, "evidence_refs", ()) or ())
+        refs.extend(
+            _evidence_refs_from_payload(
+                registered_event.payload
+                if isinstance(registered_event.payload, dict)
+                else {}
+            )
+        )
+        payload = (
+            registered_event.payload
+            if isinstance(registered_event.payload, dict)
+            else {}
+        )
+        for key in (
+            "tool_result_envelopes",
+            "result_envelopes",
+            "envelopes",
+        ):
+            for envelope in payload.get(key) or ():
+                if not isinstance(envelope, dict):
+                    continue
+                for ref in envelope.get("evidence_refs") or ():
+                    if not isinstance(ref, dict):
+                        continue
+                    try:
+                        refs.append(EvidenceReference.model_validate(ref))
+                    except ValueError:
+                        continue
+        for ref in refs:
+            evidence_by_id[str(ref.evidence_id)] = ref.model_dump(mode="json")
+
+    def _resolve_evidence_ref(value: str) -> dict[str, Any] | None:
+        key = str(value or "").strip()
+        if not key:
+            return None
+        return evidence_by_id.get(key)
+
     raw_assessment = _coerce_web_surface_service_observations(
         raw_assessment,
         resolve_asset_id=_resolve_web_asset_id,
+        resolve_evidence_ref=_resolve_evidence_ref,
     )
     def _salvage_valid(contract_cls: Any, items: Any, *, label: str) -> tuple[tuple[Any, ...], list[str]]:
         valid: list[Any] = []
@@ -15800,6 +15904,23 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
             probe_assets,
             browser_session_store=getattr(runtime, "active_browser_session_store", None),
         )
+        identity_login_results: tuple[dict[str, Any], ...] = ()
+        if not web_probe_session.get("session_id"):
+            identity_login_results = bind_operator_test_identities_for_web_probe(
+                engagement_id,
+                probe_assets,
+                runtime=runtime,
+            )
+            if identity_login_results:
+                web_probe_session = web_probe_session_binding(
+                    engagement_id,
+                    probe_assets,
+                    browser_session_store=getattr(
+                        runtime,
+                        "active_browser_session_store",
+                        None,
+                    ),
+                )
         if web_probe_session["reason"] and not _has_auth_session_unavailable_event(engagement_id, runtime):
             try:
                 emit_control_plane_event(runtime.active_store,
@@ -15815,6 +15936,15 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
                             "login gate can only be covered after a browser session with cookies "
                             "is recorded for this origin."
                         ),
+                        "operator_identity_attempts": [
+                            {
+                                "origin": row.get("origin"),
+                                "outcome": row.get("outcome"),
+                                "reason": row.get("reason"),
+                                "attempts_used": row.get("attempts_used"),
+                            }
+                            for row in identity_login_results[:8]
+                        ],
                     },
                 )
             except Exception as exc:  # noqa: BLE001 - the note must not fail the probe
@@ -16077,11 +16207,14 @@ def _materialize_host_stage_runtime_tasks(
     snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
     existing = _existing_host_stage_runtime_tasks(snapshot, run_id)
     root_task = _host_stage_root_runtime_task(snapshot, run_id)
-    host_target_loop = bool(
-        root_task is not None
-        and root_task.metadata.get("host_target_loop")
-    )
     host_run = runtime.active_store.get_host_run(engagement_id, run_id)
+    host_target_loop = bool(
+        host_run.graph_entrypoint == "host_target_loop"
+        or (
+            root_task is not None
+            and root_task.metadata.get("host_target_loop")
+        )
+    )
     terminal_status = str(getattr(host_run.status, "value", host_run.status) or "")
     explicit_terminal_reentry = str(start_node or "").strip() in {
         "host_checkpoint_resume",
@@ -21708,7 +21841,13 @@ def _run_host_stage_framework(
         ),
         run_id,
     )
-    if root_task is not None and root_task.metadata.get("host_target_loop"):
+    if (
+        host_record.graph_entrypoint == "host_target_loop"
+        or (
+            root_task is not None
+            and root_task.metadata.get("host_target_loop")
+        )
+    ):
         raise ContractViolation(
             "host_target_loop_active_path: the legacy Host stage graph cannot run "
             "for a persistent target session"
@@ -22882,7 +23021,13 @@ def _initialize_prepared_host_graph(
         ),
         record.run_id,
     )
-    if root_task is not None and root_task.metadata.get("host_target_loop"):
+    if (
+        record.graph_entrypoint == "host_target_loop"
+        or (
+            root_task is not None
+            and root_task.metadata.get("host_target_loop")
+        )
+    ):
         _materialize_host_stage_runtime_tasks(
             engagement_id=record.engagement_id,
             run_id=record.run_id,
@@ -27567,6 +27712,7 @@ def create_app(
     register_engagement_host_routes(
         app,
         _cancel_host_runtime_tasks=partial(_cancel_host_runtime_tasks, active_model_config_store=active_model_config_store, active_store=active_store),
+        _enqueue_report_writer=partial(_enqueue_report_writer, runtime=runtime),
         _ensure_host_mission_control_records=partial(_ensure_host_mission_control_records, active_store=active_store),
         _inherit_host_mission_context=_inherit_host_mission_context,
         _initialize_prepared_host_graph=partial(_initialize_prepared_host_graph, runtime=runtime),

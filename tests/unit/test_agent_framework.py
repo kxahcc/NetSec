@@ -1388,6 +1388,15 @@ def _prepare_host_stage_fixture(
     assert prepared.status_code == 200
     run_id = prepared.json()["host_runs"][0]["run_id"]
     if not use_target_loop:
+        legacy_record = store.get_host_run(engagement_id, run_id)
+        store.update_host_run(
+            legacy_record.model_copy(
+                update={"graph_entrypoint": "host_context_bootstrap"}
+            ),
+            actor="legacy_host_stage_test_fixture",
+            event_type="host_run.legacy_test_marker",
+            payload={"reason": "exercise the retained legacy graph fixture"},
+        )
         root_task = next(
             event.payload["task"]
             for event in reversed(store.list_events(engagement_id))
@@ -4361,6 +4370,14 @@ def test_host_stage_framework_continuation_does_not_bypass_runtime_start_gate(tm
         engagement_id="eng-host-stage-start-gate-1",
         use_target_loop=True,
     )
+    graph_created = next(
+        event
+        for event in store.list_events("eng-host-stage-start-gate-1")
+        if event.event_type == "graph_run.created"
+        and event.payload.get("graph_run", {}).get("host_run_id") == run_id
+    )
+    assert graph_created.payload["graph_run"]["entrypoint"] == "host_target_loop"
+    assert graph_created.payload["graph_run"]["current_node"] == "observe"
 
     response = client.post(
         f"/engagements/eng-host-stage-start-gate-1/host-runs/{run_id}/agent-framework:run",
@@ -6380,10 +6397,11 @@ def test_host_stage_checkpoint_resume_node_prepares_local_resume_when_approved(t
     resumed = store.get_host_run(engagement_id, run_id)
     assert resumed.status == HostRunStatus.PREPARED
     assert resumed.execution_backend == "langgraph_agent_worker"
-    # New Host runs enter the persistent target-session loop.  The legacy
-    # checkpoint-resume node may prepare a run, but it must not rewrite the
-    # durable entrypoint back to the retired Host stage graph.
-    assert resumed.graph_entrypoint == "host_target_loop"
+    # This fixture is an explicitly retained legacy Host run (its durable
+    # entrypoint was rewritten before the test), so the compatibility resume
+    # node keeps that historical entrypoint.  New product runs are covered by
+    # the target-loop entrypoint tests above and never take this path.
+    assert resumed.graph_entrypoint == "host_context_bootstrap"
     assert resumed.resume_checkpoint_id == latest_checkpoint["checkpoint_id"]
     assert resumed.execution_requested is False
 
