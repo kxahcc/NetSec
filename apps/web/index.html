@@ -11,7 +11,100 @@
     />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div
+        style="
+          min-height: 100vh;
+          display: grid;
+          place-items: center;
+          color: #8b96aa;
+          font: 14px/1.5 system-ui, sans-serif;
+          background: #0b1020;
+        "
+      >
+        正在加载 NetSec 控制台…
+      </div>
+    </div>
+    <script>
+      (() => {
+        const retryKey = "netsec:asset-reload-attempts";
+        const maxRetries = 2;
+        let retryScheduled = false;
+
+        const retryAfterAssetFailure = () => {
+          if (retryScheduled) return;
+          let attempts = 0;
+          try {
+            attempts = Number(sessionStorage.getItem(retryKey) || "0");
+          } catch {
+            attempts = 0;
+          }
+          if (attempts >= maxRetries) {
+            if (!document.getElementById("asset-load-failure")) {
+              const panel = document.createElement("div");
+              panel.id = "asset-load-failure";
+              panel.setAttribute("role", "alert");
+              panel.style.cssText =
+                "position:fixed;right:20px;bottom:20px;z-index:2147483647;" +
+                "max-width:360px;padding:16px;border:1px solid #334155;" +
+                "border-radius:10px;background:#111827;color:#e5e7eb;" +
+                "font:14px/1.5 system-ui,sans-serif;box-shadow:0 10px 30px #0008";
+              panel.innerHTML =
+                "<strong>前端资源加载失败</strong>" +
+                "<p style='margin:8px 0 12px;color:#9ca3af'>网络连接中断，页面资源未能完整加载。</p>" +
+                "<button type='button' style='padding:6px 12px;cursor:pointer'>重新加载</button>";
+              panel.querySelector("button").addEventListener("click", () =>
+                location.reload()
+              );
+              document.body.appendChild(panel);
+            }
+            retryScheduled = true;
+            return;
+          }
+          retryScheduled = true;
+          try {
+            sessionStorage.setItem(retryKey, String(attempts + 1));
+          } catch {}
+          setTimeout(() => location.reload(), 250);
+        };
+
+        window.addEventListener(
+          "error",
+          (event) => {
+            const target = event.target;
+            if (
+              target &&
+              (target.tagName === "SCRIPT" || target.tagName === "LINK")
+            ) {
+              retryAfterAssetFailure();
+            }
+          },
+          true
+        );
+        window.addEventListener("vite:preloadError", retryAfterAssetFailure);
+        window.addEventListener("unhandledrejection", (event) => {
+          const message = String(event.reason?.message || event.reason || "");
+          if (
+            /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk .* failed/i.test(
+              message
+            )
+          ) {
+            retryAfterAssetFailure();
+          }
+        });
+        window.addEventListener(
+          "load",
+          () => {
+            window.setTimeout(() => {
+              try {
+                sessionStorage.removeItem(retryKey);
+              } catch {}
+            }, 15_000);
+          },
+          { once: true }
+        );
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
   </html>

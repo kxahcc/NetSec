@@ -20,7 +20,10 @@ export function ProductProviders({ children }: { children: ReactNode }) {
           queries: {
             staleTime: 10_000,
             refetchOnWindowFocus: false,
-            retry: 1,
+            // The API client owns bounded retries for idempotent reads.
+            // Retrying again here multiplied one tunnel outage into six
+            // identical requests and kept the page waiting on stale failures.
+            retry: 0,
           },
           mutations: {
             retry: 0,

@@ -124,19 +124,84 @@ function errorMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+const READ_REQUEST_TIMEOUT_MS = 12_000;
+const READ_REQUEST_RETRY_DELAYS_MS = [250, 750] as const;
+const RETRYABLE_READ_STATUSES = new Set([429, 502, 503, 504]);
+
+function isReadMethod(method: string | undefined): boolean {
+  const normalized = String(method || "GET").toUpperCase();
+  return normalized === "GET" || normalized === "HEAD";
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function fetchReadWithRetry(
+  url: string,
+  options: RequestInit,
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= READ_REQUEST_RETRY_DELAYS_MS.length; attempt += 1) {
+    if (options.signal?.aborted) throw options.signal.reason;
+    const controller = new AbortController();
+    const abortFromCaller = () => controller.abort(options.signal?.reason);
+    options.signal?.addEventListener("abort", abortFromCaller, { once: true });
+    const timeout = window.setTimeout(
+      () => controller.abort(new DOMException("Read request timed out", "TimeoutError")),
+      READ_REQUEST_TIMEOUT_MS,
+    );
+    try {
+      const response = await fetch(url, {
+        ...options,
+        signal: controller.signal,
+      });
+      if (
+        attempt < READ_REQUEST_RETRY_DELAYS_MS.length &&
+        RETRYABLE_READ_STATUSES.has(response.status)
+      ) {
+        await response.body?.cancel().catch(() => undefined);
+        await wait(READ_REQUEST_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      return response;
+    } catch (error) {
+      lastError = error;
+      if (
+        options.signal?.aborted ||
+        attempt >= READ_REQUEST_RETRY_DELAYS_MS.length
+      ) {
+        throw error;
+      }
+      await wait(READ_REQUEST_RETRY_DELAYS_MS[attempt]);
+    } finally {
+      window.clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", abortFromCaller);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Read request failed");
+}
+
 export async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const token = getAccessToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(apiUrl(path), { ...options, headers });
+  const idempotentRead = isReadMethod(options.method);
+  const url = apiUrl(path);
+  const response = idempotentRead
+    ? await fetchReadWithRetry(url, { ...options, headers })
+    : await fetch(url, { ...options, headers });
   if (response.status === 401 && !path.startsWith("/auth/")) {
     // Session expired: try a refresh once, then surface an auth-required error.
     if (await refreshSession()) {
       const retryHeaders = new Headers(headers);
       const retryToken = getAccessToken();
       if (retryToken) retryHeaders.set("Authorization", `Bearer ${retryToken}`);
-      const retry = await fetch(apiUrl(path), { ...options, headers: retryHeaders });
+      const retryOptions = { ...options, headers: retryHeaders };
+      const retry = idempotentRead
+        ? await fetchReadWithRetry(url, retryOptions)
+        : await fetch(url, retryOptions);
       if (retry.ok) return (await retry.json()) as T;
       throw new Error("Session expired. Please sign in again.");
     }
