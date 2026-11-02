@@ -10945,8 +10945,11 @@ def _reset_host_target_state_for_recovery(
     # max_turns_exhausted.  Keep the durable turn counter for audit and extend
     # the allowance by one full session window.  The same applies to tool calls
     # once a session has actually reached its previous ceiling.
-    turn_window = max(1, int(budget.get("max_turns") or 32))
-    tool_window = max(1, int(budget.get("max_tool_calls") or 256))
+    # Grant one bounded continuation window, not another copy of an already
+    # enlarged lifetime cap.  Repeated resumes must not compound into hundreds
+    # of unused turns while the token/tool safety ceilings remain independent.
+    turn_window = 32
+    tool_window = 256
     budget["max_turns"] = max(
         int(budget.get("max_turns") or turn_window),
         int(state.turn_index) + turn_window,
