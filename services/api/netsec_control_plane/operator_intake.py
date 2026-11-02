@@ -341,6 +341,7 @@ def build_operator_intake_plan(
         objectives=_operator_objectives(request, intake_route),
         lab_profile_ref=request.lab_profile_ref,
         lab_profile_content=request.lab_profile_content,
+        response_language=request.response_language,
     )
     initial_discoveries = _initial_discoveries(targets)
     extracted_ports = tuple(_dedupe_ints(target.port for target in targets if target.port))
@@ -374,10 +375,14 @@ def build_operator_intake_plan(
     if request.skill_mode != "disabled" and not approved_skill_names:
         warnings.append(_localized_text(request, "Skill 加载已启用，但 registry 快照中还没有 approved Skill。", "Skill loading is enabled, but no approved Skill was reported by the registry snapshot."))
     warnings.extend(intake_route.warnings)
+    effective_intake_route = intake_route
     route_blockers = tuple(intake_route.blockers)
     if roots and targets:
         route_blockers = tuple(
             blocker for blocker in route_blockers if not _is_target_extraction_blocker(blocker)
+        )
+        effective_intake_route = intake_route.model_copy(
+            update={"blockers": route_blockers}
         )
     blockers.extend(route_blockers)
     return OperatorIntakePlan(
@@ -398,7 +403,7 @@ def build_operator_intake_plan(
         web_probe_profile=web_probe_profile,
         agent_context_defaults=agent_context_defaults,
         runtime_config=runtime_config,
-        intake_route=intake_route,
+        intake_route=effective_intake_route,
         execution_steps=_execution_steps_for_start_phase(start_phase),
         confirmation_cards=confirmation_cards,
         next_actions=next_actions,

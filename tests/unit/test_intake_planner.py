@@ -52,6 +52,22 @@ def test_execution_steps_trim_to_direct_host_entry() -> None:
     ]
 
 
+def test_explicit_target_clears_the_routers_extraction_blocker_and_keeps_language() -> None:
+    plan = build_operator_intake_plan(
+        OperatorIntakeRequest(
+            message="Assess the explicitly supplied authorized lab target.",
+            explicit_targets=("http://127.0.0.1:19100/",),
+            preferred_start_phase="web_surface_assessment",
+            response_language="zh-CN",
+        )
+    )
+
+    assert plan.targets
+    assert plan.blockers == ()
+    assert plan.intake_route.blockers == ()
+    assert plan.engagement_request.response_language == "zh-CN"
+
+
 def test_explicit_direct_host_instruction_beats_negated_web_surface_words() -> None:
     route = _deterministic_route(
         "对 127.0.0.1:9100 直接进入 Host 会话，不运行 Stage1 Web surface lane。",
