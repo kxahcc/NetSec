@@ -671,6 +671,35 @@ def test_daemon_auto_retries_repairable_deferred_task() -> None:
     assert payload["metadata"]["automatic_retry"] is True
 
 
+def test_daemon_never_retries_a_projection_only_row() -> None:
+    from netsec_control_plane.agent_worker_daemon import (
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000")
+    )
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-projection",
+        tasks=[
+            {
+                "task_id": "derived.supervisor.root.eng-projection",
+                "status": "failed",
+                "attempt": 1,
+                "metadata": {
+                    "source": "derived_projection",
+                    "execution_owner": "projection_only",
+                },
+            }
+        ],
+    )
+
+    assert client.posts == []
+
+
 def test_daemon_does_not_branch_a_persistent_host_run_agent() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 

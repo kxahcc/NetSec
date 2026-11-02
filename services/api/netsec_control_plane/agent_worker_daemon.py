@@ -2233,6 +2233,17 @@ class AgentWorkerDaemon:
             if not task_id:
                 continue
             metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            if (
+                str(metadata.get("source") or "").strip().lower()
+                == "derived_projection"
+                or str(metadata.get("execution_owner") or "").strip().lower()
+                == "projection_only"
+            ):
+                # Projection rows are read models.  Retrying them minted a new
+                # successor of a row no worker can ever execute (r32 produced
+                # four supervisor retries in under a minute after a Host
+                # failure), and those retries looked like live backlog forever.
+                continue
             # A persistent run-agent is a durable identity, not a generic
             # worker row. Minting a retry successor creates a second runnable
             # identity for the same logical node; the claim path then has to

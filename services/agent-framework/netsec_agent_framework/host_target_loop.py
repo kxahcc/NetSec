@@ -1033,6 +1033,23 @@ def _normalize_hypothesis_update(
         for item in objective_scope.get("execution_categories") or ()
         if str(item).strip()
     }
+    non_claim_tokens = {
+        str(item).strip().lower().replace("-", "_").replace(" ", "_")
+        for item in objective_scope.get("non_claim_classes") or ()
+        if str(item).strip()
+    } or {
+        "candidate",
+        "coverage",
+        "observation",
+        "surface",
+        "target_context",
+        "target_review",
+    }
+    if claim_token in non_claim_tokens:
+        raise ValueError(
+            "hypothesis_update_uses_surface_class:"
+            f"{index}:{claim_class}"
+        )
     if claim_token in excluded_tokens:
         raise ValueError(
             "hypothesis_update_out_of_scope:"
@@ -1245,6 +1262,13 @@ def _contract_repair_correction(error: str) -> str:
             "The operator objective excludes this class or permits only the exact "
             "tokens in objective_scope.execution_categories. Re-emit the hypothesis "
             "with an allowed claim_class, or pursue the required scope instead."
+        )
+    if error.startswith("hypothesis_update_uses_surface_class:"):
+        return (
+            "A hypothesis needs a vulnerability or abuse class, not a surface or "
+            "coverage pseudo-class. Use the concrete mechanism (for example an "
+            "authorization-bypass or state-change class), or keep the observation "
+            "as candidate context and resolve the separate target_review obligation."
         )
     if "artifact_not_read" in error:
         return (

@@ -561,6 +561,11 @@ def _read_virtual_resource(
     if parsed.scheme != "netsec":
         return None
     route = parsed.netloc
+    if route in {"artifacts", "artifact"}:
+        # ``_path_from_uri`` already maps this scheme into the governed
+        # workspace.  Falling through to the unsupported-route response made
+        # the prompt-advertised netsec://artifacts/<path> form unusable.
+        return None
     path_parts = tuple(part for part in parsed.path.strip("/").split("/") if part)
     if route in {"current-context", "current-session", "agent-context"}:
         payload = _current_context_resource_payload(

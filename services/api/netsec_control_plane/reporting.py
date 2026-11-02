@@ -115,6 +115,7 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
 
     counts = {key: 0 for key in _CAPABILITY_USAGE_EVENT_KEYS.values()}
     knowledge_sources: set[str] = set()
+    seen_host_tool_calls: set[str] = set()
 
     def _collect_knowledge_sources(
         payload: Mapping[str, Any],
@@ -174,11 +175,25 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
         if event_type == "host.tool_batch.completed":
             payload = getattr(event, "payload", None)
             payload = payload if isinstance(payload, dict) else {}
-            for row in payload.get("recent_results") or ():
+            for result_index, row in enumerate(
+                payload.get("recent_results") or ()
+            ):
                 if not isinstance(row, dict):
                     continue
+                call_identity = (
+                    str(row.get("call_id") or "").strip()
+                    or str(row.get("envelope_id") or "").strip()
+                    or (
+                        f"{getattr(event, 'event_id', '')}:"
+                        f"{result_index}"
+                    )
+                )
+                if call_identity in seen_host_tool_calls:
+                    continue
+                seen_host_tool_calls.add(call_identity)
                 status = str(row.get("status") or "").strip().lower()
                 if status in {"failed", "blocked", "cancelled"}:
+                    counts["tool_call_failed_count"] += 1
                     continue
                 counts["tool_call_completed_count"] += 1
                 tool_id = str(row.get("tool_id") or "").strip().lower()
@@ -2829,23 +2844,39 @@ def _report_partial_state(
     runs = tuple(host_runs or ())
     for run in runs:
         status = str(getattr(getattr(run, "status", ""), "value", getattr(run, "status", "")) or "").lower()
-        if status in {
-            "completed",
-            "succeeded",
-            "budget_exhausted",
-            "failed",
-            "cancelled",
-        }:
+        if status in {"completed", "succeeded"}:
             continue
         run_id = str(getattr(run, "run_id", "") or "")
         if status == "paused":
             reasons.append(f"host run {run_id} is paused (resumable): {getattr(run, 'last_message', '') or 'budget or operator stop'}")
+        elif status in {"failed", "budget_exhausted", "cancelled"}:
+            reasons.append(
+                f"host run {run_id} ended {status}: "
+                f"{getattr(run, 'last_message', '') or 'the target workboard did not complete'}"
+            )
         else:
             reasons.append(f"host run {run_id} is still {status or 'open'}")
     if not runs:
         # No deep-test run at all: the engagement has not reached its second
         # stage, so this is a reconnaissance snapshot, not a result.
         reasons.append("no host run has been recorded yet")
+    _host_payload, host_obligations = _latest_host_obligation_rows(events)
+    terminal_statuses = {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+    }
+    open_obligations = sum(
+        1
+        for row in host_obligations
+        if str(row.get("status") or "pending").strip().lower()
+        not in terminal_statuses
+    )
+    if open_obligations:
+        reasons.append(
+            f"{open_obligations} Host obligation(s) remain open"
+        )
     return {
         "is_partial": bool(reasons),
         "partial_reason": "; ".join(reasons)[:400],

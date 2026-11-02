@@ -232,6 +232,38 @@ def test_capability_usage_summary_counts_enhancement_events() -> None:
     assert summary["cve_lookup_count"] == 1
 
 
+def test_failed_host_run_and_open_obligations_make_results_partial() -> None:
+    from netsec_control_plane.reporting import _report_partial_state
+
+    partial = _report_partial_state(
+        (
+            SimpleNamespace(
+                run_id="host-run-failed",
+                status="failed",
+                last_message="claim judge output was truncated",
+            ),
+        ),
+        (
+            {
+                "event_type": "host.agent_turn.completed",
+                "payload": {
+                    "terminal_status": "failed",
+                    "obligations": {
+                        "obligation:one": {
+                            "id": "obligation:one",
+                            "status": "pending",
+                        }
+                    },
+                },
+            },
+        ),
+    )
+
+    assert partial["is_partial"] is True
+    assert "ended failed" in partial["partial_reason"]
+    assert "1 Host obligation(s) remain open" in partial["partial_reason"]
+
+
 def test_process_stats_counts_tool_outcomes_not_lifecycle_events() -> None:
     from netsec_control_plane.reporting import _process_stats_section
 

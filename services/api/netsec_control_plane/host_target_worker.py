@@ -238,90 +238,110 @@ def run_host_target_session(
         claims: tuple[dict[str, Any], ...],
         current: HostTargetLoopState,
     ) -> dict[str, Any]:
-        base_messages = _judge_messages(
-            claims,
-            current,
-            read_bytes=lambda uri: _read_evidence_bytes(runtime, uri),
-        )
-        messages = list(base_messages)
         usage_total: dict[str, int] = {}
-        for attempt in range(2):
-            started = time.perf_counter()
-            result = effective_judge_provider.chat(
-                messages=messages,
-                tools=None,
-                temperature=0.0,
-                tool_choice="none",
+        verdicts: list[dict[str, Any]] = []
+        # A single all-claims Judge response hit 8192 completion tokens on r32
+        # and was truncated before its verdict array closed.  Judge one claim at
+        # a time: the proving Agent may work a broad surface, but the verifier's
+        # output contract must stay small and independently recoverable.
+        for claim in claims:
+            base_messages = _judge_messages(
+                (claim,),
+                current,
+                read_bytes=lambda uri: _read_evidence_bytes(runtime, uri),
             )
-            usage = dict(getattr(result, "usage", {}) or {})
-            for key, value in usage.items():
-                if isinstance(value, int) and not isinstance(value, bool):
-                    usage_total[key] = usage_total.get(key, 0) + value
-            _record_target_model_call(
-                client=client,
-                config=config,
-                task_path=task_path,
-                execution_id=execution_id,
-                turn_index=max(1, current.turn_index),
-                provider_meta=effective_judge_provider_meta,
-                usage=usage,
-                duration_ms=round((time.perf_counter() - started) * 1000),
-                purpose="claim_judge",
+            messages = list(base_messages)
+            claim_id = str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or "<missing>"
             )
-            content = getattr(
-                getattr(result, "message", None),
-                "get",
-                lambda *_: "",
-            )("content", "")
-            parsed = _parse_json_value(str(content or ""))
-            raw_rows = (
-                parsed.get("verdicts")
-                if isinstance(parsed, Mapping)
-                else parsed
-            )
-            if not isinstance(raw_rows, list):
-                raise ValueError("Host claim judge did not return a verdict list")
-            rows = [
-                dict(row) for row in raw_rows if isinstance(row, Mapping)
-            ]
-            issues = _judge_contract_issues(rows, claims)
-            if not issues:
-                return {"verdicts": rows, "usage": usage_total}
-            if attempt:
-                raise ValueError(
-                    "claim_judge_contract_invalid:" + ";".join(issues[:8])
+            for attempt in range(2):
+                started = time.perf_counter()
+                result = effective_judge_provider.chat(
+                    messages=messages,
+                    tools=None,
+                    temperature=0.0,
+                    tool_choice="none",
                 )
-            messages = [
-                *base_messages,
-                {"role": "assistant", "content": str(content or "")},
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {
-                            "kind": "claim_judge_contract_correction",
-                            "issues": list(issues),
-                            "required": {
-                                "every_claim": "exactly one verdict",
-                                "accepted_evidence_shape": [
-                                    *EVIDENCE_SHAPE_NAMES,
-                                    CUSTOM_SHAPE_PLACEHOLDER,
-                                ],
-                                "accepted_exposure_classes": (
-                                    "include a non-empty sensitivity_basis"
+                usage = dict(getattr(result, "usage", {}) or {})
+                for key, value in usage.items():
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        usage_total[key] = usage_total.get(key, 0) + value
+                _record_target_model_call(
+                    client=client,
+                    config=config,
+                    task_path=task_path,
+                    execution_id=execution_id,
+                    turn_index=max(1, current.turn_index),
+                    provider_meta=effective_judge_provider_meta,
+                    usage=usage,
+                    duration_ms=round((time.perf_counter() - started) * 1000),
+                    purpose="claim_judge",
+                )
+                content = getattr(
+                    getattr(result, "message", None),
+                    "get",
+                    lambda *_: "",
+                )("content", "")
+                parsed = _parse_json_value(str(content or ""))
+                if isinstance(parsed, Mapping) and "verdicts" in parsed:
+                    raw_rows = parsed.get("verdicts")
+                elif isinstance(parsed, Mapping) and (
+                    parsed.get("obligation_id")
+                    or parsed.get("obligation_ref")
+                ):
+                    raw_rows = [parsed]
+                else:
+                    raw_rows = parsed
+                if not isinstance(raw_rows, list):
+                    raise ValueError(
+                        "Host claim judge did not return a verdict list "
+                        f"for {claim_id}"
+                    )
+                rows = [
+                    dict(row) for row in raw_rows if isinstance(row, Mapping)
+                ]
+                issues = _judge_contract_issues(rows, (claim,))
+                if not issues:
+                    verdicts.extend(rows)
+                    break
+                if attempt:
+                    raise ValueError(
+                        "claim_judge_contract_invalid:"
+                        f"{claim_id}:" + ";".join(issues[:8])
+                    )
+                messages = [
+                    *base_messages,
+                    {"role": "assistant", "content": str(content or "")},
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {
+                                "kind": "claim_judge_contract_correction",
+                                "issues": list(issues),
+                                "required": {
+                                    "every_claim": "exactly one verdict",
+                                    "accepted_evidence_shape": [
+                                        *EVIDENCE_SHAPE_NAMES,
+                                        CUSTOM_SHAPE_PLACEHOLDER,
+                                    ],
+                                    "accepted_exposure_classes": (
+                                        "include a non-empty sensitivity_basis"
+                                    ),
+                                    "accepted_reason": "non-empty",
+                                },
+                                "instruction": (
+                                    "Correct only the structured fields. Do not change a "
+                                    "verdict unless the issue requires a different status."
                                 ),
-                                "accepted_reason": "non-empty",
                             },
-                            "instruction": (
-                                "Correct only the structured fields. Do not change a "
-                                "verdict unless the issue requires a different status."
-                            ),
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                },
-            ]
-        raise ValueError("Host claim judge did not produce a valid verdict list")
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        ),
+                    },
+                ]
+        return {"verdicts": verdicts, "usage": usage_total}
 
     judge = build_control_plane_claim_judge(
         judge_provider,
@@ -849,9 +869,7 @@ def _judge_evidence(
     max_content_chars: int = 48_000,
 ) -> dict[str, dict[str, Any]]:
     cited = _claim_evidence_ids(claims)
-    ordered_ids = list(
-        dict.fromkeys((*cited, *state.evidence_index.keys()))
-    )[:max_evidence]
+    ordered_ids = cited[:max_evidence]
     rows: dict[str, dict[str, Any]] = {}
     remaining = max_content_chars
     for evidence_id in ordered_ids:
