@@ -36,6 +36,9 @@ _SYSTEM_POLICY = (
     "before it can support an accepted claim. "
     "Only the independent Judge writes an obligation's terminal verdict. To request one, "
     "use submit_claims and do not set the obligation status yourself. "
+    "If Judge feedback says artifact_not_read, open the exact cited evidence id or "
+    "resubmit the claim with target-bound evidence that was already read; do not "
+    "repeat the whole exploit unless the evidence itself was insufficient. "
     "You may call one or more function tools. When you do not call a tool, return "
     "exactly one JSON object and no prose: "
     '{"decision":"execute_tools|request_gate|submit_claims|finish",'
