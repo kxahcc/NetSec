@@ -2935,7 +2935,26 @@ def _actionable_agent_action_candidates(
             # manual retry card would only duplicate that work.
             continue
         kept.append(candidate)
-    return tuple(kept)
+    deduped: list[AgentActionCandidate] = []
+    seen_actionable: set[tuple[str, str, str, str]] = set()
+    for candidate in kept:
+        if candidate.status not in actionable_statuses:
+            deduped.append(candidate)
+            continue
+        updates = candidate.suggested_profile_updates or {}
+        source_run_id = str(candidate.source_run_id or "")
+        key = (
+            str(candidate.conversation_id or ""),
+            source_run_id,
+            str(candidate.action_type or ""),
+            str(updates.get("runtime.blocker_category") or ""),
+        )
+        if source_run_id and key in seen_actionable:
+            continue
+        if source_run_id:
+            seen_actionable.add(key)
+        deduped.append(candidate)
+    return tuple(deduped)
 
 def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> AgentRuntimeSnapshot:
     from .agent_runtime import AgentRuntimeContextWindow
