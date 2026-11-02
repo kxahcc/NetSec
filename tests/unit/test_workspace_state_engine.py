@@ -191,6 +191,55 @@ def test_check_completion_blocks_empty_attack_surface():
     assert any(blocker["channel_id"] == "coverage_empty" for blocker in blockers)
 
 
+def test_host_target_obligations_are_completion_channels():
+    """A terminal Host workboard must not collapse into ``coverage_empty``.
+
+    r30 finished with accepted revision obligations, but the Workspace projection
+    only read legacy channel-ref keys.  The report gate therefore saw zero
+    channels even though the judgement ledger held target-bound findings.
+    """
+
+    obligation_id = "obligation:hypothesis:asm-hyp-candidate:sqli:rev-1"
+    events = [
+        {
+            "event_type": "host.evidence.judged",
+            "payload": {
+                "host_run_id": "run-1",
+                "obligations": {
+                    obligation_id: {
+                        "id": obligation_id,
+                        "status": "accepted",
+                        "claim_class": "sqli",
+                        "target": "http://target.test/item?id=1",
+                        "evidence_refs": ["ev-readback"],
+                    }
+                },
+                "evidence_judgements": [
+                    {
+                        "claim_id": obligation_id,
+                        "channel_id": obligation_id,
+                        "status": "accepted",
+                        "claim_kind": "hypothesis",
+                        "class": "sqli",
+                        "target": "http://target.test/item?id=1",
+                        "evidence_shape": "readback",
+                        "evidence_refs": ["ev-readback"],
+                        "reason": "the backend row chosen by the payload was read back",
+                    }
+                ],
+            },
+        }
+    ]
+
+    advisory = workspace_completion_advisory("eng-host", events, DEFS)
+    terminal = advisory["channel_terminal_states"]
+
+    assert advisory["ready"] is True, advisory["blockers"]
+    assert terminal["channel_count"] == 1
+    assert terminal["confirmed"] == 1
+    assert terminal["channels"][0]["channel_id"] == obligation_id
+
+
 def test_check_completion_closes_a_refuted_channel_only_with_a_ledger_refutation():
     from netsec_control_plane.workspace_state import Channel, WorkspaceState, REFUTED
 

@@ -2345,6 +2345,27 @@ class AgentWorkerDaemon:
                 )
             )
             failure_category = str(metadata.get("failure_category") or "").strip().lower()
+            worker_kind = str(
+                task.get("worker_kind")
+                or task.get("agent_role")
+                or ""
+            ).strip().lower()
+            report_semantic_block = worker_kind == "report_writer" and (
+                failure_category
+                in {
+                    "coverage_empty",
+                    "completion_invariant_not_met",
+                    "model_channel_without_identity",
+                }
+                or bool(
+                    {
+                        "coverage_empty",
+                        "completion_invariant_not_met",
+                        "model_channel_without_identity",
+                    }.intersection(blockers)
+                )
+            )
+            explicitly_non_retryable = metadata.get("retryable") is False
             # 2.3: budget exhaustion is a hard stop, never an auto-retry.  A
             # subagent that spent its turn/token/wall-clock/TTL budget must
             # fail with a structured report to the parent; re-running it would
@@ -2374,7 +2395,13 @@ class AgentWorkerDaemon:
                 "tool_call_budget_exceeded",
                 "subagent_budget_exhausted",
             }
-            if operator_gated or non_retryable_failure or non_retryable_blocker:
+            if (
+                operator_gated
+                or non_retryable_failure
+                or non_retryable_blocker
+                or report_semantic_block
+                or explicitly_non_retryable
+            ):
                 continue
             # Never stack retry generations: a source task may have at most
             # one non-terminal descendant. Counting only ready/running allowed

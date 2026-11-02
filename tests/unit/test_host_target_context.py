@@ -185,7 +185,7 @@ def test_current_turn_context_is_bounded_without_losing_identity_fields() -> Non
     assert len(context["target_state"]["observations"]) == 24
     assert context["target_state"]["observations"][0]["observation_id"] == "obs-56"
     assert context["target_state"]["observations"][-1]["observation_id"] == "obs-79"
-    assert len(context["target_state"]["observations"][0]["summary"]) <= 800
+    assert len(context["target_state"]["observations"][0]["summary"]) <= 320
     assert len(context["memory"]) == 24
     assert len(context["memory"][0]["summary"]) <= 800
     assert len(prompt.context_message["content"]) < 60_000

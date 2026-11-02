@@ -214,36 +214,6 @@ def register_engagement_host_routes(
             run_id,
             state.model_dump(mode="json"),
         )
-        if node_id in {"finish", "budget_exhausted", "cancelled"}:
-            outcome = {
-                "finish": HostRunStatus.SUCCEEDED,
-                "budget_exhausted": HostRunStatus.BUDGET_EXHAUSTED,
-                "cancelled": HostRunStatus.CANCELLED,
-            }[node_id]
-            if record.status.value not in {
-                "succeeded",
-                "budget_exhausted",
-                "failed",
-                "cancelled",
-            }:
-                active_host_scheduler.complete_host_run(
-                    engagement_id,
-                    run_id,
-                    actor="host_target_agent",
-                    message=f"Host target loop {node_id}",
-                    metadata={
-                        "turn_index": state.turn_index,
-                        "model_usage": dict(state.model_usage),
-                        "open_obligation_ids": list(
-                            open_obligation_ids(state)
-                        ),
-                    },
-                    outcome=outcome,
-                )
-                _enqueue_report_writer(
-                    engagement_id,
-                    actor_id="host_target_agent",
-                )
         if node_id == "human_gate" and state.pending_gate:
             action_request_id = (
                 f"action_request.host-target."
@@ -331,15 +301,17 @@ def register_engagement_host_routes(
         elif node_id == "human_gate":
             task_status = "waiting_user"
             next_action = "review_host_target_gate"
-        elif node_id == "finish":
-            task_status = "completed"
-            next_action = "host_target_loop_finished"
-        elif node_id == "cancelled":
-            task_status = "failed"
-            next_action = "host_run_cancelled"
-        elif node_id == "budget_exhausted":
-            task_status = "failed"
-            next_action = "host_target_loop_budget_exhausted"
+        elif node_id in {"finish", "cancelled", "budget_exhausted"}:
+            # The transition checkpoint runs before the worker's final audit
+            # turn.  Keep the runtime task writable until that row has landed;
+            # closing it here made the final write fail with
+            # ``task_completed: worker writes are closed``.
+            task_status = "running"
+            next_action = {
+                "finish": "finalize_host_target_loop",
+                "cancelled": "record_host_target_cancellation",
+                "budget_exhausted": "record_host_target_budget_stop",
+            }[node_id]
         task_id = f"host_stage.{engagement_id}.{run_id}.run_agent"
         emit_control_plane_event(active_store,
             engagement_id,
@@ -393,6 +365,33 @@ def register_engagement_host_routes(
             "failed",
             "cancelled",
         }:
+            # Completion is idempotent across a worker/control-plane crash:
+            # the run may already be terminal while evidence sync or report
+            # enqueue never happened.  Both operations are content/idempotency
+            # keyed, so repairing that partial terminal state is safe.
+            try:
+                recovery = build_host_run_recovery_response(
+                    engagement_id,
+                    record,
+                    events=active_store.list_events(engagement_id),
+                )
+                sync_host_run_evidence(
+                    active_store,
+                    engagement_id,
+                    record,
+                    actor="host_target_agent",
+                    recovery=recovery,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"[host-target-loop] terminal evidence sync failed for "
+                    f"{run_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+            _enqueue_report_writer(
+                engagement_id,
+                actor_id="host_target_agent",
+            )
             return {
                 "engagement_id": engagement_id,
                 "run_id": run_id,
@@ -436,6 +435,25 @@ def register_engagement_host_routes(
             },
             outcome=outcome,
         )
+        try:
+            recovery = build_host_run_recovery_response(
+                engagement_id,
+                updated,
+                events=active_store.list_events(engagement_id),
+            )
+            sync_host_run_evidence(
+                active_store,
+                engagement_id,
+                updated,
+                actor="host_target_agent",
+                recovery=recovery,
+            )
+        except Exception as exc:  # noqa: BLE001 - completion remains authoritative
+            print(
+                f"[host-target-loop] evidence sync failed for {run_id}: "
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
         _enqueue_report_writer(
             engagement_id,
             actor_id="host_target_agent",

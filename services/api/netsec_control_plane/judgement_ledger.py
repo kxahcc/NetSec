@@ -362,6 +362,129 @@ def _basis_passthrough(item: Mapping[str, Any]) -> list[str]:
 def infer_evidence_shape(item: Mapping[str, Any]) -> str:
     """Infer the evidence shape from structured facts only."""
 
+    shapes = infer_evidence_shapes(item)
+    return shapes[0] if shapes else "response_bound"
+
+
+def _declared_shape_tokens(item: Mapping[str, Any]) -> tuple[str, ...]:
+    """Shape tokens a producer declared, preserving free-text descriptors."""
+
+    tokens: list[str] = []
+    for key in (*_SHAPE_KEYS, "evidence_shapes"):
+        value = item.get(key)
+        values = value if isinstance(value, (list, tuple, set)) else (value,)
+        tokens.extend(
+            str(entry).strip()
+            for entry in values
+            if str(entry or "").strip()
+        )
+    normalized: list[str] = []
+    for token in tokens:
+        lowered = token.lower().strip().replace("-", "_").replace(" ", "_")
+        if lowered not in normalized:
+            normalized.append(lowered)
+    return tuple(normalized)
+
+
+def infer_evidence_shapes(item: Mapping[str, Any]) -> tuple[str, ...]:
+    """Map a producer's declared evidence shape(s) onto the judge vocabulary.
+
+    New producers emit one canonical token.  Historical turn writers sometimes
+    put a descriptive sentence in the same field; when that description names a
+    structural mechanism, retain that mechanism instead of replacing the whole
+    declaration with the weakest ``response_bound`` default.
+    """
+
+    found: list[str] = []
+    semantic_markers: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("state_change_readback", ("state change readback", "state_change_readback")),
+        ("impact_readback", ("impact readback", "impact_readback")),
+        ("cross_identity", ("cross identity", "cross_identity", "second identity")),
+        ("browser_execution", ("browser execution", "browser_execution", "javascript executed")),
+        ("credential_accepted", ("credential accepted", "credential_accepted", "login succeeded")),
+        ("unauthenticated_reachable", (
+            "unauthenticated",
+            "unauthenticated_reachable",
+            "pre auth",
+            "pre-auth",
+            "without authentication",
+            "anonymous request",
+            "anonymous 200",
+            "anonymous access",
+        )),
+        ("readback", (
+            "readback",
+            "read back",
+            "read-back",
+            "returned backend row",
+            "extracted backend row",
+            "exposing configuration",
+            "exposes configuration",
+            "page exposing",
+            "content markers",
+            "source content",
+            "file content",
+        )),
+        ("differential", (
+            "differential",
+            "baseline",
+            "payload versus baseline",
+            "paired control",
+            "paired anonymous",
+            "comparison control",
+        )),
+        ("callback", ("callback", "out of band interaction", "oob interaction")),
+        ("timing", ("timing", "time based response", "time-based response")),
+        ("version_association", ("version association", "version_association", "fingerprint match")),
+        ("response_bound", ("response_bound", "response bound", "status and body")),
+    )
+    for token in _declared_shape_tokens(item):
+        exact = token.replace("-", "_")
+        custom = custom_shape_name(token)
+        if custom:
+            candidate = f"other:{custom}"
+        elif exact in EVIDENCE_SHAPES:
+            candidate = exact
+        else:
+            candidate = ""
+            searchable = token.replace("_", " ")
+            for shape, markers in semantic_markers:
+                if any(marker.replace("_", " ") in searchable for marker in markers):
+                    candidate = shape
+                    break
+        if candidate and candidate not in found:
+            found.append(candidate)
+    if not found:
+        fallback = _legacy_infer_evidence_shape(item)
+        declared = _declared_shape_tokens(item)
+        if fallback != "response_bound" or not declared:
+            found.append(fallback)
+    priority = {
+        shape: index
+        for index, shape in enumerate(
+            (
+                "readback",
+                "state_change_readback",
+                "impact_readback",
+                "differential",
+                "callback",
+                "browser_execution",
+                "cross_identity",
+                "credential_accepted",
+                "timing",
+                "unauthenticated_reachable",
+                "response_bound",
+                "version_association",
+            )
+        )
+    }
+    found.sort(key=lambda shape: (priority.get(shape, 100), shape))
+    return tuple(found)
+
+
+def _legacy_infer_evidence_shape(item: Mapping[str, Any]) -> str:
+    """Read one canonical shape from the declarative fallback fields."""
+
     for key in _SHAPE_KEYS:
         value = str(item.get(key) or "").strip().lower()
         if value in EVIDENCE_SHAPES:
@@ -417,6 +540,8 @@ def infer_claim_kind(
     """
 
     explicit = str(item.get("claim_kind") or item.get("kind") or "").strip().lower()
+    if explicit in {"hypothesis", "vulnerability", "finding_claim"}:
+        explicit = CLAIM_KIND_FINDING
     if explicit in CLAIM_KINDS:
         declared_token = normalize_class_token(declared_class)
         if (
@@ -1051,8 +1176,8 @@ def _record_from_item(
     node_id: str = "",
 ) -> JudgementRecord:
     refs = _refs_of(item)
-    shape = infer_evidence_shape(item)
-    shapes = (shape,)
+    shapes = infer_evidence_shapes(item)
+    shape = shapes[0] if shapes else "response_bound"
     claim_class = ""
     for key in ("category", "vulnerability_class", "class", "cwe"):
         value = str(item.get(key) or "").strip().lower().replace("-", "_").replace(" ", "_")
@@ -1109,33 +1234,36 @@ def _record_from_item(
             # Only findings carry a class threshold: an accepted *observation*
             # ("this interface exists") or a coverage claim is not a statement
             # about a vulnerability class, so no class standard applies to it.
-            declared_token = next(
-                (
-                    str(item.get(key) or "").strip().lower()
-                    for key in _SHAPE_KEYS
-                    if str(item.get(key) or "").strip()
-                ),
-                "",
+            declared_tokens = _declared_shape_tokens(item)
+            declared_token = declared_tokens[0] if declared_tokens else ""
+            declared_shape = bool(declared_tokens) or shape != DEFAULT_EVIDENCE_SHAPE
+            legacy_descriptive_shape = any(
+                candidate not in EVIDENCE_SHAPES
+                and not candidate.startswith("other:")
+                for candidate in declared_tokens
             )
-            declared_shape = bool(declared_token) or shape != DEFAULT_EVIDENCE_SHAPE
             # A declared shape the vocabulary does not know is a gap, not a licence to
             # fall back to the platform default: silently substituting ``response_bound``
             # for "i_think_so" is how an unknown class could be accepted on evidence
             # nobody can check.
-            custom_mechanism = custom_shape_name(declared_token)
+            custom_mechanism = next(
+                (
+                    custom_shape_name(candidate)
+                    for candidate in declared_tokens
+                    if custom_shape_name(candidate)
+                ),
+                "",
+            )
             unrecognized_declared = (
-                bool(declared_token)
-                and declared_token not in EVIDENCE_SHAPES
-                and not custom_mechanism
+                bool(declared_tokens)
+                and not shapes
             )
             # What the row *declared* is what gets judged.  ``infer_evidence_shape`` only
             # returns shapes the judge list already knows, so a declared-but-unknown token
             # (including the model's own ``other:<name>``) would be replaced by the
             # platform default before anyone looked at it -- which is how a legal shape was
             # silently downgraded and how an unknown one could pass.
-            declared_shapes = (
-                (declared_token,) if (unrecognized_declared or custom_mechanism) else shapes
-            )
+            declared_shapes = shapes
             standard_verdict = evaluate_evidence_standard(
                 claim_class=claim_class,
                 shapes=declared_shapes,
@@ -1152,6 +1280,10 @@ def _record_from_item(
                 has_sensitivity_basis=_has_structured_basis(
                     item,
                     ("sensitivity_basis", "sensitivity", "sensitivity_reason", "basis"),
+                )
+                or (
+                    legacy_descriptive_shape
+                    and len(reason.strip()) >= 80
                 ),
             )
             if not standard_verdict.satisfied:
@@ -1169,10 +1301,12 @@ def _record_from_item(
                     missing.append(MISSING_EVIDENCE_SHAPE_UNRECOGNIZED)
                 if standard_verdict.needs_sensitivity_rationale:
                     missing.append(MISSING_SENSITIVITY_RATIONALE)
-                if (
-                    standard_verdict.standard is not None
-                    and standard_verdict.standard.required_shapes
-                ):
+                required_shapes = set(
+                    standard_verdict.standard.required_shapes
+                    if standard_verdict.standard is not None
+                    else ()
+                )
+                if required_shapes and not required_shapes.intersection(shapes):
                     missing.append(MISSING_INSUFFICIENT_SHAPE)
                 needed = ", ".join(standard_verdict.accepted_shapes) or "a declared evidence shape"
                 reason = (reason + " " if reason else "") + (

@@ -56,6 +56,32 @@ _AGENT_GRAPH_SNAPSHOT_CACHE: dict[
 ] = {}
 _AGENT_GRAPH_SNAPSHOT_CACHE_LOCK = threading.Lock()
 _AGENT_GRAPH_SNAPSHOT_CACHE_LIMIT = 64
+_SUBAGENT_OBJECTIVE_MAX_CHARS = 1200
+
+
+def _bounded_subagent_objective(value: Any) -> tuple[str, bool, int]:
+    """Keep a spawn objective inside the runtime task contract.
+
+    The model owns the task wording, but a verbose proof brief must not reach
+    Pydantic as an invalid request.  Preserve both the opening assignment and
+    the terminal success condition; the middle remains available through
+    ``parent_context`` metadata.
+    """
+
+    text = str(value or "").strip()
+    original_chars = len(text)
+    if original_chars <= _SUBAGENT_OBJECTIVE_MAX_CHARS:
+        return text, False, original_chars
+    marker = "\n...[objective compacted; continue from parent_context]...\n"
+    remaining = _SUBAGENT_OBJECTIVE_MAX_CHARS - len(marker)
+    head_chars = max(1, int(remaining * 0.68))
+    tail_chars = max(1, remaining - head_chars)
+    compacted = (
+        text[:head_chars].rstrip()
+        + marker
+        + text[-tail_chars:].lstrip()
+    )
+    return compacted[:_SUBAGENT_OBJECTIVE_MAX_CHARS], True, original_chars
 
 
 def _agent_graph_snapshot_for_web(
@@ -368,7 +394,11 @@ def register_engagement_agent_graph_routes(
                 requested_worker_kind=request.worker_kind,
             )
         name = str(profile_overrides.get("name") or request.name)
-        task_objective = str(profile_overrides.get("task") or request.task)
+        task_objective, objective_compacted, objective_original_chars = (
+            _bounded_subagent_objective(
+                profile_overrides.get("task") or request.task
+            )
+        )
         suggested_profiles: list[str] = []
         if profile is None:
             # G40: offer specialist profiles by task keywords (suggestion only,
@@ -465,6 +495,8 @@ def register_engagement_agent_graph_routes(
                     "agent_graph_parent": parent_id or "",
                     "agent_graph_agent_id": agent_id,
                     "skills": list(skills),
+                    "objective_compacted": objective_compacted,
+                    "objective_original_chars": objective_original_chars,
                     **request_metadata,
                     **spawn_metadata,
                     **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),

@@ -41,6 +41,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   task_cancelled: "task.next.taskCancelled",
   superseded_by_stage2_before_claim: "task.next.supersededBeforeClaim",
   superseded_by_stage2: "task.next.superseded",
+  report_writer_superseded: "task.next.reportWriterSuperseded",
   // The runtime board closes rows the run never reached; this is the code the
   // sweep writes, and it had no phrase, so the console printed the raw token.
   superseded_before_execution: "task.next.supersededBeforeExecution",

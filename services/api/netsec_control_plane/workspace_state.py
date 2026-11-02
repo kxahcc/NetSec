@@ -350,6 +350,7 @@ def _refs(value: Any) -> tuple[str, ...]:
 #: the guard test reads this tuple rather than restating it.
 _LEGACY_REF_PAYLOAD_KEYS: tuple[str, ...] = (
     "attack_channels",
+    "obligations",
     *CHANNEL_REF_KEYS,
     *SURFACE_REF_KEYS,
     "hypothesis_refs",
@@ -418,6 +419,97 @@ def apply_legacy_event_refs(
 
     def declared_category(claim_id: str) -> str:
         return str((facts.get(claim_id) or {}).get("category") or UNCLASSIFIED)
+
+    raw_obligations = payload.get("obligations")
+    if isinstance(raw_obligations, Mapping):
+        obligation_rows = tuple(raw_obligations.items())
+    elif isinstance(raw_obligations, (list, tuple)):
+        obligation_rows = tuple(
+            (
+                str(
+                    item.get("id")
+                    or item.get("obligation_id")
+                    or item.get("claim_id")
+                    or ""
+                ).strip(),
+                item,
+            )
+            for item in raw_obligations
+            if isinstance(item, Mapping)
+        )
+    else:
+        obligation_rows = ()
+    for raw_claim_id, raw_obligation in obligation_rows:
+        if not isinstance(raw_obligation, Mapping):
+            continue
+        claim_id = str(
+            raw_claim_id
+            or raw_obligation.get("id")
+            or raw_obligation.get("obligation_id")
+            or ""
+        ).strip()
+        if not claim_id:
+            continue
+        existing = new_state.channels.get(claim_id)
+        raw_status = str(raw_obligation.get("status") or CANDIDATE).strip().lower()
+        if raw_status in {"accepted", "confirmed", "validated", "verified"}:
+            status = CONFIRMED
+        elif raw_status in {"refuted", "rejected"}:
+            status = REFUTED
+        elif raw_status in {"inconclusive", "not_attempted"}:
+            # Keep the obligation on the workboard and let the judgement
+            # ledger supply the terminal reason.  These are not accepted
+            # findings and must not disappear from completion accounting.
+            status = DEGRADED
+        else:
+            status = CANDIDATE
+        evidence_refs = list(
+            dict.fromkeys(
+                (
+                    *(existing.evidence_refs if existing is not None else ()),
+                    *_refs(
+                        raw_obligation.get("evidence_refs")
+                        or raw_obligation.get("evidence_ref")
+                    ),
+                )
+            )
+        )
+        category = str(
+            raw_obligation.get("claim_class")
+            or raw_obligation.get("class")
+            or raw_obligation.get("category")
+            or (existing.category if existing is not None else "")
+            or declared_category(claim_id)
+        ).strip()
+        validation_depth = (
+            normalize_validation_depth(
+                raw_obligation.get("required_depth")
+                or raw_obligation.get("validation_depth")
+            )
+            or (existing.validation_depth if existing is not None else VALIDATION_NONE)
+        )
+        new_state.channels[claim_id] = Channel(
+            channel_id=claim_id,
+            category=category,
+            target=str(
+                raw_obligation.get("target")
+                or (existing.target if existing is not None else "")
+            ).strip(),
+            status=status,
+            evidence_refs=evidence_refs,
+            degraded_reason=str(
+                raw_obligation.get("reason")
+                or (existing.degraded_reason if existing is not None else "")
+            ).strip(),
+            validation_depth=validation_depth,
+            seed_source=(
+                existing.seed_source
+                if existing is not None and existing.seed_source
+                else "host_obligations"
+            ),
+            attempt_count=existing.attempt_count if existing is not None else 0,
+            last_error=existing.last_error if existing is not None else "",
+        )
 
     for item in payload.get("attack_channels") or ():
         if not isinstance(item, Mapping):

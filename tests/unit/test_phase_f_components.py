@@ -267,6 +267,36 @@ def test_g40_spawn_suggests_specialist_profiles() -> None:
     assert "sql_injection_validator" in suggested
 
 
+def test_long_subagent_objective_is_compacted_instead_of_500() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-spawn-long-objective"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    objective = (
+        "Validate the assigned SQL injection obligation. "
+        + ("Keep every claim bound to target evidence. " * 30)
+        + "Stop after the exact obligation reaches a judged terminal state."
+    )
+    spawned = client.post(
+        f"/engagements/{engagement_id}/agent-graph/agents",
+        json={
+            "name": "sql-checker",
+            "task": objective,
+            "actor_id": "operator",
+        },
+    )
+
+    assert spawned.status_code == 200, spawned.text
+    task_id = spawned.json()["result"]["task_id"]
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    task = next(item for item in runtime["tasks"] if item["task_id"] == task_id)
+    assert len(task["objective"]) <= 1200
+    assert task["metadata"]["objective_compacted"] is True
+    assert task["metadata"]["objective_original_chars"] == len(objective)
+
+
 def test_g38_subagent_inherits_compact_context_by_default() -> None:
     assert AgentGraphAgentCreateRequest(name="x", task="y").inherit_context is False
 

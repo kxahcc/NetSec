@@ -56,9 +56,10 @@ def _iter_hypotheses(events: Iterable[Any]) -> Iterable[Mapping[str, Any]]:
         body = _body(_event_payload(event))
         metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
         for container in (body, metadata):
-            for item in container.get("agent_hypotheses") or ():
-                if isinstance(item, Mapping):
-                    yield item
+            for key in ("agent_hypotheses", "hypotheses"):
+                for item in container.get(key) or ():
+                    if isinstance(item, Mapping):
+                        yield item
 
 
 def _first_text(item: Mapping[str, Any], keys: Sequence[str]) -> str:

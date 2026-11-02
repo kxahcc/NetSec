@@ -4,6 +4,7 @@ from agent.core.models import ToolOutput
 from agent.core.run_state import ToolObservation
 from agent.core.tool_result_envelope import (
     MAX_RESULT_PREVIEW_CHARS,
+    _url_from_command_text,
     build_tool_result_envelope,
     compact_tool_result_envelope,
 )
@@ -122,3 +123,15 @@ def test_a_shell_tool_binds_its_target_from_the_command_text() -> None:
     assert envelope.target_binding.run_id == "run-bind"
     # The readback is what makes it evidence; without a binding it would be dropped.
     assert envelope.evidence_refs, "a bound command readback must mint observation evidence"
+
+
+def test_unfinished_ipv6_url_does_not_break_command_target_parsing() -> None:
+    """A malformed candidate is ignored; the next valid target still binds."""
+
+    assert (
+        _url_from_command_text(
+            ("curl", "http://[::1", "http://target.test:8080/path"),
+            [],
+        )
+        == "http://target.test:8080/path"
+    )

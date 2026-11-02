@@ -4722,7 +4722,9 @@ def test_host_start_gate_activates_one_persistent_target_session(
         json={"node_id": "finish", "state": loop_state},
     )
     assert finished_checkpoint.status_code == 200
-    assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.SUCCEEDED
+    # The finish checkpoint records the terminal Agent state but leaves the run
+    # open until the worker's final audit row and evidence sync can land.
+    assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.RUNNING
     repeated_finish = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:checkpoint",
         json={"node_id": "finish", "state": loop_state},
@@ -4739,6 +4741,34 @@ def test_host_start_gate_activates_one_persistent_target_session(
     )
     assert completed.status_code == 200
     assert completed.json()["status"] == "succeeded"
+    assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.SUCCEEDED
+    assert any(
+        event.event_type == "host_run.evidence_synced"
+        for event in store.list_events(engagement_id)
+    )
+    first_sync_count = sum(
+        1
+        for event in store.list_events(engagement_id)
+        if event.event_type == "host_run.evidence_synced"
+    )
+    repeated_complete = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
+        json={
+            "status": "finished",
+            "reason": "duplicate terminal callback",
+            "state": loop_state,
+        },
+    )
+    assert repeated_complete.status_code == 200
+    assert repeated_complete.json()["already_terminal"] is True
+    assert (
+        sum(
+            1
+            for event in store.list_events(engagement_id)
+            if event.event_type == "host_run.evidence_synced"
+        )
+        == first_sync_count
+    )
 
 
 def test_host_target_session_fork_clones_state_into_an_independent_run(
@@ -10989,7 +11019,8 @@ def test_run_report_writer_completion_gate_blocks_incomplete_coverage() -> None:
         )
     )
     result = _run_report_writer("eng-gate-b2", runtime=runtime)
-    assert result["status"] == "deferred"
+    assert result["status"] == "blocked"
+    assert result["retryable"] is False
     assert result["reason"] == "completion_invariant_not_met"
     assert result["blockers"]
 
