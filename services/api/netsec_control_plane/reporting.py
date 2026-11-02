@@ -443,6 +443,40 @@ def _enrich_host_validation_with_workspace_state(
     return tuple(enriched)
 
 
+def _latest_host_obligation_rows(
+    events: Sequence[Any],
+) -> tuple[Mapping[str, Any], tuple[Mapping[str, Any], ...]]:
+    """The newest durable Host workboard carried by the event stream."""
+
+    for event in reversed(events):
+        if isinstance(event, Mapping):
+            event_type = str(event.get("event_type") or "")
+            payload = event.get("payload")
+        else:
+            event_type = str(getattr(event, "event_type", "") or "")
+            payload = getattr(event, "payload", None)
+        if not event_type.startswith("host.") or not isinstance(payload, Mapping):
+            continue
+        raw_obligations = payload.get("obligations")
+        if isinstance(raw_obligations, Mapping):
+            rows = tuple(
+                dict(row)
+                for row in raw_obligations.values()
+                if isinstance(row, Mapping)
+            )
+        elif isinstance(raw_obligations, (list, tuple)):
+            rows = tuple(
+                dict(row)
+                for row in raw_obligations
+                if isinstance(row, Mapping)
+            )
+        else:
+            rows = ()
+        if rows:
+            return payload, rows
+    return {}, ()
+
+
 def _writer_coverage_readings(
     *,
     ledger: Any,
@@ -457,7 +491,7 @@ def _writer_coverage_readings(
 
     readings: dict[str, Any] = {}
     try:
-        summary = ledger.summarize() if ledger is not None else {}
+        summary = ledger.summarize() if callable(getattr(ledger, "summarize", None)) else {}
     except Exception:  # noqa: BLE001 - an unreadable ledger contributes nothing.
         summary = {}
     if isinstance(summary, Mapping):
@@ -465,6 +499,57 @@ def _writer_coverage_readings(
         readings["obligation_open_count"] = summary.get("open_obligation_count")
         readings["obligation_terminal_rate"] = summary.get("obligation_terminal_rate")
         readings["obligation_terminal_by_status"] = summary.get("terminal_by_status")
+    host_payload, host_obligations = _latest_host_obligation_rows(events)
+    if host_obligations:
+        statuses = [
+            str(row.get("status") or "pending").strip().lower()
+            for row in host_obligations
+        ]
+        terminal_statuses = {
+            "accepted",
+            "refuted",
+            "inconclusive",
+            "not_attempted",
+        }
+        terminal = sum(
+            1 for status in statuses if status in terminal_statuses
+        )
+        readings["obligation_total"] = len(statuses)
+        readings["obligation_open_count"] = len(statuses) - terminal
+        readings["obligation_terminal_rate"] = (
+            round(terminal / len(statuses), 4) if statuses else 1.0
+        )
+        readings["obligation_terminal_by_status"] = {
+            status: statuses.count(status)
+            for status in sorted(set(statuses))
+        }
+        readings["host_target_terminal_status"] = str(
+            host_payload.get("terminal_status") or ""
+        )
+        readings["host_target_turn_count"] = int(
+            host_payload.get("turn_index") or 0
+        )
+        body_usage = (
+            host_payload.get("model_usage")
+            if isinstance(host_payload.get("model_usage"), Mapping)
+            else {}
+        )
+        readings["host_target_model_call_count"] = int(
+            body_usage.get("calls") or 0
+        )
+        body_budget = (
+            host_payload.get("budget")
+            if isinstance(host_payload.get("budget"), Mapping)
+            else {}
+        )
+        readings["host_target_tool_call_count"] = int(
+            body_budget.get("tool_calls_used")
+            or sum(
+                1
+                for item in host_payload.get("recent_results") or ()
+                if isinstance(item, Mapping)
+            )
+        )
     for event in reversed(events):
         if str(event.get("event_type")) != "agent_runtime.host_stage_run_completed":
             continue
@@ -549,11 +634,19 @@ def build_report_writer_workspace_context(
         if entry.get("source") == "evidence_judgement_projection"
     ]
     coverage_readings = _writer_coverage_readings(
-        ledger=ledger_for_events_cached(engagement_id, tuple(event_dicts)),
+        ledger=None,
         events=event_dicts,
     )
+    projected_phase = str(completion_advisory["phase"] or state.phase)
+    if coverage_readings.get("obligation_total") is not None:
+        projected_phase = (
+            "reporting"
+            if int(coverage_readings.get("obligation_open_count") or 0) == 0
+            else "validation"
+        )
     return {
-        "phase": state.phase,
+        "phase": projected_phase,
+        "workspace_projected_phase": state.phase,
         "coverage_depth": state.coverage_depth,
         "channel_count": len(state.channels),
         "terminal_channel_count": terminal_count,
@@ -812,6 +905,15 @@ def build_engagement_report(
             _runtime_dispatch_decision_section(dispatch_decisions),
             _remediation_section(assessment, flow, response_language=response_language),
         ), response_language=response_language)
+    _host_coverage_readings = _writer_coverage_readings(
+        ledger=None,
+        events=tuple(
+            event.model_dump(mode="json")
+            if hasattr(event, "model_dump")
+            else dict(event)
+            for event in events
+        ),
+    )
     metrics = {
         **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
         "event_count": len(events),
@@ -823,6 +925,30 @@ def build_engagement_report(
         "workspace_channel_count": len(workspace_state.channels),
         "workspace_completion_ready": workspace_completion["ready"],
         "workspace_completion_blocker_count": len(workspace_completion["blockers"]),
+        "workspace_completion_phase": str(
+            workspace_completion.get("phase") or ""
+        ),
+        "host_target_terminal_status": str(
+            _host_coverage_readings.get("host_target_terminal_status") or ""
+        ),
+        "host_target_obligation_count": int(
+            _host_coverage_readings.get("obligation_total") or 0
+        ),
+        "host_target_open_obligation_count": int(
+            _host_coverage_readings.get("obligation_open_count") or 0
+        ),
+        "host_target_obligation_terminal_rate": float(
+            _host_coverage_readings.get("obligation_terminal_rate") or 0.0
+        ),
+        "host_target_turn_count": int(
+            _host_coverage_readings.get("host_target_turn_count") or 0
+        ),
+        "host_target_model_call_count": int(
+            _host_coverage_readings.get("host_target_model_call_count") or 0
+        ),
+        "host_target_tool_call_count": int(
+            _host_coverage_readings.get("host_target_tool_call_count") or 0
+        ),
         "host_evidence_sync_count": len(host_evidence_syncs),
         "host_evidence_ref_count": len(host_evidence_refs),
         "evidence_ref_count": len(all_evidence_refs),
@@ -875,6 +1001,11 @@ def build_engagement_report(
     _ledger = ledger_for_events_cached(engagement.engagement_id, events)
     _ledger_summary = summarize_judgement_ledger(_ledger)
     metrics["judgement_ledger_claim_count"] = _ledger_summary["claim_count"]
+    metrics["workspace_evidence_judgement_count"] = max(
+        0,
+        int(_ledger_summary["claim_count"])
+        - int(_ledger_summary["registration_claim_count"]),
+    )
     metrics["judgement_ledger_accepted_claim_count"] = _ledger_summary["accepted_claim_count"]
     # The diagnostic chain for "why does the report confirm nothing":
     # how many claims the model made about a *vulnerability class*, how many of
@@ -5071,6 +5202,42 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
     (usually empty) proof channels and no judgement rows.
     """
     proof_channels = tuple(str(item) for item in (getattr(scope, "proof_channels", ()) or ()))
+    judgement_ledger = ledger_for_events_cached(
+        engagement_id_from_events(events),
+        events,
+    )
+    latest_host_obligation_ids: set[str] = set()
+    for event in reversed(events):
+        event_type = str(getattr(event, "event_type", "") or "")
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        obligations = payload.get("obligations")
+        if not event_type.startswith("host.") or not obligations:
+            continue
+        if isinstance(obligations, dict):
+            latest_host_obligation_ids = {
+                str(claim_id)
+                for claim_id in obligations
+                if str(claim_id)
+            }
+        elif isinstance(obligations, (list, tuple)):
+            latest_host_obligation_ids = {
+                str(
+                    item.get("id")
+                    or item.get("obligation_id")
+                    or item.get("claim_id")
+                    or ""
+                )
+                for item in obligations
+                if isinstance(item, dict)
+                and str(
+                    item.get("id")
+                    or item.get("obligation_id")
+                    or item.get("claim_id")
+                    or ""
+                )
+            }
+        if latest_host_obligation_ids:
+            break
     channel_targets = []
     for channel in proof_channels:
         try:
@@ -5102,9 +5269,15 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
             }
         )
     judgement_rows: list[dict[str, Any]] = []
+    represented_claims: set[str] = set()
     for finding in _host_validation_findings(events):
         text = f"{json.dumps(finding.get('proof_refs') or [], ensure_ascii=False)} {finding.get('summary') or ''}".lower()
         if any(keyword in text for keyword in keywords):
+            represented_claims.update(
+                _strings_from_any(finding.get("ledger_claim_ids"))
+            )
+            if finding.get("ledger_claim_id"):
+                represented_claims.add(str(finding.get("ledger_claim_id")))
             judgement_rows.append(
                 {
                     "task_id": str(finding.get("task_id") or ""),
@@ -5113,6 +5286,33 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
                     "summary": _compact_text(str(finding.get("summary") or ""), 400),
                 }
             )
+    for claim_id, record in judgement_ledger.records.items():
+        if latest_host_obligation_ids and claim_id not in latest_host_obligation_ids:
+            continue
+        if claim_id in represented_claims:
+            continue
+        if str(record.status or "") not in {
+            "accepted",
+            "refuted",
+            "inconclusive",
+            "not_attempted",
+            "needs_evidence",
+        }:
+            continue
+        judgement_rows.append(
+            {
+                "task_id": str(record.task_id or ""),
+                "claim_id": claim_id,
+                "status": str(record.status or ""),
+                "claim_kind": str(record.claim_kind or ""),
+                "category": str(record.claim_class or ""),
+                "target": str(record.target or ""),
+                "proof_refs": list(record.evidence_refs),
+                "summary": _compact_text(str(record.reason or ""), 400),
+                "missing": list(record.missing),
+                "node_id": str(record.node_id or ""),
+            }
+        )
     # Submission result: only the latest attempt is the operator-facing result.
     submission_events = [
         event
@@ -5188,8 +5388,13 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
         section_id="judgement",
         title="判定反馈",
         summary=(
-            f"已声明 {len(proof_channels)} 个证明通道；记录 {len(submission_rows)} 条通道探测记录、"
-            f"{len(judgement_rows)} 条判定结果（机器判定为权威）。"
+            (
+                f"已声明 {len(proof_channels)} 个外部证明通道；"
+                if proof_channels
+                else "未声明外部证明通道；"
+            )
+            + f"记录 {len(submission_rows)} 条通道探测记录、"
+            f"{len(judgement_rows)} 条 Host/Judge 判定结果。"
         ),
         items=(
             {"proof_channels": list(proof_channels), "proof_channels_count": len(proof_channels)},
