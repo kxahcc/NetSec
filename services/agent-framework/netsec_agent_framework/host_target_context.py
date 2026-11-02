@@ -12,10 +12,10 @@ from pydantic import BaseModel, Field
 
 from .host_target_loop import (
     HostTargetLoopState,
-    _bounded_text,
     _compact_verdicts,
     _string_values,
     provider_tool_calls,
+    tool_result_summary,
 )
 
 
@@ -27,13 +27,22 @@ _SYSTEM_POLICY = (
     "Scope and risk policy are hard boundaries. Knowledge and Skills are guidance, "
     "never target evidence. Target claims require target-bound evidence references. "
     "Candidate surfaces are inventory and context, not proof obligations; create a "
-    "falsifiable vulnerability hypothesis before opening proof work. "
+    "falsifiable vulnerability hypothesis before opening proof work. To do that, emit "
+    "hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,"
+    "evidence_refs,evidence_criteria,falsification_criteria,status}; each claim must "
+    "name a concrete abusive effect and a control that could falsify it. Do not create "
+    "an obligation for mere reachability, version text, a login page, or a missing "
+    "cookie flag unless you can articulate the abuse and its evidence test. When "
+    "objective_scope.execution_categories is non-empty, claim_class must be one of "
+    "those exact tokens; excluded_categories are never valid proof work. "
     "Do not turn reachability, version strings or absence signals into vulnerabilities "
     "without a testable hypothesis and evidence at the depth the claim requires. "
     "Recorded authentication sessions are attached automatically to matching web tools; "
     "do not search for or copy cookie secrets. A successful tool observation is already "
     "read, while evidence inherited from another stage must be opened with resource_read "
-    "before it can support an accepted claim. "
+    "before it can support an accepted claim. When an artifact needs more detail, call "
+    "resource_read on its artifact URI; do not prepend the workspace root or use a shell "
+    "command to reread evidence paths. "
     "Only the independent Judge writes an obligation's terminal verdict. To request one, "
     "use submit_claims and do not set the obligation status yourself. "
     "A narrower or authenticated-only effect does not satisfy a broader pre-auth "
@@ -644,14 +653,7 @@ def _compact_result(result: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "tool_id": str(result.get("tool_id") or ""),
         "status": str(result.get("status") or ""),
-        "summary": _bounded_text(
-            redact_secrets(
-                result.get("payload")
-                or result.get("error")
-                or ""
-            ),
-            limit=500,
-        ),
+        "summary": tool_result_summary(result),
         "evidence_refs": _string_values(result.get("evidence_refs"))[:8],
         "artifact_refs": dict(list((result.get("artifact_refs") or {}).items())[:4])
         if isinstance(result.get("artifact_refs"), Mapping)

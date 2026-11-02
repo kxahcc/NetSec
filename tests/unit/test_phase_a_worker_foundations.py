@@ -134,6 +134,7 @@ def test_g4_production_engagement_auto_enables_worker_pool() -> None:
     status = client.get("/engagements/eng-auto-pool-1/agent-runtime/worker-pool").json()
     assert status["policy"]["enabled"] is True
     assert status["policy"]["paused"] is False
+    assert status["policy"]["dispatch"]["dry_run"] is False
     assert status["desired_state"] == "running"
 
 
@@ -161,6 +162,7 @@ def test_g4_pre_existing_production_engagement_defaults_pool_enabled() -> None:
     client = TestClient(create_app(store=store))
     status = client.get("/engagements/eng-old-pool-1/agent-runtime/worker-pool").json()
     assert status["policy"]["enabled"] is True
+    assert status["policy"]["dispatch"]["dry_run"] is False
     assert status["desired_state"] == "running"
 
 

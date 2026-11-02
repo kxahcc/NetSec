@@ -18,6 +18,7 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolGatewayResult,
     ToolRuntimeCallableGateway,
     canonical_external_mcp_resource_uri,
+    normalize_tool_runtime_result,
     validate_tool_arguments,
 )
 
@@ -204,6 +205,29 @@ def test_gateway_normalizes_tool_runtime_evidence_identity() -> None:
     assert gateway.calls[0]["agent_role"] == "host_pentest"
     assert gateway.calls[0]["worker_kind"] == "host_pentest"
     assert gateway.calls[0]["information_source"] == "native_tool_runtime"
+
+
+def test_non_json_tool_output_keeps_its_runtime_summary_as_payload() -> None:
+    output = SimpleNamespace(
+        tool_id="curl_http_probe",
+        status="success",
+        stdout="HTTP/1.1 200 OK\nServer: Apache/2.4.25",
+        stderr="",
+        artifact_paths=("artifacts/runs/gateway/http.stdout.txt",),
+        summary="HTTP/1.1 200 OK",
+        request_arguments={"url": "http://target.test/"},
+    )
+
+    result = normalize_tool_runtime_result(
+        SimpleNamespace(output=output),
+        engagement_id="eng-gateway",
+        run_id="run-gateway",
+        asset_id="asset-target",
+    )
+
+    assert result.payload["summary"] == "HTTP/1.1 200 OK"
+    assert result.envelope["summary"] == "HTTP/1.1 200 OK"
+    assert result.artifact_refs
 
 
 def test_gateway_result_round_trips_the_contract() -> None:

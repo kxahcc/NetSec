@@ -18,6 +18,7 @@ from .host_target_loop import (
     _MAX_TOOL_CALLS_PER_TURN,
     HostTargetLoopState,
     open_obligation_ids,
+    tool_result_summary,
 )
 from .tool_gateway import (
     ExecutionCancellation,
@@ -287,11 +288,16 @@ class HostToolGatewayAdapter:
             "call_id": str(call.get("call_id") or call.get("id") or f"call-{index + 1}"),
             "tool_id": effective_tool_id,
             "status": result.status,
-            "summary": str(
-                result.payload.get("summary")
-                or result.error
-                or ""
-            )[:4000],
+            "summary": tool_result_summary(
+                {
+                    "summary": result.payload.get("summary"),
+                    "status": result.status,
+                    "payload": result.payload,
+                    "envelope": dict(result.envelope),
+                    "error": result.error,
+                },
+                limit=4000,
+            ),
             "payload": dict(result.payload),
             "artifact_refs": dict(result.artifact_refs),
             "evidence_refs": list(evidence_refs),

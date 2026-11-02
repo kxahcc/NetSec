@@ -296,6 +296,11 @@ def normalize_tool_runtime_result(
         summary=str(getattr(output, "summary", "") or ""),
         request_arguments=request_arguments,
     )
+    if normalized_output.summary and not payload.get("summary"):
+        # Some tools return a prose HTTP response or a bare artifact read.
+        # Their stdout is not JSON, but the runtime summary is still the
+        # observation the Agent needs to decide its next action.
+        payload["summary"] = normalized_output.summary
     observation = ToolObservation(
         tool_id=normalized_output.tool_id,
         status=normalized_output.status,

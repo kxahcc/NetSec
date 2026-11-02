@@ -42,12 +42,14 @@ class _FakeRecord:
         status: str = "pending",
         accepted: bool = False,
         accepted_finding: bool = False,
+        claim_kind: str = "",
         evidence_refs: tuple[str, ...] = (),
         missing: tuple[str, ...] = (),
     ) -> None:
         self.status = status
         self.accepted = accepted
         self.accepted_finding = accepted_finding
+        self.claim_kind = claim_kind
         self.accepted_finding_gap = ""
         self.evidence_refs = evidence_refs
         self.missing = missing
@@ -115,6 +117,38 @@ def test_check_completion_needs_a_verdict_not_a_depth():
     )
     ready, blockers = check_completion(state, DEFS, ledger=ledger)
     assert ready is True and blockers == ()
+
+
+def test_accepted_coverage_claim_closes_target_review_without_inventing_a_finding():
+    state = WorkspaceState(
+        engagement_id="eng_coverage",
+        phase="validation",
+        channels={
+            "target_review": Channel(
+                channel_id="target_review",
+                category="target_review",
+            )
+        },
+    )
+    ledger = _FakeLedger(
+        {
+            "target_review": _FakeRecord(
+                status="accepted",
+                accepted=True,
+                claim_kind="coverage",
+                evidence_refs=("ev-review",),
+            )
+        }
+    )
+
+    ready, blockers = check_completion(state, DEFS, ledger=ledger)
+    terminal = channel_terminal_states(state, DEFS, ledger=ledger)
+
+    assert ready is True, blockers
+    assert blockers == ()
+    assert terminal["confirmed"] == 0
+    assert terminal["covered"] == 1
+    assert terminal["channels"][0]["terminal_state"] == "covered"
 
 
 def test_completion_advisory_can_be_scoped_to_objective_categories():
