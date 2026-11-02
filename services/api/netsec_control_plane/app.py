@@ -9112,7 +9112,9 @@ def _report_writer_full_markdown(
             "「本次评估已全部完成」「不存在仍在排队或中断的评估任务」，而应写明哪些范围没有测、"
             "以及原因（例如验证节点未执行、证据不足以定级）；确认为 0 时同样要说明这是"
             "「已测范围内没有已确认结论」，不要写成整个目标已经安全；\n"
-            "- 判定反馈：配置了证明通道则说明提交记录与判定结果；未配置时明确写“未配置证明通道，无提交记录”。"
+            "- 判定反馈：配置了外部证明通道则说明提交记录与判定结果；未配置时写明“未配置外部证明通道”，"
+            "同时必须按事实上下文完整写出 Host/Judge 的 accepted、refuted 等判定、证据与原因，"
+            "不得把“没有外部证明通道”写成“没有判定记录”。"
         )
         user = "完整事实上下文（请据此生成完整测试结果报告，不要遗漏任何发现）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
         required = [
@@ -9163,7 +9165,7 @@ def _report_writer_full_markdown(
                 "- Use only the provided facts; you may polish impact and remediation wording but must not invent findings, risk levels, PoC, or evidence;\n"
                 "- Never expose internal identifiers: finding_id, evidence_id, task_id, eng_, host_stage, reportdoc_, mission_, conversation_id, rpt_, tool_id, cve_lookup, proof_refs, evidence_refs, etc.;\n"
                 "- The executive summary must include risk statistics (critical/high/medium/low/info) and the most important conclusions;\n"
-                "- Judgement feedback: if a proof channel is configured, describe submissions and judgements; otherwise state clearly \"No proof channel configured; no submission records.\""
+                "- Judgement feedback: if an external proof channel is configured, describe submissions and judgements; otherwise state \"No external proof channel configured\", while still reporting every Host/Judge accepted/refuted verdict, its evidence and reason from the factual context. Never turn the absence of an external channel into a claim that there are no judgements."
             )
             user = "Complete factual context (generate the full test report from it, do not omit any finding):\n" + _json_dumps_readable(_readable_results_dossier(dossier))
             required = [
