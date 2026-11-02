@@ -10938,6 +10938,25 @@ def _reset_host_target_state_for_recovery(
         "model_contract_failures",
     ):
         budget.pop(key, None)
+    # A resumed target session is a new execution grant, not a continuation
+    # of a consumed wall-clock allowance.  Keeping max_turns=32 while
+    # turn_index was already 29 gave the operator a "successful" resume with
+    # only three model turns left, and r30 immediately stopped at
+    # max_turns_exhausted.  Keep the durable turn counter for audit and extend
+    # the allowance by one full session window.  The same applies to tool calls
+    # once a session has actually reached its previous ceiling.
+    turn_window = max(1, int(budget.get("max_turns") or 32))
+    tool_window = max(1, int(budget.get("max_tool_calls") or 256))
+    budget["max_turns"] = max(
+        int(budget.get("max_turns") or turn_window),
+        int(state.turn_index) + turn_window,
+    )
+    budget["max_tool_calls"] = max(
+        int(budget.get("max_tool_calls") or tool_window),
+        int(budget.get("tool_calls_used") or 0) + tool_window,
+    )
+    budget["resume_count"] = int(budget.get("resume_count") or 0) + 1
+    budget["last_resumed_at"] = datetime.now(timezone.utc).isoformat()
     resumed = state.model_copy(
         update={
             "terminal_status": "",
