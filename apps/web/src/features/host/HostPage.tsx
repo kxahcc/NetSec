@@ -96,7 +96,12 @@ export function HostPage({
           the pre-rework presentation because their readings are unchanged and that
           standard (progressive disclosure, ids behind tooltips, sentences for empty
           states) is the one this page has to meet. */}
-      <ObligationBoard engagementId={engagementId} onOpenCockpit={onOpenCockpit} />
+      <ObligationBoard
+        engagementId={engagementId}
+        missionId={selectedMissionId}
+        live={["prepared", "running"].includes(String(runRecoveryProps.selectedHostRun?.status || ""))}
+        onOpenCockpit={onOpenCockpit}
+      />
       <HostRunEvidencePanel {...hostEvidenceProps} />
       <HostRunRecoveryPanel {...runRecoveryProps} />
     </>

@@ -1310,9 +1310,20 @@ def _valid_cvss31_vector(value: str) -> bool:
     report writer's commonly emitted variants are both accepted; the metrics
     after the optional version prefix must match the CVSS 3.1 shape exactly.
     """
-    text = str(value or "").strip()
+    text = str(value or "").strip().strip("`*_ ").rstrip("。；;,，")
     if not text:
         return False
+    if "CVSS:" in text and "CVSS:3.1/" not in text:
+        return False
+    # Markdown emphasis and explanatory text around the vector are ordinary
+    # model formatting, not a malformed CVSS value.  Extract the metric
+    # sequence itself before applying the exact shape check.
+    embedded = re.search(
+        r"(?:CVSS:3\.1/)?(" + _CVSS31_METRICS_RE.pattern + r")",
+        text,
+    )
+    if embedded is not None:
+        text = embedded.group(1)
     if text.startswith("CVSS:3.1/"):
         text = text[len("CVSS:3.1/"):]
     elif text.startswith("CVSS:3.0/"):
@@ -2115,6 +2126,12 @@ def _zh_report_stage_label(node: str) -> str:
         "host_stage_start": "Host 阶段启动",
         "host_stage_review": "Host 证据复核",
         "host_stage_tool_loop": "Host 工具循环",
+        "host_run_start": "Host 运行启动",
+        "host_run_complete": "Host 运行完成",
+        "host_session_start": "Host 会话启动",
+        "host_session_complete": "Host 会话完成",
+        "host_agent_turn": "Host Agent 回合",
+        "host_tool_batch": "Host 工具批次",
         "report_writer": "报告生成",
         "report": "报告生成",
     }
@@ -7823,6 +7840,8 @@ def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             "缓存命中 Token": int(stats.get("cached_prompt_tokens") or 0),
             "未命中 Token": int(stats.get("uncached_prompt_tokens") or 0),
             "缓存命中率": f"{float(stats.get('cache_hit_rate') or 0) * 100:.1f}%",
+            "累计耗时毫秒": int(stats.get("duration_ms") or 0),
+            "估算成本（USD）": round(float(stats.get("estimated_cost_usd") or 0.0), 6),
         },
         "分阶段模型与工具统计": [
             {
@@ -7833,15 +7852,17 @@ def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
                 "Token": int(item.get("total_tokens") or 0),
                 "缓存命中": int(item.get("cached_prompt_tokens") or 0),
                 "工具调用": int(item.get("tool_call_count") or 0),
+                "耗时毫秒": int(item.get("duration_ms") or 0),
+                "估算成本（USD）": round(float(item.get("estimated_cost_usd") or 0.0), 6),
             }
             for item in stage_stats
         ],
         "执行时间线（按阶段汇总）": [
             {
-                "阶段": str(item.get("阶段") or item.get("node") or ""),
+                "阶段": str(item.get("阶段") or item.get("stage") or item.get("node") or ""),
                 "推进次数": int(item.get("推进次数") or item.get("count") or 0),
                 "状态分布": str(item.get("状态分布") or item.get("statuses") or ""),
-                "起止": str(item.get("起止") or ""),
+                "起止": str(item.get("起止") or item.get("window") or ""),
                 "耗时": str(item.get("耗时") or item.get("duration") or ""),
             }
             for item in timeline
@@ -9076,6 +9097,15 @@ _REPORT_WRITER_STABLE_RULES = (
 )
 
 
+class _ReportWriterOutputExhausted(RuntimeError):
+    """The provider used the full completion budget before finishing a section."""
+
+
+REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 12288
+REPORT_WRITER_CONFIRMED_FINDING_BATCH = 1
+REPORT_WRITER_CANDIDATE_FINDING_BATCH = 4
+
+
 def _report_writer_full_markdown(
     provider: Any,
     dossier: dict[str, Any],
@@ -9085,6 +9115,7 @@ def _report_writer_full_markdown(
     usage_sink: Any = None,
     provider_name: str = "",
     model_name: str = "",
+    output_token_limit: int = 16384,
 ) -> str:
     """One-shot mature report generation by the Report Writer Agent.
 
@@ -9340,25 +9371,14 @@ def _report_writer_full_markdown(
                     "CVSS:3.1/AV:[N/A/L/P]/AC:[L/H]/PR:[N/L/H]/UI:[N/R]/S:[U/C]/C:[N/L/H]/I:[N/L/H]/A:[N/L/H]"
                 )
 
-    last_error = ""
-    markdown = ""
-    for attempt in range(3):
-        effective_user = user
-        if len(effective_user) > 90000:
-            effective_user = effective_user[:90000]
-        if last_error:
-            effective_user += "\n\n上一轮未通过校验：" + last_error + "。请修正后重新输出完整报告。"
-        messages = [
-            {"role": "system", "content": stable_system},
-            {"role": "user", "content": _REPORT_WRITER_STABLE_RULES},
-            {"role": "user", "content": f"{system}\n\n{effective_user}"},
-        ]
-        started = time.perf_counter()
+    def _call_writer(messages: list[dict[str, Any]]) -> str:
+        """Call one bounded writer turn and account for it exactly once."""
 
-        def _call_writer_provider() -> Any:
-            stream_call = getattr(provider, "chat_stream", None)
-            if not callable(stream_call):
-                return provider.chat(messages, temperature=0.1)
+        started = time.perf_counter()
+        stream_call = getattr(provider, "chat_stream", None)
+        if not callable(stream_call):
+            result = provider.chat(messages, temperature=0.1)
+        else:
             chunks: list[str] = []
             usage: dict[str, int] = {}
             result: Any = None
@@ -9373,33 +9393,514 @@ def _report_writer_full_markdown(
                     result = chunk_result
                 if getattr(chunk, "done", False) and result is not None:
                     break
-            if result is not None:
-                return result
-            return SimpleNamespace(
-                raw={},
-                message={"content": "".join(chunks)},
-                tool_calls=(),
-                usage=usage,
+            if result is None:
+                result = SimpleNamespace(
+                    raw={},
+                    message={"content": "".join(chunks)},
+                    tool_calls=(),
+                    usage=usage,
+                )
+        call_usage = dict(getattr(result, "usage", None) or {})
+        if usage_sink is not None:
+            usage_sink(
+                {
+                    "purpose": "report_writer",
+                    "worker_kind": "report_writer",
+                    "provider": provider_name,
+                    "model": model_name,
+                    "usage": call_usage,
+                    "duration_ms": max(0, round((time.perf_counter() - started) * 1000)),
+                    "report_kind": kind,
+                }
+            )
+        completion_tokens = int(call_usage.get("completion_tokens") or 0)
+        if output_token_limit > 0 and completion_tokens >= output_token_limit:
+            raise _ReportWriterOutputExhausted(
+                f"completion budget exhausted ({completion_tokens}/{output_token_limit})"
+            )
+        return str((result.message or {}).get("content") or "").strip()
+
+    def _json_body(raw: str) -> dict[str, Any]:
+        text = str(raw or "").strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+            text = re.sub(r"\s*```$", "", text)
+        if not text.startswith("{"):
+            start, end = text.find("{"), text.rfind("}")
+            if start < 0 or end <= start:
+                raise ValueError("模型没有返回约定的 JSON 对象")
+            text = text[start : end + 1]
+        try:
+            payload = json.loads(text)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"模型返回的 JSON 无法解析：{exc}") from exc
+        if not isinstance(payload, dict):
+            raise ValueError("模型返回的 JSON 顶层必须是对象")
+        return payload
+
+    def _check_fragment(text: str, *, label: str) -> str:
+        body = str(text or "").strip()
+        if not body:
+            raise ValueError(f"{label}为空")
+        if re.search(r"(?m)^#{1,2}\s", body):
+            raise ValueError(f"{label}不应重复输出一级/二级章节标题")
+        for token in forbidden:
+            if token in body:
+                raise ValueError(f"{label}泄露内部标识符 {token}")
+        return body
+
+    def _component(
+        *,
+        label: str,
+        instructions: str,
+        facts: dict[str, Any],
+        validator: Any,
+        attempts: int = 2,
+    ) -> Any:
+        feedback = ""
+        last_error = ""
+        for _attempt in range(max(1, attempts)):
+            prompt = (
+                f"只完成报告的“{label}”部分。{instructions}\n"
+                "只使用下列事实，不得补造漏洞、风险、证据、时间或指标。\n"
+                "不要输出一级或二级 Markdown 章节标题；这些标题由平台按结构装配。\n\n"
+                f"事实：\n{_json_dumps_readable(facts)}"
+            )
+            if feedback:
+                prompt += f"\n\n上一轮输出不合格：{feedback}\n请只修正该部分。"
+            try:
+                raw = _call_writer(
+                    [
+                        {"role": "system", "content": stable_system},
+                        {"role": "user", "content": _REPORT_WRITER_STABLE_RULES},
+                        {"role": "user", "content": prompt},
+                    ]
+                )
+                return validator(raw)
+            except _ReportWriterOutputExhausted:
+                raise
+            except Exception as exc:  # noqa: BLE001 - bounded schema feedback
+                last_error = f"{type(exc).__name__}: {exc}"
+                feedback = last_error
+        raise ValueError(f"{label}连续 {attempts} 次未通过：{last_error}")
+
+    def _narrative_body(label: str, instructions: str, facts: dict[str, Any]) -> str:
+        def _validate_narrative(raw: str) -> str:
+            payload = _json_body(raw)
+            return _check_fragment(str(payload.get("body") or ""), label=label)
+
+        return _component(
+            label=label,
+            instructions=(
+                instructions
+                + ' 正文控制在 1600 个中文字符以内。返回 JSON：'
+                '{"body":"该章节的 Markdown 正文，不包含章节标题"}。'
+            ),
+            facts=facts,
+            validator=_validate_narrative,
+        )
+
+    def _finding_entries(
+        label: str,
+        rows: list[dict[str, Any]],
+        *,
+        start_number: int,
+        verified: bool,
+    ) -> str:
+        def _validate_entries(raw: str) -> str:
+            body = _check_fragment(raw, label=label)
+            entries = [
+                item.strip()
+                for item in re.split(r"(?m)(?=^####\s+)", body)
+                if item.strip()
+            ]
+            if len(entries) != len(rows):
+                raise ValueError(
+                    f"需要恰好 {len(rows)} 条 `####` 条目，实际为 {len(entries)} 条"
+                )
+            rendered: list[str] = []
+            for offset, entry in enumerate(entries):
+                required_fields = (
+                    "风险等级", "CVSS 3.1", "类别", "CWE", "目标", "参数",
+                    "方法", "影响/描述", "PoC", "复现步骤", "测试方式",
+                    "证据引用", "修复建议",
+                )
+                missing = [field for field in required_fields if f"**{field}**" not in entry]
+                if missing:
+                    raise ValueError(
+                        "发现条目缺少字段：" + "、".join(missing)
+                    )
+                first_line, _, remainder = entry.partition("\n")
+                title = re.sub(r"^####\s+\S+\s*", "", first_line).strip()
+                if not title:
+                    raise ValueError("发现标题不能为空")
+                rendered.append(
+                    f"#### {start_number + offset}. {title}\n{remainder.strip()}"
+                )
+            return "\n\n".join(rendered)
+
+        return _component(
+            label=label,
+            instructions=(
+                "逐条撰写发现条目，只输出 Markdown，不要 JSON，不要重复章节标题。"
+                "不要输出分析过程，只输出最终条目。"
+                "每条必须以 `#### <序号>. <标题>` 开头，并依次包含："
+                "- **风险等级**、- **CVSS 3.1**、- **类别**、- **CWE**、"
+                "- **目标**、- **参数**、- **方法**、- **影响/描述**、"
+                "- **PoC**、- **复现步骤**、- **测试方式**、"
+                "- **证据引用**、- **修复建议**。"
+                "只能使用给定事实；证据引用保留可读编号；不写内部 id，"
+                "不把候选写成已确认。"
+                + (
+                    f"必须与输入逐条对应且恰好 {len(rows)} 条；"
+                    "这些是已确认发现，必须依据已记录影响给出数值 CVSS、CVSS 3.1 "
+                    "向量和匹配的风险等级；不得用“未声明”代替评分。"
+                    if verified
+                    else
+                    f"必须与输入逐条对应且恰好 {len(rows)} 条；"
+                    '这些是候选，risk_level 可写“未定级”，cvss_score 可写“未评分”，'
+                    "不得提升为已确认。"
+                )
+            ),
+            facts={"待写发现": rows},
+            validator=_validate_entries,
+        )
+
+    def _batched_markdown() -> str:
+        readable = _readable_results_dossier(dossier) if kind == "results" else _readable_audit_dossier(dossier)
+        if kind == "results":
+            confirmed_rows = list(readable.get("已确认漏洞") or ())
+            candidate_rows = list(readable.get("候选发现与观察") or ())
+            # Observations are read directly from the dossier in a stable,
+            # reader-facing shape; they are not vulnerability rows.
+            observation_rows = [
+                {
+                    "observation": item.get("observation") or "",
+                    "category": item.get("category") or "",
+                    "target": item.get("target") or "",
+                    "parameter": item.get("parameter") or "",
+                    "note": item.get("verdict") or "",
+                    "next_step": item.get("next_step") or "",
+                }
+                for item in (dossier.get("observations") or ())
+            ]
+            confirmed_markdown: list[str] = []
+            for offset in range(
+                0,
+                len(confirmed_rows),
+                REPORT_WRITER_CONFIRMED_FINDING_BATCH,
+            ):
+                confirmed_markdown.append(
+                    _finding_entries(
+                        f"已确认漏洞 {offset + 1}-"
+                        f"{min(offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH, len(confirmed_rows))}",
+                        confirmed_rows[
+                            offset : offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH
+                        ],
+                        start_number=offset + 1,
+                        verified=True,
+                    )
+                )
+            candidate_markdown: list[str] = []
+            for offset in range(
+                0,
+                len(candidate_rows),
+                REPORT_WRITER_CANDIDATE_FINDING_BATCH,
+            ):
+                candidate_markdown.append(
+                    _finding_entries(
+                        f"候选发现 {offset + 1}-"
+                        f"{min(offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH, len(candidate_rows))}",
+                        candidate_rows[
+                            offset : offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH
+                        ],
+                        start_number=len(confirmed_rows) + offset + 1,
+                        verified=False,
+                    )
+                )
+
+            def _entry_reading(markdown: str, label: str) -> list[str]:
+                values: list[str] = []
+                for block in (
+                    item.strip()
+                    for item in re.split(r"(?m)(?=^####\s+)", markdown)
+                    if item.strip()
+                ):
+                    match = re.search(
+                        rf"^- \*\*{re.escape(label)}\*\*[：:]\s*(.+)$",
+                        block,
+                        flags=re.MULTILINE,
+                    )
+                    if match:
+                        values.append(match.group(1).strip().strip("`"))
+                return values
+
+            confirmed_risks = _entry_reading(
+                "\n\n".join(confirmed_markdown),
+                "风险等级",
+            )
+            candidate_risks = _entry_reading(
+                "\n\n".join(candidate_markdown),
+                "风险等级",
+            )
+            confirmed_cvss = _entry_reading(
+                "\n\n".join(confirmed_markdown),
+                "CVSS 3.1",
             )
 
-        try:
-            result = _call_writer_provider()
-            if usage_sink is not None:
-                usage_sink(
+            def _risk_key(value: str) -> str:
+                lowered = str(value or "").strip().lower()
+                if lowered.startswith(("严重", "critical")):
+                    return "严重"
+                if lowered.startswith(("高", "high")):
+                    return "高"
+                if lowered.startswith(("中", "medium")):
+                    return "中"
+                if lowered.startswith(("低", "low")):
+                    return "低"
+                if lowered.startswith(("信息", "info", "未定级")):
+                    return "信息"
+                return "未定级"
+
+            risk_counts: dict[str, int] = {}
+            for value in (*confirmed_risks, *candidate_risks):
+                key = _risk_key(value)
+                risk_counts[key] = risk_counts.get(key, 0) + 1
+            highest_generated_risk = next(
+                (
+                    level
+                    for level in ("严重", "高", "中", "低", "信息")
+                    if risk_counts.get(level)
+                ),
+                "未定级",
+            )
+            summary_confirmed = [
+                {
+                    **row,
+                    "报告条目风险等级": (
+                        confirmed_risks[index]
+                        if index < len(confirmed_risks)
+                        else "未定级"
+                    ),
+                    "报告条目CVSS": (
+                        confirmed_cvss[index]
+                        if index < len(confirmed_cvss)
+                        else "未评分"
+                    ),
+                }
+                for index, row in enumerate(confirmed_rows)
+            ]
+            sections: list[tuple[str, str, dict[str, Any]]] = [
+                (
+                    "执行摘要",
+                    "写执行摘要，说明测了什么、确认了哪些具体问题、仍不确定什么以及下一步。"
+                    "必须概括下面提供的已确认发现概要（类别、目标、参数、影响），"
+                    "不得声称这些事实未提供。风险统计必须使用下面“报告条目风险统计”，"
+                    "不得把原始结构化字段为空误写成整份报告未评级。",
                     {
-                        "purpose": "report_writer",
-                        "worker_kind": "report_writer",
-                        "provider": provider_name,
-                        "model": model_name,
-                        "usage": dict(getattr(result, "usage", None) or {}),
-                        "duration_ms": max(0, round((time.perf_counter() - started) * 1000)),
-                        "report_kind": kind,
+                        key: readable.get(key)
+                        for key in ("项目名", "确认发现数", "候选发现数", "目标", "证明通道", "工作台状态")
                     }
+                    | {
+                        "报告条目风险统计": risk_counts,
+                        "报告条目最高风险": highest_generated_risk,
+                        "已确认发现概要": [
+                            {
+                                key: row.get(key)
+                                for key in (
+                                    "标题", "类别", "目标", "参数", "方法",
+                                    "影响", "现有描述", "验证摘要",
+                                    "报告条目风险等级", "报告条目CVSS",
+                                )
+                            }
+                            for row in summary_confirmed
+                        ],
+                        "候选发现概要": [
+                            {
+                                key: row.get(key)
+                                for key in ("标题", "类别", "目标", "待验证项")
+                            }
+                            for row in candidate_rows
+                        ],
+                    },
+                ),
+                (
+                    "范围与授权",
+                    "准确说明项目范围或单任务范围、授权边界和确认结论所属范围。",
+                    {key: readable.get(key) for key in ("项目名", "目标", "授权范围", "证明通道")},
+                ),
+                (
+                    "测试方法与限制",
+                    "概括侦察、交接、Host 验证、证据判定与报告流程；如实保留未结、跳过、失败和未测试范围。",
+                    {
+                        key: readable.get(key)
+                        for key in ("项目名", "目标", "证明通道", "工作台状态")
+                    },
+                ),
+                (
+                    "判定反馈",
+                    "按事实写出 Judge/Host 接受、否定、证据不足和未尝试的判定；没有外部证明通道时如实说明，但不能误写成没有判定。",
+                    {key: readable.get(key) for key in ("判定反馈", "证明通道", "提交次数")},
+                ),
+                (
+                    "修复建议汇总",
+                    "按已确认问题给出面向运维的修复优先级和验证建议；候选只能作为待验证方向。",
+                    {
+                        "已确认概要": [
+                            {key: row.get(key) for key in ("标题", "类别", "目标", "修复建议")}
+                            for row in confirmed_rows
+                        ],
+                        "候选概要": [
+                            {key: row.get(key) for key in ("标题", "类别", "目标", "待验证项")}
+                            for row in candidate_rows
+                        ],
+                    },
+                ),
+            ]
+            bodies = {
+                heading: _narrative_body(heading, instructions, facts)
+                for heading, instructions, facts in sections
+            }
+            observation_lines = [
+                "| "
+                + " | ".join(
+                    str(row.get(key) or "-")
+                    .replace("|", "\\|")
+                    .replace("\n", " ")
+                    .strip()
+                    for key in (
+                        "observation",
+                        "category",
+                        "target",
+                        "parameter",
+                        "note",
+                        "next_step",
+                    )
                 )
+                + " |"
+                for row in observation_rows
+            ]
+            project = str(dossier.get("project_name") or readable.get("项目名") or "安全评估项目").strip()
+            title_suffix = "测试报告" if zh else "Test Report"
+            pieces = [f"# {project} {title_suffix}", ""]
+            for heading, _instructions, _facts in sections:
+                pieces.extend([f"## {heading}", bodies[heading].strip(), ""])
+                if heading == "测试方法与限制":
+                    pieces.extend(
+                        [
+                            f"## {observations_heading.removeprefix('## ').strip()}",
+                            "以下内容是攻击面观测，不是漏洞结论。",
+                            "",
+                            "| 观测 | 类别 | 目标 | 参数 | 说明 | 下一步 |",
+                            "| --- | --- | --- | --- | --- | --- |",
+                            *observation_lines,
+                            "",
+                            f"## {findings_heading.removeprefix('## ').strip()}",
+                            ("### 已确认漏洞" if zh else "### Confirmed Findings"),
+                            "",
+                            ("\n\n".join(confirmed_markdown) if confirmed_markdown else ("本范围内没有已确认结论。" if zh else "No confirmed findings in this scope.")),
+                            "",
+                            ("### 候选发现与观察" if zh else "### Candidate Findings & Observations"),
+                            "",
+                            ("\n\n".join(candidate_markdown) if candidate_markdown else ("本范围没有需要单独记录的候选发现。" if zh else "No candidate findings to record for this scope.")),
+                            "",
+                        ]
+                    )
+            pieces.append(f"<!-- coverage: confirmed={confirmed_total} candidate={candidate_total} -->")
+            return "\n".join(pieces).strip()
+
+        # Audit reports have no row-coverage contract, but each required section
+        # is still generated in its own bounded call from only its facts.
+        audit_facts = readable
+        audit_sections = [
+            ("过程概述", "概括目标、范围、Host 结果、模型/工具/Token 总量、证据和审计规模。", {
+                key: audit_facts.get(key) for key in ("项目名", "基础指标", "模型与成本", "工作台状态")
+            }),
+            ("执行时间线", "按阶段汇总事实写时间线，不补造事件。", {
+                "执行时间线（按阶段汇总）": audit_facts.get("执行时间线（按阶段汇总）") or []
+            }),
+            ("模型与成本", "用表格呈现分阶段模型调用、完成/失败、Token、缓存命中、耗时和估算成本；缺失价格时明确为 0 或未定价。", {
+                "模型与成本": audit_facts.get("模型与成本") or {},
+                "分阶段模型与工具统计": audit_facts.get("分阶段模型与工具统计") or [],
+            }),
+            ("工具调用统计", "用表格呈现工具调用统计及可用的阶段读表。", {
+                "模型与成本": audit_facts.get("模型与成本") or {},
+                "分阶段模型与工具统计": audit_facts.get("分阶段模型与工具统计") or [],
+            }),
+            ("证据与产物", "用可读表格呈现证据和产物读数。", {
+                "证据与产物": audit_facts.get("证据与产物") or []
+            }),
+            ("Host 运行记录", "用可读表格呈现 Host 运行、状态和证据同步。", {
+                "Host 运行记录": audit_facts.get("Host 运行记录") or []
+            }),
+            ("Agent 动作与审计事件", "概括 Agent 动作和审计事件规模，不暴露内部 id。", {
+                "Agent 动作": audit_facts.get("Agent 动作") or [],
+                "审计事件数": audit_facts.get("审计事件数") or 0,
+            }),
+        ]
+        project = str(dossier.get("project_name") or audit_facts.get("项目名") or "安全评估项目").strip()
+        title_suffix = "过程审计报告" if zh else "Process Audit Report"
+        pieces = [f"# {project} {title_suffix}", ""]
+        for heading, instructions, facts in audit_sections:
+            body = _narrative_body(heading, instructions, facts)
+            pieces.extend([f"## {heading}", body, ""])
+        return "\n".join(pieces).strip()
+
+    complexity = confirmed_total + candidate_total + observation_total
+    last_error = ""
+    markdown = ""
+    # Large reports are always composed from bounded calls.  The former
+    # one-shot path reliably ended exactly at the 16K completion cap and then
+    # retried the same impossible request three times.
+    if complexity > 4 or len(user) > 20000:
+        try:
+            markdown = _batched_markdown()
+            _validate(markdown)
+            print(
+                f"[report-writer] {kind} OK batched md_chars={len(markdown)} "
+                f"complexity={complexity}",
+                flush=True,
+            )
+            return markdown
+        except Exception as exc:  # noqa: BLE001 - preserve the bounded fallback path
+            last_error = f"分段生成失败：{type(exc).__name__}: {exc}"
+            print(f"[report-writer] {kind} {last_error}", flush=True)
+            # The batched path is already the bounded strategy.  Falling back
+            # to the old whole-document request after it fails repeats the
+            # same impossible generation and burns another full output budget.
+            raise ValueError(last_error) from exc
+
+    for attempt in range(3):
+        effective_user = user
+        if len(effective_user) > 90000:
+            effective_user = effective_user[:90000]
+        if last_error:
+            effective_user += "\n\n上一轮未通过校验：" + last_error + "。请修正后重新输出完整报告。"
+        messages = [
+            {"role": "system", "content": stable_system},
+            {"role": "user", "content": _REPORT_WRITER_STABLE_RULES},
+            {"role": "user", "content": f"{system}\n\n{effective_user}"},
+        ]
+        try:
+            markdown = _call_writer(messages)
+        except _ReportWriterOutputExhausted as exc:
+            # Repeating an oversized request wastes the same budget again.
+            # Switch immediately to bounded section/row generation.
+            last_error = f"整篇生成触发输出预算：{exc}"
+            try:
+                markdown = _batched_markdown()
+                _validate(markdown)
+                print(
+                    f"[report-writer] {kind} OK recovered-batched md_chars={len(markdown)}",
+                    flush=True,
+                )
+                return markdown
+            except Exception as batch_exc:  # noqa: BLE001
+                last_error += f"；分段恢复失败：{type(batch_exc).__name__}: {batch_exc}"
+            break
         except Exception as exc:  # noqa: BLE001 - provider failure is retried
             last_error = f"模型调用失败：{type(exc).__name__}: {exc}"
             continue
-        markdown = str((result.message or {}).get("content") or "").strip()
         try:
             _validate(markdown)
             print(
@@ -14809,8 +15310,24 @@ def _report_writer_dossier(
             process_stats = [dict(item) for item in section.items]
     aggregated_stats: dict[str, Any] = {}
     for bucket in process_stats:
-        for key in ("model_call_count", "completed_calls", "failed_calls", "tool_call_count", "total_tokens", "cached_prompt_tokens", "uncached_prompt_tokens"):
+        for key in (
+            "model_call_count",
+            "completed_calls",
+            "failed_calls",
+            "tool_call_count",
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "cached_prompt_tokens",
+            "uncached_prompt_tokens",
+            "duration_ms",
+        ):
             aggregated_stats[key] = int(aggregated_stats.get(key) or 0) + int(bucket.get(key) or 0)
+        aggregated_stats["estimated_cost_usd"] = round(
+            float(aggregated_stats.get("estimated_cost_usd") or 0.0)
+            + float(bucket.get("estimated_cost_usd") or 0.0),
+            6,
+        )
     cached = int(aggregated_stats.get("cached_prompt_tokens") or 0)
     uncached = int(aggregated_stats.get("uncached_prompt_tokens") or 0)
     aggregated_stats["cache_hit_rate"] = round(cached / (cached + uncached), 4) if cached + uncached > 0 else 0.0
@@ -14828,7 +15345,12 @@ def _report_writer_dossier(
         if section.section_id != "process_timeline":
             continue
         for item in section.items:
-            stage = str(item.get("阶段") or item.get("node") or "").strip()
+            stage = str(
+                item.get("阶段")
+                or item.get("stage")
+                or item.get("node")
+                or ""
+            ).strip()
             if not stage:
                 continue
             timeline_rows.append(
@@ -14836,7 +15358,11 @@ def _report_writer_dossier(
                     "阶段": _zh_report_stage_label(stage),
                     "推进次数": str(item.get("推进次数") or item.get("count") or ""),
                     "状态分布": str(item.get("状态分布") or item.get("statuses") or ""),
-                    "起止": str(item.get("起止") or ""),
+                    "起止": str(
+                        item.get("起止")
+                        or item.get("window")
+                        or ""
+                    ),
                     "耗时": str(item.get("耗时") or item.get("duration") or ""),
                 }
             )
@@ -15149,12 +15675,11 @@ def _run_report_writer(
             auth_env=status.auth_env or "",
             backend=status.backend or "auto",
             timeout_seconds=300.0,
-            # A mature project report contains required observation and finding
-            # sections plus reasoning.  At 8,192 the previous run consumed the
-            # entire completion budget on every report call and returned a
-            # truncated or empty body.  Keep writer headroom independent of the
-            # interactive Host role budget.
-            max_output_tokens=max(16384, int(getattr(status, "max_output_tokens", 0) or 16384)),
+            # The report is composed from bounded sections and row batches.
+            # Giving every component the whole 16K Host budget let one section
+            # consume the cap and stall the writer for minutes.  This is a
+            # per-component contract, not the total report size.
+            max_output_tokens=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             reasoning_effort="low",
             max_retries=0,
         )
@@ -15211,6 +15736,7 @@ def _run_report_writer(
                 usage_sink=writer_usage_sink,
                 provider_name=str(status.provider or ""),
                 model_name=str(status.model or ""),
+                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             )
             results_note = "Report Writer Agent generated full results report (LLM)."
         except Exception as exc:  # noqa: BLE001
@@ -15231,6 +15757,7 @@ def _run_report_writer(
                 usage_sink=writer_usage_sink,
                 provider_name=str(status.provider or ""),
                 model_name=str(status.model or ""),
+                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             )
             audit_note = "Report Writer Agent generated full audit report (LLM)."
         except Exception as exc:  # noqa: BLE001
@@ -15336,6 +15863,7 @@ def _run_report_writer(
                 usage_sink=writer_usage_sink,
                 provider_name=str(status.provider or ""),
                 model_name=str(status.model or ""),
+                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             )
             mission_audit_md = _report_writer_full_markdown(
                 provider,
@@ -15345,6 +15873,7 @@ def _run_report_writer(
                 usage_sink=writer_usage_sink,
                 provider_name=str(status.provider or ""),
                 model_name=str(status.model or ""),
+                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             )
             mission_results_draft = mission_audit_draft = None
             if mission_results_md.strip():

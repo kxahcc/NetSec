@@ -18,8 +18,10 @@ function exchangeTone(status: string, returncode?: number | null): "success" | "
 
 export function HttpExchangePanel({
   engagementId,
+  live = false,
 }: {
   engagementId: string;
+  live?: boolean;
 }) {
   const { L } = useI18n();
   const [exchanges, setExchanges] = useState<HttpExchange[]>([]);
@@ -42,12 +44,12 @@ export function HttpExchangePanel({
       }
     };
     load();
-    const timer = window.setInterval(load, 10000);
+    const timer = live ? window.setInterval(load, 10000) : null;
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
     };
-  }, [engagementId]);
+  }, [engagementId, live]);
 
   return (
     <div className="http-exchange-section" ref={sectionRef}>

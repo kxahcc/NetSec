@@ -79,6 +79,43 @@ def _event(
     )
 
 
+def test_run_analytics_counts_host_batches_once_per_tool_call() -> None:
+    now = datetime.now(timezone.utc)
+    payload = _engagement_run_analytics_payload(
+        (
+            _event(
+                "host.tool_batch.completed",
+                {
+                    "worker_kind": "host_pentest",
+                    "recent_results": [
+                        {"call_id": "call-1", "tool_id": "curl_http_probe"},
+                        {"call_id": "call-2", "tool_id": "resource_read"},
+                    ],
+                },
+                created_at=now,
+            ),
+            _event(
+                "host.tool_batch.completed",
+                {
+                    "worker_kind": "host_pentest",
+                    "recent_results": [
+                        {"call_id": "call-2", "tool_id": "resource_read"},
+                        {"call_id": "call-3", "tool_id": "curl_http_probe"},
+                    ],
+                },
+                created_at=now,
+            ),
+        )
+    )
+
+    host = next(
+        row
+        for row in payload["by_worker_kind"]
+        if row["worker_kind"] == "host_pentest"
+    )
+    assert host["tool_call_count"] == 3
+
+
 def test_run_analytics_normalizes_provider_cached_only_usage() -> None:
     now = datetime.now(timezone.utc)
     ledger = (

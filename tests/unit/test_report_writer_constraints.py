@@ -19,6 +19,7 @@ Two contracts are pinned:
 from __future__ import annotations
 
 import sys
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,6 +39,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_target_report_readiness,
     _report_section_body,
     _report_writer_full_markdown,
+    _valid_cvss31_vector,
 )
 from netsec_control_plane.app_models import AgentRuntimeDispatchRequest  # noqa: E402
 
@@ -65,7 +67,12 @@ _COMPLETE_REPORT_ZH = (
 def _dossier(confirmed: int = 1, candidates: int = 1, observations: int = 2) -> dict:
     return {
         "verified_findings": [
-            {"title": f"finding-{index}", "target": "http://app.test/search", "category": "sqli"}
+            {
+                "title": f"finding-{index}",
+                "target": "http://app.test/search",
+                "category": "sqli",
+                "verified": True,
+            }
             for index in range(confirmed)
         ],
         "candidate_findings": [
@@ -92,9 +99,82 @@ class _FakeProvider:
         return SimpleNamespace(message={"content": self.content})
 
 
+class _BatchedSchemaProvider:
+    """Answer the report writer's section and row JSON contracts."""
+
+    def __init__(self, *, exhaust_first_completion: bool = False) -> None:
+        self.calls: list[list[dict]] = []
+        self.exhaust_first_completion = exhaust_first_completion
+
+    def chat(self, messages, temperature=0.1):  # noqa: ANN001 - provider API
+        self.calls.append([dict(item) for item in messages])
+        if self.exhaust_first_completion and len(self.calls) == 1:
+            return SimpleNamespace(
+                message={"content": "# 被截断的报告"},
+                usage={"completion_tokens": 16384},
+            )
+        prompt = str(messages[-1].get("content") or "")
+        facts: dict = {}
+        if "事实：\n" in prompt:
+            facts, _ = json.JSONDecoder().raw_decode(
+                prompt.split("事实：\n", 1)[1].lstrip()
+            )
+        if "待写发现" in facts:
+            entries: list[str] = []
+            for index, row in enumerate(facts["待写发现"], start=1):
+                declared_risk = str(row.get("已声明的风险等级") or "")
+                confirmed = bool(row.get("状态") == "已由 Host 验证")
+                risk = (
+                    declared_risk
+                    if declared_risk in {"严重", "高", "中", "低", "信息"}
+                    else ("高" if confirmed else "未定级")
+                )
+                score = "7.5" if confirmed else "未评分"
+                vector = (
+                    "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                    if confirmed
+                    else "-"
+                )
+                entries.append(
+                    f"#### {index}. {row.get('标题') or '发现'}\n"
+                    f"- **风险等级**：{risk}\n"
+                    f"- **CVSS 3.1**：{score}（{vector}）\n"
+                    f"- **类别**：{row.get('类别') or '待定'}\n"
+                    f"- **CWE**：{row.get('CWE') or '-'}\n"
+                    f"- **目标**：{row.get('目标') or 'http://app.test/'}\n"
+                    f"- **参数**：{row.get('参数') or '-'}\n"
+                    f"- **方法**：{row.get('方法') or 'GET'}\n"
+                    "- **影响/描述**：基于已记录事实的影响说明。\n"
+                    "- **PoC**：使用已记录请求复现。\n"
+                    "- **复现步骤**：按事实中的请求步骤复现。\n"
+                    "- **测试方式**：Host 验证\n"
+                    f"- **证据引用**：{row.get('证据引用（可读）') or '-'}\n"
+                    "- **修复建议**：按事实修复。"
+                )
+            raw_content = "\n\n".join(entries)
+        else:
+            raw_content = json.dumps(
+                {"body": "这是由模型撰写的章节正文。"},
+                ensure_ascii=False,
+            )
+        return SimpleNamespace(
+            message={"content": raw_content},
+            usage={"completion_tokens": 120},
+        )
+
+
 def test_section_body_stops_at_the_next_heading() -> None:
     markdown = "## 漏洞发现\nbody\n\n## 修复建议汇总\nother\n"
     assert _report_section_body(markdown, "## 漏洞发现").strip() == "body"
+
+
+def test_cvss_vector_accepts_markdown_wrapping_but_rejects_old_version() -> None:
+    assert _valid_cvss31_vector(
+        "`CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`"
+    )
+    assert not _valid_cvss31_vector(
+        "`CVSS:3.0/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`"
+    )
 
 
 def test_host_report_readiness_uses_only_the_host_target_workboard() -> None:
@@ -272,6 +352,44 @@ def test_writer_streams_long_reports_and_records_usage() -> None:
     assert "SQL 注入" in markdown
     assert calls[0]["usage"]["prompt_tokens"] == 100
     assert calls[0]["usage"]["cached_prompt_tokens"] == 80
+
+
+def test_large_report_is_composed_from_bounded_section_and_row_calls() -> None:
+    provider = _BatchedSchemaProvider()
+    dossier = _dossier(confirmed=3, candidates=12, observations=1)
+
+    markdown = _report_writer_full_markdown(
+        provider,
+        dossier,
+        "results",
+        "zh-CN",
+        output_token_limit=16384,
+    )
+
+    assert "<!-- coverage: confirmed=3 candidate=12 -->" in markdown
+    assert markdown.count("#### ") == 15
+    # five narrative sections, three one-finding confirmed batches, and three
+    # candidate batches.
+    # Structured observations are projected from recorded facts without a
+    # model round trip.
+    assert len(provider.calls) == 11
+
+
+def test_exhausted_one_shot_switches_to_batches_without_repeating_the_prompt() -> None:
+    provider = _BatchedSchemaProvider(exhaust_first_completion=True)
+
+    markdown = _report_writer_full_markdown(
+        provider,
+        _dossier(),
+        "results",
+        "zh-CN",
+        output_token_limit=16384,
+    )
+
+    assert "<!-- coverage: confirmed=1 candidate=1 -->" in markdown
+    first_prompt = provider.calls[0][-1]["content"]
+    assert all(call[-1]["content"] != first_prompt for call in provider.calls[1:])
+    assert len(provider.calls) > 1
 
 
 def test_provider_failure_after_retries_is_a_report_error_not_unbound_markdown() -> None:

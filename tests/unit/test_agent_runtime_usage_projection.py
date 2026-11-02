@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.agent_runtime import (  # noqa: E402
+    _evidence_refs_from_events,
     _reconcile_run_agent_usage_from_tool_loop_events,
 )
 
@@ -67,3 +68,28 @@ def test_usage_projection_applies_only_to_persistent_run_agents() -> None:
     result = _reconcile_run_agent_usage_from_tool_loop_events((task,), events=events)
 
     assert "run_cumulative_llm_tokens" not in result[0].metadata
+
+
+def test_evidence_projection_reads_nested_host_result_envelopes() -> None:
+    events = (
+        SimpleNamespace(
+            evidence_refs=(),
+            payload={
+                "recent_results": [
+                    {
+                        "result": {
+                            "evidence_refs": [
+                                {"evidence_id": "evidence_host_1"},
+                                {"evidence_id": "evidence_host_2"},
+                            ]
+                        }
+                    }
+                ]
+            },
+        ),
+    )
+
+    assert _evidence_refs_from_events(events) == (
+        "evidence_host_1",
+        "evidence_host_2",
+    )

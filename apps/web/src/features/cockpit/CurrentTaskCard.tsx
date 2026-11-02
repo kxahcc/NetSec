@@ -90,6 +90,10 @@ export function CurrentTaskCard({
   const handoffAssetIds = flowState?.current_phase === "stage2_handoff" && flowState.ready_for_handoff
     ? flowState.handoff_ready_asset_ids || []
     : [];
+  const selectedTargetRoutes =
+    flowState?.current_phase === "stage2_handoff" && flowState.ready_for_handoff
+      ? flowState.selected_target_routes || []
+      : [];
   // A finished run has no next step.  The chain below used to answer "what next" from the
   // engagement's last recorded action and from `recommended_actions[0]`, neither of which
   // knows the run is over, so a completed task still showed an instruction to follow --
@@ -209,15 +213,15 @@ export function CurrentTaskCard({
                 {L("cockpit.activity.openHostRecovery")}
               </Button>
             ) : null}
-            {(flowState?.selected_target_routes || []).length ? (
+            {selectedTargetRoutes.length ? (
               <div className="task-handoff-batch">
                 <p className="task-handoff-batch-title">
                   {L("generated.handoffBatchTitle", {
-                    count: String((flowState?.selected_target_routes || []).length),
+                    count: String(selectedTargetRoutes.length),
                   })}
                 </p>
                 <ul>
-                  {(flowState?.selected_target_routes || []).slice(0, 8).map((route) => (
+                  {selectedTargetRoutes.slice(0, 8).map((route) => (
                     <li key={`${route.asset_id}:${route.lane}`}>
                       <Tooltip title={route.asset_id}>
                         <strong>{route.label || route.asset_id}</strong>

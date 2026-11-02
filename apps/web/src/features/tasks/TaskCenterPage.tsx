@@ -138,6 +138,7 @@ export function TaskCenterPage({
   const [missionStatusFilter, setMissionStatusFilter] = useState<string>("all");
   const [projectSearch, setProjectSearch] = useState("");
   const [projectSort, setProjectSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
+  const [projectVisibleLimit, setProjectVisibleLimit] = useState(40);
   const [missionSearch, setMissionSearch] = useState("");
   const [missionSort, setMissionSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
   // Project and mission catalogs load independently; while either has not
@@ -190,6 +191,9 @@ export function TaskCenterPage({
     return projectSort === "latest" ? -compared : compared;
   });
   const activeProjectId = projectFilter !== "all" ? projectFilter : leftProjects[0]?.engagement_id || "";
+  const activeProjectIndex = leftProjects.findIndex((project) => project.engagement_id === activeProjectId);
+  const visibleProjectLimit = Math.max(projectVisibleLimit, activeProjectIndex + 1);
+  const visibleProjects = leftProjects.slice(0, visibleProjectLimit);
   const activeProject = engagements.find((engagement) => engagement.engagement_id === activeProjectId) || null;
   const activeProjectMissions = activeProject
     ? missions.filter(
@@ -481,7 +485,7 @@ export function TaskCenterPage({
             <Text strong className="task-center-pane-title">{L("generated.projects")}</Text>
             {leftProjects.length ? (
               <div className="task-center-project-nav" role="list">
-                {leftProjects.map((project) => {
+                {visibleProjects.map((project) => {
                   const active = project.engagement_id === activeProjectId;
                   const projectMissions = missions.filter((mission) => mission.engagement_id === project.engagement_id);
                   return (
@@ -503,6 +507,14 @@ export function TaskCenterPage({
                     </button>
                   );
                 })}
+                {leftProjects.length > visibleProjectLimit ? (
+                  <Button
+                    type="link"
+                    onClick={() => setProjectVisibleLimit((current) => current + 40)}
+                  >
+                    {t("common.loadMore")}
+                  </Button>
+                ) : null}
               </div>
             ) : (
               <Empty>

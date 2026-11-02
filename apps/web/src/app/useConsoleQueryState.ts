@@ -110,7 +110,7 @@ export function useConsoleQueryState({
     isSettings,
     { refetchInterval: backgroundAwareInterval(15_000) },
   );
-  const modelProvider = useSafeQuery(global.modelProvider, () => api.modelProvider() as Promise<ModelProviderStatusResponse>, true, { refetchInterval: backgroundAwareInterval(12_000) });
+  const modelProvider = useSafeQuery(global.modelProvider, () => api.modelProvider() as Promise<ModelProviderStatusResponse>, true, { refetchInterval: backgroundAwareInterval(60_000) });
   const modelCapabilities = useSafeQuery(
     global.modelCapabilities,
     () => api.modelProviderCapabilities() as Promise<ModelProviderCapabilityCatalog>,
@@ -121,7 +121,7 @@ export function useConsoleQueryState({
     () => api.mcpConnectors() as Promise<MCPConnectorConfigResponse>,
     isSettings,
   );
-  const engagements = useSafeQuery(global.engagements, () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>, true, { refetchInterval: backgroundAwareInterval(12_000) });
+  const engagements = useSafeQuery(global.engagements, () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>, true, { refetchInterval: backgroundAwareInterval(30_000) });
   const engagementCatalogLoaded = engagements.data !== undefined;
   const hasEngagement = Boolean(
     scopedEngagementId &&
@@ -134,7 +134,7 @@ export function useConsoleQueryState({
     global.missions,
     () => api.missions({ lightweight: true }) as Promise<MissionListResponse>,
     needsGlobalMissionCatalog,
-    { refetchInterval: backgroundAwareInterval(12_000) },
+    { refetchInterval: backgroundAwareInterval(30_000) },
   );
   const conversations = useSafeQuery(global.conversations, () => api.agentConversations() as Promise<AgentConversationListResponse>);
   const passiveTools = useSafeQuery(

@@ -131,6 +131,7 @@ export function ScopePage({
   const [projectSearch, setProjectSearch] = useState("");
   const [projectStatusFilter, setProjectStatusFilter] = useState<string>("all");
   const [projectSort, setProjectSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
+  const [projectVisibleLimit, setProjectVisibleLimit] = useState(40);
   const { responseLanguage } = useI18n();
 
   /**
@@ -335,6 +336,7 @@ export function ScopePage({
     const compared = latestActivity(left) - latestActivity(right);
     return projectSort === "latest" ? -compared : compared;
   });
+  const pagedProjects = visibleProjects.slice(0, projectVisibleLimit);
 
   return (
     <>
@@ -576,7 +578,7 @@ export function ScopePage({
             </Space>
             {visibleProjects.length ? (
               <div className="scope-project-list" style={{ display: "grid", gap: 10, maxHeight: 560, overflow: "auto" }}>
-                {visibleProjects.map((engagement) => (
+                {pagedProjects.map((engagement) => (
                   <Card key={engagement.engagement_id} size="small" className="project-card mission-card">
                     <Flex vertical gap={6} style={{ minWidth: 0 }}>
                       <Typography.Text strong ellipsis style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
@@ -634,6 +636,11 @@ export function ScopePage({
                     </Flex>
                   </Card>
                 ))}
+                {visibleProjects.length > projectVisibleLimit ? (
+                  <Button type="link" onClick={() => setProjectVisibleLimit((current) => current + 40)}>
+                    {L("common.loadMore")}
+                  </Button>
+                ) : null}
               </div>
             ) : (
               <Alert

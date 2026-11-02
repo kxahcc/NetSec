@@ -35,8 +35,10 @@ type AgentEventRow = {
 
 export function AgentGraphPanel({
   engagementId,
+  live = false,
 }: {
   engagementId: string;
+  live?: boolean;
 }) {
   const { L } = useI18n();
   const [graph, setGraph] = useState<AgentGraphSnapshot | null>(null);
@@ -59,12 +61,12 @@ export function AgentGraphPanel({
       }
     };
     load();
-    const timer = window.setInterval(load, 10000);
+    const timer = live ? window.setInterval(load, 10000) : null;
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
     };
-  }, [engagementId]);
+  }, [engagementId, live]);
 
   useEffect(() => {
     if (!engagementId || !selectedAgentId) {
@@ -83,12 +85,12 @@ export function AgentGraphPanel({
       }
     };
     load();
-    const timer = window.setInterval(load, 10000);
+    const timer = live ? window.setInterval(load, 10000) : null;
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
     };
-  }, [engagementId, selectedAgentId]);
+  }, [engagementId, live, selectedAgentId]);
 
   if (!graph || (graph.agents.length === 0 && !error)) return null;
 

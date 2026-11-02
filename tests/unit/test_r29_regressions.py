@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,6 +30,7 @@ from netsec_control_plane.app_helpers import (  # noqa: E402
 from netsec_control_plane.reporting import (  # noqa: E402
     _capability_usage_summary,
     _process_stats_section,
+    _process_timeline_section,
 )
 
 
@@ -156,6 +158,58 @@ def test_process_stats_attributes_host_target_tool_batches_to_stage2() -> None:
     )
     row = next(item for item in section.items if item["stage"] == "stage2_host")
     assert row["tool_call_count"] == 2
+
+
+def test_process_stats_does_not_recount_cumulative_host_results() -> None:
+    section = _process_stats_section(
+        (
+            SimpleNamespace(
+                event_id="batch-1",
+                event_type="host.tool_batch.completed",
+                payload={
+                    "recent_results": [
+                        {"call_id": "call-1", "tool_id": "curl_http_probe"},
+                        {"call_id": "call-2", "tool_id": "resource_read"},
+                    ]
+                },
+            ),
+            SimpleNamespace(
+                event_id="batch-2",
+                event_type="host.tool_batch.completed",
+                payload={
+                    "recent_results": [
+                        {"call_id": "call-2", "tool_id": "resource_read"},
+                        {"call_id": "call-3", "tool_id": "curl_http_probe"},
+                    ]
+                },
+            ),
+        )
+    )
+    row = next(item for item in section.items if item["stage"] == "stage2_host")
+    assert row["tool_call_count"] == 3
+
+
+def test_process_timeline_uses_persistent_host_turns() -> None:
+    section = _process_timeline_section(
+        (
+            SimpleNamespace(
+                event_type="host.agent_turn.completed",
+                created_at=datetime.fromisoformat("2026-11-02T21:00:00+00:00"),
+                payload={"turn_index": 1},
+            ),
+            SimpleNamespace(
+                event_type="host.agent_turn.completed",
+                created_at=datetime.fromisoformat("2026-11-02T21:01:30+00:00"),
+                payload={"turn_index": 2},
+            ),
+        ),
+        response_language="zh-CN",
+    )
+
+    row = next(item for item in section.items if item["stage"] == "host_agent_turn")
+    assert row["count"] == 2
+    assert "完成" in row["statuses"]
+    assert row["duration"] == "1 分 30 秒"
 
 
 def test_host_tool_metrics_dedupe_replayed_results_and_count_failures() -> None:

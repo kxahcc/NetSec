@@ -47,6 +47,7 @@ from .skill_usage import build_skill_usage
 from .knowledge_usage import build_knowledge_usage
 from .applicability import build_applicability, summarize_applicability
 from .class_coverage import classes_for_input, normalize_class_name
+from .costing import estimate_llm_cost
 from .subagent_lifecycle import collect_subagents, summarize_subagents
 from .dialect_reading import summarize_dialect
 from .model_participation import summarize_model_participation
@@ -3046,58 +3047,92 @@ def _process_stats_section(
         "reporting": {"report_writer"},
     }
     buckets: dict[str, dict[str, Any]] = {}
+
+    def _bucket(stage: str) -> dict[str, Any]:
+        return buckets.setdefault(
+            stage,
+            {
+                "stage": stage,
+                "model_call_count": 0,
+                "completed_calls": 0,
+                "failed_calls": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "duration_ms": 0,
+                "estimated_cost_usd": 0.0,
+                "tool_call_count": 0,
+            },
+        )
+
+    host_tool_call_ids: set[str] = set()
     for event in events:
         if event.event_type in {"agent_runtime.model_call_completed", "agent_runtime.model_call_failed"}:
             payload = event.payload if isinstance(event.payload, dict) else {}
             worker_kind = str(payload.get("worker_kind") or "unknown")
             stage = next((key for key, kinds in stage_kinds.items() if worker_kind in kinds), "other")
-            bucket = buckets.setdefault(
-                stage,
-                {"stage": stage, "model_call_count": 0, "completed_calls": 0, "failed_calls": 0, "total_tokens": 0, "cached_prompt_tokens": 0, "uncached_prompt_tokens": 0, "tool_call_count": 0},
-            )
+            bucket = _bucket(stage)
             usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-            total = max(0, int(usage.get("total_tokens") or 0)) or (
-                max(0, int(usage.get("prompt_tokens") or 0)) + max(0, int(usage.get("completion_tokens") or 0))
+            prompt = max(0, int(usage.get("prompt_tokens") or 0))
+            completion = max(0, int(usage.get("completion_tokens") or 0))
+            cached_tokens = max(0, int(usage.get("cached_prompt_tokens") or 0))
+            uncached_tokens = max(
+                0,
+                int(usage.get("uncached_prompt_tokens") or 0),
             )
+            if prompt and not uncached_tokens:
+                uncached_tokens = max(0, prompt - cached_tokens)
+            total = max(0, int(usage.get("total_tokens") or 0)) or (prompt + completion)
             bucket["model_call_count"] += 1
             if event.event_type == "agent_runtime.model_call_completed":
                 bucket["completed_calls"] += 1
             else:
                 bucket["failed_calls"] += 1
+            bucket["prompt_tokens"] += prompt
+            bucket["completion_tokens"] += completion
             bucket["total_tokens"] += total
-            bucket["cached_prompt_tokens"] += int(usage.get("cached_prompt_tokens") or 0)
-            bucket["uncached_prompt_tokens"] += int(usage.get("uncached_prompt_tokens") or 0)
+            bucket["cached_prompt_tokens"] += cached_tokens
+            bucket["uncached_prompt_tokens"] += uncached_tokens
+            bucket["duration_ms"] += max(0, int(payload.get("duration_ms") or 0))
+            bucket["estimated_cost_usd"] += estimate_llm_cost(
+                str(payload.get("provider") or ""),
+                str(payload.get("model") or ""),
+                prompt,
+                completion,
+                cached_tokens,
+                getattr(event, "created_at", None),
+            )
         elif event.event_type in {"agent_runtime.tool_call_completed", "agent_runtime.tool_call_failed"}:
             payload = event.payload if isinstance(event.payload, dict) else {}
             worker_kind = str(payload.get("worker_kind") or "unknown")
             stage = next((key for key, kinds in stage_kinds.items() if worker_kind in kinds), "other")
-            bucket = buckets.setdefault(
-                stage,
-                {"stage": stage, "model_call_count": 0, "completed_calls": 0, "failed_calls": 0, "total_tokens": 0, "cached_prompt_tokens": 0, "uncached_prompt_tokens": 0, "tool_call_count": 0},
-            )
+            bucket = _bucket(stage)
             bucket["tool_call_count"] += 1
         elif event.event_type == "host.tool_batch.completed":
             payload = event.payload if isinstance(event.payload, dict) else {}
-            bucket = buckets.setdefault(
-                "stage2_host",
-                {
-                    "stage": "stage2_host",
-                    "model_call_count": 0,
-                    "completed_calls": 0,
-                    "failed_calls": 0,
-                    "total_tokens": 0,
-                    "cached_prompt_tokens": 0,
-                    "uncached_prompt_tokens": 0,
-                    "tool_call_count": 0,
-                },
-            )
-            bucket["tool_call_count"] += len(
-                payload.get("recent_results") or ()
-            )
+            bucket = _bucket("stage2_host")
+            for index, row in enumerate(payload.get("recent_results") or ()):
+                if not isinstance(row, Mapping):
+                    continue
+                identity = (
+                    str(row.get("call_id") or "").strip()
+                    or str(row.get("envelope_id") or "").strip()
+                    or f"{getattr(event, 'event_id', '')}:{index}"
+                )
+                if identity in host_tool_call_ids:
+                    continue
+                host_tool_call_ids.add(identity)
+                bucket["tool_call_count"] += 1
     for bucket in buckets.values():
         cached = int(bucket.get("cached_prompt_tokens") or 0)
         uncached = int(bucket.get("uncached_prompt_tokens") or 0)
         bucket["cache_hit_rate"] = round(cached / (cached + uncached), 4) if cached + uncached > 0 else 0.0
+        bucket["estimated_cost_usd"] = round(
+            float(bucket.get("estimated_cost_usd") or 0.0),
+            6,
+        )
     if not buckets:
         return ReportSection(
             section_id="process_stats",
@@ -4232,14 +4267,53 @@ def _process_timeline_section(
 
     zh = response_language == "zh-CN"
     rows: list[dict[str, Any]] = []
+    timeline_types = {
+        "agent_runtime.host_stage_run_completed",
+        "agent_runtime.host_stage_tool_loop_progress",
+        "host_run.started",
+        "host_run.completed",
+        "host.session.started",
+        "host.session.finished",
+        "host.agent_turn.completed",
+        "host.tool_batch.completed",
+    }
+    event_stage = {
+        "host_run.started": "host_run_start",
+        "host_run.completed": "host_run_complete",
+        "host.session.started": "host_session_start",
+        "host.session.finished": "host_session_complete",
+        "host.agent_turn.completed": "host_agent_turn",
+        "host.tool_batch.completed": "host_tool_batch",
+    }
     for event in events:
-        if event.event_type not in {"agent_runtime.host_stage_run_completed", "agent_runtime.host_stage_tool_loop_progress"}:
+        if event.event_type not in timeline_types:
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
+        node = str(
+            payload.get("entrypoint")
+            or payload.get("host_stage_node")
+            or payload.get("current_phase")
+            or event_stage.get(event.event_type)
+            or event.event_type
+        )
+        status = str(
+            payload.get("status")
+            or (
+                "completed"
+                if event.event_type
+                in {
+                    "host.agent_turn.completed",
+                    "host.tool_batch.completed",
+                    "host.session.finished",
+                    "host_run.completed",
+                }
+                else "running"
+            )
+        )
         rows.append(
             {
-                "node": str(payload.get("entrypoint") or payload.get("host_stage_node") or ""),
-                "status": str(payload.get("status") or ""),
+                "node": node,
+                "status": status,
                 "executed_node_ids": list(_strings_from_any(payload.get("executed_node_ids")))[:12],
                 "observed_at": event.created_at.isoformat(),
             }
@@ -4259,6 +4333,7 @@ def _process_timeline_section(
             "waiting_worker": "等待执行",
             "running": "执行中",
             "completed": "完成",
+            "succeeded": "成功",
             "repairing": "修复中",
             "deferred": "延迟",
             "blocked": "受阻",
@@ -4269,6 +4344,7 @@ def _process_timeline_section(
             "waiting_worker": "waiting",
             "running": "running",
             "completed": "completed",
+            "succeeded": "succeeded",
             "repairing": "repairing",
             "deferred": "deferred",
             "blocked": "blocked",

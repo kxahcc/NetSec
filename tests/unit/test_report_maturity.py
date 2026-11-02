@@ -299,8 +299,11 @@ def test_process_stats_counts_tool_outcomes_not_lifecycle_events() -> None:
 
     assert by_stage["stage2_host"]["tool_call_count"] == 2
     assert by_stage["reporting"]["model_call_count"] == 1
+    assert by_stage["reporting"]["prompt_tokens"] == 100
+    assert by_stage["reporting"]["completion_tokens"] == 20
     assert by_stage["reporting"]["total_tokens"] == 120
     assert by_stage["reporting"]["cache_hit_rate"] == 0.8
+    assert by_stage["reporting"]["estimated_cost_usd"] >= 0.0
 
 
 def test_project_report_stage_rollup_keeps_no_body_when_the_writer_is_off(monkeypatch) -> None:

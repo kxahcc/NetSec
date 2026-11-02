@@ -98,6 +98,42 @@ def test_only_leads_about_observed_units_and_real_classes_survive() -> None:
     assert all(item["origin"] == "model_hypothesis" for item in kept)
 
 
+def test_static_url_path_does_not_become_an_input_dependent_obligation() -> None:
+    units = {
+        "endpoints": [
+            "http://h/vulnerabilities/sqli/dvwa/css/login.css",
+            "http://h/vulnerabilities/sqli",
+        ],
+        "inputs": [
+            {
+                "endpoint": "http://h/vulnerabilities/sqli",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            }
+        ],
+    }
+    kept = normalize_hypotheses(
+        {
+            "hypotheses": [
+                {
+                    "target": "http://h/vulnerabilities/sqli/dvwa/css/login.css",
+                    "class": "path_traversal",
+                    "claim": "a stylesheet path is not a file inclusion input",
+                },
+                {
+                    "target": "http://h/vulnerabilities/sqli",
+                    "class": "sqli",
+                    "claim": "id is user-controlled",
+                },
+            ]
+        },
+        units=units,
+    )
+
+    assert [row["class"] for row in kept] == ["sqli"]
+
+
 def test_the_proposal_is_bounded_and_recorded_as_the_platform_rows() -> None:
     class _Store:
         def __init__(self) -> None:

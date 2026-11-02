@@ -3686,10 +3686,29 @@ def _event_summary(event: AgentEvent) -> dict[str, Any]:
 
 def _evidence_refs_from_events(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
     refs: list[str] = []
+
+    def _collect(value: Any) -> None:
+        if isinstance(value, dict):
+            evidence_id = value.get("evidence_id")
+            if evidence_id:
+                refs.append(str(evidence_id))
+            for nested in value.values():
+                _collect(nested)
+            return
+        if isinstance(value, (list, tuple)):
+            for nested in value:
+                _collect(nested)
+
     for event in events:
         for evidence in event.evidence_refs:
             refs.append(evidence.evidence_id)
-        payload_refs = event.payload.get("evidence_refs") if isinstance(event.payload, dict) else ()
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        # Host target loops keep their proof records in nested tool-result and
+        # judge envelopes rather than a top-level evidence_refs list.  Counting
+        # only the top-level field left a completed Host run showing the 15
+        # reconnaissance refs instead of its full 38 evidence records.
+        _collect(payload)
+        payload_refs = payload.get("evidence_refs") or ()
         for item in payload_refs or ():
             if isinstance(item, dict) and item.get("evidence_id"):
                 refs.append(str(item["evidence_id"]))
