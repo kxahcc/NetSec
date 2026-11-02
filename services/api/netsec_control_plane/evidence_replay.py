@@ -35,6 +35,7 @@ from .claim_registry import (
     platform_ref_evidence_id,
     verdict_evidence_refs,
 )
+from .judgement_ledger import counterexample_is_reproducible
 
 #: Outcomes, in the order a reader meets them.
 RECORD_OK = "record_intact"
@@ -350,6 +351,27 @@ def _citation_outcome(
     return RECORD_OK, ""
 
 
+def _refutation_outcome(
+    item: Mapping[str, Any],
+    cited: Sequence[str],
+    index: Mapping[str, Mapping[str, str]],
+    reader: Callable[[str], bytes | None],
+    read_ids: set[str] | None,
+) -> tuple[str, str]:
+    counterexample = str(
+        item.get("counterexample") or item.get("counter_example") or ""
+    ).strip()
+    if not counterexample_is_reproducible(counterexample):
+        # A malformed refutation still has to prove its cited record exists;
+        # a broken record is the stronger, more actionable failure.
+        if cited:
+            record_outcome, failing = _citation_outcome(cited, index, reader, read_ids)
+            if record_outcome in _UNTRUSTED:
+                return record_outcome, failing
+        return COUNTEREXAMPLE_UNSTATED, "<no counterexample>"
+    return _citation_outcome(cited, index, reader, read_ids)
+
+
 def verify_judgements(
     judgements: Iterable[Mapping[str, Any]],
     index: Mapping[str, Mapping[str, str]],
@@ -394,13 +416,9 @@ def verify_judgements(
             # evidence.  Until now only acceptances were replayed: a row that wrote a real
             # vulnerability off rested on the model's word alone.
             report["refuted_checked"] += 1
-            counterexample = str(
-                item.get("counterexample") or item.get("counter_example") or ""
-            ).strip()
-            if not counterexample:
-                outcome, failing = COUNTEREXAMPLE_UNSTATED, "<no counterexample>"
-            else:
-                outcome, failing = _citation_outcome(cited, index, reader, read_ids)
+            outcome, failing = _refutation_outcome(
+                item, cited, index, reader, read_ids
+            )
         else:
             verified.append(item)
             continue
@@ -481,13 +499,9 @@ def verify_verdicts(
             outcome, failing = _citation_outcome(cited, index, reader, read_ids)
         elif verdict in _VERDICT_REFUTED:
             report["refuted_checked"] += 1
-            counterexample = str(
-                item.get("counterexample") or item.get("counter_example") or ""
-            ).strip()
-            if not counterexample:
-                outcome, failing = COUNTEREXAMPLE_UNSTATED, "<no counterexample>"
-            else:
-                outcome, failing = _citation_outcome(cited, index, reader, read_ids)
+            outcome, failing = _refutation_outcome(
+                item, cited, index, reader, read_ids
+            )
         else:
             verified.append(item)
             continue

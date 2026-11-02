@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Any
+import threading
+from typing import Any, Mapping
 from fastapi import Query
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from agent.core.common import safe_int
@@ -43,6 +44,53 @@ from .app_models import (
     _SUBAGENT_AGENT_ROLES,
     _SUBAGENT_WORKER_KINDS,
 )
+from .host_target_session import canonical_evidence_records
+from netsec_agent_framework.host_target_loop import (
+    HostTargetLoopState,
+    apply_host_subagent_message,
+)
+
+_AGENT_GRAPH_SNAPSHOT_CACHE: dict[
+    str,
+    tuple[tuple[int, ...], AgentGraphSnapshot],
+] = {}
+_AGENT_GRAPH_SNAPSHOT_CACHE_LOCK = threading.Lock()
+_AGENT_GRAPH_SNAPSHOT_CACHE_LIMIT = 64
+
+
+def _agent_graph_snapshot_for_web(
+    active_store: Any,
+    engagement_id: str,
+) -> AgentGraphSnapshot:
+    """Project a graph once per append-only event count.
+
+    The console polls this endpoint while a session is open.  Rebuilding from
+    every historical event on each poll retained about 1.5 MB of temporary
+    objects per response for an engagement with 1,700 events.  The event count
+    is the cache signature because the ledger is append-only.
+    """
+
+    signature_fn = getattr(active_store, "event_ledger_signature", None)
+    if callable(signature_fn):
+        signature = tuple(int(value) for value in signature_fn(engagement_id))
+    else:
+        signature = (int(active_store.count_events(engagement_id)),)
+    with _AGENT_GRAPH_SNAPSHOT_CACHE_LOCK:
+        cached = _AGENT_GRAPH_SNAPSHOT_CACHE.get(engagement_id)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+    snapshot = build_agent_graph_snapshot(
+        engagement_id=engagement_id,
+        events=active_store.list_events(engagement_id),
+    )
+    with _AGENT_GRAPH_SNAPSHOT_CACHE_LOCK:
+        _AGENT_GRAPH_SNAPSHOT_CACHE[engagement_id] = (signature, snapshot)
+        if len(_AGENT_GRAPH_SNAPSHOT_CACHE) > _AGENT_GRAPH_SNAPSHOT_CACHE_LIMIT:
+            for stale_key in list(_AGENT_GRAPH_SNAPSHOT_CACHE)[
+                : _AGENT_GRAPH_SNAPSHOT_CACHE_LIMIT // 2
+            ]:
+                _AGENT_GRAPH_SNAPSHOT_CACHE.pop(stale_key, None)
+    return snapshot
 
 
 
@@ -93,6 +141,48 @@ def _bounded_spawn_metadata(value: Any, *, depth: int = 0) -> dict[str, Any]:
     return bounded
 
 
+def _deliver_host_target_subagent_message(
+    active_store: Any,
+    *,
+    engagement_id: str,
+    parent_task: Any,
+    message: dict[str, Any],
+) -> HostTargetLoopState | None:
+    """Merge a child result into the durable parent target session."""
+
+    metadata = (
+        parent_task.metadata
+        if isinstance(getattr(parent_task, "metadata", None), dict)
+        else {}
+    )
+    if not metadata.get("host_target_loop"):
+        return None
+    run_id = str(getattr(parent_task, "host_run_id", "") or "").strip()
+    if not run_id:
+        return None
+    stored = active_store.get_host_target_state(engagement_id, run_id)
+    if not isinstance(stored, Mapping):
+        return None
+    state = HostTargetLoopState.model_validate(dict(stored))
+    evidence_ids = tuple(
+        str(item).strip()
+        for item in message.get("evidence_refs") or ()
+        if str(item).strip()
+    )
+    records = canonical_evidence_records(
+        active_store.list_events(engagement_id),
+        evidence_ids,
+    )
+    message["evidence_records"] = list(records.values())
+    updated = apply_host_subagent_message(state, message)
+    active_store.save_host_target_state(
+        engagement_id,
+        run_id,
+        updated.model_dump(mode="json"),
+    )
+    return updated
+
+
 def register_engagement_agent_graph_routes(
     app: Any,
     *,
@@ -110,18 +200,14 @@ def register_engagement_agent_graph_routes(
     )
     def get_engagement_agent_graph(engagement_id: str) -> AgentGraphSnapshot:
         active_store.get_engagement(engagement_id)
-        events = active_store.list_events(engagement_id)
-        return build_agent_graph_snapshot(engagement_id=engagement_id, events=events)
+        return _agent_graph_snapshot_for_web(active_store, engagement_id)
     @app.get("/engagements/{engagement_id}/agent-graph/agents/{agent_id}/events")
     def get_engagement_agent_graph_agent_events(
         engagement_id: str,
         agent_id: str,
         limit: int = Query(default=30, ge=1, le=200),
     ) -> dict[str, object]:
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
+        graph = _agent_graph_snapshot_for_web(active_store, engagement_id)
         agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
         if agent is None:
             raise ContractViolation(f"unknown agent {agent_id}")
@@ -134,7 +220,10 @@ def register_engagement_agent_graph_routes(
             None,
         )
         conversation_id = task.conversation_id if task is not None else ""
-        events = active_store.list_events(engagement_id)
+        events = active_store.list_recent_events(
+            engagement_id,
+            limit=1000,
+        )
         selected = []
         for event in reversed(events):
             payload = event.payload if isinstance(event.payload, dict) else {}
@@ -167,8 +256,7 @@ def register_engagement_agent_graph_routes(
         request: AgentGraphAgentCreateRequest,
     ) -> AgentGraphMutationResponse:
         active_store.get_engagement(engagement_id)
-        events = active_store.list_events(engagement_id)
-        graph = build_agent_graph_snapshot(engagement_id=engagement_id, events=events)
+        graph = _agent_graph_snapshot_for_web(active_store, engagement_id)
         parent_id = str(request.parent_agent_id or "").strip()
         parent_registration_events: list[AgentEvent] = []
         if parent_id:
@@ -213,6 +301,14 @@ def register_engagement_agent_graph_routes(
                 )
         elif graph.agents:
             parent_id = graph.roots[0] if graph.roots else graph.agents[0].agent_id
+        parent_task_record = next(
+            (
+                item
+                for item in current_engagement_agent_runtime(engagement_id).tasks
+                if parent_id and item.task_id == parent_id
+            ),
+            None,
+        )
         agent_id = new_agent_id("subagent")
         requested_skills = tuple(
             str(item).strip()
@@ -334,17 +430,33 @@ def register_engagement_agent_graph_routes(
             request=AgentRuntimeTaskCreateRequest(
                 agent_role=role,
                 status="ready",
-                mission_id="",
+                mission_id=(
+                    parent_task_record.mission_id
+                    if parent_task_record is not None
+                    else ""
+                ),
                 conversation_id=f"session.{engagement_id}.subagent.{agent_id}",
-                graph_run_id="",
-                parent_mission_id="",
+                graph_run_id=(
+                    parent_task_record.graph_run_id
+                    if parent_task_record is not None
+                    else ""
+                ),
+                parent_mission_id=(
+                    parent_task_record.mission_id
+                    if parent_task_record is not None
+                    else ""
+                ),
                 title=name,
                 objective=task_objective,
                 phase="subagent",
                 worker_kind=worker_kind,
                 parent_task_id=parent_id or None,
                 target_asset_ids=(),
-                host_run_id=None,
+                host_run_id=(
+                    parent_task_record.host_run_id
+                    if parent_task_record is not None
+                    else None
+                ),
                 context_fingerprint="",
                 priority=request.priority,
                 actor_id=request.actor_id,
@@ -433,9 +545,9 @@ def register_engagement_agent_graph_routes(
                 "status": "running",
                 **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
             },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
+            snapshot=_agent_graph_snapshot_for_web(
+                active_store,
+                engagement_id,
             ),
         )
     @app.post(
@@ -448,10 +560,7 @@ def register_engagement_agent_graph_routes(
         request: AgentGraphMessageRequest,
     ) -> AgentGraphMutationResponse:
         active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
+        graph = _agent_graph_snapshot_for_web(active_store, engagement_id)
         target = next((agent for agent in graph.agents if agent.agent_id == agent_id), None)
         if target is None:
             raise ContractViolation(f"unknown target agent {agent_id}")
@@ -475,6 +584,28 @@ def register_engagement_agent_graph_routes(
                 "content": request.message,
             },
         )
+        target_task = next(
+            (
+                item
+                for item in current_engagement_agent_runtime(engagement_id).tasks
+                if item.task_id == (target.task_id or target.agent_id)
+            ),
+            None,
+        )
+        if target_task is not None:
+            _deliver_host_target_subagent_message(
+                active_store,
+                engagement_id=engagement_id,
+                parent_task=target_task,
+                message={
+                    "agent_id": request.from_agent_id,
+                    "message": request.message,
+                    "message_type": request.message_type,
+                    "status": "",
+                    "result": {},
+                    "evidence_refs": [],
+                },
+            )
         wake_events = _deliver_agent_inbox(
             engagement_id=engagement_id,
             agent_id=target.agent_id,
@@ -502,9 +633,9 @@ def register_engagement_agent_graph_routes(
                 "delivery_status": "delivered",
                 "woke_parked_agent": bool(wake_events),
             },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
+            snapshot=_agent_graph_snapshot_for_web(
+                active_store,
+                engagement_id,
             ),
         )
     @app.post("/engagements/{engagement_id}/agent-graph/agents/{agent_id}:ack")
@@ -514,10 +645,7 @@ def register_engagement_agent_graph_routes(
         request: AgentGraphAckRequest,
     ) -> dict[str, object]:
         active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
+        graph = _agent_graph_snapshot_for_web(active_store, engagement_id)
         agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
         if agent is None:
             raise ContractViolation(f"unknown agent {agent_id}")
@@ -559,10 +687,7 @@ def register_engagement_agent_graph_routes(
         request: AgentGraphWaitRequest,
     ) -> AgentGraphMutationResponse:
         active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
+        graph = _agent_graph_snapshot_for_web(active_store, engagement_id)
         agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
         if agent is None:
             raise ContractViolation(f"unknown agent {agent_id}")
@@ -656,9 +781,9 @@ def register_engagement_agent_graph_routes(
                 ],
                 "reason": request.reason,
             },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
+            snapshot=_agent_graph_snapshot_for_web(
+                active_store,
+                engagement_id,
             ),
         )
     @app.post(
@@ -671,10 +796,7 @@ def register_engagement_agent_graph_routes(
         request: AgentGraphFinishRequest,
     ) -> AgentGraphMutationResponse:
         active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
+        graph = _agent_graph_snapshot_for_web(active_store, engagement_id)
         agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
         if agent is None:
             raise ContractViolation(f"unknown agent {agent_id}")
@@ -768,6 +890,39 @@ def register_engagement_agent_graph_routes(
         if request.report_to_parent and agent.parent_id:
             parent = next((item for item in graph.agents if item.agent_id == agent.parent_id), None)
             if parent is not None:
+                parent_task = next(
+                    (
+                        item
+                        for item in current_engagement_agent_runtime(engagement_id).tasks
+                        if item.task_id == (parent.task_id or parent.agent_id)
+                    ),
+                    None,
+                )
+                if parent_task is not None:
+                    _deliver_host_target_subagent_message(
+                        active_store,
+                        engagement_id=engagement_id,
+                        parent_task=parent_task,
+                        message={
+                            "agent_id": agent.agent_id,
+                            "status": "completed" if request.success else "failed",
+                            "message": request.result_summary,
+                            "result": {
+                                "success": request.success,
+                                "summary": request.result_summary,
+                                "findings": list(request.findings),
+                                "recommendations": list(
+                                    request.final_recommendations
+                                ),
+                            },
+                            "evidence_refs": (
+                                list(evidence_refs)
+                                if request.accept_evidence
+                                else []
+                            ),
+                            "reported_evidence_refs": list(evidence_refs),
+                        },
+                    )
                 report_lines = [
                     f"== Completion report from {agent.name} ({agent.agent_id}) ==",
                     f"Status: {'SUCCESS' if request.success else 'FAILED'}",
@@ -902,9 +1057,9 @@ def register_engagement_agent_graph_routes(
                     else 0
                 ),
             },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
+            snapshot=_agent_graph_snapshot_for_web(
+                active_store,
+                engagement_id,
             ),
         )
     @app.post(
@@ -917,10 +1072,7 @@ def register_engagement_agent_graph_routes(
         request: AgentGraphStopRequest,
     ) -> AgentGraphMutationResponse:
         active_store.get_engagement(engagement_id)
-        graph = build_agent_graph_snapshot(
-            engagement_id=engagement_id,
-            events=active_store.list_events(engagement_id),
-        )
+        graph = _agent_graph_snapshot_for_web(active_store, engagement_id)
         agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
         if agent is None:
             raise ContractViolation(f"unknown agent {agent_id}")
@@ -936,6 +1088,36 @@ def register_engagement_agent_graph_routes(
             },
         )
         events: list[AgentEvent] = [stop_event]
+        if agent.parent_id:
+            parent = next(
+                (item for item in graph.agents if item.agent_id == agent.parent_id),
+                None,
+            )
+            if parent is not None:
+                parent_task = next(
+                    (
+                        item
+                        for item in current_engagement_agent_runtime(engagement_id).tasks
+                        if item.task_id == (parent.task_id or parent.agent_id)
+                    ),
+                    None,
+                )
+                if parent_task is not None:
+                    _deliver_host_target_subagent_message(
+                        active_store,
+                        engagement_id=engagement_id,
+                        parent_task=parent_task,
+                        message={
+                            "agent_id": agent_id,
+                            "status": "stopped",
+                            "message": str(request.reason or "Subagent stopped."),
+                            "result": {
+                                "success": False,
+                                "summary": str(request.reason or ""),
+                            },
+                            "evidence_refs": [],
+                        },
+                    )
         target_ids = [agent_id]
         if request.cascade:
             target_ids = [
@@ -991,8 +1173,8 @@ def register_engagement_agent_graph_routes(
                 "cascade": request.cascade,
                 "stopped_ids": target_ids,
             },
-            snapshot=build_agent_graph_snapshot(
-                engagement_id=engagement_id,
-                events=active_store.list_events(engagement_id),
+            snapshot=_agent_graph_snapshot_for_web(
+                active_store,
+                engagement_id,
             ),
         )

@@ -24,6 +24,9 @@ from netsec_control_plane.agent_worker_runner import (
     _TaskToolRuntime,
     _agent_graph_current_agent_id,
 )
+from netsec_control_plane.route_engagements_agent_graph import (
+    _deliver_host_target_subagent_message,
+)
 
 
 def _event(
@@ -261,6 +264,95 @@ def test_agent_finish_completion_message_uses_stable_message_id() -> None:
     assert len(snapshot.messages) == 1
     assert snapshot.messages[0].message_id == "msg_completion_123"
     assert snapshot.messages[0].consumed_at is None
+
+
+def test_subagent_completion_updates_the_parked_host_target_state() -> None:
+    from types import SimpleNamespace
+
+    from netsec_agent_framework.host_target_loop import HostTargetLoopState
+
+    state = HostTargetLoopState(
+        engagement_id="eng-graph",
+        host_run_id="host-run",
+        target="http://target.test/",
+        loop_condition="waiting_subagent",
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "pending",
+            }
+        },
+        subagents={
+            "subagent_abc": {
+                "agent_id": "subagent_abc",
+                "obligation_id": "obligation:custom",
+                "status": "running",
+            }
+        },
+    )
+
+    class _Store:
+        def __init__(self) -> None:
+            self.state = state.model_dump(mode="json")
+            self.events = (
+                _event(
+                    "e-evidence",
+                    "agent_runtime.tool_loop_turn_recorded",
+                    {
+                        "tool_result_envelopes": [
+                            {
+                                "evidence_refs": [
+                                    {
+                                        "evidence_id": "ev_tool_ev-child",
+                                        "artifact_uri": "/tmp/ev-child.json",
+                                        "artifact_hash": "sha256:child",
+                                        "target_binding": {
+                                            "url": "http://target.test/item"
+                                        },
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                ),
+            )
+
+        def get_host_target_state(self, _engagement_id: str, _run_id: str):
+            return dict(self.state)
+
+        def save_host_target_state(
+            self,
+            _engagement_id: str,
+            _run_id: str,
+            value: dict,
+        ) -> None:
+            self.state = dict(value)
+
+        def list_events(self, _engagement_id: str):
+            return self.events
+
+    store = _Store()
+    updated = _deliver_host_target_subagent_message(
+        store,
+        engagement_id="eng-graph",
+        parent_task=SimpleNamespace(
+            metadata={"host_target_loop": True},
+            host_run_id="host-run",
+        ),
+        message={
+            "agent_id": "subagent_abc",
+            "status": "completed",
+            "message": "custom effect reproduced",
+            "result": {"summary": "custom effect reproduced"},
+            "evidence_refs": ["ev-child"],
+        },
+    )
+
+    assert updated is not None
+    assert updated.loop_condition == ""
+    assert updated.subagents["subagent_abc"]["status"] == "completed"
+    assert updated.evidence_refs == ["ev-child"]
+    assert updated.evidence_index["ev-child"]["artifact_hash"] == "sha256:child"
 
 
 def test_clear_agent_inbox_acks_recorded_message_ids() -> None:

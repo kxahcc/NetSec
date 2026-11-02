@@ -1,0 +1,420 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.host_target_context import (  # noqa: E402
+    HostTargetPromptAssembler,
+    HostTargetPromptModelAdapter,
+)
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopRunner,
+    HostTargetLoopState,
+    compact_host_target_transcript,
+    validate_agent_decision_turn,
+)
+
+
+def _state(**updates) -> HostTargetLoopState:
+    values = {
+        "engagement_id": "eng-context",
+        "mission_id": "mission-context",
+        "host_run_id": "host-context",
+        "target": "http://target.test/",
+        "scope_snapshot_id": "scope-1",
+        "risk_mode": "open_mode",
+        "objective_scope": {"required": ["target_specific_abuse"]},
+        "obligations": {
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "pending",
+            }
+        },
+    }
+    values.update(updates)
+    return HostTargetLoopState(**values)
+
+
+def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
+    assembler = HostTargetPromptAssembler()
+    first = assembler(_state(phase_label="observe", turn_index=1))
+    second = assembler(
+        _state(
+            phase_label="validate",
+            turn_index=7,
+            hypotheses=[{"id": "hyp-1", "claim": "custom effect"}],
+            evidence_refs=["ev-1"],
+            memory=[{"kind": "fact", "value": "authentication established"}],
+        )
+    )
+
+    assert first.messages[:2] == second.messages[:2]
+    assert first.segment_metrics["system_sha"] == second.segment_metrics["system_sha"]
+    assert first.segment_metrics["scope_sha"] == second.segment_metrics["scope_sha"]
+    assert first.segment_metrics["context_sha"] != second.segment_metrics["context_sha"]
+
+
+def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
+    calls: list[tuple[dict, ...]] = []
+    tool_calls: list[tuple[dict, ...]] = []
+
+    def provider(messages, tools):
+        calls.append(messages)
+        tool_calls.append(tools)
+        return {
+            "decision": "execute_tools",
+            "phase_label": "validate",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item"},
+                }
+            ],
+        }
+
+    tools = (
+        {
+            "type": "function",
+            "function": {
+                "name": "curl_http_probe",
+                "description": "HTTP request",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    )
+    assembler = HostTargetPromptAssembler(tools=tools)
+    adapter = HostTargetPromptModelAdapter(provider, assembler=assembler)
+    first_state = _state()
+    first_prompt = assembler(first_state)
+
+    turn = adapter(first_state)
+    second_state, _condition = validate_agent_decision_turn(first_state, turn)
+    second_state.transcript.append(
+        {
+            "role": "tool",
+            "tool_call_id": second_state.pending_tool_calls[0]["call_id"],
+            "content": '{"status":"completed"}',
+        }
+    )
+    second_prompt = assembler(second_state)
+
+    assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
+    assert calls[0] == first_prompt.messages
+    assert tool_calls[0] == tools
+    assert first_prompt.segment_metrics["tool_count"] == 1
+    assert first_prompt.segment_metrics["tools_sha"]
+    assert second_state.context_metrics[-1]["kind"] == "host_target_prompt"
+    assistant = next(
+        row for row in second_prompt.messages if row.get("role") == "assistant"
+    )
+    assert assistant["tool_calls"][0]["id"] == second_state.pending_tool_calls[0]["call_id"]
+    assert assistant["tool_calls"][0]["function"]["name"] == "curl_http_probe"
+
+
+def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
+    state = _state(
+        hypotheses=[{"id": "hyp-durable", "claim": "candidate"}],
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "needs_evidence",
+                "missing": ["baseline_pair"],
+            }
+        },
+        evidence_refs=["ev-durable"],
+        project_memory=[{"section": "lab", "summary": "DVWA uses MariaDB"}],
+        transcript=[
+            {
+                "role": "user" if index % 2 == 0 else "assistant",
+                "content": f"turn-{index} " + ("x" * 300),
+            }
+            for index in range(80)
+        ],
+    )
+
+    compacted, report = compact_host_target_transcript(
+        state,
+        max_chars=6_000,
+        keep_recent_messages=8,
+    )
+
+    summary = json.loads(compacted.transcript[0]["content"])
+    assert report["compacted"] is True
+    assert report["omitted_messages"] > 0
+    assert summary["kind"] == "compacted_target_state"
+    assert summary["hypotheses"] == [{"id": "hyp-durable", "claim": "candidate"}]
+    assert summary["obligations"][0]["missing"] == ["baseline_pair"]
+    assert summary["evidence_refs"] == ["ev-durable"]
+    assert summary["project_memory"] == [
+        {"section": "lab", "summary": "DVWA uses MariaDB"}
+    ]
+    assert len(compacted.transcript) < len(state.transcript)
+    assert compacted.context_metrics[-1]["kind"] == "transcript_compaction"
+
+
+def test_current_turn_context_is_bounded_without_losing_identity_fields() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            target_state={
+                "asset_id": "asset-1",
+                "observations": [
+                    {
+                        "observation_id": f"obs-{index}",
+                        "summary": "x" * 5_000,
+                    }
+                    for index in range(80)
+                ],
+            },
+            memory=[
+                {
+                    "kind": "fact",
+                    "summary": "m" * 5_000,
+                }
+            ]
+            * 80,
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["target_state"]["asset_id"] == "asset-1"
+    assert len(context["target_state"]["observations"]) == 24
+    assert context["target_state"]["observations"][0]["observation_id"] == "obs-0"
+    assert len(context["target_state"]["observations"][0]["summary"]) <= 800
+    assert len(context["memory"]) == 24
+    assert len(context["memory"][0]["summary"]) <= 800
+    assert len(prompt.context_message["content"]) < 60_000
+
+
+def test_old_checkpoint_gets_provider_tool_pairing_recovered() -> None:
+    state = _state(
+        transcript=[
+            {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "decision": "execute_tools",
+                        "tool_calls": [
+                            {
+                                "call_id": "call-old-1",
+                                "tool_id": "curl_http_probe",
+                                "arguments": {"url": "http://target.test/item"},
+                            }
+                        ],
+                    }
+                ),
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call-old-1",
+                "content": '{"kind":"tool_result","status":"completed"}',
+            },
+        ]
+    )
+
+    prompt = HostTargetPromptAssembler()(state)
+    assistant = next(row for row in prompt.messages if row.get("role") == "assistant")
+    tool = next(row for row in prompt.messages if row.get("role") == "tool")
+
+    assert assistant["tool_calls"][0]["id"] == "call-old-1"
+    assert assistant["tool_calls"][0]["function"]["name"] == "curl_http_probe"
+    assert tool["tool_call_id"] == "call-old-1"
+
+
+def test_orphan_tool_row_is_not_sent_to_the_provider() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            transcript=[
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-with-no-assistant",
+                    "content": '{"kind":"tool_result"}',
+                }
+            ]
+        )
+    )
+
+    assert all(row.get("role") != "tool" for row in prompt.messages)
+
+
+def test_assistant_tool_call_without_all_results_is_omitted() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            transcript=[
+                {
+                    "role": "assistant",
+                    "content": '{"decision":"execute_tools"}',
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "type": "function",
+                            "function": {
+                                "name": "curl_http_probe",
+                                "arguments": "{}",
+                            },
+                        },
+                        {
+                            "id": "call-2",
+                            "type": "function",
+                            "function": {
+                                "name": "curl_http_probe",
+                                "arguments": "{}",
+                            },
+                        },
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-1",
+                    "content": '{"status":"success"}',
+                },
+                {
+                    "role": "user",
+                    "content": '{"kind":"next_turn"}',
+                },
+            ]
+        )
+    )
+
+    assert all(row.get("role") != "tool" for row in prompt.messages)
+    assert all(
+        not row.get("tool_calls")
+        for row in prompt.messages
+        if row.get("role") == "assistant"
+    )
+    assert any(
+        row.get("content") == '{"kind":"next_turn"}'
+        for row in prompt.messages
+    )
+
+
+def test_runner_records_prompt_context_and_assistant_turn_in_typed_state() -> None:
+    adapter = HostTargetPromptModelAdapter(
+        lambda _messages, _tools: {"decision": "finish"}
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=adapter,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        }
+    )
+
+    result = runner.run(state)
+
+    assert result.status == "finished"
+    assert result.state.transcript[0]["role"] == "user"
+    assert json.loads(result.state.transcript[0]["content"])["kind"] == "current_target_state"
+    assert result.state.transcript[1]["role"] == "assistant"
+    assert json.loads(result.state.transcript[1]["content"])["decision"] == "finish"
+    assert result.state.context_metrics[-1]["kind"] == "host_target_prompt"
+
+
+def test_model_usage_is_accumulated_for_cache_and_cost_readings() -> None:
+    adapter = HostTargetPromptModelAdapter(
+        lambda _messages, _tools: {
+            "decision": "finish",
+            "usage": {
+                "prompt_tokens": 10_000,
+                "cached_prompt_tokens": 8_000,
+                "uncached_prompt_tokens": 2_000,
+                "completion_tokens": 500,
+                "cost_usd": 0.01,
+            },
+        }
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=adapter,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        }
+    )
+
+    result = runner.run(state)
+
+    assert result.state.model_usage == {
+        "calls": 1,
+        "prompt_tokens": 10_000,
+        "cached_prompt_tokens": 8_000,
+        "uncached_prompt_tokens": 2_000,
+        "completion_tokens": 500,
+        "cost_usd": 0.01,
+        "cache_hit_rate": 0.8,
+    }
+
+
+def test_tool_and_judge_results_are_appended_to_the_same_transcript() -> None:
+    turns = iter(
+        (
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/item"},
+                    }
+                ],
+            },
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:custom",
+                        "evidence_ref": "ev-tool",
+                    }
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+    adapter = HostTargetPromptModelAdapter(
+        lambda _messages, _tools: next(turns)
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=adapter,
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-1",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "payload": {"status": 200},
+                "evidence_refs": ["ev-tool"],
+            },
+        ),
+        verify_claims=lambda _claims, _state: (
+            {
+                "obligation_id": "obligation:custom",
+                "status": "accepted",
+                "evidence_refs": ["ev-tool"],
+            },
+        ),
+    )
+
+    result = runner.run(_state())
+    roles = [message["role"] for message in result.state.transcript]
+
+    assert result.status == "finished"
+    assert roles.count("tool") == 1
+    assert any(
+        json.loads(message["content"]).get("kind") == "judge_feedback"
+        for message in result.state.transcript
+        if message["role"] == "user"
+        and str(message["content"]).startswith("{")
+    )

@@ -70,3 +70,16 @@ def test_a_missing_host_run_does_not_fail_the_cockpit() -> None:
         _cockpit_host_phase("eng-1", session=session, events=(), runtime=_runtime(missing=True))
         == ("", "")
     )
+
+
+def test_target_session_projection_outranks_the_legacy_node_projection() -> None:
+    session = SimpleNamespace(host_run_id="run-1", phase="host_context_bootstrap")
+    target_session = SimpleNamespace(phase="host_checkpoint_resume")
+
+    assert _cockpit_host_phase(
+        "eng-1",
+        session=session,
+        events=(_node_event("enumerate", "completed"),),
+        runtime=_runtime(status="cancelled"),
+        target_session=target_session,
+    ) == ("host_checkpoint_resume", "target_session")

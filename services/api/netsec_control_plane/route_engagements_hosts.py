@@ -1,8 +1,13 @@
 from __future__ import annotations
 
-from fastapi import Query
+from fastapi import Body, Query
+from .event_emitter import emit_control_plane_event
 from netsec_v2_contracts import (
+    ActionRequest,
+    ActionRequestStatus,
     ContractViolation,
+    HostRunStatus,
+    TargetBinding,
 )
 from .host_evidence import (
     HostRunEvidenceSyncResponse,
@@ -10,6 +15,16 @@ from .host_evidence import (
     find_host_run_evidence_sync_event,
     find_host_run_evidence_sync_record,
     sync_host_run_evidence,
+)
+from .host_target_session import (
+    HOST_TARGET_LOOP_EVENT_TYPES,
+    build_initial_host_target_state,
+    host_target_event_payload,
+    latest_host_target_state,
+)
+from netsec_agent_framework.host_target_loop import (
+    HostTargetLoopState,
+    open_obligation_ids,
 )
 from .recovery import build_host_run_recovery_response
 from .capability_probe_executor import discover_cookie_jars, discover_credentials
@@ -20,7 +35,7 @@ from .subagent_parallel import (
 )
 from .objective_scope import ObjectiveScope
 
-from typing import Any
+from typing import Any, Mapping
 from .app_helpers import (
     _host_run_capability_probe_pass,
     _host_stage_attack_channels,
@@ -84,6 +99,345 @@ def register_engagement_host_routes(
     execution_core_registry: Any,
     store: Any,
 ) -> None:
+    @app.get(
+        "/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
+    )
+    def get_host_target_loop_state(
+        engagement_id: str,
+        run_id: str,
+    ) -> dict[str, Any]:
+        record = active_store.get_host_run(engagement_id, run_id)
+        stored = active_store.get_host_target_state(engagement_id, run_id)
+        state = (
+            HostTargetLoopState.model_validate(dict(stored))
+            if isinstance(stored, Mapping)
+            else None
+        )
+        source = "target_state"
+        if state is None:
+            events = active_store.list_recent_events(
+                engagement_id,
+                limit=128,
+                event_type_prefix="host.",
+            )
+            state = latest_host_target_state(
+                events,
+                engagement_id=engagement_id,
+                run_id=run_id,
+            )
+            source = "event_checkpoint"
+        if state is None:
+            state = build_initial_host_target_state(record, task=None)
+            source = "handoff"
+        return {
+            "schema_version": "netsec.host_target_loop_state/1",
+            "engagement_id": engagement_id,
+            "run_id": run_id,
+            "source": source,
+            "state": state.model_dump(mode="json"),
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/host-runs/{run_id}/target-loop:checkpoint"
+    )
+    def checkpoint_host_target_loop_state(
+        engagement_id: str,
+        run_id: str,
+        payload: dict[str, Any] = Body(...),
+    ) -> dict[str, Any]:
+        record = active_store.get_host_run(engagement_id, run_id)
+        node_id = str(payload.get("node_id") or "").strip()
+        if node_id not in HOST_TARGET_LOOP_EVENT_TYPES:
+            raise ContractViolation(f"unknown Host target loop transition {node_id!r}")
+        record_terminal = record.status.value in {
+            "succeeded",
+            "budget_exhausted",
+            "failed",
+            "cancelled",
+        }
+        state = HostTargetLoopState.model_validate(payload.get("state") or {})
+        if state.engagement_id != engagement_id or state.host_run_id != run_id:
+            raise ContractViolation(
+                "Host target loop checkpoint identity does not match its Host run"
+            )
+        event_type = HOST_TARGET_LOOP_EVENT_TYPES[node_id]
+        event_payload = host_target_event_payload(
+            state,
+            node_id=node_id,
+            include_state=False,
+        )
+        duplicate = next(
+            (
+                existing
+                for existing in reversed(
+                    active_store.list_events_by_types(
+                        engagement_id,
+                        (event_type,),
+                    )
+                )
+                if str((existing.payload or {}).get("host_run_id") or "")
+                == run_id
+                and str((existing.payload or {}).get("transition") or "")
+                == node_id
+                and str((existing.payload or {}).get("state_sha") or "")
+                == event_payload["state_sha"]
+            ),
+            None,
+        )
+        if duplicate is not None:
+            active_store.save_host_target_state(
+                engagement_id,
+                run_id,
+                state.model_dump(mode="json"),
+            )
+            return {
+                "schema_version": "netsec.host_target_loop_checkpoint/1",
+                "engagement_id": engagement_id,
+                "run_id": run_id,
+                "event_id": duplicate.event_id,
+                "event_type": duplicate.event_type,
+                "state": state.model_dump(mode="json"),
+                "idempotent_replay": True,
+            }
+        if record_terminal:
+            raise ContractViolation(
+                f"host run {run_id} is terminal: {record.status.value}"
+            )
+        if node_id in {"finish", "budget_exhausted", "cancelled"}:
+            if node_id == "finish" and open_obligation_ids(state):
+                raise ContractViolation(
+                    "Host target loop has open required obligations"
+                )
+        active_store.save_host_target_state(
+            engagement_id,
+            run_id,
+            state.model_dump(mode="json"),
+        )
+        if node_id in {"finish", "budget_exhausted", "cancelled"}:
+            outcome = {
+                "finish": HostRunStatus.SUCCEEDED,
+                "budget_exhausted": HostRunStatus.BUDGET_EXHAUSTED,
+                "cancelled": HostRunStatus.CANCELLED,
+            }[node_id]
+            if record.status.value not in {
+                "succeeded",
+                "budget_exhausted",
+                "failed",
+                "cancelled",
+            }:
+                active_host_scheduler.complete_host_run(
+                    engagement_id,
+                    run_id,
+                    actor="host_target_agent",
+                    message=f"Host target loop {node_id}",
+                    metadata={
+                        "turn_index": state.turn_index,
+                        "model_usage": dict(state.model_usage),
+                        "open_obligation_ids": list(
+                            open_obligation_ids(state)
+                        ),
+                    },
+                    outcome=outcome,
+                )
+        if node_id == "human_gate" and state.pending_gate:
+            action_request_id = (
+                f"action_request.host-target."
+                f"{engagement_id}.{run_id}.{state.turn_index}"
+            )
+            already_created = any(
+                existing.event_type == "action_request.created"
+                and str(
+                    (existing.payload.get("action_request") or {}).get(
+                        "action_request_id"
+                    )
+                    if isinstance(existing.payload.get("action_request"), dict)
+                    else ""
+                )
+                == action_request_id
+                for existing in active_store.list_events(engagement_id)
+            )
+            if not already_created:
+                target = record.handoff.target
+                action_request = ActionRequest(
+                    action_request_id=action_request_id,
+                    engagement_id=engagement_id,
+                    mission_id=state.mission_id or record.mission_id,
+                    conversation_id=record.conversation_id,
+                    graph_run_id=record.graph_run_id,
+                    host_run_id=run_id,
+                    gate_type=str(
+                        state.pending_gate.get("gate_type")
+                        or "host_target_loop_gate"
+                    ),
+                    risk="operator_gate",
+                    title=str(
+                        state.pending_gate.get("title")
+                        or "Review Host target action"
+                    ),
+                    proposed_action=str(
+                        state.pending_gate.get("reason")
+                        or state.pending_gate.get("proposed_action")
+                        or "The Host target Agent requires an operator decision."
+                    ),
+                    target=TargetBinding(
+                        asset_id=target.asset_id,
+                        domain=target.host,
+                        ip=target.ip,
+                        url=target.url,
+                        service=target.service,
+                        port=target.port,
+                        run_id=run_id,
+                    ),
+                    status=ActionRequestStatus.WAITING_USER,
+                    resume_payload={
+                        "graph_kind": "host_target_loop",
+                        "host_run_id": run_id,
+                        "turn_index": state.turn_index,
+                        "decision_options": ["approve", "reject"],
+                        "pending_gate": dict(state.pending_gate),
+                    },
+                )
+                emit_control_plane_event(
+                    active_store,
+                    engagement_id,
+                    event_type="action_request.created",
+                    actor="host_target_agent",
+                    run_id=run_id,
+                    mission_id=action_request.mission_id,
+                    conversation_id=action_request.conversation_id,
+                    graph_run_id=action_request.graph_run_id,
+                    payload={"action_request": action_request.model_dump(mode="json")},
+                )
+        event = emit_control_plane_event(active_store,
+            engagement_id,
+            event_type=event_type,
+            actor="host_target_agent",
+            payload=event_payload,
+            run_id=run_id,
+            mission_id=state.mission_id or record.mission_id,
+            conversation_id=record.conversation_id,
+            graph_run_id=record.graph_run_id,
+        )
+        task_status = "running"
+        next_action = "continue_host_target_agent_loop"
+        if state.loop_condition == "waiting_subagent":
+            task_status = "waiting_agent"
+            next_action = "wait_for_subagent_result"
+        elif node_id == "human_gate":
+            task_status = "waiting_user"
+            next_action = "review_host_target_gate"
+        elif node_id == "finish":
+            task_status = "completed"
+            next_action = "host_target_loop_finished"
+        elif node_id == "cancelled":
+            task_status = "failed"
+            next_action = "host_run_cancelled"
+        elif node_id == "budget_exhausted":
+            task_status = "failed"
+            next_action = "host_target_loop_budget_exhausted"
+        task_id = f"host_stage.{engagement_id}.{run_id}.run_agent"
+        emit_control_plane_event(active_store,
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor="host_target_agent",
+            payload={
+                "task_id": task_id,
+                "update": {
+                    "status": task_status,
+                    "phase": state.phase_label,
+                    "next_action": next_action,
+                    "metadata": {
+                        "host_target_loop": True,
+                        "host_target_checkpoint_event_id": event.event_id,
+                        "host_target_turn_index": state.turn_index,
+                        "host_target_phase_label": state.phase_label,
+                        "host_target_open_obligation_ids": list(
+                            open_obligation_ids(state)
+                        )[:64],
+                        "host_target_model_usage": dict(state.model_usage),
+                    },
+                },
+            },
+            run_id=run_id,
+            mission_id=state.mission_id or record.mission_id,
+            conversation_id=record.conversation_id,
+            graph_run_id=record.graph_run_id,
+        )
+        return {
+            "schema_version": "netsec.host_target_loop_checkpoint/1",
+            "engagement_id": engagement_id,
+            "run_id": run_id,
+            "event_id": event.event_id,
+            "event_type": event_type,
+            "state": state.model_dump(mode="json"),
+            "idempotent_replay": False,
+        }
+
+    @app.post(
+        "/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete"
+    )
+    def complete_host_target_loop(
+        engagement_id: str,
+        run_id: str,
+        payload: dict[str, Any] = Body(...),
+    ) -> dict[str, Any]:
+        record = active_store.get_host_run(engagement_id, run_id)
+        if record.status.value in {
+            "succeeded",
+            "budget_exhausted",
+            "failed",
+            "cancelled",
+        }:
+            return {
+                "engagement_id": engagement_id,
+                "run_id": run_id,
+                "status": record.status.value,
+                "already_terminal": True,
+            }
+        loop_status = str(payload.get("status") or "").strip()
+        state = HostTargetLoopState.model_validate(payload.get("state") or {})
+        if state.engagement_id != engagement_id or state.host_run_id != run_id:
+            raise ContractViolation(
+                "Host target loop completion identity does not match its Host run"
+            )
+        if loop_status == "finished" and state.terminal_status != "finished":
+            raise ContractViolation("Host target loop cannot finish from a non-terminal state")
+        if loop_status == "finished" and open_obligation_ids(state):
+            raise ContractViolation("Host target loop has open required obligations")
+        outcome = {
+            "finished": HostRunStatus.SUCCEEDED,
+            "budget_exhausted": HostRunStatus.BUDGET_EXHAUSTED,
+            "failed": HostRunStatus.FAILED,
+            "cancelled": HostRunStatus.CANCELLED,
+        }.get(loop_status)
+        if outcome is None:
+            raise ContractViolation(
+                f"Host target loop has no terminal completion status {loop_status!r}"
+            )
+        active_store.save_host_target_state(
+            engagement_id,
+            run_id,
+            state.model_dump(mode="json"),
+        )
+        updated = active_host_scheduler.complete_host_run(
+            engagement_id,
+            run_id,
+            actor="host_target_agent",
+            message=str(payload.get("reason") or f"Host target loop {loop_status}"),
+            metadata={
+                "turn_index": state.turn_index,
+                "model_usage": dict(state.model_usage),
+                "open_obligation_ids": list(open_obligation_ids(state)),
+            },
+            outcome=outcome,
+        )
+        return {
+            "engagement_id": engagement_id,
+            "run_id": run_id,
+            "status": updated.status.value,
+            "already_terminal": False,
+        }
+
     @app.post("/engagements/{engagement_id}/subagent-fanout:plan")
     def plan_subagent_fanout(
         engagement_id: str,

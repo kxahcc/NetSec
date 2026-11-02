@@ -13,12 +13,19 @@ import {
   actionGuidanceLabel,
   actionTitleLabel,
   nextActionLabel,
+  phaseLabel,
   platformSummaryLabel,
   runtimeTaskTitleLabel,
 } from "./agent-conversation-labels";
 import { useI18n } from "../i18n";
 import { actionStatusTone, compact, runtimeTaskTone } from "../ui-format";
 import { modelRouteLabel } from "../product/model-route";
+import { formatCount, formatPercent } from "../product/number-format";
+import {
+  hostTargetGapLabel,
+  hostTargetObligationLabel,
+  hostTargetRiskModeLabel,
+} from "../product/host-target-session";
 import type { AgentRuntimeSession, AgentRuntimeSessionCockpitResponse, AgentRuntimeTask } from "../types";
 
 type RuntimeSessionControl = "pause" | "continue" | "fork";
@@ -177,6 +184,9 @@ export function SessionCockpitCard({
           </div>
         </div>
       ) : null}
+      {cockpit.target_session ? (
+        <TargetSessionPanel targetSession={cockpit.target_session} L={L} />
+      ) : null}
       <div className="callout subtle">
         <div className="worker-report-head">
           <strong>{L("generated.contextConnectors")}</strong>
@@ -316,6 +326,111 @@ export function SessionCockpitCard({
             : L("generated.openEvidenceReport")}
         </Button>
       </Space>
+    </div>
+  );
+}
+
+function TargetSessionPanel({
+  targetSession,
+  L,
+}: {
+  targetSession: NonNullable<AgentRuntimeSessionCockpitResponse["target_session"]>;
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
+}) {
+  return (
+    <div className="callout subtle">
+      <div className="worker-report-head">
+        <strong>{L("ui.targetSession")}</strong>
+        <div className="summary-strip">
+          <Badge tone={runtimeTaskTone(targetSession.status)}>{statusLabel(targetSession.status, L)}</Badge>
+          {targetSession.phase ? <Badge tone="neutral">{phaseLabel(targetSession.phase, L)}</Badge> : null}
+          <span>{hostTargetRiskModeLabel(targetSession.risk_mode, L)}</span>
+          <span>
+            {targetSession.accepted_finding_count} {L("ui.acceptedFindings")}
+          </span>
+          <span>
+            {targetSession.open_obligation_count} {L("ui.openObligations")}
+          </span>
+        </div>
+      </div>
+      <p className="muted">
+        <code title={targetSession.target}>{targetSession.target || "target: unknown"}</code>
+        {" · "}
+        {L("ui.targetSessionHint")}
+      </p>
+      <div className="summary-strip">
+        <span>
+          {targetSession.budget.model_calls} {L("ui.modelCalls")} · {targetSession.budget.tool_calls}{" "}
+          {L("ui.toolCalls")}
+        </span>
+        <span>
+          {L("ui.cacheHitRate")} {formatPercent(targetSession.budget.cache_hit_rate)}
+        </span>
+        <span>
+          {L("ui.uncachedTokens")} {formatCount(targetSession.budget.uncached_prompt_tokens)}
+        </span>
+        <span>${targetSession.budget.cost_usd.toFixed(4)}</span>
+      </div>
+      {targetSession.hypotheses.length ? (
+        <ul className="compact-list">
+          {targetSession.hypotheses.slice(0, 4).map((hypothesis) => (
+            <li key={hypothesis.hypothesis_id}>
+              <Badge tone={runtimeTaskTone(hypothesis.status)}>{statusLabel(hypothesis.status, L)}</Badge>{" "}
+              <strong>
+                {hypothesis.claim_class
+                  ? hostTargetObligationLabel(hypothesis.claim_class, "", L)
+                  : L("ui.targetHypotheses")}
+              </strong>{" "}
+              {compact(hypothesis.statement || hypothesis.hypothesis_id, 180)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {targetSession.obligations.length ? (
+        <ul className="compact-list">
+          {targetSession.obligations.slice(0, 6).map((obligation) => (
+            <li key={obligation.claim_id}>
+              <Badge tone={runtimeTaskTone(obligation.status)}>{statusLabel(obligation.status, L)}</Badge>{" "}
+              <strong>{hostTargetObligationLabel(obligation.claim_class, obligation.claim_kind, L)}</strong>{" "}
+              {compact(obligation.target, 120)}
+              {obligation.missing.length ? (
+                <span className="muted">
+                  {" · "}
+                  {compact(
+                    obligation.missing.map((gap) => hostTargetGapLabel(gap, L)).join(", "),
+                    140,
+                  )}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {targetSession.experiments.length ? (
+        <ul className="compact-list">
+          {targetSession.experiments.slice(0, 3).map((experiment) => (
+            <li key={experiment.event_id}>
+              <Badge tone={runtimeTaskTone(experiment.status)}>
+                {experiment.status ? statusLabel(experiment.status, L) : L("ui.observed")}
+              </Badge>{" "}
+              {compact(experiment.summary || L("ui.experiments"), 220)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="summary-strip">
+        <span>
+          {targetSession.evidence.length} {L("ui.targetEvidence")}
+        </span>
+        <span>
+          {targetSession.subagents.length} {L("ui.activeSubagents")}
+        </span>
+        {targetSession.gaps.slice(0, 4).map((gap) => (
+          <Badge key={gap} tone="warn">
+            {L("ui.targetGaps")}: {compact(hostTargetGapLabel(gap, L), 48)}
+          </Badge>
+        ))}
+      </div>
     </div>
   );
 }

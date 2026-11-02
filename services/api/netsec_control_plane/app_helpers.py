@@ -753,6 +753,7 @@ _knowledge_bootstrap_cache_lock = threading.Lock()
 _knowledge_bootstrap_degraded_until: WeakKeyDictionary[Any, float] = WeakKeyDictionary()
 
 _KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS = 60.0
+_KNOWLEDGE_BOOTSTRAP_CACHE_LIMIT = 64
 
 _SAFE_RUNTIME_DISPATCH_WORKERS = {
     "passive_recon",
@@ -2973,7 +2974,7 @@ def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> A
                 session.model_copy(update={"context_window": bound_window(session.context_window)})
                 for session in snapshot.sessions
             ),
-            "tasks": tuple(_task_without_worker_resume_state(task) for task in snapshot.tasks),
+            "tasks": tuple(_bounded_agent_runtime_task_for_web(task) for task in snapshot.tasks),
         }
     )
 
@@ -2998,6 +2999,121 @@ def _task_without_worker_resume_state(task: Any) -> Any:
     if len(trimmed) == len(metadata):
         return task
     return task.model_copy(update={"metadata": trimmed})
+
+
+_WEB_TASK_METADATA_KEYS = frozenset(
+    {
+        "source",
+        "source_session_id",
+        "host_stage_node",
+        "host_stage_node_title",
+        "host_stage_run_agent",
+        "turn_status",
+        "summary",
+        "last_summary",
+        "next_action",
+        "failure_category",
+        "derivation_source",
+        "claim_boundary",
+        "service_finding_refs",
+        "hypothesis_refs",
+        "l2_refs",
+        "work_order_refs",
+        "attack_work_order_refs",
+        "l3_candidate_refs",
+        "candidate_finding_refs",
+        "poc_strategy_refs",
+        "tool_result_envelope_refs",
+        "tool_result_resource_refs",
+        "evidence_ref_ids",
+        "input_evidence_refs",
+        "input_evidence_ref_ids",
+        "input_evidence_frozen",
+        "checkpoint_refs",
+        "resume_plan_refs",
+        "failure_attribution_refs",
+        "repair_actions",
+        "task_worker_kind",
+        "task_agent_role",
+        "execution_owner",
+        "host_target_loop",
+        "agent_loop",
+        "host_run_id",
+        "graph_run_id",
+        "risk_mode",
+        "autonomy_mode",
+        "cancellation_reason",
+        "repair_reason",
+        "repair_suggestion",
+        "requires_explicit_host_runtime_start",
+        "agent_final_node_id",
+        "host_graph_id",
+        "checkpoint_id",
+        "handoff_id",
+        "worker_report_id",
+        "last_worker_report_at",
+        "reflection_required",
+        "judge_required",
+        "final_content_json",
+        "blockers",
+    }
+)
+
+_WEB_TASK_METADATA_DENY_KEYS = frozenset(
+    {
+        "agent_execution_envelope",
+        "production_service_handler",
+        "input_evidence_records",
+        "agent_work_orders",
+        "evidence_judgements",
+        "declared_claim_objects",
+        "channel_verdicts",
+        "web_assessment_candidate",
+        "observation_feedback",
+    }
+)
+
+
+def _bounded_agent_runtime_task_for_web(task: Any) -> Any:
+    """Project one task to the fields the interactive Web read model renders.
+
+    Task metadata also stores opaque execution envelopes, raw tool evidence and
+    worker replay buffers. Those are authoritative diagnostics, but sending
+    them on every Cockpit/Task Center poll duplicated the same megabytes across
+    root, focus and child tasks. ``include_snapshot`` remains the explicit
+    diagnostic path for the complete record.
+    """
+
+    metadata = getattr(task, "metadata", None)
+    if not isinstance(metadata, dict) or not metadata:
+        return task
+    trimmed = {
+        key: value
+        for key, value in metadata.items()
+        if (
+            not str(key).startswith(_WORKER_RESUME_METADATA_PREFIXES)
+            and str(key) not in _WEB_TASK_METADATA_DENY_KEYS
+            and (
+                str(key) in _WEB_TASK_METADATA_KEYS
+                or _small_web_metadata_value(value)
+            )
+        )
+    }
+    if len(trimmed) == len(metadata):
+        return task
+    return task.model_copy(update={"metadata": trimmed})
+
+
+def _small_web_metadata_value(value: Any) -> bool:
+    if value is None or isinstance(value, (bool, int, float)):
+        return True
+    if isinstance(value, str):
+        return len(value) <= 4000
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return False
+    return len(encoded) <= 4096
 
 def _interaction_public_host(public_base_url: str, bind_host: str) -> str:
     """Resolve the host targets should use for OOB callbacks.
@@ -4593,6 +4709,11 @@ def _agent_context_knowledge(
             knowledge_executor.shutdown(wait=False, cancel_futures=True)
         with _knowledge_bootstrap_cache_lock:
             _knowledge_bootstrap_cache[knowledge_cache_key] = (time.monotonic(), knowledge_hits)
+            if len(_knowledge_bootstrap_cache) > _KNOWLEDGE_BOOTSTRAP_CACHE_LIMIT:
+                for stale_key in list(_knowledge_bootstrap_cache)[
+                    : _KNOWLEDGE_BOOTSTRAP_CACHE_LIMIT // 2
+                ]:
+                    _knowledge_bootstrap_cache.pop(stale_key, None)
     elif not enable_knowledge:
         knowledge_bootstrap_warning = (
             "Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available."
@@ -13655,6 +13776,7 @@ _FLOW_STATE_CACHE_MAX_AGE_SECONDS = 60.0
 _runtime_projection_lock = threading.RLock()
 
 _runtime_task_projection: dict[str, dict[str, Any]] = {}
+_RUNTIME_TASK_PROJECTION_LIMIT = 64
 
 def _projected_runtime_explicit_tasks(
     engagement_id: str,
@@ -13730,6 +13852,7 @@ def _projected_runtime_explicit_tasks(
             "tasks": built,
             "phase": stored_phase or current_phase,
         }
+        _trim_runtime_task_projection_locked()
     return built
 
 
@@ -13782,6 +13905,18 @@ def _store_runtime_projection(
             "tasks": tasks,
             "phase": current_phase,
         }
+        _trim_runtime_task_projection_locked()
+
+
+def _trim_runtime_task_projection_locked() -> None:
+    """Bound the engagement projection cache; callers hold ``_runtime_projection_lock``."""
+
+    if len(_runtime_task_projection) <= _RUNTIME_TASK_PROJECTION_LIMIT:
+        return
+    for stale_key in list(_runtime_task_projection)[
+        : _RUNTIME_TASK_PROJECTION_LIMIT // 2
+    ]:
+        _runtime_task_projection.pop(stale_key, None)
 
 _ENGAGEMENT_CLAIM_LOCKS: dict[str, threading.Lock] = {}
 

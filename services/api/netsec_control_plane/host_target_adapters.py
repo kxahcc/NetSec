@@ -1,0 +1,198 @@
+"""Control-plane composition for the shadow Host target Agent loop."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
+
+from netsec_agent_framework.host_target_adapters import (
+    HostClaimJudgeAdapter,
+    HostClaimProvider,
+    HostToolGatewayAdapter,
+    HostTargetEventEmitter,
+)
+from netsec_agent_framework.host_target_context import HostTargetPromptAssembler
+from netsec_agent_framework.host_target_loop import HostTargetLoopState
+from netsec_agent_framework.tool_gateway import ExecutionCancellation, ToolGateway
+
+from agent.core.tool_registry import ToolRegistry
+from agent.core.tool_call import provider_tool_function_name
+
+from .evidence_replay import verify_judgements
+from .event_emitter import emit_control_plane_event
+from .judgement_self_review import apply_self_review_gate
+from .tool_capabilities import AgentToolCapabilityCatalog
+
+
+def build_host_target_event_emitter(
+    store: Any,
+    *,
+    actor: str = "host_target_agent",
+) -> HostTargetEventEmitter:
+    """Bind Host session events to the control-plane append-only ledger."""
+
+    def emit(
+        event_type: str,
+        payload: dict[str, Any],
+        state: HostTargetLoopState,
+    ) -> Any:
+        return emit_control_plane_event(store,
+            state.engagement_id,
+            event_type=event_type,
+            actor=actor,
+            payload=dict(payload),
+            run_id=state.host_run_id or None,
+            mission_id=state.mission_id or None,
+        )
+
+    return emit
+
+
+def build_control_plane_tool_adapter(
+    gateway: ToolGateway,
+    *,
+    registry: ToolRegistry,
+    cancellation: ExecutionCancellation | None = None,
+) -> HostToolGatewayAdapter:
+    """Bind registry capability metadata to target-loop tool reuse safety."""
+
+    def parallel_safe(call: Mapping[str, Any]) -> bool:
+        tool_id = registry.resolve(str(call.get("tool_id") or ""))
+        if not registry.has(tool_id):
+            return False
+        spec = registry.get(tool_id)
+        return bool(spec.repeatable and not spec.mutates_target_state)
+
+    return HostToolGatewayAdapter(
+        gateway,
+        cancellation=cancellation,
+        parallel_safe=parallel_safe,
+    )
+
+
+def build_host_target_prompt_assembler(
+    catalog: AgentToolCapabilityCatalog,
+    *,
+    limit: int = 48,
+) -> HostTargetPromptAssembler:
+    """Build a run-stable function-tool surface from the capability catalog."""
+
+    rows = (
+        *catalog.bootstrap_tools,
+        *catalog.callable_tools,
+        *(
+            item
+            for item in catalog.external_mcp_tools
+            if item.callable
+        ),
+    )
+    priority_ids = {
+        "tool_search",
+        "tool_detail",
+        "tool_call",
+        "resource_read",
+        "prompt_get",
+        "online_search",
+        "run_history_search",
+        "skill_search",
+        "skill_suggest",
+        "skill_chain",
+        "skill_load",
+        "skill_unload",
+        "knowledge_search",
+        "agent_spawn",
+        "agent_wait",
+        "agent_send_message",
+        "agent_finish",
+    }
+    ordered_rows = sorted(
+        enumerate(rows),
+        key=lambda item: (
+            0 if item[1].tool_id in priority_ids else 1,
+            item[0],
+        ),
+    )
+    tools: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for _index, item in ordered_rows:
+        if not item.callable or item.tool_id in seen:
+            continue
+        seen.add(item.tool_id)
+        contract = [
+            item.usage_hint or item.notes or item.title,
+            f"capabilities={','.join(item.capabilities)}" if item.capabilities else "",
+            f"preconditions={','.join(item.preconditions)}" if item.preconditions else "",
+            f"evidence={','.join(item.evidence_shapes)}" if item.evidence_shapes else "",
+            "mutates_target_state" if item.mutates_target_state else "read_or_context_only",
+            f"auth={item.auth_requirement}",
+            f"risk={item.risk_level}",
+        ]
+        schema = dict(item.input_schema)
+        schema.setdefault("type", "object")
+        schema.setdefault("properties", {})
+        tools.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": provider_tool_function_name(item.tool_id),
+                    "description": " ".join(part for part in contract if part)[:1800],
+                    "parameters": schema,
+                },
+            }
+        )
+        if len(tools) >= max(1, int(limit)):
+            break
+    return HostTargetPromptAssembler(tools=tuple(tools))
+
+
+class ControlPlaneEvidenceVerifier:
+    """Replay Judge citations through the canonical evidence-ledger authority."""
+
+    def __init__(
+        self,
+        *,
+        read_bytes: Callable[[str], bytes | None] | None = None,
+    ) -> None:
+        self.read_bytes = read_bytes
+
+    def __call__(
+        self,
+        verdicts: tuple[dict[str, Any], ...],
+        state: HostTargetLoopState,
+    ) -> tuple[Iterable[Mapping[str, Any]], Mapping[str, Any]]:
+        index: dict[str, dict[str, str]] = {}
+        for evidence_id, record in state.evidence_index.items():
+            artifact_uri = str(record.get("artifact_uri") or "").strip()
+            artifact_hash = str(record.get("artifact_hash") or "").strip()
+            if evidence_id and artifact_uri:
+                index[evidence_id] = {
+                    "artifact_uri": artifact_uri,
+                    "artifact_hash": artifact_hash,
+                }
+        verified, report = verify_judgements(
+            verdicts,
+            index,
+            read_bytes=self.read_bytes,
+            # The model may only accept evidence it actually opened.  The
+            # proving loop records that read state in evidence_index.
+            read_evidence_ids=tuple(
+                evidence_id
+                for evidence_id, record in state.evidence_index.items()
+                if bool(record.get("agent_read"))
+            ),
+        )
+        return verified, report
+
+
+def build_control_plane_claim_judge(
+    provider: HostClaimProvider,
+    *,
+    read_bytes: Callable[[str], bytes | None] | None = None,
+) -> HostClaimJudgeAdapter:
+    """Compose an independent model Judge with replay and self-review gates."""
+
+    return HostClaimJudgeAdapter(
+        provider,
+        evidence_verifier=ControlPlaneEvidenceVerifier(read_bytes=read_bytes),
+        self_review_gate=apply_self_review_gate,
+    )

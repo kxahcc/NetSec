@@ -13,7 +13,7 @@ Every consumer must go through :func:`project_host_run_phase`.
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 BOOTSTRAP_PHASE = "host_context_bootstrap"
 
@@ -129,3 +129,61 @@ def settle_host_phase(
     if node_id:
         return node_id
     return str(fallback_phase or "").strip() or BOOTSTRAP_PHASE
+
+
+def project_host_event_phase(
+    events: Sequence[Any],
+    *,
+    run_id: str,
+    fallback: str = "",
+) -> str:
+    """Read the latest explicit Host phase from events belonging to one run.
+
+    Event payloads are the read model for the persistent Host loop while the
+    legacy 16-node graph is still present. Consumers must not read a Host
+    phase from an unrelated conversation event or from whichever root task
+    happens to be focused.
+    """
+
+    wanted_run = str(run_id or "").strip()
+    if not wanted_run:
+        return str(fallback or "").strip()
+    for event in reversed(events):
+        if not _event_for_host_run(event, wanted_run):
+            continue
+        body = _event_body(event)
+        metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+        state = body.get("state") if isinstance(body.get("state"), Mapping) else {}
+        for value in (
+            body.get("current_phase"),
+            body.get("phase_label"),
+            state.get("phase_label"),
+            metadata.get("host_stage_node"),
+            body.get("host_stage_node"),
+            body.get("node_id"),
+        ):
+            phase = str(value or "").strip()
+            if phase:
+                return phase
+    return str(fallback or "").strip()
+
+
+def _event_for_host_run(event: Any, run_id: str) -> bool:
+    body = _event_body(event)
+    explicit = str(
+        _field(event, "run_id")
+        or body.get("host_run_id")
+        or body.get("run_id")
+        or ""
+    )
+    if explicit == run_id:
+        return True
+    return run_id in str(body.get("task_id") or "")
+
+
+def _event_body(event: Any) -> Mapping[str, Any]:
+    payload = event.get("payload") if isinstance(event, Mapping) else getattr(event, "payload", None)
+    if not isinstance(payload, Mapping):
+        return {}
+    nested = payload.get("payload")
+    return nested if isinstance(nested, Mapping) else payload

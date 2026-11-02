@@ -23,7 +23,6 @@ export const NEXT_ACTION_SENTENCE_KEYS: Record<string, string> = {
   "continue the llm tool loop with compact observations.": "generated.platformNextActionLlmToolLoop",
   "emit a verdict for every channel: confirmed (proof ref + bound evidence), refuted (refuted_refs + negative evidence), or downgrade_to_evidence_only:<channel-id>:reason=<why>; do not skip any channel.": "task.nextSent.verdictForEveryChannel",
   "emit one judgement per pending channel: channel_id (or channel), class, status (accepted/needs_evidence/refuted/inconclusive), evidence (target-bound ids), and one reason. when the evidence is thin, say needs_evidence and name what is missing.": "task.nextSent.oneJudgementPerChannel",
-  "emit one work_order per handed-off channel naming the validation tool and required mode.": "task.nextSent.workOrderPerHandedOffChannel",
   "emit only the attack_paths json contract (path_id/title/chain/validation_sequence).": "task.next.emitFinalJsonContract",
   "emit only the validation_results json contract (verdict/evidence_ref_ids).": "task.next.emitFinalJsonContract",
   "enter steering guidance in the conversation and continue; it will be included in the next worker context.": "task.nextSent.enterSteeringAndContinue",

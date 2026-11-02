@@ -150,7 +150,6 @@ def test_a_stopped_pool_never_reaches_the_advance_and_a_driving_pool_does() -> N
         daemon._release_progress_stalled_tasks = lambda *a, **k: None
         daemon._watch_unclaimed_ready_tasks = lambda *a, **k: None
         daemon._watch_undrivable_closure_tasks = lambda *a, **k: None
-        daemon._dispatch_subagent_fanout = lambda *a, **k: None
         daemon._kick_off_unstarted_pool_graph = lambda *a, **k: None
         daemon._continue_authoritative_graphs = lambda *a, **k: calls.append("authoritative")
         daemon._continue_idle_host_graph = lambda *a, **k: calls.append("host")
@@ -192,7 +191,6 @@ def test_graph_kickoff_is_scheduled_without_blocking_claims(
     monkeypatch.setattr(daemon, "_release_progress_stalled_tasks", lambda *a, **k: None)
     monkeypatch.setattr(daemon, "_watch_unclaimed_ready_tasks", lambda *a, **k: None)
     monkeypatch.setattr(daemon, "_watch_undrivable_closure_tasks", lambda *a, **k: None)
-    monkeypatch.setattr(daemon, "_dispatch_subagent_fanout", lambda *a, **k: None)
     monkeypatch.setattr(daemon, "_continue_authoritative_graphs", lambda *a, **k: None)
     monkeypatch.setattr(daemon, "_continue_idle_host_graph", lambda *a, **k: None)
     monkeypatch.setattr(daemon, "_continue_idle_global_graph", lambda *a, **k: None)
@@ -217,7 +215,6 @@ def test_a_finished_run_with_an_off_pool_does_not_re_run_the_settle() -> None:
         daemon._release_progress_stalled_tasks = lambda *a, **k: None
         daemon._watch_unclaimed_ready_tasks = lambda *a, **k: None
         daemon._watch_undrivable_closure_tasks = lambda *a, **k: None
-        daemon._dispatch_subagent_fanout = lambda *a, **k: None
         daemon._dispatch_closure_work = lambda *a, **k: None
         daemon._finished_engagement_leftover_tasks = lambda *a, **k: ()
         daemon._settle_completed_engagement_pool = lambda *a, **k: calls.append("settle")

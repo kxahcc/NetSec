@@ -23,6 +23,7 @@ from netsec_v2_contracts import (
 )
 
 from .agent_runtime import AgentRuntimeSession, AgentRuntimeSnapshot, AgentRuntimeTask
+from .host_phase import project_host_event_phase
 from .mission_identity import (
     graph_run_id_for,
     graph_thread_id_for,
@@ -988,11 +989,17 @@ def build_mission_control_projection(
             conversation_count_by_mission.get(conversation.mission_id, 0) + 1
         )
     conversations = [
-        item.model_copy(update={"status": mission_status_by_id[item.mission_id]})
+        item.model_copy(
+            update={
+                "status": _product_conversation_status(
+                    item.status,
+                    mission_status_by_id[item.mission_id],
+                )
+            }
+        )
         if item.conversation_type is ConversationType.PRIMARY
         and item.mission_id in mission_status_by_id
         and conversation_count_by_mission.get(item.mission_id, 0) == 1
-        and item.status not in {MissionStatus.WAITING_USER, MissionStatus.PAUSED}
         else item
         for item in conversations
     ]
@@ -1234,6 +1241,15 @@ def _append_session_records(
                 updated_at=session.updated_at,
             )
         )
+        graph_current_node = (
+            project_host_event_phase(
+                events,
+                run_id=str(session.host_run_id or ""),
+                fallback=str(graph_payload.get("current_node") or (root_task.phase if root_task else "")),
+            )
+            if session.host_run_id
+            else str(graph_payload.get("current_node") or (root_task.phase if root_task else ""))
+        )
         graph_runs.append(
             AgentGraphRunRecord(
                 graph_run_id=graph_run_id,
@@ -1264,7 +1280,7 @@ def _append_session_records(
                 parent_graph_run_id=str((root_task.metadata if root_task else {}).get("source_graph_run_id") or "") or None,
                 parent_checkpoint_id=str((root_task.metadata if root_task else {}).get("fork_checkpoint_id") or "") or None,
                 host_run_id=session.host_run_id,
-                current_node=str(graph_payload.get("current_node") or (root_task.phase if root_task else "")) or None,
+                current_node=graph_current_node or None,
                 started_at=session.created_at,
                 completed_at=session.updated_at if session.status in {"completed", "failed"} else None,
                 created_at=session.created_at,
@@ -1414,6 +1430,34 @@ def _mission_status_from_graph_run(graph_run: AgentGraphRunRecord) -> MissionSta
         GraphRunStatus.COMPLETED: MissionStatus.COMPLETED,
         GraphRunStatus.FAILED: MissionStatus.FAILED,
     }.get(graph_run.status, MissionStatus.PLANNED)
+
+
+def _product_conversation_status(
+    conversation_status: MissionStatus,
+    mission_status: MissionStatus,
+) -> MissionStatus:
+    """Reconcile a mission's sole conversation with its aggregate objective.
+
+    Runtime pause/continue events used to remain sticky on the primary
+    conversation after the authoritative Host run was cancelled. A terminal
+    mission must win; otherwise a real Human Gate remains visible and a paused
+    mission cannot look active.
+    """
+
+    terminal = {
+        MissionStatus.COMPLETED,
+        MissionStatus.FAILED,
+        MissionStatus.CANCELLED,
+    }
+    if mission_status in terminal:
+        return mission_status
+    if conversation_status is MissionStatus.WAITING_USER:
+        return conversation_status
+    if mission_status is MissionStatus.WAITING_USER:
+        return mission_status
+    if mission_status is MissionStatus.PAUSED:
+        return mission_status
+    return conversation_status
 
 
 def _aggregate_mission_graph_status(graph_runs: tuple[AgentGraphRunRecord, ...]) -> MissionStatus:

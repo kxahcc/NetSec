@@ -14,6 +14,7 @@ import type {
 } from "../../types";
 import type { Localizer } from "./cockpitTypes";
 import { getSessionDisplayStatus, hasLiveTaskExecution } from "./session-control-capabilities";
+import { hostTargetGapLabel, hostTargetObligationLabel } from "../../product/host-target-session";
 
 export function CurrentTaskCard({
   L,
@@ -50,7 +51,14 @@ export function CurrentTaskCard({
   onLoadCockpit: () => void;
   onLoadEnvelope: (taskId?: string) => void;
 }) {
-  const phase = flowState?.current_phase || runtime?.current_phase || cockpit?.focus_task?.task?.phase || focusTask?.phase || focusTask?.worker_kind || "";
+  const phase =
+    cockpit?.host_phase ||
+    flowState?.current_phase ||
+    runtime?.current_phase ||
+    cockpit?.focus_task?.task?.phase ||
+    focusTask?.phase ||
+    focusTask?.worker_kind ||
+    "";
   const executing = hasLiveTaskExecution(focusTask, Boolean(cockpit?.focus_task?.has_active_lease));
   let status = getSessionDisplayStatus({
     session: selectedRuntimeSession,
@@ -58,6 +66,7 @@ export function CurrentTaskCard({
     waitingForUser: waitingCount > 0,
     cockpitHasActiveLease: Boolean(cockpit?.focus_task?.has_active_lease),
     missionStatus,
+    authoritativeStatus: cockpit?.product_status,
   });
   const terminalEventTypes = new Set(["report.generated", "stage1.summary", "host_run.completed"]);
   const activeEventTypes = new Set(["agent_runtime.task_created", "agent_runtime.task_leased", "agent_runtime.model_call_started", "agent_runtime.tool_call_started", "agent_runtime.host_stage_run_started"]);
@@ -101,6 +110,7 @@ export function CurrentTaskCard({
       )
     : L("settings.action.providerRouteMissing");
   const evidenceCount = cockpit?.evidence_count || focusTask?.evidence_refs?.length || 0;
+  const targetSession = cockpit?.target_session;
   const activeStageIndex = journeyStageIndex(phase, true, true);
   const stages = [
     { label: L("generated.plan"), workspace: "cockpit" },
@@ -128,6 +138,40 @@ export function CurrentTaskCard({
             <span><strong>{roleLabel(agentRole, L)}</strong>{L("generated.agent")}</span>
             <span><strong>{evidenceCount}</strong>{L("generated.evidence.fe46ceba")}</span>
           </div>
+          {targetSession ? (
+            <div className="task-handoff-batch">
+              <p className="task-handoff-batch-title">
+                {L("ui.targetSession")} · {compact(targetSession.target, 64)}
+              </p>
+              <div className="summary-strip">
+                <Badge tone={runtimeTaskTone(targetSession.status)}>{statusLabel(targetSession.status, L)}</Badge>
+                <span>{targetSession.open_obligation_count} {L("ui.openObligations")}</span>
+                <span>{targetSession.accepted_finding_count} {L("ui.acceptedFindings")}</span>
+                <span>{targetSession.evidence.length} {L("ui.targetEvidence")}</span>
+                <span>{targetSession.subagents.length} {L("ui.activeSubagents")}</span>
+              </div>
+              {targetSession.obligations.length ? (
+                <ul>
+                  {targetSession.obligations.slice(0, 3).map((obligation) => (
+                    <li key={obligation.claim_id}>
+                      <strong>{hostTargetObligationLabel(obligation.claim_class, obligation.claim_kind, L)}</strong>
+                      <span> · {statusLabel(obligation.status, L)} · </span>
+                      <span>
+                        {obligation.missing.length
+                          ? compact(
+                              obligation.missing
+                                .map((gap) => hostTargetGapLabel(gap, L))
+                                .join(", "),
+                              72,
+                            )
+                          : compact(obligation.target, 72)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
           <div className="current-next-action">
             <small>{L("generated.next")}</small>
             <p>

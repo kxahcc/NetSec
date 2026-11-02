@@ -26,44 +26,7 @@ import { compact, runtimeTaskTone } from "../../ui-format";
 import { formatDuration, formatTokenCount, nodeDisplayName, sanitizeMainCopy, toolDisplayName } from "../../components/agent-conversation-parts";
 import type { Localizer } from "./cockpitTypes";
 import { getSessionDisplayStatus, hasLiveTaskExecution } from "./session-control-capabilities";
-
-const VISIBLE_ACTIVITY_EVENTS = new Set([
-  "agent_runtime.task_created",
-  "agent_runtime.task_updated",
-  "agent_runtime.task_leased",
-  "agent_runtime.context_assembly_started",
-  "agent_runtime.context_assembly_completed",
-  "agent_runtime.context_assembly_failed",
-  "agent_runtime.task_released",
-  "agent_runtime.worker_context_planned",
-  "agent_runtime.production_service_handler_started",
-  "agent_runtime.production_service_handler_completed",
-  "agent_runtime.model_call_queued",
-  "agent_runtime.model_call_started",
-  "agent_runtime.model_call_completed",
-  "agent_runtime.model_call_failed",
-  "agent_runtime.tool_call_started",
-  "agent_runtime.tool_call_completed",
-  "agent_runtime.tool_call_failed",
-  "agent_runtime.tool_call_waiting_user",
-  "agent_runtime.worker_reported",
-  "agent_runtime.tool_loop_turn_recorded",
-  "agent_runtime.observation_feedback_recorded",
-  "agent_runtime.reflection.completed",
-  "agent_runtime.session_paused",
-  "agent_runtime.session_continued",
-  "agent_runtime.session_forked",
-  "agent_framework.graph_start_queued",
-  "agent_framework.graph_start_failed",
-  "agent_framework.graph_run",
-  "stage1.summary",
-  "knowledge.search.completed",
-  "skill.recommendation.completed",
-  "assets.ingested",
-  "web_surface.assessed",
-  "targets.selected",
-  "report.generated",
-]);
+import { VISIBLE_ACTIVITY_EVENT_SET } from "../../product/activity-event-types";
 
 export function AgentExecutionActivity({
   L,
@@ -96,6 +59,7 @@ export function AgentExecutionActivity({
     waitingForUser,
     cockpitHasActiveLease: hasActiveLease,
     missionStatus,
+    authoritativeStatus: cockpit?.product_status,
   });
   const terminalEventTypes = new Set(["report.generated", "stage1.summary", "host_run.completed"]);
   const activeEventTypes = new Set(["agent_runtime.task_created", "agent_runtime.task_leased", "agent_runtime.model_call_started", "agent_runtime.tool_call_started", "agent_runtime.host_stage_run_started"]);
@@ -117,7 +81,7 @@ export function AgentExecutionActivity({
   const failed = ["failed", "cancelled", "canceled"].includes(displayStatus);
   const completed = ["completed", "succeeded"].includes(displayStatus);
   const paused = displayStatus === "paused";
-  const phase = phaseLabel(task?.phase || task?.worker_kind || "", L);
+  const phase = phaseLabel(cockpit?.host_phase || task?.phase || task?.worker_kind || "", L);
   const latestTurn = cockpit?.latest_tool_loop || toolLoop?.latest_turn || toolLoop?.turns?.at(-1) || null;
   const latestToolCall = latestTurn?.tool_calls?.at(-1) || null;
   // The activity timeline is operator-facing: drop bookkeeping events that carry
@@ -133,7 +97,7 @@ export function AgentExecutionActivity({
     const seen = new Set<string>();
     const out: AgentEvent[] = [];
     for (const event of events.slice(-120)) {
-      if (!VISIBLE_ACTIVITY_EVENTS.has(event.event_type)) continue;
+      if (!VISIBLE_ACTIVITY_EVENT_SET.has(event.event_type)) continue;
       if (noise.has(event.event_type)) continue;
       const signature = `${event.event_type}|${activitySummary(event, L)}`;
       if (seen.has(signature)) continue;
@@ -221,7 +185,9 @@ export function AgentExecutionActivity({
       label: L("cockpit.activity.lastHeartbeat"),
       children: task?.lease?.heartbeat_at
         ? formatTime(task.lease.heartbeat_at)
-        : L("cockpit.activity.noLease"),
+        : completed || failed
+          ? statusLabel(displayStatus, L)
+          : L("cockpit.activity.noLease"),
     },
     {
       key: "next",
@@ -263,7 +229,15 @@ export function AgentExecutionActivity({
         {
           key: "waiting-for-activity",
           color: "gray",
-          content: <Typography.Text type="secondary">{L("cockpit.activity.noEvents")}</Typography.Text>,
+          content: (
+            <Typography.Text type="secondary">
+              {completed
+                ? L("cockpit.activity.noRecentFinished")
+                : failed
+                  ? L("cockpit.activity.noRecentFailed")
+                  : L("cockpit.activity.noEvents")}
+            </Typography.Text>
+          ),
         },
       ];
 

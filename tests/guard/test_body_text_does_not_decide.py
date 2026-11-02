@@ -76,6 +76,10 @@ TRIAGED: dict[str, str] = {
     "services/api/netsec_control_plane/app_helpers.py:::::": "parse",
     "services/api/netsec_control_plane/app_helpers.py:blockers": "parse",
     "services/api/netsec_control_plane/runner_helpers.py:://": "parse",
+    # proof-shape vocabulary and the platform's own contract blocker token
+    "services/api/netsec_control_plane/runner_helpers.py:callback": "parse",
+    "services/api/netsec_control_plane/runner_helpers.py:oob": "parse",
+    "services/api/netsec_control_plane/runner_helpers.py:stage1_prioritisation_missing": "parse",
     # the operator's own lab profile: which bounded probe to seed for a named module
     "services/api/netsec_control_plane/app_helpers.py:dom": "input",
     "services/api/netsec_control_plane/app_helpers.py:install": "input",

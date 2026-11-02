@@ -55,6 +55,25 @@ def test_a_refutation_without_a_counterexample_is_downgraded() -> None:
     assert "counterexample" in verified[0]["reason"]
 
 
+def test_absence_language_does_not_count_as_a_counterexample() -> None:
+    verified, report = verify_judgements(
+        [
+            _row(
+                counterexample=(
+                    "no differential was captured; the attempt failed before "
+                    "a controlled baseline could be recorded"
+                )
+            )
+        ],
+        INDEX,
+        read_bytes=_reader,
+        read_evidence_ids=None,
+    )
+
+    assert report["counterexample"] == 1
+    assert verified[0]["status"] == "needs_evidence"
+
+
 def test_a_refutation_with_its_counterexample_stays_refuted() -> None:
     verified, report = verify_judgements(
         [

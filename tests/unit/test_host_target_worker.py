@@ -1,0 +1,386 @@
+from __future__ import annotations
+
+import json
+import hashlib
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "agent"))
+
+from agent.llm.base import LLMResult  # noqa: E402
+from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
+from netsec_agent_framework.tool_gateway import ToolGatewayResult  # noqa: E402
+from netsec_control_plane import host_target_worker  # noqa: E402
+
+
+class _Client:
+    def __init__(self, state: HostTargetLoopState) -> None:
+        self.state = state
+        self.checkpoints: list[tuple[str, dict]] = []
+        self.model_calls: list[dict] = []
+
+    def get_json(self, path: str) -> dict:
+        return {"state": self.state.model_dump(mode="json")}
+
+    def post_json(self, path: str, payload: dict) -> dict:
+        if not isinstance(payload.get("state"), dict):
+            self.model_calls.append(dict(payload))
+            return {"event_id": f"evt-model-{len(self.model_calls)}"}
+        self.checkpoints.append((str(payload.get("node_id") or ""), payload["state"]))
+        self.state = HostTargetLoopState.model_validate(payload["state"])
+        return {"event_id": f"evt-{len(self.checkpoints)}"}
+
+
+class _Provider:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def chat(self, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            return LLMResult(
+                raw={},
+                message={"role": "assistant", "content": "Probe the target."},
+                tool_calls=(
+                    {
+                        "id": "call-1",
+                        "function": {
+                            "name": "curl_http_probe",
+                            "arguments": json.dumps({"url": "http://target.test/"}),
+                        },
+                    },
+                ),
+                usage={"prompt_tokens": 100, "cached_prompt_tokens": 80},
+            )
+        if self.calls == 2:
+            return LLMResult(
+                raw={},
+                message={
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "decision": "submit_claims",
+                            "claim_submissions": [
+                                {
+                                    "obligation_id": "obligation:hyp-1",
+                                    "evidence_ref": "ev-1",
+                                }
+                            ],
+                        }
+                    ),
+                },
+                tool_calls=(),
+                usage={"prompt_tokens": 80, "cached_prompt_tokens": 70},
+            )
+        if self.calls == 3:
+            return LLMResult(
+                raw={},
+                message={
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "verdicts": [
+                                {
+                                    "obligation_id": "obligation:hyp-1",
+                                    "status": "accepted",
+                                    "evidence_ref": "ev-1",
+                                    "evidence_refs": ["ev-1"],
+                                    "reason": "target response proves the claim",
+                                    "self_review": {
+                                        "counter_hypothesis": "A generic response explains the bytes.",
+                                        "ruled_out": True,
+                                    },
+                                }
+                            ]
+                        }
+                    ),
+                },
+                tool_calls=(),
+                usage={"prompt_tokens": 60, "cached_prompt_tokens": 50},
+            )
+        return LLMResult(
+            raw={},
+            message={"role": "assistant", "content": json.dumps({"decision": "finish"})},
+            tool_calls=(),
+            usage={"prompt_tokens": 40, "cached_prompt_tokens": 35},
+        )
+
+
+class _Gateway:
+    def __init__(
+        self,
+        *args,
+        artifact_uri: str,
+        artifact_hash: str,
+        **kwargs,
+    ) -> None:
+        self.calls = []
+        self.artifact_uri = artifact_uri
+        self.artifact_hash = artifact_hash
+
+    def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+        self.calls.append((tool_id, arguments))
+        return ToolGatewayResult(
+            tool_id=tool_id,
+            status="completed",
+            payload={"status": 200},
+            evidence_refs=("ev-1",),
+            request_arguments=arguments,
+            envelope={"envelope_id": "env-1"},
+            evidence_records=(
+                {
+                    "evidence_id": "ev-1",
+                    "artifact_uri": self.artifact_uri,
+                    "artifact_hash": self.artifact_hash,
+                    "agent_read": True,
+                },
+            ),
+        )
+
+
+class _Registry:
+    def resolve(self, value: str) -> str:
+        return value
+
+    def has(self, value: str) -> bool:
+        return True
+
+    def get(self, value: str):
+        return SimpleNamespace(repeatable=True, mutates_target_state=False)
+
+
+def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-1",
+        host_run_id="run-1",
+        target="http://target.test/",
+        turn_index=18,
+        budget={"max_turns": 32},
+    )
+
+    assert host_target_worker._session_turn_limit(state, fallback=8) == 32
+
+
+def test_failed_target_loop_also_closes_the_host_run() -> None:
+    class _Client:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {}
+
+    client = _Client()
+    result = host_target_worker.HostTargetLoopResult(
+        status="failed",
+        state=HostTargetLoopState(
+            engagement_id="eng-1",
+            host_run_id="run-1",
+            target="http://target.test/",
+        ),
+        reason="model_contract_repair_exhausted",
+    )
+
+    host_target_worker.complete_host_target_session(
+        client=client,
+        task={"engagement_id": "eng-1", "host_run_id": "run-1"},
+        result=result,
+    )
+
+    assert client.posts[0][0].endswith("/target-loop:complete")
+    assert client.posts[0][1]["status"] == "failed"
+
+
+def test_tool_call_turn_keeps_model_state_updates_from_structured_content() -> None:
+    result = LLMResult(
+        raw={},
+        message={
+            "role": "assistant",
+            "content": json.dumps(
+                {
+                    "phase_label": "validate",
+                    "hypothesis_updates": [
+                        {"id": "hyp-1", "status": "testing"}
+                    ],
+                }
+            ),
+        },
+        tool_calls=(
+            {
+                "id": "call-1",
+                "function": {
+                    "name": "curl_http_probe",
+                    "arguments": json.dumps({"url": "http://target.test/"}),
+                },
+            },
+        ),
+        usage={"prompt_tokens": 10},
+    )
+
+    turn = host_target_worker._decision_from_provider_result(result)
+
+    assert turn["decision"] == "execute_tools"
+    assert turn["phase_label"] == "validate"
+    assert turn["hypothesis_updates"] == [{"id": "hyp-1", "status": "testing"}]
+    assert turn["tool_calls"][0]["tool_id"] == "curl_http_probe"
+
+
+def test_dynamic_tool_wrapper_uses_the_nested_capability_for_parallel_safety() -> None:
+    class _NestedRegistry:
+        def resolve(self, value: str) -> str:
+            return value
+
+        def has(self, value: str) -> bool:
+            return value in {"tool_call", "write_target"}
+
+        def get(self, value: str):
+            if value == "tool_call":
+                return SimpleNamespace(
+                    repeatable=True,
+                    mutates_target_state=False,
+                    auth_requirement="none",
+                )
+            return SimpleNamespace(
+                repeatable=True,
+                mutates_target_state=True,
+                auth_requirement="none",
+            )
+
+    assert not host_target_worker._parallel_safe_tool(
+        _NestedRegistry(),
+        {
+            "tool_id": "tool_call",
+            "arguments": {
+                "tool_id": "write_target",
+                "arguments": {"value": "changed"},
+            },
+        },
+    )
+
+
+def test_judge_prompt_prioritizes_and_includes_the_cited_evidence_content() -> None:
+    evidence_index = {
+        f"ev-{index}": {
+            "evidence_id": f"ev-{index}",
+            "artifact_uri": f"/tmp/ev-{index}.json",
+            "artifact_hash": f"sha256:{index}",
+            "agent_read": True,
+        }
+        for index in range(120)
+    }
+    evidence_index["ev-119"]["agent_read"] = True
+    state = HostTargetLoopState(
+        engagement_id="eng-1",
+        host_run_id="run-1",
+        target="http://target.test/",
+        evidence_index=evidence_index,
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "claim_class": "custom_mechanism",
+                "claim": "Target-specific effect",
+                "target": "http://target.test/item",
+                "evidence_criteria": ["paired_response"],
+            }
+        },
+    )
+
+    messages = host_target_worker._judge_messages(
+        (
+            {
+                "obligation_id": "obligation:custom",
+                "evidence_refs": ["ev-119"],
+            },
+        ),
+        state,
+        read_bytes=lambda uri: b"proof marker\n" if uri.endswith("ev-119.json") else None,
+    )
+    payload = json.loads(messages[1]["content"])
+
+    assert payload["cited_evidence_ids"] == ["ev-119"]
+    assert "ev-119" in payload["evidence"]
+    assert payload["evidence"]["ev-119"]["content_preview"] == "proof marker\n"
+    assert payload["claim_obligations"][0]["claim_class"] == "custom_mechanism"
+    assert payload["claim_obligations"][0]["evidence_criteria"] == [
+        "paired_response"
+    ]
+
+
+def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-1",
+        mission_id="mission-1",
+        host_run_id="run-1",
+        target="http://target.test/",
+        obligations={
+            "obligation:hyp-1": {
+                "id": "obligation:hyp-1",
+                "status": "pending",
+            }
+        },
+    )
+    client = _Client(state)
+    provider = _Provider()
+    artifact = tmp_path / "ev-1.json"
+    artifact.write_bytes(b'{"status":200}')
+    artifact_hash = "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest()
+    monkeypatch.setattr(
+        host_target_worker,
+        "ToolRuntimeCallableGateway",
+        lambda *args, **kwargs: _Gateway(
+            *args,
+            artifact_uri=str(artifact),
+            artifact_hash=artifact_hash,
+            **kwargs,
+        ),
+    )
+    runtime = SimpleNamespace(
+        registry=_Registry(),
+        _call_tool_runtime=lambda tool_id, arguments: None,
+        _native_tool_cancellation=None,
+    )
+
+    result = host_target_worker.run_host_target_session(
+        client=client,
+        config=SimpleNamespace(engagement_id="eng-1", actor_id="unit-test"),
+        task={"engagement_id": "eng-1", "host_run_id": "run-1"},
+        envelope={},
+        runtime=runtime,
+        provider=provider,
+        provider_meta={"temperature": 0.2},
+        tools=(
+            {
+                "type": "function",
+                "function": {
+                    "name": "curl_http_probe",
+                    "description": "Issue an HTTP request.",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+        ),
+        max_turns=8,
+    )
+
+    assert result.status == "finished", (
+        f"{result.reason}: {result.state.judge_feedback}: "
+        f"{result.state.evidence_index}"
+    )
+    assert result.state.obligations["obligation:hyp-1"]["status"] == "accepted"
+    assert result.state.evidence_refs == ["ev-1"]
+    assert provider.calls == 4
+    assert client.checkpoints[-1][0] == "finish"
+    assert result.state.model_usage["calls"] == 4
+    assert result.state.model_usage["prompt_tokens"] == 280
+    assert len(client.model_calls) == 4
+    assert [row["metadata"]["purpose"] for row in client.model_calls].count(
+        "claim_judge"
+    ) == 1

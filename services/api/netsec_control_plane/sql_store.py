@@ -74,7 +74,7 @@ from .store import (
     _utc_now,
 )
 
-SCHEMA_VERSION = "netsec-control-plane/7"
+SCHEMA_VERSION = "netsec-control-plane/8"
 
 metadata = MetaData()
 
@@ -145,6 +145,16 @@ host_runs = Table(
     Column("status", String(64), nullable=False),
     Column("host_run", JSON, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    PrimaryKeyConstraint("engagement_id", "run_id"),
+)
+
+host_target_states = Table(
+    "control_plane_host_target_states",
+    metadata,
+    Column("engagement_id", String(128), nullable=False),
+    Column("run_id", String(180), nullable=False),
+    Column("state", JSON, nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     PrimaryKeyConstraint("engagement_id", "run_id"),
 )
@@ -302,6 +312,7 @@ class SqlControlPlaneStore:
                 "netsec-control-plane/4",
                 "netsec-control-plane/5",
                 "netsec-control-plane/6",
+                "netsec-control-plane/7",
             }:
                 _migrate_schema(conn, current_version)
                 conn.execute(
@@ -462,6 +473,11 @@ class SqlControlPlaneStore:
             host_run_count = conn.execute(
                 delete(host_runs).where(host_runs.c.engagement_id == engagement_id)
             ).rowcount or 0
+            conn.execute(
+                delete(host_target_states).where(
+                    host_target_states.c.engagement_id == engagement_id
+                )
+            )
             web_assessment_count = conn.execute(
                 delete(web_assessments).where(web_assessments.c.engagement_id == engagement_id)
             ).rowcount or 0
@@ -1310,6 +1326,62 @@ class SqlControlPlaneStore:
                 )
             ).scalars()
             return tuple(HostRunRecord.model_validate(row) for row in rows)
+
+    def save_host_target_state(
+        self,
+        engagement_id: str,
+        run_id: str,
+        state: dict[str, Any],
+    ) -> None:
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            if not self._host_run_exists(conn, engagement_id, run_id):
+                raise ContractViolation(f"unknown host run {run_id}")
+            existing = conn.execute(
+                select(host_target_states.c.run_id).where(
+                    host_target_states.c.engagement_id == engagement_id,
+                    host_target_states.c.run_id == run_id,
+                )
+            ).scalar_one_or_none()
+            values = {
+                "state": dict(state),
+                "updated_at": _utc_now(),
+            }
+            if existing is None:
+                conn.execute(
+                    host_target_states.insert().values(
+                        engagement_id=engagement_id,
+                        run_id=run_id,
+                        **values,
+                    )
+                )
+            else:
+                conn.execute(
+                    update(host_target_states)
+                    .where(
+                        host_target_states.c.engagement_id == engagement_id,
+                        host_target_states.c.run_id == run_id,
+                    )
+                    .values(**values)
+                )
+        self._mutation_version += 1
+
+    def get_host_target_state(
+        self,
+        engagement_id: str,
+        run_id: str,
+    ) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            self._get_engagement(conn, engagement_id)
+            if not self._host_run_exists(conn, engagement_id, run_id):
+                raise ContractViolation(f"unknown host run {run_id}")
+            value = conn.execute(
+                select(host_target_states.c.state).where(
+                    host_target_states.c.engagement_id == engagement_id,
+                    host_target_states.c.run_id == run_id,
+                )
+            ).scalar_one_or_none()
+        return dict(value) if isinstance(value, dict) else None
 
     def _engagement_exists(self, conn: Connection, engagement_id: str) -> bool:
         return (

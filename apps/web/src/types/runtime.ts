@@ -493,7 +493,7 @@ export interface AgentRuntimeWorkerPoolStatusResponse {
   blocker_count: number;
   next_action: string;
   recovery_recommendations: string[];
-  snapshot: AgentRuntimeSnapshot;
+  snapshot?: AgentRuntimeSnapshot | null;
 }
 
 export interface AgentRuntimeWorkerPoolUpdateRequest {

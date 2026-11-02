@@ -42,6 +42,12 @@ def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
         "purpose": _line(row.get("usage_hint"), row.get("notes"), row.get("description")),
         "tool_group": str(row.get("tool_group") or row.get("category") or ""),
         "risk_level": str(row.get("risk_level") or ""),
+        "capabilities": list(row.get("capabilities") or [])[:16],
+        "preconditions": list(row.get("preconditions") or [])[:12],
+        "evidence_shapes": list(row.get("evidence_shapes") or [])[:12],
+        "mutates_target_state": bool(row.get("mutates_target_state", False)),
+        "repeatable": bool(row.get("repeatable", True)),
+        "auth_requirement": str(row.get("auth_requirement") or "none"),
         "callable": bool(row.get("callable", True)),
         "requires_approval": bool(
             row.get("requires_human_gate")
@@ -378,6 +384,12 @@ class _AgentGraphToolMixin:
                         "metadata": {
                             "spawned_by": current_agent_id,
                             "spawn_reason": str(arguments.get("reason") or ""),
+                            "obligation_id": str(arguments.get("obligation_id") or ""),
+                            "evidence_contract": [
+                                str(item)
+                                for item in (arguments.get("evidence_contract") or ())
+                                if str(item).strip()
+                            ][:12],
                             "parent_context": parent_context,
                         },
                     },
@@ -1149,6 +1161,10 @@ class _ToolInspectionMixin:
                         "mcp_name",
                         "external_mcp_server_id",
                         "server_id",
+                        "capabilities",
+                        "preconditions",
+                        "evidence_shapes",
+                        "auth_requirement",
                     )
                 ).lower()
                 score = sum(3 if term in str(item.get("tool_id") or "").lower() else 1 for term in terms if term in haystack)

@@ -598,8 +598,6 @@ class AgentWorkerDaemon:
         # Deterministic per-channel subagent fan-out throttle.  The plan itself
         # is idempotent (dispatched categories are read back from the events),
         # so this only stops a poll storm from re-planning every 10 seconds.
-        self._fanout_dispatch_at: dict[str, float] = {}
-        self._FANOUT_DISPATCH_INTERVAL = 120.0
         # Paused/disabled worker pools are short-circuited for a full TTL so
         # the daemon does not hammer archived engagements every poll cycle.
         self._last_pool_policy: dict[str, tuple[bool, bool, float]] = {}
@@ -1976,9 +1974,6 @@ class AgentWorkerDaemon:
             self._watch_undrivable_closure_tasks(
                 client, engagement_id=engagement_id, tasks=poll_tasks
             )
-            self._dispatch_subagent_fanout(
-                client, engagement_id=engagement_id, tasks=poll_tasks
-            )
             if structurally_finished:
                 # A structurally finished project is never auto-advanced.  It
                 # may still dispatch report_writer (idempotent fallback) and
@@ -2746,6 +2741,7 @@ class AgentWorkerDaemon:
             for row in rows
             if isinstance(row, dict)
             and bool((row.get("metadata") or {}).get("host_stage_run_agent"))
+            and not bool((row.get("metadata") or {}).get("host_target_loop"))
             and str(row.get("status") or "").strip().lower() in terminal
             and str(row.get("host_run_id") or "").strip()
         }
@@ -3309,81 +3305,6 @@ class AgentWorkerDaemon:
                 continue
             self._dispatch_report_writer_task(client, engagement_id=engagement_id, task=task)
             return
-
-    _FANOUT_VALIDATION_NODES = frozenset(
-        {
-            "l3_safe_validation",
-            "command_primitive_verification",
-            "l4_control_validation",
-            "l5_impact_validation",
-        }
-    )
-
-    def _dispatch_subagent_fanout(
-        self,
-        client: Any,
-        *,
-        engagement_id: str,
-        tasks: Any,
-    ) -> None:
-        """Fan out per-channel validators while a Host validation node is live.
-
-        The control plane has always been able to *plan* a deterministic
-        coverage fan-out (``/engagements/{id}/subagent-fanout:plan`` groups
-        unresolved fan-out-worthy channels by category and renders payloads for
-        the canonical ``/agent-graph/agents`` spawn route), but nothing in
-        production ever called it -- so ``subagent_spawned`` was 0 on r8 and r9
-        while several independent channels were being validated serially.  The
-        daemon is the production driver, so it now plans and dispatches through
-        the same route the model's ``agent_spawn`` tool uses; no second executor
-        is introduced and the plan stays idempotent (already-dispatched
-        categories are read back from the event stream).
-        """
-
-        run_agent_task_id = ""
-        active_nodes: set[str] = set()
-        for row in _rows_of(tasks):
-            metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-            status = str(row.get("status") or "").strip().lower()
-            if metadata.get("host_stage_run_agent") and str(row.get("host_run_id") or ""):
-                run_agent_task_id = str(row.get("task_id") or "") or run_agent_task_id
-            node = str(metadata.get("host_stage_node") or "").strip().lower()
-            if node and status in {"ready", "running", "leased", "claimed"}:
-                active_nodes.add(node)
-        if not active_nodes & self._FANOUT_VALIDATION_NODES:
-            return
-        now = time.monotonic()
-        if now - self._fanout_dispatch_at.get(engagement_id, 0.0) < self._FANOUT_DISPATCH_INTERVAL:
-            return
-        self._fanout_dispatch_at[engagement_id] = now
-        query = f"?parent_agent_id={quote(run_agent_task_id, safe='')}" if run_agent_task_id else ""
-        try:
-            plan = client.post_json(
-                f"/engagements/{quote(engagement_id, safe='')}/subagent-fanout:plan{query}",
-                {},
-            )
-        except Exception:  # noqa: BLE001 - fan-out is an accelerator, never a blocker.
-            return
-        requests = plan.get("requests") if isinstance(plan, dict) else None
-        if not isinstance(requests, list) or not requests:
-            return
-        spawned = 0
-        for request in requests[:6]:
-            if not isinstance(request, dict):
-                continue
-            try:
-                client.post_json(
-                    f"/engagements/{quote(engagement_id, safe='')}/agent-graph/agents",
-                    request,
-                )
-                spawned += 1
-            except Exception:  # noqa: BLE001 - one failed spawn must not stop the rest.
-                continue
-        if spawned:
-            print(
-                f"[daemon] coverage fan-out dispatched {spawned} validator(s) for {engagement_id}",
-                flush=True,
-            )
 
     def _watch_undrivable_closure_tasks(
         self,
@@ -4285,6 +4206,8 @@ def _runtime_task_metadata(task: dict[str, Any]) -> dict[str, Any]:
 
 def _is_host_graph_runtime_task(task: dict[str, Any]) -> bool:
     metadata = _runtime_task_metadata(task)
+    if metadata.get("host_target_loop"):
+        return False
     if bool(str(metadata.get("host_stage_node") or "").strip()):
         return True
     # 1.3A: the run-agent task reports with host_stage_node mirroring the

@@ -233,6 +233,7 @@ export interface AgentRuntimeSessionCockpitResponse {
   child_tasks: AgentRuntimeTask[];
   latest_tool_loop?: AgentToolLoopTurnRecord | null;
   latest_observation_feedback?: AgentRuntimeSessionCockpitObservationFeedback | null;
+  target_session?: AgentRuntimeTargetSessionProjection | null;
   worker_pool: AgentRuntimeSessionCockpitWorkerPoolSummary;
   runners: AgentRuntimeWorkerPoolRunnerRecord[];
   actions: AgentActionCandidate[];
@@ -240,6 +241,10 @@ export interface AgentRuntimeSessionCockpitResponse {
   context_connectors: AgentRuntimeSessionCockpitContextConnectors;
   navigation_targets: AgentRuntimeSessionCockpitNavigationTarget[];
   next_action: string;
+  host_phase: string;
+  phase_source: string;
+  product_status: string;
+  status_source: string;
   warnings: string[];
   evidence_count: number;
   report_id: string;
@@ -247,6 +252,86 @@ export interface AgentRuntimeSessionCockpitResponse {
   event_count: number;
   metrics: Record<string, number | string | boolean>;
   snapshot: AgentRuntimeSnapshot;
+}
+
+export interface AgentRuntimeTargetSessionProjection {
+  schema_version: "netsec.host_target_session_projection/1";
+  engagement_id: string;
+  host_run_id: string;
+  target: string;
+  status: string;
+  phase: string;
+  risk_mode: string;
+  scope_snapshot_id: string;
+  registered_obligation_count: number;
+  accepted_finding_count: number;
+  open_obligation_count: number;
+  hypotheses: AgentRuntimeTargetHypothesis[];
+  obligations: AgentRuntimeTargetObligation[];
+  evidence: AgentRuntimeTargetEvidence[];
+  experiments: AgentRuntimeTargetExperiment[];
+  subagents: AgentRuntimeTargetSubagent[];
+  budget: AgentRuntimeTargetBudget;
+  gaps: string[];
+}
+
+export interface AgentRuntimeTargetHypothesis {
+  hypothesis_id: string;
+  claim_class: string;
+  statement: string;
+  status: string;
+  evidence_refs: string[];
+}
+
+export interface AgentRuntimeTargetObligation {
+  claim_id: string;
+  claim_class: string;
+  claim_kind: string;
+  target: string;
+  status: string;
+  evidence_refs: string[];
+  missing: string[];
+  reason: string;
+}
+
+export interface AgentRuntimeTargetEvidence {
+  evidence_id: string;
+  event_id: string;
+  event_type: string;
+  observed_at: string;
+  tool_id: string;
+  artifact_uri: string;
+}
+
+export interface AgentRuntimeTargetExperiment {
+  event_id: string;
+  task_id: string;
+  status: string;
+  summary: string;
+  tool_call_count: number;
+  evidence_refs: string[];
+  created_at: string;
+}
+
+export interface AgentRuntimeTargetSubagent {
+  agent_id: string;
+  task_id: string;
+  parent_task_id: string;
+  name: string;
+  status: string;
+  objective: string;
+  obligation_id: string;
+}
+
+export interface AgentRuntimeTargetBudget {
+  model_calls: number;
+  tool_calls: number;
+  prompt_tokens: number;
+  cached_prompt_tokens: number;
+  uncached_prompt_tokens: number;
+  completion_tokens: number;
+  cache_hit_rate: number;
+  cost_usd: number;
 }
 
 export interface AgentRuntimePlanRequest {

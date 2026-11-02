@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any, Iterable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -46,6 +47,9 @@ from .claim_registry import (
 #: ledger is the module most consumers already import it from; a second list
 #: somewhere else is how "one class silently stops confirming" starts.
 from .class_vocabulary import (  # noqa: F401 - is_vulnerability_class re-exported
+    CLASS_ALIASES,
+    VULNERABILITY_CLASS_VOCABULARY,
+    class_alias,
     is_surface_category,
     is_vulnerability_class,
     normalize_class_token,
@@ -414,6 +418,16 @@ def infer_claim_kind(
 
     explicit = str(item.get("claim_kind") or item.get("kind") or "").strip().lower()
     if explicit in CLAIM_KINDS:
+        declared_token = normalize_class_token(declared_class)
+        if (
+            explicit == CLAIM_KIND_OBSERVATION
+            and declared_token
+            and is_vulnerability_class(declared_token)
+            and shape not in _OBSERVATION_SHAPES
+        ):
+            return CLAIM_KIND_FINDING
+        if explicit == CLAIM_KIND_FINDING and is_surface_category(declared_token):
+            return CLAIM_KIND_OBSERVATION
         return explicit
     if str(item.get("coverage_unit") or "").strip() or explicit == "coverage":
         return CLAIM_KIND_COVERAGE
@@ -471,16 +485,14 @@ def _counterexample_of(item: Mapping[str, Any]) -> dict[str, Any] | None:
 
     for key in ("counterexample", "reproducible_counterexample", "falsified_by"):
         value = item.get(key)
-        if isinstance(value, Mapping):
-            if value:
-                return dict(value)
+        if not counterexample_is_reproducible(value):
             continue
+        if isinstance(value, Mapping):
+            return dict(value)
         if isinstance(value, (list, tuple)):
             text = "; ".join(str(entry).strip() for entry in value if str(entry).strip())
-            if text:
-                return {"description": text[:600]}
-            continue
-        if isinstance(value, str) and value.strip():
+            return {"description": text[:600]}
+        if isinstance(value, str):
             return {"description": value.strip()[:600]}
     return None
 
@@ -488,32 +500,121 @@ def _counterexample_of(item: Mapping[str, Any]) -> dict[str, Any] | None:
 def _has_counterexample(item: Mapping[str, Any]) -> bool:
     for key in ("counterexample", "reproducible_counterexample", "falsified_by"):
         value = item.get(key)
-        # A structured counterexample is the strongest form of the claim, and it used
-        # to be invisible here (only str/list were read), so a producer that spelled
-        # out the counterexample as an object was told it had not given one.
-        if isinstance(value, Mapping) and value:
+        if counterexample_is_reproducible(value):
             return True
-        if isinstance(value, str) and value.strip():
+    return False
+
+
+def counterexample_is_reproducible(value: Any) -> bool:
+    """Whether a refutation names an observable experiment, not an evidence gap.
+
+    ``refuted`` means the hypothesis was falsified.  "No differential was
+    captured", "the attempt failed before validation" and "no error appeared"
+    are missing-evidence statements and must remain ``inconclusive``.
+    """
+
+    if isinstance(value, Mapping):
+        if value.get("reproducible") is False or value.get("falsified") is False:
+            return False
+        structured = {
+            "evidence_ref",
+            "evidence_refs",
+            "artifact",
+            "artifacts",
+            "artifact_uri",
+            "baseline",
+            "baseline_ref",
+            "control",
+            "control_ref",
+            "observed_result",
+            "result",
+            "steps",
+            "command",
+            "request",
+        }
+        if structured.intersection(value):
             return True
-        if isinstance(value, (list, tuple)) and any(str(entry).strip() for entry in value):
-            return True
-    text = " ".join(
-        str(item.get(key) or "")
-        for key in ("reason", "summary", "judgement", "notes")
-    ).lower()
-    return any(
-        marker in text
-        for marker in (
-            "baseline also",
-            "without the payload",
-            "counterexample",
-            "same response without",
-            "already public",
-        )
+        value = value.get("description") or value.get("reason") or value.get("summary")
+    if isinstance(value, (list, tuple)):
+        value = "; ".join(str(entry).strip() for entry in value if str(entry).strip())
+    text = str(value or "").strip().lower()
+    if not text:
+        return False
+    positive = (
+        "baseline response is identical without",
+        "same response without",
+        "both requests returned",
+        "control request returned",
+        "without the payload",
+        "already public",
+        "reproduced",
+        "reproducible",
+        "ruled out",
     )
+    if any(marker in text for marker in positive):
+        return True
+    missing = (
+        "no differential",
+        "no response-bound differential",
+        "no control response",
+        "no browser execution",
+        "no html",
+        "no request",
+        "no bypass payload",
+        "no non-executing control",
+        "no 403",
+        "not verified",
+        "not decided",
+        "not measured",
+        "not exercised",
+        "not re-read",
+        "not captured",
+        "not recorded",
+        "not present",
+        "no error",
+        "no error text",
+        "no dbms error",
+        "no timing",
+        "no divergence",
+        "absence of evidence",
+        "absence",
+        "not proven",
+        "were not proven",
+        "not reproduced",
+        "failed before",
+        "failed to reproduce",
+        "never executed",
+        "never verified",
+        "n/a",
+        "需要",
+        "尚未",
+        "未取得",
+        "未完成",
+        "未观测",
+        "未回读",
+        "未验证",
+        "未执行",
+        "缺少",
+        "无法把",
+        "不能否定",
+        "不能确认",
+        "仍属候选",
+        "均未",
+        "not attempted",
+        "unknown",
+        "no response",
+        "no evidence",
+        "nothing appeared",
+    )
+    return not any(marker in text for marker in missing)
 
 
-def claim_id_for(item: Mapping[str, Any], *, task_id: str = "") -> str:
+def claim_id_for(
+    item: Mapping[str, Any],
+    *,
+    task_id: str = "",
+    resolved_target: str = "",
+) -> str:
     """Stable claim identity, independent of any target-specific naming."""
 
     # ``channel`` is the alias the judge contract itself offers for
@@ -525,6 +626,27 @@ def claim_id_for(item: Mapping[str, Any], *, task_id: str = "") -> str:
         value = str(item.get(key) or "").strip()
         if value:
             return value
+    class_token = ""
+    for key in ("category", "vulnerability_class", "class", "cwe"):
+        value = str(item.get(key) or "").strip()
+        if value:
+            class_token = class_alias(value)
+            break
+    target = str(
+        resolved_target
+        or item.get("target")
+        or item.get("url")
+        or item.get("endpoint")
+        or ""
+    ).strip()
+    if class_token and target and is_vulnerability_class(class_token):
+        return semantic_claim_id(
+            claim_class=class_token,
+            target=target,
+            method=str(item.get("method") or ""),
+            location=str(item.get("location") or ""),
+            parameter=str(item.get("parameter") or item.get("param") or ""),
+        )
     subject = " ".join(
         str(item.get(key) or "")
         for key in ("claim", "judgement", "summary", "objective")
@@ -532,6 +654,31 @@ def claim_id_for(item: Mapping[str, Any], *, task_id: str = "") -> str:
     if not subject:
         subject = ",".join(_refs_of(item))
     digest = hashlib.sha256(f"{task_id}|{subject}".encode("utf-8")).hexdigest()[:16]
+    return f"claim_{digest}"
+
+
+def semantic_claim_id(
+    *,
+    claim_class: str,
+    target: str,
+    method: str = "",
+    location: str = "",
+    parameter: str = "",
+) -> str:
+    class_token = class_alias(claim_class)
+    normalized_target = str(target or "").strip()
+    if not class_token or not normalized_target:
+        return ""
+    identity = {
+        "class": class_token,
+        "target": normalized_target,
+        "method": str(method or "").strip().upper(),
+        "location": str(location or "").strip().lower(),
+        "parameter": str(parameter or "").strip(),
+    }
+    digest = hashlib.sha256(
+        json.dumps(identity, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
     return f"claim_{digest}"
 
 
@@ -727,7 +874,11 @@ def _evidence_target_index(events: Iterable[Any]) -> dict[str, str]:
 
     index: dict[str, str] = {}
     for event in events or ():
-        payload = getattr(event, "payload", None)
+        payload = (
+            getattr(event, "payload", None)
+            if not isinstance(event, Mapping)
+            else event.get("payload")
+        )
         if not isinstance(payload, Mapping):
             continue
         bodies = [payload]
@@ -735,6 +886,14 @@ def _evidence_target_index(events: Iterable[Any]) -> dict[str, str]:
         if isinstance(inner, Mapping):
             bodies.append(inner)
         for body in bodies:
+            call_targets = {
+                str(call.get("result_envelope_id") or "").strip(): _target_from_arguments(
+                    call.get("arguments")
+                )
+                for call in body.get("tool_calls") or ()
+                if isinstance(call, Mapping)
+                and str(call.get("result_envelope_id") or "").strip()
+            }
             for ref in _iter_evidence_refs(body):
                 evidence_id = str(ref.get("evidence_id") or "").strip()
                 if not evidence_id or evidence_id in index:
@@ -742,7 +901,45 @@ def _evidence_target_index(events: Iterable[Any]) -> dict[str, str]:
                 text = _binding_text(ref.get("target_binding"))
                 if text:
                     index[evidence_id] = text
+            for envelope in body.get("tool_result_envelopes") or ():
+                if not isinstance(envelope, Mapping):
+                    continue
+                envelope_target = _binding_text(envelope.get("target_binding"))
+                if not envelope_target:
+                    envelope_target = _target_from_arguments(
+                        envelope.get("request_arguments")
+                    )
+                if not envelope_target:
+                    envelope_target = call_targets.get(
+                        str(envelope.get("envelope_id") or ""),
+                        "",
+                    )
+                if not envelope_target:
+                    continue
+                for key in (*_EVIDENCE_REF_CONTAINERS, "evidence_ref_ids", "observation_evidence_ref_ids"):
+                    for ref in envelope.get(key) or ():
+                        if isinstance(ref, Mapping):
+                            evidence_id = str(
+                                ref.get("evidence_id")
+                                or ref.get("id")
+                                or ref.get("evidence_ref")
+                                or ""
+                            ).strip()
+                        else:
+                            evidence_id = str(ref or "").strip()
+                        if evidence_id:
+                            index.setdefault(evidence_id, envelope_target)
     return index
+
+
+def _target_from_arguments(arguments: Any) -> str:
+    if not isinstance(arguments, Mapping):
+        return ""
+    for key in ("url", "target", "endpoint", "host", "ip"):
+        value = str(arguments.get(key) or "").strip()
+        if value:
+            return value
+    return ""
 
 
 def _evidence_shape_index(events: Iterable[Any]) -> dict[str, str]:
@@ -750,7 +947,11 @@ def _evidence_shape_index(events: Iterable[Any]) -> dict[str, str]:
 
     index: dict[str, str] = {}
     for event in events or ():
-        payload = getattr(event, "payload", None)
+        payload = (
+            getattr(event, "payload", None)
+            if not isinstance(event, Mapping)
+            else event.get("payload")
+        )
         if not isinstance(payload, Mapping):
             continue
         bodies = [payload]
@@ -863,6 +1064,13 @@ def _record_from_item(
     # channel still inherits it (see ``infer_claim_kind``).
     if not claim_class:
         claim_class = str(declared_class or "").strip()
+    if not claim_class:
+        claim_class = _class_from_claim_text(
+            " ".join(
+                str(item.get(key) or "")
+                for key in ("claim", "judgement", "summary")
+            )
+        )
     claim_kind = infer_claim_kind(item, shape=shape, declared_class=claim_class)
     status = _coerce_status(item.get("status") or item.get("decision") or item.get("judgement_status"))
     missing = list(_strings(item.get("missing")))
@@ -989,37 +1197,41 @@ def _record_from_item(
     # countable (mirrors ``class_unstated``).
     if not reason and MISSING_REASON_UNSTATED not in missing:
         missing.append(MISSING_REASON_UNSTATED)
+    # F36②: derive a missing target from recorded evidence/registration facts,
+    # never by guessing from a target name.
+    canonical_target = str(
+        item.get("target")
+        or item.get("target_binding")
+        or item.get("url")
+        or item.get("endpoint")
+        or _target_from_evidence_refs(refs, evidence_targets)
+        or str(declared_target or "").strip()
+        or ""
+    )[:400]
+    declared_claim_id = any(
+        str(item.get(key) or "").strip()
+        for key in ("claim_id", "channel_id", "finding_id", "hypothesis_id")
+    )
+    canonical_claim_id = claim_id_for(
+        item,
+        task_id=task_id,
+        resolved_target=canonical_target,
+    )
     return JudgementRecord(
-        claim_id=claim_id_for(item, task_id=task_id),
+        claim_id=canonical_claim_id,
         claim_id_source=(
             "declared"
-            if any(
-                str(item.get(key) or "").strip()
-                for key in ("claim_id", "channel_id", "finding_id", "hypothesis_id")
-            )
+            if declared_claim_id
+            else "semantic"
+            if canonical_claim_id.startswith("claim_")
+            and claim_class
+            and canonical_target
             else "hashed"
         ),
         claim_kind=claim_kind,
         claim_class=claim_class,
         claim=str(item.get("claim") or item.get("judgement") or item.get("summary") or "")[:600],
-        target=str(
-            item.get("target")
-            or item.get("target_binding")
-            or item.get("url")
-            or item.get("endpoint")
-            # F36②: the row often names no target.  The evidence it cites was
-            # recorded with a target binding, so the identity is *derived from a
-            # recorded fact*, never guessed from a name: without this the same
-            # target's findings cannot be matched across runs (measured 2026-09-17:
-            # r7 5/5 findings had a target, r21 0/3).
-            or _target_from_evidence_refs(refs, evidence_targets)
-            # then the target the *registration* of this same claim id
-            # declared.  Identity is one space -- the class already travels this
-            # way, and a binding must too, or an accepted finding reads as
-            # unbound merely because the verdict did not restate it.
-            or str(declared_target or "").strip()
-            or ""
-        )[:400],
+        target=canonical_target,
         evidence_refs=refs,
         evidence_shapes=shapes,
         status=status,
@@ -1043,6 +1255,61 @@ def _record_from_item(
         revision=revision,
         history=tuple(dict(entry) for entry in history),
     )
+
+
+def _class_from_claim_text(text: str) -> str:
+    """Infer one class only when the claim unambiguously names one class."""
+
+    lowered = " ".join(str(text or "").lower().replace("_", " ").replace("-", " ").split())
+    if not lowered:
+        return ""
+    candidates: set[str] = set()
+    phrases = {
+        **{
+            phrase: class_alias(token)
+            for phrase, token in {
+                "sql注入": "sqli",
+                "sql 注入": "sqli",
+                "盲注": "sqli",
+                "跨站脚本": "xss",
+                "跨站请求伪造": "csrf",
+                "命令注入": "command_injection",
+                "远程代码执行": "command_injection",
+                "代码执行": "command_injection",
+                "路径遍历": "path_traversal",
+                "目录遍历": "path_traversal",
+                "文件包含": "path_traversal",
+                "文件上传": "file_upload",
+                "默认口令": "default_credentials",
+                "默认凭据": "default_credentials",
+                "弱口令": "default_credentials",
+                "认证绕过": "auth_bypass",
+                "鉴权绕过": "auth_bypass",
+                "访问控制": "access_control",
+                "越权": "access_control",
+                "信息泄露": "info_disclosure",
+                "信息披露": "info_disclosure",
+                "安全配置错误": "security_misconfiguration",
+                "目录列表": "autoindex",
+                "开放重定向": "open_redirect",
+            }.items()
+        },
+        **{
+            alias.replace("_", " "): canonical
+            for alias, canonical in CLASS_ALIASES.items()
+        },
+        **{
+            token.replace("_", " "): class_alias(token)
+            for token in VULNERABILITY_CLASS_VOCABULARY
+            if not is_surface_category(token)
+        },
+    }
+    for phrase, canonical in phrases.items():
+        if len(phrase) < 3:
+            continue
+        if re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", lowered):
+            candidates.add(canonical)
+    return next(iter(candidates)) if len(candidates) == 1 else ""
 
 
 def _iter_judgement_lists(payload: Mapping[str, Any]) -> Iterable[tuple[str, list[Any]]]:
@@ -1502,6 +1769,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             "agent_runtime.host_stage_tool_loop_progress",
             "agent_runtime.worker_reported",
             "agent_graph.completed",
+            "host.evidence.judged",
             JUDGEMENT_LEDGER_EVENT_TYPE,
         }:
             continue
@@ -1553,7 +1821,48 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                 if not is_judgement(raw):
                     ledger.skipped_entry_count += 1
                     continue
-                claim_id = claim_id_for(raw, task_id=task_id)
+                preliminary_id = claim_id_for(raw, task_id=task_id)
+                preliminary_id = claim_aliases.get(preliminary_id, preliminary_id)
+                declaration = declared_classes.get(preliminary_id) or {}
+                resolved_target = str(
+                    raw.get("target")
+                    or raw.get("url")
+                    or raw.get("endpoint")
+                    or _target_from_evidence_refs(_refs_of(raw), evidence_targets)
+                    or declaration.get("target")
+                    or ""
+                )
+                resolved_class = ""
+                for key in ("category", "vulnerability_class", "class", "cwe"):
+                    value = str(raw.get(key) or "").strip()
+                    if value:
+                        resolved_class = class_alias(value)
+                        break
+                if not resolved_class:
+                    resolved_class = str(declaration.get("category") or "")
+                if not resolved_class:
+                    resolved_class = _class_from_claim_text(
+                        " ".join(
+                            str(raw.get(key) or "")
+                            for key in ("claim", "judgement", "summary")
+                        )
+                    )
+                has_declared_identity = any(
+                    str(raw.get(key) or "").strip()
+                    for key in ("claim_id", "channel_id", "channel", "work_order_id", "finding_id", "hypothesis_id")
+                )
+                claim_id = (
+                    preliminary_id
+                    if has_declared_identity
+                    else semantic_claim_id(
+                        claim_class=resolved_class,
+                        target=resolved_target,
+                        method=str(raw.get("method") or ""),
+                        location=str(raw.get("location") or ""),
+                        parameter=str(raw.get("parameter") or raw.get("param") or ""),
+                    )
+                    or preliminary_id
+                )
                 claim_id = claim_aliases.get(claim_id, claim_id)
                 previous = ledger.records.get(claim_id)
                 record = _record_from_item(
@@ -1575,17 +1884,27 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                         if previous is not None
                         else ()
                     ),
-                    declared_class=str(
-                        (declared_classes.get(claim_id) or {}).get("category") or ""
-                    ),
+                    declared_class=str(declaration.get("category") or ""),
                     # the target travels with the claim id exactly like the
                     # class does.  The registration already declared it (the
                     # merged declaration view has carried ``target`` all along);
                     # a verdict that only names the channel must inherit it
                     # instead of reading as unbound.
-                    declared_target=str(
-                        (declared_classes.get(claim_id) or {}).get("target") or ""
-                    ),
+                    declared_target=str(declaration.get("target") or ""),
+                )
+                record = record.model_copy(
+                    update={
+                        "claim_id": claim_id,
+                        "claim_id_source": (
+                            "declared"
+                            if has_declared_identity
+                            else "semantic"
+                            if claim_id != preliminary_id
+                            and resolved_class
+                            and resolved_target
+                            else record.claim_id_source
+                        ),
+                    }
                 )
                 ledger.records[claim_id] = record
                 for ref in record.evidence_refs:
@@ -1953,6 +2272,9 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         "skipped_entry_count": ledger.skipped_entry_count,
         "declared_claim_id_count": sum(
             1 for record in ledger.records.values() if record.claim_id_source == "declared"
+        ),
+        "semantic_claim_count": sum(
+            1 for record in ledger.records.values() if record.claim_id_source == "semantic"
         ),
         "hash_fallback_claim_count": sum(
             1 for record in ledger.records.values() if record.claim_id_source == "hashed"

@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
+from netsec_control_plane.host_target_session import (  # noqa: E402
+    build_initial_host_target_state,
+    latest_host_target_state,
+)
+from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+    _is_host_graph_runtime_task,
+)
+
+
+def _host_run():
+    hypothesis = SimpleNamespace(
+        hypothesis_id="hyp-sqli",
+        claim_code="sqli",
+        claim="id is injectable",
+        target_binding="http://target.test/item?id=1",
+        why=("differential response",),
+        evidence_criteria=("stable boolean difference",),
+        falsification_criteria=("identical baseline and probe",),
+        suggested_probes=("sqlmap_safe_probe",),
+        required_depth="l3",
+        evidence_refs=(),
+    )
+    candidate = SimpleNamespace(
+        finding_id="finding-login",
+        category="auth",
+        channel_type="login",
+        title="Login endpoint is reachable",
+        url="http://target.test/login.php",
+        param="username",
+        method="POST",
+        evidence_refs=(),
+    )
+    handoff = SimpleNamespace(
+        target=SimpleNamespace(
+            asset_id="asset-1",
+            url="http://target.test/login.php",
+            host="target.test",
+            ip="127.0.0.1",
+            port=80,
+            service="http",
+        ),
+        scope_snapshot=SimpleNamespace(
+            snapshot_id="scope-1",
+            engagement_id="eng-1",
+            objectives="Validate an unknown custom vulnerability class.",
+            proof_channels=(),
+        ),
+        risk_mode=SimpleNamespace(value="open_mode"),
+        approved_asset_ids=("asset-1",),
+        service_findings=({"service": "http"},),
+        attack_paths=(),
+        asm_hypotheses=(hypothesis,),
+        hypotheses=(candidate,),
+        evidence_refs=(),
+        chain_evidence_refs=(),
+    )
+    return SimpleNamespace(
+        engagement_id="eng-1",
+        mission_id="mission-1",
+        run_id="run-1",
+        handoff=handoff,
+    )
+
+
+def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None:
+    state = build_initial_host_target_state(_host_run(), task=None)
+
+    assert state.target == "http://target.test/login.php"
+    assert state.risk_mode == "open_mode"
+    assert len(state.obligations) == 2
+    assert {
+        row["claim_class"] for row in state.obligations.values()
+    } == {"sqli", "auth"}
+    assert state.target_state["service_findings"] == [{"service": "http"}]
+
+
+def test_initial_state_merges_the_same_surface_from_hypothesis_and_candidate() -> None:
+    host_run = _host_run()
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-hyp-sqli",
+            category="sqli",
+            channel_type="query",
+            title="id is injectable",
+            url="http://target.test/item?id=1",
+            param="id",
+            method="GET",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+
+    assert len(state.obligations) == 1
+    assert len(state.hypotheses) == 1
+    obligation = next(iter(state.obligations.values()))
+    assert obligation["claim_class"] == "sqli"
+    assert obligation["claim_kind"] == "hypothesis"
+    assert obligation["target"] == "http://target.test/item?id=1"
+    assert state.hypotheses[0]["source_ids"] == [
+        "hyp-sqli",
+        "finding-hyp-sqli",
+    ]
+
+
+def test_initial_state_applies_required_prerequisite_and_excluded_scope() -> None:
+    host_run = _host_run()
+    host_run.handoff.scope_snapshot.objectives = (
+        "Only test SQL injection; authentication is a prerequisite; "
+        "do not test XSS."
+    )
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-auth",
+            category="auth",
+            channel_type="login",
+            title="Authentication surface",
+            url="http://target.test/login.php",
+            param="username",
+            method="POST",
+            evidence_refs=(),
+        ),
+        SimpleNamespace(
+            finding_id="finding-xss",
+            category="xss",
+            channel_type="reflected",
+            title="Potential reflected XSS",
+            url="http://target.test/search",
+            param="q",
+            method="GET",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+    by_class = {
+        row["claim_class"]: row for row in state.obligations.values()
+    }
+
+    assert set(by_class) == {"sqli", "xss"}
+    assert by_class["sqli"]["status"] == "pending"
+    assert by_class["xss"]["status"] == "not_attempted"
+    assert by_class["xss"]["reason"] == "objective_out_of_scope:xss"
+    assert state.target_state["prerequisite_context"][0][
+        "claim_class"
+    ] == "auth"
+    assert state.objective_scope["required_categories"] == ["sqli"]
+    assert state.objective_scope["prerequisite_categories"] == ["auth"]
+
+
+def test_negative_only_objective_keeps_general_work_but_excludes_named_class() -> None:
+    host_run = _host_run()
+    host_run.handoff.scope_snapshot.objectives = "Do not test XSS."
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-auth-general",
+            category="auth",
+            channel_type="login",
+            title="Authentication surface",
+            url="http://target.test/login.php",
+            param="username",
+            method="POST",
+            evidence_refs=(),
+        ),
+        SimpleNamespace(
+            finding_id="finding-xss",
+            category="xss",
+            channel_type="reflected",
+            title="Potential reflected XSS",
+            url="http://target.test/search",
+            param="q",
+            method="GET",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+    by_class = {
+        row["claim_class"]: row for row in state.obligations.values()
+    }
+
+    assert by_class["auth"]["status"] == "pending"
+    assert by_class["xss"]["status"] == "not_attempted"
+    assert by_class["xss"]["reason"] == "objective_out_of_scope:xss"
+
+
+def test_latest_checkpoint_is_scoped_to_its_host_run() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-1",
+        host_run_id="run-1",
+        target="http://target.test/",
+        phase_label="validate",
+        turn_index=4,
+    )
+    events = (
+        SimpleNamespace(
+            engagement_id="eng-1",
+            run_id="run-other",
+            event_type="host.agent_turn.completed",
+            payload={"state": state.model_copy(update={"host_run_id": "run-other"}).model_dump()},
+        ),
+        SimpleNamespace(
+            engagement_id="eng-1",
+            run_id="run-1",
+            event_type="host.agent_turn.completed",
+            payload={"state": state.model_dump()},
+        ),
+    )
+
+    loaded = latest_host_target_state(
+        events,
+        engagement_id="eng-1",
+        run_id="run-1",
+    )
+
+    assert loaded is not None
+    assert loaded.turn_index == 4
+    assert loaded.phase_label == "validate"
+
+
+def test_target_loop_task_is_never_classified_as_legacy_host_graph_work() -> None:
+    task = {
+        "host_run_id": "run-1",
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "observe",
+            "host_target_loop": True,
+        },
+    }
+
+    assert _is_host_graph_runtime_task(task) is False

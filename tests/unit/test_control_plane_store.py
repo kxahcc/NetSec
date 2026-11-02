@@ -201,6 +201,45 @@ def test_store_records_host_runs_and_append_only_events() -> None:
     assert store.list_events(engagement_id)[-1].event_type == "host_run.prepared"
 
 
+def test_store_persists_one_host_target_state_outside_the_event_payload() -> None:
+    store, engagement_id, asset_id = populated_store()
+    store.approve_assets(engagement_id, (asset_id,), actor_id="operator")
+    record = store.get_engagement(engagement_id)
+    handoff = PentestHandoff(
+        handoff_id="handoff-state-1",
+        source_package_id="pkg-state-1",
+        target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+        approved_asset_ids=(asset_id,),
+        scope_snapshot=record.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace="host-state-1",
+            evidence_namespace="evidence-state-1",
+            approval_queue_id="approval-state-1",
+        ),
+    )
+    host_run = HostRunRecord(
+        run_id="host-state-1",
+        engagement_id=engagement_id,
+        handoff=handoff,
+    )
+    store.create_host_run(host_run, actor="operator")
+    state = {
+        "engagement_id": engagement_id,
+        "host_run_id": host_run.run_id,
+        "target": "http://www.example.test/",
+        "obligations": {"obligation:one": {"status": "pending"}},
+    }
+
+    store.save_host_target_state(engagement_id, host_run.run_id, state)
+
+    assert store.get_host_target_state(engagement_id, host_run.run_id) == state
+    assert all(
+        "state" not in event.payload
+        for event in store.list_events(engagement_id)
+        if event.event_type.startswith("host.")
+    )
+
+
 def test_store_model_usage_ledger_records_and_survives_delete() -> None:
     store, engagement_id, _asset_id = populated_store()
     store.append_event(

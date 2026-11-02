@@ -93,6 +93,7 @@ from .context_planner import AgentContextPackPlan
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
 )
+from .host_target_projection import HostTargetSessionProjection
 
 from .localization import ResponseLanguage
 
@@ -1043,7 +1044,7 @@ class AgentRuntimeWorkerPoolStatusResponse(BaseModel):
     blocker_count: int = 0
     next_action: str = ""
     recovery_recommendations: tuple[str, ...] = Field(default_factory=tuple)
-    snapshot: AgentRuntimeSnapshot
+    snapshot: AgentRuntimeSnapshot | None = None
 
 class AgentRuntimeWorkerPoolUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -1216,6 +1217,7 @@ class AgentRuntimeSessionCockpitResponse(BaseModel):
     child_tasks: tuple[AgentRuntimeTask, ...] = Field(default_factory=tuple)
     latest_tool_loop: AgentToolLoopTurnRecord | None = None
     latest_observation_feedback: AgentRuntimeSessionCockpitObservationFeedback | None = None
+    target_session: HostTargetSessionProjection | None = None
     worker_pool: AgentRuntimeSessionCockpitWorkerPoolSummary
     runners: tuple[AgentRuntimeWorkerPoolRunnerRecord, ...] = Field(default_factory=tuple)
     actions: tuple[AgentActionCandidate, ...] = Field(default_factory=tuple)
@@ -1228,6 +1230,12 @@ class AgentRuntimeSessionCockpitResponse(BaseModel):
     # non-Host sessions.
     host_phase: str = ""
     phase_source: str = ""
+    # Product lifecycle is projected from the authoritative Host run for a
+    # target session, otherwise from the Mission projection. UI surfaces must
+    # consume this value instead of rebuilding a precedence chain from stale
+    # session, task, focus and action state.
+    product_status: str = ""
+    status_source: str = ""
     warnings: tuple[str, ...] = Field(default_factory=tuple)
     evidence_count: int = 0
     report_id: str = ""

@@ -44,7 +44,12 @@ from .runtime import (
     build_default_langgraph_checkpointer,
     run_netsec_v2_graph,
 )
-from .checkpoints import DurableCheckpointerUnavailable, LangGraphCheckpointerRegistry, durable_checkpointer
+from .checkpoints import (
+    DurableCheckpointerUnavailable,
+    LangGraphCheckpointerRegistry,
+    durable_checkpointer,
+    prune_checkpoint_history,
+)
 from .langgraph_backend import (
     build_netsec_dry_run_node_handlers,
     global_state_to_langgraph_state,
@@ -224,4 +229,5 @@ __all__ = [
     "default_csrf_state_change_arguments",
     "normalize_tool_gateway_result",
     "durable_checkpointer",
+    "prune_checkpoint_history",
 ]

@@ -208,7 +208,7 @@ export function useRuntimeActions({
       engagementId,
       buildRuntimePlanRequest(runtimePlanForm),
     )) as AgentRuntimePlanResponse;
-    setAgentRuntime(payload.snapshot);
+    setAgentRuntime(payload.snapshot ?? null);
     setRuntimeNotice(
       L("generated.materializedTaskSFromTheRuntimePlanSkipped", { value1: payload.created_task_ids.length, value2: payload.skipped_task_ids.length }),
     );
@@ -229,7 +229,7 @@ export function useRuntimeActions({
         selectedHostRunId,
       }),
     )) as AgentRuntimeSchedulerTickResponse;
-    setAgentRuntime(payload.snapshot);
+    setAgentRuntime(payload.snapshot ?? null);
     if (payload.assignments.length) {
       setSelectedRuntimeTaskId(payload.assignments[0].task_id);
     }
@@ -310,7 +310,7 @@ export function useRuntimeActions({
       }),
     )) as AgentRuntimeWorkerPoolUpdateResponse;
     setRuntimeWorkerPool(payload);
-    setAgentRuntime(payload.snapshot);
+    setAgentRuntime(payload.snapshot ?? null);
     setRuntimeNotice(L("generated.advancedMaintenancePolicySavedAs", { value1: payload.desired_state }));
     setNotice(L("generated.advancedMaintenanceExecutionIs", { value1: payload.desired_state }));
     await refreshEngagement(engagementId);
@@ -326,7 +326,7 @@ export function useRuntimeActions({
     })) as AgentRuntimeWorkerPoolTickResponse;
     setLastRuntimeWorkerPoolTick(payload);
     setRuntimeWorkerPool(payload.status);
-    setAgentRuntime(payload.status.snapshot);
+    setAgentRuntime(payload.status.snapshot ?? null);
     if (payload.loop) {
       setLastRuntimeDispatchLoop(payload.loop);
     }
