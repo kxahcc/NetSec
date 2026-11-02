@@ -7821,6 +7821,7 @@ def _fork_host_target_session(
         conversation_id=forked_task.conversation_id,
         graph_run_id=forked_task.graph_run_id,
         handoff=handoff,
+        graph_entrypoint="host_target_loop",
     )
     runtime.active_store.create_host_run(
         forked_host_run,
@@ -24767,7 +24768,7 @@ def create_app(
                     graph_run_id=graph_run_id_for(host_conversation_id),
                     handoff=handoff,
                     execution_backend="langgraph_agent_worker",
-                    graph_entrypoint="host_context_bootstrap",
+                    graph_entrypoint="host_target_loop",
                     execution_requested=False,
                 ),
                 actor=request.actor_id,

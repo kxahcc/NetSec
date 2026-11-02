@@ -9260,7 +9260,7 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
         assert prepared.json()["host_runs"][0]["execution_requested"] is False
         assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["recon-methodology"]
         assert prepared.json()["host_runs"][0]["execution_backend"] == "langgraph_agent_worker"
-        assert prepared.json()["host_runs"][0]["graph_entrypoint"] == "host_context_bootstrap"
+        assert prepared.json()["host_runs"][0]["graph_entrypoint"] == "host_target_loop"
         assert prepared.json()["execution_plans"][0]["execution_backend"] == "langgraph_agent_worker"
         context_file = Path(prepared.json()["event"]["payload"]["agent_context_files"][0])
         assert context_file.exists()
