@@ -4,6 +4,7 @@ from .event_emitter import emit_control_plane_event
 
 import hashlib
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -82,14 +83,25 @@ def sync_host_run_evidence(
     *,
     actor: str = "operator",
     recovery: HostRunRecoveryResponse | None = None,
+    target_state: dict[str, Any] | None = None,
 ) -> HostRunEvidenceSyncResponse:
     events = store.list_events(engagement_id)
     recovery = recovery or build_host_run_recovery_response(engagement_id, host_run, events=events)
+    if target_state is None:
+        try:
+            stored_state = store.get_host_target_state(
+                engagement_id,
+                host_run.run_id,
+            )
+        except Exception:  # noqa: BLE001 - envelope projection remains the fallback
+            stored_state = None
+        target_state = dict(stored_state) if isinstance(stored_state, Mapping) else None
     sync = build_host_run_evidence_sync_record(
         engagement_id,
         host_run,
         recovery=recovery,
         events=events,
+        target_state=target_state,
     )
     existing_event = find_host_run_evidence_sync_event(events, sync.sync_id)
     if existing_event is None:
@@ -118,6 +130,7 @@ def build_host_run_evidence_sync_record(
     *,
     recovery: HostRunRecoveryResponse | None = None,
     events: tuple[AgentEvent, ...] = (),
+    target_state: Mapping[str, Any] | None = None,
 ) -> HostRunEvidenceSyncRecord:
     recovery = recovery or build_host_run_recovery_response(engagement_id, host_run, events=events)
     scoped_events = tuple(event for event in events if _belongs_to_run(event, host_run))
@@ -134,10 +147,25 @@ def build_host_run_evidence_sync_record(
         ref for envelope in envelopes for ref in envelope.evidence_refs
     )
     envelope_artifacts = _artifact_summaries(envelopes)
+    target_state_refs, target_state_artifacts = _target_state_evidence(
+        host_run,
+        target_state,
+    )
     filesystem_artifacts = _filesystem_artifact_summaries(host_run, recovery)
-    artifacts = _merge_artifact_summaries(envelope_artifacts, filesystem_artifacts)
+    artifacts = _merge_artifact_summaries(
+        envelope_artifacts,
+        target_state_artifacts,
+        filesystem_artifacts,
+    )
     filesystem_refs = _filesystem_evidence_refs(host_run, filesystem_artifacts)
-    evidence_refs = _sort_evidence_refs((*evidence_refs, *envelope_evidence_refs, *filesystem_refs))
+    evidence_refs = _sort_evidence_refs(
+        (
+            *evidence_refs,
+            *envelope_evidence_refs,
+            *target_state_refs,
+            *filesystem_refs,
+        )
+    )
     snapshot_check = recovery.snapshot_check or HostRunSnapshotCheck()
     warnings: list[str] = []
     if not scoped_events:
@@ -282,6 +310,12 @@ def _tool_result_envelopes(events: tuple[AgentEvent, ...]) -> tuple[ToolResultEn
         candidates: list[Any] = []
         payload = event.payload if isinstance(event.payload, dict) else {}
         candidates.extend(payload.get("tool_result_envelopes", ()) if isinstance(payload.get("tool_result_envelopes"), list) else ())
+        candidates.extend(
+            result.get("envelope")
+            for result in payload.get("recent_results", ())
+            if isinstance(result, Mapping)
+            and isinstance(result.get("envelope"), Mapping)
+        )
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         candidates.extend(metadata.get("tool_result_envelopes", ()) if isinstance(metadata.get("tool_result_envelopes"), list) else ())
         for candidate in candidates:
@@ -293,6 +327,65 @@ def _tool_result_envelopes(events: tuple[AgentEvent, ...]) -> tuple[ToolResultEn
                 continue
             rows[envelope.envelope_id] = envelope
     return tuple(rows.values())
+
+
+def _target_state_evidence(
+    host_run: HostRunRecord,
+    target_state: Mapping[str, Any] | None,
+) -> tuple[tuple[EvidenceReference, ...], tuple[HostEvidenceArtifactSummary, ...]]:
+    """Project the persistent target evidence index into the Host proof package."""
+
+    if not isinstance(target_state, Mapping):
+        return (), ()
+    raw_index = target_state.get("evidence_index")
+    if not isinstance(raw_index, Mapping):
+        return (), ()
+    binding = _host_target_binding(host_run)
+    refs: list[EvidenceReference] = []
+    artifacts: list[HostEvidenceArtifactSummary] = []
+    for raw_id, raw_record in raw_index.items():
+        if not isinstance(raw_record, Mapping):
+            continue
+        evidence_id = str(
+            raw_record.get("evidence_id") or raw_id or ""
+        ).strip()
+        artifact_uri = str(
+            raw_record.get("artifact_uri")
+            or raw_record.get("artifact_path")
+            or ""
+        ).strip()
+        if not evidence_id or not artifact_uri:
+            continue
+        observed_at = _parse_datetime(raw_record.get("observed_at"))
+        artifact_hash = str(
+            raw_record.get("artifact_hash")
+            or raw_record.get("content_hash")
+            or ""
+        ).strip()
+        refs.append(
+            EvidenceReference(
+                evidence_id=evidence_id,
+                stage=EvidenceStage.HOST_PENTEST,
+                target_binding=binding,
+                artifact_uri=artifact_uri,
+                artifact_hash=artifact_hash or None,
+                evidence_type=EvidenceType.RAW_OUTPUT,
+                observed_at=observed_at,
+                confidence=1.0,
+            )
+        )
+        artifacts.append(
+            HostEvidenceArtifactSummary(
+                kind="raw_output",
+                artifact_uri=artifact_uri,
+                artifact_hash=artifact_hash,
+                evidence_type=EvidenceType.RAW_OUTPUT,
+                observed_at=observed_at,
+                tool_id=str(raw_record.get("tool_id") or ""),
+                stream="stdout",
+            )
+        )
+    return _sort_evidence_refs(refs), _merge_artifact_summaries(artifacts)
 
 
 def _artifact_summaries(envelopes: tuple[ToolResultEnvelope, ...]) -> tuple[HostEvidenceArtifactSummary, ...]:

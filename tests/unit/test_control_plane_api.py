@@ -7608,6 +7608,21 @@ def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> Non
             ),
             actor="operator",
         )
+        store.save_host_target_state(
+            engagement.engagement_id,
+            "host-evidence-1",
+            {
+                "target": "http://www.example.test/",
+                "evidence_index": {
+                    "ev-target-loop-index": {
+                        "evidence_id": "ev-target-loop-index",
+                        "artifact_uri": "runtime/evidence/host/ev-target-loop-index.txt",
+                        "artifact_hash": "sha256:" + "a" * 64,
+                        "observed_at": "2026-11-03T03:30:00Z",
+                    }
+                },
+            },
+        )
         client = TestClient(create_app(store=store))
 
         sync = client.post(
@@ -7625,12 +7640,16 @@ def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> Non
         report = client.get(f"/engagements/{engagement.engagement_id}/report")
 
         assert sync.status_code == 200
-        assert sync.json()["sync"]["evidence_ref_count"] >= 2
+        assert sync.json()["sync"]["evidence_ref_count"] >= 3
         assert sync.json()["sync"]["raw_artifact_count"] >= 1
         assert sync.json()["sync"]["artifacts"]
         assert any(artifact["kind"] == "raw" for artifact in sync.json()["sync"]["artifacts"])
         assert sync.json()["sync"]["latest_checkpoint"] == str(latest_checkpoint_path)
         assert any(ref["stage"] == "host_pentest" for ref in sync.json()["sync"]["evidence_refs"])
+        assert any(
+            ref["evidence_id"] == "ev-target-loop-index"
+            for ref in sync.json()["sync"]["evidence_refs"]
+        )
         assert sync_detail.status_code == 200
         assert sync_detail.json()["sync"]["sync_id"] == sync.json()["sync"]["sync_id"]
         assert sync_detail.json()["event"]["event_type"] == "host_run.evidence_synced"
