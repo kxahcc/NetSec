@@ -6,6 +6,7 @@ import re
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -278,6 +279,19 @@ def build_resource_reference_index(
         host_runs = ()
     for host_run in host_runs:
         _index_host_run(host_run, index=index, workspace_root=workspace_root)
+        target_state = _safe_store_call(
+            lambda: store.get_host_target_state(
+                engagement_id,
+                host_run.run_id,
+            ),
+            None,
+        )
+        if isinstance(target_state, Mapping):
+            _index_host_target_state(
+                target_state,
+                index=index,
+                workspace_root=workspace_root,
+            )
     return index
 
 
@@ -371,7 +385,7 @@ def _index_event_payload(event: AgentEvent, *, index: ResourceReferenceIndex, wo
 
 
 def _evidence_ref_from_host_target_record(
-    event: AgentEvent,
+    event: AgentEvent | None,
     *,
     evidence_id: str,
     record: Mapping[str, Any],
@@ -402,20 +416,52 @@ def _evidence_ref_from_host_target_record(
                 "schema_version": "v2.contracts/1",
                 "information_source": "observation",
                 "evidence_id": evidence_id,
-                "mission_id": event.mission_id or state.get("mission_id"),
-                "conversation_id": event.conversation_id,
-                "graph_run_id": event.graph_run_id,
+                "mission_id": (
+                    event.mission_id if event is not None else None
+                )
+                or state.get("mission_id"),
+                "conversation_id": event.conversation_id if event is not None else None,
+                "graph_run_id": event.graph_run_id if event is not None else None,
                 "stage": record.get("stage") or "host_pentest",
                 "target_binding": target_binding,
                 "artifact_uri": artifact_uri,
                 "artifact_hash": record.get("artifact_hash"),
                 "evidence_type": record.get("evidence_type") or "raw_output",
-                "observed_at": record.get("observed_at") or event.created_at,
+                "observed_at": record.get("observed_at")
+                or (event.created_at if event is not None else datetime.now(timezone.utc)),
                 "confidence": record.get("confidence", 1.0),
             }
         )
     except ValueError:
         return None
+
+
+def _index_host_target_state(
+    state: Mapping[str, Any],
+    *,
+    index: ResourceReferenceIndex,
+    workspace_root: Path,
+) -> None:
+    evidence_index = (
+        state.get("evidence_index")
+        if isinstance(state.get("evidence_index"), Mapping)
+        else {}
+    )
+    for evidence_id, raw_record in evidence_index.items():
+        if not isinstance(raw_record, Mapping):
+            continue
+        ref = _evidence_ref_from_host_target_record(
+            None,
+            evidence_id=str(evidence_id),
+            record=raw_record,
+            state=state,
+        )
+        if ref is not None:
+            _index_evidence_ref(
+                ref,
+                index=index,
+                workspace_root=workspace_root,
+            )
 
 
 def _index_host_run(host_run: HostRunRecord, *, index: ResourceReferenceIndex, workspace_root: Path) -> None:
