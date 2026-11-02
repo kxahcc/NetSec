@@ -122,6 +122,7 @@ export function AgentRightRail({
       ? cockpit
       : null;
   const focusedTask = activeCockpit?.focus_task?.task || focusTask || selectedRuntimeTask;
+  const liveExecution = String(runtime?.metrics.agent_activity || "") === "running";
   const operations = new Set(
     activeCockpit?.available_operations?.filter((item) => item.enabled).map((item) => item.operation_id) || [],
   );
@@ -240,14 +241,16 @@ export function AgentRightRail({
       ) : null}
 
       {taskCreated ? (
-        <AgentGraphPanel engagementId={currentEngagementId} />
+        <AgentGraphPanel engagementId={currentEngagementId} live={liveExecution} />
       ) : null}
 
       {/* The HTTP trail is a property of the engagement, not of the composer
           state: gating it on `taskCreated` made it disappear after a refresh,
           which lands the console in "new task" mode even when the selected
           engagement has a finished run with recorded exchanges. */}
-      {currentEngagementId ? <HttpExchangePanel engagementId={currentEngagementId} /> : null}
+      {currentEngagementId ? (
+        <HttpExchangePanel engagementId={currentEngagementId} live={liveExecution} />
+      ) : null}
 
       {debugSlot ? (
         <AdvancedSection title={L("generated.developerDiagnostics")} className="compact-advanced">
