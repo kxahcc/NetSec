@@ -9081,7 +9081,8 @@ class _ReportWriterOutputExhausted(RuntimeError):
 
 
 REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 8192
-REPORT_WRITER_COMPONENT_FINDING_BATCH = 4
+REPORT_WRITER_CONFIRMED_FINDING_BATCH = 1
+REPORT_WRITER_CANDIDATE_FINDING_BATCH = 4
 
 
 def _report_writer_full_markdown(
@@ -9521,6 +9522,7 @@ def _report_writer_full_markdown(
             label=label,
             instructions=(
                 "逐条撰写发现条目，只输出 Markdown，不要 JSON，不要重复章节标题。"
+                "不要输出分析过程，只输出最终条目。"
                 "每条必须以 `#### <序号>. <标题>` 开头，并依次包含："
                 "- **风险等级**、- **CVSS 3.1**、- **类别**、- **CWE**、"
                 "- **目标**、- **参数**、- **方法**、- **影响/描述**、"
@@ -9629,14 +9631,14 @@ def _report_writer_full_markdown(
             for offset in range(
                 0,
                 len(confirmed_rows),
-                REPORT_WRITER_COMPONENT_FINDING_BATCH,
+                REPORT_WRITER_CONFIRMED_FINDING_BATCH,
             ):
                 confirmed_markdown.append(
                     _finding_entries(
                         f"已确认漏洞 {offset + 1}-"
-                        f"{min(offset + REPORT_WRITER_COMPONENT_FINDING_BATCH, len(confirmed_rows))}",
+                        f"{min(offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH, len(confirmed_rows))}",
                         confirmed_rows[
-                            offset : offset + REPORT_WRITER_COMPONENT_FINDING_BATCH
+                            offset : offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH
                         ],
                         start_number=offset + 1,
                         verified=True,
@@ -9646,14 +9648,14 @@ def _report_writer_full_markdown(
             for offset in range(
                 0,
                 len(candidate_rows),
-                REPORT_WRITER_COMPONENT_FINDING_BATCH,
+                REPORT_WRITER_CANDIDATE_FINDING_BATCH,
             ):
                 candidate_markdown.append(
                     _finding_entries(
                         f"候选发现 {offset + 1}-"
-                        f"{min(offset + REPORT_WRITER_COMPONENT_FINDING_BATCH, len(candidate_rows))}",
+                        f"{min(offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH, len(candidate_rows))}",
                         candidate_rows[
-                            offset : offset + REPORT_WRITER_COMPONENT_FINDING_BATCH
+                            offset : offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH
                         ],
                         start_number=len(confirmed_rows) + offset + 1,
                         verified=False,
