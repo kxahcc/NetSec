@@ -150,6 +150,57 @@ def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
     assert compacted.context_metrics[-1]["kind"] == "transcript_compaction"
 
 
+def test_old_checkpoint_gets_provider_tool_pairing_recovered() -> None:
+    state = _state(
+        transcript=[
+            {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "decision": "execute_tools",
+                        "tool_calls": [
+                            {
+                                "call_id": "call-old-1",
+                                "tool_id": "curl_http_probe",
+                                "arguments": {"url": "http://target.test/item"},
+                            }
+                        ],
+                    }
+                ),
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call-old-1",
+                "content": '{"kind":"tool_result","status":"completed"}',
+            },
+        ]
+    )
+
+    prompt = HostTargetPromptAssembler()(state)
+    assistant = next(row for row in prompt.messages if row.get("role") == "assistant")
+    tool = next(row for row in prompt.messages if row.get("role") == "tool")
+
+    assert assistant["tool_calls"][0]["id"] == "call-old-1"
+    assert assistant["tool_calls"][0]["function"]["name"] == "curl_http_probe"
+    assert tool["tool_call_id"] == "call-old-1"
+
+
+def test_orphan_tool_row_is_not_sent_to_the_provider() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            transcript=[
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-with-no-assistant",
+                    "content": '{"kind":"tool_result"}',
+                }
+            ]
+        )
+    )
+
+    assert all(row.get("role") != "tool" for row in prompt.messages)
+
+
 def test_runner_records_prompt_context_and_assistant_turn_in_typed_state() -> None:
     adapter = HostTargetPromptModelAdapter(
         lambda _messages, _tools: {"decision": "finish"}

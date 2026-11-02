@@ -10,7 +10,12 @@ from typing import Any, Protocol
 from agent.core.redaction import redact_secrets
 from pydantic import BaseModel, Field
 
-from .host_target_loop import HostTargetLoopState, _compact_verdicts, _string_values
+from .host_target_loop import (
+    HostTargetLoopState,
+    _compact_verdicts,
+    _string_values,
+    provider_tool_calls,
+)
 
 
 _SYSTEM_POLICY = (
@@ -76,10 +81,8 @@ class HostTargetPromptAssembler:
                 default=str,
             ),
         }
-        transcript = tuple(
-            _provider_message(message)
-            for message in state.transcript
-            if isinstance(message, Mapping)
+        transcript = _provider_transcript(
+            message for message in state.transcript if isinstance(message, Mapping)
         )
         context_message = {
             "role": "user",
@@ -164,6 +167,62 @@ def _provider_message(message: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(tool_calls, (list, tuple)):
         result["tool_calls"] = [dict(row) for row in tool_calls if isinstance(row, Mapping)]
     return result
+
+
+def _provider_transcript(messages: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+    """Keep provider tool-call/result rows paired, including old checkpoints.
+
+    Older Host target checkpoints stored a model decision as an assistant JSON
+    string but did not copy its normalized ``tool_calls`` into the provider
+    message shape.  The following tool rows were therefore invalid.  Recover
+    call names and ids from the decision JSON when possible; if an orphan tool
+    row still cannot be paired, omit it from the provider sequence rather than
+    sending an invalid request.  The typed state and evidence index remain the
+    durable source for the omitted observation.
+    """
+
+    result: list[dict[str, Any]] = []
+    for message in messages:
+        row = _provider_message(message)
+        role = str(row.get("role") or "")
+        if role == "assistant" and not row.get("tool_calls"):
+            recovered = _provider_calls_from_decision_content(row.get("content"))
+            if recovered:
+                row["tool_calls"] = recovered
+        if role == "tool":
+            call_id = str(row.get("tool_call_id") or "").strip()
+            paired = any(
+                call_id
+                and any(
+                    str(call.get("id") or "") == call_id
+                    for call in (candidate.get("tool_calls") or ())
+                    if isinstance(call, Mapping)
+                )
+                for candidate in result[-16:]
+                if candidate.get("role") == "assistant"
+            )
+            if not paired:
+                continue
+        result.append(row)
+    return tuple(result)
+
+
+def _provider_calls_from_decision_content(content: Any) -> list[dict[str, Any]]:
+    if not isinstance(content, str):
+        return []
+    try:
+        decision = json.loads(content)
+    except (TypeError, ValueError):
+        return []
+    calls = decision.get("tool_calls") if isinstance(decision, Mapping) else None
+    if not isinstance(calls, list):
+        return []
+    try:
+        return provider_tool_calls(
+            dict(call) for call in calls if isinstance(call, Mapping)
+        )
+    except ValueError:
+        return []
 
 
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
