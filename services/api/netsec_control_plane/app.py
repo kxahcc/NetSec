@@ -9080,6 +9080,11 @@ class _ReportWriterOutputExhausted(RuntimeError):
     """The provider used the full completion budget before finishing a section."""
 
 
+REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 4096
+REPORT_WRITER_COMPONENT_FINDING_BATCH = 4
+REPORT_WRITER_COMPONENT_OBSERVATION_BATCH = 12
+
+
 def _report_writer_full_markdown(
     provider: Any,
     dossier: dict[str, Any],
@@ -9467,7 +9472,8 @@ def _report_writer_full_markdown(
             label=label,
             instructions=(
                 instructions
-                + ' 返回 JSON：{"body":"该章节的 Markdown 正文，不包含章节标题"}。'
+                + ' 正文控制在 1600 个中文字符以内。返回 JSON：'
+                '{"body":"该章节的 Markdown 正文，不包含章节标题"}。'
             ),
             facts=facts,
             validator=_validate_narrative,
@@ -9664,29 +9670,50 @@ def _report_writer_full_markdown(
                 for heading, instructions, facts in sections
             }
             observation_lines: list[str] = []
-            for offset in range(0, len(observation_rows), 16):
+            for offset in range(
+                0,
+                len(observation_rows),
+                REPORT_WRITER_COMPONENT_OBSERVATION_BATCH,
+            ):
                 observation_lines.extend(
                     _observation_rows(
-                        f"攻击面观测 {offset + 1}-{min(offset + 16, len(observation_rows))}",
-                        observation_rows[offset : offset + 16],
+                        f"攻击面观测 {offset + 1}-"
+                        f"{min(offset + REPORT_WRITER_COMPONENT_OBSERVATION_BATCH, len(observation_rows))}",
+                        observation_rows[
+                            offset : offset + REPORT_WRITER_COMPONENT_OBSERVATION_BATCH
+                        ],
                     )
                 )
             confirmed_markdown: list[str] = []
-            for offset in range(0, len(confirmed_rows), 6):
+            for offset in range(
+                0,
+                len(confirmed_rows),
+                REPORT_WRITER_COMPONENT_FINDING_BATCH,
+            ):
                 confirmed_markdown.append(
                     _finding_entries(
-                        f"已确认漏洞 {offset + 1}-{min(offset + 6, len(confirmed_rows))}",
-                        confirmed_rows[offset : offset + 6],
+                        f"已确认漏洞 {offset + 1}-"
+                        f"{min(offset + REPORT_WRITER_COMPONENT_FINDING_BATCH, len(confirmed_rows))}",
+                        confirmed_rows[
+                            offset : offset + REPORT_WRITER_COMPONENT_FINDING_BATCH
+                        ],
                         start_number=offset + 1,
                         verified=True,
                     )
                 )
             candidate_markdown: list[str] = []
-            for offset in range(0, len(candidate_rows), 6):
+            for offset in range(
+                0,
+                len(candidate_rows),
+                REPORT_WRITER_COMPONENT_FINDING_BATCH,
+            ):
                 candidate_markdown.append(
                     _finding_entries(
-                        f"候选发现 {offset + 1}-{min(offset + 6, len(candidate_rows))}",
-                        candidate_rows[offset : offset + 6],
+                        f"候选发现 {offset + 1}-"
+                        f"{min(offset + REPORT_WRITER_COMPONENT_FINDING_BATCH, len(candidate_rows))}",
+                        candidate_rows[
+                            offset : offset + REPORT_WRITER_COMPONENT_FINDING_BATCH
+                        ],
                         start_number=len(confirmed_rows) + offset + 1,
                         verified=False,
                     )
@@ -15557,12 +15584,11 @@ def _run_report_writer(
             auth_env=status.auth_env or "",
             backend=status.backend or "auto",
             timeout_seconds=300.0,
-            # A mature project report contains required observation and finding
-            # sections plus reasoning.  At 8,192 the previous run consumed the
-            # entire completion budget on every report call and returned a
-            # truncated or empty body.  Keep writer headroom independent of the
-            # interactive Host role budget.
-            max_output_tokens=max(16384, int(getattr(status, "max_output_tokens", 0) or 16384)),
+            # The report is composed from bounded sections and row batches.
+            # Giving every component the whole 16K Host budget let one section
+            # consume the cap and stall the writer for minutes.  This is a
+            # per-component contract, not the total report size.
+            max_output_tokens=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             reasoning_effort="low",
             max_retries=0,
         )
@@ -15619,7 +15645,7 @@ def _run_report_writer(
                 usage_sink=writer_usage_sink,
                 provider_name=str(status.provider or ""),
                 model_name=str(status.model or ""),
-                output_token_limit=int(config.max_output_tokens or 16384),
+                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             )
             results_note = "Report Writer Agent generated full results report (LLM)."
         except Exception as exc:  # noqa: BLE001
@@ -15640,7 +15666,7 @@ def _run_report_writer(
                 usage_sink=writer_usage_sink,
                 provider_name=str(status.provider or ""),
                 model_name=str(status.model or ""),
-                output_token_limit=int(config.max_output_tokens or 16384),
+                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             )
             audit_note = "Report Writer Agent generated full audit report (LLM)."
         except Exception as exc:  # noqa: BLE001
@@ -15746,7 +15772,7 @@ def _run_report_writer(
                 usage_sink=writer_usage_sink,
                 provider_name=str(status.provider or ""),
                 model_name=str(status.model or ""),
-                output_token_limit=int(config.max_output_tokens or 16384),
+                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             )
             mission_audit_md = _report_writer_full_markdown(
                 provider,
@@ -15756,7 +15782,7 @@ def _run_report_writer(
                 usage_sink=writer_usage_sink,
                 provider_name=str(status.provider or ""),
                 model_name=str(status.model or ""),
-                output_token_limit=int(config.max_output_tokens or 16384),
+                output_token_limit=REPORT_WRITER_COMPONENT_OUTPUT_TOKENS,
             )
             mission_results_draft = mission_audit_draft = None
             if mission_results_md.strip():
