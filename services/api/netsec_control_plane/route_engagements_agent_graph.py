@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from typing import Any
 from fastapi import Query
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -43,6 +44,41 @@ from .app_models import (
     _SUBAGENT_AGENT_ROLES,
     _SUBAGENT_WORKER_KINDS,
 )
+
+_AGENT_GRAPH_SNAPSHOT_CACHE: dict[str, tuple[int, AgentGraphSnapshot]] = {}
+_AGENT_GRAPH_SNAPSHOT_CACHE_LOCK = threading.Lock()
+_AGENT_GRAPH_SNAPSHOT_CACHE_LIMIT = 64
+
+
+def _agent_graph_snapshot_for_web(
+    active_store: Any,
+    engagement_id: str,
+) -> AgentGraphSnapshot:
+    """Project a graph once per append-only event count.
+
+    The console polls this endpoint while a session is open.  Rebuilding from
+    every historical event on each poll retained about 1.5 MB of temporary
+    objects per response for an engagement with 1,700 events.  The event count
+    is the cache signature because the ledger is append-only.
+    """
+
+    event_count = int(active_store.count_events(engagement_id))
+    with _AGENT_GRAPH_SNAPSHOT_CACHE_LOCK:
+        cached = _AGENT_GRAPH_SNAPSHOT_CACHE.get(engagement_id)
+        if cached is not None and cached[0] == event_count:
+            return cached[1]
+    snapshot = build_agent_graph_snapshot(
+        engagement_id=engagement_id,
+        events=active_store.list_events(engagement_id),
+    )
+    with _AGENT_GRAPH_SNAPSHOT_CACHE_LOCK:
+        _AGENT_GRAPH_SNAPSHOT_CACHE[engagement_id] = (event_count, snapshot)
+        if len(_AGENT_GRAPH_SNAPSHOT_CACHE) > _AGENT_GRAPH_SNAPSHOT_CACHE_LIMIT:
+            for stale_key in list(_AGENT_GRAPH_SNAPSHOT_CACHE)[
+                : _AGENT_GRAPH_SNAPSHOT_CACHE_LIMIT // 2
+            ]:
+                _AGENT_GRAPH_SNAPSHOT_CACHE.pop(stale_key, None)
+    return snapshot
 
 
 
@@ -110,8 +146,7 @@ def register_engagement_agent_graph_routes(
     )
     def get_engagement_agent_graph(engagement_id: str) -> AgentGraphSnapshot:
         active_store.get_engagement(engagement_id)
-        events = active_store.list_events(engagement_id)
-        return build_agent_graph_snapshot(engagement_id=engagement_id, events=events)
+        return _agent_graph_snapshot_for_web(active_store, engagement_id)
     @app.get("/engagements/{engagement_id}/agent-graph/agents/{agent_id}/events")
     def get_engagement_agent_graph_agent_events(
         engagement_id: str,
