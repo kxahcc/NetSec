@@ -837,6 +837,46 @@ def test_invalid_model_turn_is_repaired_inside_the_same_target_session() -> None
     )
 
 
+def test_non_json_model_output_is_repaired_instead_of_failing_the_run() -> None:
+    calls = 0
+
+    def model_turn(_state):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ValueError("Host target model did not return a JSON decision")
+        return {"decision": "finish"}
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(
+        _state(
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "accepted",
+                }
+            }
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.budget["model_contract_failures"] == 1
+    repair = next(
+        json.loads(message["content"])
+        for message in result.state.transcript
+        if message.get("role") == "user"
+        and str(message.get("content") or "").startswith("{")
+        and json.loads(message["content"]).get("kind")
+        == "host_target_contract_repair"
+    )
+    assert "Plain prose" in repair["correction"]
+
+
 def test_model_contract_repair_is_bounded() -> None:
     calls = 0
 

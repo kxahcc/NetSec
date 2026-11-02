@@ -297,7 +297,13 @@ class HostTargetLoopRunner:
             return state.model_dump(mode="json")
         state, _compaction = compact_host_target_transcript(state)
         self._remember(state)
-        turn = dict(self.model_turn(state) or {})
+        try:
+            turn = dict(self.model_turn(state) or {})
+        except ValueError as exc:
+            update = self._model_contract_repair_state(state, {}, exc)
+            self._remember(update)
+            self._save_checkpoint(update, AGENT_TURN)
+            return update.model_dump(mode="json")
         if self.cancellation.cancelled:
             update = state.model_copy(deep=True)
             update.turn_index += 1
@@ -962,6 +968,11 @@ def _contract_repair_correction(error: str) -> str:
         return (
             "Read every cited artifact with resource_read, then submit the "
             "claim again with its target-bound evidence references."
+        )
+    if "did not return a JSON decision" in error:
+        return (
+            "Return either provider-native tool calls or exactly one JSON "
+            "decision object. Plain prose is not a valid Host target turn."
         )
     return (
         "Use only the documented decision names and typed state fields. "
