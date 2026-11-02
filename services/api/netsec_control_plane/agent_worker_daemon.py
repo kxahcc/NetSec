@@ -2745,6 +2745,21 @@ class AgentWorkerDaemon:
             and str(row.get("status") or "").strip().lower() in terminal
             and str(row.get("host_run_id") or "").strip()
         }
+        if run_ids:
+            terminal_run_ids = self._terminal_host_run_ids(
+                client,
+                engagement_id=engagement_id,
+                tasks=rows,
+            )
+            if terminal_run_ids:
+                # A terminal Host run is not "parked": its remaining runtime
+                # rows are historical projections.  Advancing it rebuilt the
+                # full framework state only to replay a consumed terminal
+                # node, which caused idle CPU work and RSS growth.
+                self._host_run_terminal_latched.update(
+                    run_ids.intersection(terminal_run_ids)
+                )
+                run_ids.difference_update(terminal_run_ids)
         for run_id in sorted(run_ids):
             if not run_id:
                 continue

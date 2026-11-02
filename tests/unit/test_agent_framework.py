@@ -1416,6 +1416,103 @@ def _prepare_host_stage_fixture(
     return asset_id, run_id
 
 
+def test_terminal_host_run_cannot_be_replayed_by_graph_continuation(
+    tmp_path: Path,
+) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            host_run_executor=_FakeHostRunExecutor(),
+            model_config_store=_configured_recorded_model_store(tmp_path / "model"),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                langgraph_checkpoint_uri=(
+                    f"sqlite:///{tmp_path / 'terminal-host-replay.sqlite3'}"
+                ),
+            ),
+        )
+    )
+    engagement_id = "eng-terminal-host-replay-1"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+    cancelled = store.get_host_run(engagement_id, run_id).model_copy(
+        update={"status": HostRunStatus.CANCELLED}
+    )
+    store.update_host_run(
+        cancelled,
+        actor="operator",
+        event_type="host_run.cancelled",
+        payload={"status": "cancelled"},
+    )
+    event_count = len(store.list_events(engagement_id))
+
+    response = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",
+        json={
+            "actor_id": "embedded_agent_worker",
+            "max_nodes": 2,
+            "require_langgraph": True,
+            "start_node": "auto",
+            "include_terminal_nodes": True,
+            "reason": "regression: idle continuation tried to replay a terminal run",
+        },
+    )
+
+    assert response.status_code == 400
+    assert "host_run_terminal" in response.json()["detail"]
+    assert len(store.list_events(engagement_id)) == event_count
+
+
+def test_host_stage_state_projection_reads_event_ledger_once(
+    tmp_path: Path,
+) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            host_run_executor=_FakeHostRunExecutor(),
+            model_config_store=_configured_recorded_model_store(tmp_path / "model"),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                langgraph_checkpoint_uri=(
+                    f"sqlite:///{tmp_path / 'single-event-read.sqlite3'}"
+                ),
+            ),
+        )
+    )
+    engagement_id = "eng-host-state-single-read-1"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+    state_path = (
+        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state"
+    )
+    # Warm the runtime projection first.  This test owns the state-projection
+    # read budget; a cold runtime cache is a separate rebuild path.
+    warm = client.get(state_path)
+    assert warm.status_code == 200, warm.text
+    original_list_events = store.list_events
+    reads: list[str] = []
+
+    def _counted_list_events(requested_engagement_id: str):
+        reads.append(requested_engagement_id)
+        return original_list_events(requested_engagement_id)
+
+    store.list_events = _counted_list_events  # type: ignore[method-assign]
+    response = client.get(state_path)
+
+    assert response.status_code == 200, response.text
+    assert reads == [engagement_id]
+
+
 def test_host_stage_evidence_selection_is_run_and_asset_scoped() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(create_app(store=store))
@@ -6283,7 +6380,10 @@ def test_host_stage_checkpoint_resume_node_prepares_local_resume_when_approved(t
     resumed = store.get_host_run(engagement_id, run_id)
     assert resumed.status == HostRunStatus.PREPARED
     assert resumed.execution_backend == "langgraph_agent_worker"
-    assert resumed.graph_entrypoint == "host_context_bootstrap"
+    # New Host runs enter the persistent target-session loop.  The legacy
+    # checkpoint-resume node may prepare a run, but it must not rewrite the
+    # durable entrypoint back to the retired Host stage graph.
+    assert resumed.graph_entrypoint == "host_target_loop"
     assert resumed.resume_checkpoint_id == latest_checkpoint["checkpoint_id"]
     assert resumed.execution_requested is False
 
