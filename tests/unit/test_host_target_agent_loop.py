@@ -485,6 +485,47 @@ def test_open_obligation_follows_hypothesis_refinement_without_status_change() -
     assert obligation["status"] == "needs_evidence"
 
 
+def test_refined_hypothesis_gets_a_new_obligation_after_original_was_refuted() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(
+            hypotheses=[
+                {
+                    "id": "hyp-custom",
+                    "claim": "authenticated input is vulnerable to SQL injection",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item?id=1",
+                    "status": "validated",
+                }
+            ],
+            obligations={
+                "obligation:hypothesis:hyp-custom": {
+                    "id": "obligation:hypothesis:hyp-custom",
+                    "claim": "candidate is reachable without authentication",
+                    "claim_class": "sqli",
+                    "status": "refuted",
+                    "retry_open": False,
+                }
+            },
+        ),
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+            ],
+        },
+    )
+
+    assert state.obligations["obligation:hypothesis:hyp-custom"]["status"] == "refuted"
+    revisions = [
+        row
+        for obligation_id, row in state.obligations.items()
+        if obligation_id.startswith("obligation:hypothesis:hyp-custom:rev-")
+    ]
+    assert len(revisions) == 1
+    assert revisions[0]["claim"] == "authenticated input is vulnerable to SQL injection"
+    assert revisions[0]["status"] == "pending"
+
+
 def test_model_can_reopen_needs_evidence_but_not_an_accepted_obligation() -> None:
     retry_state, _condition = validate_agent_decision_turn(
         _state(

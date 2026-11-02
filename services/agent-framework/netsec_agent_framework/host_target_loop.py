@@ -7,6 +7,7 @@ validated as a shadow path before activation.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from dataclasses import dataclass
@@ -287,6 +288,7 @@ class HostTargetLoopRunner:
         return graph.compile(checkpointer=checkpointer) if checkpointer else graph.compile()
 
     def _initialize_node(self, state: HostTargetLoopState) -> dict[str, Any]:
+        ensure_hypothesis_obligations(state)
         self._remember(state)
         self._save_checkpoint(state, INITIALIZE)
         return state.model_dump(mode="json")
@@ -942,46 +944,143 @@ def _evidence_uri_id(uri: str) -> str:
     return normalized[len(_EVIDENCE_RESOURCE_PREFIX):].strip("/")
 
 
-def _sync_hypothesis_into_open_obligation(
-    state: HostTargetLoopState,
-    hypothesis_id: str,
-    hypothesis: Mapping[str, Any],
-) -> None:
-    """Keep an open obligation's proposition aligned with model refinements."""
+def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
+    """Materialize live, testable hypotheses as durable Judge work items.
 
-    if str(hypothesis.get("status") or "").strip().lower() in {
-        "rejected",
-        "refuted",
-        "discarded",
-        "invalid",
-    }:
-        return
-    obligation_id = f"obligation:hypothesis:{hypothesis_id}"
-    existing = state.obligations.get(obligation_id)
-    if not isinstance(existing, Mapping):
-        return
-    status = str(existing.get("status") or "").strip().lower()
-    if status in _JUDGE_ONLY_OBLIGATION_STATUSES and not bool(
-        existing.get("retry_open")
-    ):
-        return
-    synchronized = dict(existing)
-    for key in (
-        "claim_class",
-        "claim_kind",
-        "claim",
-        "target",
-        "method",
-        "parameter",
-        "required_depth",
-        "evidence_criteria",
-        "falsification_criteria",
-        "why",
-    ):
-        value = hypothesis.get(key)
-        if value not in (None, "", [], {}):
-            synchronized[key] = value
-    state.obligations[obligation_id] = synchronized
+    A refined hypothesis can establish a different proposition after the
+    original candidate obligation was refuted.  The new wording therefore gets
+    a deterministic revision obligation instead of inheriting the old terminal
+    verdict.
+    """
+
+    for hypothesis in state.hypotheses:
+        if not isinstance(hypothesis, Mapping):
+            continue
+        hypothesis_id = str(hypothesis.get("id") or "").strip()
+        claim = str(hypothesis.get("claim") or "").strip()
+        if (
+            not hypothesis_id
+            or not claim
+            or str(hypothesis.get("status") or "").strip().lower()
+            in {"rejected", "refuted", "discarded", "invalid"}
+        ):
+            continue
+        base_id = f"obligation:hypothesis:{hypothesis_id}"
+        signature_source = "|".join(
+            (
+                claim.lower(),
+                str(hypothesis.get("target") or "").strip().lower(),
+                str(hypothesis.get("method") or "").strip().upper(),
+                str(hypothesis.get("parameter") or "").strip(),
+            )
+        )
+        claim_signature = hashlib.sha256(
+            signature_source.encode("utf-8")
+        ).hexdigest()[:12]
+        revision_id = f"{base_id}:rev-{claim_signature}"
+        base = state.obligations.get(base_id)
+        base_status = str(
+            base.get("status") or ""
+        ).strip().lower() if isinstance(base, Mapping) else ""
+        existing_id = (
+            base_id
+            if isinstance(base, Mapping)
+            and (
+                base_status not in _JUDGE_ONLY_OBLIGATION_STATUSES
+                or bool(base.get("retry_open"))
+            )
+            else ""
+        )
+        for candidate_id in (base_id, revision_id):
+            candidate = state.obligations.get(candidate_id)
+            if not isinstance(candidate, Mapping):
+                continue
+            if (
+                str(candidate.get("claim_signature") or "")
+                == claim_signature
+                or str(candidate.get("claim") or "").strip().lower()
+                == claim.lower()
+            ):
+                existing_id = candidate_id
+                break
+        if not existing_id:
+            claim_class = str(
+                hypothesis.get("claim_class")
+                or hypothesis.get("class")
+                or ""
+            ).strip()
+            if not claim_class:
+                continue
+            existing_id = (
+                base_id
+                if base_id not in state.obligations
+                else revision_id
+            )
+        existing = state.obligations.get(existing_id, {})
+        status = str(existing.get("status") or "").strip().lower()
+        if status in _JUDGE_ONLY_OBLIGATION_STATUSES and not bool(
+            existing.get("retry_open")
+        ):
+            continue
+        state.obligations[existing_id] = {
+            **dict(existing),
+            "id": existing_id,
+            "source_hypothesis_id": hypothesis_id,
+            "claim_signature": claim_signature,
+            "claim_class": (
+                hypothesis.get("claim_class")
+                or hypothesis.get("class")
+                or existing.get("claim_class")
+                or ""
+            ),
+            "claim_kind": (
+                hypothesis.get("claim_kind")
+                or existing.get("claim_kind")
+                or "hypothesis"
+            ),
+            "claim": claim,
+            "target": (
+                hypothesis.get("target")
+                or existing.get("target")
+                or state.target
+            ),
+            "method": hypothesis.get("method") or existing.get("method") or "",
+            "parameter": (
+                hypothesis.get("parameter")
+                or existing.get("parameter")
+                or ""
+            ),
+            "required_depth": (
+                hypothesis.get("required_depth")
+                or existing.get("required_depth")
+                or ""
+            ),
+            "evidence_criteria": list(
+                hypothesis.get("evidence_criteria")
+                or existing.get("evidence_criteria")
+                or (
+                    "target-bound evidence supports the refined hypothesis "
+                    "at the stated condition and depth",
+                )
+            ),
+            "falsification_criteria": list(
+                hypothesis.get("falsification_criteria")
+                or existing.get("falsification_criteria")
+                or (
+                    "a bounded control contradicts the refined hypothesis",
+                )
+            ),
+            "why": list(hypothesis.get("why") or existing.get("why") or ()),
+            "evidence_refs": list(
+                dict.fromkeys(
+                    (
+                        *_string_values(existing.get("evidence_refs")),
+                        *_string_values(hypothesis.get("evidence_refs")),
+                    )
+                )
+            ),
+            "status": existing.get("status") if existing else "pending",
+        }
 
 
 def _contract_repair_correction(error: str) -> str:
@@ -1683,7 +1782,7 @@ def validate_agent_decision_turn(
                     **update.hypotheses[existing],
                     **dict(row),
                 }
-            _sync_hypothesis_into_open_obligation(update, hypothesis_id, row)
+    ensure_hypothesis_obligations(update)
     for row in obligation_updates:
         if not isinstance(row, dict):
             continue
