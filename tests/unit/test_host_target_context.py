@@ -183,11 +183,93 @@ def test_current_turn_context_is_bounded_without_losing_identity_fields() -> Non
 
     assert context["target_state"]["asset_id"] == "asset-1"
     assert len(context["target_state"]["observations"]) == 24
-    assert context["target_state"]["observations"][0]["observation_id"] == "obs-0"
+    assert context["target_state"]["observations"][0]["observation_id"] == "obs-56"
+    assert context["target_state"]["observations"][-1]["observation_id"] == "obs-79"
     assert len(context["target_state"]["observations"][0]["summary"]) <= 800
     assert len(context["memory"]) == 24
     assert len(context["memory"][0]["summary"]) <= 800
     assert len(prompt.context_message["content"]) < 60_000
+
+
+def test_terminal_obligations_cannot_hide_open_work_from_the_model() -> None:
+    obligations = {
+        f"terminal-{index:03d}": {
+            "id": f"terminal-{index:03d}",
+            "status": "accepted",
+            "claim": "already judged",
+        }
+        for index in range(40)
+    }
+    obligations["open-new"] = {
+        "id": "open-new",
+        "status": "pending",
+        "claim": "new testable work",
+        "evidence_criteria": ["target-bound effect"],
+    }
+
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            obligations=obligations,
+            turn_index=3,
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["open_obligation_ids"] == ["open-new"]
+    assert context["open_obligation_count"] == 1
+    assert context["terminal_obligation_count"] == 40
+    assert context["obligations"][0]["id"] == "open-new"
+    assert context["obligation_window"]["returned"] == 1
+
+
+def test_large_obligation_and_surface_workboards_page_instead_of_vanishing() -> None:
+    obligations = {
+        f"open-{index:03d}": {
+            "id": f"open-{index:03d}",
+            "status": "pending",
+            "claim": f"work-{index}",
+        }
+        for index in range(120)
+    }
+    surfaces = [
+        {
+            "surface_id": f"surface-{index:03d}",
+            "claim_class": "input",
+            "target": f"https://target.test/item/{index}",
+        }
+        for index in range(70)
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            obligations=obligations,
+            target_state={"candidate_surfaces": surfaces},
+            turn_index=1,
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["open_obligation_count"] == 120
+    assert len(context["open_obligation_ids"]) == 120
+    assert context["obligation_window"] == {
+        "start": 96,
+        "returned": 96,
+        "total_open": 120,
+        "has_more": True,
+        "max_open_ids": 512,
+    }
+    assert context["obligations"][0]["id"] == "open-096"
+    surface_window = context["target_state"]["inventory_windows"][
+        "candidate_surfaces"
+    ]
+    assert surface_window == {
+        "start": 64,
+        "returned": 64,
+        "total": 70,
+        "has_more": True,
+    }
+    assert context["target_state"]["candidate_surfaces"][0]["surface_id"] == (
+        "surface-064"
+    )
 
 
 def test_old_checkpoint_gets_provider_tool_pairing_recovered() -> None:
