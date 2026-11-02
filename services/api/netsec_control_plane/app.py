@@ -1310,9 +1310,20 @@ def _valid_cvss31_vector(value: str) -> bool:
     report writer's commonly emitted variants are both accepted; the metrics
     after the optional version prefix must match the CVSS 3.1 shape exactly.
     """
-    text = str(value or "").strip()
+    text = str(value or "").strip().strip("`*_ ").rstrip("。；;,，")
     if not text:
         return False
+    if "CVSS:" in text and "CVSS:3.1/" not in text:
+        return False
+    # Markdown emphasis and explanatory text around the vector are ordinary
+    # model formatting, not a malformed CVSS value.  Extract the metric
+    # sequence itself before applying the exact shape check.
+    embedded = re.search(
+        r"(?:CVSS:3\.1/)?(" + _CVSS31_METRICS_RE.pattern + r")",
+        text,
+    )
+    if embedded is not None:
+        text = embedded.group(1)
     if text.startswith("CVSS:3.1/"):
         text = text[len("CVSS:3.1/"):]
     elif text.startswith("CVSS:3.0/"):
