@@ -99,6 +99,7 @@ export function HostPage({
       <ObligationBoard
         engagementId={engagementId}
         missionId={selectedMissionId}
+        live={["prepared", "running"].includes(String(runRecoveryProps.selectedHostRun?.status || ""))}
         onOpenCockpit={onOpenCockpit}
       />
       <HostRunEvidencePanel {...hostEvidenceProps} />

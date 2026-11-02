@@ -65,10 +65,12 @@ function statusTone(status: string, terminal: boolean): "success" | "warning" | 
 export function ObligationBoard({
   engagementId,
   missionId = "",
+  live = false,
   onOpenCockpit,
 }: {
   engagementId: string;
   missionId?: string;
+  live?: boolean;
   onOpenCockpit?: () => void;
 }) {
   const { L } = useI18n();
@@ -80,7 +82,7 @@ export function ObligationBoard({
     queryKey: netsecQueryKeys.engagement.obligations(engagementId || "none", missionId),
     queryFn: () => api.obligations(engagementId, missionId),
     enabled,
-    refetchInterval: enabled ? 5000 : false,
+    refetchInterval: enabled && live ? 5000 : false,
   });
 
   if (!enabled) {
