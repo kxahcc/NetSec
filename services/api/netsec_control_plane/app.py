@@ -9082,7 +9082,6 @@ class _ReportWriterOutputExhausted(RuntimeError):
 
 REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 8192
 REPORT_WRITER_COMPONENT_FINDING_BATCH = 4
-REPORT_WRITER_COMPONENT_OBSERVATION_BATCH = 12
 
 
 def _report_writer_full_markdown(
@@ -9479,43 +9478,6 @@ def _report_writer_full_markdown(
             validator=_validate_narrative,
         )
 
-    def _observation_rows(
-        label: str,
-        rows: list[dict[str, Any]],
-    ) -> list[str]:
-        def _validate_rows(raw: str) -> list[str]:
-            payload = _json_body(raw)
-            rendered = payload.get("rows")
-            if not isinstance(rendered, list) or len(rendered) != len(rows):
-                raise ValueError(
-                    f"需要恰好 {len(rows)} 行，实际为 "
-                    f"{len(rendered) if isinstance(rendered, list) else 0} 行"
-                )
-            result: list[str] = []
-            for row in rendered:
-                if not isinstance(row, dict):
-                    raise ValueError("每一行必须是 JSON 对象")
-                cells = [
-                    str(row.get(key) or "-").replace("|", "\\|").replace("\n", " ").strip()
-                    for key in ("observation", "category", "target", "parameter", "note", "next_step")
-                ]
-                if not cells[0] or cells[0] == "-":
-                    raise ValueError("观测行为空")
-                result.append("| " + " | ".join(cells) + " |")
-            return result
-
-        return _component(
-            label=label,
-            instructions=(
-                "逐条改写为面向读者的观测表行。这些是观测，不是漏洞。"
-                ' 返回 JSON：{"rows":[{"observation":"...","category":"...",'
-                '"target":"...","parameter":"...","note":"...","next_step":"..."}]}，'
-                f"rows 必须与输入逐条一一对应且恰好 {len(rows)} 行。"
-            ),
-            facts={"待写观测": rows},
-            validator=_validate_rows,
-        )
-
     def _finding_entries(
         label: str,
         rows: list[dict[str, Any]],
@@ -9524,79 +9486,54 @@ def _report_writer_full_markdown(
         verified: bool,
     ) -> str:
         def _validate_entries(raw: str) -> str:
-            payload = _json_body(raw)
-            entries = payload.get("entries")
-            if not isinstance(entries, list) or len(entries) != len(rows):
+            body = _check_fragment(raw, label=label)
+            entries = [
+                item.strip()
+                for item in re.split(r"(?m)(?=^####\s+)", body)
+                if item.strip()
+            ]
+            if len(entries) != len(rows):
                 raise ValueError(
-                    f"需要恰好 {len(rows)} 条，实际为 "
-                    f"{len(entries) if isinstance(entries, list) else 0} 条"
+                    f"需要恰好 {len(rows)} 条 `####` 条目，实际为 {len(entries)} 条"
                 )
             rendered: list[str] = []
             for offset, entry in enumerate(entries):
-                if not isinstance(entry, dict):
-                    raise ValueError("每条发现必须是 JSON 对象")
-                title = str(entry.get("title") or "").strip()
+                required_fields = (
+                    "风险等级", "CVSS 3.1", "类别", "CWE", "目标", "参数",
+                    "方法", "影响/描述", "PoC", "复现步骤", "测试方式",
+                    "证据引用", "修复建议",
+                )
+                missing = [field for field in required_fields if f"**{field}**" not in entry]
+                if missing:
+                    raise ValueError(
+                        "发现条目缺少字段：" + "、".join(missing)
+                    )
+                first_line, _, remainder = entry.partition("\n")
+                title = re.sub(r"^####\s+\S+\s*", "", first_line).strip()
                 if not title:
                     raise ValueError("发现标题不能为空")
-                values = {
-                    key: str(entry.get(key) or "-").strip()
-                    for key in (
-                        "risk_level", "cvss_score", "cvss_vector", "category", "cwe",
-                        "target", "parameter", "method", "impact", "poc", "reproduction",
-                        "test_method", "evidence_refs", "remediation",
-                    )
-                }
-                risk = values["risk_level"].lower()
-                allowed_risk = {"严重", "高", "中", "低", "信息", "critical", "high", "medium", "low", "info"}
-                if not verified:
-                    allowed_risk.add("未定级")
-                if risk not in allowed_risk:
-                    raise ValueError("风险等级必须使用约定的严重度词表")
-                if verified or values["cvss_score"] != "未评分":
-                    try:
-                        score = float(values["cvss_score"])
-                    except ValueError as exc:
-                        raise ValueError("CVSS 分数必须是 0-10 的数字") from exc
-                    if score < 0 or score > 10:
-                        raise ValueError("CVSS 分数越界")
-                vector = values["cvss_vector"]
-                if vector != "-" and not _valid_cvss31_vector(vector):
-                    raise ValueError(f"CVSS 向量不合法：{vector}")
-                number = start_number + offset
                 rendered.append(
-                    f"#### {number}. {title}\n"
-                    f"- **风险等级**：{values['risk_level']}\n"
-                    f"- **CVSS 3.1**：{values['cvss_score']}（{values['cvss_vector']}）\n"
-                    f"- **类别**：{values['category']}\n"
-                    f"- **CWE**：{values['cwe']}\n"
-                    f"- **目标**：{values['target']}\n"
-                    f"- **参数**：{values['parameter']}\n"
-                    f"- **方法**：{values['method']}\n"
-                    f"- **影响/描述**：{values['impact']}\n"
-                    f"- **PoC**：{values['poc']}\n"
-                    f"- **复现步骤**：{values['reproduction']}\n"
-                    f"- **测试方式**：{values['test_method']}\n"
-                    f"- **证据引用**：{values['evidence_refs']}\n"
-                    f"- **修复建议**：{values['remediation']}"
+                    f"#### {start_number + offset}. {title}\n{remainder.strip()}"
                 )
             return "\n\n".join(rendered)
 
         return _component(
             label=label,
             instructions=(
-                "逐条撰写发现条目。只能使用给定事实；证据引用保留可读编号；"
-                "不写内部 id，不把候选写成已确认。"
-                ' 返回 JSON：{"entries":[{"title":"...","risk_level":"严重|高|中|低|信息",'
-                '"cvss_score":0.0,"cvss_vector":"CVSS:3.1/...","category":"...",'
-                '"cwe":"CWE-xxx","target":"...","parameter":"...","method":"...",'
-                '"impact":"...","poc":"...","reproduction":"...","test_method":"...",'
-                '"evidence_refs":"证据 1、证据 2","remediation":"..."}]}；'
+                "逐条撰写发现条目，只输出 Markdown，不要 JSON，不要重复章节标题。"
+                "每条必须以 `#### <序号>. <标题>` 开头，并依次包含："
+                "- **风险等级**、- **CVSS 3.1**、- **类别**、- **CWE**、"
+                "- **目标**、- **参数**、- **方法**、- **影响/描述**、"
+                "- **PoC**、- **复现步骤**、- **测试方式**、"
+                "- **证据引用**、- **修复建议**。"
+                "只能使用给定事实；证据引用保留可读编号；不写内部 id，"
+                "不把候选写成已确认。"
                 + (
-                    f"entries 必须与输入逐条对应且恰好 {len(rows)} 条；"
+                    f"必须与输入逐条对应且恰好 {len(rows)} 条；"
                     "这些是已确认发现，必须有数值 CVSS。"
                     if verified
                     else
-                    f"entries 必须与输入逐条对应且恰好 {len(rows)} 条；"
+                    f"必须与输入逐条对应且恰好 {len(rows)} 条；"
                     '这些是候选，risk_level 可写“未定级”，cvss_score 可写“未评分”，'
                     "不得提升为已确认。"
                 )
@@ -9669,21 +9606,25 @@ def _report_writer_full_markdown(
                 heading: _narrative_body(heading, instructions, facts)
                 for heading, instructions, facts in sections
             }
-            observation_lines: list[str] = []
-            for offset in range(
-                0,
-                len(observation_rows),
-                REPORT_WRITER_COMPONENT_OBSERVATION_BATCH,
-            ):
-                observation_lines.extend(
-                    _observation_rows(
-                        f"攻击面观测 {offset + 1}-"
-                        f"{min(offset + REPORT_WRITER_COMPONENT_OBSERVATION_BATCH, len(observation_rows))}",
-                        observation_rows[
-                            offset : offset + REPORT_WRITER_COMPONENT_OBSERVATION_BATCH
-                        ],
+            observation_lines = [
+                "| "
+                + " | ".join(
+                    str(row.get(key) or "-")
+                    .replace("|", "\\|")
+                    .replace("\n", " ")
+                    .strip()
+                    for key in (
+                        "observation",
+                        "category",
+                        "target",
+                        "parameter",
+                        "note",
+                        "next_step",
                     )
                 )
+                + " |"
+                for row in observation_rows
+            ]
             confirmed_markdown: list[str] = []
             for offset in range(
                 0,
@@ -9803,6 +9744,10 @@ def _report_writer_full_markdown(
         except Exception as exc:  # noqa: BLE001 - preserve the bounded fallback path
             last_error = f"分段生成失败：{type(exc).__name__}: {exc}"
             print(f"[report-writer] {kind} {last_error}", flush=True)
+            # The batched path is already the bounded strategy.  Falling back
+            # to the old whole-document request after it fails repeats the
+            # same impossible generation and burns another full output budget.
+            raise ValueError(last_error) from exc
 
     for attempt in range(3):
         effective_user = user
