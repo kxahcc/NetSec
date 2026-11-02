@@ -4112,13 +4112,20 @@ def _row_structurally_finished(row: dict[str, Any]) -> bool:
         # A prepared run is not terminal even when aggregate counters are
         # temporarily inconsistent during projection refresh.
         return False
+    terminal_host_runs = completed + failed + cancelled
+    if host_run_count > 0 and terminal_host_runs < host_run_count:
+        # A persistent Host target run owns execution even when the completed
+        # Stage-1/global graph remains the latest graph projection.  Treating
+        # that stale `completed` value as project completion prevented the
+        # embedded daemon from claiming a ready Host target task; an external
+        # single-task worker then appeared to be the only working mode.
+        return False
+    if host_run_count > 0 and terminal_host_runs == host_run_count:
+        return True
     if str(metrics.get("latest_graph_run_status") or "").strip() == "completed":
         return True
     if host_run_count <= 0:
         return False
-    terminal_host_runs = completed + failed + cancelled
-    if terminal_host_runs == host_run_count:
-        return True
     return phase == "host_run_review" and prepared == 0 and completed == host_run_count
 
 

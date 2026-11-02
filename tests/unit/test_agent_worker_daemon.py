@@ -237,6 +237,41 @@ def test_terminal_host_runs_finish_the_engagement_even_if_projection_phase_lags(
     assert _row_structurally_finished(row) is True
 
 
+def test_completed_global_graph_does_not_hide_a_prepared_host_run() -> None:
+    row = {
+        "current_phase": "host_run_review",
+        "metrics": {
+            "host_run_count": 1,
+            "running_host_run_count": 0,
+            "prepared_host_run_count": 1,
+            "completed_host_run_count": 0,
+            "failed_host_run_count": 0,
+            "cancelled_host_run_count": 0,
+            "latest_graph_run_status": "completed",
+            "explicit_node_recovery": True,
+        },
+    }
+
+    assert _row_structurally_finished(row) is False
+
+
+def test_nonterminal_host_run_does_not_borrow_global_graph_completion() -> None:
+    row = {
+        "current_phase": "host_pentest_running",
+        "metrics": {
+            "host_run_count": 1,
+            "running_host_run_count": 0,
+            "prepared_host_run_count": 0,
+            "completed_host_run_count": 0,
+            "failed_host_run_count": 0,
+            "cancelled_host_run_count": 0,
+            "latest_graph_run_status": "completed",
+        },
+    }
+
+    assert _row_structurally_finished(row) is False
+
+
 def test_explicit_recovery_rows_preempt_maintenance_rows() -> None:
     maintenance = {
         "engagement_id": "eng-old",

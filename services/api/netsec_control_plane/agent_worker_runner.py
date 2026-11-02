@@ -2000,49 +2000,63 @@ def _run_claimed_task_impl(
             f"obligations={len(loop_result.state.obligations)}, "
             f"evidence={len(loop_result.state.evidence_refs)}."
         )
+        # Persist the final audit turn while the lease/task are still writable.
+        # The target-loop completion endpoint terminal-closes this task; doing
+        # this in the opposite order made the final turn arrive against a
+        # cancelled task and produce repeated HTTP 400s after a valid run.
+        final_turn_error: BaseException | None = None
+        try:
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=max(1, loop_result.state.turn_index),
+                llm_message={"role": "assistant", "content": summary},
+                status=status,
+                summary=summary,
+                next_action=next_action,
+                failure_attribution=(
+                    {"category": loop_result.reason or "host_target_loop_failed"}
+                    if status == "failed"
+                    else {}
+                ),
+                repair_actions=(
+                    ("inspect_host_target_checkpoint",)
+                    if status == "failed"
+                    else ()
+                ),
+                update_task=False,
+                release_lease=False,
+                metadata={
+                    "provider": provider_meta,
+                    "runner_id": runner_id,
+                    "host_target_loop_status": loop_result.status,
+                    "host_target_loop_reason": loop_result.reason,
+                    "host_target_turn_index": loop_result.state.turn_index,
+                    "host_target_open_obligation_ids": list(
+                        open_obligation_ids(loop_result.state)
+                    )[:64],
+                    "host_target_model_usage": dict(loop_result.state.model_usage),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - completion remains authoritative.
+            final_turn_error = exc
         complete_host_target_session(
             client=client,
             task=task,
             result=loop_result,
         )
-        _post_tool_loop_turn(
-            client,
-            config,
-            task_path=task_path,
-            task=task,
-            lease_id=lease_id,
-            worker_id=worker_id,
-            holder_id=holder_id,
-            execution_id=execution_id,
-            turn_index=max(1, loop_result.state.turn_index),
-            llm_message={"role": "assistant", "content": summary},
-            status=status,
-            summary=summary,
-            next_action=next_action,
-            failure_attribution=(
-                {"category": loop_result.reason or "host_target_loop_failed"}
-                if status == "failed"
-                else {}
-            ),
-            repair_actions=(
-                ("inspect_host_target_checkpoint",)
-                if status == "failed"
-                else ()
-            ),
-            update_task=True,
-            release_lease=True,
-            metadata={
-                "provider": provider_meta,
-                "runner_id": runner_id,
-                "host_target_loop_status": loop_result.status,
-                "host_target_loop_reason": loop_result.reason,
-                "host_target_turn_index": loop_result.state.turn_index,
-                "host_target_open_obligation_ids": list(
-                    open_obligation_ids(loop_result.state)
-                )[:64],
-                "host_target_model_usage": dict(loop_result.state.model_usage),
-            },
-        )
+        if final_turn_error is not None:
+            print(
+                "[worker] final host-target audit turn could not be recorded: "
+                f"{type(final_turn_error).__name__}: {final_turn_error}",
+                flush=True,
+            )
         return AgentWorkerTaskSummary(
             task_id=task_id,
             agent_role=str(task.get("agent_role") or ""),

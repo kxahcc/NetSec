@@ -1036,7 +1036,9 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp
     direct_flow = client.get("/engagements/eng-intake-ip/flow-state")
     assert direct_flow.status_code == 200
     assert direct_flow.json()["current_phase"] == "host_pentest_running"
-    assert direct_flow.json()["ready_for_handoff"] is True
+    # The direct target has already crossed the handoff boundary and is
+    # running, so there is no second handoff waiting to be accepted.
+    assert direct_flow.json()["ready_for_handoff"] is False
     assert not any("Web surface assessment" in blocker for blocker in direct_flow.json()["blockers"])
     assert direct_handoff.status_code == 200
     assert direct_handoff.json()["handoffs"][0]["target"]["ip"] == "10.10.10.5"
@@ -9260,7 +9262,7 @@ def test_control_plane_api_prepares_host_runs_from_approved_assets() -> None:
         assert prepared.json()["host_runs"][0]["execution_requested"] is False
         assert prepared.json()["host_runs"][0]["handoff"]["skill_refs"] == ["recon-methodology"]
         assert prepared.json()["host_runs"][0]["execution_backend"] == "langgraph_agent_worker"
-        assert prepared.json()["host_runs"][0]["graph_entrypoint"] == "host_context_bootstrap"
+        assert prepared.json()["host_runs"][0]["graph_entrypoint"] == "host_target_loop"
         assert prepared.json()["execution_plans"][0]["execution_backend"] == "langgraph_agent_worker"
         context_file = Path(prepared.json()["event"]["payload"]["agent_context_files"][0])
         assert context_file.exists()
@@ -9717,7 +9719,7 @@ def test_control_plane_api_exposes_host_run_recovery_state() -> None:
         assert resume.json()["host_run"]["status"] == "prepared"
         assert resume.json()["host_run"]["resume_checkpoint_id"] == latest_checkpoint["checkpoint_id"]
         assert resume.json()["host_run"]["execution_backend"] == "langgraph_agent_worker"
-        assert resume.json()["host_run"]["graph_entrypoint"] == "host_context_bootstrap"
+        assert resume.json()["host_run"]["graph_entrypoint"] == "host_target_loop"
         assert resume.json()["recovery"]["session_available"] is True
 
         recorded_fixture = temp_dir / "recorded-host.json"

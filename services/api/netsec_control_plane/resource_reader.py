@@ -38,6 +38,9 @@ DEFAULT_ALLOWED_ROOTS = (
     "configs",
     "docs",
 )
+_RESOURCE_SLICE_TRUNCATION_MARKER = "\n...[resource slice truncated]"
+_GREP_MATCH_TEXT_LIMIT = 4_000 - len(_RESOURCE_SLICE_TRUNCATION_MARKER)
+_GREP_CONTEXT_TEXT_LIMIT = 2_000
 
 
 @dataclass
@@ -1223,18 +1226,28 @@ def _read_grep(path: Path, request: ToolResourceReadRequest) -> ToolResourceRead
     pattern = re.compile(pattern_text, flags)
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     matches: list[ToolResourceReadMatch] = []
+    clipped_lines: list[int] = []
     for index, line in enumerate(lines):
         if not pattern.search(line):
             continue
-        before = tuple(redact_text(item) for item in lines[max(0, index - request.context_lines) : index])
+        match_text, clipped = _clip_text(
+            redact_text(line),
+            max_chars=_GREP_MATCH_TEXT_LIMIT,
+        )
+        if clipped:
+            clipped_lines.append(index + 1)
+        before = tuple(
+            _clip_text(redact_text(item), max_chars=_GREP_CONTEXT_TEXT_LIMIT)[0]
+            for item in lines[max(0, index - request.context_lines) : index]
+        )
         after = tuple(
-            redact_text(item)
+            _clip_text(redact_text(item), max_chars=_GREP_CONTEXT_TEXT_LIMIT)[0]
             for item in lines[index + 1 : min(len(lines), index + 1 + request.context_lines)]
         )
         matches.append(
             ToolResourceReadMatch(
                 line_number=index + 1,
-                text=redact_text(line),
+                text=match_text,
                 before=before,
                 after=after,
             )
@@ -1251,7 +1264,25 @@ def _read_grep(path: Path, request: ToolResourceReadRequest) -> ToolResourceRead
         text=text,
         matches=tuple(matches),
         truncated=truncated or len(matches) >= request.max_matches,
-        warnings=(f"grep matched {len(matches)} line(s); use range/head/tail for surrounding detail" if matches else "grep matched no lines",),
+        warnings=(
+            *(
+                (
+                    f"grep matched {len(matches)} line(s); use range/head/tail for surrounding detail",
+                )
+                if matches
+                else ("grep matched no lines",)
+            ),
+            *(
+                (
+                    "grep match text on line(s) "
+                    f"{', '.join(str(item) for item in clipped_lines[:12])} "
+                    "was clipped at 4000 characters; use jsonpath or a narrower query "
+                    "for the remaining content",
+                )
+                if clipped_lines
+                else ()
+            ),
+        ),
     )
 
 
@@ -1339,16 +1370,32 @@ def _grep_text(text: str, request: ToolResourceReadRequest) -> ToolResourceReadR
     pattern = re.compile(query[6:] if query.startswith("regex:") else re.escape(query), flags)
     lines = text.splitlines()
     matches: list[ToolResourceReadMatch] = []
+    clipped_lines: list[int] = []
     for index, line in enumerate(lines):
         if not pattern.search(line):
             continue
+        match_text, clipped = _clip_text(
+            redact_text(line),
+            max_chars=_GREP_MATCH_TEXT_LIMIT,
+        )
+        if clipped:
+            clipped_lines.append(index + 1)
         matches.append(
             ToolResourceReadMatch(
                 line_number=index + 1,
-                text=redact_text(line),
-                before=tuple(redact_text(item) for item in lines[max(0, index - request.context_lines) : index]),
+                text=match_text,
+                before=tuple(
+                    _clip_text(
+                        redact_text(item),
+                        max_chars=_GREP_CONTEXT_TEXT_LIMIT,
+                    )[0]
+                    for item in lines[max(0, index - request.context_lines) : index]
+                ),
                 after=tuple(
-                    redact_text(item)
+                    _clip_text(
+                        redact_text(item),
+                        max_chars=_GREP_CONTEXT_TEXT_LIMIT,
+                    )[0]
                     for item in lines[index + 1 : min(len(lines), index + 1 + request.context_lines)]
                 ),
             )
@@ -1364,7 +1411,23 @@ def _grep_text(text: str, request: ToolResourceReadRequest) -> ToolResourceReadR
         text=rendered,
         matches=tuple(matches),
         truncated=truncated or len(matches) >= request.max_matches,
-        warnings=(f"grep matched {len(matches)} line(s)" if matches else "grep matched no lines",),
+        warnings=(
+            *(
+                (f"grep matched {len(matches)} line(s)",)
+                if matches
+                else ("grep matched no lines",)
+            ),
+            *(
+                (
+                    "grep match text on line(s) "
+                    f"{', '.join(str(item) for item in clipped_lines[:12])} "
+                    "was clipped at 4000 characters; use jsonpath or a narrower query "
+                    "for the remaining content",
+                )
+                if clipped_lines
+                else ()
+            ),
+        ),
     )
 
 
@@ -1410,7 +1473,7 @@ def _sha256_file(path: Path) -> str:
 def _clip_text(text: str, *, max_chars: int) -> tuple[str, bool]:
     if len(text) <= max_chars:
         return text, False
-    return text[:max_chars] + "\n...[resource slice truncated]", True
+    return text[:max_chars] + _RESOURCE_SLICE_TRUNCATION_MARKER, True
 
 
 def _mime_type(path: Path) -> str:

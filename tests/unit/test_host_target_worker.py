@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import inspect
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from agent.llm.base import LLMResult  # noqa: E402
 from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
 from netsec_agent_framework.tool_gateway import ToolGatewayResult  # noqa: E402
 from netsec_control_plane import host_target_worker  # noqa: E402
+from netsec_control_plane import agent_worker_runner  # noqa: E402
 
 
 class _Client:
@@ -172,6 +174,53 @@ def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
     assert host_target_worker._target_session_tool_limit(512, 8) == 512
 
 
+def test_host_auth_context_exposes_handles_without_secret_bytes() -> None:
+    class _AuthClient:
+        def get_json(self, path: str) -> dict:
+            if path.endswith("/test-identities"):
+                return {
+                    "identities": [
+                        {
+                            "identity_id": "identity-1",
+                            "label": "lab-admin",
+                            "username": "admin",
+                            "target": "http://target.test/login.php",
+                            "kind": "login",
+                            "status": "active",
+                            "has_secret": True,
+                            "secret": "do-not-copy",
+                        }
+                    ]
+                }
+            if path.endswith("/browser-sessions"):
+                return {
+                    "sessions": [
+                        {
+                            "session_id": "browser-1",
+                            "target": "http://target.test",
+                            "source": "browser_verify",
+                            "challenge_kind": "none",
+                            "challenge_solved": False,
+                            "cookies": {"PHPSESSID": "do-not-copy"},
+                            "created_by": "web_surface_auth_bootstrap",
+                        }
+                    ]
+                }
+            raise AssertionError(path)
+
+    context = host_target_worker._load_host_auth_context(
+        _AuthClient(),
+        engagement_id="eng-1",
+        target="http://target.test/login.php",
+    )
+
+    assert context["auto_attached_to_web_tools"] is True
+    assert context["identities"][0]["has_secret"] is True
+    assert context["sessions"][0]["usable"] is True
+    assert context["sessions"][0]["cookie_names"] == ["PHPSESSID"]
+    assert "do-not-copy" not in json.dumps(context)
+
+
 def test_failed_target_loop_also_closes_the_host_run() -> None:
     class _Client:
         def __init__(self) -> None:
@@ -200,6 +249,15 @@ def test_failed_target_loop_also_closes_the_host_run() -> None:
 
     assert client.posts[0][0].endswith("/target-loop:complete")
     assert client.posts[0][1]["status"] == "failed"
+
+
+def test_final_host_target_audit_turn_precedes_terminal_closure() -> None:
+    source = inspect.getsource(agent_worker_runner._run_claimed_task_impl)
+    final_turn = source.index("Persist the final audit turn")
+    turn_write = source.index("_post_tool_loop_turn(", final_turn)
+    complete = source.index("complete_host_target_session(", turn_write)
+
+    assert turn_write < complete
 
 
 def test_tool_call_turn_keeps_model_state_updates_from_structured_content() -> None:

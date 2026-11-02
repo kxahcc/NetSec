@@ -137,17 +137,23 @@ def test_report_writer_lifecycle_does_not_reopen_its_own_watermark(monkeypatch) 
     monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
 
     app_module._enqueue_report_writer(engagement, runtime=runtime)
+    report_task_id = next(
+        event.payload["task"]["task_id"]
+        for event in store.events
+        if event.event_type == "agent_runtime.task_created"
+        and event.payload.get("task", {}).get("metadata", {}).get("report_writer")
+    )
     store.events.extend(
         [
             _Event(
                 "agent_runtime.task_updated",
                 "ev_report_task_updated",
-                {"task_id": f"task.report.writer.{engagement}"},
+                {"task_id": report_task_id},
             ),
             _Event(
                 "agent_runtime.model_call_completed",
                 "ev_report_model",
-                {"task_id": f"task.report.writer.{engagement}"},
+                {"task_id": report_task_id},
             ),
             _Event(
                 "agent_runtime.report_writer_deferred",
@@ -158,6 +164,97 @@ def test_report_writer_lifecycle_does_not_reopen_its_own_watermark(monkeypatch) 
     app_module._enqueue_report_writer(engagement, runtime=runtime)
 
     assert len(_ThreadStub.launched) == 1
+
+
+def test_a_completed_writer_is_reopened_when_new_run_facts_arrive(monkeypatch) -> None:
+    """A first draft must not permanently suppress the post-resume report."""
+
+    engagement = "eng-writer-completed-then-resumed"
+    store = _Store()
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    assert len(_ThreadStub.launched) == 1
+    store.events.append(
+        _Event("agent_runtime.report_writer_completed", "ev_report_completed")
+    )
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    assert len(_ThreadStub.launched) == 1, (
+        "a report lifecycle event alone must not trigger a rewrite"
+    )
+
+    store.events.append(_Event("host_run.completed", "ev_resumed_failure"))
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert len(_ThreadStub.launched) == 2, (
+        "new Host facts after an earlier report must reopen the writer"
+    )
+
+
+def test_reopened_writer_uses_regenerate_mode(monkeypatch) -> None:
+    engagement = "eng-writer-regenerate"
+    store = _Store()
+    store.events.append(
+        _Event("agent_runtime.report_writer_completed", "ev_report_completed")
+    )
+    runtime = _Runtime(store)
+    seen: list[bool] = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+
+    class _ImmediateThread:
+        def __init__(self, *, target, name: str, daemon: bool) -> None:
+            self.target = target
+
+        def start(self) -> None:
+            self.target()
+
+    monkeypatch.setattr(app_module.threading, "Thread", _ImmediateThread)
+    monkeypatch.setattr(
+        app_module,
+        "_run_report_writer",
+        lambda _engagement_id, **kwargs: (
+            seen.append(bool(kwargs.get("regenerate")))
+            or {"status": "completed"}
+        ),
+    )
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert seen == [True]
+
+
+def test_failed_writer_releases_its_watermark_for_retry(monkeypatch) -> None:
+    engagement = "eng-writer-retry"
+    store = _Store()
+    runtime = _Runtime(store)
+    launched: list[str] = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+
+    class _ImmediateThread:
+        def __init__(self, *, target, name: str, daemon: bool) -> None:
+            self.target = target
+
+        def start(self) -> None:
+            launched.append("launched")
+            self.target()
+
+    monkeypatch.setattr(app_module.threading, "Thread", _ImmediateThread)
+    monkeypatch.setattr(
+        app_module,
+        "_run_report_writer",
+        lambda _engagement_id, **_kwargs: {
+            "status": "deferred",
+            "reason": "transient_provider_failure",
+        },
+    )
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert len(launched) == 2
 
 
 def test_a_fact_event_still_moves_the_watermark(monkeypatch) -> None:
