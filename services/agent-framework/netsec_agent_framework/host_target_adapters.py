@@ -37,7 +37,7 @@ class HostClaimProvider(Protocol):
         self,
         claims: tuple[dict[str, Any], ...],
         state: HostTargetLoopState,
-    ) -> Iterable[Mapping[str, Any]]:
+    ) -> Iterable[Mapping[str, Any]] | Mapping[str, Any]:
         """Judge submitted claims independently from the proving Agent."""
 
 
@@ -120,13 +120,23 @@ class HostToolGatewayAdapter:
                     pool.submit(self._execute_or_reuse, call, index, state)
                     for index, call in enumerate(normalized_calls)
                 ]
-                results = tuple(future.result() for future in futures)
+                collected: list[dict[str, Any]] = []
+                for future in futures:
+                    try:
+                        collected.append(future.result())
+                    except ExecutionCancelledError:
+                        break
+                results = tuple(collected)
         else:
-            results = tuple(
-                self._execute_or_reuse(call, index, state)
-                for index, call in enumerate(normalized_calls)
-            )
-        self.cancellation.raise_if_cancelled()
+            collected = []
+            for index, call in enumerate(normalized_calls):
+                try:
+                    collected.append(
+                        self._execute_or_reuse(call, index, state)
+                    )
+                except ExecutionCancelledError:
+                    break
+            results = tuple(collected)
         return results
 
     def _execute_or_reuse(
@@ -204,7 +214,6 @@ class HostToolGatewayAdapter:
     ) -> dict[str, Any]:
         self.cancellation.raise_if_cancelled()
         raw_result = self.gateway.execute(call["tool_id"], call["arguments"])
-        self.cancellation.raise_if_cancelled()
         result = (
             raw_result
             if isinstance(raw_result, ToolGatewayResult)
@@ -286,6 +295,7 @@ class HostClaimJudgeAdapter:
         self.self_review_gate = self_review_gate
         self.last_evidence_report: dict[str, Any] = {}
         self.last_self_review_report: dict[str, Any] = {}
+        self.last_model_usage: dict[str, Any] = {}
 
     def __call__(
         self,
@@ -293,9 +303,25 @@ class HostClaimJudgeAdapter:
         state: HostTargetLoopState,
     ) -> tuple[dict[str, Any], ...]:
         self.cancellation.raise_if_cancelled()
+        raw_output = self.provider(claims, state.model_copy(deep=True))
+        if isinstance(raw_output, Mapping) and (
+            "verdicts" in raw_output or "rows" in raw_output
+        ):
+            raw_rows = raw_output.get("verdicts") or raw_output.get("rows") or ()
+            raw_usage = (
+                raw_output.get("usage")
+                or raw_output.get("model_usage")
+                or {}
+            )
+            self.last_model_usage = (
+                dict(raw_usage) if isinstance(raw_usage, Mapping) else {}
+            )
+        else:
+            raw_rows = raw_output
+            self.last_model_usage = {}
         raw_verdicts = tuple(
             dict(item)
-            for item in self.provider(claims, state.model_copy(deep=True))
+            for item in raw_rows
             if isinstance(item, Mapping)
         )
         self.cancellation.raise_if_cancelled()

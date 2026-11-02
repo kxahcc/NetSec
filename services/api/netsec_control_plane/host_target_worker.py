@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -10,9 +11,11 @@ from urllib.parse import quote
 
 from agent.core.tool_call import (
     internal_tool_id_from_function_name,
+    normalize_dynamic_tool_call_arguments,
     tool_call_arguments,
     tool_call_function_name,
 )
+from agent.core.redaction import redact_secrets
 from netsec_agent_framework.host_target_adapters import HostToolGatewayAdapter
 from netsec_agent_framework.host_target_context import (
     HostTargetPromptAssembler,
@@ -48,7 +51,12 @@ def complete_host_target_session(
     task: Mapping[str, Any],
     result: HostTargetLoopResult,
 ) -> None:
-    if result.status not in {"finished", "budget_exhausted"}:
+    if result.status not in {
+        "finished",
+        "budget_exhausted",
+        "failed",
+        "cancelled",
+    }:
         return
     engagement_id = str(task.get("engagement_id") or "")
     run_id = str(task.get("host_run_id") or "")
@@ -75,6 +83,8 @@ def run_host_target_session(
     runtime: Any,
     provider: Any,
     provider_meta: Mapping[str, Any],
+    judge_provider: Any | None = None,
+    judge_provider_meta: Mapping[str, Any] | None = None,
     tools: Sequence[Mapping[str, Any]],
     max_turns: int,
 ) -> HostTargetLoopResult:
@@ -88,21 +98,76 @@ def run_host_target_session(
     state = HostTargetLoopState.model_validate(
         state_payload.get("state") if isinstance(state_payload, Mapping) else {}
     )
+    envelope_budget = (
+        envelope.get("budget")
+        if isinstance(envelope.get("budget"), Mapping)
+        else {}
+    )
+    if envelope_budget:
+        state.budget = {
+            **state.budget,
+            **{
+                str(key): value
+                for key, value in envelope_budget.items()
+                if str(key)
+                in {
+                    "max_tool_calls",
+                    "context_budget_tokens",
+                    "output_budget_tokens",
+                    "per_run_token_budget",
+                    "engagement_uncached_remaining",
+                }
+            },
+        }
+    if "engagement_uncached_remaining" in state.budget:
+        state.budget["claim_uncached_baseline"] = (
+            _non_negative_int(
+                state.model_usage.get("uncached_prompt_tokens")
+            )
+            + _non_negative_int(state.model_usage.get("completion_tokens"))
+        )
     cancellation = getattr(runtime, "_native_tool_cancellation", None)
     if not isinstance(cancellation, ExecutionCancellation):
         cancellation = ExecutionCancellation()
 
     prompt_assembler = HostTargetPromptAssembler(tools=tools)
+    effective_judge_provider = judge_provider or provider
+    effective_judge_provider_meta = (
+        dict(judge_provider_meta)
+        if isinstance(judge_provider_meta, Mapping)
+        else dict(provider_meta)
+    )
+    task_id = str(task.get("task_id") or "")
+    task_path = (
+        f"/engagements/{quote(str(config.engagement_id), safe='')}"
+        f"/agent-runtime/tasks/{quote(task_id, safe='')}"
+    )
+    execution_id = str(envelope.get("execution_id") or "")
+    model_call_count = 0
 
     def prompt_provider(
         messages: tuple[dict[str, Any], ...],
         prompt_tools: tuple[dict[str, Any], ...],
     ) -> Mapping[str, Any]:
+        nonlocal model_call_count
+        model_call_count += 1
+        started = time.perf_counter()
         result = provider.chat(
             messages=list(messages),
             tools=list(prompt_tools),
             temperature=float(provider_meta.get("temperature") or 0.2),
             tool_choice="auto",
+        )
+        _record_target_model_call(
+            client=client,
+            config=config,
+            task_path=task_path,
+            execution_id=execution_id,
+            turn_index=model_call_count,
+            provider_meta=provider_meta,
+            usage=dict(getattr(result, "usage", {}) or {}),
+            duration_ms=round((time.perf_counter() - started) * 1000),
+            purpose="agent_turn",
         )
         return _decision_from_provider_result(result)
 
@@ -135,13 +200,30 @@ def run_host_target_session(
     def judge_provider(
         claims: tuple[dict[str, Any], ...],
         current: HostTargetLoopState,
-    ) -> tuple[dict[str, Any], ...]:
-        messages = _judge_messages(claims, current)
-        result = provider.chat(
+    ) -> dict[str, Any]:
+        messages = _judge_messages(
+            claims,
+            current,
+            read_bytes=lambda uri: _read_evidence_bytes(runtime, uri),
+        )
+        started = time.perf_counter()
+        result = effective_judge_provider.chat(
             messages=messages,
             tools=None,
             temperature=0.0,
             tool_choice="none",
+        )
+        usage = dict(getattr(result, "usage", {}) or {})
+        _record_target_model_call(
+            client=client,
+            config=config,
+            task_path=task_path,
+            execution_id=execution_id,
+            turn_index=max(1, current.turn_index),
+            provider_meta=effective_judge_provider_meta,
+            usage=usage,
+            duration_ms=round((time.perf_counter() - started) * 1000),
+            purpose="claim_judge",
         )
         content = getattr(getattr(result, "message", None), "get", lambda *_: "")(
             "content",
@@ -151,12 +233,27 @@ def run_host_target_session(
         rows = parsed.get("verdicts") if isinstance(parsed, Mapping) else parsed
         if not isinstance(rows, list):
             raise ValueError("Host claim judge did not return a verdict list")
-        return tuple(dict(row) for row in rows if isinstance(row, Mapping))
+        return {
+            "verdicts": [
+                dict(row) for row in rows if isinstance(row, Mapping)
+            ],
+            "usage": usage,
+        }
 
-    verify_claims = build_control_plane_claim_judge(
+    judge = build_control_plane_claim_judge(
         judge_provider,
         read_bytes=lambda uri: _read_evidence_bytes(runtime, uri),
     )
+
+    def verify_claims(
+        claims: tuple[dict[str, Any], ...],
+        current: HostTargetLoopState,
+    ) -> dict[str, Any]:
+        verdicts = judge(claims, current)
+        return {
+            "verdicts": verdicts,
+            "usage": dict(judge.last_model_usage),
+        }
 
     def checkpoint(current: HostTargetLoopState, node_id: str) -> None:
         client.post_json(
@@ -171,11 +268,97 @@ def run_host_target_session(
         model_turn=model_turn,
         execute_tools=execute_tools,
         verify_claims=verify_claims,
-        max_turns=max(1, int(max_turns)),
+        max_turns=_session_turn_limit(state, fallback=max_turns),
         checkpoint=checkpoint,
         cancellation=cancellation,
     )
     return runner.run(state)
+
+
+def _record_target_model_call(
+    *,
+    client: Any,
+    config: Any,
+    task_path: str,
+    execution_id: str,
+    turn_index: int,
+    provider_meta: Mapping[str, Any],
+    usage: Mapping[str, Any],
+    duration_ms: int,
+    purpose: str,
+) -> None:
+    """Record target-loop and Judge calls in the shared usage ledger."""
+
+    try:
+        client.post_json(
+            f"{task_path}/model-call:record",
+            {
+                "actor_id": config.actor_id,
+                "execution_id": execution_id,
+                "turn_index": max(1, int(turn_index)),
+                "status": "completed",
+                "provider": str(provider_meta.get("provider") or ""),
+                "model": str(provider_meta.get("model") or ""),
+                "route": str(provider_meta.get("selected_route") or ""),
+                "duration_ms": max(0, int(duration_ms)),
+                "cache_status": _cache_status(usage),
+                "usage": {
+                    str(key): int(value)
+                    for key, value in usage.items()
+                    if isinstance(value, int) and not isinstance(value, bool)
+                },
+                "summary": (
+                    "Host target Agent turn completed."
+                    if purpose == "agent_turn"
+                    else "Independent claim Judge call completed."
+                ),
+                "metadata": {
+                    "role": str(provider_meta.get("role") or ""),
+                    "backend": str(
+                        provider_meta.get("resolved_backend")
+                        or provider_meta.get("backend")
+                        or ""
+                    ),
+                    "purpose": purpose,
+                },
+            },
+        )
+    except Exception:  # noqa: BLE001 - observability must not kill the loop.
+        return
+
+
+def _cache_status(usage: Mapping[str, Any]) -> str:
+    prompt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+    cached = int(
+        usage.get("cached_prompt_tokens")
+        or usage.get("cached_input_tokens")
+        or usage.get("prompt_cache_hit_tokens")
+        or 0
+    )
+    if prompt <= 0:
+        return "unknown"
+    return "hit" if cached > 0 else "miss"
+
+
+def _non_negative_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _session_turn_limit(
+    state: HostTargetLoopState,
+    *,
+    fallback: int,
+) -> int:
+    """Use the target session's budget, not one claim's generic model-turn cap."""
+
+    try:
+        declared = int(state.budget.get("max_turns") or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    return max(1, declared or int(fallback))
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
@@ -183,12 +366,16 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     content = message.get("content", "") if isinstance(message, Mapping) else ""
     tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
     if tool_calls:
-        return {
-            "decision": "execute_tools",
-            "reason": str(content or "model selected tools"),
-            "tool_calls": [_tool_call_from_provider(row) for row in tool_calls],
-            "usage": dict(getattr(result, "usage", {}) or {}),
-        }
+        parsed = _parse_json_value(str(content or ""))
+        decision = dict(parsed) if isinstance(parsed, Mapping) else {}
+        if not decision:
+            decision["reason"] = str(content or "model selected tools")
+        decision["decision"] = "execute_tools"
+        decision["tool_calls"] = [
+            _tool_call_from_provider(row) for row in tool_calls
+        ]
+        decision["usage"] = dict(getattr(result, "usage", {}) or {})
+        return decision
     parsed = _parse_json_value(str(content or ""))
     if not isinstance(parsed, Mapping):
         raise ValueError("Host target model did not return a JSON decision")
@@ -211,10 +398,31 @@ def _tool_call_from_provider(call: Mapping[str, Any]) -> dict[str, Any]:
 
 def _parallel_safe_tool(registry: Any, call: Mapping[str, Any]) -> bool:
     tool_id = registry.resolve(str(call.get("tool_id") or ""))
+    arguments = (
+        dict(call.get("arguments") or {})
+        if isinstance(call.get("arguments"), Mapping)
+        else {}
+    )
+    if tool_id == "tool_call":
+        try:
+            nested_tool_id, nested_arguments, _reason = (
+                normalize_dynamic_tool_call_arguments(arguments)
+            )
+        except (TypeError, ValueError):
+            return False
+        if not nested_tool_id:
+            return False
+        tool_id = registry.resolve(nested_tool_id)
+        arguments = nested_arguments
     if not registry.has(tool_id):
         return False
     spec = registry.get(tool_id)
-    return bool(spec.repeatable and not spec.mutates_target_state)
+    return bool(
+        getattr(spec, "repeatable", False)
+        and not getattr(spec, "mutates_target_state", True)
+        and str(getattr(spec, "auth_requirement", "none") or "none") == "none"
+        and not bool(arguments.get("fresh_observation"))
+    )
 
 
 def _read_evidence_bytes(runtime: Any, uri: str) -> bytes | None:
@@ -240,15 +448,14 @@ def _read_evidence_bytes(runtime: Any, uri: str) -> bytes | None:
 def _judge_messages(
     claims: tuple[dict[str, Any], ...],
     state: HostTargetLoopState,
+    *,
+    read_bytes: Any | None = None,
 ) -> list[dict[str, Any]]:
-    evidence = {
-        evidence_id: {
-            "artifact_uri": row.get("artifact_uri"),
-            "artifact_hash": row.get("artifact_hash"),
-            "agent_read": bool(row.get("agent_read")),
-        }
-        for evidence_id, row in list(state.evidence_index.items())[:96]
-    }
+    evidence = _judge_evidence(
+        claims,
+        state,
+        read_bytes=read_bytes,
+    )
     return [
         {
             "role": "system",
@@ -258,6 +465,7 @@ def _judge_messages(
                 "Return JSON: {\"verdicts\":[{\"obligation_id\":\"...\","
                 "\"status\":\"accepted|refuted|inconclusive|needs_evidence|not_attempted\","
                 "\"evidence_refs\":[\"...\"],\"missing\":[\"...\"],\"reason\":\"...\","
+                "\"evidence_shape\":\"the observed evidence shape\","
                 "\"self_review\":{\"counter_hypothesis\":\"another explanation for the same bytes\","
                 "\"ruled_out\":true|false}}]}. "
                 "Every submission must receive exactly one verdict. Never infer a "
@@ -270,6 +478,11 @@ def _judge_messages(
                 {
                     "target": state.target,
                     "claims": list(claims),
+                    "cited_evidence_ids": _claim_evidence_ids(claims),
+                    "claim_obligations": _judge_obligations(
+                        claims,
+                        state,
+                    ),
                     "evidence": evidence,
                     "recent_results": [
                         {
@@ -287,6 +500,117 @@ def _judge_messages(
             ),
         },
     ]
+
+
+def _judge_obligations(
+    claims: tuple[dict[str, Any], ...],
+    state: HostTargetLoopState,
+) -> list[dict[str, Any]]:
+    obligation_ids = list(
+        dict.fromkeys(
+            str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or ""
+            ).strip()
+            for claim in claims
+            if str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or ""
+            ).strip()
+        )
+    )
+    rows: list[dict[str, Any]] = []
+    for obligation_id in obligation_ids[:48]:
+        obligation = state.obligations.get(obligation_id)
+        if not isinstance(obligation, Mapping):
+            continue
+        rows.append(
+            {
+                "obligation_id": obligation_id,
+                "claim_class": (
+                    obligation.get("claim_class")
+                    or obligation.get("class")
+                    or obligation.get("category")
+                    or ""
+                ),
+                "claim_kind": obligation.get("claim_kind") or "",
+                "claim": str(obligation.get("claim") or "")[:1200],
+                "target": obligation.get("target") or state.target,
+                "method": obligation.get("method") or "",
+                "parameter": (
+                    obligation.get("parameter")
+                    or obligation.get("param")
+                    or ""
+                ),
+                "required_depth": obligation.get("required_depth") or "",
+                "evidence_criteria": list(
+                    obligation.get("evidence_criteria") or ()
+                )[:16],
+                "falsification_criteria": list(
+                    obligation.get("falsification_criteria") or ()
+                )[:16],
+                "evidence_refs": list(
+                    obligation.get("evidence_refs") or ()
+                )[:24],
+            }
+        )
+    return rows
+
+
+def _judge_evidence(
+    claims: tuple[dict[str, Any], ...],
+    state: HostTargetLoopState,
+    *,
+    read_bytes: Any | None,
+    max_evidence: int = 96,
+    max_content_chars: int = 48_000,
+) -> dict[str, dict[str, Any]]:
+    cited = _claim_evidence_ids(claims)
+    ordered_ids = list(
+        dict.fromkeys((*cited, *state.evidence_index.keys()))
+    )[:max_evidence]
+    rows: dict[str, dict[str, Any]] = {}
+    remaining = max_content_chars
+    for evidence_id in ordered_ids:
+        record = state.evidence_index.get(evidence_id)
+        if not isinstance(record, Mapping):
+            continue
+        row = {
+            "artifact_uri": record.get("artifact_uri"),
+            "artifact_hash": record.get("artifact_hash"),
+            "target_binding": record.get("target_binding"),
+            "summary": record.get("summary"),
+            "key_facts": list(record.get("key_facts") or ())[:8],
+            "agent_read": bool(record.get("agent_read")),
+        }
+        if read_bytes is not None and remaining > 0:
+            content = read_bytes(str(record.get("artifact_uri") or ""))
+            if isinstance(content, bytes):
+                decoded = content.decode("utf-8", errors="replace")
+                preview = str(redact_secrets(decoded))[:remaining]
+                row["content_preview"] = preview
+                row["content_truncated"] = len(decoded) > len(preview)
+                remaining -= len(preview)
+        rows[evidence_id] = row
+    return rows
+
+
+def _claim_evidence_ids(
+    claims: tuple[dict[str, Any], ...],
+) -> list[str]:
+    cited: list[str] = []
+    for claim in claims:
+        value = claim.get("evidence_refs") or claim.get("evidence_ref")
+        cited.extend(
+            str(item).strip()
+            for item in (
+                (value,) if isinstance(value, str) else (value or ())
+            )
+            if str(item).strip()
+        )
+    return list(dict.fromkeys(cited))
 
 
 def _parse_json_value(text: str) -> Any:

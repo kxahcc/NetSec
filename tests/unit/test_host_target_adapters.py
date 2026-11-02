@@ -659,6 +659,13 @@ def test_subagent_message_wakes_the_same_parent_loop() -> None:
             "status": "completed",
             "result": {"summary": "custom effect reproduced"},
             "evidence_refs": ["ev-child"],
+            "evidence_records": [
+                {
+                    "evidence_id": "ev-child",
+                    "artifact_uri": "/tmp/ev-child.json",
+                    "artifact_hash": "sha256:abc",
+                }
+            ],
         },
     )
     runner = HostTargetLoopRunner(
@@ -673,6 +680,8 @@ def test_subagent_message_wakes_the_same_parent_loop() -> None:
     assert woken.loop_condition == ""
     assert woken.subagents["subagent_1"]["status"] == "completed"
     assert woken.subagents["subagent_1"]["evidence_refs"] == ["ev-child"]
+    assert woken.evidence_refs == ["ev-child"]
+    assert woken.evidence_index["ev-child"]["agent_read"] is True
     assert result.status == "finished"
 
 
@@ -731,6 +740,32 @@ def test_terminal_checkpoint_never_resurrects_the_agent() -> None:
     assert model_calls == 0
 
 
+def test_failed_terminal_state_never_resumes_the_agent() -> None:
+    model_calls = 0
+
+    def model_turn(_state):
+        nonlocal model_calls
+        model_calls += 1
+        return {"decision": "finish"}
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(
+        _state(
+            terminal_status="failed",
+            budget={"failure_reason": "provider_contract_failed"},
+        )
+    )
+
+    assert result.status == "failed"
+    assert result.reason == "provider_contract_failed"
+    assert model_calls == 0
+
+
 def test_cancellation_is_checkpointed_as_terminal() -> None:
     cancellation = ExecutionCancellation()
     cancellation.cancel("operator_cancelled")
@@ -756,6 +791,36 @@ def test_cancellation_is_checkpointed_as_terminal() -> None:
         ("initialize", ""),
         ("cancelled", "cancelled"),
     ]
+
+
+def test_model_usage_survives_cancellation_during_the_provider_call() -> None:
+    cancellation = ExecutionCancellation()
+
+    def model_turn(_state):
+        cancellation.cancel("operator_cancelled")
+        return {
+            "decision": "finish",
+            "usage": {
+                "prompt_tokens": 100,
+                "cached_prompt_tokens": 80,
+                "uncached_prompt_tokens": 20,
+                "completion_tokens": 5,
+            },
+        }
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        cancellation=cancellation,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "cancelled"
+    assert result.state.turn_index == 1
+    assert result.state.model_usage["calls"] == 1
+    assert result.state.model_usage["prompt_tokens"] == 100
 
 
 def test_cancellation_after_tool_result_keeps_the_real_evidence() -> None:
@@ -879,3 +944,43 @@ def test_tool_adapter_blocks_after_cancellation() -> None:
         assert str(exc) == "operator_cancelled"
     else:  # pragma: no cover - assertion guard
         raise AssertionError("cancelled tool calls must not be executed")
+
+
+def test_tool_adapter_preserves_the_first_real_result_when_cancelled_mid_batch() -> None:
+    cancellation = ExecutionCancellation()
+    executed: list[str] = []
+
+    class Gateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            executed.append(tool_id)
+            cancellation.cancel("operator_cancelled")
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                evidence_refs=("ev-before-cancel",),
+                request_arguments=dict(arguments),
+                envelope={"envelope_id": "toolenv-before-cancel"},
+                evidence_records=(
+                    {
+                        "evidence_id": "ev-before-cancel",
+                        "artifact_uri": "/tmp/ev-before-cancel.json",
+                        "artifact_hash": "sha256:abc",
+                    },
+                ),
+            )
+
+    adapter = HostToolGatewayAdapter(
+        Gateway(),
+        cancellation=cancellation,
+    )
+    results = adapter(
+        (
+            {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/a"}},
+            {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/b"}},
+        ),
+        _state(),
+    )
+
+    assert len(results) == 1
+    assert results[0]["evidence_refs"] == ["ev-before-cancel"]
+    assert executed == ["curl_http_probe"]

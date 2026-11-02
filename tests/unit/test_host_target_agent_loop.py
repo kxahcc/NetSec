@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -78,6 +79,288 @@ def test_agent_turn_can_batch_independent_tools() -> None:
         call["call_id"] for call in state.pending_tool_calls
     ]
     assert state.phase_label == "validate"
+
+
+def test_tool_observations_are_promoted_to_bounded_durable_target_state() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-evidence",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item?id=1"},
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-evidence",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "evidence_refs": ["ev-canonical"],
+                "evidence_records": [
+                    {
+                        "evidence_id": "ev-canonical",
+                        "artifact_uri": "artifacts/ev-canonical.json",
+                        "artifact_hash": "sha256:abc",
+                        "summary": "baseline and candidate responses differ",
+                        "target_binding": {"url": "http://target.test/item?id=1"},
+                    }
+                ],
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(
+        _state(
+            recent_results=[
+                {"call_id": f"old-{index}", "status": "success"}
+                for index in range(80)
+            ],
+            evidence_refs=[f"ev-old-{index}" for index in range(600)],
+        )
+    )
+
+    assert len(result.state.recent_results) == 64
+    assert len(result.state.evidence_refs) == 512
+    assert "ev-canonical" in result.state.evidence_refs
+    observations = result.state.target_state["observations"]
+    assert observations == [
+        {
+            "observation_id": "ev-canonical",
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "turn_index": 1,
+            "target": "http://target.test/item?id=1",
+            "method": "",
+            "url": "http://target.test/item?id=1",
+            "summary": "baseline and candidate responses differ",
+            "key_facts": [],
+            "artifact_uri": "artifacts/ev-canonical.json",
+            "artifact_hash": "sha256:abc",
+            "observed_at": "",
+        }
+    ]
+    assert result.state.target_state["observation_count"] == 1
+
+
+def test_resource_read_marks_only_the_explicit_evidence_record_as_read() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-read",
+                    "tool_id": "resource_read",
+                    "arguments": {"uri": "item.json"},
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-read",
+                "tool_id": "resource_read",
+                "status": "success",
+                "evidence_refs": ["ev-one"],
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(
+        _state(
+            evidence_index={
+                "ev-one": {
+                    "evidence_id": "ev-one",
+                    "artifact_uri": "/tmp/one/item.json",
+                },
+                "ev-two": {
+                    "evidence_id": "ev-two",
+                    "artifact_uri": "/tmp/two/item.json",
+                },
+            }
+        )
+    )
+
+    assert result.state.evidence_index["ev-one"]["agent_read"] is True
+    assert "agent_read" not in result.state.evidence_index["ev-two"]
+
+
+def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(
+            hypotheses=[
+                {
+                    "id": "hyp-custom",
+                    "claim": "first wording",
+                    "status": "proposed",
+                }
+            ]
+        ),
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+            ],
+            "hypothesis_updates": [
+                {
+                    "id": "hyp-custom",
+                    "claim": "refined wording",
+                    "status": "testing",
+                }
+            ],
+        },
+    )
+
+    assert state.hypotheses == [
+        {
+            "id": "hyp-custom",
+            "claim": "refined wording",
+            "status": "testing",
+        }
+    ]
+
+
+def test_model_can_reopen_needs_evidence_but_not_an_accepted_obligation() -> None:
+    retry_state, _condition = validate_agent_decision_turn(
+        _state(
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "needs_evidence",
+                    "retry_open": True,
+                }
+            }
+        ),
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+            ],
+            "obligation_updates": [
+                {
+                    "id": "obligation:custom",
+                    "status": "testing",
+                }
+            ],
+        },
+    )
+
+    assert retry_state.obligations["obligation:custom"]["status"] == "testing"
+    assert retry_state.obligations["obligation:custom"]["retry_open"] is False
+
+    try:
+        validate_agent_decision_turn(
+            _state(
+                obligations={
+                    "obligation:custom": {
+                        "id": "obligation:custom",
+                        "status": "accepted",
+                    }
+                }
+            ),
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {"obligation_id": "obligation:custom", "evidence_ref": "ev-1"}
+                ],
+            },
+        )
+    except ValueError as exc:
+        assert "terminal_obligation" in str(exc)
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("an accepted obligation must not be resubmitted")
+
+
+def test_unknown_phase_and_duplicate_tool_call_ids_fail_closed() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "phase_label": "made_up_internal_node",
+            "tool_calls": [
+                {
+                    "call_id": "call-one",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/a"},
+                }
+            ],
+        },
+    )
+
+    assert state.phase_label == "observe"
+    try:
+        validate_agent_decision_turn(
+            _state(),
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "call_id": "call-duplicate",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/a"},
+                    },
+                    {
+                        "call_id": "call-duplicate",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/b"},
+                    },
+                ],
+            },
+        )
+    except ValueError as exc:
+        assert "unique" in str(exc)
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("duplicate provider call ids must be rejected")
+
+
+def test_one_turn_cannot_inflate_the_tool_batch_or_state_update_sets() -> None:
+    try:
+        validate_agent_decision_turn(
+            _state(),
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "call_id": f"call-{index}",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": f"http://target.test/{index}"},
+                    }
+                    for index in range(13)
+                ],
+            },
+        )
+    except ValueError as exc:
+        assert "too_many_tool_calls" in str(exc)
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("an unbounded tool batch must be rejected")
+
+    try:
+        validate_agent_decision_turn(
+            _state(),
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "call_id": "call-one",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/"},
+                    }
+                ],
+                "memory_updates": [
+                    {"kind": "fact", "summary": str(index)}
+                    for index in range(65)
+                ],
+            },
+        )
+    except ValueError as exc:
+        assert "too_many_state_updates" in str(exc)
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("unbounded state updates must be rejected")
 
 
 def test_claim_submission_goes_to_independent_judge() -> None:
@@ -260,3 +543,118 @@ def test_shadow_runner_has_a_turn_budget() -> None:
 
     assert result.status == "budget_exhausted"
     assert result.reason == "max_turns_exhausted"
+
+
+def test_shadow_runner_enforces_session_tool_budget_before_another_tool_batch() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 1},
+        },
+        execute_tools=lambda _calls, _state: ({"status": "success"},),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=8,
+    )
+
+    result = runner.run(
+        _state(
+            budget={
+                "max_turns": 8,
+                "max_tool_calls": 1,
+            }
+        )
+    )
+
+    assert result.status == "budget_exhausted"
+    assert result.reason == "tool_call_budget_exhausted"
+    assert result.state.model_usage["calls"] == 1
+
+
+def test_shadow_runner_stops_before_model_when_engagement_budget_is_spent() -> None:
+    model_calls = 0
+
+    def model_turn(_state):
+        nonlocal model_calls
+        model_calls += 1
+        return {"decision": "finish"}
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(
+        _state(
+            budget={
+                "max_turns": 8,
+                "claim_uncached_remaining": 0,
+                "claim_uncached_baseline": 0,
+            }
+        )
+    )
+
+    assert result.status == "budget_exhausted"
+    assert result.reason == "engagement_uncached_budget_exhausted"
+    assert model_calls == 0
+
+
+def test_invalid_model_turn_is_repaired_inside_the_same_target_session() -> None:
+    turns = iter(
+        (
+            {"decision": "do_something_undefined"},
+            {"decision": "finish", "usage": {"prompt_tokens": 10}},
+        )
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(
+        _state(
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "accepted",
+                }
+            }
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.turn_index == 2
+    assert result.state.budget["model_contract_failures"] == 1
+    assert any(
+        json.loads(message["content"]).get("kind") == "host_target_contract_repair"
+        for message in result.state.transcript
+        if message.get("role") == "user"
+        and str(message.get("content") or "").startswith("{")
+    )
+
+
+def test_model_contract_repair_is_bounded() -> None:
+    calls = 0
+
+    def invalid_model_turn(_state):
+        nonlocal calls
+        calls += 1
+        return {"decision": "still_invalid"}
+
+    runner = HostTargetLoopRunner(
+        model_turn=invalid_model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=20,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "failed"
+    assert "model_contract_repair_exhausted" in result.reason
+    assert result.state.terminal_status == "failed"
+    assert calls == 4

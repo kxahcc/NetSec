@@ -1953,6 +1953,17 @@ def _run_claimed_task_impl(
     transcript_turn_start = len(messages)
     if bool((task.get("metadata") or {}).get("host_target_loop")):
         trace.stage = "host_target_loop"
+        judge_task = {
+            **task,
+            "agent_role": "evidence_judge",
+            "worker_kind": "evidence_judge",
+        }
+        judge_provider, judge_provider_meta = _build_task_provider(
+            client,
+            config,
+            task=judge_task,
+            envelope=envelope,
+        )
         loop_result = run_host_target_session(
             client=client,
             config=config,
@@ -1961,6 +1972,8 @@ def _run_claimed_task_impl(
             runtime=runtime,
             provider=provider,
             provider_meta=provider_meta,
+            judge_provider=judge_provider,
+            judge_provider_meta=judge_provider_meta,
             tools=tools,
             max_turns=config.max_turns_per_task,
         )
@@ -1986,6 +1999,11 @@ def _run_claimed_task_impl(
             f"turns={loop_result.state.turn_index}, "
             f"obligations={len(loop_result.state.obligations)}, "
             f"evidence={len(loop_result.state.evidence_refs)}."
+        )
+        complete_host_target_session(
+            client=client,
+            task=task,
+            result=loop_result,
         )
         _post_tool_loop_turn(
             client,
@@ -2024,11 +2042,6 @@ def _run_claimed_task_impl(
                 )[:64],
                 "host_target_model_usage": dict(loop_result.state.model_usage),
             },
-        )
-        complete_host_target_session(
-            client=client,
-            task=task,
-            result=loop_result,
         )
         return AgentWorkerTaskSummary(
             task_id=task_id,

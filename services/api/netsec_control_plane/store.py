@@ -504,6 +504,19 @@ class ControlPlaneStore(Protocol):
 
     def list_host_runs_globally(self) -> tuple[HostRunRecord, ...]: ...
 
+    def save_host_target_state(
+        self,
+        engagement_id: str,
+        run_id: str,
+        state: dict[str, Any],
+    ) -> None: ...
+
+    def get_host_target_state(
+        self,
+        engagement_id: str,
+        run_id: str,
+    ) -> dict[str, Any] | None: ...
+
 
 class InMemoryControlPlaneStore:
     """Append-only control-plane state store used before PostgreSQL persistence lands."""
@@ -515,6 +528,7 @@ class InMemoryControlPlaneStore:
         self._events: dict[str, list[AgentEvent]] = {}
         self._approvals: dict[str, list[ApprovalDecision]] = {}
         self._host_runs: dict[str, dict[str, HostRunRecord]] = {}
+        self._host_target_states: dict[str, dict[str, dict[str, Any]]] = {}
         self._web_assessments: dict[str, WebAssessmentRecord] = {}
         self._model_usage: dict[str, ModelUsageRecord] = {}
 
@@ -538,6 +552,7 @@ class InMemoryControlPlaneStore:
         self._events[record.engagement_id] = []
         self._approvals[record.engagement_id] = []
         self._host_runs[record.engagement_id] = {}
+        self._host_target_states[record.engagement_id] = {}
         self.append_event(
             record.engagement_id,
             event_type="engagement.created",
@@ -612,6 +627,7 @@ class InMemoryControlPlaneStore:
         self._assets.pop(engagement_id, None)
         self._approvals.pop(engagement_id, None)
         self._host_runs.pop(engagement_id, None)
+        self._host_target_states.pop(engagement_id, None)
         self._web_assessments.pop(engagement_id, None)
         return EngagementDeleteResult(
             engagement_id=engagement_id,
@@ -1179,3 +1195,22 @@ class InMemoryControlPlaneStore:
             for record in self._host_runs[engagement_id].values()
         ]
         return tuple(sorted(rows, key=lambda record: (record.engagement_id, record.created_at)))
+
+    def save_host_target_state(
+        self,
+        engagement_id: str,
+        run_id: str,
+        state: dict[str, Any],
+    ) -> None:
+        self.get_host_run(engagement_id, run_id)
+        self._host_target_states.setdefault(engagement_id, {})[run_id] = dict(state)
+        self._mutation_version += 1
+
+    def get_host_target_state(
+        self,
+        engagement_id: str,
+        run_id: str,
+    ) -> dict[str, Any] | None:
+        self.get_host_run(engagement_id, run_id)
+        value = self._host_target_states.get(engagement_id, {}).get(run_id)
+        return dict(value) if isinstance(value, dict) else None

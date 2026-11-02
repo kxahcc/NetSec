@@ -59,6 +59,7 @@ from netsec_agent_framework import (
     host_stage_state_to_langgraph_state,
 )
 from netsec_agent_framework.langgraph_backend import AgentFrameworkDependencyError
+from netsec_agent_framework.host_target_loop import HostTargetLoopState
 from netsec_skill_service import SkillRegistry, SkillStatus
 from netsec_skill_service.registry import reset_skill_user_overlay, set_skill_user_overlay
 from netsec_skill_service import (
@@ -17504,6 +17505,10 @@ def _runtime_session_cockpit_response(
                     session.host_run_id,
                 ),
                 events,
+                target_loop_state=runtime.active_store.get_host_target_state(
+                    engagement_id,
+                    session.host_run_id,
+                ),
             )
         except Exception:  # noqa: BLE001 - projection must not break the cockpit
             target_session = None
@@ -23588,10 +23593,22 @@ def _decide_action_request(
                 resumed = request.decision.value == "approve"
         elif graph_kind == "host_target_loop":
             run_id = str(selected.host_run_id or "")
-            loop_state = latest_host_target_state(
-                runtime.active_store.list_events(selected_engagement_id),
-                engagement_id=selected_engagement_id,
-                run_id=run_id,
+            stored_loop_state = runtime.active_store.get_host_target_state(
+                selected_engagement_id,
+                run_id,
+            )
+            loop_state = (
+                HostTargetLoopState.model_validate(dict(stored_loop_state))
+                if isinstance(stored_loop_state, dict)
+                else latest_host_target_state(
+                    runtime.active_store.list_recent_events(
+                        selected_engagement_id,
+                        limit=128,
+                        event_type_prefix="host.",
+                    ),
+                    engagement_id=selected_engagement_id,
+                    run_id=run_id,
+                )
             )
             if loop_state is None:
                 raise ContractViolation(
@@ -23611,6 +23628,11 @@ def _decide_action_request(
                         "actor": request.actor_id,
                     }
                 )
+                runtime.active_store.save_host_target_state(
+                    selected_engagement_id,
+                    run_id,
+                    loop_state.model_dump(mode="json"),
+                )
                 gate_event = emit_control_plane_event(
                     runtime.active_store,
                     selected_engagement_id,
@@ -23624,6 +23646,7 @@ def _decide_action_request(
                         **host_target_event_payload(
                             loop_state,
                             node_id="gate_resolved",
+                            include_state=False,
                         ),
                         "decision": "approve",
                         "action_request_id": selected.action_request_id,
@@ -23664,6 +23687,11 @@ def _decide_action_request(
                 loop_state.pending_gate = {}
                 loop_state.loop_condition = ""
                 loop_state.terminal_status = "cancelled"
+                runtime.active_store.save_host_target_state(
+                    selected_engagement_id,
+                    run_id,
+                    loop_state.model_dump(mode="json"),
+                )
                 gate_event = emit_control_plane_event(
                     runtime.active_store,
                     selected_engagement_id,
@@ -23677,6 +23705,7 @@ def _decide_action_request(
                         **host_target_event_payload(
                             loop_state,
                             node_id="cancelled",
+                            include_state=False,
                         ),
                         "decision": "reject",
                         "action_request_id": selected.action_request_id,

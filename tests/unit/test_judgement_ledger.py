@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 
 from netsec_control_plane import reporting
+from netsec_agent_framework.host_target_loop import HostTargetLoopState
+from netsec_control_plane.host_target_session import host_target_event_payload
 from netsec_control_plane.judgement_ledger import (
     DEPTH_L3,
     DEPTH_L5,
@@ -40,6 +42,56 @@ class _Event:
         self.event_type = event_type
         self.payload = payload
         self.created_at = created_at
+
+
+def test_persistent_host_target_judgements_enter_the_single_ledger() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-host-ledger",
+        host_run_id="host-run-ledger",
+        target="http://target.test/item?id=1",
+        obligations={
+            "obligation:sqli": {
+                "id": "obligation:sqli",
+                "claim": "The id parameter is SQL injectable",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "target": "http://target.test/item?id=1",
+                "method": "GET",
+                "parameter": "id",
+                "status": "accepted",
+            }
+        },
+        judge_feedback=[
+            {
+                "obligation_id": "obligation:sqli",
+                "status": "accepted",
+                "evidence_refs": ["ev-sqli-proof"],
+                "evidence_shape": "differential",
+                "reason": "differential response and database readback",
+            }
+        ],
+    )
+    payload = host_target_event_payload(
+        state,
+        node_id="verify_claims",
+        include_state=False,
+    )
+    ledger = ledger_from_events(
+        (
+            _Event(
+                "host.evidence.judged",
+                payload,
+            ),
+        )
+    )
+    record = ledger.record_for_claim("obligation:sqli")
+
+    assert record is not None
+    assert record.status == STATUS_ACCEPTED, (record.missing, record.reason)
+    assert record.claim_class == "sqli"
+    assert record.target == "http://target.test/item?id=1"
+    assert record.evidence_refs == ("ev-sqli-proof",)
+    assert record.claim_kind == "finding"
 
 
 def _turn(

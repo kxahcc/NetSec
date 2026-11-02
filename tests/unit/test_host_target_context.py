@@ -94,6 +94,13 @@ def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
 
     turn = adapter(first_state)
     second_state, _condition = validate_agent_decision_turn(first_state, turn)
+    second_state.transcript.append(
+        {
+            "role": "tool",
+            "tool_call_id": second_state.pending_tool_calls[0]["call_id"],
+            "content": '{"status":"completed"}',
+        }
+    )
     second_prompt = assembler(second_state)
 
     assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
@@ -150,6 +157,39 @@ def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
     assert compacted.context_metrics[-1]["kind"] == "transcript_compaction"
 
 
+def test_current_turn_context_is_bounded_without_losing_identity_fields() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            target_state={
+                "asset_id": "asset-1",
+                "observations": [
+                    {
+                        "observation_id": f"obs-{index}",
+                        "summary": "x" * 5_000,
+                    }
+                    for index in range(80)
+                ],
+            },
+            memory=[
+                {
+                    "kind": "fact",
+                    "summary": "m" * 5_000,
+                }
+            ]
+            * 80,
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["target_state"]["asset_id"] == "asset-1"
+    assert len(context["target_state"]["observations"]) == 24
+    assert context["target_state"]["observations"][0]["observation_id"] == "obs-0"
+    assert len(context["target_state"]["observations"][0]["summary"]) <= 800
+    assert len(context["memory"]) == 24
+    assert len(context["memory"][0]["summary"]) <= 800
+    assert len(prompt.context_message["content"]) < 60_000
+
+
 def test_old_checkpoint_gets_provider_tool_pairing_recovered() -> None:
     state = _state(
         transcript=[
@@ -199,6 +239,57 @@ def test_orphan_tool_row_is_not_sent_to_the_provider() -> None:
     )
 
     assert all(row.get("role") != "tool" for row in prompt.messages)
+
+
+def test_assistant_tool_call_without_all_results_is_omitted() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            transcript=[
+                {
+                    "role": "assistant",
+                    "content": '{"decision":"execute_tools"}',
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "type": "function",
+                            "function": {
+                                "name": "curl_http_probe",
+                                "arguments": "{}",
+                            },
+                        },
+                        {
+                            "id": "call-2",
+                            "type": "function",
+                            "function": {
+                                "name": "curl_http_probe",
+                                "arguments": "{}",
+                            },
+                        },
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-1",
+                    "content": '{"status":"success"}',
+                },
+                {
+                    "role": "user",
+                    "content": '{"kind":"next_turn"}',
+                },
+            ]
+        )
+    )
+
+    assert all(row.get("role") != "tool" for row in prompt.messages)
+    assert all(
+        not row.get("tool_calls")
+        for row in prompt.messages
+        if row.get("role") == "assistant"
+    )
+    assert any(
+        row.get("content") == '{"kind":"next_turn"}'
+        for row in prompt.messages
+    )
 
 
 def test_runner_records_prompt_context_and_assistant_turn_in_typed_state() -> None:

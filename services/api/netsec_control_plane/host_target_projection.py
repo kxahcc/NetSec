@@ -14,6 +14,7 @@ from .judgement_ledger import (
 )
 from .host_phase import project_host_event_phase
 from .host_target_session import latest_host_target_state
+from netsec_agent_framework.host_target_loop import HostTargetLoopState
 
 
 class HostTargetHypothesisProjection(BaseModel):
@@ -118,6 +119,7 @@ def build_host_target_session_projection(
     events: Sequence[Any],
     *,
     ledger: JudgementLedger | None = None,
+    target_loop_state: Any | None = None,
 ) -> HostTargetSessionProjection:
     """Project one Host run from its event ledger without loading raw transcript."""
 
@@ -134,16 +136,21 @@ def build_host_target_session_projection(
         risk_mode = str(risk_mode.value)
     event_rows = tuple(events)
     effective_ledger = ledger or ledger_for_events_cached(engagement_id, event_rows)
-    loop_state = latest_host_target_state(
-        event_rows,
-        engagement_id=engagement_id,
-        run_id=run_id,
+    loop_state = (
+        HostTargetLoopState.model_validate(dict(target_loop_state))
+        if isinstance(target_loop_state, Mapping)
+        else target_loop_state
+        if isinstance(target_loop_state, HostTargetLoopState)
+        else latest_host_target_state(
+            event_rows,
+            engagement_id=engagement_id,
+            run_id=run_id,
+        )
     )
     obligations = _merge_target_state_obligations(
         _host_obligations(
             effective_ledger,
             run_id=run_id,
-            target=target,
         ),
         loop_state,
     )
@@ -173,7 +180,11 @@ def build_host_target_session_projection(
         experiments=experiments,
         state=loop_state,
     )
-    phase = project_host_event_phase(event_rows, run_id=run_id)
+    phase = (
+        str(getattr(loop_state, "phase_label", "") or "").strip()
+        if loop_state is not None
+        else ""
+    ) or project_host_event_phase(event_rows, run_id=run_id)
     gaps = tuple(
         dict.fromkeys(
             gap
@@ -237,17 +248,16 @@ def _host_obligations(
     ledger: JudgementLedger,
     *,
     run_id: str,
-    target: str,
 ) -> list[HostTargetObligationProjection]:
-    host = _host_token(target)
     rows: list[HostTargetObligationProjection] = []
     seen: set[str] = set()
     for record in ledger.records.values():
         if record.record_type != "judgement":
             continue
-        related = run_id and run_id in record.task_id
-        related = bool(related or (host and host in record.target))
-        if not related:
+        # A Host target session is isolated by run identity.  Target-string
+        # matching leaked a prior run's findings into a fresh session when the
+        # operator retested the same application.
+        if not run_id or run_id not in record.task_id:
             continue
         identity = _obligation_identity(record)
         if identity in seen:
@@ -421,15 +431,33 @@ def _evidence_timeline(events: Sequence[Any], *, run_id: str) -> tuple[HostTarge
 
 def _experiments(events: Sequence[Any], *, run_id: str) -> tuple[HostTargetExperimentProjection, ...]:
     rows: list[HostTargetExperimentProjection] = []
+    seen_results: set[str] = set()
     for event in reversed(events):
         event_type = _event_type(event)
         if event_type == "host.tool_batch.completed":
             if not _run_related(event, run_id=run_id):
                 continue
             body = _body(event)
+            current_turn = str(body.get("turn_index") or "")
             for index, result in enumerate(reversed(body.get("recent_results") or ())):
                 if not isinstance(result, Mapping):
                     continue
+                result_turn = str(result.get("turn_index") or "")
+                if current_turn and result_turn and result_turn != current_turn:
+                    continue
+                identity = ":".join(
+                    (
+                        result_turn,
+                        str(
+                            result.get("call_id")
+                            or result.get("envelope_id")
+                            or f"{index}"
+                        ),
+                    )
+                )
+                if identity in seen_results:
+                    continue
+                seen_results.add(identity)
                 rows.append(
                     HostTargetExperimentProjection(
                         event_id=f"{_event_id(event)}:{index}",
@@ -545,7 +573,10 @@ def _budget(
             uncached = _int(usage.get("uncached_prompt_tokens"))
             return HostTargetBudgetProjection(
                 model_calls=state_calls,
-                tool_calls=sum(row.tool_call_count for row in experiments),
+                tool_calls=(
+                    _int(state.budget.get("tool_calls_used"))
+                    or sum(row.tool_call_count for row in experiments)
+                ),
                 prompt_tokens=prompt,
                 cached_prompt_tokens=cached,
                 uncached_prompt_tokens=uncached or max(0, prompt - cached),
@@ -600,12 +631,3 @@ def _int(value: Any) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
-
-
-def _host_token(value: str) -> str:
-    text = str(value or "").strip()
-    for prefix in ("https://", "http://"):
-        if text.startswith(prefix):
-            text = text[len(prefix) :]
-            break
-    return text.split("/", 1)[0]

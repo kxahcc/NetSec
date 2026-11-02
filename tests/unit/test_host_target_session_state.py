@@ -87,6 +87,116 @@ def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None
     assert state.target_state["service_findings"] == [{"service": "http"}]
 
 
+def test_initial_state_merges_the_same_surface_from_hypothesis_and_candidate() -> None:
+    host_run = _host_run()
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-hyp-sqli",
+            category="sqli",
+            channel_type="query",
+            title="id is injectable",
+            url="http://target.test/item?id=1",
+            param="id",
+            method="GET",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+
+    assert len(state.obligations) == 1
+    assert len(state.hypotheses) == 1
+    obligation = next(iter(state.obligations.values()))
+    assert obligation["claim_class"] == "sqli"
+    assert obligation["claim_kind"] == "hypothesis"
+    assert obligation["target"] == "http://target.test/item?id=1"
+    assert state.hypotheses[0]["source_ids"] == [
+        "hyp-sqli",
+        "finding-hyp-sqli",
+    ]
+
+
+def test_initial_state_applies_required_prerequisite_and_excluded_scope() -> None:
+    host_run = _host_run()
+    host_run.handoff.scope_snapshot.objectives = (
+        "Only test SQL injection; authentication is a prerequisite; "
+        "do not test XSS."
+    )
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-auth",
+            category="auth",
+            channel_type="login",
+            title="Authentication surface",
+            url="http://target.test/login.php",
+            param="username",
+            method="POST",
+            evidence_refs=(),
+        ),
+        SimpleNamespace(
+            finding_id="finding-xss",
+            category="xss",
+            channel_type="reflected",
+            title="Potential reflected XSS",
+            url="http://target.test/search",
+            param="q",
+            method="GET",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+    by_class = {
+        row["claim_class"]: row for row in state.obligations.values()
+    }
+
+    assert set(by_class) == {"sqli", "xss"}
+    assert by_class["sqli"]["status"] == "pending"
+    assert by_class["xss"]["status"] == "not_attempted"
+    assert by_class["xss"]["reason"] == "objective_out_of_scope:xss"
+    assert state.target_state["prerequisite_context"][0][
+        "claim_class"
+    ] == "auth"
+    assert state.objective_scope["required_categories"] == ["sqli"]
+    assert state.objective_scope["prerequisite_categories"] == ["auth"]
+
+
+def test_negative_only_objective_keeps_general_work_but_excludes_named_class() -> None:
+    host_run = _host_run()
+    host_run.handoff.scope_snapshot.objectives = "Do not test XSS."
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-auth-general",
+            category="auth",
+            channel_type="login",
+            title="Authentication surface",
+            url="http://target.test/login.php",
+            param="username",
+            method="POST",
+            evidence_refs=(),
+        ),
+        SimpleNamespace(
+            finding_id="finding-xss",
+            category="xss",
+            channel_type="reflected",
+            title="Potential reflected XSS",
+            url="http://target.test/search",
+            param="q",
+            method="GET",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+    by_class = {
+        row["claim_class"]: row for row in state.obligations.values()
+    }
+
+    assert by_class["auth"]["status"] == "pending"
+    assert by_class["xss"]["status"] == "not_attempted"
+    assert by_class["xss"]["reason"] == "objective_out_of_scope:xss"
+
+
 def test_latest_checkpoint_is_scoped_to_its_host_run() -> None:
     state = HostTargetLoopState(
         engagement_id="eng-1",

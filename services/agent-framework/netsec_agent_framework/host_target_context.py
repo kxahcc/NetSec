@@ -181,7 +181,7 @@ def _provider_transcript(messages: Iterable[Mapping[str, Any]]) -> tuple[dict[st
     durable source for the omitted observation.
     """
 
-    result: list[dict[str, Any]] = []
+    recovered_rows: list[dict[str, Any]] = []
     for message in messages:
         row = _provider_message(message)
         role = str(row.get("role") or "")
@@ -198,12 +198,46 @@ def _provider_transcript(messages: Iterable[Mapping[str, Any]]) -> tuple[dict[st
                     for call in (candidate.get("tool_calls") or ())
                     if isinstance(call, Mapping)
                 )
-                for candidate in result[-16:]
+                for candidate in recovered_rows[-16:]
                 if candidate.get("role") == "assistant"
             )
             if not paired:
                 continue
-        result.append(row)
+        recovered_rows.append(row)
+    result: list[dict[str, Any]] = []
+    index = 0
+    while index < len(recovered_rows):
+        row = recovered_rows[index]
+        tool_calls = row.get("tool_calls")
+        if (
+            row.get("role") != "assistant"
+            or not isinstance(tool_calls, list)
+            or not tool_calls
+        ):
+            result.append(row)
+            index += 1
+            continue
+        required = {
+            str(call.get("id") or "")
+            for call in tool_calls
+            if isinstance(call, Mapping) and str(call.get("id") or "")
+        }
+        following: list[dict[str, Any]] = []
+        cursor = index + 1
+        while (
+            cursor < len(recovered_rows)
+            and recovered_rows[cursor].get("role") == "tool"
+        ):
+            following.append(recovered_rows[cursor])
+            cursor += 1
+        answered = {
+            str(item.get("tool_call_id") or "")
+            for item in following
+        }
+        if required and required.issubset(answered):
+            result.append(row)
+            result.extend(following)
+        index = cursor
     return tuple(result)
 
 
@@ -230,9 +264,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "kind": "current_target_state",
         "phase_label": state.phase_label,
         "turn_index": state.turn_index,
-        "target_state": state.target_state,
-        "hypotheses": state.hypotheses[-32:],
-        "obligations": list(state.obligations.values())[:64],
+        "target_state": _bounded_json_value(state.target_state),
+        "hypotheses": _bounded_json_value(state.hypotheses[-32:]),
+        "obligations": _bounded_json_value(
+            list(state.obligations.values())[:64]
+        ),
         "open_obligation_ids": [
             obligation_id
             for obligation_id, row in state.obligations.items()
@@ -240,19 +276,66 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             not in {"accepted", "refuted", "inconclusive", "not_attempted"}
             or bool(row.get("retry_open"))
         ][:64],
-        "memory": state.memory[-24:],
-        "project_memory": state.project_memory[:32],
+        "memory": _bounded_json_value(state.memory[-24:]),
+        "project_memory": _bounded_json_value(state.project_memory[:32]),
         "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:64],
         "recent_results": [
             _compact_result(item) for item in state.recent_results[-10:]
         ],
         "judge_feedback": _compact_verdicts(tuple(state.judge_feedback[-8:])),
-        "subagents": list(state.subagents.values())[:32],
-        "subagent_messages": state.subagent_messages[-24:],
+        "subagents": _bounded_json_value(
+            list(state.subagents.values())[:32]
+        ),
+        "subagent_messages": _bounded_json_value(
+            state.subagent_messages[-24:]
+        ),
         "model_usage": state.model_usage,
         "budget": state.budget,
         "pending_gate": state.pending_gate,
     }
+
+
+def _bounded_json_value(
+    value: Any,
+    *,
+    depth: int = 0,
+    max_string: int = 800,
+    max_items: int = 24,
+) -> Any:
+    """Bound volatile context without changing its type or key identity."""
+
+    if depth >= 4:
+        return "[truncated: nesting limit]"
+    if isinstance(value, str):
+        return value if len(value) <= max_string else value[: max_string - 15] + " ...[truncated]"
+    if isinstance(value, Mapping):
+        return {
+            str(key): _bounded_json_value(
+                item,
+                depth=depth + 1,
+                max_string=max_string,
+                max_items=max_items,
+            )
+            for key, item in list(value.items())[:max_items]
+        }
+    if isinstance(value, (list, tuple)):
+        return [
+            _bounded_json_value(
+                item,
+                depth=depth + 1,
+                max_string=max_string,
+                max_items=max_items,
+            )
+            for item in value[:max_items]
+        ]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    return _bounded_json_value(
+        str(value),
+        depth=depth + 1,
+        max_string=max_string,
+        max_items=max_items,
+    )
 
 
 def _compact_result(result: Mapping[str, Any]) -> dict[str, Any]:

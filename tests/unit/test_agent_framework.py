@@ -4140,11 +4140,40 @@ def test_host_stage_framework_state_materializes_one_target_agent_task() -> None
         json={"node_id": "agent_turn", "state": checkpoint_state},
     )
     assert checkpoint.status_code == 200
+    repeated_checkpoint = client.post(
+        f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/target-loop:checkpoint",
+        json={"node_id": "agent_turn", "state": checkpoint_state},
+    )
+    assert repeated_checkpoint.status_code == 200
+    checkpoint_events = [
+        event
+        for event in store.list_events("eng-host-stage-materialize-1")
+        if event.event_type == "host.agent_turn.completed"
+        and event.payload.get("host_run_id") == run_id
+    ]
+    assert len(checkpoint_events) == 1, [
+        (
+            event.event_type,
+            event.payload.get("host_run_id"),
+            event.payload.get("state_sha"),
+        )
+        for event in store.list_events("eng-host-stage-materialize-1")
+        if event.event_type.startswith("host.")
+    ]
+    assert repeated_checkpoint.json()["idempotent_replay"] is True
     loaded_loop_state = client.get(
         f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/target-loop/state"
     ).json()
-    assert loaded_loop_state["source"] == "checkpoint"
+    assert loaded_loop_state["source"] == "target_state"
     assert loaded_loop_state["state"]["turn_index"] == 1
+    checkpoint_event = next(
+        event
+        for event in client.get(
+            "/engagements/eng-host-stage-materialize-1/events"
+        ).json()["events"]
+        if event["event_type"] == "host.agent_turn.completed"
+    )
+    assert "state" not in checkpoint_event["payload"]
 
     materialized = client.post(
         f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework:materialize",
@@ -4579,6 +4608,13 @@ def test_host_start_gate_activates_one_persistent_target_session(
         json={"node_id": "finish", "state": loop_state},
     )
     assert finished_checkpoint.status_code == 200
+    assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.SUCCEEDED
+    repeated_finish = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:checkpoint",
+        json={"node_id": "finish", "state": loop_state},
+    )
+    assert repeated_finish.status_code == 200
+    assert repeated_finish.json()["idempotent_replay"] is True
     completed = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
         json={

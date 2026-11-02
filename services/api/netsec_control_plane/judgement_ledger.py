@@ -1769,6 +1769,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             "agent_runtime.host_stage_tool_loop_progress",
             "agent_runtime.worker_reported",
             "agent_graph.completed",
+            "host.evidence.judged",
             JUDGEMENT_LEDGER_EVENT_TYPE,
         }:
             continue

@@ -86,6 +86,78 @@ def test_schema_creates_event_type_sequence_index(tmp_path: Path) -> None:
         assert rows == ["ix_control_plane_events_type_sequence"]
 
 
+def test_sql_store_persists_host_target_state_outside_events(tmp_path: Path) -> None:
+    with disposable_sqlite_path() as path:
+        store = SqlControlPlaneStore(sqlite_url(path))
+        engagement = store.create_engagement(
+            EngagementCreateRequest(
+                engagement_id="eng-target-state",
+                root_domains=("example.test",),
+            )
+        )
+        asset = store.ingest_discovered_assets(
+            engagement.engagement_id,
+            (
+                DiscoveredAsset(
+                    asset_type=AssetType.SUBDOMAIN,
+                    value="www.example.test",
+                    source_id="manual-target-state",
+                    source_type="operator_manual",
+                ),
+            ),
+        ).assets[0]
+        store.approve_assets(
+            engagement.engagement_id,
+            (asset.asset_id,),
+            actor_id="operator",
+        )
+        host_run = HostRunRecord(
+            run_id="host-target-state",
+            engagement_id=engagement.engagement_id,
+            handoff=PentestHandoff(
+                handoff_id="handoff-target-state",
+                source_package_id="pkg-target-state",
+                target=PentestTarget(
+                    asset_id=asset.asset_id,
+                    host="www.example.test",
+                ),
+                approved_asset_ids=(asset.asset_id,),
+                scope_snapshot=engagement.scope_snapshot,
+                run_isolation=RunIsolation(
+                    run_namespace="host-target-state",
+                    evidence_namespace="evidence-target-state",
+                    approval_queue_id="approval-target-state",
+                ),
+            ),
+        )
+        store.create_host_run(host_run, actor="operator")
+        state = {
+            "engagement_id": engagement.engagement_id,
+            "host_run_id": host_run.run_id,
+            "target": "http://www.example.test/",
+            "transcript": [{"role": "user", "content": "durable target state"}],
+        }
+
+        store.save_host_target_state(
+            engagement.engagement_id,
+            host_run.run_id,
+            state,
+        )
+
+        assert store.get_host_target_state(
+            engagement.engagement_id,
+            host_run.run_id,
+        ) == state
+        with store.engine.connect() as conn:
+            table_count = conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM control_plane_host_target_states "
+                    "WHERE engagement_id='eng-target-state'"
+                )
+            ).scalar_one()
+        assert table_count == 1
+
+
 def test_latest_global_event_query_returns_one_row_per_engagement(tmp_path: Path) -> None:
     with disposable_sqlite_path() as path:
         store = SqlControlPlaneStore(sqlite_url(path))

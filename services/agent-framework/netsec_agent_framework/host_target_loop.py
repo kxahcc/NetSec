@@ -54,6 +54,19 @@ _JUDGE_ONLY_OBLIGATION_STATUSES = frozenset(
         "needs_evidence",
     }
 )
+_MAX_RECENT_RESULTS = 64
+_MAX_TARGET_OBSERVATIONS = 64
+_MAX_HYPOTHESES = 128
+_MAX_MEMORY_ITEMS = 128
+_MAX_SUBAGENT_MESSAGES = 128
+_MAX_EVIDENCE_INDEX = 512
+_MAX_MODEL_CONTRACT_REPAIRS = 3
+_MAX_TOOL_CALLS_PER_TURN = 12
+_MAX_UPDATES_PER_TURN = 64
+_MAX_CLAIMS_PER_TURN = 48
+_PHASE_LABELS = frozenset(
+    {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
+)
 
 
 class HostTargetLoopState(BaseModel):
@@ -83,6 +96,7 @@ class HostTargetLoopState(BaseModel):
     pending_gate: dict[str, Any] = Field(default_factory=dict)
     claim_submissions: list[dict[str, Any]] = Field(default_factory=list)
     judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
+    last_judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
     phase_label: str = "observe"
     turn_index: int = 0
     budget: dict[str, Any] = Field(default_factory=dict)
@@ -114,7 +128,7 @@ ToolBatchCallback = Callable[
 ]
 ClaimJudgeCallback = Callable[
     [tuple[dict[str, Any], ...], HostTargetLoopState],
-    Iterable[Mapping[str, Any]],
+    Any,
 ]
 CheckpointCallback = Callable[[HostTargetLoopState, str], None]
 
@@ -190,16 +204,22 @@ class HostTargetLoopRunner:
             state = self._last_state or state
             if isinstance(exc, ExecutionCancelledError):
                 return self._cancelled_result(state, exc)
+            state.terminal_status = "failed"
+            state.loop_condition = ""
             if isinstance(exc, ValueError):
+                state.budget["failure_reason"] = str(exc)
                 return HostTargetLoopResult(
                     status="failed",
                     state=state,
                     reason=str(exc),
                 )
+            state.budget["failure_reason"] = (
+                f"host_target_loop_failed:{type(exc).__name__}:{exc}"
+            )
             return HostTargetLoopResult(
                 status="failed",
                 state=state,
-                reason=f"host_target_loop_failed:{type(exc).__name__}:{exc}",
+                reason=str(state.budget["failure_reason"]),
             )
         finally:
             with self._run_lock:
@@ -234,6 +254,7 @@ class HostTargetLoopRunner:
             AGENT_TURN,
             self._route_from_agent_turn,
             {
+                AGENT_TURN: AGENT_TURN,
                 TOOL_ACTIONS: TOOL_ACTIONS,
                 HUMAN_GATE: HUMAN_GATE,
                 VERIFY_CLAIMS: VERIFY_CLAIMS,
@@ -274,8 +295,28 @@ class HostTargetLoopRunner:
         state, _compaction = compact_host_target_transcript(state)
         self._remember(state)
         turn = dict(self.model_turn(state) or {})
-        self.cancellation.raise_if_cancelled()
-        update, _condition = validate_agent_decision_turn(state, turn)
+        if self.cancellation.cancelled:
+            update = state.model_copy(deep=True)
+            update.turn_index += 1
+            update.loop_condition = ""
+            prompt_metrics = turn.get("_host_target_prompt_metrics")
+            if isinstance(prompt_metrics, Mapping):
+                update.context_metrics.append(dict(prompt_metrics))
+            model_usage = (
+                turn.get("_host_target_model_usage")
+                or turn.get("usage")
+            )
+            if isinstance(model_usage, Mapping):
+                update.model_usage = _merge_model_usage(
+                    update.model_usage,
+                    model_usage,
+                )
+            self._remember(update)
+            self.cancellation.raise_if_cancelled()
+        try:
+            update, _condition = validate_agent_decision_turn(state, turn)
+        except ValueError as exc:
+            update = self._model_contract_repair_state(state, turn, exc)
         self._remember(update)
         self._save_checkpoint(update, AGENT_TURN)
         return update.model_dump(mode="json")
@@ -284,7 +325,10 @@ class HostTargetLoopRunner:
         self._remember(state)
         self.cancellation.raise_if_cancelled()
         results = tuple(
-            dict(row)
+            {
+                **dict(row),
+                "turn_index": state.turn_index,
+            }
             for row in self.execute_tools(
                 tuple(state.pending_tool_calls),
                 state,
@@ -293,16 +337,27 @@ class HostTargetLoopRunner:
         )
         update = state.model_copy(deep=True)
         update.recent_results.extend(results)
+        update.budget["tool_calls_used"] = (
+            int(update.budget.get("tool_calls_used") or 0) + len(results)
+        )
         for result in results:
             update.transcript.append(_tool_transcript_message(result))
             _merge_subagent_result(update, result)
-        update.evidence_refs.extend(
+            _merge_target_observations(update, result)
+        update.recent_results = update.recent_results[-_MAX_RECENT_RESULTS:]
+        update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
+        update.evidence_refs = list(
             dict.fromkeys(
-                evidence_ref
-                for result in results
-                for evidence_ref in _string_values(
-                    result.get("evidence_refs")
-                    or result.get("evidence_ref")
+                (
+                    *update.evidence_refs,
+                    *(
+                        evidence_ref
+                        for result in results
+                        for evidence_ref in _string_values(
+                            result.get("evidence_refs")
+                            or result.get("evidence_ref")
+                        )
+                    ),
                 )
             )
         )
@@ -322,13 +377,26 @@ class HostTargetLoopRunner:
                     else {}
                 )
                 uri = str(arguments.get("uri") or "").strip()
-                for record in update.evidence_index.values():
-                    artifact_uri = str(record.get("artifact_uri") or "").strip()
-                    if artifact_uri and (
-                        artifact_uri == uri
-                        or (uri and artifact_uri.endswith(uri))
+                explicit_refs = set(
+                    _string_values(
+                        result.get("evidence_refs")
+                        or result.get("evidence_ref")
+                    )
+                )
+                normalized_uri = uri.replace("\\", "/").lstrip("/")
+                for evidence_id, record in update.evidence_index.items():
+                    artifact_uri = str(
+                        record.get("artifact_uri") or ""
+                    ).strip().replace("\\", "/").lstrip("/")
+                    if (
+                        evidence_id in explicit_refs
+                        or (
+                            normalized_uri
+                            and artifact_uri == normalized_uri
+                        )
                     ):
                         record["agent_read"] = True
+        _trim_evidence_index(update)
         update.pending_tool_calls = []
         update.loop_condition = ""
         if any(str(result.get("status") or "") == "waiting_agent" for result in results):
@@ -340,6 +408,63 @@ class HostTargetLoopRunner:
         self._save_checkpoint(update, TOOL_ACTIONS)
         return update.model_dump(mode="json")
 
+    def _model_contract_repair_state(
+        self,
+        state: HostTargetLoopState,
+        turn: Mapping[str, Any],
+        error: ValueError,
+    ) -> HostTargetLoopState:
+        update = state.model_copy(deep=True)
+        failures = int(update.budget.get("model_contract_failures") or 0) + 1
+        update.budget["model_contract_failures"] = failures
+        if failures > _MAX_MODEL_CONTRACT_REPAIRS:
+            raise ValueError(
+                f"model_contract_repair_exhausted:{type(error).__name__}:{error}"
+            ) from error
+        update.turn_index += 1
+        update.loop_condition = ""
+        prompt_context = turn.get("_host_target_context_message")
+        if isinstance(prompt_context, Mapping):
+            update.transcript.append(dict(prompt_context))
+        prompt_metrics = turn.get("_host_target_prompt_metrics")
+        if isinstance(prompt_metrics, Mapping):
+            update.context_metrics.append(dict(prompt_metrics))
+        model_usage = turn.get("_host_target_model_usage") or turn.get("usage")
+        if isinstance(model_usage, Mapping):
+            update.model_usage = _merge_model_usage(
+                update.model_usage,
+                model_usage,
+            )
+        update.context_metrics.append(
+            {
+                "kind": "model_contract_repair",
+                "attempt": failures,
+                "max_attempts": _MAX_MODEL_CONTRACT_REPAIRS,
+                "error": _bounded_text(str(error), limit=1200),
+            }
+        )
+        update.transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "host_target_contract_repair",
+                        "attempt": failures,
+                        "max_attempts": _MAX_MODEL_CONTRACT_REPAIRS,
+                        "error": str(error),
+                        "required_response": (
+                            "Return one valid JSON decision, or a valid provider "
+                            "tool call. Use only the documented decision names and "
+                            "typed state fields."
+                        ),
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        )
+        return update
+
     def _human_gate_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         update = state.model_copy(deep=True)
         update.loop_condition = HUMAN_GATE
@@ -350,18 +475,37 @@ class HostTargetLoopRunner:
     def _verify_claims_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         self._remember(state)
         self.cancellation.raise_if_cancelled()
+        judge_output = self.verify_claims(
+            tuple(state.claim_submissions),
+            state,
+        )
+        judge_usage: Mapping[str, Any] = {}
+        if isinstance(judge_output, Mapping) and (
+            "verdicts" in judge_output or "rows" in judge_output
+        ):
+            raw_verdicts = judge_output.get("verdicts") or judge_output.get("rows") or ()
+            raw_usage = judge_output.get("usage") or judge_output.get("model_usage")
+            judge_usage = raw_usage if isinstance(raw_usage, Mapping) else {}
+        elif isinstance(judge_output, Mapping):
+            raw_verdicts = (judge_output,)
+        else:
+            raw_verdicts = judge_output or ()
         verdicts = tuple(
             dict(row)
-            for row in self.verify_claims(
-                tuple(state.claim_submissions),
-                state,
-            )
+            for row in raw_verdicts
             if isinstance(row, Mapping)
         )
         if not verdicts:
             raise ValueError("claim_judge_returned_no_verdict")
         update = state.model_copy(deep=True)
+        if judge_usage:
+            update.model_usage = _merge_model_usage(
+                update.model_usage,
+                judge_usage,
+            )
         update.judge_feedback.extend(verdicts)
+        update.judge_feedback = update.judge_feedback[-48:]
+        update.last_judge_feedback = list(verdicts)
         update.transcript.append(
             {
                 "role": "user",
@@ -440,6 +584,9 @@ class HostTargetLoopRunner:
         update = state.model_copy(deep=True)
         update.terminal_status = "budget_exhausted"
         update.loop_condition = ""
+        update.budget["exhausted_reason"] = (
+            self._budget_stop_reason(update) or "max_turns_exhausted"
+        )
         self._remember(update)
         self._save_checkpoint(update, "budget_exhausted")
         return update.model_dump(mode="json")
@@ -451,11 +598,17 @@ class HostTargetLoopRunner:
         return update.model_dump(mode="json")
 
     def _route_from_initialize(self, state: HostTargetLoopState) -> str:
+        if self._budget_stop_reason(state):
+            return "budget_exhausted"
         if state.turn_index >= self.max_turns and not state.loop_condition:
             return "budget_exhausted"
         return AGENT_TURN
 
     def _route_from_agent_turn(self, state: HostTargetLoopState) -> str:
+        if state.terminal_status == "budget_exhausted":
+            return "budget_exhausted"
+        if self._budget_stop_reason(state):
+            return "budget_exhausted"
         if state.loop_condition == "execute_tools":
             return TOOL_ACTIONS
         if state.loop_condition == HUMAN_GATE:
@@ -466,16 +619,47 @@ class HostTargetLoopRunner:
             return FINISH
         if state.turn_index >= self.max_turns:
             return "budget_exhausted"
+        if not state.loop_condition:
+            return AGENT_TURN
         raise ValueError(
             f"Host target loop has no route for condition {state.loop_condition!r}"
         )
 
     def _route_to_next_turn(self, state: HostTargetLoopState) -> str:
+        if (
+            state.terminal_status == "budget_exhausted"
+            or self._budget_stop_reason(state)
+        ):
+            return "budget_exhausted"
         if state.loop_condition == "waiting_subagent":
             return "waiting_subagent"
         if state.turn_index >= self.max_turns and not state.loop_condition:
             return "budget_exhausted"
         return AGENT_TURN
+
+    def _budget_stop_reason(self, state: HostTargetLoopState) -> str:
+        budget = state.budget
+        tool_limit = _non_negative_int(budget.get("max_tool_calls"))
+        tools_used = _non_negative_int(budget.get("tool_calls_used"))
+        if tool_limit and tools_used >= tool_limit:
+            return "tool_call_budget_exhausted"
+        token_limit = _non_negative_int(budget.get("per_run_token_budget"))
+        tokens_used = _non_negative_int(state.model_usage.get("prompt_tokens")) + (
+            _non_negative_int(state.model_usage.get("completion_tokens"))
+        )
+        if token_limit and tokens_used >= token_limit:
+            return "token_budget_exhausted"
+        if "claim_uncached_remaining" in budget:
+            engagement_remaining = _non_negative_int(
+                budget.get("claim_uncached_remaining")
+            )
+            baseline = _non_negative_int(budget.get("claim_uncached_baseline"))
+            uncached_used = _non_negative_int(
+                state.model_usage.get("uncached_prompt_tokens")
+            ) + _non_negative_int(state.model_usage.get("completion_tokens"))
+            if uncached_used - baseline >= engagement_remaining:
+                return "engagement_uncached_budget_exhausted"
+        return ""
 
     def _remember(self, state: HostTargetLoopState) -> None:
         self._last_state = state.model_copy(deep=True)
@@ -496,7 +680,19 @@ class HostTargetLoopRunner:
             return HostTargetLoopResult(
                 status="budget_exhausted",
                 state=state,
-                reason="max_turns_exhausted",
+                reason=str(
+                    state.budget.get("exhausted_reason")
+                    or "max_turns_exhausted"
+                ),
+            )
+        if state.terminal_status == "failed":
+            return HostTargetLoopResult(
+                status="failed",
+                state=state,
+                reason=str(
+                    state.budget.get("failure_reason")
+                    or "host_target_loop_failed"
+                ),
             )
         if state.loop_condition == "waiting_subagent":
             return HostTargetLoopResult(
@@ -560,6 +756,190 @@ def _string_values(value: Any) -> list[str]:
     else:
         values = (value,)
     return [str(item).strip() for item in values if str(item).strip()]
+
+
+def _non_negative_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _merge_target_observations(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    """Project one tool result into the durable typed target state.
+
+    The transcript is the model's exact conversation, but it is compactable.
+    Durable observations therefore also live in ``target_state`` with canonical
+    evidence identity and bounded summaries.  This is deliberately generic:
+    it carries what the target produced without assigning a vulnerability class.
+    """
+
+    target_state = dict(state.target_state)
+    observations = [
+        dict(item)
+        for item in target_state.get("observations") or ()
+        if isinstance(item, Mapping)
+    ]
+    seen = {
+        str(item.get("observation_id") or "")
+        for item in observations
+        if str(item.get("observation_id") or "")
+    }
+    arguments = (
+        result.get("request_arguments")
+        if isinstance(result.get("request_arguments"), Mapping)
+        else {}
+    )
+    records = [
+        dict(item)
+        for item in result.get("evidence_records") or ()
+        if isinstance(item, Mapping)
+    ]
+    if not records:
+        records = [
+            {
+                "evidence_id": str(
+                    result.get("envelope_id")
+                    or result.get("call_id")
+                    or ""
+                ).strip(),
+                "summary": result.get("error") or result.get("status") or "",
+            }
+        ]
+    added = 0
+    for record in records:
+        observation_id = str(
+            record.get("evidence_id") or record.get("id") or ""
+        ).strip()
+        if not observation_id:
+            observation_id = str(
+                result.get("envelope_id")
+                or result.get("call_id")
+                or ""
+            ).strip()
+        if not observation_id or observation_id in seen:
+            continue
+        target_binding = (
+            record.get("target_binding")
+            if isinstance(record.get("target_binding"), Mapping)
+            else {}
+        )
+        target = (
+            record.get("target")
+            or target_binding.get("url")
+            or target_binding.get("host")
+            or target_binding.get("ip")
+            or arguments.get("url")
+            or ""
+        )
+        facts = record.get("key_facts")
+        if not isinstance(facts, (list, tuple)):
+            facts = ()
+        summary = (
+            record.get("summary")
+            or record.get("result_preview")
+            or record.get("text_preview")
+            or result.get("error")
+            or result.get("status")
+            or ""
+        )
+        observations.append(
+            {
+                "observation_id": observation_id,
+                "tool_id": str(result.get("tool_id") or ""),
+                "status": str(result.get("status") or ""),
+                "turn_index": int(result.get("turn_index") or state.turn_index),
+                "target": str(target),
+                "method": str(record.get("method") or arguments.get("method") or ""),
+                "url": str(
+                    record.get("url")
+                    or arguments.get("url")
+                    or target_binding.get("url")
+                    or ""
+                ),
+                "summary": _bounded_text(redact_secrets(summary), limit=800),
+                "key_facts": [
+                    _bounded_text(redact_secrets(item), limit=400)
+                    for item in facts[:8]
+                ],
+                "artifact_uri": str(record.get("artifact_uri") or ""),
+                "artifact_hash": str(record.get("artifact_hash") or ""),
+                "observed_at": str(record.get("observed_at") or ""),
+            }
+        )
+        seen.add(observation_id)
+        added += 1
+    target_state["observations"] = observations[-_MAX_TARGET_OBSERVATIONS:]
+    if added:
+        target_state["observation_count"] = (
+            int(target_state.get("observation_count") or 0) + added
+        )
+    state.target_state = target_state
+
+
+def _trim_evidence_index(state: HostTargetLoopState) -> None:
+    """Bound transient evidence lookup while retaining cited evidence."""
+
+    protected: set[str] = set()
+    for row in (
+        *state.obligations.values(),
+        *state.hypotheses,
+        *state.claim_submissions,
+    ):
+        protected.update(_string_values(row.get("evidence_refs")))
+        protected.update(_string_values(row.get("evidence_ref")))
+    protected_refs = [
+        evidence_id
+        for evidence_id in dict.fromkeys(state.evidence_refs)
+        if evidence_id in protected
+    ]
+    protected_ref_set = set(protected_refs)
+    for evidence_id in reversed(state.evidence_refs):
+        if len(protected_refs) >= _MAX_EVIDENCE_INDEX:
+            break
+        if evidence_id not in protected_ref_set:
+            protected_refs.append(evidence_id)
+            protected_ref_set.add(evidence_id)
+    if len(state.evidence_refs) > _MAX_EVIDENCE_INDEX or protected:
+        state.evidence_refs = list(dict.fromkeys(protected_refs))
+    if len(state.evidence_index) <= _MAX_EVIDENCE_INDEX:
+        return
+    kept_ids = [
+        evidence_id
+        for evidence_id, record in state.evidence_index.items()
+        if evidence_id in protected or bool(record.get("agent_read"))
+    ]
+    kept_set = set(kept_ids)
+    for evidence_id in reversed(state.evidence_index):
+        if len(kept_ids) >= _MAX_EVIDENCE_INDEX:
+            break
+        if evidence_id not in kept_set:
+            kept_ids.append(evidence_id)
+            kept_set.add(evidence_id)
+    kept_ids = list(dict.fromkeys(kept_ids))
+    if len(kept_ids) > _MAX_EVIDENCE_INDEX:
+        protected_existing = [
+            evidence_id
+            for evidence_id in kept_ids
+            if evidence_id in protected
+        ]
+        remaining_ids = [
+            evidence_id
+            for evidence_id in kept_ids
+            if evidence_id not in protected
+        ]
+        remaining_limit = max(0, _MAX_EVIDENCE_INDEX - len(protected_existing))
+        kept_ids = [
+            *protected_existing,
+            *(remaining_ids[-remaining_limit:] if remaining_limit else []),
+        ]
+    state.evidence_index = {
+        evidence_id: state.evidence_index[evidence_id]
+        for evidence_id in kept_ids
+    }
 
 
 def compact_host_target_transcript(
@@ -650,8 +1030,24 @@ def apply_host_subagent_message(
         child["evidence_refs"] = _string_values(
             row.get("evidence_refs") or child.get("evidence_refs")
         )
+    for record in row.get("evidence_records") or ():
+        if not isinstance(record, Mapping):
+            continue
+        evidence_id = str(
+            record.get("evidence_id") or record.get("id") or ""
+        ).strip()
+        if not evidence_id:
+            continue
+        update.evidence_index[evidence_id] = {
+            **dict(record),
+            "agent_read": True,
+        }
+        if evidence_id not in update.evidence_refs:
+            update.evidence_refs.append(evidence_id)
     if update.loop_condition == "waiting_subagent":
         update.loop_condition = ""
+    update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
+    _trim_evidence_index(update)
     return update
 
 
@@ -970,6 +1366,12 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                 ),
                 AgentGraphEdge(
                     source=AGENT_TURN,
+                    target=AGENT_TURN,
+                    condition="contract_repair",
+                    framework_target="langgraph_conditional_edge",
+                ),
+                AgentGraphEdge(
+                    source=AGENT_TURN,
                     target=HUMAN_GATE,
                     condition="request_gate",
                     framework_target="langgraph_conditional_edge",
@@ -1092,7 +1494,11 @@ def validate_agent_decision_turn(
 
     update = state.model_copy(deep=True)
     update.turn_index += 1
-    update.phase_label = str(turn.get("phase_label") or update.phase_label)
+    proposed_phase = str(
+        turn.get("phase_label") or update.phase_label
+    ).strip().lower()
+    if proposed_phase in _PHASE_LABELS:
+        update.phase_label = proposed_phase
     update.pending_tool_calls = []
     update.pending_gate = {}
     update.claim_submissions = []
@@ -1104,10 +1510,37 @@ def validate_agent_decision_turn(
     elif decision == "finish":
         update.loop_condition = FINISH
 
-    for row in turn.get("hypothesis_updates") or ():
+    hypothesis_updates = list(turn.get("hypothesis_updates") or ())
+    obligation_updates = list(turn.get("obligation_updates") or ())
+    memory_updates = list(turn.get("memory_updates") or ())
+    if any(
+        len(rows) > _MAX_UPDATES_PER_TURN
+        for rows in (
+            hypothesis_updates,
+            obligation_updates,
+            memory_updates,
+        )
+    ):
+        raise ValueError("too_many_state_updates_in_one_turn")
+    for row in hypothesis_updates:
         if isinstance(row, dict) and str(row.get("id") or "").strip():
-            update.hypotheses.append(dict(row))
-    for row in turn.get("obligation_updates") or ():
+            hypothesis_id = str(row.get("id") or "").strip()
+            existing = next(
+                (
+                    index
+                    for index, item in enumerate(update.hypotheses)
+                    if str(item.get("id") or "").strip() == hypothesis_id
+                ),
+                None,
+            )
+            if existing is None:
+                update.hypotheses.append(dict(row))
+            else:
+                update.hypotheses[existing] = {
+                    **update.hypotheses[existing],
+                    **dict(row),
+                }
+    for row in obligation_updates:
         if not isinstance(row, dict):
             continue
         obligation_id = str(row.get("id") or row.get("obligation_id") or "").strip()
@@ -1115,7 +1548,14 @@ def validate_agent_decision_turn(
             existing = update.obligations.get(obligation_id, {})
             current_status = str(existing.get("status") or "").strip().lower()
             proposed_status = str(row.get("status") or "").strip().lower()
-            if current_status in _JUDGE_ONLY_OBLIGATION_STATUSES:
+            retrying_needs_evidence = (
+                current_status == "needs_evidence"
+                and bool(existing.get("retry_open"))
+            )
+            if (
+                current_status in _JUDGE_ONLY_OBLIGATION_STATUSES
+                and not retrying_needs_evidence
+            ):
                 raise ValueError(
                     f"obligation_terminal_state_is_judge_owned:{obligation_id}"
                 )
@@ -1129,14 +1569,25 @@ def validate_agent_decision_turn(
             update.obligations[obligation_id] = {
                 **existing,
                 **dict(row),
+                **(
+                    {"retry_open": False}
+                    if retrying_needs_evidence
+                    else {}
+                ),
             }
-    for row in turn.get("memory_updates") or ():
+    for row in memory_updates:
         if isinstance(row, dict):
             update.memory.append(dict(row))
+    update.hypotheses = update.hypotheses[-_MAX_HYPOTHESES:]
+    update.memory = update.memory[-_MAX_MEMORY_ITEMS:]
+    update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
 
     if decision == "execute_tools":
+        raw_tool_calls = list(turn.get("tool_calls") or ())
+        if len(raw_tool_calls) > _MAX_TOOL_CALLS_PER_TURN:
+            raise ValueError("too_many_tool_calls_in_one_turn")
         tool_calls: list[dict[str, Any]] = []
-        for index, row in enumerate(turn.get("tool_calls") or ()):
+        for index, row in enumerate(raw_tool_calls):
             if not isinstance(row, dict):
                 continue
             call = dict(row)
@@ -1147,6 +1598,12 @@ def validate_agent_decision_turn(
             tool_calls.append(call)
         if not tool_calls:
             raise ValueError("execute_tools requires at least one tool call")
+        call_ids = [
+            str(call.get("call_id") or "").strip()
+            for call in tool_calls
+        ]
+        if any(not call_id for call_id in call_ids) or len(set(call_ids)) != len(call_ids):
+            raise ValueError("tool_call_ids_must_be_unique_and_non_empty")
         update.pending_tool_calls = tool_calls
     elif decision == "request_gate":
         gate = turn.get("pending_gate")
@@ -1154,13 +1611,41 @@ def validate_agent_decision_turn(
             raise ValueError("request_gate requires pending_gate")
         update.pending_gate = dict(gate)
     elif decision == "submit_claims":
+        raw_claims = list(turn.get("claim_submissions") or ())
+        if len(raw_claims) > _MAX_CLAIMS_PER_TURN:
+            raise ValueError("too_many_claims_in_one_turn")
         claims = [
             dict(row)
-            for row in (turn.get("claim_submissions") or ())
+            for row in raw_claims
             if isinstance(row, dict)
         ]
         if not claims:
             raise ValueError("submit_claims requires at least one claim")
+        claim_obligations: set[str] = set()
+        for claim in claims:
+            obligation_id = str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or ""
+            ).strip()
+            if not obligation_id or obligation_id not in update.obligations:
+                raise ValueError(
+                    f"claim_requires_known_obligation:{obligation_id or '<empty>'}"
+                )
+            if obligation_id in claim_obligations:
+                raise ValueError(
+                    f"duplicate_claim_submission:{obligation_id}"
+                )
+            claim_obligations.add(obligation_id)
+            obligation = update.obligations[obligation_id]
+            if (
+                str(obligation.get("status") or "")
+                in _JUDGE_ONLY_OBLIGATION_STATUSES
+                and not bool(obligation.get("retry_open"))
+            ):
+                raise ValueError(
+                    f"terminal_obligation_cannot_be_resubmitted:{obligation_id}"
+                )
         update.claim_submissions = claims
     elif decision == "finish" and open_obligation_ids(update):
         raise ValueError("finish is forbidden while required obligations remain open")

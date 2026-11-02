@@ -164,6 +164,30 @@ def test_target_session_filters_records_from_other_host_runs() -> None:
     assert projection.budget.prompt_tokens == 10_000
 
 
+def test_same_target_from_an_older_run_cannot_seed_the_new_session() -> None:
+    turn, _model_call, _child = _events()
+    older = {
+        **turn,
+        "event_id": "evt_older_run",
+        "payload": {
+            **turn["payload"],
+            "task_id": "host_stage.host-run-older.run_agent",
+            "host_run_id": "host-run-older",
+        },
+    }
+
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        (older,),
+    )
+
+    assert projection.accepted_finding_count == 0
+    assert projection.obligations == ()
+    assert projection.hypotheses == ()
+    assert projection.evidence == ()
+
+
 def test_terminal_event_does_not_rewind_the_target_phase() -> None:
     projection = build_host_target_session_projection(
         "eng-projection",
@@ -233,3 +257,120 @@ def test_target_loop_checkpoint_is_the_authoritative_workboard() -> None:
     assert projection.budget.model_calls == 3
     assert projection.budget.cache_hit_rate == 0.8
     assert projection.budget.cost_usd == 0.02
+
+
+def test_target_loop_tool_batches_do_not_recount_recent_results() -> None:
+    first_batch = {
+        "event_id": "evt_batch_1",
+        "event_type": "host.tool_batch.completed",
+        "engagement_id": "eng-projection",
+        "run_id": RUN_ID,
+        "payload": {
+            "turn_index": 3,
+            "recent_results": [
+                {
+                    "call_id": "call-1",
+                    "turn_index": 3,
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                },
+                {
+                    "call_id": "call-0",
+                    "turn_index": 2,
+                    "tool_id": "web_login_form",
+                    "status": "success",
+                },
+            ],
+        },
+    }
+    second_batch = {
+        "event_id": "evt_batch_2",
+        "event_type": "host.tool_batch.completed",
+        "engagement_id": "eng-projection",
+        "run_id": RUN_ID,
+        "payload": {
+            "turn_index": 4,
+            "recent_results": [
+                {
+                    "call_id": "call-2",
+                    "turn_index": 4,
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                },
+                {
+                    "call_id": "call-1",
+                    "turn_index": 3,
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                },
+            ],
+        },
+    }
+
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        (*_events(), first_batch, second_batch),
+    )
+
+    host_batch_calls = [
+        item.task_id
+        for item in projection.experiments
+        if item.task_id.startswith("call-")
+    ]
+    assert host_batch_calls == ["call-2", "call-1"]
+    assert projection.budget.tool_calls == 3
+
+
+def test_target_state_table_is_authoritative_without_state_in_events() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-projection",
+        mission_id="mission-1",
+        host_run_id=RUN_ID,
+        target="http://target.test/login.php",
+        phase_label="validate",
+        model_usage={
+            "calls": 2,
+            "prompt_tokens": 2000,
+            "cached_prompt_tokens": 1800,
+            "uncached_prompt_tokens": 200,
+            "completion_tokens": 100,
+            "cost_usd": 0.01,
+        },
+        budget={"tool_calls_used": 57},
+        obligations={
+            "obligation:table": {
+                "id": "obligation:table",
+                "claim_class": "business_logic",
+                "claim_kind": "hypothesis",
+                "target": "http://target.test/checkout",
+                "status": "needs_evidence",
+                "missing": ["differential_pair"],
+            }
+        },
+    )
+
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        (
+            {
+                "event_id": "evt_checkpoint",
+                "event_type": "host.agent_turn.completed",
+                "engagement_id": "eng-projection",
+                "run_id": RUN_ID,
+                "payload": {
+                    "host_run_id": RUN_ID,
+                    "transition": "agent_turn",
+                    "turn_index": 2,
+                },
+            },
+        ),
+        target_loop_state=state,
+    )
+
+    assert projection.phase == "validate"
+    assert projection.open_obligation_count == 1
+    assert projection.obligations[0].claim_id == "obligation:table"
+    assert projection.budget.model_calls == 2
+    assert projection.budget.tool_calls == 57
