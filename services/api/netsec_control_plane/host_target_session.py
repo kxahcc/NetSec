@@ -358,10 +358,11 @@ def build_initial_host_target_state(
                 for item in handoff.attack_paths
             ],
             "prerequisite_context": prerequisite_context,
-            "candidate_surfaces": candidate_surfaces[:64],
-            "excluded_surface_candidates": (
-                excluded_surface_candidates[:64]
-            ),
+            # Persist the complete handoff inventory.  The prompt assembler
+            # pages it deterministically per turn, so later input points are
+            # not lost merely because the first prompt has a bounded window.
+            "candidate_surfaces": candidate_surfaces,
+            "excluded_surface_candidates": excluded_surface_candidates,
         },
         hypotheses=hypotheses,
         obligations=obligations,

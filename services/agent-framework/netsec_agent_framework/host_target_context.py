@@ -40,6 +40,13 @@ _SYSTEM_POLICY = (
     "platform has forced a budget stop."
 )
 
+_JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
+    {"accepted", "refuted", "inconclusive", "not_attempted"}
+)
+_OPEN_OBLIGATION_WINDOW = 96
+_RECENT_TERMINAL_OBLIGATIONS = 8
+_MAX_OPEN_OBLIGATION_IDS = 512
+
 
 class HostTargetPrompt(BaseModel):
     messages: tuple[dict[str, Any], ...]
@@ -262,22 +269,28 @@ def _provider_calls_from_decision_content(content: Any) -> list[dict[str, Any]]:
 
 
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
+    obligations = _obligation_context(state)
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
         "turn_index": state.turn_index,
-        "target_state": _bounded_json_value(state.target_state),
-        "hypotheses": _bounded_json_value(state.hypotheses[-32:]),
-        "obligations": _bounded_json_value(
-            list(state.obligations.values())[:64]
+        "target_state": _target_state_context(
+            state.target_state,
+            turn_index=state.turn_index,
         ),
-        "open_obligation_ids": [
-            obligation_id
-            for obligation_id, row in state.obligations.items()
-            if str(row.get("status") or "pending")
-            not in {"accepted", "refuted", "inconclusive", "not_attempted"}
-            or bool(row.get("retry_open"))
-        ][:64],
+        # Hypotheses and observations are append-only work products.  The
+        # previous generic list bound kept the *oldest* entries after slicing,
+        # which hid the newest target evidence from the next decision.
+        "hypotheses": _bounded_json_value(
+            list(reversed(state.hypotheses[-32:])),
+            max_string=500,
+            max_items=32,
+        ),
+        "obligations": obligations["rows"],
+        "open_obligation_ids": obligations["open_ids"],
+        "open_obligation_count": obligations["open_count"],
+        "terminal_obligation_count": obligations["terminal_count"],
+        "obligation_window": obligations["window"],
         "memory": _bounded_json_value(state.memory[-24:]),
         "project_memory": _bounded_json_value(state.project_memory[:32]),
         "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:64],
@@ -295,6 +308,228 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "budget": state.budget,
         "pending_gate": state.pending_gate,
     }
+
+
+def _obligation_is_open(row: Mapping[str, Any]) -> bool:
+    return (
+        str(row.get("status") or "pending").strip().lower()
+        not in _JUDGE_TERMINAL_OBLIGATION_STATUSES
+        or bool(row.get("retry_open"))
+    )
+
+
+def _obligation_context(state: HostTargetLoopState) -> dict[str, Any]:
+    """Expose durable work without letting old terminal rows hide open work."""
+
+    indexed = [
+        (obligation_id, dict(row))
+        for obligation_id, row in state.obligations.items()
+        if obligation_id
+    ]
+    open_rows = [
+        (obligation_id, row)
+        for obligation_id, row in indexed
+        if _obligation_is_open(row)
+    ]
+    terminal_rows = [
+        (obligation_id, row)
+        for obligation_id, row in indexed
+        if not _obligation_is_open(row)
+    ]
+
+    def _priority(item: tuple[str, dict[str, Any]]) -> tuple[int, int, str]:
+        obligation_id, row = item
+        status = str(row.get("status") or "pending").strip().lower()
+        return (
+            0 if bool(row.get("retry_open")) else 1,
+            0 if status in {"in_progress", "testing", "hypothesis"} else 1,
+            obligation_id,
+        )
+
+    open_rows.sort(key=_priority)
+    if open_rows:
+        page_start = (
+            max(0, int(state.turn_index))
+            * _OPEN_OBLIGATION_WINDOW
+        ) % len(open_rows)
+        page = (
+            open_rows[page_start:]
+            + open_rows[:page_start]
+        )[:_OPEN_OBLIGATION_WINDOW]
+    else:
+        page_start = 0
+        page = []
+
+    rows = [
+        _compact_obligation(obligation_id, row)
+        for obligation_id, row in page
+    ]
+    rows.extend(
+        _compact_obligation(obligation_id, row)
+        for obligation_id, row in terminal_rows[-_RECENT_TERMINAL_OBLIGATIONS:]
+    )
+    return {
+        "rows": rows,
+        "open_ids": [
+            obligation_id
+            for obligation_id, _row in open_rows[:_MAX_OPEN_OBLIGATION_IDS]
+        ],
+        "open_count": len(open_rows),
+        "terminal_count": len(terminal_rows),
+        "window": {
+            "start": page_start,
+            "returned": len(page),
+            "total_open": len(open_rows),
+            "has_more": len(open_rows) > len(page),
+            "max_open_ids": _MAX_OPEN_OBLIGATION_IDS,
+        },
+    }
+
+
+def _compact_obligation(
+    obligation_id: str,
+    row: Mapping[str, Any],
+) -> dict[str, Any]:
+    return {
+        "id": obligation_id,
+        "status": str(row.get("status") or "pending"),
+        "claim_class": str(
+            row.get("claim_class")
+            or row.get("class")
+            or row.get("category")
+            or ""
+        ),
+        "claim_kind": str(row.get("claim_kind") or ""),
+        "claim": _bounded_text_value(row.get("claim"), 500),
+        "target": _bounded_text_value(row.get("target"), 360),
+        "method": _bounded_text_value(row.get("method"), 40),
+        "parameter": _bounded_text_value(row.get("parameter"), 120),
+        "required_depth": _bounded_text_value(row.get("required_depth"), 80),
+        "retry_open": bool(row.get("retry_open")),
+        "missing": list(_strings(row.get("missing"))[:8]),
+        "evidence_criteria": list(_strings(row.get("evidence_criteria"))[:6]),
+        "falsification_criteria": list(
+            _strings(row.get("falsification_criteria"))[:6]
+        ),
+        "evidence_refs": list(_strings(row.get("evidence_refs"))[:16]),
+    }
+
+
+def _target_state_context(
+    target_state: Mapping[str, Any],
+    *,
+    turn_index: int,
+) -> dict[str, Any]:
+    """Compact inventories without silently dropping their later entries."""
+
+    compact = dict(target_state)
+    list_limits = {
+        "observations": 24,
+        "candidate_surfaces": 64,
+        "excluded_surface_candidates": 32,
+        "prerequisite_context": 32,
+        "service_findings": 32,
+        "attack_paths": 16,
+    }
+    inventory_counts: dict[str, int] = {}
+    inventory_windows: dict[str, dict[str, int | bool]] = {}
+    for key, limit in list_limits.items():
+        value = compact.get(key)
+        if not isinstance(value, (list, tuple)):
+            continue
+        # Observations are chronological: the newest are decision-relevant.
+        # Candidate inventories rotate deterministically across turns so a
+        # large handoff cannot make later input points permanently invisible.
+        if key == "observations":
+            start = max(0, len(value) - limit)
+            selected = list(value[start:])
+        else:
+            start = (
+                max(0, int(turn_index))
+                * limit
+            ) % len(value) if value else 0
+            selected = (
+                list(value[start:])
+                + list(value[:start])
+            )[:limit]
+        inventory_counts[key] = len(value)
+        inventory_windows[key] = {
+            "start": start,
+            "returned": len(selected),
+            "total": len(value),
+            "has_more": len(value) > len(selected),
+        }
+        compact[key] = [
+            _compact_inventory_row(item, key)
+            for item in selected
+        ]
+    if inventory_counts:
+        compact["inventory_counts"] = inventory_counts
+        compact["inventory_windows"] = inventory_windows
+    return _bounded_json_value(compact, max_string=500, max_items=32)
+
+
+def _compact_inventory_row(value: Any, key: str) -> Any:
+    if not isinstance(value, Mapping):
+        return _bounded_json_value(value, max_string=360, max_items=12)
+    if key in {"candidate_surfaces", "excluded_surface_candidates", "prerequisite_context"}:
+        keys = (
+            "surface_id",
+            "claim_class",
+            "claim_kind",
+            "claim",
+            "target",
+            "parameter",
+            "method",
+            "source",
+            "why",
+            "evidence_refs",
+        )
+    elif key == "observations":
+        keys = (
+            "observation_id",
+            "tool_id",
+            "status",
+            "turn_index",
+            "target",
+            "method",
+            "url",
+            "summary",
+            "key_facts",
+            "artifact_uri",
+            "artifact_hash",
+            "observed_at",
+        )
+    else:
+        keys = tuple(value.keys())
+    return {
+        str(name): _bounded_json_value(
+            value.get(name),
+            max_string=360,
+            max_items=12,
+        )
+        for name in keys
+        if name in value
+    }
+
+
+def _strings(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        values = (value,)
+    elif isinstance(value, Mapping):
+        values = tuple(value.values())
+    elif isinstance(value, Iterable):
+        values = tuple(value)
+    else:
+        values = (value,)
+    return [str(item).strip() for item in values if str(item).strip()]
+
+
+def _bounded_text_value(value: Any, limit: int) -> str:
+    text = str(value or "")
+    return text if len(text) <= limit else text[: max(0, limit - 15)] + " ...[truncated]"
 
 
 def _bounded_json_value(
