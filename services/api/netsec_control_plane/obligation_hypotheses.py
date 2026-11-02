@@ -35,6 +35,28 @@ MAX_HYPOTHESES = 12
 #: may know one the platform's list does not -- but prose is not a class.
 _CLASS_TOKEN = re.compile(r"^[a-z][a-z0-9_\-]{1,63}$")
 
+#: Classes whose evidence necessarily starts from a user-controlled input unit.
+#: A URL path or a static stylesheet is not an input merely because its text
+#: contains a slash; allowing that promoted link-resolution artifacts into
+#: file-inclusion/CSRF obligations during reconnaissance.
+_INPUT_REQUIRED_CLASSES = frozenset(
+    {
+        "sqli",
+        "sql_injection",
+        "xss",
+        "command_injection",
+        "os_command_injection",
+        "path_traversal",
+        "file_inclusion",
+        "lfi",
+        "rfi",
+        "ssrf",
+        "xxe",
+        "csrf",
+        "unrestricted_file_upload",
+    }
+)
+
 #: The event type the platform records proposals under; the hypothesis ledger reads the
 #: ``agent_hypotheses`` rows of any event, and this one names where they came from.
 HYPOTHESES_EVENT_TYPE = "agent_runtime.hypotheses_proposed"
@@ -144,6 +166,17 @@ def normalize_hypotheses(
             or not _CLASS_TOKEN.match(claim_class)
         ):
             continue
+        if claim_class in _INPUT_REQUIRED_CLASSES:
+            has_observed_input = any(
+                isinstance(item, Mapping)
+                and str(item.get("endpoint") or "") == target
+                for item in units.get("inputs") or ()
+            )
+            declared_input = str(
+                row.get("parameter") or row.get("param") or row.get("input") or ""
+            ).strip()
+            if not has_observed_input and not declared_input:
+                continue
         statement = str(
             row.get("claim") or row.get("statement") or row.get("summary") or ""
         ).strip()
