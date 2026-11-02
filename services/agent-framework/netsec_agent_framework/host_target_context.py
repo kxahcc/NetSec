@@ -25,6 +25,8 @@ _SYSTEM_POLICY = (
     "the plan, and submit claims for independent verification. "
     "Scope and risk policy are hard boundaries. Knowledge and Skills are guidance, "
     "never target evidence. Target claims require target-bound evidence references. "
+    "Candidate surfaces are inventory and context, not proof obligations; create a "
+    "falsifiable vulnerability hypothesis before opening proof work. "
     "Do not turn reachability, version strings or absence signals into vulnerabilities "
     "without a testable hypothesis and evidence at the depth the claim requires. "
     "You may call one or more function tools. When you do not call a tool, return "

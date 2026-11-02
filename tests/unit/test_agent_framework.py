@@ -4627,6 +4627,126 @@ def test_host_start_gate_activates_one_persistent_target_session(
     assert completed.json()["status"] == "succeeded"
 
 
+def test_host_target_session_fork_clones_state_into_an_independent_run(
+    tmp_path: Path,
+) -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            host_run_executor=_FakeHostRunExecutor(),
+            model_config_store=_configured_recorded_model_store(tmp_path / "model"),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'host-fork.sqlite3'}",
+            ),
+        )
+    )
+    engagement_id = "eng-host-fork-1"
+    _, source_run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+        use_target_loop=True,
+    )
+    if not detect_agent_framework_stack().ready:
+        pytest.skip("LangGraph stack is required for target-session fork")
+
+    source_host = store.get_host_run(engagement_id, source_run_id)
+    start_request = next(
+        item
+        for item in client.get(
+            f"/conversations/{source_host.conversation_id}/action-requests"
+        ).json()["action_requests"]
+        if item["gate_type"] == "host_runtime_start"
+    )
+    assert client.post(
+        f"/action-requests/{start_request['action_request_id']}:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "activate source Host target session for fork",
+        },
+    ).status_code == 200
+
+    runtime = client.get(
+        f"/engagements/{engagement_id}/agent-runtime?lightweight=1"
+    ).json()
+    source_task = next(
+        task
+        for task in runtime["tasks"]
+        if task["host_run_id"] == source_run_id
+        and task["metadata"].get("host_target_loop")
+    )
+    source_state = client.get(
+        f"/engagements/{engagement_id}/host-runs/{source_run_id}/target-loop/state"
+    ).json()["state"]
+    source_state["turn_index"] = 4
+    source_state["phase_label"] = "validate"
+    source_state["model_usage"] = {
+        "calls": 4,
+        "prompt_tokens": 4000,
+        "cached_prompt_tokens": 3000,
+        "uncached_prompt_tokens": 1000,
+        "completion_tokens": 300,
+        "cost_usd": 0.01,
+    }
+    assert client.post(
+        f"/engagements/{engagement_id}/host-runs/{source_run_id}/target-loop:checkpoint",
+        json={"node_id": "agent_turn", "state": source_state},
+    ).status_code == 200
+    cockpit = client.get(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/"
+        f"{source_task['session_id']}/cockpit?task_id={source_task['task_id']}"
+    )
+    assert cockpit.status_code == 200
+    fork_operation = next(
+        item
+        for item in cockpit.json()["available_operations"]
+        if item["operation_id"] == "fork_session"
+    )
+    assert fork_operation["enabled"] is True
+    assert "durable target state" in fork_operation["reason"]
+
+    forked = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/"
+        f"{source_task['session_id']}:fork",
+        json={
+            "actor_id": "operator",
+            "reason": "branch the Host target from its current state",
+            "source_task_id": source_task["task_id"],
+            "worker_pool_control": "unchanged",
+        },
+    )
+
+    assert forked.status_code == 200, forked.text
+    forked_task_id = forked.json()["affected_task_ids"][0]
+    forked_snapshot = forked.json()["snapshot"]
+    forked_task = next(
+        task
+        for task in forked_snapshot["tasks"]
+        if task["task_id"] == forked_task_id
+    )
+    forked_run_id = forked_task["host_run_id"]
+    forked_state = store.get_host_target_state(
+        engagement_id,
+        forked_run_id,
+    )
+
+    assert forked_run_id != source_run_id
+    assert forked_task["status"] == "ready"
+    assert forked_task["metadata"]["branch_mode"] == "fork"
+    assert forked_task["metadata"]["source_host_run_id"] == source_run_id
+    assert store.get_host_run(engagement_id, forked_run_id).status is HostRunStatus.RUNNING
+    assert forked_state is not None
+    assert forked_state["host_run_id"] == forked_run_id
+    assert forked_state["turn_index"] == 0
+    assert forked_state["phase_label"] == "validate"
+    assert forked_state["model_usage"] == {}
+    assert set(forked_state["obligations"]) == set(source_state["obligations"])
+
+
 def test_host_l4_action_request_approval_releases_worker_owned_l4_node(
     tmp_path: Path,
 ) -> None:

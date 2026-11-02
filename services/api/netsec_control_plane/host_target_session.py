@@ -10,6 +10,7 @@ from typing import Any
 from netsec_agent_framework.host_target_loop import HostTargetLoopState
 from netsec_v2_contracts import ContractViolation
 
+from .class_vocabulary import class_alias, is_vulnerability_class
 from .objective_scope import ObjectiveScope
 
 
@@ -41,6 +42,8 @@ def build_initial_host_target_state(
     obligations: dict[str, dict[str, Any]] = {}
     hypotheses: list[dict[str, Any]] = []
     prerequisite_context: list[dict[str, Any]] = []
+    candidate_surfaces: list[dict[str, Any]] = []
+    excluded_surface_candidates: list[dict[str, Any]] = []
     objective_scope = ObjectiveScope.parse(
         handoff.scope_snapshot.objectives
     )
@@ -137,13 +140,28 @@ def build_initial_host_target_state(
         return obligations[existing_id]
 
     for hypothesis in handoff.asm_hypotheses:
+        claim_class = class_alias(hypothesis.claim_code)
+        surface_row = {
+            "surface_id": hypothesis.hypothesis_id,
+            "claim_class": claim_class,
+            "claim": hypothesis.claim,
+            "target": hypothesis.target_binding or target_value,
+            "why": list(hypothesis.why),
+            "evidence_refs": [
+                ref.evidence_id for ref in hypothesis.evidence_refs
+            ],
+            "source": "asm_hypothesis",
+        }
+        if not is_vulnerability_class(claim_class):
+            candidate_surfaces.append(surface_row)
+            continue
         obligation_id = stable_host_obligation_id(
             "hypothesis",
             hypothesis.hypothesis_id,
         )
         row = {
             "id": obligation_id,
-            "claim_class": hypothesis.claim_code,
+            "claim_class": claim_class,
             "claim_kind": "hypothesis",
             "claim": hypothesis.claim,
             "target": hypothesis.target_binding or target_value,
@@ -162,27 +180,36 @@ def build_initial_host_target_state(
             stored_row | {"id": hypothesis.hypothesis_id}
         )
     for candidate in handoff.hypotheses:
-        obligation_id = stable_host_obligation_id(
-            "candidate",
-            candidate.finding_id,
-        )
+        claim_class = class_alias(candidate.category)
         row = {
-            "id": obligation_id,
-            "claim_class": candidate.category,
+            "surface_id": candidate.finding_id,
+            "claim_class": claim_class,
             "claim_kind": candidate.channel_type or "candidate",
             "claim": candidate.title,
             "target": candidate.url or target_value,
-            "status": "pending",
             "parameter": candidate.param,
             "method": candidate.method,
             "evidence_refs": [
                 ref.evidence_id for ref in candidate.evidence_refs
             ],
+            "source": "candidate_finding",
         }
-        stored_row = add_obligation(row)
-        hypotheses.append(
-            stored_row | {"id": candidate.finding_id}
-        )
+        if (
+            scoped_objective
+            and claim_class.lower()
+            in {
+                item.lower()
+                for item in objective_scope.prerequisite_categories
+            }
+        ):
+            prerequisite_context.append(dict(row))
+        if (
+            scoped_objective
+            and not objective_scope.allows_execution(claim_class)
+        ):
+            excluded_surface_candidates.append(row)
+        else:
+            candidate_surfaces.append(row)
 
     if objective_scope.explicit:
         existing_classes = {
@@ -208,8 +235,43 @@ def build_initial_host_target_state(
                 ),
                 "target": target_value,
                 "status": "pending",
+                "evidence_criteria": [
+                    f"target-bound evidence supports an accepted {required_class} conclusion",
+                ],
+                "falsification_criteria": [
+                    f"bounded target tests refute the {required_class} hypothesis",
+                ],
                 "evidence_refs": [],
             }
+    elif not obligations:
+        obligation_id = stable_host_obligation_id(
+            "objective",
+            "target_review",
+        )
+        obligations[obligation_id] = {
+            "id": obligation_id,
+            "claim_class": "target_review",
+            "claim_kind": "coverage",
+            "claim": (
+                "Review the target context and candidate surfaces, then "
+                "either establish falsifiable vulnerability hypotheses or "
+                "record an evidence-backed conclusion that no testable "
+                "surface was found."
+            ),
+            "target": target_value,
+            "status": "pending",
+            "required_depth": "l1_observed",
+            "evidence_criteria": [
+                "target-bound observations review the supplied candidate surfaces",
+                "a new falsifiable hypothesis is recorded when a surface can be abused",
+            ],
+            "falsification_criteria": [
+                "no candidate surface is reachable or testable within scope",
+            ],
+            "evidence_refs": [
+                ref.evidence_id for ref in handoff.evidence_refs
+            ],
+        }
 
     deduped_hypotheses: list[dict[str, Any]] = []
     for row in hypotheses:
@@ -296,6 +358,10 @@ def build_initial_host_target_state(
                 for item in handoff.attack_paths
             ],
             "prerequisite_context": prerequisite_context,
+            "candidate_surfaces": candidate_surfaces[:64],
+            "excluded_surface_candidates": (
+                excluded_surface_candidates[:64]
+            ),
         },
         hypotheses=hypotheses,
         obligations=obligations,
