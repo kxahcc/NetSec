@@ -2115,6 +2115,12 @@ def _zh_report_stage_label(node: str) -> str:
         "host_stage_start": "Host 阶段启动",
         "host_stage_review": "Host 证据复核",
         "host_stage_tool_loop": "Host 工具循环",
+        "host_run_start": "Host 运行启动",
+        "host_run_complete": "Host 运行完成",
+        "host_session_start": "Host 会话启动",
+        "host_session_complete": "Host 会话完成",
+        "host_agent_turn": "Host Agent 回合",
+        "host_tool_batch": "Host 工具批次",
         "report_writer": "报告生成",
         "report": "报告生成",
     }
@@ -7823,6 +7829,8 @@ def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             "缓存命中 Token": int(stats.get("cached_prompt_tokens") or 0),
             "未命中 Token": int(stats.get("uncached_prompt_tokens") or 0),
             "缓存命中率": f"{float(stats.get('cache_hit_rate') or 0) * 100:.1f}%",
+            "累计耗时毫秒": int(stats.get("duration_ms") or 0),
+            "估算成本（USD）": round(float(stats.get("estimated_cost_usd") or 0.0), 6),
         },
         "分阶段模型与工具统计": [
             {
@@ -7833,15 +7841,17 @@ def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
                 "Token": int(item.get("total_tokens") or 0),
                 "缓存命中": int(item.get("cached_prompt_tokens") or 0),
                 "工具调用": int(item.get("tool_call_count") or 0),
+                "耗时毫秒": int(item.get("duration_ms") or 0),
+                "估算成本（USD）": round(float(item.get("estimated_cost_usd") or 0.0), 6),
             }
             for item in stage_stats
         ],
         "执行时间线（按阶段汇总）": [
             {
-                "阶段": str(item.get("阶段") or item.get("node") or ""),
+                "阶段": str(item.get("阶段") or item.get("stage") or item.get("node") or ""),
                 "推进次数": int(item.get("推进次数") or item.get("count") or 0),
                 "状态分布": str(item.get("状态分布") or item.get("statuses") or ""),
-                "起止": str(item.get("起止") or ""),
+                "起止": str(item.get("起止") or item.get("window") or ""),
                 "耗时": str(item.get("耗时") or item.get("duration") or ""),
             }
             for item in timeline
@@ -9532,7 +9542,8 @@ def _report_writer_full_markdown(
                 "不把候选写成已确认。"
                 + (
                     f"必须与输入逐条对应且恰好 {len(rows)} 条；"
-                    "这些是已确认发现，必须有数值 CVSS。"
+                    "这些是已确认发现，必须依据已记录影响给出数值 CVSS、CVSS 3.1 "
+                    "向量和匹配的风险等级；不得用“未声明”代替评分。"
                     if verified
                     else
                     f"必须与输入逐条对应且恰好 {len(rows)} 条；"
@@ -9565,10 +9576,31 @@ def _report_writer_full_markdown(
             sections: list[tuple[str, str, dict[str, Any]]] = [
                 (
                     "执行摘要",
-                    "写执行摘要，说明测了什么、确认了什么、仍不确定什么以及下一步。",
+                    "写执行摘要，说明测了什么、确认了哪些具体问题、仍不确定什么以及下一步。"
+                    "必须概括下面提供的已确认发现概要（类别、目标、参数、影响），"
+                    "不得声称这些事实未提供。",
                     {
                         key: readable.get(key)
                         for key in ("项目名", "确认发现数", "候选发现数", "最高风险", "目标", "风险统计", "证明通道", "工作台状态")
+                    }
+                    | {
+                        "已确认发现概要": [
+                            {
+                                key: row.get(key)
+                                for key in (
+                                    "标题", "类别", "目标", "参数", "方法",
+                                    "影响", "现有描述", "验证摘要",
+                                )
+                            }
+                            for row in confirmed_rows
+                        ],
+                        "候选发现概要": [
+                            {
+                                key: row.get(key)
+                                for key in ("标题", "类别", "目标", "待验证项")
+                            }
+                            for row in candidate_rows
+                        ],
                     },
                 ),
                 (
@@ -9700,7 +9732,7 @@ def _report_writer_full_markdown(
             ("执行时间线", "按阶段汇总事实写时间线，不补造事件。", {
                 "执行时间线（按阶段汇总）": audit_facts.get("执行时间线（按阶段汇总）") or []
             }),
-            ("模型与成本", "用表格呈现分阶段模型调用、完成/失败、Token 和缓存命中。", {
+            ("模型与成本", "用表格呈现分阶段模型调用、完成/失败、Token、缓存命中、耗时和估算成本；缺失价格时明确为 0 或未定价。", {
                 "模型与成本": audit_facts.get("模型与成本") or {},
                 "分阶段模型与工具统计": audit_facts.get("分阶段模型与工具统计") or [],
             }),
@@ -15191,8 +15223,24 @@ def _report_writer_dossier(
             process_stats = [dict(item) for item in section.items]
     aggregated_stats: dict[str, Any] = {}
     for bucket in process_stats:
-        for key in ("model_call_count", "completed_calls", "failed_calls", "tool_call_count", "total_tokens", "cached_prompt_tokens", "uncached_prompt_tokens"):
+        for key in (
+            "model_call_count",
+            "completed_calls",
+            "failed_calls",
+            "tool_call_count",
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "cached_prompt_tokens",
+            "uncached_prompt_tokens",
+            "duration_ms",
+        ):
             aggregated_stats[key] = int(aggregated_stats.get(key) or 0) + int(bucket.get(key) or 0)
+        aggregated_stats["estimated_cost_usd"] = round(
+            float(aggregated_stats.get("estimated_cost_usd") or 0.0)
+            + float(bucket.get("estimated_cost_usd") or 0.0),
+            6,
+        )
     cached = int(aggregated_stats.get("cached_prompt_tokens") or 0)
     uncached = int(aggregated_stats.get("uncached_prompt_tokens") or 0)
     aggregated_stats["cache_hit_rate"] = round(cached / (cached + uncached), 4) if cached + uncached > 0 else 0.0
@@ -15210,7 +15258,12 @@ def _report_writer_dossier(
         if section.section_id != "process_timeline":
             continue
         for item in section.items:
-            stage = str(item.get("阶段") or item.get("node") or "").strip()
+            stage = str(
+                item.get("阶段")
+                or item.get("stage")
+                or item.get("node")
+                or ""
+            ).strip()
             if not stage:
                 continue
             timeline_rows.append(
