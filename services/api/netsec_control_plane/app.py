@@ -10797,6 +10797,83 @@ def _arm_host_stage_run_agent_for_explicit_start(
     )
 
 
+def _rearm_host_target_run_agent(
+    *,
+    engagement_id: str,
+    record: HostRunRecord,
+    actor_id: str,
+    reason: str,
+    active_model_config_store,
+    active_store,
+) -> AgentEvent | None:
+    """Reopen the persistent target task after an explicit Host recovery.
+
+    Terminal closure deliberately cancels the run-agent task.  A later
+    ``prepare-resume`` reactivates the run, but the generic materializer cannot
+    make a terminal task claimable again (the terminal-state guard pins it).
+    This is the one explicit, authoritative rearm path: the Host run must be
+    non-terminal and the task must still carry the target-loop identity.
+    """
+
+    if record.status not in {
+        HostRunStatus.RUNNING,
+        HostRunStatus.PREPARED,
+    }:
+        return None
+    task = _host_stage_run_agent_task(
+        engagement_id,
+        record.run_id,
+        active_model_config_store=active_model_config_store,
+        active_store=active_store,
+    )
+    if task is None:
+        return None
+    metadata = dict(task.metadata) if isinstance(task.metadata, dict) else {}
+    if not (
+        bool(metadata.get("host_target_loop"))
+        or str(metadata.get("agent_loop") or "")
+        == "host_target_session_v1"
+    ):
+        return None
+    if task.status == "ready" and (
+        task.lease is None or task.lease.status != "active"
+    ):
+        return None
+    return emit_control_plane_event(
+        active_store,
+        engagement_id,
+        event_type="agent_runtime.task_updated",
+        actor=actor_id,
+        run_id=record.run_id,
+        mission_id=task.mission_id or record.mission_id,
+        conversation_id=task.conversation_id or record.conversation_id,
+        graph_run_id=task.graph_run_id or record.graph_run_id,
+        payload={
+            "authority": "control_plane_host_stage_sync",
+            "task_id": task.task_id,
+            "update": {
+                "status": "ready",
+                "next_action": "start_host_target_goal_loop",
+                "blockers": [],
+                "lease": None,
+                "metadata": {
+                    "execution_owner": "agent_worker",
+                    "host_stage_run_agent": True,
+                    "host_target_loop": True,
+                    "agent_loop": "host_target_session_v1",
+                    "host_stage_node": "observe",
+                    "terminal_closure": False,
+                    "terminal_closure_reason": "",
+                    "host_target_rearmed_at": datetime.now(
+                        timezone.utc
+                    ).isoformat(),
+                    "host_target_rearm_reason": reason,
+                },
+            },
+        },
+    )
+
+
 def _host_stage_runtime_task_for_node(
     engagement_id: str,
     run_id: str,
@@ -23028,6 +23105,14 @@ def _initialize_prepared_host_graph(
             and root_task.metadata.get("host_target_loop")
         )
     ):
+        _rearm_host_target_run_agent(
+            engagement_id=record.engagement_id,
+            record=record,
+            actor_id=actor_id,
+            reason=reason,
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
+        )
         _materialize_host_stage_runtime_tasks(
             engagement_id=record.engagement_id,
             run_id=record.run_id,
