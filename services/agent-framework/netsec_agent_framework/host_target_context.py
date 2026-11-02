@@ -57,7 +57,7 @@ _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
     {"accepted", "refuted", "inconclusive", "not_attempted"}
 )
 _OPEN_OBLIGATION_WINDOW = 96
-_RECENT_TERMINAL_OBLIGATIONS = 6
+_RECENT_TERMINAL_OBLIGATIONS = 4
 _MAX_OPEN_OBLIGATION_IDS = 512
 
 
@@ -206,6 +206,12 @@ def _provider_transcript(messages: Iterable[Mapping[str, Any]]) -> tuple[dict[st
     recovered_rows: list[dict[str, Any]] = []
     for message in messages:
         row = _provider_message(message)
+        if _is_transient_target_context(row):
+            # The current workboard is appended once, immediately before the
+            # provider call.  Older copies are mutable snapshots, not dialogue
+            # history; retaining them duplicated 100K+ characters on r30 and
+            # invalidated the cacheable transcript prefix.
+            continue
         role = str(row.get("role") or "")
         if role == "assistant" and not row.get("tool_calls"):
             recovered = _provider_calls_from_decision_content(row.get("content"))
@@ -263,6 +269,20 @@ def _provider_transcript(messages: Iterable[Mapping[str, Any]]) -> tuple[dict[st
     return tuple(result)
 
 
+def _is_transient_target_context(message: Mapping[str, Any]) -> bool:
+    content = message.get("content")
+    if not isinstance(content, str) or not content.lstrip().startswith("{"):
+        return False
+    try:
+        value = json.loads(content)
+    except (TypeError, ValueError):
+        return False
+    return (
+        isinstance(value, Mapping)
+        and str(value.get("kind") or "") == "current_target_state"
+    )
+
+
 def _provider_calls_from_decision_content(content: Any) -> list[dict[str, Any]]:
     if not isinstance(content, str):
         return []
@@ -304,23 +324,23 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
         "obligation_window": obligations["window"],
-        "memory": _bounded_json_value(state.memory[-24:], max_string=240, max_items=24),
+        "memory": _bounded_json_value(state.memory[-12:], max_string=220, max_items=12),
         "project_memory": _bounded_json_value(
-            state.project_memory[:24],
-            max_string=360,
-            max_items=16,
+            state.project_memory[:12],
+            max_string=220,
+            max_items=8,
         ),
         "evidence_ref_count": len(set(state.evidence_refs)),
-        "evidence_refs": list(dict.fromkeys(state.evidence_refs))[-48:],
+        "evidence_refs": list(dict.fromkeys(state.evidence_refs))[-24:],
         "agent_read_evidence_ids": [
             evidence_id
             for evidence_id, record in state.evidence_index.items()
             if bool(record.get("agent_read"))
-        ][-48:],
+        ][-24:],
         "recent_results": [
-            _compact_result(item) for item in state.recent_results[-6:]
+            _compact_result(item) for item in state.recent_results[-4:]
         ],
-        "judge_feedback": _compact_verdicts(tuple(state.judge_feedback[-4:])),
+        "judge_feedback": _compact_verdicts(tuple(state.judge_feedback[-2:])),
         "obligation_contract": {
             "model_statuses": [
                 "pending",
@@ -345,9 +365,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             list(state.subagents.values())[:32]
         ),
         "subagent_messages": _bounded_json_value(
-            state.subagent_messages[-12:],
-            max_string=360,
-            max_items=12,
+            state.subagent_messages[-8:],
+            max_string=220,
+            max_items=8,
         ),
         "model_usage": state.model_usage,
         "budget": state.budget,
@@ -469,12 +489,12 @@ def _target_state_context(
 
     compact = dict(target_state)
     list_limits = {
-        "observations": 24,
-        "candidate_surfaces": 64,
-        "excluded_surface_candidates": 32,
-        "prerequisite_context": 32,
-        "service_findings": 32,
-        "attack_paths": 16,
+        "observations": 10,
+        "candidate_surfaces": 24,
+        "excluded_surface_candidates": 12,
+        "prerequisite_context": 12,
+        "service_findings": 12,
+        "attack_paths": 8,
     }
     inventory_counts: dict[str, int] = {}
     inventory_windows: dict[str, dict[str, int | bool]] = {}
@@ -511,7 +531,7 @@ def _target_state_context(
     if inventory_counts:
         compact["inventory_counts"] = inventory_counts
         compact["inventory_windows"] = inventory_windows
-    return _bounded_json_value(compact, max_string=320, max_items=32)
+    return _bounded_json_value(compact, max_string=240, max_items=24)
 
 
 def _compact_inventory_row(value: Any, key: str) -> Any:
@@ -630,10 +650,12 @@ def _compact_result(result: Mapping[str, Any]) -> dict[str, Any]:
                 or result.get("error")
                 or ""
             ),
-            limit=900,
+            limit=500,
         ),
-        "evidence_refs": _string_values(result.get("evidence_refs"))[:16],
-        "artifact_refs": dict(result.get("artifact_refs") or {}),
+        "evidence_refs": _string_values(result.get("evidence_refs"))[:8],
+        "artifact_refs": dict(list((result.get("artifact_refs") or {}).items())[:4])
+        if isinstance(result.get("artifact_refs"), Mapping)
+        else {},
         "envelope_id": str(result.get("envelope_id") or ""),
         "error": str(result.get("error") or "")[:400],
     }

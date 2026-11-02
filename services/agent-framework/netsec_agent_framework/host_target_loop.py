@@ -138,6 +138,22 @@ ClaimJudgeCallback = Callable[
 CheckpointCallback = Callable[[HostTargetLoopState, str], None]
 
 
+def _is_transient_target_context_message(message: Any) -> bool:
+    if not isinstance(message, Mapping):
+        return False
+    content = message.get("content")
+    if not isinstance(content, str) or not content.lstrip().startswith("{"):
+        return False
+    try:
+        value = json.loads(content)
+    except (TypeError, ValueError):
+        return False
+    return (
+        isinstance(value, Mapping)
+        and str(value.get("kind") or "") == "current_target_state"
+    )
+
+
 class HostTargetLoopRunner:
     """LangGraph runtime for one persistent Host target session.
 
@@ -171,6 +187,11 @@ class HostTargetLoopRunner:
 
     def run(self, initial: HostTargetLoopState) -> HostTargetLoopResult:
         state = initial.model_copy(deep=True)
+        state.transcript = [
+            row
+            for row in state.transcript
+            if not _is_transient_target_context_message(row)
+        ]
         terminal = self._terminal_result(state)
         if terminal is not None:
             return terminal
@@ -456,8 +477,9 @@ class HostTargetLoopRunner:
         update.turn_index += 1
         update.loop_condition = ""
         prompt_context = turn.get("_host_target_context_message")
-        if isinstance(prompt_context, Mapping):
-            update.transcript.append(dict(prompt_context))
+        # context_metrics retains the prompt fingerprint.  The context itself is
+        # regenerated from typed state on every turn; appending old mutable
+        # snapshots made each subsequent prompt carry two copies of the workboard.
         prompt_metrics = turn.get("_host_target_prompt_metrics")
         if isinstance(prompt_metrics, Mapping):
             update.context_metrics.append(dict(prompt_metrics))
@@ -1222,13 +1244,68 @@ def compact_host_target_transcript(
                     "Earlier target transcript was compacted. Continue from this "
                     "durable workboard; request artifacts again only when required."
                 ),
-                "hypotheses": state.hypotheses[:32],
-                "obligations": list(state.obligations.values())[:48],
-                "memory": state.memory[-24:],
-                "project_memory": state.project_memory[:32],
-                "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:64],
+                "hypotheses": [
+                    {
+                        "id": str(item.get("id") or ""),
+                        "status": str(item.get("status") or ""),
+                        "claim_class": str(
+                            item.get("claim_class")
+                            or item.get("class")
+                            or ""
+                        ),
+                        "claim": _bounded_text(
+                            item.get("claim") or "",
+                            limit=320,
+                        ),
+                        "target": _bounded_text(
+                            item.get("target") or "",
+                            limit=240,
+                        ),
+                    }
+                    for item in state.hypotheses[-20:]
+                    if isinstance(item, Mapping)
+                ],
+                "obligations": [
+                    {
+                        "id": str(row.get("id") or obligation_id),
+                        "status": str(row.get("status") or "pending"),
+                        "claim_class": str(
+                            row.get("claim_class")
+                            or row.get("class")
+                            or ""
+                        ),
+                        "claim": _bounded_text(
+                            row.get("claim") or "",
+                            limit=320,
+                        ),
+                        "target": _bounded_text(
+                            row.get("target") or "",
+                            limit=240,
+                        ),
+                        "retry_open": bool(row.get("retry_open")),
+                        "missing": _string_values(row.get("missing"))[:8],
+                        "evidence_refs": _string_values(
+                            row.get("evidence_refs")
+                        )[:8],
+                    }
+                    for obligation_id, row in list(
+                        state.obligations.items()
+                    )[-32:]
+                    if isinstance(row, Mapping)
+                ],
+                "memory": [
+                    _bounded_text(row, limit=240)
+                    for row in state.memory[-12:]
+                ],
+                "project_memory": [
+                    _bounded_text(row, limit=240)
+                    for row in state.project_memory[:12]
+                ],
+                "evidence_refs": list(
+                    dict.fromkeys(state.evidence_refs)
+                )[-32:],
                 "recent_judge_feedback": _compact_verdicts(
-                    tuple(state.judge_feedback[-8:])
+                    tuple(state.judge_feedback[-4:])
                 ),
                 "omitted_transcript_messages": omitted,
             }),
@@ -1301,10 +1378,14 @@ def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
             "status": str(result.get("status") or ""),
             "summary": _bounded_text(
                 result.get("payload") or result.get("error") or "",
-                limit=900,
+                limit=500,
             ),
-            "evidence_refs": _string_values(result.get("evidence_refs"))[:16],
-            "artifact_refs": dict(result.get("artifact_refs") or {}),
+            "evidence_refs": _string_values(result.get("evidence_refs"))[:8],
+            "artifact_refs": dict(
+                list((result.get("artifact_refs") or {}).items())[:4]
+            )
+            if isinstance(result.get("artifact_refs"), Mapping)
+            else {},
             "envelope_id": str(result.get("envelope_id") or ""),
         }),
         ensure_ascii=False,
@@ -1892,9 +1973,6 @@ def validate_agent_decision_turn(
         update.claim_submissions = claims
     elif decision == "finish" and open_obligation_ids(update):
         raise ValueError("finish is forbidden while required obligations remain open")
-    prompt_context = turn.get("_host_target_context_message")
-    if isinstance(prompt_context, Mapping):
-        update.transcript.append(dict(prompt_context))
     prompt_metrics = turn.get("_host_target_prompt_metrics")
     if isinstance(prompt_metrics, Mapping):
         update.context_metrics.append(dict(prompt_metrics))
