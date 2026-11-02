@@ -450,6 +450,41 @@ def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() ->
     ]
 
 
+def test_open_obligation_follows_hypothesis_refinement_without_status_change() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(
+            obligations={
+                "obligation:hypothesis:hyp-custom": {
+                    "id": "obligation:hypothesis:hyp-custom",
+                    "claim": "candidate is reachable without authentication",
+                    "claim_class": "sqli",
+                    "status": "needs_evidence",
+                    "retry_open": True,
+                }
+            }
+        ),
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+            ],
+            "hypothesis_updates": [
+                {
+                    "id": "hyp-custom",
+                    "claim": "authenticated input is vulnerable to SQL injection",
+                    "target": "http://target.test/item?id=1",
+                    "status": "validated",
+                }
+            ],
+        },
+    )
+
+    obligation = state.obligations["obligation:hypothesis:hyp-custom"]
+    assert obligation["claim"] == "authenticated input is vulnerable to SQL injection"
+    assert obligation["target"] == "http://target.test/item?id=1"
+    assert obligation["status"] == "needs_evidence"
+
+
 def test_model_can_reopen_needs_evidence_but_not_an_accepted_obligation() -> None:
     retry_state, _condition = validate_agent_decision_turn(
         _state(
