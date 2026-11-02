@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from pathlib import Path
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -551,8 +552,15 @@ def _tool_call_from_provider(call: Mapping[str, Any]) -> dict[str, Any]:
     tool_id = internal_tool_id_from_function_name(function_name) or function_name
     if not tool_id:
         raise ValueError("Host target model tool call has no tool id")
+    call_id = str(call.get("id") or call.get("call_id") or "").strip()
+    if not call_id:
+        # Some OpenAI-compatible providers omit the call id even though the
+        # function name and arguments are complete.  The provider protocol still
+        # needs an id to pair the following tool row; synthesize one at the
+        # adapter boundary instead of failing the entire target session.
+        call_id = f"host-call-{uuid.uuid4().hex}"
     return {
-        "call_id": str(call.get("id") or ""),
+        "call_id": call_id,
         "tool_id": tool_id,
         "arguments": tool_call_arguments(dict(call)),
     }

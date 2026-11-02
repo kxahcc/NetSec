@@ -191,6 +191,51 @@ def test_resource_read_marks_only_the_explicit_evidence_record_as_read() -> None
     assert "agent_read" not in result.state.evidence_index["ev-two"]
 
 
+def test_successful_tool_without_top_level_summary_still_has_a_usable_observation() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-bash",
+                    "tool_id": "kali_bash_exec",
+                    "arguments": {"command": "curl -s http://target.test/"},
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-bash",
+                "tool_id": "kali_bash_exec",
+                "status": "success",
+                "summary": "",
+                "payload": {
+                    "status": 200,
+                    "stdout": "DVWA login page",
+                },
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(_state())
+
+    tool_message = next(
+        row for row in result.state.transcript if row.get("role") == "tool"
+    )
+    content = json.loads(tool_message["content"])
+    assert content["summary"]
+    assert "DVWA login page" in content["summary"]
+    assert result.state.target_state["observations"][0]["summary"]
+    assert "DVWA login page" in result.state.target_state["observations"][0]["summary"]
+    durable = result.state.recent_results[-1]
+    assert "DVWA login page" in durable["summary"]
+    assert "payload" not in durable
+    assert "envelope" not in durable
+    assert "evidence_records" not in durable
+
+
 def test_successful_tool_evidence_is_already_read_without_a_second_resource_read() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {
@@ -422,6 +467,8 @@ def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() ->
                 {
                     "id": "hyp-custom",
                     "claim": "first wording",
+                    "claim_class": "custom_abuse",
+                    "target": "http://target.test/",
                     "status": "proposed",
                 }
             ]
@@ -435,19 +482,27 @@ def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() ->
                 {
                     "id": "hyp-custom",
                     "claim": "refined wording",
+                    "claim_class": "custom_abuse",
+                    "target": "http://target.test/",
                     "status": "testing",
                 }
             ],
         },
     )
 
-    assert state.hypotheses == [
-        {
-            "id": "hyp-custom",
-            "claim": "refined wording",
-            "status": "testing",
-        }
-    ]
+    assert len(state.hypotheses) == 1
+    assert state.hypotheses[0] == {
+        "id": "hyp-custom",
+        "claim": "refined wording",
+        "claim_class": "custom_abuse",
+        "claim_kind": "finding",
+        "target": "http://target.test/",
+        "status": "testing",
+        "evidence_refs": [],
+        "evidence_criteria": [],
+        "falsification_criteria": [],
+        "why": [],
+    }
 
 
 def test_open_obligation_follows_hypothesis_refinement_without_status_change() -> None:
@@ -472,6 +527,7 @@ def test_open_obligation_follows_hypothesis_refinement_without_status_change() -
                 {
                     "id": "hyp-custom",
                     "claim": "authenticated input is vulnerable to SQL injection",
+                    "claim_class": "sqli",
                     "target": "http://target.test/item?id=1",
                     "status": "validated",
                 }
@@ -483,6 +539,112 @@ def test_open_obligation_follows_hypothesis_refinement_without_status_change() -
     assert obligation["claim"] == "authenticated input is vulnerable to SQL injection"
     assert obligation["target"] == "http://target.test/item?id=1"
     assert obligation["status"] == "needs_evidence"
+
+
+def test_hypothesis_update_requires_a_falsifiable_claim_class_and_target() -> None:
+    try:
+        validate_agent_decision_turn(
+            _state(),
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/"},
+                    }
+                ],
+                "hypothesis_updates": [
+                    {
+                        "id": "hyp-incomplete",
+                        "claim": "the login page exists",
+                    }
+                ],
+            },
+        )
+    except ValueError as exc:
+        assert "hypothesis_update_missing_field:0:claim_class,target" in str(exc)
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("an incomplete hypothesis must fail closed")
+
+
+def test_hypothesis_update_cannot_bypass_the_operator_objective_scope() -> None:
+    try:
+        validate_agent_decision_turn(
+            _state(
+                objective_scope={
+                    "execution_categories": ["sqli"],
+                    "completion_categories": ["sqli"],
+                    "excluded_categories": ["xss"],
+                }
+            ),
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/"},
+                    }
+                ],
+                "hypothesis_updates": [
+                    {
+                        "id": "hyp-xss",
+                        "claim": "the search field executes injected script",
+                        "claim_class": "xss",
+                        "target": "http://target.test/search",
+                    }
+                ],
+            },
+        )
+    except ValueError as exc:
+        assert "hypothesis_update_out_of_scope:0:xss:excluded" in str(exc)
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("excluded proof work must fail closed")
+
+
+def test_hypothesis_update_is_materialized_before_claim_validation() -> None:
+    state, condition = validate_agent_decision_turn(
+        _state(
+            obligations={
+                "obligation:review": {
+                    "id": "obligation:review",
+                    "claim_class": "target_review",
+                    "claim_kind": "coverage",
+                    "claim": "review the target surfaces",
+                    "target": "http://target.test/",
+                    "status": "pending",
+                }
+            }
+        ),
+        {
+            "decision": "submit_claims",
+            "hypothesis_updates": [
+                {
+                    "id": "hyp-sqli",
+                    "claim": "the id parameter changes SQL evaluation",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item?id=1",
+                    "evidence_refs": ["ev-control"],
+                }
+            ],
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:review",
+                    "evidence_refs": ["ev-review"],
+                },
+                {
+                    "obligation_id": "obligation:hypothesis:hyp-sqli",
+                    "evidence_refs": ["ev-control"],
+                },
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert state.loop_condition == VERIFY_CLAIMS
+    obligation = state.obligations["obligation:hypothesis:hyp-sqli"]
+    assert obligation["claim_kind"] == "finding"
+    assert obligation["claim"] == "the id parameter changes SQL evaluation"
+    assert obligation["target"] == "http://target.test/item?id=1"
 
 
 def test_refined_hypothesis_gets_a_new_obligation_after_original_was_refuted() -> None:

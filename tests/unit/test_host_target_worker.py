@@ -308,6 +308,21 @@ def test_target_judge_contract_names_canonical_shapes_and_corrects_prose() -> No
     )
 
 
+def test_provider_tool_call_without_an_id_gets_a_local_pairing_id() -> None:
+    call = host_target_worker._tool_call_from_provider(
+        {
+            "function": {
+                "name": "curl_http_probe",
+                "arguments": json.dumps({"url": "http://target.test/"}),
+            }
+        }
+    )
+
+    assert call["tool_id"] == "curl_http_probe"
+    assert call["call_id"].startswith("host-call-")
+    assert call["arguments"] == {"url": "http://target.test/"}
+
+
 def test_tool_call_turn_keeps_model_state_updates_from_structured_content() -> None:
     result = LLMResult(
         raw={},

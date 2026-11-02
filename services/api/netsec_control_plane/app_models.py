@@ -667,6 +667,13 @@ class AgentRuntimeDispatchRequest(BaseModel):
     include_mission_reports: bool = True
     reason: str = Field(default="run explicit maintenance runtime workers", max_length=800)
 
+
+def _live_worker_pool_dispatch() -> AgentRuntimeDispatchRequest:
+    """An enabled production pool is an execution switch, not a dry-run demo."""
+
+    return AgentRuntimeDispatchRequest(dry_run=False)
+
+
 class AgentRuntimeDispatchExecution(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1017,7 +1024,9 @@ class AgentRuntimeWorkerPoolPolicy(BaseModel):
     schema_version: Literal["netsec.agent_runtime_worker_pool/1"] = "netsec.agent_runtime_worker_pool/1"
     enabled: bool = False
     paused: bool = True
-    dispatch: AgentRuntimeDispatchRequest = Field(default_factory=AgentRuntimeDispatchRequest)
+    dispatch: AgentRuntimeDispatchRequest = Field(
+        default_factory=_live_worker_pool_dispatch
+    )
     auto_reap_expired_leases: bool = True
     max_rounds: int = Field(default=3, ge=1, le=12)
     stop_on_no_claims: bool = True
@@ -1052,7 +1061,9 @@ class AgentRuntimeWorkerPoolUpdateRequest(BaseModel):
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     enabled: bool = False
     paused: bool = True
-    dispatch: AgentRuntimeDispatchRequest = Field(default_factory=AgentRuntimeDispatchRequest)
+    dispatch: AgentRuntimeDispatchRequest = Field(
+        default_factory=_live_worker_pool_dispatch
+    )
     auto_reap_expired_leases: bool = True
     max_rounds: int = Field(default=3, ge=1, le=12)
     stop_on_no_claims: bool = True

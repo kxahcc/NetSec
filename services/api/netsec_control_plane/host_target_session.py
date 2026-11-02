@@ -10,7 +10,7 @@ from typing import Any
 from netsec_agent_framework.host_target_loop import HostTargetLoopState
 from netsec_v2_contracts import ContractViolation
 
-from .class_vocabulary import class_alias, is_vulnerability_class
+from .class_vocabulary import class_alias
 from .objective_scope import ObjectiveScope
 
 
@@ -40,7 +40,6 @@ def build_initial_host_target_state(
     target = handoff.target
     target_value = str(target.url or target.host or target.ip or "")
     obligations: dict[str, dict[str, Any]] = {}
-    hypotheses: list[dict[str, Any]] = []
     prerequisite_context: list[dict[str, Any]] = []
     candidate_surfaces: list[dict[str, Any]] = []
     excluded_surface_candidates: list[dict[str, Any]] = []
@@ -52,92 +51,26 @@ def build_initial_host_target_state(
         or objective_scope.excluded_categories
     )
 
-    def add_obligation(row: dict[str, Any]) -> dict[str, Any]:
-        obligation_class = str(
-            row.get("claim_class") or ""
-        ).strip()
-        if scoped_objective:
-            prerequisite = {
+    def collect_surface(
+        row: dict[str, Any],
+        claim_class: str,
+    ) -> None:
+        if (
+            scoped_objective
+            and claim_class.lower()
+            in {
                 item.lower()
                 for item in objective_scope.prerequisite_categories
             }
-            if (
-                obligation_class.lower() in prerequisite
-                and not objective_scope.allows_completion(
-                    obligation_class
-                )
-            ):
-                prerequisite_context.append(
-                    {
-                        "claim_class": obligation_class,
-                        "claim": row.get("claim") or "",
-                        "target": row.get("target") or target_value,
-                        "evidence_refs": _string_values(
-                            row.get("evidence_refs")
-                        ),
-                    }
-                )
-                return row
-            if not objective_scope.allows_completion(obligation_class):
-                row = {
-                    **row,
-                    "status": "not_attempted",
-                    "missing": [],
-                    "reason": (
-                        f"objective_out_of_scope:{obligation_class}"
-                    ),
-                    "retry_open": False,
-                }
-        row_class = str(row.get("claim_class") or "").strip().lower()
-        row_target = str(row.get("target") or "").strip().lower()
-        row_method = str(row.get("method") or "").strip().upper()
-        row_parameter = str(row.get("parameter") or "").strip()
-        existing_id = next(
-            (
-                obligation_id
-                for obligation_id, existing in obligations.items()
-                if str(
-                    existing.get("claim_class") or ""
-                ).strip().lower()
-                == row_class
-                and str(existing.get("target") or "").strip().lower()
-                == row_target
-                and (
-                    not str(existing.get("method") or "").strip()
-                    or not row_method
-                    or str(existing.get("method") or "").strip().upper()
-                    == row_method
-                )
-                and (
-                    not str(existing.get("parameter") or "").strip()
-                    or not row_parameter
-                    or str(existing.get("parameter") or "").strip()
-                    == row_parameter
-                )
-            ),
-            "",
-        )
-        if not existing_id:
-            obligations[str(row["id"])] = row
-            return row
-        existing = obligations[existing_id]
-        merged = {**row, **existing}
-        for key, value in row.items():
-            current = merged.get(key)
-            if current is None or current == "" or current == [] or current == {}:
-                merged[key] = value
-        obligations[existing_id] = {
-            **merged,
-            "evidence_refs": list(
-                dict.fromkeys(
-                    (
-                        *_string_values(existing.get("evidence_refs")),
-                        *_string_values(row.get("evidence_refs")),
-                    )
-                )
-            ),
-        }
-        return obligations[existing_id]
+        ):
+            prerequisite_context.append(dict(row))
+        if (
+            scoped_objective
+            and not objective_scope.allows_execution(claim_class)
+        ):
+            excluded_surface_candidates.append(dict(row))
+        else:
+            candidate_surfaces.append(dict(row))
 
     for hypothesis in handoff.asm_hypotheses:
         claim_class = class_alias(hypothesis.claim_code)
@@ -152,33 +85,11 @@ def build_initial_host_target_state(
             ],
             "source": "asm_hypothesis",
         }
-        if not is_vulnerability_class(claim_class):
-            candidate_surfaces.append(surface_row)
-            continue
-        obligation_id = stable_host_obligation_id(
-            "hypothesis",
-            hypothesis.hypothesis_id,
-        )
-        row = {
-            "id": obligation_id,
-            "claim_class": claim_class,
-            "claim_kind": "hypothesis",
-            "claim": hypothesis.claim,
-            "target": hypothesis.target_binding or target_value,
-            "status": "pending",
-            "why": list(hypothesis.why),
-            "evidence_criteria": list(hypothesis.evidence_criteria),
-            "falsification_criteria": list(hypothesis.falsification_criteria),
-            "suggested_probes": list(hypothesis.suggested_probes),
-            "required_depth": hypothesis.required_depth,
-            "evidence_refs": [
-                ref.evidence_id for ref in hypothesis.evidence_refs
-            ],
-        }
-        stored_row = add_obligation(row)
-        hypotheses.append(
-            stored_row | {"id": hypothesis.hypothesis_id}
-        )
+        # An ASM entry is a candidate surface / lead.  The Host Agent must turn
+        # it into a falsifiable proposition before it becomes a proof
+        # obligation; otherwise cookie flags, reachability and version strings
+        # become mandatory "exploits" and crowd out real vulnerability work.
+        collect_surface(surface_row, claim_class)
     for candidate in handoff.hypotheses:
         claim_class = class_alias(candidate.category)
         row = {
@@ -194,22 +105,7 @@ def build_initial_host_target_state(
             ],
             "source": "candidate_finding",
         }
-        if (
-            scoped_objective
-            and claim_class.lower()
-            in {
-                item.lower()
-                for item in objective_scope.prerequisite_categories
-            }
-        ):
-            prerequisite_context.append(dict(row))
-        if (
-            scoped_objective
-            and not objective_scope.allows_execution(claim_class)
-        ):
-            excluded_surface_candidates.append(row)
-        else:
-            candidate_surfaces.append(row)
+        collect_surface(row, claim_class)
 
     if objective_scope.explicit:
         existing_classes = {
@@ -273,52 +169,6 @@ def build_initial_host_target_state(
             ],
         }
 
-    deduped_hypotheses: list[dict[str, Any]] = []
-    for row in hypotheses:
-        existing = next(
-            (
-                item
-                for item in deduped_hypotheses
-                if str(item.get("claim_class") or "").strip().lower()
-                == str(row.get("claim_class") or "").strip().lower()
-                and str(item.get("target") or "").strip().lower()
-                == str(row.get("target") or "").strip().lower()
-                and (
-                    not str(item.get("method") or "").strip()
-                    or not str(row.get("method") or "").strip()
-                    or str(item.get("method") or "").strip().upper()
-                    == str(row.get("method") or "").strip().upper()
-                )
-                and (
-                    not str(item.get("parameter") or "").strip()
-                    or not str(row.get("parameter") or "").strip()
-                    or str(item.get("parameter") or "").strip()
-                    == str(row.get("parameter") or "").strip()
-                )
-            ),
-            None,
-        )
-        if existing is None:
-            deduped_hypotheses.append(dict(row))
-            continue
-        merged = {**row, **existing}
-        for key, value in row.items():
-            current = merged.get(key)
-            if current is None or current == "" or current == [] or current == {}:
-                merged[key] = value
-        merged["source_ids"] = list(
-            dict.fromkeys(
-                (
-                    *_string_values(existing.get("source_ids")),
-                    str(existing.get("id") or ""),
-                    str(row.get("id") or ""),
-                )
-            )
-        )
-        existing.clear()
-        existing.update(merged)
-    hypotheses = deduped_hypotheses
-
     evidence_refs = {
         ref.evidence_id: {
             "evidence_id": ref.evidence_id,
@@ -364,7 +214,7 @@ def build_initial_host_target_state(
             "candidate_surfaces": candidate_surfaces,
             "excluded_surface_candidates": excluded_surface_candidates,
         },
-        hypotheses=hypotheses,
+        hypotheses=[],
         obligations=obligations,
         evidence_refs=list(evidence_refs),
         evidence_index=evidence_refs,

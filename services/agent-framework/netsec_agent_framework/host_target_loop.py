@@ -377,7 +377,10 @@ class HostTargetLoopRunner:
             update.transcript.append(_tool_transcript_message(result))
             _merge_subagent_result(update, result)
             _merge_target_observations(update, result)
-        update.recent_results = update.recent_results[-_MAX_RECENT_RESULTS:]
+        update.recent_results = [
+            _compact_durable_tool_result(result)
+            for result in update.recent_results[-_MAX_RECENT_RESULTS:]
+        ]
         update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
         update.evidence_refs = list(
             dict.fromkeys(
@@ -476,7 +479,6 @@ class HostTargetLoopRunner:
             ) from error
         update.turn_index += 1
         update.loop_condition = ""
-        prompt_context = turn.get("_host_target_context_message")
         # context_metrics retains the prompt fingerprint.  The context itself is
         # regenerated from typed state on every turn; appending old mutable
         # snapshots made each subsequent prompt carry two copies of the workboard.
@@ -861,7 +863,12 @@ def _merge_target_observations(
                     or result.get("call_id")
                     or ""
                 ).strip(),
-                "summary": result.get("error") or result.get("status") or "",
+                "summary": (
+                    tool_result_summary(result, limit=800)
+                    or result.get("error")
+                    or result.get("status")
+                    or ""
+                ),
             }
         ]
     added = 0
@@ -897,6 +904,7 @@ def _merge_target_observations(
             record.get("summary")
             or record.get("result_preview")
             or record.get("text_preview")
+            or tool_result_summary(result, limit=800)
             or result.get("error")
             or result.get("status")
             or ""
@@ -964,6 +972,103 @@ def _evidence_uri_id(uri: str) -> str:
     if not normalized.startswith(_EVIDENCE_RESOURCE_PREFIX):
         return ""
     return normalized[len(_EVIDENCE_RESOURCE_PREFIX):].strip("/")
+
+
+def _normalize_hypothesis_update(
+    existing: Mapping[str, Any],
+    row: Mapping[str, Any],
+    *,
+    index: int,
+    objective_scope: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Normalize one model-authored hypothesis before it opens proof work."""
+
+    merged = {
+        **dict(existing),
+        **dict(row),
+    }
+    hypothesis_id = str(
+        row.get("id") or existing.get("id") or ""
+    ).strip()
+    claim = str(
+        row.get("claim") or existing.get("claim") or ""
+    ).strip()
+    claim_class = str(
+        row.get("claim_class")
+        or row.get("class")
+        or row.get("category")
+        or existing.get("claim_class")
+        or existing.get("class")
+        or existing.get("category")
+        or ""
+    ).strip()
+    target = str(
+        row.get("target") or existing.get("target") or ""
+    ).strip()
+    missing = [
+        field
+        for field, value in (
+            ("id", hypothesis_id),
+            ("claim", claim),
+            ("claim_class", claim_class),
+            ("target", target),
+        )
+        if not value
+    ]
+    if missing:
+        raise ValueError(
+            "hypothesis_update_missing_field:"
+            f"{index}:{','.join(missing)}"
+        )
+    claim_token = (
+        claim_class.lower().replace("-", "_").replace(" ", "_")
+    )
+    excluded_tokens = {
+        str(item).strip().lower().replace("-", "_").replace(" ", "_")
+        for item in objective_scope.get("excluded_categories") or ()
+        if str(item).strip()
+    }
+    allowed_tokens = {
+        str(item).strip().lower().replace("-", "_").replace(" ", "_")
+        for item in objective_scope.get("execution_categories") or ()
+        if str(item).strip()
+    }
+    if claim_token in excluded_tokens:
+        raise ValueError(
+            "hypothesis_update_out_of_scope:"
+            f"{index}:{claim_class}:excluded"
+        )
+    if allowed_tokens and claim_token not in allowed_tokens:
+        raise ValueError(
+            "hypothesis_update_out_of_scope:"
+            f"{index}:{claim_class}:not_in_execution_categories"
+        )
+    merged.update(
+        {
+            "id": hypothesis_id,
+            "claim": claim,
+            "claim_class": claim_class,
+            "claim_kind": str(
+                row.get("claim_kind")
+                or existing.get("claim_kind")
+                or "finding"
+            ).strip(),
+            "target": target,
+            "status": str(
+                row.get("status")
+                or existing.get("status")
+                or "testing"
+            ).strip().lower(),
+        }
+    )
+    for key in (
+        "evidence_refs",
+        "evidence_criteria",
+        "falsification_criteria",
+        "why",
+    ):
+        merged[key] = _string_values(merged.get(key))
+    return merged
 
 
 def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
@@ -1127,6 +1232,19 @@ def _contract_repair_correction(error: str) -> str:
         return (
             "Continue the open obligations: gather target-bound evidence, "
             "then submit a claim for independent Judge verification."
+        )
+    if error.startswith("hypothesis_update_missing_field:"):
+        return (
+            "Every hypothesis update must name a stable id, a falsifiable claim, "
+            "a claim_class, and the exact target. Re-emit the complete hypothesis "
+            "object; candidate reachability or a surface inventory alone is not a "
+            "vulnerability hypothesis."
+        )
+    if error.startswith("hypothesis_update_out_of_scope:"):
+        return (
+            "The operator objective excludes this class or permits only the exact "
+            "tokens in objective_scope.execution_categories. Re-emit the hypothesis "
+            "with an allowed claim_class, or pursue the required scope instead."
         )
     if "artifact_not_read" in error:
         return (
@@ -1376,10 +1494,7 @@ def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
             "kind": "tool_result",
             "tool_id": str(result.get("tool_id") or ""),
             "status": str(result.get("status") or ""),
-            "summary": _bounded_text(
-                result.get("payload") or result.get("error") or "",
-                limit=500,
-            ),
+            "summary": tool_result_summary(result),
             "evidence_refs": _string_values(result.get("evidence_refs"))[:8],
             "artifact_refs": dict(
                 list((result.get("artifact_refs") or {}).items())[:4]
@@ -1510,6 +1625,120 @@ def _bounded_text(value: Any, *, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 15].rstrip() + " ...[truncated]"
+
+
+def tool_result_summary(
+    result: Mapping[str, Any],
+    *,
+    limit: int = 500,
+) -> str:
+    """Return the smallest useful observation without injecting a raw log."""
+
+    payload = result.get("payload")
+    candidates: list[Any] = [result.get("summary")]
+    if isinstance(payload, Mapping):
+        candidates.extend(
+            payload.get(key)
+            for key in (
+                "summary",
+                "output_summary",
+                "message",
+                "error",
+                "result_preview",
+                "response_preview",
+                "content_preview",
+                "content",
+                "text",
+                "detail",
+                "outcome",
+                "observations",
+                "json_value",
+                "matches",
+                "output",
+                "stdout",
+                "stderr",
+                "status",
+                "status_code",
+                "returncode",
+            )
+        )
+    envelope = result.get("envelope")
+    if isinstance(envelope, Mapping):
+        candidates.extend(
+            (
+                envelope.get("summary"),
+                envelope.get("key_facts"),
+            )
+        )
+    candidates.extend(
+        (
+            result.get("error"),
+            result.get("status"),
+            payload,
+        )
+    )
+    for value in candidates:
+        if value is None or value == "" or value == {} or value == []:
+            continue
+        text = _bounded_text(
+            redact_secrets(value),
+            limit=limit,
+        ).strip()
+        if text:
+            return text
+    return ""
+
+
+def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep replay handles and readings, not a second copy of every artifact."""
+
+    arguments = (
+        dict(result.get("request_arguments") or {})
+        if isinstance(result.get("request_arguments"), Mapping)
+        else {}
+    )
+    rendered_arguments = json.dumps(
+        arguments,
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    )
+    if len(rendered_arguments) > _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS:
+        arguments = {
+            "truncated_arguments_json": rendered_arguments[
+                : _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS - 200
+            ],
+            "original_chars": len(rendered_arguments),
+        }
+    artifact_refs = (
+        {
+            str(key): str(value)
+            for key, value in list(result.get("artifact_refs").items())[:4]
+        }
+        if isinstance(result.get("artifact_refs"), Mapping)
+        else {}
+    )
+    return {
+        "call_id": str(result.get("call_id") or ""),
+        "tool_id": str(result.get("tool_id") or ""),
+        "status": str(result.get("status") or ""),
+        "summary": tool_result_summary(result, limit=900),
+        "request_arguments": arguments,
+        "artifact_refs": artifact_refs,
+        "evidence_refs": _string_values(result.get("evidence_refs"))[:24],
+        "envelope_id": str(result.get("envelope_id") or ""),
+        "turn_index": _non_negative_int(result.get("turn_index")),
+        "error": str(result.get("error") or "")[:600],
+        **(
+            {
+                "reused_from_call_id": str(
+                    result.get("reused_from_call_id") or ""
+                )
+            }
+            if result.get("reused_from_call_id")
+            else {}
+        ),
+    }
 
 
 def _merge_model_usage(
@@ -1845,24 +2074,36 @@ def validate_agent_decision_turn(
         )
     ):
         raise ValueError("too_many_state_updates_in_one_turn")
-    for row in hypothesis_updates:
-        if isinstance(row, dict) and str(row.get("id") or "").strip():
-            hypothesis_id = str(row.get("id") or "").strip()
-            existing = next(
-                (
-                    index
-                    for index, item in enumerate(update.hypotheses)
-                    if str(item.get("id") or "").strip() == hypothesis_id
-                ),
-                None,
+    for index, row in enumerate(hypothesis_updates):
+        if not isinstance(row, Mapping):
+            raise ValueError(
+                f"hypothesis_update_must_be_object:{index}"
             )
-            if existing is None:
-                update.hypotheses.append(dict(row))
-            else:
-                update.hypotheses[existing] = {
-                    **update.hypotheses[existing],
-                    **dict(row),
-                }
+        proposed_id = str(row.get("id") or "").strip()
+        existing_index = next(
+            (
+                item_index
+                for item_index, item in enumerate(update.hypotheses)
+                if proposed_id
+                and str(item.get("id") or "").strip() == proposed_id
+            ),
+            None,
+        )
+        existing = (
+            update.hypotheses[existing_index]
+            if existing_index is not None
+            else {}
+        )
+        normalized = _normalize_hypothesis_update(
+            existing,
+            row,
+            index=index,
+            objective_scope=update.objective_scope,
+        )
+        if existing_index is None:
+            update.hypotheses.append(normalized)
+        else:
+            update.hypotheses[existing_index] = normalized
     ensure_hypothesis_obligations(update)
     for row in obligation_updates:
         if not isinstance(row, dict):

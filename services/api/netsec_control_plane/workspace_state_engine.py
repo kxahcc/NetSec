@@ -211,7 +211,12 @@ def check_completion(
     for channel in completion_channels:
         record = _ledger_record_for_channel(ledger, channel)
         if record is not None and (
-            record.accepted_finding or _is_ledger_refutation(record)
+            record.accepted_finding
+            or (
+                bool(getattr(record, "accepted", False))
+                and str(getattr(record, "claim_kind", "") or "") == "coverage"
+            )
+            or _is_ledger_refutation(record)
         ):
             continue
         blocker: dict[str, Any] = {
@@ -254,6 +259,7 @@ def _is_ledger_refutation(record: Any) -> bool:
 
 CONFIRMED_TERMINAL = "confirmed"
 REFUTED_TERMINAL = "refuted"
+COVERED_TERMINAL = "covered"
 UNRESOLVED_TERMINAL = "unresolved"
 
 
@@ -354,6 +360,13 @@ def channel_terminal_states(
                 if record.accepted_finding:
                     row["terminal_state"] = CONFIRMED_TERMINAL
                     row["terminal_reason"] = ""
+                elif (
+                    record.accepted
+                    and str(getattr(record, "claim_kind", "") or "")
+                    == "coverage"
+                ):
+                    row["terminal_state"] = COVERED_TERMINAL
+                    row["terminal_reason"] = ""
                 elif record.accepted and record.accepted_finding_gap:
                     # the judge said "accepted" but the claim cannot be
                     # pointed at or re-opened.  Say exactly which half is
@@ -379,7 +392,11 @@ def channel_terminal_states(
     without_evidence = [
         row["channel_id"]
         for row in rows
-        if row["terminal_state"] in {CONFIRMED_TERMINAL, REFUTED_TERMINAL}
+        if row["terminal_state"] in {
+            CONFIRMED_TERMINAL,
+            REFUTED_TERMINAL,
+            COVERED_TERMINAL,
+        }
         and not row["evidence_ref"]
     ]
     return {
@@ -387,6 +404,7 @@ def channel_terminal_states(
         "channel_count": len(rows),
         "confirmed": sum(1 for row in rows if row["terminal_state"] == CONFIRMED_TERMINAL),
         "refuted": sum(1 for row in rows if row["terminal_state"] == REFUTED_TERMINAL),
+        "covered": sum(1 for row in rows if row["terminal_state"] == COVERED_TERMINAL),
         "unresolved": sum(1 for row in rows if row["terminal_state"] == UNRESOLVED_TERMINAL),
         "ledger_judged_channel_count": ledger_judged,
         "channels_registered_unjudged": registered_unjudged,

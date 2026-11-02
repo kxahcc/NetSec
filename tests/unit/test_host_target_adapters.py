@@ -157,6 +157,36 @@ def test_dynamic_tool_call_preserves_the_concrete_capability_identity() -> None:
     assert result["summary"] == "HTTP 200 login form"
 
 
+def test_tool_adapter_falls_back_to_the_evidence_envelope_summary() -> None:
+    class EnvelopeOnlyGateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={},
+                request_arguments=dict(arguments),
+                envelope={
+                    "envelope_id": "toolenv-summary",
+                    "summary": "HTTP/1.1 200 OK; Server: Apache/2.4.25",
+                },
+            )
+
+    adapter = HostToolGatewayAdapter(EnvelopeOnlyGateway())
+    result = adapter(
+        (
+            {
+                "call_id": "call-envelope",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/"},
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert "HTTP/1.1 200 OK" in result["summary"]
+    assert "Apache/2.4.25" in result["summary"]
+
+
 def test_read_only_tool_result_is_reused_unless_fresh_observation_is_requested() -> None:
     execution_count = 0
 
