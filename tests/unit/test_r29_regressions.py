@@ -116,11 +116,23 @@ def test_capability_metrics_count_tool_specific_events_and_host_batches() -> Non
                 ]
             },
         ),
+        SimpleNamespace(
+            event_type="agent_runtime.task_execution_envelope_loaded",
+            payload={
+                "execution_envelope": {
+                    "context_refs": {
+                        "state_refs": {
+                            "knowledge_refs": ["default.credentials.generic"]
+                        }
+                    }
+                }
+            },
+        ),
     )
 
     summary = _capability_usage_summary(events)
     assert summary["resource_read_count"] == 2
-    assert summary["knowledge_retrieved_count"] == 2
+    assert summary["knowledge_retrieved_count"] == 3
     assert summary["skills_selected_count"] == 1
     assert summary["tool_call_completed_count"] == 5
 
