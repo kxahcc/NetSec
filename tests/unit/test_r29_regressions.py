@@ -196,6 +196,7 @@ def test_host_resume_clears_only_terminal_target_state_latches() -> None:
         engagement_id="eng-r29",
         host_run_id="host-run-r29",
         target="http://target.test/",
+        turn_index=31,
         terminal_status="failed",
         loop_condition="execute_tools",
         pending_tool_calls=[
@@ -208,6 +209,7 @@ def test_host_resume_clears_only_terminal_target_state_latches() -> None:
             "tool_calls_used": 1,
             "failure_reason": "old_failure",
             "max_turns": 32,
+            "max_tool_calls": 256,
         },
     )
     saved: dict = {}
@@ -235,6 +237,9 @@ def test_host_resume_clears_only_terminal_target_state_latches() -> None:
     assert saved["evidence_refs"] == terminal.evidence_refs
     assert saved["model_usage"] == terminal.model_usage
     assert saved["budget"]["tool_calls_used"] == 1
+    assert saved["budget"]["max_turns"] == 63
+    assert saved["budget"]["max_tool_calls"] == 257
+    assert saved["budget"]["resume_count"] == 1
     assert "failure_reason" not in saved["budget"]
 
 

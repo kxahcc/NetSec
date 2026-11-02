@@ -1014,7 +1014,7 @@ def compact_host_target_transcript(
     state: HostTargetLoopState,
     *,
     max_chars: int | None = None,
-    compact_to_ratio: float = 0.6,
+    compact_to_ratio: float = 0.4,
     keep_recent_messages: int = 12,
 ) -> tuple[HostTargetLoopState, dict[str, Any]]:
     """Compact a long target transcript once, preserving the durable workboard."""

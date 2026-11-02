@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -328,6 +328,28 @@ def _index_event_payload(event: AgentEvent, *, index: ResourceReferenceIndex, wo
         _index_evidence_ref(ref, index=index, workspace_root=workspace_root)
     for ref in _evidence_refs_from_payload(payload):
         _index_evidence_ref(ref, index=index, workspace_root=workspace_root)
+    # Persistent Host target sessions keep their canonical evidence index in
+    # the checkpoint state.  Those records are target evidence even when the
+    # parent event only carries the evidence-id list, and without this branch
+    # the model could see an ID in its workboard but netsec://evidence/<id>
+    # returned 404.
+    state_payload = payload.get("state") if isinstance(payload.get("state"), dict) else {}
+    evidence_index = (
+        state_payload.get("evidence_index")
+        if isinstance(state_payload.get("evidence_index"), dict)
+        else {}
+    )
+    for evidence_id, raw_record in evidence_index.items():
+        if not isinstance(raw_record, dict):
+            continue
+        ref = _evidence_ref_from_host_target_record(
+            event,
+            evidence_id=str(evidence_id),
+            record=raw_record,
+            state=state_payload,
+        )
+        if ref is not None:
+            _index_evidence_ref(ref, index=index, workspace_root=workspace_root)
     for key in (
         "artifact_refs",
         "agent_context_file",
@@ -346,6 +368,54 @@ def _index_event_payload(event: AgentEvent, *, index: ResourceReferenceIndex, wo
         for key in ("agent_context_file", "host_stage_context_file", "artifact_refs"):
             for uri in _strings_from_any(metadata.get(key)):
                 _index_uri(uri, index=index, workspace_root=workspace_root)
+
+
+def _evidence_ref_from_host_target_record(
+    event: AgentEvent,
+    *,
+    evidence_id: str,
+    record: Mapping[str, Any],
+    state: Mapping[str, Any],
+) -> EvidenceReference | None:
+    artifact_uri = str(record.get("artifact_uri") or "").strip()
+    if not evidence_id or not artifact_uri:
+        return None
+    target_binding = (
+        dict(record.get("target_binding"))
+        if isinstance(record.get("target_binding"), Mapping)
+        else {}
+    )
+    if not target_binding:
+        target_binding = {
+            "url": str(record.get("url") or state.get("target") or "") or None,
+            "asset_id": str(state.get("target_state", {}).get("asset_id") or "") or None
+            if isinstance(state.get("target_state"), Mapping)
+            else None,
+            "run_id": str(state.get("host_run_id") or event.run_id or "") or None,
+        }
+        target_binding = {
+            key: value for key, value in target_binding.items() if value
+        }
+    try:
+        return EvidenceReference.model_validate(
+            {
+                "schema_version": "v2.contracts/1",
+                "information_source": "observation",
+                "evidence_id": evidence_id,
+                "mission_id": event.mission_id or state.get("mission_id"),
+                "conversation_id": event.conversation_id,
+                "graph_run_id": event.graph_run_id,
+                "stage": record.get("stage") or "host_pentest",
+                "target_binding": target_binding,
+                "artifact_uri": artifact_uri,
+                "artifact_hash": record.get("artifact_hash"),
+                "evidence_type": record.get("evidence_type") or "raw_output",
+                "observed_at": record.get("observed_at") or event.created_at,
+                "confidence": record.get("confidence", 1.0),
+            }
+        )
+    except ValueError:
+        return None
 
 
 def _index_host_run(host_run: HostRunRecord, *, index: ResourceReferenceIndex, workspace_root: Path) -> None:
@@ -544,7 +614,49 @@ def _read_virtual_resource(
                 status="not_found",
                 warnings=(f"evidence ref {evidence_id} was not found in engagement evidence history",),
             )
-        return _virtual_json_response(request, ref.model_dump(mode="json"), evidence_refs=(evidence_id,))
+        artifact_path = _path_from_uri(
+            ref.artifact_uri,
+            workspace_root=workspace_root,
+        )
+        if artifact_path is not None and artifact_path.is_file():
+            raw_text = artifact_path.read_text(encoding="utf-8", errors="replace")
+            root_jsonpath = (
+                request.mode is ToolResourceReadMode.JSONPATH
+                and request.query.strip() in {"", "$", "$."}
+            )
+            if root_jsonpath:
+                try:
+                    response = _jsonpath_response(json.loads(raw_text), request)
+                except (TypeError, ValueError):
+                    response = _slice_text(raw_text, request)
+            else:
+                response = _slice_text(raw_text, request)
+            return response.model_copy(
+                update={
+                    "uri": request.uri,
+                    "resolved_uri": ref.artifact_uri,
+                    "mime_type": _mime_type(artifact_path),
+                    "artifact_hash": ref.artifact_hash or "",
+                    "byte_count": len(raw_text.encode("utf-8")),
+                    "line_count": len(raw_text.splitlines()) or 1,
+                    "source_envelope_id": index.envelope_id_by_uri.get(
+                        ref.artifact_uri,
+                        "",
+                    ),
+                    "evidence_refs": (evidence_id,),
+                }
+            )
+        return _virtual_json_response(
+            request,
+            {
+                **ref.model_dump(mode="json"),
+                "warning": (
+                    "The evidence record exists, but its referenced artifact "
+                    "is not available in this workspace."
+                ),
+            },
+            evidence_refs=(evidence_id,),
+        )
     if route in {"artifacts", "artifact"}:
         # Fall through to the governed local artifact reader so
         # netsec://artifacts/<relative-path> resolves like a plain artifact
