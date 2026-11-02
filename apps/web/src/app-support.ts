@@ -544,10 +544,6 @@ export function preferredRuntimeSession(snapshot?: AgentRuntimeSnapshot | null, 
       return selectedSession;
     }
   }
-  const supervisor = sessions.find((session) => session.agent_role === "supervisor");
-  if (supervisor) {
-    return supervisor;
-  }
   const currentTask = snapshot?.current_task_id
     ? snapshot.tasks.find((task) => task.task_id === snapshot.current_task_id) || null
     : null;
@@ -557,7 +553,18 @@ export function preferredRuntimeSession(snapshot?: AgentRuntimeSnapshot | null, 
       return currentSession;
     }
   }
-  return sessions.find((session) => ["active", "paused", "planned"].includes(session.status)) || sessions[0] || null;
+  const liveSession = sessions.find((session) =>
+    ["active", "running", "paused", "planned"].includes(session.status),
+  );
+  if (liveSession) {
+    return liveSession;
+  }
+  // The supervisor is the fallback coordinator, not the default stage view.
+  // Selecting it unconditionally made a completed Host run render the
+  // supervisor's empty activity while `current_task_id` still pointed at the
+  // Host workboard.
+  const supervisor = sessions.find((session) => session.agent_role === "supervisor");
+  return supervisor || sessions[0] || null;
 }
 
 const RUNTIME_FOCUS_STATUS_RANK: Record<string, number> = {
