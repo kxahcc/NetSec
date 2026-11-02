@@ -942,6 +942,48 @@ def _evidence_uri_id(uri: str) -> str:
     return normalized[len(_EVIDENCE_RESOURCE_PREFIX):].strip("/")
 
 
+def _sync_hypothesis_into_open_obligation(
+    state: HostTargetLoopState,
+    hypothesis_id: str,
+    hypothesis: Mapping[str, Any],
+) -> None:
+    """Keep an open obligation's proposition aligned with model refinements."""
+
+    if str(hypothesis.get("status") or "").strip().lower() in {
+        "rejected",
+        "refuted",
+        "discarded",
+        "invalid",
+    }:
+        return
+    obligation_id = f"obligation:hypothesis:{hypothesis_id}"
+    existing = state.obligations.get(obligation_id)
+    if not isinstance(existing, Mapping):
+        return
+    status = str(existing.get("status") or "").strip().lower()
+    if status in _JUDGE_ONLY_OBLIGATION_STATUSES and not bool(
+        existing.get("retry_open")
+    ):
+        return
+    synchronized = dict(existing)
+    for key in (
+        "claim_class",
+        "claim_kind",
+        "claim",
+        "target",
+        "method",
+        "parameter",
+        "required_depth",
+        "evidence_criteria",
+        "falsification_criteria",
+        "why",
+    ):
+        value = hypothesis.get(key)
+        if value not in (None, "", [], {}):
+            synchronized[key] = value
+    state.obligations[obligation_id] = synchronized
+
+
 def _contract_repair_correction(error: str) -> str:
     """Turn a fail-closed contract error into the next legal action."""
 
@@ -1641,6 +1683,7 @@ def validate_agent_decision_turn(
                     **update.hypotheses[existing],
                     **dict(row),
                 }
+            _sync_hypothesis_into_open_obligation(update, hypothesis_id, row)
     for row in obligation_updates:
         if not isinstance(row, dict):
             continue

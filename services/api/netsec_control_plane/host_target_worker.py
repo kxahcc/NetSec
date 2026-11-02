@@ -602,7 +602,10 @@ def _judge_messages(
                 "different condition (for example authenticated-only rather than "
                 "pre-auth), refute that exact obligation with a reproducible "
                 "counterexample; do not force an acceptance. "
-                "A refuted verdict must include the counterexample object. Never infer a "
+                "A refuted verdict must include the counterexample object. One "
+                "reproducible control that contradicts the exact assertion is enough; "
+                "do not require exhaustive path variants or proof of a negative beyond "
+                "the obligation's stated scope. Never infer a "
                 "vulnerability from reachability, a version string, or a platform opinion."
             ),
         },
