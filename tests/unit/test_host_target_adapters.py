@@ -126,6 +126,36 @@ def test_tool_gateway_adapter_fails_closed_when_evidence_has_no_record() -> None
         raise AssertionError("unbacked evidence must not enter the target state")
 
 
+def test_dynamic_tool_call_preserves_the_concrete_capability_identity() -> None:
+    class DynamicGateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            assert tool_id == "tool_call"
+            return ToolGatewayResult(
+                tool_id="curl_http_probe",
+                status="success",
+                payload={"status": 200},
+                request_arguments={"url": "http://target.test/"},
+            )
+
+    adapter = HostToolGatewayAdapter(DynamicGateway())
+    result = adapter(
+        (
+            {
+                "call_id": "call-dynamic",
+                "tool_id": "tool_call",
+                "arguments": {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/"},
+                },
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["tool_id"] == "curl_http_probe"
+    assert result["call_id"] == "call-dynamic"
+
+
 def test_read_only_tool_result_is_reused_unless_fresh_observation_is_requested() -> None:
     execution_count = 0
 

@@ -236,10 +236,31 @@ class HostToolGatewayAdapter:
         result: ToolGatewayResult,
         index: int,
     ) -> dict[str, Any]:
-        if result.tool_id and result.tool_id != call["tool_id"]:
+        requested_tool_id = str(call["tool_id"])
+        # ``tool_call`` is the stable dynamic-dispatch wrapper.  Its runtime
+        # result correctly names the concrete capability it invoked (for
+        # example ``curl_http_probe``); that is the effective tool identity the
+        # target state, metrics and evidence should retain.  Treating the
+        # wrapper-to-concrete transition as an identity violation terminated a
+        # valid Host turn.  A different concrete-to-concrete switch remains
+        # fail-closed.
+        dynamic_dispatch = (
+            requested_tool_id == "tool_call"
+            and bool(str(result.tool_id or "").strip())
+        )
+        if (
+            result.tool_id
+            and result.tool_id != requested_tool_id
+            and not dynamic_dispatch
+        ):
             raise HostTargetAdapterContractError(
-                f"tool gateway changed identity {call['tool_id']!r} to {result.tool_id!r}"
+                f"tool gateway changed identity {requested_tool_id!r} to {result.tool_id!r}"
             )
+        effective_tool_id = (
+            str(result.tool_id)
+            if dynamic_dispatch
+            else requested_tool_id
+        )
         evidence_records = tuple(dict(item) for item in result.evidence_records)
         record_ids = tuple(
             str(item.get("evidence_id") or item.get("id") or "").strip()
@@ -264,7 +285,7 @@ class HostToolGatewayAdapter:
             )
         return {
             "call_id": str(call.get("call_id") or call.get("id") or f"call-{index + 1}"),
-            "tool_id": call["tool_id"],
+            "tool_id": effective_tool_id,
             "status": result.status,
             "payload": dict(result.payload),
             "artifact_refs": dict(result.artifact_refs),
