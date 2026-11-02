@@ -37,8 +37,8 @@ export const netsecQueryKeys = {
     webAssessment: (engagementId: string) => ["netsec", "engagement", engagementId, "web-assessment"] as const,
     assetGraph: (engagementId: string) => ["netsec", "engagement", engagementId, "asset-graph"] as const,
     evidence: (engagementId: string) => ["netsec", "engagement", engagementId, "evidence"] as const,
-    obligations: (engagementId: string) =>
-      ["netsec", "engagement", engagementId, "obligations"] as const,
+    obligations: (engagementId: string, missionId = "") =>
+      ["netsec", "engagement", engagementId, "obligations", missionId] as const,
     frameworkState: (engagementId: string) => ["netsec", "engagement", engagementId, "agent-framework-state"] as const,
     frameworkRuns: (engagementId: string) => ["netsec", "engagement", engagementId, "agent-framework-runs"] as const,
     readiness: (engagementId: string) => ["netsec", "engagement", engagementId, "readiness"] as const,
