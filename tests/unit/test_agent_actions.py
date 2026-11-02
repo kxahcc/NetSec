@@ -316,9 +316,9 @@ def test_retry_failures_on_one_host_run_render_as_one_current_action() -> None:
             phase="observe",
             host_run_id="host-run-1",
             metadata={
-                "failure_category": "host_target_loop_failed",
+                "failure_category": f"host_target_loop_failed:error-{index}",
                 "failure_attribution": {
-                    "category": "host_target_loop_failed"
+                    "category": f"host_target_loop_failed:error-{index}"
                 },
             },
         )
@@ -327,9 +327,9 @@ def test_retry_failures_on_one_host_run_render_as_one_current_action() -> None:
             summary=f"attempt {index} failed",
             blockers=("inspect_host_target_checkpoint",),
             metadata={
-                "failure_category": "host_target_loop_failed",
+                    "failure_category": f"host_target_loop_failed:error-{index}",
                 "failure_attribution": {
-                    "category": "host_target_loop_failed"
+                        "category": f"host_target_loop_failed:error-{index}"
                 },
             },
         ).model_copy(
