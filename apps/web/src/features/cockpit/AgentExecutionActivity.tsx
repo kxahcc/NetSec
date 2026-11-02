@@ -115,6 +115,22 @@ export function AgentExecutionActivity({
   const latestGraphEvent = [...events]
     .reverse()
     .find((event) => event.event_type === "agent_framework.graph_run");
+  const hostModelUsage =
+    task?.metadata?.host_target_model_usage &&
+    typeof task.metadata.host_target_model_usage === "object"
+      ? (task.metadata.host_target_model_usage as Record<string, unknown>)
+      : null;
+  const recordedModelCalls = Number(
+    hostModelUsage?.calls ||
+    cockpit?.target_session?.budget?.model_calls ||
+    0,
+  );
+  const recordedToolCalls = Number(
+    cockpit?.target_session?.budget?.tool_calls ||
+    0,
+  );
+  const lastWorkerSummary = String(task?.metadata?.last_worker_report_summary || "");
+  const lastWorkerAt = String(task?.metadata?.last_worker_report_at || "");
   // The board answers "is a task claimed"; the operator is asking "is anything working".
   // A stage whose work runs inside the graph (the obligation roles, the Host lane's run
   // agent) has no claimed task while it works, so a run proving obligations every 30 seconds
@@ -169,7 +185,9 @@ export function AgentExecutionActivity({
       label: L("cockpit.activity.currentModelCall"),
       children: latestModelEvent
         ? modelCallSummary(latestModelEvent, L)
-        : L("cockpit.activity.noModelCall"),
+        : recordedModelCalls > 0
+          ? `${recordedModelCalls} ${L("ui.modelCalls")}`
+          : L("cockpit.activity.noModelCall"),
     },
     {
       key: "tool",
@@ -178,6 +196,8 @@ export function AgentExecutionActivity({
         ? toolCallSummary(latestToolEvent, L)
         : latestToolCall
           ? `${toolName(latestToolCall)} · ${statusLabel(toolStatus(latestToolCall), L)}`
+          : recordedToolCalls > 0
+            ? `${recordedToolCalls} ${L("ui.toolCalls")}`
           : L("cockpit.activity.noTool"),
     },
     {
@@ -229,7 +249,29 @@ export function AgentExecutionActivity({
           </div>
         ),
       }))
-    : [
+    : lastWorkerSummary && (completed || failed)
+      ? [
+          {
+            key: "last-worker-report",
+            color: completed ? "green" : "red",
+            content: (
+              <div>
+                <Space size={8} wrap>
+                  <Typography.Text strong>{L("cockpit.activity.event.workerReported")}</Typography.Text>
+                  {lastWorkerAt ? (
+                    <Typography.Text type="secondary">{formatTime(lastWorkerAt)}</Typography.Text>
+                  ) : null}
+                </Space>
+                <div>
+                  <Typography.Text type="secondary">
+                    {compact(lastWorkerSummary, 220)}
+                  </Typography.Text>
+                </div>
+              </div>
+            ),
+          },
+        ]
+      : [
         {
           key: "waiting-for-activity",
           color: "gray",

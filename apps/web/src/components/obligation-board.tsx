@@ -64,9 +64,11 @@ function statusTone(status: string, terminal: boolean): "success" | "warning" | 
 
 export function ObligationBoard({
   engagementId,
+  missionId = "",
   onOpenCockpit,
 }: {
   engagementId: string;
+  missionId?: string;
   onOpenCockpit?: () => void;
 }) {
   const { L } = useI18n();
@@ -75,8 +77,8 @@ export function ObligationBoard({
   const paging = usePaging();
   const enabled = Boolean(engagementId);
   const { data, error, isLoading, refetch } = useQuery({
-    queryKey: netsecQueryKeys.engagement.obligations(engagementId || "none"),
-    queryFn: () => api.obligations(engagementId),
+    queryKey: netsecQueryKeys.engagement.obligations(engagementId || "none", missionId),
+    queryFn: () => api.obligations(engagementId, missionId),
     enabled,
     refetchInterval: enabled ? 5000 : false,
   });

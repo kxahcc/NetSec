@@ -3278,6 +3278,12 @@ def _engagement_graph_production_service_caller(
                             effective_selected,
                             actor_id=actor,
                             reason="open_mode autonomous Stage 2 target selection fallback",
+                            routes=_stage2_selection_routes(
+                                store,
+                                engagement_id,
+                                effective_selected,
+                                source="decide_autonomous_fallback",
+                            ),
                         )
                     except Exception:  # noqa: BLE001 - surface via handoff_failure below
                         effective_selected = ()

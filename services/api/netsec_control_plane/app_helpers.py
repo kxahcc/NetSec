@@ -14661,7 +14661,7 @@ def _latest_selected_target_routes(
                 "asset_id": str(asset_id),
                 "label": str((labels or {}).get(str(asset_id)) or ""),
                 "lane": "",
-                "reason": "",
+                "reason": str(payload.get("reason") or "").strip(),
             }
             for asset_id in (payload.get("asset_ids") or ())
             if str(asset_id).strip()
@@ -17036,6 +17036,7 @@ def _analytics_by_worker_kind(
     # leaving the task table with zero tokens/tools while the LLM summary had
     # real numbers.
     tool_call_counts: dict[str, int] = {}
+    host_tool_call_ids: set[str] = set()
     completed_by_event = {row.event_id: row for row in usage_ledger}
 
     def _bucket_for(kind: str) -> dict[str, Any]:
@@ -17110,6 +17111,25 @@ def _analytics_by_worker_kind(
             task_id = str(payload.get("task_id") or "")
             kind = str((tasks.get(task_id) or {}).get("worker_kind") or payload.get("worker_kind") or "unknown")
             tool_call_counts[kind] = tool_call_counts.get(kind, 0) + 1
+        elif event.event_type == "host.tool_batch.completed":
+            # Host target sessions report cumulative result snapshots.  Count
+            # each call identity once, and attribute it to the Host worker so
+            # the task board's Host row does not read "0 tools" after a run
+            # that actually executed dozens.
+            for index, row in enumerate(payload.get("recent_results") or ()):
+                if not isinstance(row, dict):
+                    continue
+                identity = (
+                    str(row.get("call_id") or "").strip()
+                    or str(row.get("envelope_id") or "").strip()
+                    or f"{event.event_id}:{index}"
+                )
+                if identity in host_tool_call_ids:
+                    continue
+                host_tool_call_ids.add(identity)
+                tool_call_counts["host_pentest"] = (
+                    tool_call_counts.get("host_pentest", 0) + 1
+                )
     for kind, count in tool_call_counts.items():
         bucket = by_kind.setdefault(
             kind,

@@ -3067,6 +3067,7 @@ def _process_stats_section(
             },
         )
 
+    host_tool_call_ids: set[str] = set()
     for event in events:
         if event.event_type in {"agent_runtime.model_call_completed", "agent_runtime.model_call_failed"}:
             payload = event.payload if isinstance(event.payload, dict) else {}
@@ -3112,9 +3113,18 @@ def _process_stats_section(
         elif event.event_type == "host.tool_batch.completed":
             payload = event.payload if isinstance(event.payload, dict) else {}
             bucket = _bucket("stage2_host")
-            bucket["tool_call_count"] += len(
-                payload.get("recent_results") or ()
-            )
+            for index, row in enumerate(payload.get("recent_results") or ()):
+                if not isinstance(row, Mapping):
+                    continue
+                identity = (
+                    str(row.get("call_id") or "").strip()
+                    or str(row.get("envelope_id") or "").strip()
+                    or f"{getattr(event, 'event_id', '')}:{index}"
+                )
+                if identity in host_tool_call_ids:
+                    continue
+                host_tool_call_ids.add(identity)
+                bucket["tool_call_count"] += 1
     for bucket in buckets.values():
         cached = int(bucket.get("cached_prompt_tokens") or 0)
         uncached = int(bucket.get("uncached_prompt_tokens") or 0)

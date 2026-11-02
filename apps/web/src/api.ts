@@ -389,9 +389,11 @@ export const api = {
    * from the recorded events on the server: the page never keeps its own notion of what
    * the run is working on.
    */
-  obligations: (engagementId: string) =>
+  obligations: (engagementId: string, missionId = "") =>
     requestJson<ObligationProjection>(
-      `/engagements/${encodeURIComponent(engagementId)}/obligations`,
+      `/engagements/${encodeURIComponent(engagementId)}/obligations${
+        missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""
+      }`,
     ),
   engagementEvents: (engagementId: string, afterEvent = "") =>
     requestJson(
