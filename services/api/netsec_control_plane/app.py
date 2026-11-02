@@ -9101,7 +9101,7 @@ class _ReportWriterOutputExhausted(RuntimeError):
     """The provider used the full completion budget before finishing a section."""
 
 
-REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 8192
+REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 12288
 REPORT_WRITER_CONFIRMED_FINDING_BATCH = 1
 REPORT_WRITER_CANDIDATE_FINDING_BATCH = 4
 
