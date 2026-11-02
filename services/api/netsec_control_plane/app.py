@@ -10874,6 +10874,55 @@ def _rearm_host_target_run_agent(
     )
 
 
+def _reset_host_target_state_for_recovery(
+    *,
+    engagement_id: str,
+    record: HostRunRecord,
+    active_store,
+) -> HostTargetLoopState | None:
+    """Clear only the terminal/failure latches of a resumed target loop.
+
+    ``prepare-resume`` reopens the HostRunRecord, but the typed target state is
+    a second durable authority.  Leaving ``terminal_status=failed`` there made
+    the runner return the old failure immediately, before initialize or any
+    model/tool work.  Work products, usage counters and evidence are retained;
+    only the terminal routing fields and stale pending batch are cleared.
+    """
+
+    if not str(record.resume_checkpoint_id or "").strip():
+        return None
+    stored = active_store.get_host_target_state(engagement_id, record.run_id)
+    if not isinstance(stored, Mapping):
+        return None
+    try:
+        state = HostTargetLoopState.model_validate(dict(stored))
+    except ValueError:
+        return None
+    budget = dict(state.budget) if isinstance(state.budget, dict) else {}
+    for key in (
+        "failure_reason",
+        "exhausted_reason",
+        "model_contract_failures",
+    ):
+        budget.pop(key, None)
+    resumed = state.model_copy(
+        update={
+            "terminal_status": "",
+            "loop_condition": "",
+            "pending_gate": {},
+            "pending_tool_calls": [],
+            "claim_submissions": [],
+            "budget": budget,
+        }
+    )
+    active_store.save_host_target_state(
+        engagement_id,
+        record.run_id,
+        resumed.model_dump(mode="json"),
+    )
+    return resumed
+
+
 def _host_stage_runtime_task_for_node(
     engagement_id: str,
     run_id: str,
@@ -23105,6 +23154,11 @@ def _initialize_prepared_host_graph(
             and root_task.metadata.get("host_target_loop")
         )
     ):
+        _reset_host_target_state_for_recovery(
+            engagement_id=record.engagement_id,
+            record=record,
+            active_store=runtime.active_store,
+        )
         _rearm_host_target_run_agent(
             engagement_id=record.engagement_id,
             record=record,

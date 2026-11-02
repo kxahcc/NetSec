@@ -18,8 +18,10 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _observed_urls_from_tool_output,
 )
 from netsec_control_plane.app import (  # noqa: E402
+    _reset_host_target_state_for_recovery,
     _coerce_web_surface_service_observations,
 )
+from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
 from netsec_control_plane.app_helpers import (  # noqa: E402
     bind_operator_test_identities_for_web_probe,
 )
@@ -187,6 +189,53 @@ def test_failed_host_run_wins_over_cancelled_closure_tasks(monkeypatch) -> None:
     )
 
     assert sessions[0].status == "failed"
+
+
+def test_host_resume_clears_only_terminal_target_state_latches() -> None:
+    terminal = HostTargetLoopState(
+        engagement_id="eng-r29",
+        host_run_id="host-run-r29",
+        target="http://target.test/",
+        terminal_status="failed",
+        loop_condition="execute_tools",
+        pending_tool_calls=[
+            {"tool_id": "curl_http_probe", "arguments": {}}
+        ],
+        hypotheses=[{"id": "hyp-1", "claim": "candidate"}],
+        evidence_refs=["ev-1"],
+        model_usage={"calls": 2, "prompt_tokens": 100},
+        budget={
+            "tool_calls_used": 1,
+            "failure_reason": "old_failure",
+            "max_turns": 32,
+        },
+    )
+    saved: dict = {}
+    store = SimpleNamespace(
+        get_host_target_state=lambda _engagement, _run: terminal.model_dump(
+            mode="json"
+        ),
+        save_host_target_state=lambda _engagement, _run, state: saved.update(state),
+    )
+
+    resumed = _reset_host_target_state_for_recovery(
+        engagement_id="eng-r29",
+        record=SimpleNamespace(
+            run_id="host-run-r29",
+            resume_checkpoint_id="checkpoint-1",
+        ),
+        active_store=store,
+    )
+
+    assert resumed is not None
+    assert saved["terminal_status"] == ""
+    assert saved["loop_condition"] == ""
+    assert saved["pending_tool_calls"] == []
+    assert saved["hypotheses"] == terminal.hypotheses
+    assert saved["evidence_refs"] == terminal.evidence_refs
+    assert saved["model_usage"] == terminal.model_usage
+    assert saved["budget"]["tool_calls_used"] == 1
+    assert "failure_reason" not in saved["budget"]
 
 
 def test_stage1_bootstrap_uses_an_operator_registered_identity(monkeypatch) -> None:
