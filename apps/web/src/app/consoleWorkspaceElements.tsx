@@ -133,6 +133,36 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
   const activeMissionHostRuns = activeMission?.mission_type === "host_pentest"
     ? ctx.hostRuns.filter((run) => activeMission.host_run_ids.includes(run.run_id))
     : [];
+  const latestHostMission =
+    activeMission?.mission_type === "host_pentest"
+      ? activeMission
+      : [...ctx.missions]
+          .filter((mission) => mission.mission_type === "host_pentest" && mission.host_run_ids.length)
+          .sort((left, right) => {
+            const leftRunIds = new Set(left.host_run_ids);
+            const rightRunIds = new Set(right.host_run_ids);
+            const leftUpdated = Math.max(
+              0,
+              ...ctx.hostRuns
+                .filter((run) => leftRunIds.has(run.run_id))
+                .map((run) => new Date(String(run.updated_at || run.created_at || "")).getTime()),
+            );
+            const rightUpdated = Math.max(
+              0,
+              ...ctx.hostRuns
+                .filter((run) => rightRunIds.has(run.run_id))
+                .map((run) => new Date(String(run.updated_at || run.created_at || "")).getTime()),
+            );
+            return rightUpdated - leftUpdated;
+          })[0] || null;
+  const hostScopeMission = latestHostMission || activeMission;
+  const hostScopeMissionId = hostScopeMission?.mission_id || ctx.selectedMissionId;
+  const hostScopeHostRuns =
+    hostScopeMission?.mission_type === "host_pentest"
+      ? ctx.hostRuns.filter((run) =>
+          hostScopeMission.host_run_ids.includes(run.run_id),
+        )
+      : activeMissionHostRuns;
   const pendingHostActionGateIds = ctx.actionRequests
     .filter(
       (request) =>
@@ -571,7 +601,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
       <HostPage
         L={L}
         t={t}
-        hostRunCount={activeMissionHostRuns.length}
+        hostRunCount={hostScopeHostRuns.length}
         evidenceCount={activeMissionEvidence.length}
         evidenceSyncCount={ctx.hostEvidenceSyncs.length}
         hostModelReady={ctx.hostModelReady}
@@ -582,7 +612,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onOpenCockpit={() => openWorkspace("cockpit")}
         onOpenSettings={() => openWorkspace("settings")}
         onOpenReports={() => openWorkspace("reports")}
-        selectedMissionId={ctx.selectedMissionId}
+        selectedMissionId={hostScopeMissionId}
         engagementId={ctx.currentEngagementId}
         onSelectMission={(mission) => ctx.selectMissionInPlace(mission as never)}
         onSelectEngagement={ctx.selectEngagementInPlace}
