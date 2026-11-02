@@ -194,10 +194,13 @@ CLASS_ALIASES: dict[str, str] = {
     "directory_traversal": "path_traversal",
     "lfi": "path_traversal",
     "upload": "file_upload",
+    "unrestricted_file_upload": "file_upload",
     "cross_site_request_forgery": "csrf",
     "insecure_direct_object_reference": "idor",
     "information_disclosure": "info_disclosure",
+    "sensitive_file_exposure": "info_disclosure",
     "misconfiguration": "security_misconfiguration",
+    "weak_authentication": "auth",
     "weak_credentials": "default_credentials",
 }
 

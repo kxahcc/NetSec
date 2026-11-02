@@ -338,6 +338,16 @@ def test_target_state_table_is_authoritative_without_state_in_events() -> None:
             "cost_usd": 0.01,
         },
         budget={"tool_calls_used": 57},
+        target_state={
+            "candidate_surfaces": [
+                {
+                    "surface_id": "surface-login",
+                    "claim_class": "login_interface",
+                    "claim": "Login interface discovered",
+                    "evidence_refs": ["ev-login"],
+                }
+            ]
+        },
         obligations={
             "obligation:table": {
                 "id": "obligation:table",
@@ -374,3 +384,5 @@ def test_target_state_table_is_authoritative_without_state_in_events() -> None:
     assert projection.obligations[0].claim_id == "obligation:table"
     assert projection.budget.model_calls == 2
     assert projection.budget.tool_calls == 57
+    assert projection.hypotheses[0].hypothesis_id == "surface-login"
+    assert projection.hypotheses[0].status == "context_only"

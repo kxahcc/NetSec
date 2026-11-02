@@ -80,10 +80,13 @@ def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None
 
     assert state.target == "http://target.test/login.php"
     assert state.risk_mode == "open_mode"
-    assert len(state.obligations) == 2
+    assert len(state.obligations) == 1
     assert {
         row["claim_class"] for row in state.obligations.values()
-    } == {"sqli", "auth"}
+    } == {"sqli"}
+    assert {
+        row["claim_class"] for row in state.target_state["candidate_surfaces"]
+    } == {"auth"}
     assert state.target_state["service_findings"] == [{"service": "http"}]
 
 
@@ -110,10 +113,10 @@ def test_initial_state_merges_the_same_surface_from_hypothesis_and_candidate() -
     assert obligation["claim_class"] == "sqli"
     assert obligation["claim_kind"] == "hypothesis"
     assert obligation["target"] == "http://target.test/item?id=1"
-    assert state.hypotheses[0]["source_ids"] == [
-        "hyp-sqli",
-        "finding-hyp-sqli",
-    ]
+    assert state.hypotheses[0]["id"] == "hyp-sqli"
+    assert state.target_state["candidate_surfaces"][0]["surface_id"] == (
+        "finding-hyp-sqli"
+    )
 
 
 def test_initial_state_applies_required_prerequisite_and_excluded_scope() -> None:
@@ -150,13 +153,17 @@ def test_initial_state_applies_required_prerequisite_and_excluded_scope() -> Non
         row["claim_class"]: row for row in state.obligations.values()
     }
 
-    assert set(by_class) == {"sqli", "xss"}
+    assert set(by_class) == {"sqli"}
     assert by_class["sqli"]["status"] == "pending"
-    assert by_class["xss"]["status"] == "not_attempted"
-    assert by_class["xss"]["reason"] == "objective_out_of_scope:xss"
     assert state.target_state["prerequisite_context"][0][
         "claim_class"
     ] == "auth"
+    assert state.target_state["candidate_surfaces"][0][
+        "claim_class"
+    ] == "auth"
+    assert state.target_state["excluded_surface_candidates"][0][
+        "claim_class"
+    ] == "xss"
     assert state.objective_scope["required_categories"] == ["sqli"]
     assert state.objective_scope["prerequisite_categories"] == ["auth"]
 
@@ -192,9 +199,28 @@ def test_negative_only_objective_keeps_general_work_but_excludes_named_class() -
         row["claim_class"]: row for row in state.obligations.values()
     }
 
-    assert by_class["auth"]["status"] == "pending"
-    assert by_class["xss"]["status"] == "not_attempted"
-    assert by_class["xss"]["reason"] == "objective_out_of_scope:xss"
+    assert set(by_class) == {"sqli"}
+    assert state.target_state["candidate_surfaces"][0][
+        "claim_class"
+    ] == "auth"
+    assert state.target_state["excluded_surface_candidates"][0][
+        "claim_class"
+    ] == "xss"
+
+
+def test_surface_only_handoff_creates_one_target_review_obligation() -> None:
+    host_run = _host_run()
+    host_run.handoff.asm_hypotheses = ()
+
+    state = build_initial_host_target_state(host_run, task=None)
+
+    assert len(state.obligations) == 1
+    obligation = next(iter(state.obligations.values()))
+    assert obligation["claim_class"] == "target_review"
+    assert obligation["claim_kind"] == "coverage"
+    assert state.target_state["candidate_surfaces"][0]["surface_id"] == (
+        "finding-login"
+    )
 
 
 def test_latest_checkpoint_is_scoped_to_its_host_run() -> None:

@@ -346,6 +346,38 @@ def _merge_hypotheses(
             status=str(raw.get("status") or "proposed"),
             evidence_refs=tuple(_strings(raw.get("evidence_refs"))[:16]),
         )
+    for raw in (
+        state.target_state.get("candidate_surfaces")
+        if isinstance(state.target_state, Mapping)
+        else ()
+    ) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        surface_id = str(
+            raw.get("surface_id")
+            or raw.get("id")
+            or ""
+        ).strip()
+        if not surface_id:
+            continue
+        merged.setdefault(
+            surface_id,
+            HostTargetHypothesisProjection(
+                hypothesis_id=surface_id,
+                claim_class=str(
+                    raw.get("claim_class")
+                    or raw.get("class")
+                    or ""
+                ),
+                statement=str(
+                    raw.get("claim") or raw.get("title") or ""
+                )[:700],
+                status="context_only",
+                evidence_refs=tuple(
+                    _strings(raw.get("evidence_refs"))[:16]
+                ),
+            ),
+        )
     return tuple(list(merged.values())[:64])
 
 
