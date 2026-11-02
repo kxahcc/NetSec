@@ -160,6 +160,8 @@ def build_host_target_session_projection(
         if item.status == "accepted"
         and item.target
         and item.evidence_refs
+        and item.claim_kind != "coverage"
+        and item.claim_class != "target_review"
     ]
     open_obligations = [
         item

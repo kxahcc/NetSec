@@ -206,6 +206,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   // through evidence collection, gates, subagents and close-out.
   start_host_target_goal_loop: "task.next.startHostTargetGoalLoop",
   continue_host_target_agent_loop: "task.next.continueHostTargetAgentLoop",
+  continue_forked_host_target_session: "task.next.continueForkedHostTargetSession",
   resume_host_target_agent_loop: "task.next.resumeHostTargetAgentLoop",
   review_host_target_gate: "task.next.reviewHostTargetGate",
   wait_for_subagent_result: "task.next.waitForSubagentResult",

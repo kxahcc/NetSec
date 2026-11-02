@@ -356,7 +356,15 @@ def test_target_state_table_is_authoritative_without_state_in_events() -> None:
                 "target": "http://target.test/checkout",
                 "status": "needs_evidence",
                 "missing": ["differential_pair"],
-            }
+            },
+            "obligation:review": {
+                "id": "obligation:review",
+                "claim_class": "target_review",
+                "claim_kind": "coverage",
+                "target": "http://target.test/login.php",
+                "status": "accepted",
+                "evidence_refs": ["ev-review"],
+            },
         },
     )
 
@@ -381,7 +389,11 @@ def test_target_state_table_is_authoritative_without_state_in_events() -> None:
 
     assert projection.phase == "validate"
     assert projection.open_obligation_count == 1
-    assert projection.obligations[0].claim_id == "obligation:table"
+    assert {item.claim_id for item in projection.obligations} == {
+        "obligation:table",
+        "obligation:review",
+    }
+    assert projection.accepted_finding_count == 0
     assert projection.budget.model_calls == 2
     assert projection.budget.tool_calls == 57
     assert projection.hypotheses[0].hypothesis_id == "surface-login"
