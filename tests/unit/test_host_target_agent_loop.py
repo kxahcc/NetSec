@@ -246,6 +246,45 @@ def test_finding_claim_requires_model_authored_report_fields() -> None:
     assert updated.claim_submissions[0]["report_fields"] == fields
 
 
+def test_required_objective_claim_keeps_model_authored_report_fields() -> None:
+    fields = {
+        "title": "SQL injection in the id parameter",
+        "risk_level": "medium",
+        "impact": "Authenticated users can read database rows.",
+        "poc": "GET /sqli/?id=1%27",
+        "remediation": "Use parameterized queries.",
+    }
+
+    updated, condition = validate_agent_decision_turn(
+        _state(
+            obligations={
+                "obligation:objective:sqli": {
+                    "id": "obligation:objective:sqli",
+                    "claim_kind": "objective",
+                    "claim_class": "sqli",
+                    "status": "ready_for_claim",
+                    "evidence_refs": ["ev_tool_sqli"],
+                }
+            }
+        ),
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:objective:sqli",
+                    "evidence_refs": ["ev_tool_sqli"],
+                    "report_fields": fields,
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.loop_condition == VERIFY_CLAIMS
+    assert updated.obligations["obligation:objective:sqli"]["report_fields"] == fields
+    assert updated.claim_submissions[0]["report_fields"] == fields
+
+
 def test_ready_for_claim_blocks_unexplained_further_tooling() -> None:
     state = _state(
         obligations={
