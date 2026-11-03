@@ -636,6 +636,7 @@ def run_host_target_session(
         execute_tools=execute_tools,
         verify_claims=verify_claims,
         max_turns=_session_turn_limit(state, fallback=max_turns),
+        max_settlement_turns=6,
         checkpoint=checkpoint,
         cancellation=cancellation,
     )
