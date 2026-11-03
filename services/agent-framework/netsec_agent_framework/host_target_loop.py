@@ -82,6 +82,7 @@ _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
 _MAX_CLAIMS_PER_TURN = 48
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 8_000
+_PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
 )
@@ -496,6 +497,37 @@ class HostTargetLoopRunner:
         # so the next model turn can submit Judge-ready claims or finish with
         # coverage dispositions instead of terminating at max_turns.
         self._enter_settlement_after_proof_budget(update)
+        if (
+            not bool(update.budget.get("settlement_mode"))
+            and open_obligation_ids(update)
+            and update.turn_index > 0
+            and update.turn_index % _PROOF_CLAIM_CHECKPOINT_INTERVAL == 0
+            and _non_negative_int(
+                update.budget.get("claim_checkpoint_turn")
+            )
+            != update.turn_index
+        ):
+            update.budget["claim_checkpoint_turn"] = update.turn_index
+            update.transcript.append(
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "kind": "proof_claim_checkpoint",
+                            "instruction": (
+                                "Review every open obligation now. Submit a Judge claim "
+                                "immediately for each obligation whose evidence criteria "
+                                "are met; for every other obligation, name only the exact "
+                                "missing evidence and the next targeted test. Do not wait "
+                                "for the proof budget before submitting completed claims."
+                            ),
+                            "open_obligation_ids": list(open_obligation_ids(update))[:32],
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
         _synchronize_coverage_guidance(update)
         update.evidence_refs = list(
             dict.fromkeys(

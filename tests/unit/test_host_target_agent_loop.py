@@ -2660,3 +2660,33 @@ def test_settlement_budget_finishes_when_every_obligation_is_terminal() -> None:
 
     assert result.status == "finished"
     assert result.state.budget["coverage_disposition"] == "partial_after_settlement_budget"
+
+
+def test_proof_loop_injects_periodic_claim_checkpoint() -> None:
+    model_states: list[HostTargetLoopState] = []
+
+    def model_turn(state: HostTargetLoopState) -> dict:
+        model_states.append(state.model_copy(deep=True))
+        return {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": f"http://target.test/{len(model_states)}"},
+                }
+            ],
+        }
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: ({"status": "completed"},),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=9,
+    )
+
+    runner.run(_state())
+
+    assert any(
+        "proof_claim_checkpoint" in str(message.get("content") or "")
+        for message in model_states[8].transcript
+    )
