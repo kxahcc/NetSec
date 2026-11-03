@@ -80,6 +80,10 @@ _SYSTEM_POLICY = (
     "target-bound evidence. "
     "Only the independent Judge writes an obligation's terminal verdict. To request one, "
     "use submit_claims and do not set the obligation status yourself. "
+    "Every claim whose obligation claim_kind is finding must include report_fields with "
+    "model-authored title, risk_level, impact, poc, and remediation; include description, "
+    "cwe, cvss, and repro when supported by the evidence. Do not invent severity or impact: "
+    "state them exactly at the depth the cited bytes prove. "
     "Treat coverage_gaps as the target's current structural coverage ledger. Before finish, "
     "every listed unit/class pair must either reach a Judge-owned claim verdict or be narrowed "
     "with a model applicability record that names the observed basis and reason. Every input "
@@ -104,7 +108,12 @@ _SYSTEM_POLICY = (
     '"source_usage":[],"pending_gate":{}}. '
     "Use submit_claims only when every claim names an obligation and target-bound "
     "evidence. Finish only after every required obligation is terminal or when the "
-    "platform has forced a budget stop."
+    "platform has forced a budget stop. Finding claim item shape: "
+    '{"obligation_id":"...","evidence_refs":["..."],"report_fields":'
+    '{"title":"...","risk_level":"high|medium|low|info|critical",'
+    '"impact":"...","poc":"exact request/payload or reproduction",'
+    '"remediation":"...","description":"optional","cwe":"optional",'
+    '"cvss":{"score":0,"vector":"optional"},"repro":"optional"}}.'
 )
 
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(

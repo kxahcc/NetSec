@@ -501,6 +501,79 @@ def _latest_host_obligation_rows(
     return {}, ()
 
 
+def _model_report_fields(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    allowed = (
+        "title",
+        "description",
+        "cwe",
+        "risk_level",
+        "cvss",
+        "impact",
+        "poc",
+        "repro",
+        "remediation",
+    )
+    return {
+        key: value.get(key)
+        for key in allowed
+        if value.get(key) not in (None, "", [], {})
+    }
+
+
+def _host_obligation_report_fields(
+    events: Sequence[Any],
+) -> dict[str, dict[str, Any]]:
+    """Index model-authored report fields by obligation and hypothesis identity."""
+
+    _payload, obligations = _latest_host_obligation_rows(events)
+    indexed: dict[str, dict[str, Any]] = {}
+    for row in obligations:
+        fields = _model_report_fields(row.get("report_fields"))
+        if not fields:
+            continue
+        for identity in (
+            str(row.get("id") or "").strip(),
+            str(row.get("source_hypothesis_id") or "").strip(),
+        ):
+            if identity:
+                indexed[identity] = fields
+    return indexed
+
+
+def _enrich_host_validation_with_model_report_fields(
+    rows: tuple[dict[str, Any], ...],
+    events: Sequence[Any],
+) -> tuple[dict[str, Any], ...]:
+    """Carry the claimant's validated report metadata into evidence rows.
+
+    The platform does not synthesize these values.  It only joins the report row
+    to the model-authored ``report_fields`` stored by the Host target loop when
+    the claim was submitted and independently accepted.
+    """
+
+    fields_by_identity = _host_obligation_report_fields(events)
+    enriched: list[dict[str, Any]] = []
+    for raw in rows:
+        row = dict(raw)
+        identities = (
+            str(row.get("finding_id") or "").strip(),
+            str(row.get("candidate_ref") or "").strip(),
+            str(row.get("ledger_claim_id") or "").strip(),
+            str(row.get("claim_id") or "").strip(),
+        )
+        fields = next(
+            (fields_by_identity[identity] for identity in identities if identity in fields_by_identity),
+            {},
+        )
+        if fields:
+            row.update(fields)
+            row["report_fields"] = dict(fields)
+        enriched.append(row)
+    return tuple(enriched)
+
+
 def _writer_coverage_readings(
     *,
     ledger: Any,
@@ -938,6 +1011,10 @@ def build_engagement_report(
             host_validation_findings,
             workspace_validation_findings,
         )
+    host_validation_findings = _enrich_host_validation_with_model_report_fields(
+        host_validation_findings,
+        events,
+    )
     # Backfill empty targets on confirmed host findings from their bound tool
     # evidence URLs, so candidate/confirmed dedupe by (category family, URL)
     # works even when the model ref id carries no target.
@@ -3801,7 +3878,7 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         provenance = "host_verified"
         provenance_label = "Host 验证" if zh else "Host verified"
         test_tool = tool_map.get(channel, provenance_label)
-    description = _report_description(row.get("summary"))
+    description = _report_description(row.get("description") or row.get("summary"))
     if _is_generic_observation(description):
         description = _host_description(row, response_language)
     # P5: a "confirmed" finding without a target-bound evidence ref, or one whose

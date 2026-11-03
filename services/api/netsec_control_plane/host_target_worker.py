@@ -1057,6 +1057,10 @@ def _judge_messages(
                 "different condition (for example authenticated-only rather than "
                 "pre-auth), refute that exact obligation with a reproducible "
                 "counterexample; do not force an acceptance. "
+                "For finding claims, verify that report_fields title, risk_level, impact, "
+                "poc, and remediation are supported at the stated depth. A technically valid "
+                "claim whose report_fields overstate impact must be refuted or returned as "
+                "needs_evidence; never invent replacement report text yourself. "
                 "A refuted verdict must include the counterexample object. One "
                 "reproducible control that contradicts the exact assertion is enough; "
                 "do not require exhaustive path variants or proof of a negative beyond "
@@ -1229,6 +1233,11 @@ def _judge_obligations(
                 "evidence_refs": list(
                     obligation.get("evidence_refs") or ()
                 )[:24],
+                "report_fields": dict(
+                    obligation.get("report_fields")
+                    if isinstance(obligation.get("report_fields"), Mapping)
+                    else {}
+                ),
             }
         )
     return rows

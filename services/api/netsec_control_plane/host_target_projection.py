@@ -87,6 +87,7 @@ class HostTargetObligationProjection(BaseModel):
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     missing: tuple[str, ...] = Field(default_factory=tuple)
     reason: str = ""
+    report_fields: dict[str, Any] = Field(default_factory=dict)
 
 
 class HostTargetEvidenceProjection(BaseModel):
@@ -442,6 +443,11 @@ def _merge_target_state_obligations(
             evidence_refs=tuple(_strings(raw.get("evidence_refs"))[:24]),
             missing=tuple(_strings(raw.get("missing"))[:16]),
             reason=str(raw.get("reason") or "")[:600],
+            report_fields=(
+                dict(raw.get("report_fields"))
+                if isinstance(raw.get("report_fields"), Mapping)
+                else {}
+            ),
         )
     result = list(merged.values())
     result.sort(

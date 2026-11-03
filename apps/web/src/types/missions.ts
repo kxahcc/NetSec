@@ -298,6 +298,7 @@ export interface AgentRuntimeTargetObligation {
   evidence_refs: string[];
   missing: string[];
   reason: string;
+  report_fields: Record<string, unknown>;
 }
 
 export interface AgentRuntimeTargetEvidence {

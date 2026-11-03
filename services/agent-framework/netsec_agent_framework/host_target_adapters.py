@@ -584,6 +584,7 @@ class HostTargetTransitionEventSink:
             "visited_endpoint_count": len(set(state.visited_endpoints)),
             "surface_review_records": list(state.surface_review_records)[:64],
             "tool_shortlist": list(state.tool_shortlist)[:32],
+            "last_decision": dict(state.last_decision),
             "recent_result_count": len(state.recent_results),
             # The projection and report readers need the *facts* of this batch,
             # not only its size.  Without rows, a target session that really
