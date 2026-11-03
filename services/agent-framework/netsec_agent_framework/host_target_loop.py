@@ -3643,9 +3643,27 @@ def validate_agent_decision_turn(
                 )
             }
             if used_source_kinds and obligation_id not in declared_source_claims:
-                raise ValueError(
-                    "claim_source_usage_missing:"
-                    f"{obligation_id}:{','.join(sorted(used_source_kinds))}"
+                # Provenance omission is a quality gap, not grounds to destroy
+                # an otherwise complete target-bound claim.  Preserve an
+                # explicit platform audit row so scoring/reporting can still
+                # distinguish "model said the source was immaterial" from
+                # "model failed to attribute".
+                update.source_usage.append(
+                    {
+                        "claim_id": obligation_id,
+                        "class": str(obligation.get("claim_class") or ""),
+                        "sources": [],
+                        "query": "",
+                        "outcome": "",
+                        "no_source_reason": (
+                            "platform_observed_unattributed_source_tools:"
+                            + ",".join(sorted(used_source_kinds))
+                        ),
+                    }
+                )
+                update.budget["source_usage_gap_count"] = (
+                    _non_negative_int(update.budget.get("source_usage_gap_count"))
+                    + 1
                 )
             if (
                 str(obligation.get("status") or "")

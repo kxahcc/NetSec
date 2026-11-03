@@ -138,13 +138,16 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "evidence-ready obligation to the independent Judge. A finding or objective claim must "
     "include target-bound evidence_refs and model-authored report_fields with title, "
     "risk_level, impact, poc and remediation; add description, cwe, cvss and repro when "
-    "supported by the evidence. Use record_state to persist bounded batches of "
+    "supported by the evidence. If skill or knowledge tools were used in this target session, "
+    "include source_usage for each claim with claim_id, sources, query and outcome, or a short "
+    "no_source_reason when those sources did not materially shape the claim. Use record_state to persist bounded batches of "
     "applicability_records and surface_review_records, without claims, hypotheses, "
     "obligations or tools. After the ledgers are current, use finish. Do not invent target "
     "effects, evidence, or coverage dispositions. Required JSON shape: "
     '{"decision":"submit_claims|record_state|finish","reason":"...",'
     '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
-    '"surface_review_records":[],"input_unit_updates":[],"surface_endpoint_updates":[]}.'
+    '"surface_review_records":[],"input_unit_updates":[],"surface_endpoint_updates":[],'
+    '"source_usage":[]}.'
 )
 
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
