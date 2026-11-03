@@ -857,6 +857,7 @@ class HostTargetLoopRunner:
             state.budget["max_settlement_turns"] = self.max_settlement_turns
         if bool(state.budget.get("proof_budget_handoff_done")):
             return
+        state.budget["proof_budget_handoff_turn"] = proof_limit
         # Proof and closure are different jobs.  Keeping the full proof-loop
         # transcript made models repeat execute_tools from an outdated action
         # pattern even after provider tools were removed.  Typed target state,
@@ -900,7 +901,10 @@ class HostTargetLoopRunner:
 
     def _effective_turn_limit(self, state: HostTargetLoopState) -> int:
         if bool(state.budget.get("settlement_mode")):
-            return self.max_turns + self.max_settlement_turns
+            proof_limit = _non_negative_int(
+                state.budget.get("proof_budget_handoff_turn")
+            ) or self.max_turns
+            return proof_limit + self.max_settlement_turns
         return self.max_turns
 
     def _budget_stop_reason(self, state: HostTargetLoopState) -> str:
@@ -3299,11 +3303,15 @@ def validate_agent_decision_turn(
     update.turn_index += 1
     proof_turn_limit = _non_negative_int(state.budget.get("max_turns"))
     repair_active = bool(state.budget.get("claim_repair_active"))
+    proof_handoff = bool(state.budget.get("proof_budget_handoff_done"))
     if (
         decision == "execute_tools"
         and bool(state.budget.get("settlement_mode"))
         and proof_turn_limit
-        and _non_negative_int(state.turn_index) >= proof_turn_limit
+        and (
+            proof_handoff
+            or _non_negative_int(state.turn_index) >= proof_turn_limit
+        )
         and not repair_active
     ):
         raise ValueError("settlement_proof_budget_exhausted")
