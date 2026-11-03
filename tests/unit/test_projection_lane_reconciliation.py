@@ -16,6 +16,7 @@ from netsec_control_plane.agent_runtime import (
     _host_runs_all_terminal,
     _reconcile_projection_lanes,
     _task_is_projection_only,
+    _task_or_retry_successor_completed,
 )
 from netsec_control_plane.app_models import AgentRuntimeTask
 
@@ -129,6 +130,26 @@ def test_failed_projection_is_repaired_from_completed_real_lane() -> None:
     assert projection.status == "completed"
     assert projection.metadata["satisfaction"] == "real_lane"
     assert projection.metadata["satisfied_by"] == "resume.web_surface"
+
+
+def test_completed_resume_branch_satisfies_its_failed_source() -> None:
+    failed = _task("operator.web_surface", status="failed", worker_kind="web_surface")
+    resumed = _task(
+        "resume.web_surface",
+        status="completed",
+        worker_kind="web_surface",
+    ).model_copy(
+        update={
+            "source_task_id": failed.task_id,
+            "metadata": {"branch_mode": "resume"},
+        }
+    )
+
+    assert _task_or_retry_successor_completed(
+        failed.task_id,
+        {failed.task_id: failed, resumed.task_id: resumed},
+        visited=set(),
+    )
 
 
 def test_real_lanes_are_never_rewritten() -> None:

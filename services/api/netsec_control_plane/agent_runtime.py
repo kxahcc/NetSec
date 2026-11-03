@@ -1554,7 +1554,8 @@ def _task_or_retry_successor_completed(
         candidate
         for candidate in task_by_id.values()
         if candidate.source_task_id == task_id
-        and str(candidate.metadata.get("branch_mode") or "").strip().lower() == "retry"
+        and str(candidate.metadata.get("branch_mode") or "").strip().lower()
+        in {"retry", "resume"}
     )
     return any(
         _task_or_retry_successor_completed(candidate.task_id, task_by_id, visited=visited.copy())
