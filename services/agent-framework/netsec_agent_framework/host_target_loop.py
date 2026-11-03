@@ -454,7 +454,6 @@ class HostTargetLoopRunner:
             int(update.budget.get("tool_calls_used") or 0) + len(results)
         )
         if bool(update.budget.get("claim_repair_active")):
-            update.budget["claim_repair_active"] = False
             update.budget["claim_repair_tool_turns_remaining"] = max(
                 0,
                 _non_negative_int(
@@ -468,6 +467,16 @@ class HostTargetLoopRunner:
                     update.budget.get("claim_repair_tool_calls_remaining")
                 )
                 - len(results),
+            )
+            update.budget["claim_repair_active"] = (
+                _non_negative_int(
+                    update.budget.get("claim_repair_tool_turns_remaining")
+                )
+                > 0
+                and _non_negative_int(
+                    update.budget.get("claim_repair_tool_calls_remaining")
+                )
+                > 0
             )
         for result in results:
             update.transcript.append(_tool_transcript_message(result))
