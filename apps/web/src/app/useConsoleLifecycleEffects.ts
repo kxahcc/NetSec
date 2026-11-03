@@ -422,12 +422,14 @@ export function useConsoleLifecycleEffects({
       )
       .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
     if (latestCompletedHost) {
+      setSelectedConversationId(latestCompletedHost.conversation_id);
       setSelectedRuntimeSessionId(latestCompletedHost.session_id);
       setSelectedRuntimeTaskId(latestCompletedHost.root_task_id);
     }
   }, [
     agentRuntime?.sessions,
     selectedRuntimeSessionId,
+    setSelectedConversationId,
     setSelectedRuntimeSessionId,
     setSelectedRuntimeTaskId,
   ]);
