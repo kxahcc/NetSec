@@ -87,6 +87,27 @@ def test_host_target_hypotheses_use_the_same_lifecycle_reader() -> None:
     assert summary["hypotheses_proposed_count"] == 1
 
 
+def test_agent_owned_testing_status_is_not_downgraded_to_proposed() -> None:
+    event = SimpleNamespace(
+        event_type="host.agent_turn.completed",
+        payload={
+            "hypotheses": [
+                {
+                    **HYPOTHESIS,
+                    "status": "testing",
+                    "evidence_refs": ["ev-1"],
+                }
+            ]
+        },
+    )
+
+    summary = summarize(ledger_from_events((event,)))
+
+    assert summary["hypotheses_testing_count"] == 1
+    assert summary["hypotheses_proposed_count"] == 0
+    assert summary["hypotheses_never_tested_count"] == 0
+
+
 def test_an_accepted_judgement_confirms_the_matching_hypothesis() -> None:
     ledger = ledger_from_events(
         (_turn([HYPOTHESIS]),),

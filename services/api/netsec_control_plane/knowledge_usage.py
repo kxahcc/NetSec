@@ -91,6 +91,31 @@ def build_knowledge_usage(events: Sequence[Any]) -> dict[str, Any]:
             or (event.get("event_type") if isinstance(event, Mapping) else "")
             or ""
         )
+        if event_type == "host.tool_batch.completed":
+            payload = (
+                getattr(event, "payload", None)
+                if not isinstance(event, Mapping)
+                else event.get("payload")
+            )
+            payload = payload if isinstance(payload, Mapping) else {}
+            for item in payload.get("recent_results") or ():
+                if not isinstance(item, Mapping):
+                    continue
+                tool_id = str(item.get("tool_id") or "").strip()
+                if not tool_id.startswith("knowledge_"):
+                    continue
+                call_id = str(item.get("call_id") or "").strip()
+                if not call_id:
+                    anonymous += 1
+                    call_id = f"anonymous-{anonymous}"
+                record = calls.setdefault(
+                    call_id,
+                    {"query": "", "count": None, "ids": []},
+                )
+                query = _query_of(item.get("request_arguments"))
+                if query and not record["query"]:
+                    record["query"] = query
+            continue
         if event_type not in {
             "agent_runtime.tool_call_started",
             "agent_runtime.tool_call_completed",

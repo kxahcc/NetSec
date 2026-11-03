@@ -691,6 +691,41 @@ def build_agent_runtime_snapshot(
     )
     archived_session_ids = _archived_session_ids(events)
     current_task_id = _current_task_id(tasks, current_phase)
+    active_task_count = sum(
+        1
+        for task in tasks
+        if task.status in {"ready", "running", "waiting_user", "waiting_agent"}
+        and not _task_is_projection_only(task)
+    )
+    active_lease_count = sum(
+        1
+        for task in tasks
+        if task.lease is not None and task.lease.status == "active"
+    )
+    if active_task_count == 0 and active_lease_count == 0:
+        # A recent model call is evidence that work *was* running, not proof
+        # that it still is.  Once every task and lease is terminal, the stale
+        # five-minute activity window made a finished or failed run continue to
+        # display "running" beside "0 active tasks".
+        run_states = {
+            str(getattr(run, "status", "") or "").lower()
+            for run in host_runs
+        }
+        if run_states and run_states <= {
+            "completed",
+            "succeeded",
+            "failed",
+            "cancelled",
+        }:
+            if run_states & {"failed", "cancelled"}:
+                activity = "failed"
+                activity_reason = "terminal_run_without_active_work"
+            else:
+                activity = "completed"
+                activity_reason = "all_runs_terminal"
+        elif not host_runs:
+            activity = "idle"
+            activity_reason = "no_active_work"
     warnings = _runtime_warnings(
         tasks=tasks,
         workers=workers,
@@ -717,17 +752,12 @@ def build_agent_runtime_snapshot(
             # Projection rows are supervisor-plan read models with no executor;
             # counting them as "active" made a finished engagement read as if
             # work were outstanding (r9: "3 ready tasks, 0 leases").
-            "active_task_count": sum(
-                1
-                for task in tasks
-                if task.status in {"ready", "running", "waiting_user", "waiting_agent"}
-                and not _task_is_projection_only(task)
-            ),
+            "active_task_count": active_task_count,
             "session_count": len(sessions),
             "archived_session_count": len(archived_session_ids),
             "worker_count": len(workers),
             "host_run_count": len(host_runs),
-            "active_lease_count": sum(1 for task in tasks if task.lease is not None and task.lease.status == "active"),
+            "active_lease_count": active_lease_count,
             "expired_lease_count": sum(1 for task in tasks if task.lease is not None and task.lease.status == "expired"),
             "branched_task_count": sum(1 for task in tasks if task.source_task_id or task.branch_id),
             "context_estimated_input_tokens": context_window.estimated_input_tokens,

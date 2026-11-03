@@ -157,6 +157,118 @@ def test_dynamic_tool_call_preserves_the_concrete_capability_identity() -> None:
     assert result["summary"] == "HTTP 200 login form"
 
 
+def test_malformed_model_arguments_are_one_repairable_observation_not_a_run_failure() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict]] = []
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls.append((tool_id, dict(arguments)))
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "ok"},
+                request_arguments=dict(arguments),
+            )
+
+    gateway = Gateway()
+    adapter = HostToolGatewayAdapter(gateway)
+    results = adapter(
+        (
+            {
+                "call_id": "bad-json",
+                "tool_id": "kali_bash_exec",
+                "arguments": "{not-json",
+            },
+            {
+                "call_id": "empty-object",
+                "tool_id": "kali_bash_exec",
+                "arguments": "{}",
+            },
+        ),
+        _state(),
+    )
+
+    assert results[0]["status"] == "invalid_arguments"
+    assert results[0]["payload"]["error"] == "tool_arguments_invalid"
+    assert results[1]["status"] == "success"
+    assert gateway.calls == [("kali_bash_exec", {})]
+
+
+def test_prepare_call_can_attach_runtime_session_metadata_before_execution() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.arguments: dict = {}
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.arguments = dict(arguments)
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "session-bound request"},
+                request_arguments=dict(arguments),
+            )
+
+    gateway = Gateway()
+    adapter = HostToolGatewayAdapter(
+        gateway,
+        prepare_call=lambda call, _state: {
+            **dict(call),
+            "arguments": {
+                **dict(call["arguments"]),
+                "cookie": "PHPSESSID=recorded",
+            },
+        },
+    )
+
+    result = adapter(
+        (
+            {
+                "call_id": "session-call",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/private"},
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["status"] == "success"
+    assert gateway.arguments["cookie"] == "PHPSESSID=recorded"
+
+
+def test_invalid_argument_observation_names_the_fields_to_repair() -> None:
+    class Gateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="invalid_arguments",
+                payload={
+                    "error": "tool_arguments_invalid",
+                    "missing": ["command"],
+                    "unknown": ["cmd"],
+                    "type_errors": ["timeout_seconds: expected integer, got string"],
+                },
+                request_arguments=dict(arguments),
+                error="tool_arguments_invalid",
+            )
+
+    result = HostToolGatewayAdapter(Gateway())(
+        (
+            {
+                "call_id": "invalid-schema",
+                "tool_id": "kali_bash_exec",
+                "arguments": {"cmd": "id", "timeout_seconds": "fast"},
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["status"] == "invalid_arguments"
+    assert "missing=command" in result["summary"]
+    assert "unknown=cmd" in result["summary"]
+    assert "timeout_seconds: expected integer" in result["summary"]
+
+
 def test_tool_adapter_falls_back_to_the_evidence_envelope_summary() -> None:
     class EnvelopeOnlyGateway:
         def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
@@ -243,6 +355,71 @@ def test_read_only_tool_result_is_reused_unless_fresh_observation_is_requested()
     assert reused["reused_from_call_id"] == "call-1"
     assert refreshed["status"] == "success"
     assert execution_count == 2
+
+
+def test_read_only_reuse_ignores_platform_metadata_and_model_narration() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.executions = 0
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.executions += 1
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "same artifact bytes"},
+                evidence_refs=("ev-artifact",),
+                request_arguments={
+                    **dict(arguments),
+                    "asset_id": "asset-runtime-added",
+                },
+                envelope={"envelope_id": "toolenv-artifact"},
+                evidence_records=(
+                    {
+                        "evidence_id": "ev-artifact",
+                        "artifact_uri": "artifacts/read.json",
+                        "artifact_hash": "sha256:abc",
+                    },
+                ),
+            )
+
+    gateway = Gateway()
+    adapter = HostToolGatewayAdapter(
+        gateway,
+        parallel_safe=lambda _call: True,
+    )
+    first = adapter(
+        (
+            {
+                "call_id": "call-1",
+                "tool_id": "resource_read",
+                "arguments": {
+                    "uri": "artifacts/read.json",
+                    "mode": "full",
+                    "reason": "initial inspection",
+                },
+            },
+        ),
+        _state(),
+    )[0]
+    repeated = adapter(
+        (
+            {
+                "call_id": "call-2",
+                "tool_id": "resource_read",
+                "arguments": {
+                    "uri": "artifacts/read.json",
+                    "mode": "full",
+                    "reason": "different narration with no new question",
+                },
+            },
+        ),
+        _state(recent_results=[first]),
+    )[0]
+
+    assert repeated["status"] == "reused_prior_result"
+    assert repeated["reused_from_call_id"] == "call-1"
+    assert gateway.executions == 1
 
 
 def test_claim_judge_runs_evidence_replay_and_self_review(tmp_path: Path) -> None:

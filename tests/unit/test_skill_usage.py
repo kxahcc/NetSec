@@ -62,3 +62,32 @@ def test_load_with_a_list_of_names_is_parsed() -> None:
     )
     assert usage["loaded"] == ["wstg-injection, xss"]
     assert "<skill_load>" not in usage["loaded"]
+
+
+def test_persistent_target_tool_batches_are_counted() -> None:
+    usage = build_skill_usage(
+        (
+            _Event(
+                "host.tool_batch.completed",
+                {
+                    "recent_results": [
+                        {
+                            "tool_id": "skill_search",
+                            "request_arguments": {"query": "file upload"},
+                        },
+                        {
+                            "tool_id": "skill_load",
+                            "request_arguments": {
+                                "skill_name": "file-upload-validation"
+                            },
+                        },
+                    ]
+                },
+            ),
+        )
+    )
+
+    assert usage["skill_tool_call_count"] == 2
+    assert usage["searched"] == ["file upload"]
+    assert usage["loaded"] == ["file-upload-validation"]
+    assert usage["reason"] == ""

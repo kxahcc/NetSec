@@ -57,6 +57,8 @@ def test_an_established_session_clears_the_block() -> None:
 
     assert state["auth_required_uncovered"] is False
     assert state["auth_sessions_established"] == 1
+    assert state["auth_unavailable_reason"] == ""
+    assert state["auth_initial_unavailable_reason"] == "no recorded session"
 
 
 def test_a_target_without_a_login_surface_is_not_blocked() -> None:

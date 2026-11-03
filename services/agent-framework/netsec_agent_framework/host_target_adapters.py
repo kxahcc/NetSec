@@ -12,6 +12,8 @@ from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol, TypedDict
 
+from agent.core.tool_call import parse_tool_arguments_lenient
+
 from .checkpoints import durable_checkpointer
 from .execution_core import LangGraphExecutionCore
 from .host_target_loop import (
@@ -55,6 +57,10 @@ SelfReviewGate = Callable[
     tuple[Iterable[Mapping[str, Any]], Mapping[str, Any]],
 ]
 ToolParallelSafety = Callable[[Mapping[str, Any]], bool]
+ToolCallPreparer = Callable[
+    [Mapping[str, Any], HostTargetLoopState],
+    Mapping[str, Any],
+]
 HostTargetEventEmitter = Callable[
     [str, dict[str, Any], HostTargetLoopState],
     Any,
@@ -82,6 +88,33 @@ class HostModelTurnAdapter:
         return dict(turn)
 
 
+_REUSE_METADATA_ARGUMENTS = frozenset(
+    {
+        "asset_id",
+        "evidence_goal",
+        "reason",
+    }
+)
+
+
+def _canonical_reuse_arguments(arguments: Any) -> dict[str, Any]:
+    """Remove platform-added narration before comparing read-only calls.
+
+    The runtime adds ``asset_id`` and model prompts often add a fresh ``reason``.
+    Those fields are not part of a curl/schema request.  Including them made the
+    same read-only call execute again on every turn and was a direct source of
+    r35's repeated artifact reads.
+    """
+
+    if not isinstance(arguments, Mapping):
+        return {}
+    return {
+        str(key): value
+        for key, value in arguments.items()
+        if str(key) not in _REUSE_METADATA_ARGUMENTS
+    }
+
+
 class HostToolGatewayAdapter:
     """Execute one model tool batch through the canonical Tool Gateway.
 
@@ -96,11 +129,13 @@ class HostToolGatewayAdapter:
         *,
         cancellation: ExecutionCancellation | None = None,
         parallel_safe: ToolParallelSafety | None = None,
+        prepare_call: ToolCallPreparer | None = None,
         max_workers: int = 4,
     ) -> None:
         self.gateway = gateway
         self.cancellation = cancellation or ExecutionCancellation()
         self.parallel_safe = parallel_safe
+        self.prepare_call = prepare_call
         self.max_workers = max(1, int(max_workers))
         self.calls: list[dict[str, Any]] = []
         self._lock = threading.Lock()
@@ -111,38 +146,68 @@ class HostToolGatewayAdapter:
         state: HostTargetLoopState,
     ) -> tuple[dict[str, Any], ...]:
         self.cancellation.raise_if_cancelled()
-        normalized_calls = tuple(self._validate_call(call) for call in calls)
+        normalized_calls: list[tuple[int, dict[str, Any]]] = []
+        preflight_results: list[tuple[int, dict[str, Any]]] = []
+        for index, call in enumerate(calls):
+            try:
+                prepared = (
+                    self.prepare_call(call, state)
+                    if self.prepare_call is not None
+                    else call
+                )
+                normalized_calls.append(
+                    (index, self._validate_call(prepared))
+                )
+            except (HostTargetAdapterContractError, TypeError, ValueError) as exc:
+                # Model output is untrusted input.  A malformed call must become
+                # an observation the Agent can repair on the next turn, not a
+                # terminal Host-session failure.  Gateway/evidence integrity
+                # violations raised after execution remain fail-closed.
+                preflight_results.append(
+                    (index, self._invalid_call_result(call, index, exc))
+                )
         if (
             len(normalized_calls) > 1
             and self.parallel_safe is not None
-            and all(self.parallel_safe(call) for call in normalized_calls)
+            and all(self.parallel_safe(call) for _index, call in normalized_calls)
         ):
             with ThreadPoolExecutor(
                 max_workers=min(self.max_workers, len(normalized_calls)),
                 thread_name_prefix="host-target-tools",
             ) as pool:
                 futures = [
-                    pool.submit(self._execute_or_reuse, call, index, state)
-                    for index, call in enumerate(normalized_calls)
+                    pool.submit(
+                        self._execute_or_reuse,
+                        call,
+                        index,
+                        state,
+                    )
+                    for index, call in normalized_calls
                 ]
-                collected: list[dict[str, Any]] = []
-                for future in futures:
+                collected: list[tuple[int, dict[str, Any]]] = []
+                for (index, _call), future in zip(normalized_calls, futures):
                     try:
-                        collected.append(future.result())
+                        collected.append((index, future.result()))
                     except ExecutionCancelledError:
                         break
-                results = tuple(collected)
+                results = collected
         else:
-            collected = []
-            for index, call in enumerate(normalized_calls):
+            collected: list[tuple[int, dict[str, Any]]] = []
+            for index, call in normalized_calls:
                 try:
                     collected.append(
-                        self._execute_or_reuse(call, index, state)
+                        (index, self._execute_or_reuse(call, index, state))
                     )
                 except ExecutionCancelledError:
                     break
-            results = tuple(collected)
-        return results
+            results = collected
+        return tuple(
+            result
+            for _index, result in sorted(
+                (*results, *preflight_results),
+                key=lambda item: item[0],
+            )
+        )
 
     def _execute_or_reuse(
         self,
@@ -184,11 +249,14 @@ class HostToolGatewayAdapter:
         call: Mapping[str, Any],
     ) -> dict[str, Any] | None:
         tool_id = str(call.get("tool_id") or "")
-        arguments = dict(call.get("arguments") or {})
+        arguments = _canonical_reuse_arguments(call.get("arguments"))
         for prior in reversed(state.recent_results):
             if str(prior.get("tool_id") or "") != tool_id:
                 continue
-            if dict(prior.get("request_arguments") or {}) != arguments:
+            if (
+                _canonical_reuse_arguments(prior.get("request_arguments"))
+                != arguments
+            ):
                 continue
             if str(prior.get("status") or "") not in {
                 "success",
@@ -206,11 +274,59 @@ class HostToolGatewayAdapter:
         arguments = call.get("arguments")
         if not tool_id:
             raise HostTargetAdapterContractError("tool call has no tool_id")
+        if arguments is None:
+            arguments = {}
+        elif isinstance(arguments, str):
+            arguments = parse_tool_arguments_lenient(arguments)
         if not isinstance(arguments, Mapping):
             raise HostTargetAdapterContractError(
                 f"tool call {tool_id!r} arguments must be an object"
             )
         return {**dict(call), "tool_id": tool_id, "arguments": dict(arguments)}
+
+    @staticmethod
+    def _invalid_call_result(
+        call: Mapping[str, Any],
+        index: int,
+        exc: BaseException,
+    ) -> dict[str, Any]:
+        tool_id = str(
+            call.get("tool_id")
+            or call.get("name")
+            or ((call.get("function") or {}).get("name") if isinstance(call.get("function"), Mapping) else "")
+            or "invalid_tool_call"
+        ).strip()
+        call_id = str(
+            call.get("call_id")
+            or call.get("id")
+            or f"call-{index + 1}"
+        ).strip()
+        message = str(exc or "invalid tool call")
+        return {
+            "call_id": call_id,
+            "tool_id": tool_id,
+            "status": "invalid_arguments",
+            "summary": (
+                "tool_arguments_invalid: the model call was rejected before "
+                "execution. Return a JSON object matching the tool schema. "
+                f"detail={message}"
+            )[:4000],
+            "payload": {
+                "error": "tool_arguments_invalid",
+                "correction": (
+                    "Re-emit this call with an object-valued arguments field "
+                    "that satisfies the selected tool schema."
+                ),
+                "detail": message[:1000],
+            },
+            "artifact_refs": {},
+            "evidence_refs": [],
+            "evidence_records": [],
+            "request_arguments": {},
+            "envelope_id": "",
+            "envelope": {},
+            "error": "tool_arguments_invalid",
+        }
 
     def _execute_one(
         self,
@@ -284,20 +400,29 @@ class HostToolGatewayAdapter:
             raise HostTargetAdapterContractError(
                 f"tool {call['tool_id']!r} returned target evidence without an envelope"
             )
+        summary = tool_result_summary(
+            {
+                "summary": result.payload.get("summary"),
+                "status": result.status,
+                "payload": result.payload,
+                "envelope": dict(result.envelope),
+                "error": result.error,
+            },
+            limit=4000,
+        )
+        if result.status == "invalid_arguments":
+            details: list[str] = []
+            for key in ("missing", "unknown", "type_errors"):
+                values = result.payload.get(key)
+                if isinstance(values, (list, tuple)) and values:
+                    details.append(f"{key}={','.join(str(item) for item in values)}")
+            if details:
+                summary = "tool_arguments_invalid: " + "; ".join(details)
         return {
             "call_id": str(call.get("call_id") or call.get("id") or f"call-{index + 1}"),
             "tool_id": effective_tool_id,
             "status": result.status,
-            "summary": tool_result_summary(
-                {
-                    "summary": result.payload.get("summary"),
-                    "status": result.status,
-                    "payload": result.payload,
-                    "envelope": dict(result.envelope),
-                    "error": result.error,
-                },
-                limit=4000,
-            ),
+            "summary": summary,
             "payload": dict(result.payload),
             "artifact_refs": dict(result.artifact_refs),
             "evidence_refs": list(evidence_refs),

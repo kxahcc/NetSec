@@ -68,12 +68,14 @@ def _event(
     *,
     event_id: str | None = None,
     created_at: datetime | None = None,
+    run_id: str | None = None,
 ) -> AgentEvent:
     return AgentEvent(
         event_id=event_id or f"ev-{event_type}",
         engagement_id="eng",
         event_type=event_type,
         actor="test",
+        run_id=run_id,
         payload=payload,
         created_at=created_at or datetime.now(timezone.utc),
     )
@@ -297,6 +299,100 @@ def test_run_analytics_reports_cost_and_components_by_host_node() -> None:
 
     tool_rows = {row["tool_id"]: row for row in payload["tool_costs"]}
     assert tool_rows["curl_http_probe"]["call_count"] == 1
+
+
+def test_target_session_analytics_count_batched_host_tools_once() -> None:
+    base = datetime(2026, 11, 3, tzinfo=timezone.utc)
+    events = (
+        _event(
+            "agent_runtime.model_call_completed",
+            {
+                "task_id": "host_stage.eng.run.run_agent",
+                "execution_id": "exec-target",
+                "turn_index": 1,
+                "provider": "deepseek_official",
+                "model": "deepseek-flash",
+                "worker_kind": "host_pentest",
+                "duration_ms": 1000,
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 10,
+                    "cached_prompt_tokens": 60,
+                    "uncached_prompt_tokens": 40,
+                },
+            },
+            event_id="ev-target-model",
+            created_at=base,
+            run_id="run-target",
+        ),
+        _event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "task_id": "host_stage.eng.run.run_agent",
+                "host_run_id": "run-target",
+                "execution_id": "exec-target",
+                "turn_index": 1,
+                "status": "completed",
+                "metadata": {"host_stage_node": "host_context_bootstrap"},
+            },
+            event_id="ev-target-turn",
+            created_at=base.replace(second=2),
+            run_id="run-target",
+        ),
+        _event(
+            "host.tool_batch.completed",
+            {
+                "host_run_id": "run-target",
+                "turn_index": 1,
+                "recent_results": [
+                    {
+                        "call_id": "call-curl",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                    },
+                    {
+                        "call_id": "call-read",
+                        "tool_id": "resource_read",
+                        "status": "success",
+                    },
+                ],
+            },
+            event_id="ev-target-tools",
+            created_at=base.replace(second=3),
+            run_id="run-target",
+        ),
+        _event(
+            "host.tool_batch.completed",
+            {
+                "host_run_id": "run-target",
+                "turn_index": 2,
+                "recent_results": [
+                    {
+                        "call_id": "call-curl",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                    }
+                ],
+            },
+            event_id="ev-target-tools-repeat-window",
+            created_at=base.replace(second=4),
+            run_id="run-target",
+        ),
+    )
+
+    payload = _engagement_run_analytics_payload(events)
+    nodes = {row["node_id"]: row for row in payload["by_host_node"]}
+    target = nodes["host_target_session"]
+    tools = {row["tool_id"]: row for row in payload["tool_costs"]}
+
+    assert target["model_call_count"] == 1
+    assert target["tool_call_count"] == 2
+    assert target["tools"] == [
+        {"tool_id": "curl_http_probe", "call_count": 1},
+        {"tool_id": "resource_read", "call_count": 1},
+    ]
+    assert tools["curl_http_probe"]["call_count"] == 1
+    assert tools["resource_read"]["call_count"] == 1
 
 
 def test_run_analytics_aggregates_llm_usage_from_model_call_events() -> None:

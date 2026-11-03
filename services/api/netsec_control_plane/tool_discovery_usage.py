@@ -103,6 +103,20 @@ def summarize_tool_discovery_usage(events: Iterable[Any]) -> dict[str, Any]:
     for event in events:
         body = _body(event)
         event_type = str(getattr(event, "event_type", "") or "")
+        if event_type == "host.tool_batch.completed":
+            payload = getattr(event, "payload", None)
+            payload = payload if isinstance(payload, Mapping) else {}
+            for result in payload.get("recent_results") or ():
+                if not isinstance(result, Mapping):
+                    continue
+                tool_id = str(result.get("tool_id") or "").strip()
+                if not tool_id:
+                    continue
+                if tool_id in DISCOVERY_TOOL_IDS:
+                    searches += 1
+                else:
+                    calls += 1
+            continue
         if event_type == "agent_runtime.tool_loop_turn_recorded":
             # The search answer travels in the turn's tool-result envelopes, which is
             # where the recorded evidence lives -- not in the tool-call event, whose

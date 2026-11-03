@@ -17507,18 +17507,80 @@ def _analytics_llm_usage(
 
 def _analytics_tool_costs(events: tuple[AgentEvent, ...], tasks: dict[str, dict[str, Any]], stage: str) -> list[dict[str, Any]]:
     tool_costs: dict[str, dict[str, Any]] = {}
+    host_task_by_run: dict[str, str] = {}
+    for task_id, task in tasks.items():
+        host_run_id = str(task.get("host_run_id") or "")
+        if host_run_id:
+            host_task_by_run[host_run_id] = task_id
+    seen_calls: set[str] = set()
     for event in events:
-        if not str(event.event_type or "").startswith(
+        event_type = str(event.event_type or "")
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event_type == "host.tool_batch.completed":
+            host_run_id = str(payload.get("host_run_id") or "")
+            task_id = host_task_by_run.get(host_run_id, "")
+            worker_kind = str(
+                (tasks.get(task_id) or {}).get("worker_kind")
+                if task_id
+                else "host_pentest"
+            ) or "host_pentest"
+            if stage != "all" and worker_kind not in _ANALYTICS_STAGE_KINDS.get(stage, set()):
+                continue
+            for result in payload.get("recent_results") or ():
+                if not isinstance(result, dict):
+                    continue
+                call_id = str(result.get("call_id") or result.get("envelope_id") or "")
+                if call_id and call_id in seen_calls:
+                    continue
+                if call_id:
+                    seen_calls.add(call_id)
+                tool_id = str(result.get("tool_id") or result.get("tool") or "unknown")
+                raw_status = str(result.get("status") or "completed").lower()
+                status = (
+                    "completed"
+                    if raw_status in {
+                        "success",
+                        "succeeded",
+                        "completed",
+                        "ok",
+                        "reused_prior_result",
+                    }
+                    else "failed"
+                )
+                row = tool_costs.setdefault(
+                    tool_id,
+                    {
+                        "tool_id": tool_id,
+                        "call_count": 0,
+                        "completed": 0,
+                        "failed": 0,
+                        "waiting_user": 0,
+                        "total_duration_ms": 0,
+                        "avg_duration_ms": 0.0,
+                        "success_rate": 0.0,
+                        "worker_kinds": [],
+                    },
+                )
+                if worker_kind not in row["worker_kinds"]:
+                    row["worker_kinds"].append(worker_kind)
+                row["call_count"] += 1
+                row[status] += 1
+            continue
+        if not event_type.startswith(
             ("agent_worker.tool_call_", "agent_runtime.tool_call_")
         ):
             continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
         tool_id = str(payload.get("tool_id") or payload.get("tool") or "unknown")
         status = str(payload.get("status") or "completed")
         if status not in {"completed", "failed", "waiting_user"}:
             # ``started`` is a lifecycle half-event, not another call. Counting
             # both made the tool table report exactly twice the real volume.
             continue
+        call_id = str(payload.get("tool_call_id") or payload.get("call_id") or "")
+        if call_id and call_id in seen_calls:
+            continue
+        if call_id:
+            seen_calls.add(call_id)
         duration_ms = max(0, int(payload.get("duration_ms") or 0))
         task_id = str(payload.get("task_id") or "")
         worker_kind = str(
@@ -17568,12 +17630,15 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
     """
 
     executions: dict[str, dict[str, Any]] = {}
+    host_tools_by_run: dict[str, dict[str, int]] = {}
+    seen_host_tool_calls: set[str] = set()
 
     def _execution(execution_id: str) -> dict[str, Any]:
         return executions.setdefault(
             execution_id,
             {
                 "node": "",
+                "host_run_id": "",
                 "first_at": None,
                 "last_at": None,
                 "model_calls": 0,
@@ -17593,10 +17658,30 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
 
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "host.tool_batch.completed":
+            host_run_id = str(payload.get("host_run_id") or "")
+            for index, result in enumerate(payload.get("recent_results") or ()):
+                if not isinstance(result, dict):
+                    continue
+                call_id = (
+                    str(result.get("call_id") or "")
+                    or str(result.get("envelope_id") or "")
+                    or f"{event.event_id}:{index}"
+                )
+                if call_id in seen_host_tool_calls:
+                    continue
+                seen_host_tool_calls.add(call_id)
+                tool_id = str(result.get("tool_id") or "unknown")
+                tools = host_tools_by_run.setdefault(host_run_id, {})
+                tools[tool_id] = int(tools.get(tool_id) or 0) + 1
+            continue
         execution_id = str(payload.get("execution_id") or "").strip()
         if not execution_id:
             continue
         entry = _execution(execution_id)
+        event_run_id = str(getattr(event, "run_id", "") or "")
+        if event_run_id:
+            entry["host_run_id"] = event_run_id
         created_at = getattr(event, "created_at", None)
         if created_at is not None:
             if entry["first_at"] is None or created_at < entry["first_at"]:
@@ -17613,6 +17698,13 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
                 or payload.get("node_id")
                 or ""
             ).strip()
+            if payload.get("host_run_id") and str(
+                payload.get("task_id") or ""
+            ).startswith("host_stage."):
+                # The persistent target loop is one cognitive node even though
+                # older projections stamped its rows with the legacy bootstrap
+                # phase.  Do not report every Host tool as bootstrap work.
+                node_id = "host_target_session"
             if node_id:
                 entry["node"] = node_id
             entry["turn_statuses"].append(
@@ -17667,6 +17759,16 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
                 int(entry["tool_wall_by_turn"].get(turn_index) or 0), duration
             )
             entry["tool_counts"][tool_id] = int(entry["tool_counts"].get(tool_id) or 0) + 1
+
+    for entry in executions.values():
+        host_run_id = str(entry.get("host_run_id") or "")
+        if host_run_id and not entry.get("tool_counts"):
+            entry["tool_counts"] = dict(host_tools_by_run.get(host_run_id, {}))
+        if not entry.get("tool_calls"):
+            entry["tool_calls"] = sum(
+                int(count or 0)
+                for count in entry.get("tool_counts", {}).values()
+            )
 
     by_node: dict[str, dict[str, Any]] = {}
     for execution_id, entry in executions.items():

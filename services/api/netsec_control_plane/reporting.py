@@ -566,10 +566,55 @@ def _writer_coverage_readings(
                 if isinstance(item, Mapping)
             )
         )
+    if not readings.get("host_target_terminal_status"):
+        # A failed persistent target loop does not emit host.session.finished:
+        # the failure is terminalised on the runtime task and host-run record.
+        # The newest tool-loop turn still carries the authoritative terminal
+        # status, so publish that reading instead of leaving the field empty.
+        for event in reversed(events):
+            event_type = str(
+                event.get("event_type")
+                if isinstance(event, Mapping)
+                else getattr(event, "event_type", "")
+            )
+            if event_type != "agent_runtime.tool_loop_turn_recorded":
+                continue
+            payload = (
+                event.get("payload")
+                if isinstance(event, Mapping)
+                else getattr(event, "payload", None)
+            )
+            if not isinstance(payload, Mapping) or not payload.get("host_run_id"):
+                continue
+            status = str(payload.get("status") or "").strip().lower()
+            if status not in {
+                "completed",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "budget_exhausted",
+            }:
+                continue
+            readings["host_target_terminal_status"] = (
+                "finished"
+                if status in {"completed", "succeeded"}
+                else status
+            )
+            break
     for event in reversed(events):
-        if str(event.get("event_type")) != "agent_runtime.host_stage_run_completed":
+        event_type = str(
+            event.get("event_type")
+            if isinstance(event, Mapping)
+            else getattr(event, "event_type", "")
+        )
+        if event_type != "agent_runtime.host_stage_run_completed":
             continue
-        payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
+        payload = (
+            event.get("payload")
+            if isinstance(event, Mapping)
+            else getattr(event, "payload", None)
+        )
+        payload = payload if isinstance(payload, Mapping) else {}
         executed = payload.get("executed_node_ids")
         skipped = payload.get("skipped_node_ids")
         readings["host_run_executed_node_count"] = (
@@ -1170,6 +1215,9 @@ def build_engagement_report(
     metrics["auth_attempt_count"] = _auth_state["auth_attempts"]
     metrics["auth_session_established_count"] = _auth_state["auth_sessions_established"]
     metrics["auth_session_unavailable_reason"] = _auth_state["auth_unavailable_reason"]
+    metrics["auth_initial_unavailable_reason"] = _auth_state[
+        "auth_initial_unavailable_reason"
+    ]
     # hypotheses are durable objects with a lifecycle; the report carries
     # how many were proposed, how many are still open, and how they ended.
     from .hypothesis_ledger import (
@@ -2578,11 +2626,19 @@ def _auth_coverage_state(
                 f"made at all (the login action was never chosen){crawler_note}"
             )
         )
+    initially_unavailable_reason = unavailable_reason
+    if established > 0:
+        # A later successful login resolves the initial crawler miss.  Keeping
+        # the old text in the live "unavailable_reason" made a fully
+        # authenticated run publish both "session established = 1" and
+        # "no session matches this target".
+        unavailable_reason = ""
     return {
         "login_surface_count": len(login_surfaces),
         "auth_attempts": attempts,
         "auth_sessions_established": established,
         "auth_unavailable_reason": unavailable_reason,
+        "auth_initial_unavailable_reason": initially_unavailable_reason,
         "auth_required_uncovered": bool(login_surfaces) and established == 0,
     }
 
@@ -5754,6 +5810,7 @@ def _host_run_section(
                     "run_id": run.run_id,
                     "status": run.status.value,
                     "target": _host_run_target(run),
+                    "last_message": str(getattr(run, "last_message", "") or ""),
                     "execution_requested": run.execution_requested,
                     "skill_refs": list(run.handoff.skill_refs),
                     "execution_backend": run.execution_backend,
@@ -5776,6 +5833,23 @@ def _host_run_llm_summary(run: HostRunRecord, *, events: tuple[AgentEvent, ...])
     route = recovery.llm_usage.last_route
     return {
         "llm_total_tokens": _int_value(totals.get("total_tokens")),
+        "llm_cached_prompt_tokens": _int_value(
+            totals.get("cached_prompt_tokens")
+        ),
+        "llm_uncached_prompt_tokens": _int_value(
+            totals.get("uncached_prompt_tokens")
+        ),
+        "llm_cache_hit_rate": (
+            round(
+                _int_value(totals.get("cached_prompt_tokens"))
+                / max(
+                    1,
+                    _int_value(totals.get("cached_prompt_tokens"))
+                    + _int_value(totals.get("uncached_prompt_tokens")),
+                ),
+                4,
+            )
+        ),
         "llm_budget_status": str(budget.get("status") or "unavailable"),
         "llm_budget_remaining_tokens": budget.get("remaining_tokens"),
         "llm_last_route": _route_label(route),

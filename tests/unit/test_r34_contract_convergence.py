@@ -24,6 +24,8 @@ from netsec_control_plane.host_target_projection import (  # noqa: E402
     _merge_target_state_obligations,
 )
 from netsec_control_plane.input_coverage import build_input_coverage  # noqa: E402
+from netsec_control_plane.reporting import _writer_coverage_readings  # noqa: E402
+from netsec_control_plane.recovery import _llm_usage  # noqa: E402
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     _knowledge_tool_usage_metadata,
 )
@@ -82,6 +84,67 @@ def test_analytics_applies_task_updated_and_released_status() -> None:
     rows = _analytics_task_rows(events)
 
     assert rows["task.report.writer.1"]["status"] == "completed"
+
+
+def test_failed_target_loop_publishes_terminal_status_and_model_usage() -> None:
+    events = (
+        SimpleNamespace(
+            event_type="host.agent_turn.completed",
+            payload={
+                "terminal_status": "",
+                "turn_index": 20,
+                "obligations": [
+                    {
+                        "id": "obligation:one",
+                        "status": "pending",
+                    }
+                ],
+                "model_usage": {"calls": 20},
+                "budget": {"tool_calls_used": 30},
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            payload={
+                "host_run_id": "run-1",
+                "status": "failed",
+            },
+        ),
+    )
+
+    readings = _writer_coverage_readings(ledger=None, events=events)
+
+    assert readings["host_target_terminal_status"] == "failed"
+    assert readings["host_target_model_call_count"] == 20
+    assert readings["host_target_tool_call_count"] == 30
+
+
+def test_host_recovery_usage_reads_model_call_events() -> None:
+    event = SimpleNamespace(
+        event_type="agent_runtime.model_call_completed",
+        event_id="ev-model-1",
+        created_at=SimpleNamespace(isoformat=lambda: "2026-11-03T00:00:00+00:00"),
+        payload={
+            "provider": "deepseek_official",
+            "model": "deepseek-flash",
+            "route": "primary",
+            "duration_ms": 1200,
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 100,
+                "cached_prompt_tokens": 800,
+                "uncached_prompt_tokens": 200,
+                "total_tokens": 1100,
+            },
+        },
+    )
+
+    usage = _llm_usage((event,))
+
+    assert usage.count == 1
+    assert usage.totals["total_tokens"] == 1100
+    assert usage.totals["cached_prompt_tokens"] == 800
+    assert usage.last_route["provider"] == "deepseek_official"
 
 
 def test_target_state_obligation_canonicalizes_ledger_alias() -> None:

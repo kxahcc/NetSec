@@ -2038,6 +2038,8 @@ def _run_claimed_task_impl(
                 metadata={
                     "provider": provider_meta,
                     "runner_id": runner_id,
+                    "host_stage_node": "host_target_session",
+                    "agent_loop": "host_target_session_v1",
                     "host_target_loop_status": loop_result.status,
                     "host_target_loop_reason": loop_result.reason,
                     "host_target_turn_index": loop_result.state.turn_index,

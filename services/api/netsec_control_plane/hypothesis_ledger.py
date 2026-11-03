@@ -153,6 +153,17 @@ def ledger_from_events(
             for entry in (item.get("evidence_refs") or item.get("evidence_ref_ids") or ())
             if str(entry).strip()
         )
+        declared_status = str(item.get("status") or "").strip().lower()
+        # ``proposed`` and ``testing`` are Agent-owned lifecycle states.  A
+        # producer's terminal-looking token is ignored here: confirmation and
+        # refutation remain Judge-owned and are filled from the judgement
+        # ledger below.  r35 stored four ``testing`` hypotheses in Host state
+        # while this projection reported all four as ``proposed``.
+        status = (
+            declared_status
+            if declared_status in {"proposed", "testing"}
+            else "proposed"
+        )
         ledger.records[hypothesis_id] = HypothesisRecord(
             hypothesis_id=hypothesis_id,
             claim=_first_text(item, ("claim", "statement", "summary")),
@@ -160,6 +171,7 @@ def ledger_from_events(
             claim_class=_class_of(item),
             evidence_criteria=criteria,
             evidence_refs=refs,
+            status=status,
             origin=str(item.get("origin") or ""),
         )
     if judgement_ledger is None:

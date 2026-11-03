@@ -228,11 +228,141 @@ def run_host_target_session(
         registry=runtime.registry,
         known_tool_ids=known_tool_ids,
     )
-    execute_tools = HostToolGatewayAdapter(
+    session_cache: tuple[dict[str, Any], ...] = ()
+    session_cache_at = 0.0
+
+    def refresh_browser_sessions(*, force: bool = False) -> tuple[dict[str, Any], ...]:
+        nonlocal session_cache, session_cache_at
+        now = time.monotonic()
+        if not force and session_cache_at and now - session_cache_at < 2.0:
+            return session_cache
+        session_cache = _load_host_browser_sessions(
+            client,
+            engagement_id=state.engagement_id,
+            target=state.target,
+        )
+        session_cache_at = now
+        return session_cache
+
+    def prepare_tool_call(
+        raw_call: Mapping[str, Any],
+        current: HostTargetLoopState,
+    ) -> Mapping[str, Any]:
+        """Attach the newest recorded target session before network execution.
+
+        r35 established a valid DVWA session, then the next ``curl_http_probe``
+        still received the login page.  Sessions were read only once before the
+        target loop started, so the same run's newly recorded login was absent.
+        Refresh at the call boundary and update the safe model-facing auth
+        context at the same time.
+        """
+
+        call = dict(raw_call)
+        tool_id = str(call.get("tool_id") or "").strip()
+        arguments = call.get("arguments")
+        if not isinstance(arguments, Mapping):
+            return call
+        nested = False
+        effective_tool_id = tool_id
+        effective_arguments = dict(arguments)
+        if tool_id == "tool_call":
+            try:
+                nested_tool_id, nested_arguments, _reason = (
+                    normalize_dynamic_tool_call_arguments(dict(arguments))
+                )
+            except (TypeError, ValueError):
+                return call
+            if nested_tool_id:
+                nested = True
+                effective_tool_id = nested_tool_id
+                effective_arguments = nested_arguments
+        target = _tool_target_from_arguments(effective_arguments)
+        if not target:
+            return call
+        try:
+            schema = runtime.registry.parameters_schema(effective_tool_id)
+        except Exception:  # noqa: BLE001 - unknown tools fail in the gateway.
+            schema = {}
+        properties = (
+            schema.get("properties")
+            if isinstance(schema, Mapping)
+            else {}
+        )
+        if not isinstance(properties, Mapping) or "cookie" not in properties:
+            return call
+        sessions = refresh_browser_sessions()
+        if sessions:
+            existing_auth = (
+                current.target_state.get("auth_context")
+                if isinstance(current.target_state, Mapping)
+                else {}
+            )
+            current.target_state = {
+                **current.target_state,
+                "auth_context": _auth_context_with_sessions(
+                    existing_auth if isinstance(existing_auth, Mapping) else {},
+                    sessions,
+                    state.target,
+                ),
+            }
+        cookie_header, session_id = _browser_session_cookie_for_target(
+            sessions,
+            target,
+        )
+        if not cookie_header:
+            return call
+        headers = effective_arguments.get("headers")
+        has_cookie_header = any(
+            str(key).lower() == "cookie"
+            for key in (headers.keys() if isinstance(headers, Mapping) else ())
+        )
+        explicit_cookie = str(effective_arguments.get("cookie") or "").strip()
+        if has_cookie_header or explicit_cookie:
+            return call
+        effective_arguments["cookie"] = cookie_header
+        call["arguments"] = (
+            {
+                **dict(arguments),
+                "arguments": effective_arguments,
+            }
+            if nested
+            else effective_arguments
+        )
+        call["attached_browser_session_id"] = session_id
+        return call
+
+    tool_adapter = HostToolGatewayAdapter(
         gateway,
         cancellation=cancellation,
         parallel_safe=lambda call: _parallel_safe_tool(runtime.registry, call),
+        prepare_call=prepare_tool_call,
     )
+
+    def execute_tools(
+        calls: tuple[dict[str, Any], ...],
+        current: HostTargetLoopState,
+    ) -> tuple[dict[str, Any], ...]:
+        results = tool_adapter(calls, current)
+        if any(
+            str(result.get("tool_id") or "") == "web_login_form"
+            and str(result.get("status") or "") in {"success", "completed"}
+            for result in results
+        ):
+            sessions = refresh_browser_sessions(force=True)
+            existing_auth = (
+                current.target_state.get("auth_context")
+                if isinstance(current.target_state, Mapping)
+                else {}
+            )
+            current.target_state = {
+                **current.target_state,
+                "auth_context": _auth_context_with_sessions(
+                    existing_auth if isinstance(existing_auth, Mapping) else {},
+                    sessions,
+                    state.target,
+                ),
+            }
+        return results
 
     def judge_provider(
         claims: tuple[dict[str, Any], ...],
@@ -481,37 +611,127 @@ def _load_host_auth_context(
                 "has_secret": bool(row.get("has_secret")),
             }
         )
+    sessions = _load_host_browser_sessions(
+        client,
+        engagement_id=engagement_id,
+        target=target,
+    )
+    result["sessions"] = [
+        _safe_browser_session(row)
+        for row in sessions
+    ]
+    return result
+
+
+def _load_host_browser_sessions(
+    client: Any,
+    *,
+    engagement_id: str,
+    target: str,
+) -> tuple[dict[str, Any], ...]:
+    """Load fresh recorded sessions for this target origin.
+
+    The raw cookie values stay inside the worker process and are used only for
+    automatic tool attachment.  The model-facing auth context contains names,
+    handles and usability, never secret bytes.
+    """
+
+    origin = urlparse(str(target or "")).netloc.lower()
+    engagement = quote(engagement_id, safe="")
     try:
         payload = client.get_json(f"/engagements/{engagement}/browser-sessions")
     except Exception:  # noqa: BLE001 - auth context is an optimization, not a gate.
-        payload = {}
+        return ()
     sessions = payload.get("sessions") if isinstance(payload, Mapping) else ()
+    rows: list[dict[str, Any]] = []
     for row in sessions if isinstance(sessions, Sequence) else ():
         if not isinstance(row, Mapping):
             continue
         session_target = str(row.get("target") or "")
         if origin and urlparse(session_target).netloc.lower() != origin:
             continue
-        cookies = row.get("cookies")
-        challenge_kind = str(row.get("challenge_kind") or "none")
-        solved = bool(row.get("challenge_solved"))
-        result["sessions"].append(
-            {
-                "session_id": str(row.get("session_id") or ""),
-                "target": session_target,
-                "source": str(row.get("source") or ""),
-                "challenge_kind": challenge_kind,
-                "challenge_solved": solved,
-                "cookie_names": sorted(str(name) for name in cookies)
-                if isinstance(cookies, Mapping)
-                else [],
-                "usable": bool(cookies)
-                and (challenge_kind in {"", "none"} or solved),
-                "created_by": str(row.get("created_by") or ""),
-                "last_verified_at": str(row.get("last_verified_at") or ""),
-            }
+        rows.append(dict(row))
+    return tuple(rows)
+
+
+def _safe_browser_session(row: Mapping[str, Any]) -> dict[str, Any]:
+    cookies = row.get("cookies")
+    challenge_kind = str(row.get("challenge_kind") or "none")
+    solved = bool(row.get("challenge_solved"))
+    return {
+        "session_id": str(row.get("session_id") or ""),
+        "target": str(row.get("target") or ""),
+        "source": str(row.get("source") or ""),
+        "challenge_kind": challenge_kind,
+        "challenge_solved": solved,
+        "cookie_names": sorted(str(name) for name in cookies)
+        if isinstance(cookies, Mapping)
+        else [],
+        "usable": bool(cookies)
+        and (challenge_kind in {"", "none"} or solved),
+        "created_by": str(row.get("created_by") or ""),
+        "last_verified_at": str(row.get("last_verified_at") or ""),
+    }
+
+
+def _browser_session_cookie_for_target(
+    sessions: Sequence[Mapping[str, Any]],
+    target: str,
+) -> tuple[str, str]:
+    origin = urlparse(str(target or "")).netloc.lower()
+    if not origin:
+        return "", ""
+    candidates: list[tuple[str, str, str]] = []
+    for session in sessions:
+        cookies = session.get("cookies")
+        if not isinstance(cookies, Mapping) or not cookies:
+            continue
+        session_origin = urlparse(str(session.get("target") or "")).netloc.lower()
+        if session_origin != origin:
+            continue
+        challenge_kind = str(session.get("challenge_kind") or "none").strip().lower()
+        if challenge_kind not in {"", "none"} and not bool(
+            session.get("challenge_solved")
+        ):
+            continue
+        candidates.append(
+            (
+                str(session.get("created_at") or ""),
+                str(session.get("session_id") or ""),
+                "; ".join(
+                    f"{name}={value}" for name, value in cookies.items()
+                ),
+            )
         )
-    return result
+    if not candidates:
+        return "", ""
+    _created_at, session_id, cookie_header = max(candidates)
+    return cookie_header, session_id
+
+
+def _tool_target_from_arguments(arguments: Mapping[str, Any]) -> str:
+    for key in ("url", "target", "url_template", "csrf_url"):
+        value = str(arguments.get(key) or "").strip()
+        if value:
+            return value
+    values = arguments.get("urls_or_hosts")
+    if isinstance(values, Sequence) and not isinstance(values, (str, bytes)):
+        return str(next((item for item in values if str(item).strip()), ""))
+    return ""
+
+
+def _auth_context_with_sessions(
+    current: Mapping[str, Any],
+    sessions: Sequence[Mapping[str, Any]],
+    target: str,
+) -> dict[str, Any]:
+    identities = current.get("identities")
+    return {
+        "auto_attached_to_web_tools": True,
+        "target_origin": urlparse(str(target or "")).netloc.lower(),
+        "identities": list(identities) if isinstance(identities, Sequence) else [],
+        "sessions": [_safe_browser_session(row) for row in sessions],
+    }
 
 
 def _non_negative_int(value: Any) -> int:

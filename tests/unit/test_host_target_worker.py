@@ -158,6 +158,15 @@ class _Registry:
     def get(self, value: str):
         return SimpleNamespace(repeatable=True, mutates_target_state=False)
 
+    def parameters_schema(self, value: str) -> dict:
+        return {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string"},
+                "cookie": {"type": "string"},
+            },
+        }
+
 
 def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
     state = HostTargetLoopState(
@@ -221,6 +230,50 @@ def test_host_auth_context_exposes_handles_without_secret_bytes() -> None:
     assert context["sessions"][0]["usable"] is True
     assert context["sessions"][0]["cookie_names"] == ["PHPSESSID"]
     assert "do-not-copy" not in json.dumps(context)
+
+
+def test_target_http_tools_attach_the_newest_matching_browser_session() -> None:
+    sessions = (
+        {
+            "session_id": "browser-old",
+            "target": "http://target.test",
+            "created_at": "2026-01-01T00:00:00Z",
+            "challenge_kind": "none",
+            "challenge_solved": False,
+            "cookies": {"PHPSESSID": "old"},
+        },
+        {
+            "session_id": "browser-new",
+            "target": "http://target.test/login.php",
+            "created_at": "2026-01-01T00:01:00Z",
+            "challenge_kind": "none",
+            "challenge_solved": False,
+            "cookies": {"PHPSESSID": "new", "security": "low"},
+        },
+        {
+            "session_id": "other-origin",
+            "target": "http://other.test/",
+            "created_at": "2026-01-01T00:02:00Z",
+            "cookies": {"PHPSESSID": "wrong"},
+        },
+    )
+
+    cookie, session_id = host_target_worker._browser_session_cookie_for_target(
+        sessions,
+        "http://target.test/private",
+    )
+    context = host_target_worker._auth_context_with_sessions(
+        {"identities": [{"identity_id": "identity-1"}]},
+        sessions,
+        "http://target.test/",
+    )
+
+    assert cookie == "PHPSESSID=new; security=low"
+    assert session_id == "browser-new"
+    assert context["sessions"][1]["cookie_names"] == ["PHPSESSID", "security"]
+    serialized = json.dumps(context["sessions"])
+    assert "PHPSESSID=new" not in serialized
+    assert "security=low" not in serialized
 
 
 def test_failed_target_loop_also_closes_the_host_run() -> None:
@@ -541,6 +594,114 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     assert [row["metadata"]["purpose"] for row in client.model_calls].count(
         "claim_judge"
     ) == 1
+
+
+def test_target_session_tool_batch_receives_the_newly_recorded_cookie(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-session",
+        host_run_id="run-session",
+        target="http://target.test/",
+        obligations={
+            "obligation:hyp-1": {
+                "id": "obligation:hyp-1",
+                "status": "pending",
+            }
+        },
+    )
+
+    class SessionClient(_Client):
+        def get_json(self, path: str) -> dict:
+            if path.endswith("/browser-sessions"):
+                return {
+                    "sessions": [
+                        {
+                            "session_id": "browser-session",
+                            "target": "http://target.test/",
+                            "created_at": "2026-01-01T00:00:00Z",
+                            "challenge_kind": "none",
+                            "challenge_solved": False,
+                            "cookies": {
+                                "PHPSESSID": "fresh-session",
+                                "security": "low",
+                            },
+                        }
+                    ]
+                }
+            if path.endswith("/test-identities"):
+                return {"identities": []}
+            return super().get_json(path)
+
+    client = SessionClient(state)
+    provider = _Provider()
+    artifact = tmp_path / "session-evidence.json"
+    artifact.write_text('{"status":200}', encoding="utf-8")
+    artifact_hash = (
+        "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest()
+    )
+    created_gateways: list[_Gateway] = []
+
+    def gateway_factory(*args, **kwargs):
+        gateway = _Gateway(
+            *args,
+            artifact_uri=str(artifact),
+            artifact_hash=artifact_hash,
+            **kwargs,
+        )
+        created_gateways.append(gateway)
+        return gateway
+
+    monkeypatch.setattr(
+        host_target_worker,
+        "ToolRuntimeCallableGateway",
+        gateway_factory,
+    )
+    runtime = SimpleNamespace(
+        registry=_Registry(),
+        _call_tool_runtime=lambda _tool_id, _arguments: None,
+        _native_tool_cancellation=None,
+    )
+
+    result = host_target_worker.run_host_target_session(
+        client=client,
+        config=SimpleNamespace(
+            engagement_id="eng-session",
+            actor_id="unit-test",
+        ),
+        task={
+            "engagement_id": "eng-session",
+            "host_run_id": "run-session",
+        },
+        envelope={},
+        runtime=runtime,
+        provider=provider,
+        provider_meta={"temperature": 0.2},
+        tools=(
+            {
+                "type": "function",
+                "function": {
+                    "name": "curl_http_probe",
+                    "description": "Issue an HTTP request.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "url": {"type": "string"},
+                            "cookie": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        ),
+        max_turns=8,
+    )
+
+    assert result.status == "finished", result.reason
+    assert created_gateways
+    _tool_id, arguments = created_gateways[0].calls[0]
+    assert arguments["cookie"] == "PHPSESSID=fresh-session; security=low"
+    assert result.state.target_state["auth_context"]["sessions"][0]["usable"] is True
 
 
 def test_multiple_claims_are_judged_in_separate_bounded_calls(

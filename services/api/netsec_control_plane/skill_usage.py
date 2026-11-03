@@ -99,6 +99,32 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
             or (event.get("event_type") if isinstance(event, Mapping) else "")
             or ""
         )
+        if event_type == "host.tool_batch.completed":
+            payload = (
+                getattr(event, "payload", None)
+                if not isinstance(event, Mapping)
+                else event.get("payload")
+            )
+            body = payload if isinstance(payload, Mapping) else {}
+            for item in body.get("recent_results") or ():
+                if not isinstance(item, Mapping):
+                    continue
+                tool_id = str(item.get("tool_id") or "").strip()
+                if tool_id not in _SKILL_TOOLS:
+                    continue
+                calls += 1
+                name = _name_from_arguments(item.get("request_arguments"))
+                bucket = (
+                    searched
+                    if tool_id in SKILL_SEARCH_TOOLS
+                    else loaded
+                    if tool_id in SKILL_LOAD_TOOLS
+                    else chained
+                    if tool_id in SKILL_CHAIN_TOOLS
+                    else unloaded
+                )
+                bucket.append(name or f"<{tool_id}>")
+            continue
         if event_type not in {
             "agent_runtime.tool_call_completed",
             "agent_runtime.tool_loop_turn_recorded",

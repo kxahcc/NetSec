@@ -190,7 +190,10 @@ def build_host_run_recovery_response(
         phases = tuple(str(item) for item in session_flow_raw.get("phase_sequence", ()) if str(item))
     turns = tuple(event for event in scoped_events if event.event_type == "agent_runtime.tool_loop_turn_recorded")
     session_usage_raw = session_summary.get("llm_usage") if isinstance(session_summary.get("llm_usage"), dict) else {}
-    usage = _llm_usage(turns, session_usage=session_usage_raw)
+    # The persistent target loop records one model-call event per turn, not a
+    # usage-bearing tool-loop row for every call.  Passing only ``turns`` made
+    # a 721K-token Host run publish 0 tokens in its recovery/report projection.
+    usage = _llm_usage(scoped_events, session_usage=session_usage_raw)
     event_transcript = tuple(
         HostRunRecoveryTranscriptEntry(
             timestamp=event.created_at.isoformat(),
@@ -460,6 +463,66 @@ def _llm_usage(
             last_route=_dict_payload(session_usage.get("last_route")),
             routes=tuple(item for item in session_usage.get("routes", ()) if isinstance(item, dict))[-12:],
             path=str(session_usage.get("path") or "netsec://events/agent-runtime"),
+        )
+    model_calls = tuple(
+        event
+        for event in turns
+        if event.event_type == "agent_runtime.model_call_completed"
+    )
+    if model_calls:
+        totals = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "cached_prompt_tokens": 0,
+            "uncached_prompt_tokens": 0,
+        }
+        recent: list[dict[str, Any]] = []
+        routes: list[dict[str, Any]] = []
+        for event in model_calls:
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+            prompt = _int_value(usage.get("prompt_tokens"))
+            completion = _int_value(usage.get("completion_tokens"))
+            cached = _int_value(
+                usage.get("cached_prompt_tokens")
+                or usage.get("prompt_cache_hit_tokens")
+            )
+            uncached = _int_value(
+                usage.get("uncached_prompt_tokens")
+                or usage.get("prompt_cache_miss_tokens")
+            )
+            if prompt and not cached and not uncached:
+                uncached = prompt
+            totals["prompt_tokens"] += prompt
+            totals["completion_tokens"] += completion
+            totals["total_tokens"] += (
+                _int_value(usage.get("total_tokens")) or prompt + completion
+            )
+            totals["cached_prompt_tokens"] += cached
+            totals["uncached_prompt_tokens"] += uncached
+            route = {
+                "provider": str(payload.get("provider") or ""),
+                "model": str(payload.get("model") or ""),
+                "route": str(payload.get("route") or ""),
+                "duration_ms": _int_value(payload.get("duration_ms")),
+            }
+            if route["provider"] or route["model"]:
+                routes.append(route)
+            recent.append(
+                {
+                    "event_id": event.event_id,
+                    "created_at": event.created_at.isoformat(),
+                    "usage": usage,
+                }
+            )
+        return HostRunRecoveryLLMUsage(
+            totals=totals,
+            recent=tuple(recent[-12:]),
+            count=len(model_calls),
+            last_route=routes[-1] if routes else {},
+            routes=tuple(routes[-12:]),
+            path="netsec://events/agent-runtime/model-calls",
         )
     if not turns:
         return HostRunRecoveryLLMUsage()

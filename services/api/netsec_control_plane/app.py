@@ -7834,9 +7834,18 @@ def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             "候选发现数": int(dossier.get("candidate_count") or 0),
             "证据数": int(metrics.get("evidence_ref_count") or 0),
             "Host 运行数": int(metrics.get("host_run_count") or 0),
-            "运行状态": str(metrics.get("completed_host_run_count") or 0) + " 完成",
+            "运行状态": (
+                f"完成 {int(metrics.get('completed_host_run_count') or 0)} / "
+                f"失败 {int(metrics.get('failed_host_run_count') or 0)} / "
+                f"暂停 {int(metrics.get('paused_host_run_count') or 0)} / "
+                f"取消 {int(metrics.get('cancelled_host_run_count') or 0)}"
+            ),
         },
         "模型与成本": {
+            "统计口径": (
+                "模型调用、Token、缓存、耗时与成本来自报告生成开始前的运行账本；"
+                "不包含随后撰写本报告自身产生的模型调用。"
+            ),
             "模型调用数": int(stats.get("model_call_count") or 0),
             "完成调用": int(stats.get("completed_calls") or 0),
             "失败调用": int(stats.get("failed_calls") or 0),
@@ -7886,8 +7895,14 @@ def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
                 "状态": str(item.get("status") or ""),
                 "目标": str(item.get("target") or ""),
                 "Token 总量": int(item.get("llm_total_tokens") or 0),
+                "缓存命中 Token": int(item.get("llm_cached_prompt_tokens") or 0),
+                "缓存命中率": f"{float(item.get('llm_cache_hit_rate') or 0) * 100:.1f}%",
                 "执行入口": str(item.get("graph_entrypoint") or ""),
                 "证据同步数": int(item.get("evidence_sync_count") or 0),
+                "结束说明": _report_bounded_sentences(
+                    item.get("last_message") or "",
+                    500,
+                ),
             }
             for item in host_runs
         ],
@@ -9282,6 +9297,8 @@ def _report_writer_full_markdown(
             "- 过程概述：用一段中文说明目标、范围、Host 运行结果、模型/工具/token 总量、证据与审计规模；\n"
             "- 执行时间线：按“阶段汇总”事实逐条列出（阶段、推进次数、状态分布、耗时），不要暴露内部节点 id；\n"
             "- 模型与成本、工具调用统计：用 Markdown 表格呈现（阶段、模型调用、完成/失败、Token、缓存命中、工具调用）；\n"
+            "- 必须原样说明“统计口径”，尤其要写明统计不包含撰写报告自身的调用，"
+            "不得把这一范围差异误写成数据缺失；\n"
             "- 如事实中有 tool_activity_rows，按工具名称列出调用次数、状态和证据数；只有该列表为空时才可写“未提供工具级明细”；\n"
             "- 证据与产物、Host 运行记录：用可读表格/列表；Agent 动作用简短列表；\n"
             "- 只能使用提供的事实，不得编造指标；不得出现日志式堆砌或原始 JSON。\n"
@@ -9458,6 +9475,11 @@ def _report_writer_full_markdown(
         body = str(text or "").strip()
         if not body:
             raise ValueError(f"{label}为空")
+        if zh and len(re.findall(r"[\u4e00-\u9fff]", body)) < 12:
+            raise ValueError(
+                f"{label}必须使用简体中文叙述；英文事实字段需要转写，"
+                "不能把英文草案直接当作报告正文"
+            )
         if re.search(r"(?m)^#{1,2}\s", body):
             raise ValueError(f"{label}不应重复输出一级/二级章节标题")
         for token in forbidden:
@@ -9478,6 +9500,13 @@ def _report_writer_full_markdown(
         for _attempt in range(max(1, attempts)):
             prompt = (
                 f"只完成报告的“{label}”部分。{instructions}\n"
+                + (
+                    "本报告响应语言为简体中文。事实字段、草案或工具摘要中的英文"
+                    "必须转写为中文叙述；技术缩写、URL、命令和协议字段可保留英文。\n"
+                    if zh
+                    else ""
+                )
+                +
                 "只使用下列事实，不得补造漏洞、风险、证据、时间或指标。\n"
                 "不要输出一级或二级 Markdown 章节标题；这些标题由平台按结构装配。\n\n"
                 f"事实：\n{_json_dumps_readable(facts)}"
@@ -10487,7 +10516,8 @@ def _runtime_worker_pool_status(
     open_tasks = tuple(
         task
         for task in snapshot.tasks
-        if task.status not in {"completed", "cancelled"} and not _task_is_projection_only(task)
+        if task.status in {"ready", "running", "waiting_agent", "waiting_user"}
+        and not _task_is_projection_only(task)
     )
     # Blockers belong to work that can still move: a blocker left on a
     # completed/cancelled task is history, not something an operator can act on.
