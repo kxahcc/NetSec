@@ -250,11 +250,11 @@ def run_host_target_session(
     ) -> Mapping[str, Any]:
         """Attach the newest recorded target session before network execution.
 
-        r35 established a valid DVWA session, then the next ``curl_http_probe``
-        still received the login page.  Sessions were read only once before the
-        target loop started, so the same run's newly recorded login was absent.
-        Refresh at the call boundary and update the safe model-facing auth
-        context at the same time.
+        A session established mid-run must be visible to the next target-bound
+        tool call. Sessions were read only once before the target loop started,
+        so a newly recorded login was absent from later calls. Refresh at the
+        call boundary and update the safe model-facing auth context at the same
+        time.
         """
 
         call = dict(raw_call)
