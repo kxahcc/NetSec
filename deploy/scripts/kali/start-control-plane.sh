@@ -69,6 +69,33 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   export NETSEC_BUILD_COMMIT="$(git rev-parse --short HEAD)"
   export NETSEC_CHECKOUT_HEAD="$(git rev-parse --short HEAD)"
 fi
+
+# The API serves apps/web/dist.  Deploying backend/runtime fixes without
+# rebuilding the SPA leaves the operator looking at stale pages and stale
+# vocabulary even though /health reports the new commit.  Rebuild only when the
+# source is newer than the last successful bundle; callers can explicitly skip
+# this for recovery-only restarts.
+WEB_DIST_INDEX="apps/web/dist/index.html"
+WEB_BUILD_REQUIRED=0
+if [ ! -f "$WEB_DIST_INDEX" ]; then
+  WEB_BUILD_REQUIRED=1
+elif find apps/web/src apps/web/index.html apps/web/package.json apps/web/vite.config.* \
+  -type f -newer "$WEB_DIST_INDEX" -print -quit 2>/dev/null | grep -q .; then
+  WEB_BUILD_REQUIRED=1
+fi
+if [ "${NETSEC_SKIP_WEB_BUILD:-0}" != "1" ] && [ "$WEB_BUILD_REQUIRED" = "1" ]; then
+  if command -v npm >/dev/null 2>&1; then
+    echo "frontend source is newer than apps/web/dist; rebuilding operator console" >&2
+    (
+      cd apps/web
+      npm run build
+    )
+  else
+    echo "refusing to serve a stale operator console: npm is unavailable and apps/web/dist is outdated" >&2
+    exit 6
+  fi
+fi
+
 PIDS=$(pgrep -f 'netsec_control_plan[e]' || true)
 if [ -n "$PIDS" ]; then
   kill $PIDS 2>/dev/null || true
