@@ -747,6 +747,7 @@ class AgentToolLoopToolCallRecord(BaseModel):
     artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
     failure_category: str = Field(default="", max_length=160)
     gateway_trace: dict[str, Any] = Field(default_factory=dict)
+    knowledge_usage: dict[str, Any] = Field(default_factory=dict)
 
 class AgentToolGateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
