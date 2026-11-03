@@ -2162,6 +2162,73 @@ def test_claim_settlement_gets_turns_after_the_proving_budget() -> None:
     assert result.state.budget["settlement_mode"] is True
 
 
+def test_needs_evidence_allows_one_bounded_repair_tool_turn() -> None:
+    model_states: list[HostTargetLoopState] = []
+    model_turns = iter(
+        (
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {"obligation_id": "obligation:custom", "evidence_refs": ["ev-1"]}
+                ],
+            },
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "browser_verify",
+                        "arguments": {"url": "http://target.test/"},
+                    }
+                ],
+            },
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {"obligation_id": "obligation:custom", "evidence_refs": ["ev-2"]}
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+    verdicts = iter(
+        (
+            {
+                "obligation_id": "obligation:custom",
+                "status": "needs_evidence",
+                "evidence_refs": ["ev-1"],
+                "missing": ["browser execution"],
+                "reason": "A browser-side observation is still required.",
+            },
+            {
+                "obligation_id": "obligation:custom",
+                "status": "accepted",
+                "evidence_refs": ["ev-2"],
+                "reason": "Repair evidence accepted.",
+            },
+        )
+    )
+
+    def model_turn(state: HostTargetLoopState) -> dict:
+        model_states.append(state.model_copy(deep=True))
+        return next(model_turns)
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: ({"status": "completed"},),
+        verify_claims=lambda _claims, _state: next(verdicts),
+        max_turns=1,
+        max_settlement_turns=4,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "finished"
+    assert model_states[1].budget["claim_repair_active"] is True
+    assert model_states[2].budget["claim_repair_active"] is False
+    assert model_states[2].budget["claim_repair_tool_calls_remaining"] == 7
+    assert result.state.turn_index == 4
+
+
 def test_tool_work_at_proof_budget_automatically_enters_settlement() -> None:
     model_states: list[HostTargetLoopState] = []
     model_turns = iter(

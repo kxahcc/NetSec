@@ -150,6 +150,21 @@ _SETTLEMENT_SYSTEM_POLICY = (
     '"source_usage":[]}.'
 )
 
+_CLAIM_REPAIR_SYSTEM_POLICY = (
+    "You are repairing only the claims that the independent Judge marked needs_evidence. "
+    "Use current_target_state and judge_feedback to identify the exact missing facts. Target "
+    "tools are available for a tightly bounded repair: do not broaden reconnaissance, repeat "
+    "already-read evidence, or test unrelated classes. Prefer the narrowest tool calls that "
+    "produce the missing target-bound observation. After the tool result is available, resubmit "
+    "the affected claims with the new evidence_refs. It is valid to return one valid JSON object "
+    "instead of a tool call. Allowed decisions are execute_tools, submit_claims and finish. Never "
+    "claim an effect that the cited bytes do not show. Preserve any previously accepted report "
+    "fields unless new evidence requires a narrower correction. Required JSON shape: "
+    '{"decision":"execute_tools|submit_claims|finish","reason":"...",'
+    '"phase_label":"validate|verify|close","tool_calls":[],"claim_submissions":[],'
+    '"source_usage":[]}.'
+)
+
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
     {"accepted", "refuted", "inconclusive", "not_attempted"}
 )
@@ -182,12 +197,18 @@ class HostTargetPromptAssembler:
 
     def __call__(self, state: HostTargetLoopState) -> HostTargetPrompt:
         proof_turn_limit = int(state.budget.get("max_turns") or 0)
+        repair_active = bool(state.budget.get("claim_repair_active"))
         settlement_only = bool(state.budget.get("settlement_mode")) and (
             proof_turn_limit > 0 and state.turn_index >= proof_turn_limit
-        )
+        ) and not repair_active
+        system_content = _SYSTEM_POLICY
+        if repair_active:
+            system_content = _CLAIM_REPAIR_SYSTEM_POLICY
+        elif settlement_only:
+            system_content = _SETTLEMENT_SYSTEM_POLICY
         system_message = {
             "role": "system",
-            "content": _SETTLEMENT_SYSTEM_POLICY if settlement_only else _SYSTEM_POLICY,
+            "content": system_content,
         }
         scope_message = {
             "role": "user",
@@ -252,6 +273,7 @@ class HostTargetPromptAssembler:
                 json.dumps(prompt_tools, ensure_ascii=False, sort_keys=True)
             ),
             "provider_tools_disabled_for_settlement": settlement_only,
+            "claim_repair_active": repair_active,
             "turn_index": state.turn_index,
             "phase_label": state.phase_label,
         }

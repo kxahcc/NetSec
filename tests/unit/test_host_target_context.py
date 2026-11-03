@@ -109,6 +109,34 @@ def test_settlement_turns_remove_provider_tools() -> None:
     assert "source_usage" in settlement.messages[0]["content"]
 
 
+def test_needs_evidence_repair_reenables_only_target_repair_contract() -> None:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "browser_verify",
+            "description": "Bounded browser verification.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    prompt = HostTargetPromptAssembler(tools=(tool,))(
+        _state(
+            turn_index=36,
+            budget={
+                "max_turns": 36,
+                "settlement_mode": True,
+                "claim_repair_active": True,
+                "claim_repair_tool_calls_remaining": 8,
+            },
+        )
+    )
+
+    assert prompt.tools == (tool,)
+    assert prompt.segment_metrics["claim_repair_active"] is True
+    assert prompt.segment_metrics["provider_tools_disabled_for_settlement"] is False
+    assert "repairing only the claims" in prompt.messages[0]["content"]
+    assert "do not broaden reconnaissance" in prompt.messages[0]["content"]
+
+
 def test_loaded_skill_guidance_is_durable_until_explicitly_unloaded() -> None:
     state = _state()
     guidance = "# Procedure\n\nUse a benign upload marker, then verify the stored path."
