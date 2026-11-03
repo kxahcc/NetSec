@@ -1707,7 +1707,8 @@ def _reconcile_projection_lanes(
     for task in tasks:
         if (
             not _is_derived_plan_projection(task)
-            or str(task.status or "") not in _PENDING_TASK_STATUSES
+            or str(task.status or "")
+            not in {*_PENDING_TASK_STATUSES, "failed"}
         ):
             reconciled.append(task)
             continue
