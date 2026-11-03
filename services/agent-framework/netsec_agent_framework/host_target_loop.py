@@ -110,15 +110,15 @@ _TOOL_READ_COMPLETED_STATUSES = frozenset({"success", "completed", "ok"})
 _ARTIFACT_RESOURCE_PREFIX = "netsec://artifacts/"
 _EVIDENCE_RESOURCE_PREFIX = "netsec://evidence/"
 _MODEL_OUTPUT_TOOL_LIMITS = {
-    "knowledge_search": 8_000,
-    "resource_read": 12_000,
-    "run_history_search": 8_000,
-    "prompt_get": 8_000,
-    "tool_search": 8_000,
-    "tool_detail": 8_000,
-    "skill_search": 8_000,
-    "skill_suggest": 8_000,
-    "skill_chain": 8_000,
+    "knowledge_search": 4_000,
+    "resource_read": 6_000,
+    "run_history_search": 5_000,
+    "prompt_get": 4_000,
+    "tool_search": 5_000,
+    "tool_detail": 5_000,
+    "skill_search": 4_000,
+    "skill_suggest": 3_000,
+    "skill_chain": 3_000,
 }
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
@@ -246,6 +246,7 @@ class HostTargetLoopRunner:
         execute_tools: ToolBatchCallback,
         verify_claims: ClaimJudgeCallback,
         max_turns: int = 32,
+        max_settlement_turns: int = 4,
         checkpoint: CheckpointCallback | None = None,
         cancellation: ExecutionCancellation | None = None,
         checkpointer: Any | None = None,
@@ -254,6 +255,7 @@ class HostTargetLoopRunner:
         self.execute_tools = execute_tools
         self.verify_claims = verify_claims
         self.max_turns = max(1, int(max_turns))
+        self.max_settlement_turns = max(0, int(max_settlement_turns))
         self.checkpoint = checkpoint
         self.cancellation = cancellation or ExecutionCancellation()
         self.graph = self._compile_graph(checkpointer)
@@ -717,6 +719,13 @@ class HostTargetLoopRunner:
             raise ValueError("claim_judge_did_not_cover_every_submission")
         update.claim_submissions = []
         update.loop_condition = ""
+        # Claim verification starts the settlement phase.  The proving turn
+        # budget must not make a Judge needs_evidence result immediately
+        # terminal: the Agent still has to repair/re-submit claims and record
+        # final coverage dispositions.  This reserve is only unlocked after the
+        # first independent verification, so it cannot be spent on more recon.
+        update.budget["settlement_mode"] = True
+        update.budget["max_settlement_turns"] = self.max_settlement_turns
         _synchronize_coverage_guidance(update)
         self._remember(update)
         self.cancellation.raise_if_cancelled()
@@ -751,7 +760,7 @@ class HostTargetLoopRunner:
     def _route_from_initialize(self, state: HostTargetLoopState) -> str:
         if self._budget_stop_reason(state):
             return "budget_exhausted"
-        if state.turn_index >= self.max_turns and not state.loop_condition:
+        if state.turn_index >= self._effective_turn_limit(state) and not state.loop_condition:
             return "budget_exhausted"
         return AGENT_TURN
 
@@ -768,7 +777,7 @@ class HostTargetLoopRunner:
             return VERIFY_CLAIMS
         if state.loop_condition == FINISH:
             return FINISH
-        if state.turn_index >= self.max_turns:
+        if state.turn_index >= self._effective_turn_limit(state):
             return "budget_exhausted"
         if not state.loop_condition:
             return AGENT_TURN
@@ -784,9 +793,14 @@ class HostTargetLoopRunner:
             return "budget_exhausted"
         if state.loop_condition == "waiting_subagent":
             return "waiting_subagent"
-        if state.turn_index >= self.max_turns and not state.loop_condition:
+        if state.turn_index >= self._effective_turn_limit(state) and not state.loop_condition:
             return "budget_exhausted"
         return AGENT_TURN
+
+    def _effective_turn_limit(self, state: HostTargetLoopState) -> int:
+        if bool(state.budget.get("settlement_mode")):
+            return self.max_turns + self.max_settlement_turns
+        return self.max_turns
 
     def _budget_stop_reason(self, state: HostTargetLoopState) -> str:
         budget = state.budget

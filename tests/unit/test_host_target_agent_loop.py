@@ -1947,6 +1947,73 @@ def test_shadow_runner_has_a_turn_budget() -> None:
     assert result.reason == "max_turns_exhausted"
 
 
+def test_claim_settlement_gets_turns_after_the_proving_budget() -> None:
+    model_turns = iter(
+        (
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:custom",
+                        "evidence_refs": ["ev-proof"],
+                    }
+                ],
+            },
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:custom",
+                        "evidence_refs": ["ev-proof"],
+                    }
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+    verdicts = iter(
+        (
+            {
+                "obligation_id": "obligation:custom",
+                "status": "needs_evidence",
+                "evidence_refs": ["ev-proof"],
+                "missing": ["readback"],
+                "reason": "Need one more read.",
+            },
+            {
+                "obligation_id": "obligation:custom",
+                "status": "accepted",
+                "evidence_refs": ["ev-proof"],
+                "reason": "Readback accepted.",
+            },
+        )
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(model_turns),
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: next(verdicts),
+        max_turns=2,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(
+        _state(
+            turn_index=1,
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "ready_for_claim",
+                    "evidence_refs": ["ev-proof"],
+                }
+            },
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.turn_index == 4
+    assert result.state.budget["settlement_mode"] is True
+
+
 def test_shadow_runner_enforces_session_tool_budget_before_another_tool_batch() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {
