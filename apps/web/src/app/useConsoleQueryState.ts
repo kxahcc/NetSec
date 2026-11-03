@@ -299,7 +299,7 @@ export function useConsoleQueryState({
   const hostRuns = useSafeQuery(
     engagement.hostRuns(scopedEngagementId),
     () => api.hostRuns(scopedEngagementId) as Promise<{ host_runs: HostRunRecord[] }>,
-    hasEngagement && (isCockpit || isAssets || isHost || isReports),
+    hasEngagement && (isAssets || isHost || isReports),
   );
   // Full event lists are heavy for large projects (hundreds of KB to MBs).
   // The cockpit needs them live; the reports audit tab fetches its own bounded

@@ -25,6 +25,7 @@ from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnec
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
 
 from agent.core.common import safe_int
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
@@ -26090,6 +26091,7 @@ def create_app(
                 runtime.agent_worker_daemon.stop()
 
     app = FastAPI(title="NetSec Control Plane", version="2.0.0", lifespan=lifespan)
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
     @app.post("/action-requests/{action_request_id}:decide")
     def decide_action_request(
         action_request_id: str,

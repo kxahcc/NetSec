@@ -28,11 +28,14 @@ export function HttpExchangePanel({
   const [error, setError] = useState("");
   const [activeKey, setActiveKey] = useState<string[]>([]);
   const sectionRef = useRef<HTMLDivElement | null>(null);
+  const loadInFlight = useRef(false);
 
   useEffect(() => {
     if (!engagementId) return;
     let cancelled = false;
     const load = async () => {
+      if (loadInFlight.current) return;
+      loadInFlight.current = true;
       try {
         const payload = await api.httpExchanges(engagementId, 30);
         if (!cancelled) {
@@ -41,6 +44,8 @@ export function HttpExchangePanel({
         }
       } catch (exc) {
         if (!cancelled) setError(String(exc));
+      } finally {
+        loadInFlight.current = false;
       }
     };
     load();

@@ -127,6 +127,29 @@ function errorMessage(payload: unknown, fallback: string): string {
 const READ_REQUEST_TIMEOUT_MS = 12_000;
 const READ_REQUEST_RETRY_DELAYS_MS = [250, 750] as const;
 const RETRYABLE_READ_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_CONCURRENT_READ_REQUESTS = 4;
+
+let activeReadRequests = 0;
+const readRequestWaiters: Array<() => void> = [];
+
+function releaseReadRequestSlot(): void {
+  activeReadRequests = Math.max(0, activeReadRequests - 1);
+  const next = readRequestWaiters.shift();
+  if (next) next();
+}
+
+function acquireReadRequestSlot(): Promise<() => void> {
+  if (activeReadRequests < MAX_CONCURRENT_READ_REQUESTS) {
+    activeReadRequests += 1;
+    return Promise.resolve(releaseReadRequestSlot);
+  }
+  return new Promise((resolve) => {
+    readRequestWaiters.push(() => {
+      activeReadRequests += 1;
+      resolve(releaseReadRequestSlot);
+    });
+  });
+}
 
 function isReadMethod(method: string | undefined): boolean {
   const normalized = String(method || "GET").toUpperCase();
@@ -144,6 +167,7 @@ async function fetchReadWithRetry(
   let lastError: unknown;
   for (let attempt = 0; attempt <= READ_REQUEST_RETRY_DELAYS_MS.length; attempt += 1) {
     if (options.signal?.aborted) throw options.signal.reason;
+    const releaseSlot = await acquireReadRequestSlot();
     const controller = new AbortController();
     const abortFromCaller = () => controller.abort(options.signal?.reason);
     options.signal?.addEventListener("abort", abortFromCaller, { once: true });
@@ -177,6 +201,7 @@ async function fetchReadWithRetry(
     } finally {
       window.clearTimeout(timeout);
       options.signal?.removeEventListener("abort", abortFromCaller);
+      releaseSlot();
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Read request failed");
