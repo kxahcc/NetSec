@@ -87,6 +87,59 @@ def test_agent_turn_can_batch_independent_tools() -> None:
     assert state.phase_label == "validate"
 
 
+def test_agent_turn_records_capability_source_attribution() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "source_usage": [
+                {
+                    "claim_id": "obligation:custom",
+                    "class": "target_specific_abuse",
+                    "sources": ["skill", "knowledge"],
+                    "query": "custom parser confusion",
+                    "outcome": "provided a differential test strategy",
+                }
+            ],
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item"},
+                }
+            ],
+        },
+    )
+
+    assert state.source_usage == [
+        {
+            "claim_id": "obligation:custom",
+            "class": "target_specific_abuse",
+            "sources": ["skill", "knowledge"],
+            "query": "custom parser confusion",
+            "outcome": "provided a differential test strategy",
+            "no_source_reason": "",
+            "turn_index": 1,
+        }
+    ]
+
+
+def test_unknown_capability_source_kind_is_repaired_before_execution() -> None:
+    with pytest.raises(ValueError, match="source_usage_unknown_kind"):
+        validate_agent_decision_turn(
+            _state(),
+            {
+                "decision": "execute_tools",
+                "source_usage": [
+                    {
+                        "claim_id": "obligation:custom",
+                        "sources": ["made_up_source"],
+                    }
+                ],
+                "tool_calls": [],
+            },
+        )
+
+
 def test_each_host_provider_request_extends_the_previous_append_only_prefix() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})

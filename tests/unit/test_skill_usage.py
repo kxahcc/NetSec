@@ -80,6 +80,11 @@ def test_persistent_target_tool_batches_are_counted() -> None:
                             "request_arguments": {
                                 "skill_name": "file-upload-validation"
                             },
+                            "loaded_skill": {
+                                "name": "file-upload-validation",
+                                "body_chars": 120,
+                                "body_tokens_estimate": 30,
+                            },
                         },
                     ]
                 },
@@ -90,4 +95,5 @@ def test_persistent_target_tool_batches_are_counted() -> None:
     assert usage["skill_tool_call_count"] == 2
     assert usage["searched"] == ["file upload"]
     assert usage["loaded"] == ["file-upload-validation"]
+    assert usage["skill_body_tokens_loaded"] == 30
     assert usage["reason"] == ""

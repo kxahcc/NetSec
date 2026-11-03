@@ -230,6 +230,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   repair_l2_hypothesis_contract: "task.next.repairL2HypothesisContract",
   close_with_unresolved_channels: "task.next.closeWithUnresolvedChannels",
   retry_report_writer_after_reading_the_error: "task.next.retryReportWriterAfterReadingTheError",
+  retry_report_writer_after_restart: "task.next.retryReportWriterAfterRestart",
 };
 
 /** The task records' next-step codes, for the shared next-action vocabulary. */

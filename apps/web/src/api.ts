@@ -416,12 +416,12 @@ export const api = {
    * from the recorded events on the server: the page never keeps its own notion of what
    * the run is working on.
    */
-  obligations: (engagementId: string, missionId = "") =>
-    requestJson<ObligationProjection>(
-      `/engagements/${encodeURIComponent(engagementId)}/obligations${
-        missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""
-      }`,
-    ),
+  obligations: (engagementId: string, missionId = "") => {
+    const path = `/engagements/${encodeURIComponent(engagementId)}/obligations`;
+    return requestJson<ObligationProjection>(
+      missionId ? `${path}?mission_id=${encodeURIComponent(missionId)}` : path,
+    );
+  },
   engagementEvents: (engagementId: string, afterEvent = "") =>
     requestJson(
       `/engagements/${encodeURIComponent(engagementId)}/events?limit=50${

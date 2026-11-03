@@ -331,8 +331,14 @@ _RESIDENT_CORE_IDS: dict[str, tuple[str, ...]] = {
 #: told the model to call them -- and r25/r26 called no skill tool at all.  That is the same
 #: defect the resident workhorses were added for ("An advice that names a tool the model
 #: does not hold is advice it cannot take"), so the named family lives here, once, instead
-#: of in each role's tuple.
+#: of in each role's tuple. The same contract applies to model-authored
+#: delegation: a role told to use ``agent_spawn``/``agent_wait`` must hold the
+#: complete spawn/send/wait/finish lifecycle in its starting payload.
 _NAMED_HARNESS_TOOL_IDS: tuple[str, ...] = (
+    "agent_spawn",
+    "agent_send_message",
+    "agent_wait",
+    "agent_finish",
     "skill_suggest",
     "skill_chain",
     "skill_unload",

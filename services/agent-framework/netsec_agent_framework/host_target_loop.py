@@ -62,6 +62,9 @@ _MAX_HYPOTHESES = 128
 _MAX_MEMORY_ITEMS = 128
 _MAX_SUBAGENT_MESSAGES = 128
 _MAX_EVIDENCE_INDEX = 512
+_MAX_LOADED_SKILLS = 4
+_MAX_LOADED_SKILL_GUIDANCE_CHARS = 6_000
+_MAX_SOURCE_USAGE_ROWS = 64
 _MAX_MODEL_CONTRACT_REPAIRS = 3
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
@@ -73,6 +76,16 @@ _PHASE_LABELS = frozenset(
 _TOOL_READ_COMPLETED_STATUSES = frozenset({"success", "completed", "ok"})
 _ARTIFACT_RESOURCE_PREFIX = "netsec://artifacts/"
 _EVIDENCE_RESOURCE_PREFIX = "netsec://evidence/"
+_MODEL_OUTPUT_TOOL_LIMITS = {
+    "knowledge_search": 8_000,
+    "resource_read": 12_000,
+    "run_history_search": 8_000,
+    "prompt_get": 8_000,
+    "tool_detail": 8_000,
+}
+_SOURCE_KINDS = frozenset(
+    {"skill", "knowledge", "online_search", "external_mcp", "experience"}
+)
 
 
 class HostTargetLoopState(BaseModel):
@@ -94,6 +107,8 @@ class HostTargetLoopState(BaseModel):
     recent_results: list[dict[str, Any]] = Field(default_factory=list)
     memory: list[dict[str, Any]] = Field(default_factory=list)
     project_memory: list[dict[str, Any]] = Field(default_factory=list)
+    loaded_skills: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    source_usage: list[dict[str, Any]] = Field(default_factory=list)
     transcript: list[dict[str, Any]] = Field(default_factory=list)
     context_metrics: list[dict[str, Any]] = Field(default_factory=list)
     model_usage: dict[str, Any] = Field(default_factory=dict)
@@ -379,6 +394,7 @@ class HostTargetLoopRunner:
         for result in results:
             update.transcript.append(_tool_transcript_message(result))
             _merge_subagent_result(update, result)
+            _merge_capability_result(update, result)
             _merge_target_observations(update, result)
         update.recent_results = [
             _compact_durable_tool_result(result)
@@ -1402,73 +1418,26 @@ def compact_host_target_transcript(
         "role": "user",
         "content": json.dumps(
             redact_secrets({
-                "kind": "compacted_target_state",
+                "kind": "compacted_target_transcript",
                 "notice": (
                     "Earlier target transcript was compacted. Continue from this "
                     "durable workboard; request artifacts again only when required."
                 ),
-                "hypotheses": [
-                    {
-                        "id": str(item.get("id") or ""),
-                        "status": str(item.get("status") or ""),
-                        "claim_class": str(
-                            item.get("claim_class")
-                            or item.get("class")
-                            or ""
-                        ),
-                        "claim": _bounded_text(
-                            item.get("claim") or "",
-                            limit=320,
-                        ),
-                        "target": _bounded_text(
-                            item.get("target") or "",
-                            limit=240,
-                        ),
-                    }
-                    for item in state.hypotheses[-20:]
-                    if isinstance(item, Mapping)
-                ],
-                "obligations": [
-                    {
-                        "id": str(row.get("id") or obligation_id),
-                        "status": str(row.get("status") or "pending"),
-                        "claim_class": str(
-                            row.get("claim_class")
-                            or row.get("class")
-                            or ""
-                        ),
-                        "claim": _bounded_text(
-                            row.get("claim") or "",
-                            limit=320,
-                        ),
-                        "target": _bounded_text(
-                            row.get("target") or "",
-                            limit=240,
-                        ),
-                        "retry_open": bool(row.get("retry_open")),
-                        "missing": _string_values(row.get("missing"))[:8],
-                        "evidence_refs": _string_values(
-                            row.get("evidence_refs")
-                        )[:8],
-                    }
-                    for obligation_id, row in list(
-                        state.obligations.items()
-                    )[-32:]
-                    if isinstance(row, Mapping)
-                ],
-                "memory": [
-                    _bounded_text(row, limit=240)
-                    for row in state.memory[-12:]
-                ],
-                "project_memory": [
-                    _bounded_text(row, limit=240)
-                    for row in state.project_memory[:12]
-                ],
-                "evidence_refs": list(
-                    dict.fromkeys(state.evidence_refs)
-                )[-32:],
-                "recent_judge_feedback": _compact_verdicts(
-                    tuple(state.judge_feedback[-4:])
+                # The current_target_state message is the single authoritative
+                # workboard. Repeating hypotheses/obligations/evidence here made
+                # every compaction write a second copy of the target state and
+                # left r35 with a 17K-char summary beside a 40K-char workboard.
+                # This compacted block therefore carries only process history
+                # that is no longer derivable from the typed state.
+                "durable_state_source": "current_target_state",
+                "decision_trace": _compacted_decision_trace(
+                    state.transcript[:-len(keep)] if keep else state.transcript
+                ),
+                "tool_trace": _compacted_tool_trace(
+                    state.transcript[:-len(keep)] if keep else state.transcript
+                ),
+                "failed_attempts": _compacted_failed_attempts(
+                    state.transcript[:-len(keep)] if keep else state.transcript
                 ),
                 "omitted_transcript_messages": omitted,
             }),
@@ -1489,6 +1458,88 @@ def compact_host_target_transcript(
     }
     update.context_metrics.append({"kind": "transcript_compaction", **report})
     return update, report
+
+
+def _compacted_decision_trace(
+    messages: Iterable[Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    '''Keep recent goals/reasons without copying durable target state.'''
+
+    rows: list[dict[str, str]] = []
+    for message in messages:
+        if str(message.get("role") or "") != "assistant":
+            continue
+        value = _json_object(message.get("content"))
+        if not value:
+            continue
+        decision = str(value.get("decision") or "").strip()
+        reason = str(value.get("reason") or "").strip()
+        if not decision and not reason:
+            continue
+        rows.append(
+            {
+                "decision": decision,
+                "phase_label": str(value.get("phase_label") or ""),
+                "reason": _bounded_text(reason, limit=320),
+            }
+        )
+    return rows[-12:]
+
+
+def _compacted_tool_trace(
+    messages: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    '''Keep a replay index of prior actions; artifacts remain re-readable.'''
+
+    rows: list[dict[str, Any]] = []
+    for message in messages:
+        if str(message.get("role") or "") != "tool":
+            continue
+        value = _json_object(message.get("content"))
+        if not value or str(value.get("kind") or "") != "tool_result":
+            continue
+        rows.append(
+            {
+                "tool_id": str(value.get("tool_id") or ""),
+                "status": str(value.get("status") or ""),
+                "summary": _bounded_text(value.get("summary") or "", limit=280),
+                "evidence_refs": _string_values(value.get("evidence_refs"))[:4],
+            }
+        )
+    return rows[-20:]
+
+
+def _compacted_failed_attempts(
+    messages: Iterable[Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    '''Retain non-success outcomes because they shape the next decision.'''
+
+    successful = {"success", "completed", "ok", "reused_prior_result"}
+    rows: list[dict[str, str]] = []
+    for message in messages:
+        if str(message.get("role") or "") != "tool":
+            continue
+        value = _json_object(message.get("content"))
+        if not value or str(value.get("status") or "") in successful:
+            continue
+        rows.append(
+            {
+                "tool_id": str(value.get("tool_id") or ""),
+                "status": str(value.get("status") or ""),
+                "summary": _bounded_text(value.get("summary") or "", limit=320),
+            }
+        )
+    return rows[-10:]
+
+
+def _json_object(value: Any) -> dict[str, Any]:
+    if not isinstance(value, str) or not value.lstrip().startswith("{"):
+        return {}
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return {}
+    return dict(parsed) if isinstance(parsed, Mapping) else {}
 
 
 def apply_host_subagent_message(
@@ -1534,12 +1585,20 @@ def apply_host_subagent_message(
 
 
 def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
+    tool_id = str(result.get("tool_id") or "")
+    model_output = _content_tool_output(tool_id, result)
     content = json.dumps(
         redact_secrets({
             "kind": "tool_result",
-            "tool_id": str(result.get("tool_id") or ""),
+            "tool_id": tool_id,
             "status": str(result.get("status") or ""),
             "summary": tool_result_summary(result),
+            **({"output": model_output} if model_output else {}),
+            **(
+                {"output_truncated": True}
+                if model_output.endswith(" ...[truncated]")
+                else {}
+            ),
             "evidence_refs": _string_values(result.get("evidence_refs"))[:8],
             "artifact_refs": dict(
                 list((result.get("artifact_refs") or {}).items())[:4]
@@ -1556,6 +1615,107 @@ def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
     if call_id:
         message["tool_call_id"] = call_id
     return message
+
+
+def _content_tool_output(
+    tool_id: str,
+    result: Mapping[str, Any],
+) -> str:
+    """Expose retrieved guidance/content instead of its one-line wrapper summary."""
+
+    limit = _MODEL_OUTPUT_TOOL_LIMITS.get(tool_id)
+    if not limit and tool_id.startswith("external_mcp:"):
+        limit = 6_000
+    if not limit:
+        return ""
+    payload = result.get("payload")
+    if payload in (None, "", {}, []):
+        return ""
+    rendered = json.dumps(
+        redact_secrets(payload),
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    )
+    return _bounded_text(rendered, limit=limit)
+
+
+def _merge_capability_result(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    """Retain model-selected guidance as durable working context.
+
+    A skill load used to survive only in a compact tool-result row.  Once the
+    transcript was compacted the selected procedure disappeared even though the
+    Agent had explicitly loaded it.  Skills are therefore equipment state until
+    the model unloads them, while knowledge/resource reads remain observations
+    in the transcript and evidence ledger.
+    """
+
+    tool_id = str(result.get("tool_id") or "")
+    arguments = result.get("request_arguments")
+    arguments = arguments if isinstance(arguments, Mapping) else {}
+    if tool_id == "skill_unload":
+        name = str(arguments.get("name") or arguments.get("skill") or "").strip()
+        if name:
+            state.loaded_skills.pop(name, None)
+        return
+    if tool_id != "skill_load":
+        return
+    if str(result.get("status") or "").lower() not in _TOOL_READ_COMPLETED_STATUSES:
+        return
+    document = _tool_payload_document(result.get("payload"))
+    skill = document.get("skill")
+    skill = skill if isinstance(skill, Mapping) else {}
+    name = str(
+        skill.get("name")
+        or arguments.get("name")
+        or arguments.get("skill")
+        or ""
+    ).strip()
+    if not name:
+        return
+    guidance = str(
+        document.get("guidance")
+        or skill.get("guidance")
+        or skill.get("body")
+        or skill.get("summary")
+        or tool_result_summary(result)
+    )
+    state.loaded_skills[name] = {
+        "name": name,
+        "path": str(skill.get("path") or ""),
+        "summary": _bounded_text(skill.get("summary") or "", limit=600),
+        "guidance": _bounded_text(
+            redact_secrets(guidance),
+            limit=_MAX_LOADED_SKILL_GUIDANCE_CHARS,
+        ),
+        "loaded_at_turn": state.turn_index,
+    }
+    if len(state.loaded_skills) > _MAX_LOADED_SKILLS:
+        state.loaded_skills = dict(
+            list(state.loaded_skills.items())[-_MAX_LOADED_SKILLS:]
+        )
+
+
+def _tool_payload_document(payload: Any) -> dict[str, Any]:
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            return {}
+    if not isinstance(payload, Mapping):
+        return {}
+    if str(payload.get("type") or "") == "skill_load_result" or isinstance(
+        payload.get("skill"), Mapping
+    ):
+        return dict(payload)
+    for key in ("result", "stdout", "output", "payload", "json_value"):
+        nested = _tool_payload_document(payload.get(key))
+        if nested:
+            return nested
+    return {}
 
 
 def _merge_subagent_result(
@@ -1763,6 +1923,11 @@ def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(result.get("artifact_refs"), Mapping)
         else {}
     )
+    loaded_skill = (
+        _skill_load_audit(result)
+        if str(result.get("tool_id") or "") == "skill_load"
+        else {}
+    )
     return {
         "call_id": str(result.get("call_id") or ""),
         "tool_id": str(result.get("tool_id") or ""),
@@ -1775,6 +1940,7 @@ def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         "turn_index": _non_negative_int(result.get("turn_index")),
         "duration_ms": _non_negative_int(result.get("duration_ms")),
         "error": str(result.get("error") or "")[:600],
+        **({"loaded_skill": loaded_skill} if loaded_skill else {}),
         **(
             {
                 "reused_from_call_id": str(
@@ -1784,6 +1950,29 @@ def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
             if result.get("reused_from_call_id")
             else {}
         ),
+    }
+
+
+def _skill_load_audit(result: Mapping[str, Any]) -> dict[str, Any]:
+    if str(result.get("status") or "").lower() not in _TOOL_READ_COMPLETED_STATUSES:
+        return {}
+    document = _tool_payload_document(result.get("payload"))
+    skill = document.get("skill")
+    skill = skill if isinstance(skill, Mapping) else {}
+    body = str(
+        document.get("guidance")
+        or skill.get("guidance")
+        or skill.get("body")
+        or ""
+    )
+    if not body:
+        return {}
+    return {
+        "name": str(skill.get("name") or ""),
+        "path": str(skill.get("path") or ""),
+        "body_chars": len(body),
+        "body_tokens_estimate": max(1, (len(body) + 3) // 4),
+        "body_sha": hashlib.sha256(body.encode("utf-8")).hexdigest()[:16],
     }
 
 
@@ -2403,12 +2592,14 @@ def validate_agent_decision_turn(
     hypothesis_updates = list(turn.get("hypothesis_updates") or ())
     obligation_updates = list(turn.get("obligation_updates") or ())
     memory_updates = list(turn.get("memory_updates") or ())
+    source_usage_updates = list(turn.get("source_usage") or ())
     if any(
         len(rows) > _MAX_UPDATES_PER_TURN
         for rows in (
             hypothesis_updates,
             obligation_updates,
             memory_updates,
+            source_usage_updates,
         )
     ):
         raise ValueError("too_many_state_updates_in_one_turn")
@@ -2443,6 +2634,60 @@ def validate_agent_decision_turn(
         else:
             update.hypotheses[existing_index] = normalized
     ensure_hypothesis_obligations(update)
+    for index, row in enumerate(source_usage_updates):
+        if not isinstance(row, Mapping):
+            raise ValueError(f"source_usage_entry_must_be_object:{index}")
+        sources = [
+            str(item).strip().lower()
+            for item in (
+                row.get("sources")
+                if isinstance(row.get("sources"), (list, tuple))
+                else [row.get("source")]
+            )
+            if str(item).strip()
+        ]
+        unknown = [item for item in sources if item not in _SOURCE_KINDS]
+        if unknown:
+            raise ValueError(
+                "source_usage_unknown_kind:" + ",".join(sorted(set(unknown)))
+            )
+        normalized = {
+            "claim_id": _bounded_text(
+                str(
+                    row.get("claim_id")
+                    or row.get("channel_id")
+                    or row.get("finding_id")
+                    or ""
+                ),
+                limit=240,
+            ),
+            "class": _bounded_text(
+                str(row.get("class") or row.get("category") or ""),
+                limit=80,
+            ),
+            "sources": list(dict.fromkeys(sources)),
+            "query": _bounded_text(
+                str(row.get("query") or row.get("lookup") or ""),
+                limit=240,
+            ),
+            "outcome": _bounded_text(
+                str(row.get("outcome") or row.get("result") or ""),
+                limit=320,
+            ),
+            "no_source_reason": _bounded_text(
+                str(row.get("no_source_reason") or ""),
+                limit=320,
+            ),
+            "turn_index": update.turn_index,
+        }
+        if any(normalized[key] for key in ("claim_id", "sources", "no_source_reason")):
+            update.source_usage.append(normalized)
+    update.source_usage = list(
+        {
+            json.dumps(row, ensure_ascii=False, sort_keys=True): row
+            for row in update.source_usage
+        }.values()
+    )[-_MAX_SOURCE_USAGE_ROWS:]
     for row in obligation_updates:
         if not isinstance(row, dict):
             continue

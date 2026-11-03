@@ -124,6 +124,12 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
                     else unloaded
                 )
                 bucket.append(name or f"<{tool_id}>")
+                loaded_skill = item.get("loaded_skill")
+                if isinstance(loaded_skill, Mapping):
+                    body_tokens_loaded += max(
+                        0,
+                        int(loaded_skill.get("body_tokens_estimate") or 0),
+                    )
             continue
         if event_type not in {
             "agent_runtime.tool_call_completed",

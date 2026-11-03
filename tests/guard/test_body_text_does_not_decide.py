@@ -67,6 +67,9 @@ TRIAGED: dict[str, str] = {
     "services/agent-framework/netsec_agent_framework/agent_execution.py:operator": "parse",
     "services/agent-framework/netsec_agent_framework/agent_execution.py:runtime": "parse",
     "services/api/netsec_control_plane/app.py:://": "parse",
+    # CVSS is the report's own structured notation, not a conclusion inferred
+    # from target-controlled page text.
+    "services/api/netsec_control_plane/app.py:CVSS:": "parse",
     "services/api/netsec_control_plane/app.py:prepare_host_runs": "input",
     # Which host a unit or an asset value stands for: the same "is this a URI" reading the
     # other `://` sites are triaged as, not a conclusion about the target.

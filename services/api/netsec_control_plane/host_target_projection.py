@@ -124,6 +124,15 @@ class HostTargetSubagentProjection(BaseModel):
     obligation_id: str = ""
 
 
+class HostTargetLoadedSkillProjection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    path: str = ""
+    summary: str = ""
+    loaded_at_turn: int = 0
+
+
 class HostTargetBudgetProjection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -158,6 +167,7 @@ class HostTargetSessionProjection(BaseModel):
     evidence: tuple[HostTargetEvidenceProjection, ...] = Field(default_factory=tuple)
     experiments: tuple[HostTargetExperimentProjection, ...] = Field(default_factory=tuple)
     subagents: tuple[HostTargetSubagentProjection, ...] = Field(default_factory=tuple)
+    loaded_skills: tuple[HostTargetLoadedSkillProjection, ...] = Field(default_factory=tuple)
     budget: HostTargetBudgetProjection = Field(default_factory=HostTargetBudgetProjection)
     gaps: tuple[str, ...] = Field(default_factory=tuple)
 
@@ -263,9 +273,31 @@ def build_host_target_session_projection(
         evidence=evidence,
         experiments=experiments,
         subagents=subagents,
+        loaded_skills=_loaded_skills(loop_state),
         budget=budget,
         gaps=gaps,
     )
+
+
+def _loaded_skills(state: Any) -> tuple[HostTargetLoadedSkillProjection, ...]:
+    if state is None:
+        return ()
+    rows: list[HostTargetLoadedSkillProjection] = []
+    for raw in list(state.loaded_skills.values())[:8]:
+        if not isinstance(raw, Mapping):
+            continue
+        name = str(raw.get("name") or "").strip()
+        if not name:
+            continue
+        rows.append(
+            HostTargetLoadedSkillProjection(
+                name=name,
+                path=str(raw.get("path") or "")[:500],
+                summary=str(raw.get("summary") or "")[:800],
+                loaded_at_turn=max(0, int(raw.get("loaded_at_turn") or 0)),
+            )
+        )
+    return tuple(rows)
 
 
 def _host_target(host_run: Any) -> str:

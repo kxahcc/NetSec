@@ -50,6 +50,10 @@ INVARIANT_INSTRUCTION_SOURCES = (
 #: The role-scoped brief: the tools it names depend on the role and phase it is built for, so
 #: the rule is reachability for that role rather than residence.
 ROLE_BRIEF_SOURCE = ("services/api/netsec_control_plane/app_helpers.py", "_build_agent_prompt_brief")
+HOST_TARGET_POLICY_SOURCE = (
+    "services/agent-framework/netsec_agent_framework/host_target_context.py",
+    "_SYSTEM_POLICY",
+)
 
 _WORD = re.compile(r"\b[a-z][a-z0-9_]{2,40}\b")
 
@@ -83,6 +87,38 @@ def _named_tool_ids(source: tuple[str, str]) -> tuple[str, ...]:
         if token in known
     }
     return tuple(sorted(named))
+
+
+def _constant_named_tool_ids(source: tuple[str, str]) -> tuple[str, ...]:
+    path, constant = source
+    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
+    values: list[str] = []
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == constant
+            for target in node.targets
+        ):
+            continue
+        values = [
+            child.value
+            for child in ast.walk(node.value)
+            if isinstance(child, ast.Constant) and isinstance(child.value, str)
+        ]
+        break
+    assert values, f"{path}::{constant} moved; update this guard with it"
+    known = _registered_tool_ids()
+    return tuple(
+        sorted(
+            {
+                token
+                for text in values
+                for token in _WORD.findall(text)
+                if token in known
+            }
+        )
+    )
 
 
 def _resident_payload_ids(role: str, *, starting_kit_ids: tuple[str, ...] | None = None) -> set[str]:
@@ -153,6 +189,17 @@ def test_the_role_brief_only_names_tools_the_role_can_reach() -> None:
     for role in RUNNER_ROLES:
         missing = sorted(set(named) - _role_catalog_ids(role))
         assert missing == [], f"the prompt brief names {missing}, which the {role} catalog drops"
+
+
+def test_host_target_policy_only_names_tools_its_payload_holds() -> None:
+    named = _constant_named_tool_ids(HOST_TARGET_POLICY_SOURCE)
+    assert named, "the Host target policy names no registered tool -- guard source is wrong"
+    held = _resident_payload_ids("host_pentest")
+    missing = sorted(set(named) - held)
+    assert missing == [], (
+        "the persistent Host target policy names tools its direct payload does not hold: "
+        + ", ".join(missing)
+    )
 
 
 def test_the_check_notices_a_tool_the_payload_drops(monkeypatch) -> None:
