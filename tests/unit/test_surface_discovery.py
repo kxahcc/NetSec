@@ -105,3 +105,24 @@ def test_json_escaped_html_does_not_create_quote_shaped_surface_objects() -> Non
     assert "http://target.test/vulnerabilities/upload/" in endpoints
     assert "uploaded" in names
     assert not any("\\" in value or '"' in value for value in endpoints | names)
+
+
+def test_local_artifact_paths_do_not_become_target_endpoints() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "kali_bash_exec",
+            "status": "success",
+            "request_arguments": {"command": "curl http://target.test/"},
+            "evidence_refs": ["ev-local-path"],
+            "payload": {
+                "output": (
+                    'artifact="/home/kali/netsec/artifacts/runs/aw-host_pentest/'
+                    'evidence/000001.curl_http_probe.stdout.txt"'
+                )
+            },
+        },
+        target="http://target.test/",
+    )
+
+    assert found["discovered_endpoints"] == []
+    assert found["discovered_input_points"] == []

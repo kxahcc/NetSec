@@ -57,6 +57,16 @@ _URL_RE = re.compile(r"https?://[^\s'\"<>(){}\[\],;|\\]+", re.IGNORECASE)
 _QUOTED_ROUTE_RE = re.compile(
     r"""[\"']((?:\.?\.?/)[A-Za-z0-9_~!$&()*+,;=:@%?./-]{1,300})[\"']"""
 )
+_LOCAL_ARTIFACT_PATH_RE = re.compile(
+    r"^/(?:home|Users)/[^/]+/(?:netsec|\.codex|AppData)/",
+    re.IGNORECASE,
+)
+_LOCAL_ARTIFACT_MARKERS = (
+    "/artifacts/runs/",
+    "/runtime/host-runs/",
+    "/runtime/evidence/",
+    "/knowledge/objects/",
+)
 _SUCCESS_STATUSES = frozenset({"success", "succeeded", "completed", "ok"})
 _NON_INPUT_CONTROL_TYPES = frozenset({"submit", "button", "image", "reset"})
 _SESSION_END_PATH_NAMES = frozenset({"logout", "signout", "logoff", "sign-out", "log-out"})
@@ -121,6 +131,23 @@ def _canonical_endpoint(value: str, *, base_url: str = "") -> str:
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return ""
     return urlunparse((parsed.scheme, parsed.netloc, parsed.path or "/", "", "", ""))
+
+
+def _is_local_artifact_reference(value: str) -> bool:
+    """Reject control-plane filesystem paths that appear inside tool plumbing.
+
+    Shell results often include absolute artifact paths such as
+    ``/home/kali/netsec/artifacts/runs/...``.  Resolving those against the
+    target turns local storage into fake same-origin endpoints and corrupts the
+    coverage ledger.  They are evidence handles, never target URLs.
+    """
+
+    text = str(value or "").strip().strip("\"'").replace("\\/", "/")
+    if not text.startswith("/"):
+        return False
+    return bool(_LOCAL_ARTIFACT_PATH_RE.match(text)) and any(
+        marker in text for marker in _LOCAL_ARTIFACT_MARKERS
+    )
 
 
 def _is_static_path(value: str) -> bool:
@@ -243,6 +270,8 @@ def discover_surface_observations(
     for raw in raw_links:
         text_value = str(raw or "").strip().strip("\"'").rstrip(".,:;")
         if any(marker in text_value for marker in ("{{", "}}", "...", "${")):
+            continue
+        if _is_local_artifact_reference(text_value):
             continue
         parsed = urlparse(text_value)
         if parsed.scheme.lower() in _IGNORED_SCHEMES:
