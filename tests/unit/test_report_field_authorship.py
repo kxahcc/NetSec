@@ -182,3 +182,15 @@ def test_the_shipped_metric_reports_the_same_authorship() -> None:
     assert "summarize_report_field_authorship" in source
     assert "report_field_authored_by" in source
     assert "report_fields_from_platform_count" in source
+
+
+def test_ledger_only_rows_are_enriched_after_the_ledger_adds_them() -> None:
+    import inspect
+
+    source = inspect.getsource(reporting.build_engagement_report)
+    ledger_rows_at = source.index("*_rows_for_ledger_only_claims")
+    report_fields_at = source.rindex(
+        "_enrich_host_validation_with_model_report_fields"
+    )
+
+    assert report_fields_at > ledger_rows_at

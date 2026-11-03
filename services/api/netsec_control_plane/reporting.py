@@ -1011,10 +1011,6 @@ def build_engagement_report(
             host_validation_findings,
             workspace_validation_findings,
         )
-    host_validation_findings = _enrich_host_validation_with_model_report_fields(
-        host_validation_findings,
-        events,
-    )
     # Backfill empty targets on confirmed host findings from their bound tool
     # evidence URLs, so candidate/confirmed dedupe by (category family, URL)
     # works even when the model ref id carries no target.
@@ -1047,6 +1043,15 @@ def build_engagement_report(
     )
     host_validation_findings = _dedupe_host_validation_findings(
         host_validation_findings
+    )
+    # Ledger-only rows are synthesized from accepted claims *after* producer
+    # rows are assembled.  Inject the claimant's model-authored report_fields
+    # only after that synthesis and final de-duplication, otherwise every row
+    # whose authoritative identity came from the ledger loses severity, impact,
+    # PoC, remediation and CVSS even though the claim carried them.
+    host_validation_findings = _enrich_host_validation_with_model_report_fields(
+        host_validation_findings,
+        events,
     )
     # Report/ledger consistency (ledger R10) is computed once, here, so the
     # section and the metrics cannot disagree with each other.
