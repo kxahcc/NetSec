@@ -73,7 +73,11 @@ from .tool_capabilities import (
     stable_tool_catalog_enabled,
 )
 from .worker_pool_runner import StopRequestedCancellation, UrlLibJsonHttpClient
-from .host_target_worker import complete_host_target_session, run_host_target_session
+from .host_target_worker import (
+    complete_host_target_session,
+    host_target_loop_paths,
+    run_host_target_session,
+)
 from .runner_tool_mixins import _Stage1PrioritisationToolMixin, _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CanaryToolMixin, _RunHistoryToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
 from .runner_helpers import (
     AGENT_GRAPH_TOOL_IDS,
@@ -7343,6 +7347,12 @@ def _report_task_failure(
                 )
             except Exception:  # noqa: BLE001 - worker-report commit is best-effort per task.
                 pass
+    _finalize_host_target_after_worker_failure(
+        client,
+        config,
+        task=task,
+        reason=summary,
+    )
     return AgentWorkerTaskSummary(
         task_id=task_id,
         agent_role=str(task.get("agent_role") or ""),
@@ -7365,6 +7375,47 @@ def _report_task_failure(
         conversation_id=str(task.get("conversation_id") or ""),
         graph_run_id=str(task.get("graph_run_id") or ""),
     )
+
+
+def _finalize_host_target_after_worker_failure(
+    client: JsonHttpClient,
+    config: AgentWorkerRunnerConfig,
+    *,
+    task: Mapping[str, Any],
+    reason: str,
+) -> None:
+    """Close the Host run when its persistent target task fails before completing."""
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), Mapping) else {}
+    run_id = str(task.get("host_run_id") or "")
+    if not run_id or not bool(metadata.get("host_target_loop")):
+        return
+    state_path, _checkpoint_path, complete_path = host_target_loop_paths(
+        config.engagement_id,
+        run_id,
+    )
+    try:
+        payload = client.get_json(state_path)
+        state = payload.get("state") if isinstance(payload, Mapping) else None
+        if not isinstance(state, Mapping):
+            return
+        terminal_state = dict(state)
+        terminal_state["terminal_status"] = "failed"
+        terminal_state["loop_condition"] = ""
+        client.post_json(
+            complete_path,
+            {
+                "status": "failed",
+                "reason": reason[:1200],
+                "state": terminal_state,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - the task failure remains authoritative.
+        print(
+            "[worker] Host run failure reconciliation failed: "
+            f"{type(exc).__name__}: {exc}",
+            flush=True,
+        )
 
 
 
