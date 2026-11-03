@@ -654,6 +654,7 @@ class HostTargetLoopRunner:
             raise ValueError("claim_judge_did_not_cover_every_submission")
         update.claim_submissions = []
         update.loop_condition = ""
+        _synchronize_coverage_guidance(update)
         self._remember(update)
         self.cancellation.raise_if_cancelled()
         self._save_checkpoint(update, VERIFY_CLAIMS)
@@ -2506,6 +2507,56 @@ def unresolved_coverage_requirements(
     return unresolved
 
 
+def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
+    """Derive live coverage readings from typed applicability and verdict state."""
+
+    guidance = dict(state.coverage_gaps)
+    reviewed = {
+        (
+            str(row.get("endpoint") or "").strip(),
+            str(row.get("method") or "GET").strip().upper(),
+            str(row.get("location") or "").strip().lower(),
+            str(row.get("name") or "").strip(),
+        )
+        for row in state.applicability_records
+        if isinstance(row, Mapping)
+    }
+    remaining_units: list[dict[str, Any]] = []
+    for raw in guidance.get("unreviewed_units") or ():
+        if not isinstance(raw, Mapping):
+            continue
+        key = (
+            str(raw.get("endpoint") or "").strip(),
+            str(raw.get("method") or "GET").strip().upper(),
+            str(raw.get("location") or "").strip().lower(),
+            str(raw.get("name") or "").strip(),
+        )
+        if not all(key) or key not in reviewed:
+            remaining_units.append(dict(raw))
+    guidance["unreviewed_units"] = remaining_units[:40]
+    guidance["unreviewed_unit_count"] = len(remaining_units)
+
+    objective = state.objective_scope if isinstance(state.objective_scope, Mapping) else {}
+    non_claim_classes = {
+        str(item or "").strip().lower().replace("-", "_")
+        for item in objective.get("non_claim_classes") or ()
+    }
+    non_claim_classes.update(
+        {"coverage", "target_review", "unclassified", "unknown"}
+    )
+    accepted_classes = {
+        str(row.get("claim_class") or "").strip().lower().replace("-", "_")
+        for row in state.obligations.values()
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").strip().lower() == "accepted"
+        and str(row.get("claim_class") or "").strip()
+        and str(row.get("claim_class") or "").strip().lower().replace("-", "_")
+        not in non_claim_classes
+    }
+    guidance["claimed_class_count"] = len(accepted_classes)
+    state.coverage_gaps = guidance
+
+
 def unreviewed_applicability_units(
     state: HostTargetLoopState,
 ) -> list[dict[str, Any]]:
@@ -2784,6 +2835,7 @@ def validate_agent_decision_turn(
                 )
             ] = row
         update.applicability_records = list(merged.values())[-64:]
+    _synchronize_coverage_guidance(update)
     update.hypotheses = update.hypotheses[-_MAX_HYPOTHESES:]
     update.memory = update.memory[-_MAX_MEMORY_ITEMS:]
     update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]

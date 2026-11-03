@@ -19,6 +19,7 @@ from netsec_agent_framework import AgentIntakeRoute, AgentIntakeTargetHint, LLMI
 from .engagements import EngagementCreateRequest, target_shape_problems, target_shape_warnings
 from .localization import ResponseLanguage, response_language_instruction
 from .model_config import ModelAgentRole, RoleModelProviderStatus
+from .objective_scope import ObjectiveScope
 
 
 OperatorStartPhase = Literal[
@@ -1493,6 +1494,16 @@ def _operator_objectives(request: OperatorIntakeRequest, intake_route: AgentInta
     silently falling back to an unrestricted objective set.
     """
 
+    explicit = " ".join(request.objectives.split())
+    message = " ".join(request.message.split())
+    explicit_scope = ObjectiveScope.parse(explicit)
+    # A generic "complete a full assessment" objective must not erase concrete
+    # classes named in the operator's message. A genuinely explicit objective
+    # such as "only validate CSRF; do not test other classes" still wins.
+    if explicit and not explicit_scope.explicit:
+        message_scope = ObjectiveScope.parse(message)
+        if message_scope.explicit:
+            return message[:4000].rstrip()
     for value in (request.objectives, intake_route.normalized_goal, request.message):
         normalized = " ".join(value.split())
         if normalized:

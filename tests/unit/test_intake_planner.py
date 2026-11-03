@@ -112,6 +112,29 @@ def test_explicit_objective_takes_precedence_over_message_goal() -> None:
     assert l2_required_categories(plan.engagement_request.objectives) == {"csrf"}
 
 
+def test_generic_explicit_objective_does_not_erase_message_classes() -> None:
+    message = (
+        "覆盖 SQLi、命令注入、文件上传、文件包含、XSS、CSRF 等适用类别。"
+    )
+    plan = build_operator_intake_plan(
+        OperatorIntakeRequest(
+            message=message,
+            objectives="完成授权目标的 Web 漏洞发现和证据验证。",
+            response_language="zh-CN",
+        )
+    )
+
+    assert plan.engagement_request.objectives == message
+    assert l2_required_categories(plan.engagement_request.objectives) == {
+        "sql_injection",
+        "command_injection",
+        "file_upload",
+        "path_traversal",
+        "xss",
+        "csrf",
+    }
+
+
 def test_excluded_classes_do_not_become_required_categories() -> None:
     objectives = (
         "Prove SQL injection with traceable evidence. "
