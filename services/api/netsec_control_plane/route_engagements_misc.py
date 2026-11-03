@@ -1665,9 +1665,17 @@ def register_engagement_misc_routes(
             engagement_id,
             mission_id=mission_id,
         )
+        persisted_entries = active_channel_journal_store.list(engagement_id)
+        if mission_id:
+            host_channel_ids = {entry.channel_id for entry in host_entries}
+            persisted_entries = tuple(
+                entry
+                for entry in persisted_entries
+                if entry.channel_id in host_channel_ids
+            )
         result = build_channel_graph(
             channel_entries=merge_channel_entries(
-                active_channel_journal_store.list(engagement_id),
+                persisted_entries,
                 host_entries,
             ),
             attack_chains=chains,

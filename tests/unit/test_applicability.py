@@ -17,6 +17,7 @@ from netsec_control_plane.applicability import (
     record_from_item,
     summarize_applicability,
 )
+from netsec_control_plane.agent_worker_runner import _note_unreviewed_applicability
 from netsec_control_plane.judgement_ledger import ledger_from_events, summarize
 from netsec_control_plane.runner_helpers import _normalized_applicability_records
 
@@ -41,6 +42,68 @@ def test_unreviewed_units_stay_visible_as_not_attempted() -> None:
     assert summary["unreviewed_unit_count"] == 2
     assert summary["zero_model_units_run"] is True, "no model participation is an alert"
     assert all(MISSING_APPLICABILITY_UNREVIEWED in record.missing for record in records)
+
+
+def test_completed_coverage_turn_gets_one_applicability_repair_ask() -> None:
+    task = {
+        "metadata": {
+            "stage_guidance": {
+                "workbench": {
+                    "coverage_gaps": {
+                        "unreviewed_units": UNITS,
+                        "unreviewed_unit_count": 2,
+                    }
+                }
+            }
+        }
+    }
+    normalized = _note_unreviewed_applicability(
+        {"status": "completed", "summary": "surface mapped"},
+        task=task,
+    )
+
+    assert normalized["failure_attribution"]["category"] == "structured_output_invalid"
+    assert normalized["failure_attribution"]["blockers"] == [
+        "applicability_records_missing:2"
+    ]
+
+
+def test_applicability_repair_ask_accepts_the_model_s_own_judgements() -> None:
+    task = {
+        "metadata": {
+            "stage_guidance": {
+                "workbench": {
+                    "coverage_gaps": {
+                        "unreviewed_units": UNITS,
+                        "unreviewed_unit_count": 2,
+                    }
+                }
+            }
+        }
+    }
+    normalized = _note_unreviewed_applicability(
+        {
+            "status": "completed",
+            "summary": "surface mapped",
+            "metadata": {
+                "applicability_records": [
+                    {
+                        **UNITS[0],
+                        "classes": ["sqli"],
+                        "basis": ["ev:1"],
+                    },
+                    {
+                        **UNITS[1],
+                        "classes": ["file_upload"],
+                        "basis": ["ev:2"],
+                    },
+                ]
+            },
+        },
+        task=task,
+    )
+
+    assert "failure_attribution" not in normalized
 
 
 def test_model_record_supersedes_the_floor_and_counts_as_authored() -> None:

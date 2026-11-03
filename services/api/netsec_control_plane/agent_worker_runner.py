@@ -3575,6 +3575,7 @@ def _run_claimed_task_impl(
                 and not _declares_source_usage(normalized)
             ):
                 normalized = _note_source_attribution_missing(normalized, source_tools_used)
+            normalized = _note_unreviewed_applicability(normalized, task=task)
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             # Strix/LangGraph 对齐：模型不允许以 deferred 收尾。需要人工 →
             # blocked（interrupt 语义）；否则给结论推进（completed unresolved）
@@ -7665,6 +7666,80 @@ def _note_source_attribution_missing(
         marker = f"source_attribution_missing:{tool}"
         if marker not in blockers:
             blockers.append(marker)
+    attribution["category"] = "structured_output_invalid"
+    attribution["blockers"] = blockers
+    normalized["failure_attribution"] = attribution
+    return normalized
+
+
+def _note_unreviewed_applicability(
+    normalized: dict[str, Any],
+    *,
+    task: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Ask one bounded repair turn for model-owned applicability judgements."""
+
+    if str(normalized.get("status") or "").strip().lower() != "completed":
+        return normalized
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), Mapping) else {}
+    guidance = metadata.get("stage_guidance") or metadata.get("host_stage_guidance")
+    if not isinstance(guidance, Mapping):
+        return normalized
+    workbench = guidance.get("workbench")
+    gaps = workbench.get("coverage_gaps") if isinstance(workbench, Mapping) else None
+    if not isinstance(gaps, Mapping):
+        return normalized
+    units = [
+        row
+        for row in (gaps.get("unreviewed_units") or ())
+        if isinstance(row, Mapping)
+    ]
+    if not units:
+        return normalized
+    normalized_metadata = (
+        normalized.get("metadata")
+        if isinstance(normalized.get("metadata"), dict)
+        else {}
+    )
+    provided = {
+        (
+            str(row.get("endpoint") or ""),
+            str(row.get("method") or "GET").upper(),
+            str(row.get("location") or "").strip().lower(),
+            str(row.get("name") or ""),
+        )
+        for row in (normalized_metadata.get("applicability_records") or ())
+        if isinstance(row, Mapping)
+    }
+    missing = [
+        unit
+        for unit in units
+        if (
+            str(unit.get("endpoint") or ""),
+            str(unit.get("method") or "GET").upper(),
+            str(unit.get("location") or "").strip().lower(),
+            str(unit.get("name") or ""),
+        )
+        not in provided
+    ]
+    if not missing:
+        return normalized
+    existing = normalized.get("failure_attribution")
+    attribution = dict(existing) if isinstance(existing, dict) else {}
+    if str(attribution.get("category") or "").strip() not in {
+        "",
+        "structured_output_invalid",
+        "no_progress",
+    }:
+        return normalized
+    blockers = [
+        str(item)
+        for item in (attribution.get("blockers") or ())
+        if str(item).strip()
+    ]
+    marker = f"applicability_records_missing:{len(missing)}"
+    if marker not in blockers:
+        blockers.append(marker)
     attribution["category"] = "structured_output_invalid"
     attribution["blockers"] = blockers
     normalized["failure_attribution"] = attribution
