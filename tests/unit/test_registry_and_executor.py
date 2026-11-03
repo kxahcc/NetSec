@@ -290,6 +290,7 @@ def test_tool_registry_exports_strict_semantic_json_schema() -> None:
     nmap = schemas["nmap_scan"]
     fscan = schemas["fscan_intranet_enum"]["parameters"]
     knowledge = schemas["knowledge_get_chunk"]["parameters"]
+    curl = schemas["curl_http_probe"]["parameters"]
     assert nmap["parameters"]["additionalProperties"] is False
     assert nmap["parameters"]["properties"]["scan_profile"]["enum"] == [
         "host_discovery",
@@ -306,6 +307,11 @@ def test_tool_registry_exports_strict_semantic_json_schema() -> None:
     assert {"source_id", "version", "chunk_id"}.issubset(knowledge["required"])
     assert "scan_profile" not in nmap["parameters"]["required"]
     assert nmap["parameters"]["properties"]["scan_profile"]["x-context-injectable"] is True
+    # ``optional_object`` used to be exported as a JSON string.  The model then
+    # followed the false schema and sent serialized JSON, while the executor
+    # correctly required an object for multipart_file.
+    assert curl["properties"]["multipart_file"]["type"] == "object"
+    assert "name (or field)" in curl["properties"]["multipart_file"]["description"]
 
 
 def test_metasploit_argument_normalizer_drops_bad_rhost_and_bind_lhost() -> None:

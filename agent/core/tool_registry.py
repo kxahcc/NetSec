@@ -104,6 +104,11 @@ ARGUMENT_DESCRIPTIONS: dict[str, str] = {
     "extra_args": "Additional argv tokens supported by the underlying binary. They remain subject to dynamic policy review.",
     "password_ref": "Reference to a configured secret. Literal secret values should not be placed in tool calls.",
     "credential_id": "Credential candidate reference produced by the credential planning service.",
+    "multipart_fields": "Object map of additional multipart form fields to string values.",
+    "multipart_file": (
+        "Object describing one file part. Use string fields name (or field), filename, "
+        "content, and optional content_type; the file body must be inline content."
+    ),
     "evidence_goal": "Concrete observation or state change that this call is expected to prove.",
     "query": "Search query derived from the current Agent task state.",
     "timeout_seconds": (
@@ -801,7 +806,12 @@ def _argument_schema(name: str, spec: Any) -> dict[str, Any]:
 
 
 def _semantic_json_type(name: str, semantic_type: str) -> str:
-    if name in {"headers", "options", "extra_options", "filters", "env"} or "map" in semantic_type or "dict" in semantic_type:
+    if (
+        name in {"headers", "options", "extra_options", "filters", "env"}
+        or "map" in semantic_type
+        or "dict" in semantic_type
+        or "object" in semantic_type
+    ):
         return "object"
     if name in {
         "ports",
