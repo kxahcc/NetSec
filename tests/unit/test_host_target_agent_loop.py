@@ -123,21 +123,28 @@ def test_agent_turn_records_capability_source_attribution() -> None:
     ]
 
 
-def test_unknown_capability_source_kind_is_repaired_before_execution() -> None:
-    with pytest.raises(ValueError, match="source_usage_unknown_kind"):
-        validate_agent_decision_turn(
-            _state(),
-            {
-                "decision": "execute_tools",
-                "source_usage": [
-                    {
-                        "claim_id": "obligation:custom",
-                        "sources": ["made_up_source"],
-                    }
-                ],
-                "tool_calls": [],
-            },
-        )
+def test_unknown_capability_source_kind_degrades_to_attribution_warning() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "source_usage": [
+                {
+                    "claim_id": "obligation:custom",
+                    "sources": ["made_up_source"],
+                }
+            ],
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item"},
+                }
+            ],
+        },
+    )
+
+    assert state.source_usage[0]["sources"] == []
+    assert "made_up_source" in state.source_usage[0]["no_source_reason"]
 
 
 def test_each_host_provider_request_extends_the_previous_append_only_prefix() -> None:

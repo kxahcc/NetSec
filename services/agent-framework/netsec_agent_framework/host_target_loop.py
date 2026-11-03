@@ -2647,9 +2647,12 @@ def validate_agent_decision_turn(
             if str(item).strip()
         ]
         unknown = [item for item in sources if item not in _SOURCE_KINDS]
-        if unknown:
-            raise ValueError(
-                "source_usage_unknown_kind:" + ",".join(sorted(set(unknown)))
+        known_sources = [item for item in sources if item in _SOURCE_KINDS]
+        no_source_reason = str(row.get("no_source_reason") or "").strip()
+        if unknown and not no_source_reason:
+            no_source_reason = (
+                "ignored_unknown_source_kinds:"
+                + ",".join(sorted(set(unknown)))
             )
         normalized = {
             "claim_id": _bounded_text(
@@ -2665,7 +2668,7 @@ def validate_agent_decision_turn(
                 str(row.get("class") or row.get("category") or ""),
                 limit=80,
             ),
-            "sources": list(dict.fromkeys(sources)),
+            "sources": list(dict.fromkeys(known_sources)),
             "query": _bounded_text(
                 str(row.get("query") or row.get("lookup") or ""),
                 limit=240,
@@ -2675,7 +2678,7 @@ def validate_agent_decision_turn(
                 limit=320,
             ),
             "no_source_reason": _bounded_text(
-                str(row.get("no_source_reason") or ""),
+                no_source_reason,
                 limit=320,
             ),
             "turn_index": update.turn_index,
