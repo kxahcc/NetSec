@@ -99,9 +99,21 @@ def host_target_obligation_projection(
     origin_counts: dict[str, int] = {}
     accepted_conclusions = 0
     accepted_facts = 0
+    session_status = str(
+        getattr(session_projection, "status", "") or ""
+    ).strip().lower()
     for item in getattr(session_projection, "obligations", ()) or ():
         status = str(getattr(item, "status", "") or "pending").strip().lower()
         terminal = status in terminal_statuses and status != "needs_evidence"
+        if not terminal and session_status in {
+            "failed",
+            "cancelled",
+            "budget_exhausted",
+        }:
+            # Open work is not "testing" after the one runner for this target
+            # has stopped. Keep it open for recovery/audit, but make the console
+            # read the interruption instead of showing a live-looking status.
+            status = "interrupted"
         claim_class = str(getattr(item, "claim_class", "") or "")
         claim_kind = str(getattr(item, "claim_kind", "") or "")
         evidence_refs = list(getattr(item, "evidence_refs", ()) or ())
@@ -120,7 +132,12 @@ def host_target_obligation_projection(
             "evidence_refs": evidence_refs,
             "evidence_ref_count": len(evidence_refs),
             "missing": missing,
-            "reason": str(getattr(item, "reason", "") or ""),
+            "reason": str(getattr(item, "reason", "") or "")
+            or (
+                f"host_session_{session_status}"
+                if status == "interrupted"
+                else ""
+            ),
             "origin": "hypothesis",
             "created_from": str(getattr(item, "claim_id", "") or ""),
             "hypothesis_id": (

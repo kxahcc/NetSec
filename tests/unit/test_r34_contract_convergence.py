@@ -194,6 +194,13 @@ def test_host_mission_obligation_projection_does_not_reuse_recon_rows() -> None:
     assert projection["summary"]["accepted_surface_fact_count"] == 0
     assert projection["host_target_session"]["status"] == "failed"
     assert all(not row["name"] for row in projection["obligations"])
+    assert {row["status"] for row in projection["obligations"]} == {
+        "interrupted"
+    }
+    assert all(
+        row["reason"] == "host_session_failed"
+        for row in projection["obligations"]
+    )
     assert {
         row["obligation_id"] for row in projection["obligations"]
     } == {

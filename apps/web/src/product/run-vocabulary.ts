@@ -32,6 +32,7 @@ const OBLIGATION_STATUS_LABELS: Record<string, string> = {
   testing: "obligations.status.testing",
   hypothesis: "obligations.status.hypothesis",
   open: "obligations.status.open",
+  interrupted: "obligations.status.interrupted",
 };
 
 /** Where an obligation came from: the mapping layer, an observation, a lead, a verdict. */
