@@ -1271,6 +1271,17 @@ def test_contract_repair_names_the_judge_owned_path() -> None:
     assert "submit_claims" in correction
 
 
+def test_contract_repair_explains_the_non_tool_terminal_paths() -> None:
+    correction = _contract_repair_correction(
+        "execute_tools requires at least one tool call"
+    )
+
+    assert "provider-native" in correction
+    assert "finish" in correction
+    assert "applicability_records" in correction
+    assert "empty tool batch" in correction
+
+
 def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() -> None:
     state, _condition = validate_agent_decision_turn(
         _state(

@@ -43,6 +43,15 @@ def _state(**updates) -> HostTargetLoopState:
     return HostTargetLoopState(**values)
 
 
+def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
+    prompt = HostTargetPromptAssembler()(_state())
+    policy = str(prompt.messages[0]["content"])
+
+    assert "only coverage/applicability dispositions" in policy
+    assert "Never return decision=execute_tools" in policy
+    assert "finish with those records" in policy
+
+
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
     assembler = HostTargetPromptAssembler()
     first = assembler(_state(phase_label="observe", turn_index=1))

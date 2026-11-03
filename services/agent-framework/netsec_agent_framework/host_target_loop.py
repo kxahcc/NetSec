@@ -1397,6 +1397,13 @@ def _contract_repair_correction(error: str) -> str:
             "settlement_deferrals entries with obligation_id, missing_evidence, and next_action "
             "before running more tools."
         )
+    if error.startswith("execute_tools requires at least one tool call"):
+        return (
+            "An execute_tools decision must include at least one concrete provider-native "
+            "tool call. If no target tool is needed, use submit_claims for ready evidence, "
+            "or use finish and include applicability_records/surface_review_records for "
+            "any coverage dispositions. Do not emit an empty tool batch."
+        )
     if "artifact_not_read" in error:
         return (
             "Read every cited artifact with resource_read, then submit the "
