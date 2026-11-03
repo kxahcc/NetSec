@@ -355,7 +355,7 @@ def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() 
     )
 
     assert report["compacted"] is True
-    assert report["ceiling_chars"] == 70_000
+    assert report["ceiling_chars"] == 50_000
     assert report["transcript_chars_after"] < report["transcript_chars_before"]
 
 

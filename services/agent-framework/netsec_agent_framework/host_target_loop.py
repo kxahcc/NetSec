@@ -1492,7 +1492,7 @@ def compact_host_target_transcript(
     """Compact a long target transcript once, preserving the durable workboard."""
 
     configured = int(state.budget.get("transcript_max_chars") or 0)
-    ceiling = max(8_000, int(max_chars or configured or 70_000))
+    ceiling = max(8_000, int(max_chars or configured or 50_000))
     transcript_chars = _transcript_chars(state.transcript)
     if transcript_chars <= ceiling:
         return state, {
