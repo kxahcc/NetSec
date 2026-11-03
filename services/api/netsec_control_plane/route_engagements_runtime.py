@@ -806,6 +806,11 @@ def register_engagement_agent_runtime_routes(
         source = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if source is None:
             raise ContractViolation(f"unknown agent runtime task {task_id}")
+        if _task_is_projection_only(source):
+            raise ContractViolation(
+                "projection-only tasks are read models and cannot be retried; "
+                "continue the real lane or wait for projection reconciliation"
+            )
         # F66 (I-B): a retry is a new task, so it may not be minted for a Host
         # run that is already terminal.  This is the path the watchdog used to
         # breed ``retry.report_writer.*`` generations on r21.

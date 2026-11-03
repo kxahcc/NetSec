@@ -97,6 +97,34 @@ def test_unused_projection_lane_stops_looking_pending_after_the_run_ends() -> No
     assert pending.status == "ready"
 
 
+def test_failed_projection_is_repaired_from_completed_real_lane() -> None:
+    tasks = (
+        _task(
+            "task.web.safe_validation.eng-1",
+            status="failed",
+            worker_kind="safe_validation",
+            agent_role="web_asset_intelligence",
+            projection=True,
+        ),
+        _task(
+            "resume.web_surface",
+            status="completed",
+            worker_kind="web_surface",
+            agent_role="web_asset_intelligence",
+        ),
+    )
+
+    by_id = {
+        task.task_id: task
+        for task in _reconcile_projection_lanes(tasks, engagement_terminal=False)
+    }
+    projection = by_id["task.web.safe_validation.eng-1"]
+
+    assert projection.status == "completed"
+    assert projection.metadata["satisfaction"] == "real_lane"
+    assert projection.metadata["satisfied_by"] == "resume.web_surface"
+
+
 def test_real_lanes_are_never_rewritten() -> None:
     tasks = (_task("task.knowledge.retriever.eng-1", status="ready", worker_kind="knowledge_retriever", agent_role="knowledge"),)
     (row,) = _reconcile_projection_lanes(tasks, engagement_terminal=True)
