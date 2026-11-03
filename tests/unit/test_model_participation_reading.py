@@ -227,3 +227,38 @@ def test_the_reading_does_not_double_count_a_report_snapshot() -> None:
     # The batch is read from the *last* generation-shaped payload, so a snapshot copy is
     # the same one decision -- not two.
     assert by_role["decide"] == {"model": 1, "platform": 0, "unattributed": 0}
+
+
+def test_host_decisions_are_attributed_to_their_model_author() -> None:
+    events = (
+        _event(
+            "host.agent_turn.completed",
+            {
+                "last_decision": {
+                    "decision": "execute_tools",
+                    "decided_by": "model",
+                    "hypothesis_update_count": 1,
+                    "tool_ids": ["curl_http_probe"],
+                }
+            },
+        ),
+        _event(
+            "host.evidence.judged",
+            {
+                "evidence_judgements": [
+                    {
+                        "claim_id": "obligation:host:1",
+                        "decided_by": "host_evidence_judge",
+                        "status": "accepted",
+                    }
+                ]
+            },
+        ),
+    )
+
+    by_role = collect_role_decisions(events)
+
+    assert by_role["enumerate"]["model"] == 1
+    assert by_role["decide"]["model"] == 1
+    assert by_role["prove"]["model"] == 1
+    assert by_role["verify"]["model"] == 1

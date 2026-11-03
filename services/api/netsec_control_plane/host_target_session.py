@@ -517,6 +517,7 @@ def host_target_event_payload(
         "visited_endpoint_count": len(set(state.visited_endpoints)),
         "surface_review_records": list(state.surface_review_records)[:64],
         "tool_shortlist": list(state.tool_shortlist)[:32],
+        "last_decision": dict(state.last_decision),
         "recent_results": recent_results,
         "context_metrics": state.context_metrics[-8:],
         "model_usage": dict(state.model_usage),

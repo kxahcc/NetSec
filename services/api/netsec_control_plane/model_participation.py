@@ -47,6 +47,8 @@ ROLE_ORDER: tuple[str, ...] = ("enumerate", "decide", "prove", "verify")
 _EXPERIMENT_EVENT = "agent_runtime.obligation_experiment"
 _JUDGEMENT_EVENT = "agent_runtime.evidence_judgement_recorded"
 _HYPOTHESES_EVENT = "agent_runtime.hypotheses_proposed"
+_HOST_TURN_EVENT = "host.agent_turn.completed"
+_HOST_JUDGEMENT_EVENT = "host.evidence.judged"
 
 #: Why a hypotheses round recorded that the model produced nothing.  These are the rounds
 #: where the model was the one being asked and the platform had to go on without it.  A
@@ -154,14 +156,30 @@ def collect_role_decisions(events: Iterable[Any]) -> dict[str, dict[str, int]]:
             counts["prove"][
                 _actor(plan.get("planned_by") if isinstance(plan, Mapping) else "")
             ] += 1
-        elif event_type == _JUDGEMENT_EVENT:
+        elif event_type == _HOST_TURN_EVENT:
+            decision = payload.get("last_decision")
+            if not isinstance(decision, Mapping) or not decision:
+                decision = metadata.get("host_model_decision")
+            if isinstance(decision, Mapping) and decision:
+                author = _actor(decision.get("decided_by"))
+                counts["decide"][author] += 1
+                if int(decision.get("hypothesis_update_count") or 0) > 0:
+                    counts["enumerate"][author] += 1
+                if decision.get("tool_ids"):
+                    counts["prove"][author] += 1
+        elif event_type in {_JUDGEMENT_EVENT, _HOST_JUDGEMENT_EVENT}:
             rows = payload.get("evidence_judgements")
             if isinstance(rows, (list, tuple)):
                 for row in rows:
                     if isinstance(row, Mapping) and str(row.get("claim_id") or "").startswith(
                         "obligation:"
                     ):
-                        counts["verify"][_actor(row.get("decided_by"))] += 1
+                        counts["verify"][
+                            _actor(
+                                row.get("decided_by"),
+                                model_tokens=("model", "host_evidence_judge"),
+                            )
+                        ] += 1
     return counts
 
 
@@ -198,7 +216,10 @@ def summarize_model_participation(events: Iterable[Any]) -> dict[str, Any]:
 
     authors_by_obligation: dict[str, list[str]] = {}
     for event in recorded:
-        if str(getattr(event, "event_type", "") or "") != _JUDGEMENT_EVENT:
+        if str(getattr(event, "event_type", "") or "") not in {
+            _JUDGEMENT_EVENT,
+            _HOST_JUDGEMENT_EVENT,
+        }:
             continue
         rows = _payload(event).get("evidence_judgements")
         if not isinstance(rows, (list, tuple)):
@@ -209,7 +230,12 @@ def summarize_model_participation(events: Iterable[Any]) -> dict[str, Any]:
             claim_id = str(row.get("claim_id") or "")
             if not claim_id.startswith("obligation:"):
                 continue
-            authors_by_obligation.setdefault(claim_id, []).append(_actor(row.get("decided_by")))
+            authors_by_obligation.setdefault(claim_id, []).append(
+                _actor(
+                    row.get("decided_by"),
+                    model_tokens=("model", "host_evidence_judge"),
+                )
+            )
 
     alarms = [
         f"{role}: the model decided nothing ({counts['platform']} platform decision(s))"

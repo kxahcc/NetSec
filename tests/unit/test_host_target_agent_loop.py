@@ -190,6 +190,62 @@ def test_unknown_capability_source_kind_degrades_to_attribution_warning() -> Non
     assert "made_up_source" in state.source_usage[0]["no_source_reason"]
 
 
+def test_finding_claim_requires_model_authored_report_fields() -> None:
+    state = _state(
+        obligations={
+            "obligation:finding": {
+                "id": "obligation:finding",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "claim": "The id parameter is SQL injectable.",
+                "target": "http://target.test/item",
+                "status": "testing",
+            }
+        }
+    )
+
+    with pytest.raises(ValueError, match="claim_report_fields_missing"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:finding",
+                        "evidence_refs": ["ev-proof"],
+                    }
+                ],
+            },
+        )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:finding",
+                    "evidence_refs": ["ev-proof"],
+                    "report_fields": {
+                        "title": "SQL injection in id",
+                        "risk_level": "high",
+                        "impact": "An authenticated attacker can read database rows.",
+                        "poc": "GET /item?id=1%27 HTTP/1.1",
+                        "remediation": "Use parameterized queries.",
+                        "impact_untrusted": "ignored",
+                    },
+                }
+            ],
+        },
+    )
+
+    fields = updated.obligations["obligation:finding"]["report_fields"]
+    assert fields["title"] == "SQL injection in id"
+    assert fields["risk_level"] == "high"
+    assert "impact_untrusted" not in fields
+    assert updated.claim_submissions[0]["report_fields"] == fields
+
+
 def test_each_provider_request_keeps_one_volatile_state_tail() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
@@ -1319,6 +1375,13 @@ def test_hypothesis_update_is_materialized_before_claim_validation() -> None:
                 {
                     "obligation_id": "obligation:hypothesis:hyp-sqli",
                     "evidence_refs": ["ev-control"],
+                    "report_fields": {
+                        "title": "SQL injection in id",
+                        "risk_level": "high",
+                        "impact": "An attacker can change SQL evaluation.",
+                        "poc": "GET /item?id=1%27 HTTP/1.1",
+                        "remediation": "Use parameterized queries.",
+                    },
                 },
             ],
         },

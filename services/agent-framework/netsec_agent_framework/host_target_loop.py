@@ -80,6 +80,24 @@ _PHASE_LABELS = frozenset(
 _SURFACE_REVIEW_DISPOSITIONS = frozenset(
     {"tested", "not_applicable", "blocked", "out_of_scope", "duplicate"}
 )
+_REPORT_FIELD_KEYS = (
+    "title",
+    "description",
+    "cwe",
+    "risk_level",
+    "cvss",
+    "impact",
+    "poc",
+    "repro",
+    "remediation",
+)
+_REQUIRED_FINDING_REPORT_FIELDS = (
+    "title",
+    "risk_level",
+    "impact",
+    "poc",
+    "remediation",
+)
 _TOOL_READ_COMPLETED_STATUSES = frozenset({"success", "completed", "ok"})
 _ARTIFACT_RESOURCE_PREFIX = "netsec://artifacts/"
 _EVIDENCE_RESOURCE_PREFIX = "netsec://evidence/"
@@ -143,6 +161,7 @@ class HostTargetLoopState(BaseModel):
     applicability_records: list[dict[str, Any]] = Field(default_factory=list)
     judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
     last_judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
+    last_decision: dict[str, Any] = Field(default_factory=dict)
     phase_label: str = "observe"
     turn_index: int = 0
     budget: dict[str, Any] = Field(default_factory=dict)
@@ -1335,6 +1354,15 @@ def _contract_repair_correction(error: str) -> str:
             "authorization-bypass or state-change class), or keep the observation "
             "as candidate context and resolve the separate target_review obligation."
         )
+    if error.startswith("claim_report_fields_missing:"):
+        return (
+            "A finding claim must carry the model-authored report_fields needed "
+            "for delivery: title, risk_level, impact, poc, and remediation. "
+            "Re-emit the same claim with report_fields; optional report_fields "
+            "are description, cwe, cvss, and repro. Put reproduction commands or "
+            "request pairs in poc, not platform prose. Evidence is still judged "
+            "independently and must not be invented."
+        )
     if "artifact_not_read" in error:
         return (
             "Read every cited artifact with resource_read, then submit the "
@@ -2427,6 +2455,31 @@ def _normalize_input_location(value: Any) -> str:
     }.get(location, location)
 
 
+def _normalize_report_fields(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    normalized: dict[str, Any] = {}
+    for key in _REPORT_FIELD_KEYS:
+        item = value.get(key)
+        if key == "cvss":
+            if isinstance(item, Mapping):
+                normalized[key] = {
+                    "score": item.get("score"),
+                    "vector": _bounded_text(item.get("vector") or "", limit=240),
+                }
+            elif item not in (None, ""):
+                normalized[key] = _bounded_text(item, limit=240)
+        elif isinstance(item, (int, float, bool)) or item is not None:
+            text = _bounded_text(item or "", limit=1600).strip()
+            if text:
+                normalized[key] = text
+    if str(normalized.get("risk_level") or "").strip().lower() == "severity":
+        normalized.pop("risk_level", None)
+    if "risk_level" in normalized:
+        normalized["risk_level"] = str(normalized["risk_level"]).strip().lower()
+    return normalized
+
+
 def _input_unit_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
     return (
         _canonical_endpoint(row.get("endpoint")),
@@ -3353,6 +3406,27 @@ def validate_agent_decision_turn(
                 )
             claim_obligations.add(obligation_id)
             obligation = update.obligations[obligation_id]
+            report_fields = _normalize_report_fields(
+                claim.get("report_fields") or claim.get("report")
+            )
+            claim["report_fields"] = report_fields
+            obligation_kind = str(
+                obligation.get("claim_kind")
+                or obligation.get("kind")
+                or ""
+            ).strip().lower()
+            if obligation_kind == "finding":
+                missing_report_fields = [
+                    field
+                    for field in _REQUIRED_FINDING_REPORT_FIELDS
+                    if not str(report_fields.get(field) or "").strip()
+                ]
+                if missing_report_fields:
+                    raise ValueError(
+                        "claim_report_fields_missing:"
+                        f"{obligation_id}:{','.join(missing_report_fields)}"
+                    )
+                obligation["report_fields"] = report_fields
             if (
                 str(obligation.get("status") or "")
                 in _JUDGE_ONLY_OBLIGATION_STATUSES
@@ -3429,6 +3503,39 @@ def validate_agent_decision_turn(
                     else {}
                 ),
             }
+    # Durable provenance for the model-authored decision.  The provider chooses
+    # every Host action; without this record the participation reader can only
+    # see older graph-level decisions and falsely reports that the platform
+    # decided the target session.
+    update.last_decision = {
+        "schema_version": "netsec.host_model_decision/1",
+        "decision": decision,
+        "decided_by": "model",
+        "phase_label": update.phase_label,
+        "turn_index": update.turn_index,
+        "reason": _bounded_text(turn.get("reason") or "", limit=600),
+        "tool_ids": [
+            str(call.get("tool_id") or "")
+            for call in update.pending_tool_calls
+            if str(call.get("tool_id") or "")
+        ],
+        "hypothesis_ids": [
+            str(row.get("id") or "")
+            for row in hypothesis_updates
+            if isinstance(row, Mapping)
+            if str(row.get("id") or "")
+        ],
+        "hypothesis_update_count": len(hypothesis_updates),
+        "claim_obligation_ids": [
+            str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or ""
+            )
+            for claim in update.claim_submissions
+            if str(claim.get("obligation_id") or claim.get("obligation_ref") or "")
+        ],
+    }
     prompt_metrics = turn.get("_host_target_prompt_metrics")
     if isinstance(prompt_metrics, Mapping):
         update.context_metrics.append(dict(prompt_metrics))

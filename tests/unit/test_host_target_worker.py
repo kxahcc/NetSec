@@ -1093,10 +1093,24 @@ def test_multiple_claims_are_judged_in_separate_bounded_calls(
                         {
                             "obligation_id": "obligation:one",
                             "evidence_refs": ["ev-one"],
+                            "report_fields": {
+                                "title": "First confirmed effect",
+                                "risk_level": "medium",
+                                "impact": "The first target state can be changed.",
+                                "poc": "GET /one HTTP/1.1",
+                                "remediation": "Constrain the first operation.",
+                            },
                         },
                         {
                             "obligation_id": "obligation:two",
                             "evidence_refs": ["ev-two"],
+                            "report_fields": {
+                                "title": "Second confirmed effect",
+                                "risk_level": "high",
+                                "impact": "The second target state can be changed.",
+                                "poc": "POST /two HTTP/1.1",
+                                "remediation": "Constrain the second operation.",
+                            },
                         },
                     ],
                 }
@@ -1142,3 +1156,7 @@ def test_multiple_claims_are_judged_in_separate_bounded_calls(
     assert judge_calls == 2
     assert result.state.obligations["obligation:one"]["status"] == "accepted"
     assert result.state.obligations["obligation:two"]["status"] == "accepted"
+    assert (
+        result.state.obligations["obligation:one"]["report_fields"]["remediation"]
+        == "Constrain the first operation."
+    )

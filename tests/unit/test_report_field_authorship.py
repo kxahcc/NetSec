@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -25,6 +26,7 @@ from netsec_control_plane import reporting  # noqa: E402
 from netsec_control_plane.reporting import (  # noqa: E402
     ReportSection,
     _host_finding_row,
+    _enrich_host_validation_with_model_report_fields,
     _markdown_findings_blocks,
     summarize_report_field_authorship,
 )
@@ -84,6 +86,55 @@ def test_the_row_publishes_the_models_impact_and_remediation() -> None:
     unstated = _host_finding_row(_host_row(), "zh-CN")
     assert unstated["impact"] == ""
     assert unstated["remediation"] == ""
+
+
+def test_host_obligation_report_fields_survive_into_the_finding_row() -> None:
+    event = SimpleNamespace(
+        event_type="host.session.finished",
+        payload={
+            "obligations": [
+                {
+                    "id": "obligation:hyp-1",
+                    "source_hypothesis_id": "hyp-1",
+                    "status": "accepted",
+                    "report_fields": {
+                        "title": "SQL injection in id",
+                        "description": "A boolean differential proves the input reaches SQL.",
+                        "cwe": "CWE-89",
+                        "risk_level": "high",
+                        "cvss": {
+                            "score": 8.1,
+                            "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+                        },
+                        "impact": "Authenticated users can read database rows.",
+                        "poc": "GET /item?id=1%27 HTTP/1.1",
+                        "repro": "Replay the baseline and candidate requests with the same session.",
+                        "remediation": "Use parameterized queries.",
+                    },
+                }
+            ]
+        },
+    )
+    rows = _enrich_host_validation_with_model_report_fields(
+        (
+            _host_row(
+                finding_id="obligation:hyp-1",
+                category="sqli",
+                risk_level="",
+            ),
+        ),
+        (event,),
+    )
+
+    published = _host_finding_row(rows[0], "zh-CN")
+
+    assert published["title"] == "SQL injection in id"
+    assert published["risk_level"] == "high"
+    assert published["cwe"] == "CWE-89"
+    assert published["cvss_score"] == 8.1
+    assert published["impact"].startswith("Authenticated users")
+    assert published["poc"] == "GET /item?id=1%27 HTTP/1.1"
+    assert published["remediation"] == "Use parameterized queries."
 
 
 def test_the_rendered_block_says_a_field_is_unstated_instead_of_inventing_it() -> None:
