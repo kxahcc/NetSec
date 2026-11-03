@@ -87,7 +87,7 @@ _SYSTEM_POLICY = (
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
     {"accepted", "refuted", "inconclusive", "not_attempted"}
 )
-_OPEN_OBLIGATION_WINDOW = 96
+_OPEN_OBLIGATION_WINDOW = 32
 _RECENT_TERMINAL_OBLIGATIONS = 4
 _MAX_OPEN_OBLIGATION_IDS = 512
 
@@ -344,9 +344,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         # previous generic list bound kept the *oldest* entries after slicing,
         # which hid the newest target evidence from the next decision.
         "hypotheses": _bounded_json_value(
-            list(reversed(state.hypotheses[-32:])),
-            max_string=500,
-            max_items=32,
+            list(reversed(state.hypotheses[-16:])),
+            max_string=360,
+            max_items=16,
         ),
         "obligations": obligations["rows"],
         "open_obligation_ids": obligations["open_ids"],
@@ -359,26 +359,26 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_items=64,
         ),
         "applicability_records": _bounded_json_value(
-            state.applicability_records[-32:],
-            max_string=300,
-            max_items=32,
+            state.applicability_records[-16:],
+            max_string=240,
+            max_items=16,
         ),
         "obligation_window": obligations["window"],
-        "memory": _bounded_json_value(state.memory[-12:], max_string=220, max_items=12),
+        "memory": _bounded_json_value(state.memory[-8:], max_string=180, max_items=8),
         "project_memory": _bounded_json_value(
-            state.project_memory[:12],
-            max_string=220,
+            state.project_memory[:8],
+            max_string=180,
             max_items=8,
         ),
         "evidence_ref_count": len(set(state.evidence_refs)),
-        "evidence_refs": list(dict.fromkeys(state.evidence_refs))[-24:],
+        "evidence_refs": list(dict.fromkeys(state.evidence_refs))[-16:],
         "agent_read_evidence_ids": [
             evidence_id
             for evidence_id, record in state.evidence_index.items()
             if bool(record.get("agent_read"))
-        ][-24:],
+        ][-16:],
         "recent_results": [
-            _compact_result(item) for item in state.recent_results[-4:]
+            _compact_result(item) for item in state.recent_results[-3:]
         ],
         "judge_feedback": _compact_verdicts(tuple(state.judge_feedback[-2:])),
         "obligation_contract": {
@@ -529,12 +529,12 @@ def _target_state_context(
 
     compact = dict(target_state)
     list_limits = {
-        "observations": 10,
-        "candidate_surfaces": 24,
-        "excluded_surface_candidates": 12,
-        "prerequisite_context": 12,
-        "service_findings": 12,
-        "attack_paths": 8,
+        "observations": 6,
+        "candidate_surfaces": 8,
+        "excluded_surface_candidates": 4,
+        "prerequisite_context": 4,
+        "service_findings": 4,
+        "attack_paths": 4,
     }
     inventory_counts: dict[str, int] = {}
     inventory_windows: dict[str, dict[str, int | bool]] = {}
