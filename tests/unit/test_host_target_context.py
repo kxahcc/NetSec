@@ -50,6 +50,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "only coverage/applicability dispositions" in policy
     assert "Never return decision=execute_tools" in policy
     assert "finish with those records" in policy
+    assert "budget.settlement_mode is true" in policy
 
 
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:

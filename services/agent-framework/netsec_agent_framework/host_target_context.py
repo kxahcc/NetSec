@@ -99,6 +99,8 @@ _SYSTEM_POLICY = (
     "remain, choose finish with those records in the same turn. Never return decision=execute_tools "
     "without at least one concrete provider-native tool call; if no target tool is needed, use "
     "submit_claims or finish with the relevant state records. "
+    "Once budget.settlement_mode is true and turn_index has reached budget.max_turns, stop probing: "
+    "submit claims from evidence already read, or finish with evidence-backed coverage dispositions. "
     "A narrower or authenticated-only effect does not satisfy a broader pre-auth "
     "obligation: preserve the exact obligation semantics and create a separate "
     "falsifiable hypothesis for the narrower effect when it matters. "
