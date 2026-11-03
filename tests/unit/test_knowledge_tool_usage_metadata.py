@@ -7,6 +7,7 @@ pin the extraction that travels with the tool-call record.
 
 from __future__ import annotations
 
+from netsec_control_plane.app_models import AgentToolLoopToolCallRecord
 from netsec_control_plane.runner_helpers import _knowledge_tool_usage_metadata
 
 
@@ -40,6 +41,23 @@ def test_empty_retrieval_is_recorded_as_zero_and_other_tools_are_ignored() -> No
     assert empty["knowledge_hit_count"] == 0
     assert empty["knowledge_source_ids"] == []
     assert _knowledge_tool_usage_metadata("kali_bash_exec", {"stdout": {}}) == {}
+
+
+def test_tool_loop_contract_accepts_knowledge_usage_metadata() -> None:
+    call = AgentToolLoopToolCallRecord.model_validate(
+        {
+            "tool_id": "knowledge_search",
+            "status": "completed",
+            "knowledge_usage": {
+                "knowledge_tool_id": "knowledge_search",
+                "knowledge_hit_count": 6,
+                "knowledge_source_ids": ["doc-1"],
+                "knowledge_truncated": False,
+            },
+        }
+    )
+
+    assert call.knowledge_usage["knowledge_hit_count"] == 6
 
 
 def test_tool_call_route_journals_the_retrieval() -> None:
