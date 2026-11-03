@@ -17,6 +17,55 @@ from .host_target_session import latest_host_target_state
 from netsec_agent_framework.host_target_loop import HostTargetLoopState
 
 
+def host_target_channel_entries_for_engagement(
+    store: Any,
+    engagement_id: str,
+    *,
+    mission_id: str = "",
+) -> tuple[Any, ...]:
+    """Read-only channel rows derived from persistent Host target states."""
+
+    from .channel_journal import host_target_channel_entries
+
+    entries: list[Any] = []
+    for run in store.list_host_runs(engagement_id):
+        run_mission_id = str(getattr(run, "mission_id", "") or "")
+        if mission_id and run_mission_id != mission_id:
+            continue
+        run_id = str(getattr(run, "run_id", "") or "")
+        if not run_id:
+            continue
+        raw_state = store.get_host_target_state(engagement_id, run_id)
+        state: HostTargetLoopState | None = None
+        if isinstance(raw_state, Mapping):
+            try:
+                state = HostTargetLoopState.model_validate(dict(raw_state))
+            except Exception:  # noqa: BLE001 - projection is best effort
+                state = None
+        if state is None:
+            state = latest_host_target_state(
+                store.list_recent_events(
+                    engagement_id,
+                    limit=256,
+                    event_type_prefix="host.",
+                ),
+                engagement_id=engagement_id,
+                run_id=run_id,
+            )
+        if state is None:
+            continue
+        run_status = getattr(run, "status", "")
+        run_status = str(getattr(run_status, "value", run_status) or "")
+        entries.extend(
+            host_target_channel_entries(
+                state,
+                host_run_id=run_id,
+                run_status=run_status,
+            )
+        )
+    return tuple(entries)
+
+
 class HostTargetHypothesisProjection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

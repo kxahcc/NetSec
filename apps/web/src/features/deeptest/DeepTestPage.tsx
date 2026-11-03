@@ -258,14 +258,15 @@ export function DeepTestPage({
       if (!engagementId) return;
       if (initial) setLoading(true);
       try {
+        const hostMissionId = selectedMission?.mission_type === "host_pentest" ? selectedMissionId : "";
         const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, learningPayload, analyticsPayload, spansPayload, playbooksPayload, regressionPayload] =
           await Promise.all([
-            api.channelJournal(engagementId),
+            api.channelJournal(engagementId, hostMissionId),
             api.canaries(engagementId),
             api.webTrafficExchanges(engagementId),
             api.webTrafficTemplates(engagementId),
             api.webTrafficIntruderRuns(engagementId),
-            api.channelGraph(engagementId),
+            api.channelGraph(engagementId, hostMissionId),
             api.learningRecommendations(engagementId),
             api.engagementAnalytics(engagementId, analyticsStage),
             api.engagementSpans(engagementId),
@@ -290,7 +291,7 @@ export function DeepTestPage({
         if (initial) setLoading(false);
       }
     },
-    [engagementId, analyticsStage],
+    [engagementId, analyticsStage, selectedMission?.mission_type, selectedMissionId],
   );
 
   useEffect(() => {

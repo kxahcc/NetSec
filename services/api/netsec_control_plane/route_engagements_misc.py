@@ -64,6 +64,8 @@ from .roe import (
     RoECreateRequest,
 )
 from .channel_graph import build_channel_graph
+from .channel_journal import merge_channel_entries
+from .host_target_projection import host_target_channel_entries_for_engagement
 from .subagent_consistency import (
     AgentConsistencyReport,
     check_agent_consistency,
@@ -1645,20 +1647,32 @@ def register_engagement_misc_routes(
         }
 
     @app.get("/engagements/{engagement_id}/channel-graph")
-    def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
+    def channel_graph_snapshot(
+        engagement_id: str,
+        mission_id: str = Query(default=""),
+    ) -> dict[str, Any]:
         active_store.get_engagement(engagement_id)
-        cached = channel_graph_view_cache.get(engagement_id)
+        cache_key = f"{engagement_id}:{mission_id}"
+        cached = channel_graph_view_cache.get(cache_key)
         if cached is not None:
             return cached
         chains = build_attack_chains_from_events(
             engagement_id=engagement_id,
             events=active_store.list_recent_events(engagement_id, limit=3000),
         )
+        host_entries = host_target_channel_entries_for_engagement(
+            active_store,
+            engagement_id,
+            mission_id=mission_id,
+        )
         result = build_channel_graph(
-            channel_entries=active_channel_journal_store.list(engagement_id),
+            channel_entries=merge_channel_entries(
+                active_channel_journal_store.list(engagement_id),
+                host_entries,
+            ),
             attack_chains=chains,
         )
-        channel_graph_view_cache.set(engagement_id, result)
+        channel_graph_view_cache.set(cache_key, result)
         return result
     @app.get("/engagements/{engagement_id}/analytics")
     def engagement_run_analytics(

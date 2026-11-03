@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane.channel_journal import (  # noqa: E402
     ChannelAttempt,
     ChannelJournalStore,
+    host_target_channel_entries,
     journal_summary_payload,
+    merge_channel_entries,
 )
 
 
@@ -60,6 +63,88 @@ def test_channel_journal_store_roundtrip_and_difficulty(tmp_path: Path) -> None:
     assert updated.difficulty.evidence_confidence == 1.0
     assert updated.difficulty.historical_success == 1.0
     assert updated.difficulty.tractability == "high"
+
+
+def test_host_target_state_projects_real_hypotheses_and_attempts() -> None:
+    state = SimpleNamespace(
+        engagement_id="eng-host",
+        terminal_status="failed",
+        hypotheses=(),
+        obligations={
+            "obligation:hypothesis:hyp-sqli": {
+                "id": "obligation:hypothesis:hyp-sqli",
+                "claim": "The id parameter is injectable",
+                "claim_class": "sqli",
+                "target": "http://target.test/item?id=1",
+                "status": "testing",
+                "evidence_refs": ["ev-pair"],
+            }
+        },
+        recent_results=(
+            {
+                "call_id": "call-1",
+                "turn_index": 4,
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "differential response",
+                "evidence_refs": ["ev-pair"],
+                "envelope_id": "env-1",
+                "duration_ms": 23,
+            },
+        ),
+    )
+
+    entries = host_target_channel_entries(
+        state,
+        host_run_id="host-1",
+        run_status="failed",
+    )
+
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.channel_id == "obligation:hypothesis:hyp-sqli"
+    assert entry.verdict == "deferred"
+    assert entry.status == "deferred"
+    assert entry.evidence_ref_ids == ("ev-pair",)
+    assert len(entry.attempts) == 1
+    assert entry.attempts[0].status == "completed"
+
+
+def test_typed_host_state_overrides_a_stale_journal_row(tmp_path: Path) -> None:
+    store = ChannelJournalStore(tmp_path / "channel-journal.json")
+    store.ensure(
+        "eng-host",
+        channel_id="obligation:hypothesis:hyp-sqli",
+        kind="host",
+        target="http://target.test/item?id=1",
+    )
+    stale = store.list("eng-host")
+    state = SimpleNamespace(
+        engagement_id="eng-host",
+        terminal_status="failed",
+        hypotheses=(),
+        obligations={
+            "obligation:hypothesis:hyp-sqli": {
+                "id": "obligation:hypothesis:hyp-sqli",
+                "claim": "The id parameter is injectable",
+                "claim_class": "sqli",
+                "target": "http://target.test/item?id=1",
+                "status": "testing",
+            }
+        },
+        recent_results=(),
+    )
+    projected = host_target_channel_entries(
+        state,
+        host_run_id="host-1",
+        run_status="failed",
+    )
+
+    merged = merge_channel_entries(stale, projected)
+
+    assert len(merged) == 1
+    assert merged[0].status == "deferred"
+    assert merged[0].verdict == "deferred"
 
 
 def test_channel_journal_projects_tool_loop_turn_idempotently(tmp_path: Path) -> None:

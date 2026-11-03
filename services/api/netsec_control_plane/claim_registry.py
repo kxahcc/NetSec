@@ -118,6 +118,7 @@ _DECLARED_OBJECT_SOURCES: tuple[tuple[str, str], ...] = (
     ("body", "work_orders"),
     ("body", "attack_work_orders"),
     ("body", "hypotheses"),
+    ("body", "obligations"),
     # The declaring part of a ref *object* the producer kept (runner_helpers
     # ._structured_refs_from_response).  r19 declared its classes only inside ref
     # objects, so without this the id survives the ref and the class does not.
@@ -144,6 +145,7 @@ _ID_KEYS: tuple[str, ...] = (
 #: Keys whose value *is* the vulnerability class, most specific first.
 _CATEGORY_KEYS: tuple[str, ...] = (
     "category",
+    "claim_class",
     "vulnerability_class",
     "class",
     "cwe",

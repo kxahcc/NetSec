@@ -94,6 +94,52 @@ def test_persistent_host_target_judgements_enter_the_single_ledger() -> None:
     assert record.claim_kind == "finding"
 
 
+def test_host_session_hypotheses_register_as_channels_before_a_verdict() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-host-registration",
+        host_run_id="host-run-registration",
+        target="http://target.test/",
+        turn_index=3,
+        hypotheses=[
+            {
+                "id": "hyp-sqli",
+                "claim": "The id parameter is injectable",
+                "claim_class": "sqli",
+                "target": "http://target.test/item?id=1",
+                "status": "testing",
+                "evidence_refs": ["ev-pair"],
+            }
+        ],
+        obligations={
+            "obligation:hypothesis:hyp-sqli": {
+                "id": "obligation:hypothesis:hyp-sqli",
+                "claim": "The id parameter is injectable",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "target": "http://target.test/item?id=1",
+                "status": "testing",
+                "evidence_refs": ["ev-pair"],
+            }
+        },
+    )
+    payload = host_target_event_payload(
+        state,
+        node_id="agent_turn",
+        include_state=False,
+    )
+
+    ledger = ledger_from_events(
+        (_Event("host.agent_turn.completed", payload),)
+    )
+    record = ledger.record_for_claim("hyp-sqli")
+
+    assert record is not None
+    assert record.claim_class == "sqli"
+    assert record.target == "http://target.test/item?id=1"
+    assert record.status == STATUS_NOT_ATTEMPTED
+    assert record.source.endswith(":channel_registration")
+
+
 def test_hypotheses_and_descriptive_legacy_shapes_remain_findings() -> None:
     """The r30 shape encoded structure in prose instead of one enum token."""
 

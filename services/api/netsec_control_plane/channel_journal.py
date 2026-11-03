@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import hashlib
 import threading
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -567,6 +568,200 @@ class ChannelJournalStore:
         temporary.write_text(payload, encoding="utf-8")
         temporary.replace(self.path)
         self._last_written = payload
+
+
+def host_target_channel_entries(
+    state: Any,
+    *,
+    host_run_id: str,
+    run_status: str = "",
+) -> tuple[ChannelEntry, ...]:
+    """Project one persistent Host target state into channel read models.
+
+    The new target loop owns hypotheses and obligations in typed state.  The
+    channel journal predates that loop, so reading only the JSON journal made
+    the dashboard show Stage-1 URL probes while the Host Agent's real hypotheses
+    were absent.  This projection is read-only and derives every row from the
+    same Host state the Agent uses.
+    """
+
+    obligations = getattr(state, "obligations", {}) or {}
+    if not isinstance(obligations, Mapping):
+        obligations = {}
+    hypotheses = getattr(state, "hypotheses", ()) or ()
+    recent_results = tuple(
+        row
+        for row in (getattr(state, "recent_results", ()) or ())
+        if isinstance(row, Mapping)
+    )
+    session_status = (
+        str(
+            run_status
+            or getattr(state, "terminal_status", "")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    terminal_run = session_status in {"failed", "cancelled", "budget_exhausted"}
+
+    rows: list[dict[str, Any]] = [
+        dict(row)
+        for row in obligations.values()
+        if isinstance(row, Mapping)
+    ]
+    known_ids = {
+        str(row.get("id") or row.get("obligation_id") or "").strip()
+        for row in rows
+    }
+    for hypothesis in hypotheses:
+        if not isinstance(hypothesis, Mapping):
+            continue
+        hypothesis_id = str(
+            hypothesis.get("id") or hypothesis.get("hypothesis_id") or ""
+        ).strip()
+        if not hypothesis_id or hypothesis_id in known_ids:
+            continue
+        rows.append(
+            {
+                "id": hypothesis_id,
+                "claim": hypothesis.get("claim") or "",
+                "claim_class": (
+                    hypothesis.get("claim_class")
+                    or hypothesis.get("class")
+                    or hypothesis.get("category")
+                    or ""
+                ),
+                "claim_kind": hypothesis.get("claim_kind") or "finding",
+                "target": hypothesis.get("target") or "",
+                "status": hypothesis.get("status") or "testing",
+                "evidence_refs": tuple(hypothesis.get("evidence_refs") or ()),
+            }
+        )
+
+    entries: list[ChannelEntry] = []
+    for row in rows:
+        channel_id = str(
+            row.get("id") or row.get("obligation_id") or row.get("claim_id") or ""
+        ).strip()
+        if not channel_id:
+            continue
+        target = str(row.get("target") or "").strip()
+        claim_class = str(
+            row.get("claim_class")
+            or row.get("class")
+            or row.get("category")
+            or ""
+        ).strip()
+        declared_status = str(row.get("status") or "pending").strip().lower()
+        evidence_refs = tuple(
+            normalize_evidence_ref_ids(
+                row.get("evidence_refs") or row.get("evidence_ref_ids") or ()
+            )
+        )[:32]
+        if declared_status == "accepted":
+            verdict = "confirmed"
+            status = "validated"
+        elif declared_status == "refuted":
+            verdict = "refuted"
+            status = "rejected"
+        elif terminal_run:
+            verdict = "deferred"
+            status = "deferred"
+        elif declared_status in {"testing", "in_progress", "running"}:
+            verdict = "unresolved"
+            status = "in_progress"
+        else:
+            verdict = "unresolved"
+            status = "open"
+
+        evidence_set = set(evidence_refs)
+        attempts: list[ChannelAttempt] = []
+        for index, result in enumerate(recent_results):
+            result_refs = set(
+                normalize_evidence_ref_ids(result.get("evidence_refs") or ())
+            )
+            request_arguments = (
+                result.get("request_arguments")
+                if isinstance(result.get("request_arguments"), Mapping)
+                else {}
+            )
+            result_target = str(
+                request_arguments.get("url")
+                or request_arguments.get("target")
+                or result.get("target")
+                or ""
+            ).strip()
+            if not (result_refs & evidence_set) and not (
+                target
+                and result_target
+                and target.rstrip("/") == result_target.rstrip("/")
+            ):
+                continue
+            call_id = str(result.get("call_id") or f"result-{index}").strip()
+            raw_status = str(result.get("status") or "").strip().lower()
+            attempt_status: Literal[
+                "completed",
+                "failed",
+                "suppressed",
+                "skipped",
+                "waiting_user",
+                "waiting_agent",
+            ]
+            if raw_status in {"success", "succeeded", "completed", "ok", "partial"}:
+                attempt_status = "completed"
+            elif raw_status in {"waiting_user", "waiting_agent"}:
+                attempt_status = "waiting_user" if raw_status == "waiting_user" else "waiting_agent"
+            elif raw_status in {"blocked", "cancelled", "skipped"}:
+                attempt_status = "skipped"
+            else:
+                attempt_status = "failed"
+            attempts.append(
+                ChannelAttempt(
+                    attempt_id=f"host_target:{host_run_id}:{call_id}",
+                    turn_index=max(0, int(result.get("turn_index") or 0)),
+                    tool_id=str(result.get("tool_id") or ""),
+                    status=attempt_status,
+                    summary=str(result.get("summary") or "")[:2000],
+                    failure_category=str(
+                        result.get("error") if attempt_status == "failed" else ""
+                    )[:160],
+                    envelope_id=str(result.get("envelope_id") or ""),
+                    evidence_ref_ids=tuple(sorted(result_refs))[:8],
+                    duration_ms=max(0, int(result.get("duration_ms") or 0)),
+                )
+            )
+        entry = ChannelEntry(
+            channel_id=channel_id,
+            engagement_id=str(getattr(state, "engagement_id", "") or ""),
+            kind="host",
+            label=str(row.get("claim") or target or claim_class or channel_id)[:2048],
+            target=target,
+            finding_id=channel_id,
+            status=status,
+            verdict=verdict,
+            priority="high" if claim_class and claim_class not in {"target_review"} else "medium",
+            attempts=tuple(attempts)[-30:],
+            evidence_ref_ids=evidence_refs,
+        )
+        entry.recompute_difficulty()
+        entries.append(entry)
+    return tuple(entries)
+
+
+def merge_channel_entries(*groups: Iterable[ChannelEntry]) -> tuple[ChannelEntry, ...]:
+    """Merge journal rows with state-derived rows; typed state wins by id."""
+
+    merged: dict[str, ChannelEntry] = {}
+    for group in groups:
+        for entry in group:
+            merged[entry.channel_id] = entry
+    return tuple(
+        sorted(
+            merged.values(),
+            key=lambda entry: (entry.status == "done", entry.updated_at, entry.channel_id),
+        )
+    )
 
 
 class ChannelJournalListResponse(BaseModel):

@@ -382,8 +382,10 @@ export const api = {
     }),
   agentFramework: () => requestJson("/agent-framework"),
   agentFrameworkHostGraph: () => requestJson("/agent-framework/host-graph"),
-  channelJournal: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal`),
+  channelJournal: (engagementId: string, missionId = "") =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal${
+      missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""
+    }`),
   /**
    * The obligation ledger as the console reads it (C26/C52).  One projection, derived
    * from the recorded events on the server: the page never keeps its own notion of what
@@ -492,8 +494,10 @@ export const api = {
       `/engagements/${encodeURIComponent(engagementId)}/api-contracts/${encodeURIComponent(contractId)}:plan`,
       { method: "POST" },
     ),
-  channelGraph: (engagementId: string) =>
-    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-graph`),
+  channelGraph: (engagementId: string, missionId = "") =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-graph${
+      missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""
+    }`),
   capabilityUsage: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/capability-usage`),
   learningRecommendations: (engagementId: string) =>

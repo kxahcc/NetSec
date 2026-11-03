@@ -13,7 +13,9 @@ from .channel_journal import (
     ChannelJournalRecordRequest,
     ChannelJournalRecordResponse,
     journal_summary_payload,
+    merge_channel_entries,
 )
+from .host_target_projection import host_target_channel_entries_for_engagement
 from .learning_loop import (
     DEFAULT_SKILL_CATALOG,
 )
@@ -38,11 +40,21 @@ def register_engagement_channel_journal_routes(
         engagement_id: str,
         kind: str | None = Query(default=None, pattern="^(web|host)$"),
         status: str | None = Query(default=None, pattern="^(open|in_progress|validated|rejected|deferred|done)$"),
+        mission_id: str = Query(default=""),
     ) -> ChannelJournalListResponse:
         active_store.get_engagement(engagement_id)
+        host_entries = host_target_channel_entries_for_engagement(
+            active_store,
+            engagement_id,
+            mission_id=mission_id,
+        )
+        merged = merge_channel_entries(
+            active_channel_journal_store.list(engagement_id),
+            host_entries,
+        )
         entries = tuple(
             entry
-            for entry in active_channel_journal_store.list(engagement_id)
+            for entry in merged
             if (kind is None or entry.kind == kind)
             and (status is None or entry.status == status)
         )
