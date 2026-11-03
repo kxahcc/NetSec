@@ -471,6 +471,7 @@ def test_litellm_provider_defaults_request_timeout(monkeypatch) -> None:
     provider.chat([{"role": "user", "content": "ping"}], temperature=0)
 
     assert captured["timeout"] == 600.0
+    assert captured["num_retries"] == 1
 
 
 def test_provider_factory_routes_modern_providers_through_litellm() -> None:
