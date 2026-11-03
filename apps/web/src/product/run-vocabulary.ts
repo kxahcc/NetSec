@@ -29,6 +29,9 @@ const OBLIGATION_STATUS_LABELS: Record<string, string> = {
   not_attempted: "obligations.status.notAttempted",
   pending: "obligations.status.pending",
   in_progress: "obligations.status.inProgress",
+  testing: "obligations.status.testing",
+  hypothesis: "obligations.status.hypothesis",
+  open: "obligations.status.open",
 };
 
 /** Where an obligation came from: the mapping layer, an observation, a lead, a verdict. */
@@ -49,6 +52,7 @@ const UNIT_KIND_LABELS: Record<string, string> = {
   component: "obligations.unitKind.component",
   credential: "obligations.unitKind.credential",
   code_unit: "obligations.unitKind.codeUnit",
+  target: "obligations.unitKind.target",
 };
 
 /**
@@ -111,6 +115,7 @@ const CLASS_LABELS: Record<string, string> = {
   clickjacking: "obligations.class.clickjacking",
   subdomain_takeover: "obligations.class.subdomainTakeover",
   secret_leak: "obligations.class.secretLeak",
+  target_review: "obligations.class.targetReview",
   mass_assignment: "obligations.class.massAssignment",
   race_condition: "obligations.class.raceCondition",
   blind_sql_injection: "obligations.class.sqli",
@@ -427,6 +432,9 @@ export const OBLIGATION_STATUS_ORDER: readonly string[] = [
   "not_attempted",
   "pending",
   "in_progress",
+  "testing",
+  "hypothesis",
+  "open",
 ];
 
 /** The origins in the order an operator reads them. */
