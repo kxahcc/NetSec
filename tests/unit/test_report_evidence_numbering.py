@@ -31,6 +31,7 @@ from netsec_control_plane.app import create_app  # noqa: E402
 from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
 from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
+    AgentEvent,
     EvidenceReference,
     EvidenceStage,
     EvidenceType,
@@ -242,3 +243,46 @@ def test_a_report_builds_when_the_flow_carries_no_metrics() -> None:
         "candidate_finding_count"
     ]
     assert isinstance(report.metrics["channel_level_candidate_count"], int)
+
+
+def test_mission_report_can_read_coverage_from_the_engagement_scope() -> None:
+    class _Flow:
+        def model_dump(self, mode: str = "json") -> dict:
+            return {}
+
+    store, engagement_id = _store_with_evidence()
+    coverage_event = AgentEvent(
+        event_id="evt-host-coverage",
+        engagement_id=engagement_id,
+        event_type="host.tool_batch.completed",
+        actor="test",
+        run_id="host-1",
+        payload={
+            "host_run_id": "host-1",
+            "recent_results": [
+                {
+                    "call_id": "call-1",
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                    "request_arguments": {
+                        "url": "http://target.test/item?id=1"
+                    },
+                }
+            ],
+        },
+    )
+
+    report = reporting.build_engagement_report(
+        engagement=store.get_engagement(engagement_id),
+        assets=(),
+        assessment=None,
+        host_runs=(),
+        events=(),
+        coverage_events=(coverage_event,),
+        flow_state=_Flow(),
+        response_language="en-US",
+    )
+
+    assert report.metrics["endpoint_discovered_count"] == 1
+    assert report.metrics["endpoint_probed_count"] == 1
+    assert report.metrics["input_tested_count"] == 1

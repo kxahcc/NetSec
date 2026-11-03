@@ -816,6 +816,7 @@ def build_engagement_report(
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
     events: tuple[AgentEvent, ...],
+    coverage_events: tuple[AgentEvent, ...] | None = None,
     flow_state: Any,
     readiness: ReadinessResponse | None = None,
     conformance: ConformanceReportResponse | None = None,
@@ -837,9 +838,16 @@ def build_engagement_report(
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
+    coverage_source_events = (
+        coverage_events if coverage_events is not None else events
+    )
     # resolved once, read by both the metrics block and the coverage-gap
     # section ("was a login-walled surface ever entered?").
-    _auth_state = _auth_coverage_state(events, assessment, response_language)
+    _auth_state = _auth_coverage_state(
+        coverage_source_events,
+        assessment,
+        response_language,
+    )
     evidence_refs = assessment.evidence_refs if assessment else ()
     # One numbering for the whole platform.  The report writer is handed this map (the dossier's
     # ``evidence_number_map``), the web evidence browser numbers the same list, and the rendered
@@ -871,11 +879,14 @@ def build_engagement_report(
     )
     dispatch_decisions = _runtime_dispatch_decisions(events)
     capability_usage = _capability_usage_summary(events)
-    endpoint_coverage = build_endpoint_coverage(assessment, events)
+    endpoint_coverage = build_endpoint_coverage(
+        assessment,
+        coverage_source_events,
+    )
     # Input-point and per-class coverage are needed by both the metrics block
     # and the coverage-gap section, so they are computed once here.
     _input_coverage = build_input_coverage(
-        events,
+        coverage_source_events,
         extra_urls=(tuple(assessment.web_surface.urls) if assessment is not None else ()),
     )
     _ledger_summary_for_coverage = summarize_judgement_ledger(

@@ -14395,6 +14395,7 @@ def current_mission_report(
             assessment=assessment,
             host_runs=host_runs,
             events=events,
+            coverage_events=engagement_events,
             flow_state=flow_state,
             readiness=None,
             conformance=None,

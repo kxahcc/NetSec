@@ -104,3 +104,31 @@ def test_host_tool_batch_results_count_as_probes() -> None:
         "http://app.test:8080/vulnerabilities/upload/",
     ]
     assert coverage["probed_count"] == 1
+
+
+def test_truncated_preview_urls_are_not_endpoints() -> None:
+    event = SimpleNamespace(
+        event_type="host.tool_batch.completed",
+        payload={
+            "host_run_id": "host-1",
+            "recent_results": [
+                {
+                    "call_id": "call-1",
+                    "tool_id": "kali_bash_exec",
+                    "status": "success",
+                    "summary": "observed http://app.test:8080/vulnerabi...\n{",
+                    "request_arguments": {
+                        "command": "curl http://app.test:8080/vulnerabilities/captcha/"
+                    },
+                }
+            ],
+        },
+    )
+
+    coverage = build_endpoint_coverage(
+        _assessment("/vulnerabilities/captcha/"),
+        events=(event,),
+    )
+
+    assert coverage["unprobed"] == ["http://app.test:8080/"]
+    assert coverage["probed_count"] == 1

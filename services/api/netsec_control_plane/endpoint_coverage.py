@@ -64,6 +64,7 @@ _HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 _DOCUMENT_NAMESPACE_ORIGINS = frozenset(
     {"http://www.w3.org", "https://www.w3.org"}
 )
+_TRUNCATION_MARKERS = ("...", "\u2026")
 
 # Structured places a request target may hide inside a tool-call payload.
 # Deliberately conservative: only fields that *are* the request target count.
@@ -132,18 +133,24 @@ def _is_document_namespace_url(value: str) -> bool:
     )
 
 
+def _is_truncated_url(value: str) -> bool:
+    """A preview ellipsis is not a request target the run actually used."""
+
+    return any(marker in str(value or "") for marker in _TRUNCATION_MARKERS)
+
+
 def _trusted_origin(payload: Mapping[str, Any], absolute: Sequence[str]) -> str:
     """Prefer a structured request target over URLs embedded in response markup."""
 
     for text in _target_strings(payload):
         for value in _URL_RE.findall(str(text)):
-            if _is_document_namespace_url(value):
+            if _is_document_namespace_url(value) or _is_truncated_url(value):
                 continue
             origin = _origin_of(value)
             if origin:
                 return origin
     for value in absolute:
-        if _is_document_namespace_url(value):
+        if _is_document_namespace_url(value) or _is_truncated_url(value):
             continue
         origin = _origin_of(value)
         if origin:
@@ -181,7 +188,7 @@ def _observed_endpoints_from_events(events: Iterable[Any]) -> dict[str, str]:
         )
 
         def _add(value: str) -> None:
-            if _is_document_namespace_url(value):
+            if _is_document_namespace_url(value) or _is_truncated_url(value):
                 return
             canonical = canonical_endpoint(value)
             if canonical and canonical not in found:
@@ -214,7 +221,11 @@ def _observed_endpoints_from_events(events: Iterable[Any]) -> dict[str, str]:
                     _add(value)
             for value in _HREF_RE.findall(blob):
                 text = str(value or "").strip()
-                if not text or text.startswith(("#", "mailto:", "javascript:", "tel:")):
+                if (
+                    not text
+                    or _is_truncated_url(text)
+                    or text.startswith(("#", "mailto:", "javascript:", "tel:"))
+                ):
                     continue
                 if text.startswith(("http://", "https://")):
                     _add(text)
@@ -333,6 +344,8 @@ def observation_slices(events: Iterable[Any]) -> Iterator[tuple[str, str, Any]]:
                             pass
             for text in candidates:
                 for match in _URL_RE.findall(str(text)):
+                    if _is_truncated_url(match):
+                        continue
                     canonical = canonical_endpoint(match)
                     if canonical:
                         yield canonical, tool_id, source
