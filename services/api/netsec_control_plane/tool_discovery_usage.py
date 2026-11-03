@@ -97,6 +97,7 @@ def summarize_tool_discovery_usage(events: Iterable[Any]) -> dict[str, Any]:
     surfaced: set[str] = set()
     given = _always_resident_ids()
     used_from_discovery: dict[str, int] = {}
+    host_used_from_discovery: dict[str, int] = {}
     calls = 0
     searches = 0
     unreadable_search_results = 0
@@ -106,6 +107,21 @@ def summarize_tool_discovery_usage(events: Iterable[Any]) -> dict[str, Any]:
         if event_type == "host.tool_batch.completed":
             payload = getattr(event, "payload", None)
             payload = payload if isinstance(payload, Mapping) else {}
+            # Host results are compacted for the transcript, but the target-loop
+            # state keeps the durable search shortlist with a use counter.  Read
+            # that producer instead of treating every Host search as unreadable.
+            for row in payload.get("tool_shortlist") or ():
+                if not isinstance(row, Mapping):
+                    continue
+                discovered_id = str(row.get("tool_id") or "").strip()
+                if not discovered_id or discovered_id in given:
+                    continue
+                surfaced.add(discovered_id)
+                used_count = max(0, int(row.get("used_count") or 0))
+                host_used_from_discovery[discovered_id] = max(
+                    used_count,
+                    host_used_from_discovery.get(discovered_id, 0),
+                )
             for result in payload.get("recent_results") or ():
                 if not isinstance(result, Mapping):
                     continue
@@ -146,6 +162,12 @@ def summarize_tool_discovery_usage(events: Iterable[Any]) -> dict[str, Any]:
         calls += 1
         if tool_id in surfaced:
             used_from_discovery[tool_id] = used_from_discovery.get(tool_id, 0) + 1
+    for tool_id, count in host_used_from_discovery.items():
+        if count:
+            used_from_discovery[tool_id] = max(
+                used_from_discovery.get(tool_id, 0),
+                count,
+            )
     used = sum(used_from_discovery.values())
     return {
         "tool_discovery_search_count": searches,
