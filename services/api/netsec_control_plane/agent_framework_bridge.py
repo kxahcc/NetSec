@@ -4929,7 +4929,7 @@ def _graph_worker_generation_wait_reason(
     """
 
     statuses: dict[str, str] = {}
-    successors: dict[str, list[tuple[str, str]]] = {}
+    successor_sources: dict[str, str] = {}
     for event in store.list_events(engagement_id):
         payload = event.payload if isinstance(event.payload, dict) else {}
         if event.event_type == "agent_runtime.task_created":
@@ -4943,9 +4943,7 @@ def _graph_worker_generation_wait_reason(
             source_task_id = str(task.get("source_task_id") or "").strip()
             branch_mode = str(metadata.get("branch_mode") or "").strip().lower()
             if source_task_id and branch_mode in {"retry", "resume"}:
-                successors.setdefault(source_task_id, []).append(
-                    (task_id, task_status)
-                )
+                successor_sources[task_id] = source_task_id
             continue
         task_id = str(payload.get("task_id") or "").strip()
         if not task_id or task_id not in statuses:
@@ -4957,19 +4955,10 @@ def _graph_worker_generation_wait_reason(
         elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
             statuses[task_id] = str(payload.get("status") or "").strip().lower()
     active = {"ready", "running", "leased", "claimed", "queued", "started", "deferred"}
-    completed_generations = {
-        task_id
-        for task_id, status in statuses.items()
-        if status == "completed"
-    }
     superseded = {
         source_task_id
-        for source_task_id, rows in successors.items()
-        if any(
-            successor_status == "completed"
-            for successor_id, successor_status in rows
-            if successor_id in completed_generations
-        )
+        for successor_id, source_task_id in successor_sources.items()
+        if statuses.get(successor_id) == "completed"
     }
     return (
         "runtime_worker_generation_active"
