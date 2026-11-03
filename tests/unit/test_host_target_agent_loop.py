@@ -1350,6 +1350,62 @@ def test_settlement_after_proof_budget_refuses_more_tools() -> None:
     assert "Submit claims" in correction
 
 
+def test_record_state_persists_settlement_coverage_without_tools() -> None:
+    state, condition = validate_agent_decision_turn(
+        _state(
+            turn_index=36,
+            budget={
+                "max_turns": 36,
+                "settlement_mode": True,
+                "max_settlement_turns": 4,
+            },
+        ),
+        {
+            "decision": "record_state",
+            "phase_label": "close",
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/search",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "q",
+                    "classes": ["xss", "sqli"],
+                    "basis": ["baseline GET returned static content"],
+                    "narrowed": ["xss"],
+                    "reason": "The input is server-rendered without reflection.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert state.turn_index == 37
+    assert state.applicability_records[0]["name"] == "q"
+
+
+def test_record_state_rejects_mixed_tool_work() -> None:
+    with pytest.raises(ValueError, match="record_state accepts coverage records only"):
+        validate_agent_decision_turn(
+            _state(turn_index=36, budget={"max_turns": 36, "settlement_mode": True}),
+            {
+                "decision": "record_state",
+                "tool_calls": [
+                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+                ],
+                "applicability_records": [
+                    {
+                        "endpoint": "http://target.test/",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "q",
+                        "basis": ["observed"],
+                        "reason": "recorded",
+                    }
+                ],
+            },
+        )
+
+
 def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() -> None:
     state, _condition = validate_agent_decision_turn(
         _state(
@@ -2103,6 +2159,64 @@ def test_tool_work_at_proof_budget_automatically_enters_settlement() -> None:
     assert model_states[2].budget["settlement_mode"] is True
     assert model_states[2].turn_index == 2
     assert result.state.turn_index == 4
+
+
+def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
+    model_states: list[HostTargetLoopState] = []
+    model_turns = iter(
+        (
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+                ],
+            },
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/next"}}
+                ],
+            },
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "surface_review_records": [
+                    {
+                        "endpoint": "http://target.test/static",
+                        "method": "GET",
+                        "disposition": "not_applicable",
+                        "basis": ["baseline navigation"],
+                        "reason": "Static asset has no input channel.",
+                    }
+                ],
+            },
+            {"decision": "finish", "phase_label": "close"},
+        )
+    )
+
+    def model_turn(state: HostTargetLoopState) -> dict:
+        model_states.append(state.model_copy(deep=True))
+        return next(model_turns)
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: ({"status": "completed"},),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(
+        _state(
+            budget={"max_turns": 2, "max_settlement_turns": 2},
+            obligations={},
+        )
+    )
+
+    assert result.status == "finished"
+    assert model_states[2].budget["settlement_mode"] is True
+    assert result.state.turn_index == 4
+    assert result.state.surface_review_records[0]["endpoint"] == "http://target.test/static"
 
 
 def test_shadow_runner_enforces_session_tool_budget_before_another_tool_batch() -> None:
