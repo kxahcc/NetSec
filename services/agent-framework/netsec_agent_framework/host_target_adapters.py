@@ -8,6 +8,7 @@ used by the product path without activating a Host task.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol, TypedDict
@@ -231,6 +232,7 @@ class HostToolGatewayAdapter:
             ),
             "status": "reused_prior_result",
             "reused_from_call_id": str(prior.get("call_id") or ""),
+            "duration_ms": 0,
         }
         with self._lock:
             self.calls.append(
@@ -326,6 +328,7 @@ class HostToolGatewayAdapter:
             "envelope_id": "",
             "envelope": {},
             "error": "tool_arguments_invalid",
+            "duration_ms": 0,
         }
 
     def _execute_one(
@@ -334,7 +337,9 @@ class HostToolGatewayAdapter:
         index: int,
     ) -> dict[str, Any]:
         self.cancellation.raise_if_cancelled()
+        started = time.perf_counter()
         raw_result = self.gateway.execute(call["tool_id"], call["arguments"])
+        duration_ms = max(0, round((time.perf_counter() - started) * 1000))
         result = (
             raw_result
             if isinstance(raw_result, ToolGatewayResult)
@@ -342,7 +347,12 @@ class HostToolGatewayAdapter:
         )
         if result.status == "cancelled":
             raise ExecutionCancelledError(result.error or "execution_cancelled")
-        normalized = self._normalize_result(call, result, index)
+        normalized = self._normalize_result(
+            call,
+            result,
+            index,
+            duration_ms=duration_ms,
+        )
         with self._lock:
             self.calls.append(dict(normalized))
         return normalized
@@ -352,6 +362,8 @@ class HostToolGatewayAdapter:
         call: Mapping[str, Any],
         result: ToolGatewayResult,
         index: int,
+        *,
+        duration_ms: int = 0,
     ) -> dict[str, Any]:
         requested_tool_id = str(call["tool_id"])
         # ``tool_call`` is the stable dynamic-dispatch wrapper.  Its runtime
@@ -431,6 +443,7 @@ class HostToolGatewayAdapter:
             "envelope_id": str(result.envelope.get("envelope_id") or ""),
             "envelope": dict(result.envelope),
             "error": result.error,
+            "duration_ms": max(0, int(duration_ms)),
         }
 
 
@@ -583,6 +596,10 @@ class HostTargetTransitionEventSink:
                     ),
                     "evidence_refs": list(result.get("evidence_refs") or ())[:24],
                     "envelope_id": str(result.get("envelope_id") or ""),
+                    "duration_ms": max(
+                        0,
+                        int(result.get("duration_ms") or 0),
+                    ),
                     "error": str(result.get("error") or "")[:600],
                 }
                 for result in state.recent_results

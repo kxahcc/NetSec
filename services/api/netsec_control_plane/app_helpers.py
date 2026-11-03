@@ -17565,6 +17565,10 @@ def _analytics_tool_costs(events: tuple[AgentEvent, ...], tasks: dict[str, dict[
                     row["worker_kinds"].append(worker_kind)
                 row["call_count"] += 1
                 row[status] += 1
+                row["total_duration_ms"] += max(
+                    0,
+                    int(result.get("duration_ms") or 0),
+                )
             continue
         if not event_type.startswith(
             ("agent_worker.tool_call_", "agent_runtime.tool_call_")
@@ -17631,6 +17635,8 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
 
     executions: dict[str, dict[str, Any]] = {}
     host_tools_by_run: dict[str, dict[str, int]] = {}
+    host_tool_duration_by_run: dict[str, int] = {}
+    host_turn_indexes_by_run: dict[str, set[int]] = {}
     seen_host_tool_calls: set[str] = set()
 
     def _execution(execution_id: str) -> dict[str, Any]:
@@ -17651,6 +17657,7 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
                 "tool_duration_ms": 0,
                 "tool_wall_by_turn": {},
                 "turn_statuses": [],
+                "observed_turn_indexes": set(),
                 "tool_counts": {},
                 "providers": {},
             },
@@ -17674,9 +17681,29 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
                 tool_id = str(result.get("tool_id") or "unknown")
                 tools = host_tools_by_run.setdefault(host_run_id, {})
                 tools[tool_id] = int(tools.get(tool_id) or 0) + 1
+                host_tool_duration_by_run[host_run_id] = (
+                    int(host_tool_duration_by_run.get(host_run_id) or 0)
+                    + max(0, int(result.get("duration_ms") or 0))
+                )
+            continue
+        if event.event_type == "host.agent_turn.completed":
+            host_run_id = str(payload.get("host_run_id") or "")
+            try:
+                turn_index = int(payload.get("turn_index") or 0)
+            except (TypeError, ValueError):
+                turn_index = 0
+            if host_run_id and turn_index > 0:
+                host_turn_indexes_by_run.setdefault(host_run_id, set()).add(
+                    turn_index
+                )
             continue
         execution_id = str(payload.get("execution_id") or "").strip()
-        if not execution_id:
+        if not execution_id or execution_id.casefold() in {
+            "none",
+            "null",
+            "nil",
+            "undefined",
+        }:
             continue
         entry = _execution(execution_id)
         event_run_id = str(getattr(event, "run_id", "") or "")
@@ -17769,6 +17796,13 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
                 int(count or 0)
                 for count in entry.get("tool_counts", {}).values()
             )
+            entry["tool_duration_ms"] = max(
+                int(entry.get("tool_duration_ms") or 0),
+                int(host_tool_duration_by_run.get(host_run_id) or 0),
+            )
+        entry["observed_turn_indexes"] = set(
+            host_turn_indexes_by_run.get(host_run_id, ())
+        )
 
     by_node: dict[str, dict[str, Any]] = {}
     for execution_id, entry in executions.items():
@@ -17820,10 +17854,14 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
                 entry_terminal_status = str(turn.get("status") or "")
         execution_cached = int(entry["cached_prompt_tokens"] or 0)
         execution_uncached = int(entry["uncached_prompt_tokens"] or 0)
+        execution_turn_count = max(
+            len(entry["turn_statuses"]),
+            len(entry["observed_turn_indexes"]),
+        )
         row["executions"].append(
             {
                 "execution_id": execution_id,
-                "turn_count": len(entry["turn_statuses"]),
+                "turn_count": execution_turn_count,
                 "terminal_status": entry_terminal_status,
                 "model_call_count": int(entry["model_calls"] or 0),
                 "prompt_tokens": int(entry["prompt_tokens"] or 0),
@@ -17856,7 +17894,7 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
         )
 
         row["execution_count"] += 1
-        row["turn_count"] += len(entry["turn_statuses"])
+        row["turn_count"] += execution_turn_count
         for turn in entry["turn_statuses"]:
             status = str(turn.get("status") or "")
             if status == "completed":

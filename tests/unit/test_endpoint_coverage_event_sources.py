@@ -74,3 +74,33 @@ def test_capability_probe_urls_count_only_when_the_probe_ran() -> None:
     )
     assert "http://app.test:8080/vulnerabilities/weak_id/" not in coverage["unprobed"]
     assert "http://app.test:8080/vulnerabilities/xss_d/" in coverage["unprobed"]
+
+
+def test_host_tool_batch_results_count_as_probes() -> None:
+    event = SimpleNamespace(
+        event_type="host.tool_batch.completed",
+        payload={
+            "host_run_id": "host-1",
+            "recent_results": [
+                {
+                    "call_id": "call-1",
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                    "request_arguments": {
+                        "url": "http://app.test:8080/vulnerabilities/sqli/?id=1"
+                    },
+                }
+            ],
+        },
+    )
+
+    coverage = build_endpoint_coverage(
+        _assessment("/vulnerabilities/sqli/", "/vulnerabilities/upload/"),
+        events=(event,),
+    )
+
+    assert coverage["unprobed"] == [
+        "http://app.test:8080/",
+        "http://app.test:8080/vulnerabilities/upload/",
+    ]
+    assert coverage["probed_count"] == 1

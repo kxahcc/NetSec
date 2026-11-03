@@ -48,6 +48,7 @@ _TOOL_CALL_EVENT_TYPES = frozenset(
     {
         "agent_runtime.tool_call_completed",
         "external_mcp.tool_call_completed",
+        "host.tool_batch.completed",
     }
 )
 _WEB_SURFACE_ASSESSED_EVENT_TYPE = "web_surface.assessed"
@@ -169,15 +170,15 @@ def _observed_endpoints_from_events(events: Iterable[Any]) -> dict[str, str]:
             payload = getattr(event, "payload", None)
         if event_type not in _TOOL_CALL_EVENT_TYPES or not isinstance(payload, Mapping):
             continue
-        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), Mapping) else {}
-        texts = [str(payload.get("summary") or "")]
-        try:
-            texts.append(json.dumps(metadata, ensure_ascii=False, default=str))
-        except (TypeError, ValueError):
-            pass
-        blob = "\n".join(texts)
-        absolute = _URL_RE.findall(blob)
-        origin = _trusted_origin(payload, absolute)
+        sources = (
+            tuple(
+                item
+                for item in payload.get("recent_results") or ()
+                if isinstance(item, Mapping)
+            )
+            if event_type == "host.tool_batch.completed"
+            else (payload,)
+        )
 
         def _add(value: str) -> None:
             if _is_document_namespace_url(value):
@@ -186,17 +187,39 @@ def _observed_endpoints_from_events(events: Iterable[Any]) -> dict[str, str]:
             if canonical and canonical not in found:
                 found[canonical] = value
 
-        for value in absolute:
-            if not origin or _origin_of(value) == origin:
-                _add(value)
-        for value in _HREF_RE.findall(blob):
-            text = str(value or "").strip()
-            if not text or text.startswith(("#", "mailto:", "javascript:", "tel:")):
-                continue
-            if text.startswith(("http://", "https://")):
-                _add(text)
-            elif origin and (text.startswith("/") or "://" not in text):
-                _add(f"{origin}/{text.lstrip('/')}")
+        for source in sources:
+            metadata = (
+                source.get("metadata")
+                if isinstance(source.get("metadata"), Mapping)
+                else {}
+            )
+            texts = [
+                str(source.get("summary") or ""),
+                json.dumps(
+                    source.get("request_arguments") or {},
+                    ensure_ascii=False,
+                    default=str,
+                ),
+            ]
+            try:
+                texts.append(json.dumps(metadata, ensure_ascii=False, default=str))
+            except (TypeError, ValueError):
+                pass
+            blob = "\n".join(texts)
+            absolute = _URL_RE.findall(blob)
+            origin = _trusted_origin(source, absolute)
+
+            for value in absolute:
+                if not origin or _origin_of(value) == origin:
+                    _add(value)
+            for value in _HREF_RE.findall(blob):
+                text = str(value or "").strip()
+                if not text or text.startswith(("#", "mailto:", "javascript:", "tel:")):
+                    continue
+                if text.startswith(("http://", "https://")):
+                    _add(text)
+                elif origin and (text.startswith("/") or "://" not in text):
+                    _add(f"{origin}/{text.lstrip('/')}")
     return found
 
 
@@ -273,7 +296,13 @@ def observation_slices(events: Iterable[Any]) -> Iterator[tuple[str, str, Any]]:
         if not isinstance(payload, Mapping):
             continue
         slices: list[tuple[str, Any]] = []
-        if event_type in _TOOL_CALL_EVENT_TYPES:
+        if event_type == "host.tool_batch.completed":
+            for result in payload.get("recent_results") or ():
+                if isinstance(result, Mapping):
+                    slices.append(
+                        (str(result.get("tool_id") or "unknown"), result)
+                    )
+        elif event_type in _TOOL_CALL_EVENT_TYPES:
             tool_id = str(payload.get("tool_id") or payload.get("tool_name") or "") or "unknown"
             slices.append((tool_id, payload))
         elif event_type == _WEB_SURFACE_ASSESSED_EVENT_TYPE:

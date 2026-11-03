@@ -118,6 +118,99 @@ def test_run_analytics_counts_host_batches_once_per_tool_call() -> None:
     assert host["tool_call_count"] == 3
 
 
+def test_host_analytics_uses_persistent_turns_and_tool_durations() -> None:
+    now = datetime.now(timezone.utc)
+    events = (
+        _event(
+            "agent_runtime.model_call_completed",
+            {"execution_id": "exec-host", "turn_index": 1, "usage": {}},
+            event_id="model-1",
+            created_at=now,
+            run_id="host-run",
+        ),
+        _event(
+            "agent_runtime.model_call_completed",
+            {"execution_id": "exec-host", "turn_index": 2, "usage": {}},
+            event_id="model-2",
+            created_at=now,
+            run_id="host-run",
+        ),
+        _event(
+            "host.agent_turn.completed",
+            {"host_run_id": "host-run", "turn_index": 1},
+            event_id="turn-1",
+            created_at=now,
+            run_id="host-run",
+        ),
+        _event(
+            "host.agent_turn.completed",
+            {"host_run_id": "host-run", "turn_index": 2},
+            event_id="turn-2",
+            created_at=now,
+            run_id="host-run",
+        ),
+        _event(
+            "host.tool_batch.completed",
+            {
+                "host_run_id": "host-run",
+                "turn_index": 1,
+                "recent_results": [
+                    {
+                        "call_id": "call-1",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                        "duration_ms": 10,
+                    }
+                ],
+            },
+            event_id="batch-1",
+            created_at=now,
+            run_id="host-run",
+        ),
+        _event(
+            "host.tool_batch.completed",
+            {
+                "host_run_id": "host-run",
+                "turn_index": 2,
+                "recent_results": [
+                    {
+                        "call_id": "call-2",
+                        "tool_id": "kali_bash_exec",
+                        "status": "timeout",
+                        "duration_ms": 20,
+                    }
+                ],
+            },
+            event_id="batch-2",
+            created_at=now,
+            run_id="host-run",
+        ),
+        _event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "execution_id": "exec-host",
+                "turn_index": 2,
+                "status": "failed",
+                "task_id": "host_stage.eng.host-run.run_agent",
+                "worker_kind": "host_pentest",
+                "host_run_id": "host-run",
+            },
+            event_id="loop-final",
+            created_at=now,
+            run_id="host-run",
+        ),
+    )
+
+    payload = _engagement_run_analytics_payload(events)
+    host = payload["by_host_node"][0]
+
+    assert host["turn_count"] == 2
+    assert host["model_call_count"] == 2
+    assert host["tool_call_count"] == 2
+    assert host["tool_duration_ms"] == 30
+    assert host["executions"][0]["turn_count"] == 2
+
+
 def test_run_analytics_normalizes_provider_cached_only_usage() -> None:
     now = datetime.now(timezone.utc)
     ledger = (

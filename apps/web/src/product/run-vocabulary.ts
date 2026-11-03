@@ -53,6 +53,7 @@ const UNIT_KIND_LABELS: Record<string, string> = {
   credential: "obligations.unitKind.credential",
   code_unit: "obligations.unitKind.codeUnit",
   target: "obligations.unitKind.target",
+  hypothesis: "obligations.unitKind.hypothesis",
 };
 
 /**

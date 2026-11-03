@@ -113,7 +113,7 @@ def host_target_obligation_projection(
             "unit_id": str(getattr(item, "target", "") or ""),
             "method": "",
             "location": "",
-            "name": claim_class,
+            "name": "",
             "class": claim_class,
             "status": status,
             "terminal": terminal,

@@ -193,7 +193,15 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
                     continue
                 seen_host_tool_calls.add(call_identity)
                 status = str(row.get("status") or "").strip().lower()
-                if status in {"failed", "blocked", "cancelled"}:
+                if status in {
+                    "failed",
+                    "blocked",
+                    "cancelled",
+                    "timeout",
+                    "invalid_arguments",
+                    "invalid_call",
+                    "error",
+                }:
                     counts["tool_call_failed_count"] += 1
                     continue
                 counts["tool_call_completed_count"] += 1
@@ -2589,6 +2597,7 @@ def _auth_coverage_state(
     attempts = 0
     established = 0
     unavailable_reason = ""
+    seen_host_login_calls: set[str] = set()
     for event in events:
         event_type = str(getattr(event, "event_type", "") or "")
         if event_type == "web_surface.auth_attempt":
@@ -2599,6 +2608,31 @@ def _auth_coverage_state(
             payload = getattr(event, "payload", None)
             if isinstance(payload, dict):
                 unavailable_reason = str(payload.get("reason") or "")
+        elif event_type == "host.tool_batch.completed":
+            payload = getattr(event, "payload", None)
+            if not isinstance(payload, dict):
+                continue
+            for result_index, result in enumerate(
+                payload.get("recent_results") or ()
+            ):
+                if not isinstance(result, dict):
+                    continue
+                if str(result.get("tool_id") or "") != "web_login_form":
+                    continue
+                call_id = str(result.get("call_id") or "").strip() or (
+                    f"{getattr(event, 'event_id', '')}:{result_index}"
+                )
+                if call_id in seen_host_login_calls:
+                    continue
+                seen_host_login_calls.add(call_id)
+                attempts += 1
+                if str(result.get("status") or "").strip().lower() in {
+                    "success",
+                    "succeeded",
+                    "completed",
+                    "ok",
+                }:
+                    established += 1
     login_surfaces: tuple[str, ...] = ()
     surface = getattr(assessment, "web_surface", None) if assessment is not None else None
     if surface is not None:

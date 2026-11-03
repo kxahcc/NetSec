@@ -132,6 +132,28 @@ def build_input_coverage(
                         or ()
                         if str(value)
                     )
+        if event_type == "host.tool_batch.completed":
+            for result in body.get("recent_results") or ():
+                if not isinstance(result, Mapping):
+                    continue
+                if str(result.get("status") or "").strip().lower() not in {
+                    "success",
+                    "succeeded",
+                    "completed",
+                    "ok",
+                    "partial",
+                }:
+                    continue
+                for url in _iter_urls(result.get("request_arguments") or {}):
+                    for endpoint, param in _pairs(url):
+                        key = (endpoint, "GET", "query", param)
+                        discovered.setdefault(key, url)
+                        tested[key] = url
+                        tested_evidence[key] = tuple(
+                            str(value)
+                            for value in result.get("evidence_refs") or ()
+                            if str(value)
+                        )
         # Structured input points recorded by the surface model (form fields,
         # uploads, token fields) join the same inventory as query parameters
         # instead of living in a parallel count (design review 03 §4.2/4.3).

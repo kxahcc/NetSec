@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
 from netsec_control_plane.host_target_session import (  # noqa: E402
     build_initial_host_target_state,
+    host_target_event_payload,
     latest_host_target_state,
 )
 from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
@@ -355,3 +356,39 @@ def test_latest_target_state_reads_compact_top_level_event_payload() -> None:
     assert loaded.turn_index == 12
     assert loaded.terminal_status == "failed"
     assert loaded.obligations["obligation:hypothesis:hyp-1"]["status"] == "testing"
+
+
+def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-1",
+        host_run_id="run-1",
+        target="http://target.test/",
+        phase_label="validate",
+        turn_index=2,
+        recent_results=[
+            {
+                "call_id": "call-old",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "turn_index": 1,
+            },
+            {
+                "call_id": "call-current",
+                "tool_id": "resource_read",
+                "status": "success",
+                "turn_index": 2,
+                "duration_ms": 17,
+            },
+        ],
+    )
+
+    payload = host_target_event_payload(
+        state,
+        node_id="tool_actions",
+        include_state=False,
+    )
+
+    assert [row["call_id"] for row in payload["recent_results"]] == [
+        "call-current"
+    ]
+    assert payload["recent_results"][0]["duration_ms"] == 17

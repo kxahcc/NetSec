@@ -135,3 +135,31 @@ def test_recorded_input_points_are_read_from_events() -> None:
     assert coverage["discovered_count"] == 3
     locations = {row["location"] for row in coverage["untested"]}
     assert {"body_form", "upload"} <= locations
+
+
+def test_host_tool_batch_request_arguments_mark_inputs_tested() -> None:
+    events = (
+        _Event(
+            "host.tool_batch.completed",
+            {
+                "host_run_id": "host-1",
+                "recent_results": [
+                    {
+                        "call_id": "call-1",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                        "request_arguments": {
+                            "url": "http://h/item?id=1"
+                        },
+                        "evidence_refs": ["ev-1"],
+                    }
+                ],
+            },
+        ),
+    )
+
+    coverage = build_input_coverage(events)
+
+    assert coverage["discovered_count"] == 1
+    assert coverage["tested_count"] == 1
+    assert coverage["untested_count"] == 0

@@ -24666,9 +24666,12 @@ def _apply_worker_report(
                 "agent_role": task.agent_role,
                 "node_id": str(task_metadata.get("host_stage_node") or task.worker_kind or ""),
                 "execution_id": str(
-                    request.metadata.get("execution_id")
-                    if isinstance(request.metadata, dict)
-                    else ""
+                    (
+                        request.metadata.get("execution_id")
+                        if isinstance(request.metadata, dict)
+                        else ""
+                    )
+                    or ""
                 ),
                 "turn_index": int(report_metrics.get("tool_loop_turn_index") or 0),
                 "status": updated_task.status,

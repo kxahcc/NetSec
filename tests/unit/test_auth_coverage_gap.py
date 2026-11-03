@@ -61,6 +61,33 @@ def test_an_established_session_clears_the_block() -> None:
     assert state["auth_initial_unavailable_reason"] == "no recorded session"
 
 
+def test_host_login_tool_clears_the_block_once_per_call() -> None:
+    event = _event(
+        "host.tool_batch.completed",
+        {
+            "host_run_id": "host-1",
+            "recent_results": [
+                {
+                    "call_id": "login-1",
+                    "tool_id": "web_login_form",
+                    "status": "success",
+                },
+                {
+                    "call_id": "login-1",
+                    "tool_id": "web_login_form",
+                    "status": "success",
+                },
+            ],
+        },
+    )
+
+    state = _auth_coverage_state((event,), _assessment())
+
+    assert state["auth_attempts"] == 1
+    assert state["auth_sessions_established"] == 1
+    assert state["auth_required_uncovered"] is False
+
+
 def test_a_target_without_a_login_surface_is_not_blocked() -> None:
     state = _auth_coverage_state((), _assessment(login=()))
 

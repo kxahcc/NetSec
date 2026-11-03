@@ -295,6 +295,65 @@ def test_g48_span_tree_reads_persistent_host_turns_and_batched_tools() -> None:
     }
 
 
+def test_g48_span_tree_ignores_serialized_null_execution_and_binds_host_batch() -> None:
+    def event(
+        event_id: str,
+        event_type: str,
+        payload: dict,
+        run_id: str = "run-host",
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            event_id=event_id,
+            event_type=event_type,
+            run_id=run_id,
+            payload=payload,
+            created_at=None,
+        )
+
+    events = (
+        event(
+            "e1",
+            "agent_runtime.model_call_completed",
+            {"execution_id": "exec-host", "turn_index": 1, "tool_id": "curl_http_probe"},
+        ),
+        event(
+            "e2",
+            "agent_runtime.memory_snapshot_recorded",
+            {"execution_id": "None", "turn_index": 1},
+        ),
+        event(
+            "e3",
+            "host.agent_turn.completed",
+            {"host_run_id": "run-host", "turn_index": 1},
+        ),
+        event(
+            "e4",
+            "host.tool_batch.completed",
+            {
+                "host_run_id": "run-host",
+                "turn_index": 1,
+                "recent_results": [
+                    {
+                        "call_id": "call-curl",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                        "duration_ms": 12,
+                    }
+                ],
+            },
+        ),
+    )
+
+    tree = build_span_tree(events)
+
+    assert tree["metrics"]["execution_count"] == 1
+    assert tree["metrics"]["turn_count"] == 1
+    assert tree["metrics"]["tool_count"] == 1
+    assert tree["turns"][0]["parent_id"] == "exec:exec-host"
+    assert tree["tools"][0]["parent_id"] == "exec-host:turn:1"
+    assert tree["tools"][0]["metadata"]["duration_ms"] == 12
+
+
 def test_g49_cost_estimation_and_analytics_tool_costs() -> None:
     # deepseek-v4-pro uses the operator-reviewed config price (1.32 input + 3.96 output),
     # which takes precedence over the LiteLLM bundled cost map snapshot.

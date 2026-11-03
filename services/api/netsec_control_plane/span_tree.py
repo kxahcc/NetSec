@@ -19,23 +19,30 @@ def build_span_tree(events: tuple[Any, ...]) -> dict[str, Any]:
     turns: dict[str, dict[str, Any]] = {}
     tools: dict[str, dict[str, Any]] = {}
     execution_by_run: dict[str, str] = {}
+    execution_by_run_turn: dict[tuple[str, int], str] = {}
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
-        event_run_id = str(
+        event_run_id = _identity(
             getattr(event, "run_id", "")
             or payload.get("host_run_id")
             or payload.get("run_id")
-            or ""
         )
-        event_execution_id = str(payload.get("execution_id") or "")
+        event_execution_id = _identity(payload.get("execution_id"))
         if event_run_id and event_execution_id:
             execution_by_run[event_run_id] = event_execution_id
+            turn_index = _turn_index(payload.get("turn_index"))
+            if turn_index is not None:
+                execution_by_run_turn[(event_run_id, turn_index)] = event_execution_id
     seen_host_tool_calls: set[str] = set()
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
-        run_id = str(event.run_id or payload.get("run_id") or "")
-        execution_id = str(payload.get("execution_id") or "")
-        turn_index = payload.get("turn_index")
+        run_id = _identity(
+            event.run_id
+            or payload.get("host_run_id")
+            or payload.get("run_id")
+        )
+        execution_id = _identity(payload.get("execution_id"))
+        turn_index = _turn_index(payload.get("turn_index"))
         turn_id = f"{execution_id}:turn:{turn_index}" if execution_id and turn_index is not None else ""
         tool_call_id = str(payload.get("tool_call_id") or "")
         tool_id = str(payload.get("tool_id") or "")
@@ -54,9 +61,14 @@ def build_span_tree(events: tuple[Any, ...]) -> dict[str, Any]:
             runs[run_id]["event_ids"] = runs[run_id]["event_ids"][-500:]
 
         if str(getattr(event, "event_type", "") or "") == "host.agent_turn.completed":
-            host_run_id = str(payload.get("host_run_id") or run_id)
-            host_execution_id = execution_by_run.get(host_run_id, "")
-            host_turn_index = payload.get("turn_index")
+            host_run_id = _identity(payload.get("host_run_id") or run_id)
+            host_turn_index = _turn_index(payload.get("turn_index"))
+            host_execution_id = _execution_for_turn(
+                host_run_id,
+                host_turn_index,
+                execution_by_run_turn=execution_by_run_turn,
+                execution_by_run=execution_by_run,
+            )
             host_turn_id = (
                 f"{host_execution_id or host_run_id}:turn:{host_turn_index}"
                 if host_turn_index is not None
@@ -132,9 +144,14 @@ def build_span_tree(events: tuple[Any, ...]) -> dict[str, Any]:
                     tools[tool_key]["metadata"]["duration_ms"] = payload["duration_ms"]
 
         if str(getattr(event, "event_type", "") or "") == "host.tool_batch.completed":
-            host_run_id = str(payload.get("host_run_id") or run_id)
-            host_execution_id = execution_by_run.get(host_run_id, "")
-            host_turn_index = payload.get("turn_index")
+            host_run_id = _identity(payload.get("host_run_id") or run_id)
+            host_turn_index = _turn_index(payload.get("turn_index"))
+            host_execution_id = _execution_for_turn(
+                host_run_id,
+                host_turn_index,
+                execution_by_run_turn=execution_by_run_turn,
+                execution_by_run=execution_by_run,
+            )
             host_turn_id = (
                 f"{host_execution_id or host_run_id}:turn:{host_turn_index}"
                 if host_turn_index is not None
@@ -174,6 +191,7 @@ def build_span_tree(events: tuple[Any, ...]) -> dict[str, Any]:
                     metadata={
                         "tool_id": host_tool_id,
                         "call_index": result_index,
+                        "duration_ms": result.get("duration_ms"),
                     },
                 )
 
@@ -281,3 +299,32 @@ def _append_event(node: dict[str, Any], event: Any) -> None:
 def _iso(event: Any) -> str:
     value = getattr(event, "created_at", None)
     return value.isoformat() if value is not None else ""
+
+
+def _identity(value: Any) -> str:
+    """Return a durable id, treating serialized null sentinels as absent."""
+
+    text = str(value or "").strip()
+    return "" if text.casefold() in {"none", "null", "nil", "undefined"} else text
+
+
+def _turn_index(value: Any) -> int | None:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _execution_for_turn(
+    run_id: str,
+    turn_index: int | None,
+    *,
+    execution_by_run_turn: dict[tuple[str, int], str],
+    execution_by_run: dict[str, str],
+) -> str:
+    if run_id and turn_index is not None:
+        scoped = execution_by_run_turn.get((run_id, turn_index), "")
+        if scoped:
+            return scoped
+    return execution_by_run.get(run_id, "")

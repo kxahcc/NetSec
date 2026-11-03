@@ -438,6 +438,16 @@ def host_target_event_payload(
     include_state: bool = True,
 ) -> dict[str, Any]:
     state_document = state.model_dump(mode="json")
+    recent_results = state.recent_results[-12:]
+    if node_id == "tool_actions":
+        # A batch event is an audit record for this turn, not a second copy of
+        # the rolling context window. Repeating prior turns made one logical
+        # tool call appear many times in traces and report counters.
+        recent_results = [
+            result
+            for result in recent_results
+            if int(result.get("turn_index") or 0) == int(state.turn_index)
+        ]
     payload = {
         "schema_version": "netsec.host_target_session_event/1",
         "transition": node_id,
@@ -459,7 +469,7 @@ def host_target_event_payload(
         "hypotheses": state.hypotheses[-32:],
         "obligations": list(state.obligations.values())[:128],
         "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:96],
-        "recent_results": state.recent_results[-12:],
+        "recent_results": recent_results,
         "context_metrics": state.context_metrics[-8:],
         "model_usage": dict(state.model_usage),
         "budget": dict(state.budget),

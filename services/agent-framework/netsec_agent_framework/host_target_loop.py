@@ -1771,6 +1771,7 @@ def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         "evidence_refs": _string_values(result.get("evidence_refs"))[:24],
         "envelope_id": str(result.get("envelope_id") or ""),
         "turn_index": _non_negative_int(result.get("turn_index")),
+        "duration_ms": _non_negative_int(result.get("duration_ms")),
         "error": str(result.get("error") or "")[:600],
         **(
             {
