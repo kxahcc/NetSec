@@ -453,6 +453,22 @@ class HostTargetLoopRunner:
         update.budget["tool_calls_used"] = (
             int(update.budget.get("tool_calls_used") or 0) + len(results)
         )
+        if bool(update.budget.get("claim_repair_active")):
+            update.budget["claim_repair_active"] = False
+            update.budget["claim_repair_tool_turns_remaining"] = max(
+                0,
+                _non_negative_int(
+                    update.budget.get("claim_repair_tool_turns_remaining")
+                )
+                - 1,
+            )
+            update.budget["claim_repair_tool_calls_remaining"] = max(
+                0,
+                _non_negative_int(
+                    update.budget.get("claim_repair_tool_calls_remaining")
+                )
+                - len(results),
+            )
         for result in results:
             update.transcript.append(_tool_transcript_message(result))
             _merge_subagent_result(update, result)
@@ -723,6 +739,28 @@ class HostTargetLoopRunner:
             or not submitted_obligations.issubset(judged_obligations)
         ):
             raise ValueError("claim_judge_did_not_cover_every_submission")
+        needs_evidence_ids = tuple(
+            obligation_id
+            for obligation_id in submitted_obligations
+            if str(
+                (update.obligations.get(obligation_id) or {}).get("status")
+                or ""
+            ).strip()
+            == "needs_evidence"
+        )
+        if needs_evidence_ids:
+            update.budget["claim_repair_active"] = True
+            update.budget["claim_repair_obligation_ids"] = list(needs_evidence_ids)
+            update.budget["claim_repair_tool_turns_remaining"] = min(
+                2,
+                self.max_settlement_turns,
+            )
+            update.budget["claim_repair_tool_calls_remaining"] = 8
+        else:
+            update.budget["claim_repair_active"] = False
+            update.budget.pop("claim_repair_obligation_ids", None)
+            update.budget["claim_repair_tool_turns_remaining"] = 0
+            update.budget["claim_repair_tool_calls_remaining"] = 0
         update.claim_submissions = []
         update.loop_condition = ""
         # Claim verification starts the settlement phase.  The proving turn
@@ -3260,11 +3298,13 @@ def validate_agent_decision_turn(
     # not part of the append-only decision/tool transcript.
     update.turn_index += 1
     proof_turn_limit = _non_negative_int(state.budget.get("max_turns"))
+    repair_active = bool(state.budget.get("claim_repair_active"))
     if (
         decision == "execute_tools"
         and bool(state.budget.get("settlement_mode"))
         and proof_turn_limit
         and _non_negative_int(state.turn_index) >= proof_turn_limit
+        and not repair_active
     ):
         raise ValueError("settlement_proof_budget_exhausted")
     proposed_phase = str(
