@@ -1695,7 +1695,11 @@ def _reconcile_projection_lanes(
         # ``host_evidence_judge`` had completed.
         if _is_derived_plan_projection(task):
             continue
-        if str(task.status or "") not in _TERMINAL_TASK_STATUSES:
+        # A failed/cancelled lane is terminal but did not satisfy the planned
+        # capability. Only a successful completion can be the counterpart for a
+        # projection row; otherwise task order can make a stale failed ancestor
+        # mask the successful resume branch that followed it.
+        if str(task.status or "") != "completed":
             continue
         kind = str(task.worker_kind or "")
         role = str(task.agent_role or "")
