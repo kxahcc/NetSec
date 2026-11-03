@@ -221,6 +221,45 @@ def test_a_different_class_or_target_does_not_close_it() -> None:
     assert summarize(other_target)["hypotheses_open_count"] == 1
 
 
+def test_judgement_class_aliases_close_the_canonical_hypothesis() -> None:
+    command = {
+        **HYPOTHESIS,
+        "hypothesis_id": "hyp-command",
+        "class": "command_injection",
+    }
+    xss = {
+        **HYPOTHESIS,
+        "hypothesis_id": "hyp-xss",
+        "class": "xss",
+    }
+    judgement = SimpleNamespace(
+        records={
+            "obligation:hypothesis:hyp-command": SimpleNamespace(
+                claim_id="obligation:hypothesis:hyp-command",
+                claim_class="os_command_injection",
+                target="http://h/item?id=1",
+                status="accepted",
+                reason="command result read back",
+            ),
+            "obligation:hypothesis:hyp-xss": SimpleNamespace(
+                claim_id="obligation:hypothesis:hyp-xss",
+                claim_class="reflected_xss",
+                target="http://h/item?id=1",
+                status="accepted",
+                reason="literal script reflection",
+            ),
+        }
+    )
+
+    ledger = ledger_from_events(
+        (_turn([command, xss]),),
+        judgement_ledger=judgement,
+    )
+
+    assert ledger.records["hyp-command"].status == "confirmed"
+    assert ledger.records["hyp-xss"].status == "confirmed"
+
+
 def test_the_same_hypothesis_restated_stays_one_row() -> None:
     ledger = ledger_from_events((_turn([HYPOTHESIS]), _turn([HYPOTHESIS])))
 

@@ -188,7 +188,9 @@ def ledger_from_events(
     # Close what the judge already decided: a hypothesis ends the way the
     # judgement for the same class on the same target ends.
     for claim_id, record in (getattr(judgement_ledger, "records", {}) or {}).items():
-        claim_class = str(getattr(record, "claim_class", "") or "")
+        claim_class = class_alias(
+            str(getattr(record, "claim_class", "") or "")
+        )
         target = str(getattr(record, "target", "") or "")
         status = str(getattr(record, "status", "") or "")
         if not claim_class or not target:
