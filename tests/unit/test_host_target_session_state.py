@@ -90,6 +90,17 @@ def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None
     } == {"sqli", "auth"}
     assert state.hypotheses == []
     assert state.target_state["service_findings"] == [{"service": "http"}]
+    assert any(
+        row["endpoint"] == "http://target.test/login.php"
+        and row["name"] == "username"
+        for row in state.input_points
+    )
+    assert {
+        row["endpoint"] for row in state.discovered_endpoints
+    } >= {
+        "http://target.test/login.php",
+        "http://target.test/item",
+    }
 
 
 def test_chinese_operator_classes_become_completion_obligations() -> None:

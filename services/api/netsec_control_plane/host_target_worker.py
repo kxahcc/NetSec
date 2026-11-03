@@ -43,6 +43,7 @@ from .shape_vocabulary import (
     EVIDENCE_SHAPE_NAMES,
     custom_shape_name,
 )
+from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
 
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
@@ -401,7 +402,23 @@ def run_host_target_session(
         calls: tuple[dict[str, Any], ...],
         current: HostTargetLoopState,
     ) -> tuple[dict[str, Any], ...]:
-        results = tool_adapter(calls, current)
+        # Turn bytes the tools already returned into durable attack-surface
+        # facts.  This is intentionally deterministic: remembering every link,
+        # route and form field is bookkeeping, not a model judgement, and
+        # leaving it to prompt compliance made authenticated modules disappear
+        # from the coverage ledger on r36.
+        results = tuple(
+            attach_surface_observations(
+                result,
+                target=current.target,
+                read_bytes=lambda uri: _read_evidence_bytes(
+                    runtime,
+                    uri,
+                    max_bytes=MAX_ARTIFACT_BYTES,
+                ),
+            )
+            for result in tool_adapter(calls, current)
+        )
         if any(
             str(result.get("tool_id") or "") == "web_login_form"
             and str(result.get("status") or "") in {"success", "completed"}
@@ -946,7 +963,12 @@ def _parallel_safe_tool(registry: Any, call: Mapping[str, Any]) -> bool:
     )
 
 
-def _read_evidence_bytes(runtime: Any, uri: str) -> bytes | None:
+def _read_evidence_bytes(
+    runtime: Any,
+    uri: str,
+    *,
+    max_bytes: int | None = None,
+) -> bytes | None:
     text = str(uri or "").strip()
     if not text:
         return None
@@ -960,7 +982,10 @@ def _read_evidence_bytes(runtime: Any, uri: str) -> bytes | None:
     for candidate in candidates:
         try:
             if candidate.is_file():
-                return candidate.read_bytes()
+                if max_bytes is None:
+                    return candidate.read_bytes()
+                with candidate.open("rb") as handle:
+                    return handle.read(max(1, int(max_bytes)))
         except OSError:
             continue
     return None

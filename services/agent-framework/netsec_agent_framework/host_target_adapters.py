@@ -577,6 +577,12 @@ class HostTargetTransitionEventSink:
             "open_obligation_ids": list(open_obligation_ids(state))[:48],
             "evidence_count": len(state.evidence_refs),
             "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:48],
+            "input_point_count": len(state.input_points),
+            "input_points": list(state.input_points)[:64],
+            "discovered_endpoint_count": len(state.discovered_endpoints),
+            "discovered_endpoints": list(state.discovered_endpoints)[:64],
+            "visited_endpoint_count": len(set(state.visited_endpoints)),
+            "surface_review_records": list(state.surface_review_records)[:64],
             "recent_result_count": len(state.recent_results),
             # The projection and report readers need the *facts* of this batch,
             # not only its size.  Without rows, a target session that really

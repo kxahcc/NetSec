@@ -161,6 +161,8 @@ export function CurrentTaskCard({
                 <span>{targetSession.open_obligation_count} {L("ui.openObligations")}</span>
                 <span>{targetSession.accepted_finding_count} {L("ui.acceptedFindings")}</span>
                 <span>{targetSession.evidence.length} {L("ui.targetEvidence")}</span>
+                <span>{targetSession.input_point_count} {L("ui.inputUnits")} · {targetSession.unreviewed_input_unit_count} {L("ui.unreviewedInputUnits")}</span>
+                <span>{targetSession.discovered_endpoint_count} {L("ui.surfaceEndpoints")} · {targetSession.unvisited_endpoint_count} {L("ui.unvisitedEndpoints")}</span>
                 <span>{targetSession.subagents.length} {L("ui.activeSubagents")}</span>
               </div>
               {targetSession.obligations.length ? (

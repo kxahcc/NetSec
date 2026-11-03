@@ -66,6 +66,8 @@ def _coverage(events: tuple[Any, ...]) -> dict[str, Any]:
         "unreviewed_unit_count": int(gaps.get("unreviewed_unit_count") or 0),
         "work_order_count": int(gaps.get("work_order_count") or 0),
         "input_point_count": int(gaps.get("input_point_count") or 0),
+        "discovered_endpoint_count": int(gaps.get("discovered_endpoint_count") or 0),
+        "unvisited_endpoint_count": int(gaps.get("unvisited_endpoint_count") or 0),
     }
 
 

@@ -151,6 +151,44 @@ def build_initial_host_target_state(
         deduped_surfaces[key] = merged
     candidate_surfaces = list(deduped_surfaces.values())
 
+    initial_input_points: list[dict[str, Any]] = []
+    initial_discovered_endpoints: list[dict[str, Any]] = []
+    for row in candidate_surfaces:
+        raw_target = str(row.get("target") or "").strip()
+        if not raw_target.startswith(("http://", "https://")):
+            continue
+        method = str(row.get("method") or "GET").strip().upper()
+        endpoint = raw_target.split("?", 1)[0].split("#", 1)[0]
+        initial_discovered_endpoints.append(
+            {
+                "endpoint": endpoint,
+                "method": method,
+                "source_ref": str(row.get("surface_id") or ""),
+                "tool_id": "stage1_handoff",
+            }
+        )
+        params = [
+            item.strip()
+            for item in str(row.get("parameter") or "").split(",")
+            if item.strip()
+        ]
+        for name in params:
+            claim_class = str(row.get("claim_class") or "").lower()
+            initial_input_points.append(
+                {
+                    "endpoint": endpoint,
+                    "method": method,
+                    "location": (
+                        "upload"
+                        if claim_class == "file_upload"
+                        else "body_form" if method != "GET" else "query"
+                    ),
+                    "name": name,
+                    "source_ref": str(row.get("surface_id") or ""),
+                    "tool_id": "stage1_handoff",
+                }
+            )
+
     if objective_scope.explicit:
         existing_classes = {
             str(row.get("claim_class") or "").strip().lower()
@@ -270,6 +308,8 @@ def build_initial_host_target_state(
         obligations=obligations,
         evidence_refs=list(evidence_refs),
         evidence_index=evidence_refs,
+        input_points=initial_input_points,
+        discovered_endpoints=initial_discovered_endpoints,
         project_memory=[
             {"kind": "handoff_service_finding", **dict(item)}
             for item in handoff.service_findings[:24]
@@ -469,6 +509,13 @@ def host_target_event_payload(
         "hypotheses": state.hypotheses[-32:],
         "obligations": list(state.obligations.values())[:128],
         "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:96],
+        "input_points": list(state.input_points)[:128],
+        "input_point_count": len(state.input_points),
+        "discovered_endpoints": list(state.discovered_endpoints)[:128],
+        "discovered_endpoint_count": len(state.discovered_endpoints),
+        "visited_endpoints": list(state.visited_endpoints)[:128],
+        "visited_endpoint_count": len(set(state.visited_endpoints)),
+        "surface_review_records": list(state.surface_review_records)[:64],
         "recent_results": recent_results,
         "context_metrics": state.context_metrics[-8:],
         "model_usage": dict(state.model_usage),

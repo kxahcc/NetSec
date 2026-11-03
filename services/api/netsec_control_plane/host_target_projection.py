@@ -162,6 +162,11 @@ class HostTargetSessionProjection(BaseModel):
     registered_obligation_count: int = 0
     accepted_finding_count: int = 0
     open_obligation_count: int = 0
+    input_point_count: int = 0
+    unreviewed_input_unit_count: int = 0
+    discovered_endpoint_count: int = 0
+    visited_endpoint_count: int = 0
+    unvisited_endpoint_count: int = 0
     hypotheses: tuple[HostTargetHypothesisProjection, ...] = Field(default_factory=tuple)
     obligations: tuple[HostTargetObligationProjection, ...] = Field(default_factory=tuple)
     evidence: tuple[HostTargetEvidenceProjection, ...] = Field(default_factory=tuple)
@@ -254,6 +259,23 @@ def build_host_target_session_projection(
             if gap
         )
     )[:24]
+    coverage = (
+        loop_state.coverage_gaps
+        if loop_state is not None and isinstance(loop_state.coverage_gaps, Mapping)
+        else {}
+    )
+    input_point_count = int(
+        coverage.get("input_point_count")
+        or len(getattr(loop_state, "input_points", ()) or ())
+    )
+    discovered_endpoint_count = int(
+        coverage.get("discovered_endpoint_count")
+        or len(getattr(loop_state, "discovered_endpoints", ()) or ())
+    )
+    visited_endpoint_count = int(
+        coverage.get("visited_endpoint_count")
+        or len(set(getattr(loop_state, "visited_endpoints", ()) or ()))
+    )
     return HostTargetSessionProjection(
         engagement_id=engagement_id,
         host_run_id=run_id,
@@ -265,6 +287,16 @@ def build_host_target_session_projection(
         registered_obligation_count=len(obligations),
         accepted_finding_count=len(accepted),
         open_obligation_count=len(open_obligations),
+        input_point_count=input_point_count,
+        unreviewed_input_unit_count=int(
+            coverage.get("unreviewed_unit_count") or 0
+        ),
+        discovered_endpoint_count=discovered_endpoint_count,
+        visited_endpoint_count=visited_endpoint_count,
+        unvisited_endpoint_count=int(
+            coverage.get("unvisited_endpoint_count")
+            or max(0, discovered_endpoint_count - visited_endpoint_count)
+        ),
         hypotheses=_merge_hypotheses(
             _hypotheses(event_rows, run_id=run_id),
             loop_state,

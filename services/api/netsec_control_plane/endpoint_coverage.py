@@ -194,6 +194,11 @@ def _observed_endpoints_from_events(events: Iterable[Any]) -> dict[str, str]:
             if canonical and canonical not in found:
                 found[canonical] = value
 
+        if event_type == "host.tool_batch.completed":
+            for row in payload.get("discovered_endpoints") or ():
+                if isinstance(row, Mapping):
+                    _add(str(row.get("endpoint") or ""))
+
         for source in sources:
             metadata = (
                 source.get("metadata")
