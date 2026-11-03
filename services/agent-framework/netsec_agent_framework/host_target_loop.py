@@ -807,11 +807,21 @@ class HostTargetLoopRunner:
 
     def _budget_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         update = state.model_copy(deep=True)
-        update.terminal_status = "budget_exhausted"
         update.loop_condition = ""
-        update.budget["exhausted_reason"] = (
-            self._budget_stop_reason(update) or "max_turns_exhausted"
-        )
+        if bool(update.budget.get("settlement_mode")) and not open_obligation_ids(update):
+            # A consumed closure budget must not turn accepted findings into a
+            # failed mission.  Coverage that was not dispositioned stays an
+            # explicit partial ledger, while all Judge-owned obligations remain
+            # exactly as accepted/refuted/inconclusive/not_attempted.
+            update.terminal_status = "finished"
+            update.budget["coverage_disposition"] = (
+                "partial_after_settlement_budget"
+            )
+        else:
+            update.terminal_status = "budget_exhausted"
+            update.budget["exhausted_reason"] = (
+                self._budget_stop_reason(update) or "max_turns_exhausted"
+            )
         self._remember(update)
         self._save_checkpoint(update, "budget_exhausted")
         return update.model_dump(mode="json")
