@@ -11,6 +11,8 @@ cd /home/kali/netsec
 # claims them. This product launch script owns task execution, so make that
 # authority explicit while still allowing an operator to force projection mode.
 export NETSEC_V2_AGENT_WORKER_EXECUTION_MODE="${NETSEC_V2_AGENT_WORKER_EXECUTION_MODE:-execution}"
+export NETSEC_LLM_REQUEST_TIMEOUT_SECONDS="${NETSEC_LLM_REQUEST_TIMEOUT_SECONDS:-120}"
+export NETSEC_LLM_REQUEST_RETRIES="${NETSEC_LLM_REQUEST_RETRIES:-1}"
 # Canonical tool location, shared by the registry and every subprocess.
 # `agent/core/tool_discovery._augmented_path_env()` appends ``~/.local/bin`` and
 # ``~/go/bin`` for *lookups* only ("used for resolution, not written into the

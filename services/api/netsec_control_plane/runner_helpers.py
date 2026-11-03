@@ -764,8 +764,8 @@ def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
         max_output_tokens=safe_int(status.get("max_output_tokens"), default=0) or None,
         reasoning_effort=str(status.get("reasoning_effort") or "") or None,
         timeout_seconds=float(
-            status.get("timeout_seconds")
-            or os.environ.get("NETSEC_LLM_REQUEST_TIMEOUT_SECONDS")
+            os.environ.get("NETSEC_LLM_REQUEST_TIMEOUT_SECONDS")
+            or status.get("timeout_seconds")
             or 120.0
         ),
     )

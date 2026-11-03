@@ -199,12 +199,43 @@ def run_host_target_session(
             tools=[dict(tool) for tool in prompt_tools],
         )
         started = time.perf_counter()
-        result = provider.chat(
-            messages=list(messages),
-            tools=list(prompt_tools),
-            temperature=float(provider_meta.get("temperature") or 0.2),
-            tool_choice="auto",
+        _record_target_model_call(
+            client=client,
+            config=config,
+            task_path=task_path,
+            execution_id=execution_id,
+            turn_index=model_call_count,
+            provider_meta=provider_meta,
+            usage={},
+            duration_ms=0,
+            purpose="agent_turn",
+            status="started",
+            metadata={"prompt_prefix": prompt_diagnostics},
         )
+        try:
+            result = provider.chat(
+                messages=list(messages),
+                tools=list(prompt_tools),
+                temperature=float(provider_meta.get("temperature") or 0.2),
+                tool_choice="auto",
+            )
+        except Exception as exc:
+            _record_target_model_call(
+                client=client,
+                config=config,
+                task_path=task_path,
+                execution_id=execution_id,
+                turn_index=model_call_count,
+                provider_meta=provider_meta,
+                usage={},
+                duration_ms=round((time.perf_counter() - started) * 1000),
+                purpose="agent_turn",
+                status="failed",
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+                metadata={"prompt_prefix": prompt_diagnostics},
+            )
+            raise
         usage = _usage_with_estimated_cost(
             dict(getattr(result, "usage", {}) or {}),
             provider_meta,
@@ -219,6 +250,7 @@ def run_host_target_session(
             usage=usage,
             duration_ms=round((time.perf_counter() - started) * 1000),
             purpose="agent_turn",
+            status="completed",
             metadata={"prompt_prefix": prompt_diagnostics},
         )
         decision = _decision_from_provider_result(result)
@@ -537,6 +569,10 @@ def _record_target_model_call(
     usage: Mapping[str, Any],
     duration_ms: int,
     purpose: str,
+    status: str = "completed",
+    failure_stage: str = "",
+    error_type: str = "",
+    error_message: str = "",
     metadata: Mapping[str, Any] | None = None,
 ) -> None:
     """Record target-loop and Judge calls in the shared usage ledger."""
@@ -548,7 +584,7 @@ def _record_target_model_call(
                 "actor_id": config.actor_id,
                 "execution_id": execution_id,
                 "turn_index": max(1, int(turn_index)),
-                "status": "completed",
+                "status": status,
                 "provider": str(provider_meta.get("provider") or ""),
                 "model": str(provider_meta.get("model") or ""),
                 "route": str(provider_meta.get("selected_route") or ""),
@@ -559,11 +595,18 @@ def _record_target_model_call(
                     for key, value in usage.items()
                     if isinstance(value, int) and not isinstance(value, bool)
                 },
-                "summary": (
-                    "Host target Agent turn completed."
-                    if purpose == "agent_turn"
-                    else "Independent claim Judge call completed."
-                ),
+                "failure_stage": failure_stage,
+                "error_type": error_type,
+                "error_message": error_message[:1200],
+                "summary": {
+                    "started": "Host target Agent turn started.",
+                    "failed": "Host target Agent turn failed.",
+                    "completed": (
+                        "Host target Agent turn completed."
+                        if purpose == "agent_turn"
+                        else "Independent claim Judge call completed."
+                    ),
+                }.get(status, "Host target model call updated."),
                 "metadata": {
                     "role": str(provider_meta.get("role") or ""),
                     "backend": str(
