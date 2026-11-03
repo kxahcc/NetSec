@@ -71,7 +71,16 @@ def _first_text(item: Mapping[str, Any], keys: Sequence[str]) -> str:
 
 
 def _class_of(item: Mapping[str, Any]) -> str:
-    for key in ("class", "category", "vulnerability_class", "claim_code"):
+    # Host target hypotheses use ``claim_class``. Omitting that spelling made
+    # every real r35 hypothesis classless, so accepted/refuted obligations could
+    # never close their matching hypothesis rows.
+    for key in (
+        "class",
+        "claim_class",
+        "category",
+        "vulnerability_class",
+        "claim_code",
+    ):
         # One identity per class: the model's own spelling of a class the vocabulary
         # already names is that class, so two spellings cannot become two hypotheses
         # (and, through them, two obligations on one unit).
@@ -184,7 +193,22 @@ def ledger_from_events(
         status = str(getattr(record, "status", "") or "")
         if not claim_class or not target:
             continue
-        for hypothesis_id, hypothesis in ledger.records.items():
+        # Host obligations include the exact hypothesis identity. Use it before
+        # the class+target fallback, otherwise two hypotheses about the same
+        # parameter (for example quoted SQLi vs UNION SQLi) overwrite each other.
+        declared_hypothesis_id = (
+            claim_id.removeprefix("obligation:hypothesis:")
+            if claim_id.startswith("obligation:hypothesis:")
+            else ""
+        )
+        candidates = (
+            (
+                (declared_hypothesis_id, ledger.records[declared_hypothesis_id]),
+            )
+            if declared_hypothesis_id in ledger.records
+            else tuple(ledger.records.items())
+        )
+        for hypothesis_id, hypothesis in candidates:
             if hypothesis.claim_class != claim_class:
                 continue
             if not _targets_match(hypothesis.target_binding, target):
@@ -193,9 +217,18 @@ def ledger_from_events(
                 new_status, reason = "confirmed", "judgement accepted"
             elif status == "refuted":
                 new_status, reason = "refuted", str(getattr(record, "reason", "") or "refuted")
+            elif status in {"inconclusive", "not_attempted"}:
+                new_status, reason = status, str(getattr(record, "reason", "") or status)
             else:
                 new_status, reason = "testing", status
-            rank = {"proposed": 0, "testing": 1, "confirmed": 2, "refuted": 2}
+            rank = {
+                "proposed": 0,
+                "testing": 1,
+                "inconclusive": 2,
+                "not_attempted": 2,
+                "confirmed": 2,
+                "refuted": 2,
+            }
             if rank.get(new_status, 0) < rank.get(hypothesis.status, 0):
                 continue
             ledger.records[hypothesis_id] = HypothesisRecord(
@@ -211,7 +244,14 @@ def ledger_from_events(
 
 def summarize(ledger: HypothesisLedger) -> dict[str, Any]:
     records = tuple(ledger.records.values())
-    counts = {"proposed": 0, "testing": 0, "confirmed": 0, "refuted": 0}
+    counts = {
+        "proposed": 0,
+        "testing": 0,
+        "confirmed": 0,
+        "refuted": 0,
+        "inconclusive": 0,
+        "not_attempted": 0,
+    }
     for record in records:
         counts[record.status] = counts.get(record.status, 0) + 1
     open_count = counts["proposed"] + counts["testing"]
@@ -222,10 +262,17 @@ def summarize(ledger: HypothesisLedger) -> dict[str, Any]:
         "hypotheses_testing_count": counts["testing"],
         "hypotheses_confirmed_count": counts["confirmed"],
         "hypotheses_refuted_count": counts["refuted"],
+        "hypotheses_inconclusive_count": counts["inconclusive"],
+        "hypotheses_not_attempted_count": counts["not_attempted"],
+        "hypotheses_unresolved_count": (
+            counts["inconclusive"] + counts["not_attempted"]
+        ),
         "hypotheses_without_evidence_criteria_count": sum(
             1 for record in records if not record.evidence_criteria
         ),
-        "hypotheses_never_tested_count": counts["proposed"],
+        "hypotheses_never_tested_count": (
+            counts["proposed"] + counts["not_attempted"]
+        ),
         "hypotheses_closed_ratio": (
             round((counts["confirmed"] + counts["refuted"]) / len(records), 4)
             if records

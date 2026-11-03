@@ -120,6 +120,65 @@ def test_an_accepted_judgement_confirms_the_matching_hypothesis() -> None:
     assert summary["hypotheses_closed_ratio"] == 1.0
 
 
+def test_host_claim_class_confirms_the_matching_hypothesis() -> None:
+    host_hypothesis = {
+        **HYPOTHESIS,
+        "class": "",
+        "claim_class": "sqli",
+    }
+
+    ledger = ledger_from_events(
+        (_turn([host_hypothesis]),),
+        judgement_ledger=_judgement(claim_id="c-host", status="accepted"),
+    )
+    summary = summarize(ledger)
+
+    assert ledger.records["hyp-1"].claim_class == "sqli"
+    assert summary["hypotheses_confirmed_count"] == 1
+    assert summary["hypotheses_open_count"] == 0
+
+
+def test_obligation_hypothesis_id_prevents_same_class_cross_matching() -> None:
+    quoted = {
+        **HYPOTHESIS,
+        "hypothesis_id": "hyp-quoted",
+        "class": "",
+        "claim_class": "sqli",
+    }
+    union = {
+        **HYPOTHESIS,
+        "hypothesis_id": "hyp-union",
+        "class": "",
+        "claim_class": "sqli",
+    }
+    accepted = SimpleNamespace(
+        claim_id="obligation:hypothesis:hyp-quoted",
+        claim_class="sqli",
+        target="http://h/item?id=1",
+        status="accepted",
+        reason="quoted literal escaped",
+    )
+    refuted = SimpleNamespace(
+        claim_id="obligation:hypothesis:hyp-union",
+        claim_class="sqli",
+        target="http://h/item?id=1",
+        status="refuted",
+        reason="the parameter is quoted",
+    )
+    judgement = SimpleNamespace(
+        records={accepted.claim_id: accepted, refuted.claim_id: refuted}
+    )
+
+    ledger = ledger_from_events(
+        (_turn([quoted, union]),),
+        judgement_ledger=judgement,
+    )
+
+    assert ledger.records["hyp-quoted"].status == "confirmed"
+    assert ledger.records["hyp-union"].status == "refuted"
+    assert ledger.records["hyp-union"].reason == "the parameter is quoted"
+
+
 def test_a_refuted_judgement_refutes_it_with_the_reason() -> None:
     ledger = ledger_from_events(
         (_turn([HYPOTHESIS]),),
@@ -129,6 +188,23 @@ def test_a_refuted_judgement_refutes_it_with_the_reason() -> None:
     record = ledger.records["hyp-1"]
     assert record.status == "refuted"
     assert record.reason == "parameter is numeric"
+
+
+def test_not_attempted_is_terminal_not_still_testing() -> None:
+    ledger = ledger_from_events(
+        (_turn([HYPOTHESIS]),),
+        judgement_ledger=_judgement(
+            claim_id="c-not-attempted",
+            status="not_attempted",
+            reason="scope omitted this unit",
+        ),
+    )
+    summary = summarize(ledger)
+
+    assert ledger.records["hyp-1"].status == "not_attempted"
+    assert summary["hypotheses_open_count"] == 0
+    assert summary["hypotheses_not_attempted_count"] == 1
+    assert summary["hypotheses_unresolved_count"] == 1
 
 
 def test_a_different_class_or_target_does_not_close_it() -> None:
