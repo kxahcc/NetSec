@@ -138,6 +138,7 @@ def test_a_model_narrowing_is_respected() -> None:
                         "name": "id",
                         "classes": ["xss"],
                         "narrowed": ["sqli"],
+                        "basis": ["ev-static-query-response"],
                         "reason": "no SQL-looking sink observed",
                     }
                 ]
@@ -152,6 +153,40 @@ def test_a_model_narrowing_is_respected() -> None:
     ]
     assert rows, "the unit the model did judge still has an open class"
     assert all(row["class"] != "sqli" for row in rows), "a narrowed-away class must not come back"
+
+
+def test_unjustified_or_boolean_narrowing_cannot_hide_a_floor_class() -> None:
+    events = [_surface_event(*INPUT_POINTS)]
+    for narrowed, basis in ((["sqli"], []), (["True"], ["ev-baseline"])):
+        events.append(
+            _Event(
+                "agent_runtime.tool_loop_turn_recorded",
+                {
+                    "metadata": {
+                        "applicability_records": [
+                            {
+                                "endpoint": "http://h/a",
+                                "method": "GET",
+                                "location": "query",
+                                "name": "id",
+                                "classes": ["xss"],
+                                "narrowed": narrowed,
+                                "basis": basis,
+                                "reason": "a reason without a recorded basis",
+                            }
+                        ]
+                    }
+                },
+            )
+        )
+        guidance = coverage_gap_guidance(events)
+        requirements = guidance["coverage_requirements"]
+        assert any(
+            row["class"] == "sqli"
+            and row["unit"]["endpoint"] == "http://h/a"
+            and row["unit"]["name"] == "id"
+            for row in requirements
+        )
 
 
 def test_a_claimed_task_carries_the_units_nobody_judged() -> None:
