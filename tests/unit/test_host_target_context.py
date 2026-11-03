@@ -98,6 +98,17 @@ def test_settlement_turns_remove_provider_tools() -> None:
             budget={"max_turns": 36, "settlement_mode": True},
         )
     )
+    resumed = assembler(
+        _state(
+            turn_index=41,
+            budget={
+                "max_turns": 82,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 36,
+            },
+        )
+    )
 
     assert before.tools == (tool,)
     assert settlement.tools == ()
@@ -107,6 +118,8 @@ def test_settlement_turns_remove_provider_tools() -> None:
     assert "execute_tools and request_gate are invalid" in settlement.messages[0]["content"]
     assert "submit_claims|record_state|finish" in settlement.messages[0]["content"]
     assert "source_usage" in settlement.messages[0]["content"]
+    assert resumed.tools == ()
+    assert "Target tools are unavailable" in resumed.messages[0]["content"]
 
 
 def test_needs_evidence_repair_reenables_only_target_repair_contract() -> None:

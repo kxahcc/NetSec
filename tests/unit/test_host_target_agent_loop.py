@@ -1354,6 +1354,30 @@ def test_settlement_after_proof_budget_refuses_more_tools() -> None:
     assert "Submit claims" in correction
 
 
+def test_proof_handoff_stays_closed_even_if_resume_inflated_max_turns() -> None:
+    state = _state(
+        turn_index=41,
+        budget={
+            "max_turns": 82,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 36,
+            "max_settlement_turns": 10,
+        },
+    )
+
+    with pytest.raises(ValueError, match="settlement_proof_budget_exhausted"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+                ],
+            },
+        )
+
+
 def test_record_state_persists_settlement_coverage_without_tools() -> None:
     state, condition = validate_agent_decision_turn(
         _state(

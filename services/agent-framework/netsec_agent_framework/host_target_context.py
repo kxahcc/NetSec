@@ -198,8 +198,10 @@ class HostTargetPromptAssembler:
     def __call__(self, state: HostTargetLoopState) -> HostTargetPrompt:
         proof_turn_limit = int(state.budget.get("max_turns") or 0)
         repair_active = bool(state.budget.get("claim_repair_active"))
+        proof_handoff = bool(state.budget.get("proof_budget_handoff_done"))
         settlement_only = bool(state.budget.get("settlement_mode")) and (
-            proof_turn_limit > 0 and state.turn_index >= proof_turn_limit
+            proof_handoff
+            or (proof_turn_limit > 0 and state.turn_index >= proof_turn_limit)
         ) and not repair_active
         system_content = _SYSTEM_POLICY
         if repair_active:
