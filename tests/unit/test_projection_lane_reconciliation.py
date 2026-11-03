@@ -172,13 +172,20 @@ def test_completed_resume_closes_the_graph_worker_generation() -> None:
             payload={
                 "task": {
                     "task_id": "resume",
-                    "status": "completed",
+                    "status": "ready",
                     "source_task_id": "source",
                     "metadata": {
                         "source": "agent_framework_service_handler",
                         "branch_mode": "resume",
                     },
                 }
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.task_updated",
+            payload={
+                "task_id": "resume",
+                "update": {"status": "completed"},
             },
         ),
     )
