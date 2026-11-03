@@ -127,6 +127,55 @@ def test_worker_report_runs_projection_host_continuation_inline(monkeypatch) -> 
     assert runtime.graph_continuation_in_flight == set()
 
 
+def test_persistent_target_loop_owns_its_graph_without_legacy_continuation(
+    monkeypatch,
+) -> None:
+    from netsec_control_plane import app as app_module
+
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-target-loop",
+            root_domains=("example.test",),
+        )
+    )
+    continuation_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        app_module,
+        "_run_control_plane_host_graph_continuation",
+        lambda **kwargs: continuation_calls.append(dict(kwargs)),
+    )
+    runtime = SimpleNamespace(
+        active_settings=SimpleNamespace(agent_worker_execution_mode="projection"),
+        active_store=store,
+        graph_continuation_in_flight=set(),
+        graph_continuation_lock=__import__("threading").RLock(),
+        graph_continuation_executor=SimpleNamespace(submit=lambda *_args: None),
+    )
+    task = SimpleNamespace(
+        task_id="task-target-loop",
+        host_run_id="run-target-loop",
+        mission_id="mission-1",
+        conversation_id="conversation-1",
+        graph_run_id="graph-run-1",
+        metadata={"host_target_loop": True},
+    )
+
+    _schedule_control_plane_graph_continuation(
+        engagement_id="eng-target-loop",
+        task=task,
+        actor_id="worker",
+        report_id="report-target",
+        runtime=runtime,
+    )
+
+    assert continuation_calls == []
+    assert not any(
+        event.event_type == "agent_runtime.graph_continuation_scheduled"
+        for event in store.list_events("eng-target-loop")
+    )
+
+
 def test_execution_mode_daemon_does_not_schedule_control_plane_continuation() -> None:
     submitted: list[object] = []
     runtime = SimpleNamespace(
