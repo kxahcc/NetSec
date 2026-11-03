@@ -2374,6 +2374,14 @@ def validate_agent_decision_turn(
         raise ValueError(f"unknown Host Agent decision {decision!r}")
 
     update = state.model_copy(deep=True)
+    context_message = turn.get("_host_target_context_message")
+    if isinstance(context_message, Mapping):
+        update.transcript.append(
+            {
+                "role": str(context_message.get("role") or "user"),
+                "content": str(context_message.get("content") or ""),
+            }
+        )
     update.turn_index += 1
     proposed_phase = str(
         turn.get("phase_label") or update.phase_label

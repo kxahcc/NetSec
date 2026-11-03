@@ -27,6 +27,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     validate_agent_decision_turn,
     _contract_repair_correction,
 )
+from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 
 
 def _state(**updates) -> HostTargetLoopState:
@@ -84,6 +85,29 @@ def test_agent_turn_can_batch_independent_tools() -> None:
         call["call_id"] for call in state.pending_tool_calls
     ]
     assert state.phase_label == "validate"
+
+
+def test_each_host_provider_request_extends_the_previous_append_only_prefix() -> None:
+    assembler = HostTargetPromptAssembler()
+    state = _state(obligations={})
+    first_prompt = assembler(state)
+    first_turn = {
+        "decision": "execute_tools",
+        "phase_label": "validate",
+        "tool_calls": [
+            {
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/"},
+            }
+        ],
+        "_host_target_context_message": first_prompt.context_message,
+    }
+
+    updated, _condition = validate_agent_decision_turn(state, first_turn)
+    second_prompt = assembler(updated)
+
+    assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
+    assert second_prompt.messages[-1] != first_prompt.messages[-1]
 
 
 def test_finish_rejects_untried_floor_classes_and_unreviewed_units() -> None:

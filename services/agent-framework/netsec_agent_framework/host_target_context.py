@@ -237,12 +237,10 @@ def _provider_transcript(messages: Iterable[Mapping[str, Any]]) -> tuple[dict[st
     recovered_rows: list[dict[str, Any]] = []
     for message in messages:
         row = _provider_message(message)
-        if _is_transient_target_context(row):
-            # The current workboard is appended once, immediately before the
-            # provider call.  Older copies are mutable snapshots, not dialogue
-            # history; retaining them duplicated 100K+ characters on r30 and
-            # invalidated the cacheable transcript prefix.
-            continue
+        # Keep context snapshots in the append-only transcript for the lifetime
+        # of one invocation.  They are what makes each provider request a strict
+        # prefix of the next one; HostTargetLoopRunner removes old snapshots at
+        # invocation/resume boundaries, and transcript compaction bounds them.
         role = str(row.get("role") or "")
         if role == "assistant" and not row.get("tool_calls"):
             recovered = _provider_calls_from_decision_content(row.get("content"))
