@@ -541,6 +541,35 @@ def test_open_obligation_follows_hypothesis_refinement_without_status_change() -
     assert obligation["status"] == "needs_evidence"
 
 
+def test_hypothesis_testing_status_is_projected_on_its_open_obligation() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item?id=1"},
+                }
+            ],
+            "hypothesis_updates": [
+                {
+                    "id": "hyp-testing",
+                    "claim": "the id parameter supports data readback",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item?id=1",
+                    "status": "testing",
+                }
+            ],
+        },
+    )
+
+    assert (
+        state.obligations["obligation:hypothesis:hyp-testing"]["status"]
+        == "testing"
+    )
+
+
 def test_hypothesis_update_requires_a_falsifiable_claim_class_and_target() -> None:
     try:
         validate_agent_decision_turn(

@@ -7,7 +7,10 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from netsec_agent_framework.host_target_loop import HostTargetLoopState
+from netsec_agent_framework.host_target_loop import (
+    HostTargetLoopState,
+    ensure_hypothesis_obligations,
+)
 from netsec_v2_contracts import ContractViolation
 
 from .class_vocabulary import OBSERVATION_CATEGORIES, class_alias
@@ -349,6 +352,7 @@ def latest_host_target_state(
         except ValueError:
             continue
         if state.host_run_id == run_id and state.engagement_id == engagement_id:
+            ensure_hypothesis_obligations(state)
             return state
     return None
 

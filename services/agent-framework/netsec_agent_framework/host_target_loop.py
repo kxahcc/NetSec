@@ -1178,6 +1178,13 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
             existing.get("retry_open")
         ):
             continue
+        hypothesis_status = str(hypothesis.get("status") or "").strip().lower()
+        model_status = (
+            hypothesis_status
+            if hypothesis_status in _MODEL_OBLIGATION_STATUSES
+            and hypothesis_status
+            else status or "pending"
+        )
         state.obligations[existing_id] = {
             **dict(existing),
             "id": existing_id,
@@ -1235,7 +1242,7 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
                     )
                 )
             ),
-            "status": existing.get("status") if existing else "pending",
+            "status": model_status,
         }
 
 
