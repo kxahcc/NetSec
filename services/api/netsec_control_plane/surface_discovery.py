@@ -54,6 +54,9 @@ _STATIC_SUFFIXES = (
 )
 _IGNORED_SCHEMES = frozenset({"data", "javascript", "mailto", "tel", "blob"})
 _URL_RE = re.compile(r"https?://[^\s'\"<>(){}\[\],;|\\]+", re.IGNORECASE)
+_QUOTED_ROUTE_RE = re.compile(
+    r"""[\"']((?:\.?\.?/)[A-Za-z0-9_~!$&()*+,;=:@%?./-]{1,300})[\"']"""
+)
 _SUCCESS_STATUSES = frozenset({"success", "succeeded", "completed", "ok"})
 _NON_INPUT_CONTROL_TYPES = frozenset({"submit", "button", "image", "reset"})
 _SESSION_END_PATH_NAMES = frozenset({"logout", "signout", "logoff", "sign-out", "log-out"})
@@ -223,11 +226,17 @@ def discover_surface_observations(
         parser.feed(text)
     except Exception:  # noqa: BLE001 - malformed target HTML is still an observation
         pass
-    raw_links = [*parser.links, *(_URL_RE.findall(text) or ())]
+    raw_links = [
+        *parser.links,
+        *(_URL_RE.findall(text) or ()),
+        *(_QUOTED_ROUTE_RE.findall(text) or ()),
+    ]
     endpoints_by_url: dict[str, dict[str, Any]] = {}
     absolute_input_urls: list[str] = []
     for raw in raw_links:
         text_value = str(raw or "").strip().rstrip(".,:;")
+        if any(marker in text_value for marker in ("{{", "}}", "...", "${")):
+            continue
         parsed = urlparse(text_value)
         if parsed.scheme.lower() in _IGNORED_SCHEMES:
             continue
