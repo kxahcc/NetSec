@@ -295,12 +295,17 @@ def latest_host_target_state(
     for event in reversed(tuple(events)):
         if str(_field(event, "engagement_id")) != engagement_id:
             continue
-        if str(_field(event, "run_id") or "") != run_id:
-            continue
         if str(_field(event, "event_type")) not in _HOST_TARGET_EVENT_TYPE_SET:
             continue
         payload = _field(event, "payload")
         payload = payload if isinstance(payload, Mapping) else {}
+        event_run_id = str(
+            _field(event, "run_id")
+            or payload.get("host_run_id")
+            or ""
+        )
+        if event_run_id != run_id:
+            continue
         raw_state = payload.get("state")
         if not isinstance(raw_state, Mapping):
             continue

@@ -290,3 +290,31 @@ def test_target_loop_task_is_never_classified_as_legacy_host_graph_work() -> Non
     }
 
     assert _is_host_graph_runtime_task(task) is False
+
+
+def test_latest_target_state_uses_payload_host_run_id_when_event_run_id_is_empty() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-1",
+        host_run_id="run-payload",
+        target="http://target.test/",
+        phase_label="validate",
+        turn_index=9,
+    )
+    event = SimpleNamespace(
+        engagement_id="eng-1",
+        run_id="",
+        event_type="host.agent_turn.completed",
+        payload={
+            "host_run_id": "run-payload",
+            "state": state.model_dump(),
+        },
+    )
+
+    loaded = latest_host_target_state(
+        (event,),
+        engagement_id="eng-1",
+        run_id="run-payload",
+    )
+
+    assert loaded is not None
+    assert loaded.turn_index == 9
