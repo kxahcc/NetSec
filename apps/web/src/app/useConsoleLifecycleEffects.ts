@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { type Locale } from "../i18n";
 import type { WorkspaceId } from "../product/workspaces";
@@ -110,6 +110,7 @@ export function useConsoleLifecycleEffects({
     mcpConnectors,
     mcpToolSchemas,
   } = derivedState;
+  const restoredSelectionChecked = useRef(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -398,6 +399,37 @@ export function useConsoleLifecycleEffects({
     selectedRuntimeTaskId,
     currentEngagementId,
     blankConversationIntent,
+  ]);
+
+  useEffect(() => {
+    if (restoredSelectionChecked.current || !agentRuntime?.sessions?.length) {
+      return;
+    }
+    restoredSelectionChecked.current = true;
+    const selected = agentRuntime.sessions.find(
+      (session) => session.session_id === selectedRuntimeSessionId,
+    );
+    if (!selected || !["failed", "cancelled"].includes(selected.status)) {
+      return;
+    }
+    const latestCompletedHost = agentRuntime.sessions
+      .filter(
+        (session) =>
+          session.agent_role === "host_pentest" &&
+          ["completed", "succeeded"].includes(session.status) &&
+          (!selected.context_fingerprint ||
+            session.context_fingerprint === selected.context_fingerprint),
+      )
+      .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
+    if (latestCompletedHost) {
+      setSelectedRuntimeSessionId(latestCompletedHost.session_id);
+      setSelectedRuntimeTaskId(latestCompletedHost.root_task_id);
+    }
+  }, [
+    agentRuntime?.sessions,
+    selectedRuntimeSessionId,
+    setSelectedRuntimeSessionId,
+    setSelectedRuntimeTaskId,
   ]);
 
   useEffect(() => {
