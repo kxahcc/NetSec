@@ -1492,7 +1492,7 @@ def compact_host_target_transcript(
     """Compact a long target transcript once, preserving the durable workboard."""
 
     configured = int(state.budget.get("transcript_max_chars") or 0)
-    ceiling = max(8_000, int(max_chars or configured or 120_000))
+    ceiling = max(8_000, int(max_chars or configured or 70_000))
     transcript_chars = _transcript_chars(state.transcript)
     if transcript_chars <= ceiling:
         return state, {
@@ -2107,7 +2107,7 @@ def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         "call_id": str(result.get("call_id") or ""),
         "tool_id": str(result.get("tool_id") or ""),
         "status": str(result.get("status") or ""),
-        "summary": tool_result_summary(result, limit=900),
+        "summary": tool_result_summary(result, limit=500),
         "request_arguments": arguments,
         "artifact_refs": artifact_refs,
         "evidence_refs": _string_values(result.get("evidence_refs"))[:24],
@@ -3652,6 +3652,30 @@ def validate_agent_decision_turn(
             key: value
             for key, value in public_turn.items()
             if key != "tool_calls"
+        }
+    elif decision == "submit_claims":
+        # Full report_fields are durable on the obligations and are handed to
+        # the claim Judge directly.  Repeating every PoC and remediation
+        # paragraph in the append-only transcript on later turns spent thousands
+        # of tokens per claim without adding a fact the state tail could not
+        # identify.
+        transcript_turn = {
+            "decision": "submit_claims",
+            "phase_label": public_turn.get("phase_label"),
+            "reason": _bounded_text(public_turn.get("reason") or "", limit=600),
+            "claim_obligation_ids": [
+                str(
+                    claim.get("obligation_id")
+                    or claim.get("obligation_ref")
+                    or ""
+                )
+                for claim in update.claim_submissions
+            ],
+            "claim_report_titles": [
+                str((claim.get("report_fields") or {}).get("title") or "")[:200]
+                for claim in update.claim_submissions
+                if isinstance(claim.get("report_fields"), Mapping)
+            ],
         }
     assistant_message = {
         "role": "assistant",

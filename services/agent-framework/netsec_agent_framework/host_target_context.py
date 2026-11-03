@@ -127,9 +127,9 @@ _SYSTEM_POLICY = (
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
     {"accepted", "refuted", "inconclusive", "not_attempted"}
 )
-_OPEN_OBLIGATION_WINDOW = 16
-_RECENT_TERMINAL_OBLIGATIONS = 4
-_MAX_OPEN_OBLIGATION_IDS = 512
+_OPEN_OBLIGATION_WINDOW = 4
+_RECENT_TERMINAL_OBLIGATIONS = 2
+_MAX_OPEN_OBLIGATION_IDS = 32
 
 
 class HostTargetPrompt(BaseModel):
@@ -404,54 +404,54 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         # Newest work products first.  Older hypotheses remain in durable state,
         # but repeating sixteen detailed rows every turn is not useful context.
         "hypotheses": _bounded_json_value(
-            list(reversed(state.hypotheses[-5:])),
-            max_string=220,
-            max_items=5,
+            list(reversed(state.hypotheses[-3:])),
+            max_string=180,
+            max_items=3,
         ),
         "obligations": obligations["rows"],
         "open_obligation_ids": obligations["open_ids"],
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
-        "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:12],
+        "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:4],
         "discovered_endpoints": _bounded_json_value(
             unvisited_surface_endpoints(state),
-            max_string=260,
-            max_items=24,
+            max_string=180,
+            max_items=4,
         ),
         "discovered_endpoint_count": len(state.discovered_endpoints),
         "visited_endpoint_count": len(set(state.visited_endpoints)),
         "unvisited_endpoint_count": len(unvisited_surface_endpoints(state)),
         "surface_review_records": _bounded_json_value(
-            state.surface_review_records[-12:],
-            max_string=200,
-            max_items=12,
+            state.surface_review_records[-3:],
+            max_string=140,
+            max_items=3,
         ),
         "unreviewed_input_units": _bounded_json_value(
-            unreviewed_applicability_units(state)[:24],
-            max_string=220,
-            max_items=24,
+            unreviewed_applicability_units(state)[:4],
+            max_string=160,
+            max_items=4,
         ),
         "input_point_count": len(state.input_points),
         "coverage_gaps": _bounded_json_value(
             state.coverage_gaps,
-            max_string=180,
-            max_items=16,
-        ),
-        "applicability_records": _bounded_json_value(
-            state.applicability_records[-6:],
-            max_string=180,
-            max_items=6,
-        ),
-        "obligation_window": obligations["window"],
-        "memory": _bounded_json_value(state.memory[-4:], max_string=160, max_items=4),
-        "project_memory": _bounded_json_value(
-            state.project_memory[:4],
-            max_string=160,
+            max_string=120,
             max_items=4,
         ),
+        "applicability_records": _bounded_json_value(
+            state.applicability_records[-2:],
+            max_string=140,
+            max_items=2,
+        ),
+        "obligation_window": obligations["window"],
+        "memory": _bounded_json_value(state.memory[-2:], max_string=130, max_items=2),
+        "project_memory": _bounded_json_value(
+            state.project_memory[:2],
+            max_string=130,
+            max_items=2,
+        ),
         "loaded_skills": _bounded_json_value(
-            list(state.loaded_skills.values())[-2:],
-            max_string=2_000,
+            list(state.loaded_skills.values())[-1:],
+            max_string=1_600,
             max_items=8,
         ),
         "capability_shortlist": _bounded_json_value(
@@ -462,14 +462,14 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                     -int(row.get("discovered_turn") or 0),
                     str(row.get("tool_id") or ""),
                 ),
-            )[:8],
-            max_string=220,
-            max_items=12,
+            )[:4],
+            max_string=160,
+            max_items=6,
         ),
         "source_usage": _bounded_json_value(
-            state.source_usage[-4:],
-            max_string=180,
-            max_items=4,
+            state.source_usage[-2:],
+            max_string=140,
+            max_items=2,
         ),
         "source_kinds": ["skill", "knowledge", "online_search", "external_mcp", "experience"],
         "evidence_ref_count": len(set(state.evidence_refs)),
@@ -486,7 +486,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                 max_string=300,
                 max_items=12,
             )
-            for item in state.recent_results[-2:]
+            for item in state.recent_results[-1:]
         ],
         "judge_feedback": _bounded_json_value(
             _compact_verdicts(tuple(state.judge_feedback[-2:])),
@@ -515,12 +515,12 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             ),
         },
         "subagents": _bounded_json_value(
-            list(state.subagents.values())[:32]
+            list(state.subagents.values())[:4]
         ),
         "subagent_messages": _bounded_json_value(
-            state.subagent_messages[-8:],
-            max_string=220,
-            max_items=8,
+            state.subagent_messages[-3:],
+            max_string=140,
+            max_items=3,
         ),
         "model_usage": state.model_usage,
         "budget": state.budget,
@@ -642,12 +642,12 @@ def _target_state_context(
 
     compact = dict(target_state)
     list_limits = {
-        "observations": 4,
-        "candidate_surfaces": 4,
-        "excluded_surface_candidates": 2,
-        "prerequisite_context": 2,
-        "service_findings": 2,
-        "attack_paths": 2,
+        "observations": 2,
+        "candidate_surfaces": 2,
+        "excluded_surface_candidates": 1,
+        "prerequisite_context": 1,
+        "service_findings": 1,
+        "attack_paths": 1,
     }
     inventory_counts: dict[str, int] = {}
     inventory_windows: dict[str, dict[str, int | bool]] = {}
