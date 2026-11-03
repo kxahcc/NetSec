@@ -165,14 +165,38 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         "questions": list(EVIDENCE_SHAPE_QUESTIONS),
     }
     work_orders: list[dict[str, Any]] = []
+    coverage_requirements: list[dict[str, Any]] = []
     claimed_classes = {
         str(name)
         for name, row in (coverage.get("classes") or {}).items()
         if int(row.get("claims") or 0)
     }
+    # This is the complete finish-gate ledger, not the prompt-sized sample.
+    # Build it independently from ``work_orders`` so stopping the sample at
+    # eight rows cannot make later coverage requirements disappear.
     for row in untried:
         class_name = str(row["class"])
-        for unit in units_by_class.get(class_name, [])[:3]:
+        for unit in units_by_class.get(class_name, []):
+            key = (
+                unit["endpoint"],
+                unit["method"],
+                unit["location"],
+                unit["name"],
+            )
+            declared = model_classes.get(key)
+            if declared and class_name not in declared:
+                continue
+            if len(coverage_requirements) < 256:
+                coverage_requirements.append(
+                    {
+                        "unit": dict(unit),
+                        "class": class_name,
+                    }
+                )
+    for row in untried:
+        class_name = str(row["class"])
+        units = units_by_class.get(class_name, [])
+        for unit_index, unit in enumerate(units):
             key = (
                 unit["endpoint"],
                 unit["method"],
@@ -183,6 +207,8 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             if declared and class_name not in declared:
                 # The model narrowed this unit away from the floor's suggestion:
                 # respect it, and say so (the narrowing is what A8 asked for).
+                continue
+            if unit_index >= 3:
                 continue
             reasons = ["该类有可承载的输入单元但没有任何 claim（未测）"]
             if key not in model_classes:
@@ -209,6 +235,12 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         "samples": samples[:5],
         "work_orders": work_orders,
         "work_order_count": len(work_orders),
+        # The model-facing workbench is bounded to keep prompts cacheable.  The
+        # finish gate needs the complete bounded floor, not only the first few
+        # examples, or a run can close while a later unit/class pair is still
+        # untried.
+        "coverage_requirements": coverage_requirements,
+        "coverage_requirement_count": len(coverage_requirements),
         "evidence_shape": shape_block,
         "sources_available": list(SOURCE_KINDS),
         "sources_used_in_this_run": source_kinds,

@@ -20,6 +20,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     build_host_target_agent_loop_graph_spec,
     open_obligation_ids,
+    unresolved_coverage_requirements,
+    unreviewed_applicability_units,
     validate_agent_decision_turn,
     _contract_repair_correction,
 )
@@ -80,6 +82,124 @@ def test_agent_turn_can_batch_independent_tools() -> None:
         call["call_id"] for call in state.pending_tool_calls
     ]
     assert state.phase_label == "validate"
+
+
+def test_finish_rejects_untried_floor_classes_and_unreviewed_units() -> None:
+    state = _state(
+        obligations={},
+        coverage_gaps={
+            "coverage_requirements": [
+                {
+                    "class": "open_redirect",
+                    "unit": {
+                        "endpoint": "http://target.test/item",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "next",
+                    },
+                }
+            ],
+            "unreviewed_units": [
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "next",
+                }
+            ],
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {"decision": "finish", "phase_label": "close"},
+    )
+
+    assert condition == "finish"
+    rejection = json.loads(updated.transcript[-1]["content"])
+    assert rejection["kind"] == "finish_rejected"
+    assert rejection["reason"] == "class_or_applicability_coverage_open"
+    assert rejection["remaining_coverage_requirements"][0]["class"] == "open_redirect"
+    assert rejection["unreviewed_applicability_units"][0]["name"] == "next"
+
+
+def test_judged_class_and_justified_narrowing_close_coverage_requirements() -> None:
+    unit = {
+        "endpoint": "http://target.test/item",
+        "method": "GET",
+        "location": "query",
+        "name": "next",
+    }
+    obligations = {
+        "obligation:redirect": {
+            "id": "obligation:redirect",
+            "claim_class": "open_redirect",
+            "target": "http://target.test/item?next=x",
+            "method": "GET",
+            "parameter": "next",
+            "status": "refuted",
+        }
+    }
+    state = _state(
+        obligations=obligations,
+        coverage_gaps={
+            "coverage_requirements": [
+                {"class": "open_redirect", "unit": unit},
+                {"class": "ssti", "unit": unit},
+            ],
+            "unreviewed_units": [unit],
+        },
+        applicability_records=[
+            {
+                "endpoint": unit["endpoint"],
+                "method": unit["method"],
+                "location": unit["location"],
+                "name": unit["name"],
+                "classes": ["sqli"],
+                "narrowed": ["ssti"],
+                "basis": ["ev-static-response"],
+                "reason": "The observed response is static and evaluates no template expression.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    assert unresolved_coverage_requirements(state) == []
+    assert unreviewed_applicability_units(state) == []
+
+
+def test_decision_records_model_applicability_without_second_platform_judge() -> None:
+    unit = {
+        "endpoint": "http://target.test/search",
+        "method": "GET",
+        "location": "query",
+        "name": "q",
+    }
+    updated, _condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "finish",
+            "applicability_records": [
+                {
+                    **unit,
+                    "classes": ["sqli", "xss", "ssti"],
+                    "basis": ["observed reflected query value", "SQL error differential"],
+                    "reason": "",
+                }
+            ],
+        },
+    )
+
+    assert updated.applicability_records == [
+        {
+            **unit,
+            "classes": ["sqli", "xss", "ssti"],
+            "basis": ["observed reflected query value", "SQL error differential"],
+            "narrowed": [],
+            "reason": "",
+            "decided_by": "model",
+        }
+    ]
 
 
 def test_tool_observations_are_promoted_to_bounded_durable_target_state() -> None:

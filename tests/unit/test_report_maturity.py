@@ -264,6 +264,37 @@ def test_failed_host_run_and_open_obligations_make_results_partial() -> None:
     assert "1 Host obligation(s) remain open" in partial["partial_reason"]
 
 
+def test_failed_fork_ancestor_does_not_make_successful_result_partial() -> None:
+    from netsec_control_plane.reporting import _report_partial_state
+
+    partial = _report_partial_state(
+        (
+            SimpleNamespace(
+                run_id="host-run-failed-parent",
+                status="failed",
+                last_message="the branch was repaired",
+            ),
+            SimpleNamespace(
+                run_id="host-run-successful-child",
+                status="succeeded",
+                last_message="coverage complete",
+            ),
+        ),
+        (
+            {
+                "event_type": "host.session.forked",
+                "payload": {
+                    "source_host_run_id": "host-run-failed-parent",
+                    "forked_host_run_id": "host-run-successful-child",
+                },
+            },
+        ),
+    )
+
+    assert partial["is_partial"] is False
+    assert partial["partial_reason"] == ""
+
+
 def test_process_stats_counts_tool_outcomes_not_lifecycle_events() -> None:
     from netsec_control_plane.reporting import _process_stats_section
 

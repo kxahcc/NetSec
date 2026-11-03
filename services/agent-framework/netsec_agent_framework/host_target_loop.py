@@ -86,6 +86,7 @@ class HostTargetLoopState(BaseModel):
     risk_mode: str = ""
     objective_scope: dict[str, Any] = Field(default_factory=dict)
     target_state: dict[str, Any] = Field(default_factory=dict)
+    coverage_gaps: dict[str, Any] = Field(default_factory=dict)
     hypotheses: list[dict[str, Any]] = Field(default_factory=list)
     obligations: dict[str, dict[str, Any]] = Field(default_factory=dict)
     evidence_refs: list[str] = Field(default_factory=list)
@@ -101,6 +102,7 @@ class HostTargetLoopState(BaseModel):
     pending_tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     pending_gate: dict[str, Any] = Field(default_factory=dict)
     claim_submissions: list[dict[str, Any]] = Field(default_factory=list)
+    applicability_records: list[dict[str, Any]] = Field(default_factory=list)
     judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
     last_judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
     phase_label: str = "observe"
@@ -2220,6 +2222,142 @@ def uncovered_candidate_inputs(
     ]
 
 
+def unresolved_coverage_requirements(
+    state: HostTargetLoopState,
+) -> list[dict[str, Any]]:
+    """Floor class/unit work that has neither a verdict nor a justified narrowing."""
+
+    guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
+    requirements = guidance.get("coverage_requirements")
+    if not isinstance(requirements, list):
+        requirements = guidance.get("work_orders") or []
+    terminal_statuses = {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+    }
+    judged_surfaces: set[tuple[str, str, str, str]] = set()
+    for obligation in state.obligations.values():
+        if not isinstance(obligation, Mapping):
+            continue
+        if str(obligation.get("status") or "").strip().lower() not in terminal_statuses:
+            continue
+        key = _surface_key(
+            obligation.get("target"),
+            obligation.get("method"),
+            obligation.get("parameter"),
+        )
+        claim_class = str(obligation.get("claim_class") or "").strip().lower().replace("-", "_")
+        if claim_class:
+            judged_surfaces.add((*key, claim_class))
+
+    applicability: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
+    for row in state.applicability_records:
+        if not isinstance(row, Mapping):
+            continue
+        key = (
+            str(row.get("endpoint") or "").strip(),
+            str(row.get("method") or "GET").strip().upper(),
+            str(row.get("location") or "").strip().lower(),
+            str(row.get("name") or "").strip(),
+        )
+        if all(key):
+            applicability[key] = row
+
+    unresolved: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str, str]] = set()
+    for raw in requirements[:256]:
+        if not isinstance(raw, Mapping):
+            continue
+        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
+        class_name = str(raw.get("class") or "").strip().lower().replace("-", "_")
+        if not isinstance(unit, Mapping) or not class_name:
+            continue
+        key = (
+            str(unit.get("endpoint") or "").strip(),
+            str(unit.get("method") or "GET").strip().upper(),
+            str(unit.get("location") or "").strip().lower(),
+            str(unit.get("name") or "").strip(),
+        )
+        if not all(key):
+            continue
+        identity = (*key, class_name)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        surface_key = _surface_key(key[0], key[1], key[3])
+        if (*surface_key, class_name) in judged_surfaces:
+            continue
+        record = applicability.get(key)
+        if record is not None:
+            narrowed = {
+                str(value).strip().lower().replace("-", "_")
+                for value in _string_values(
+                    record.get("narrowed") or record.get("narrowed_classes")
+                )
+            }
+            if (
+                class_name in narrowed
+                and str(record.get("reason") or "").strip()
+                and _string_values(record.get("basis"))
+            ):
+                continue
+        unresolved.append(
+            {
+                "class": class_name,
+                "unit": {
+                    "endpoint": key[0],
+                    "method": key[1],
+                    "location": key[2],
+                    "name": key[3],
+                },
+            }
+        )
+    return unresolved
+
+
+def unreviewed_applicability_units(
+    state: HostTargetLoopState,
+) -> list[dict[str, Any]]:
+    """Input units for which the model never recorded its applicability judgement."""
+
+    guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
+    rows = guidance.get("unreviewed_units")
+    if not isinstance(rows, list):
+        return []
+    reviewed = {
+        (
+            str(row.get("endpoint") or "").strip(),
+            str(row.get("method") or "GET").strip().upper(),
+            str(row.get("location") or "").strip().lower(),
+            str(row.get("name") or "").strip(),
+        )
+        for row in state.applicability_records
+        if isinstance(row, Mapping)
+    }
+    unresolved: list[dict[str, Any]] = []
+    for raw in rows[:40]:
+        if not isinstance(raw, Mapping):
+            continue
+        key = (
+            str(raw.get("endpoint") or "").strip(),
+            str(raw.get("method") or "GET").strip().upper(),
+            str(raw.get("location") or "").strip().lower(),
+            str(raw.get("name") or "").strip(),
+        )
+        if all(key) and key not in reviewed:
+            unresolved.append(
+                {
+                    "endpoint": key[0],
+                    "method": key[1],
+                    "location": key[2],
+                    "name": key[3],
+                }
+            )
+    return unresolved
+
+
 def validate_agent_decision_turn(
     state: HostTargetLoopState,
     turn: dict[str, Any],
@@ -2335,6 +2473,49 @@ def validate_agent_decision_turn(
     for row in memory_updates:
         if isinstance(row, dict):
             update.memory.append(dict(row))
+    raw_applicability = turn.get("applicability_records")
+    if isinstance(raw_applicability, list):
+        merged = {
+            (
+                str(row.get("endpoint") or ""),
+                str(row.get("method") or "GET").upper(),
+                str(row.get("location") or "").strip().lower(),
+                str(row.get("name") or ""),
+            ): dict(row)
+            for row in update.applicability_records
+            if isinstance(row, dict)
+        }
+        for raw in raw_applicability[:_MAX_UPDATES_PER_TURN]:
+            if not isinstance(raw, Mapping):
+                continue
+            endpoint = str(raw.get("endpoint") or "").strip()
+            name = str(raw.get("name") or "").strip()
+            if not endpoint or not name:
+                continue
+            row = {
+                "endpoint": endpoint,
+                "method": str(raw.get("method") or "GET").strip().upper(),
+                "location": str(raw.get("location") or "").strip().lower(),
+                "name": name,
+                "classes": _string_values(
+                    raw.get("classes") or raw.get("class")
+                ),
+                "basis": _string_values(raw.get("basis")),
+                "narrowed": _string_values(
+                    raw.get("narrowed") or raw.get("narrowed_classes")
+                ),
+                "reason": str(raw.get("reason") or ""),
+                "decided_by": "model",
+            }
+            merged[
+                (
+                    row["endpoint"],
+                    row["method"],
+                    row["location"],
+                    row["name"],
+                )
+            ] = row
+        update.applicability_records = list(merged.values())[-64:]
     update.hypotheses = update.hypotheses[-_MAX_HYPOTHESES:]
     update.memory = update.memory[-_MAX_MEMORY_ITEMS:]
     update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
@@ -2432,6 +2613,40 @@ def validate_agent_decision_turn(
                     "not-applicable/deferred disposition before finishing."
                 ),
                 "remaining": uncovered_inputs,
+            }
+        unresolved_coverage = unresolved_coverage_requirements(update)
+        unreviewed_units = unreviewed_applicability_units(update)
+        if unresolved_coverage or unreviewed_units:
+            rejections = int(
+                update.budget.get("finish_coverage_rejections") or 0
+            ) + 1
+            update.budget["finish_coverage_rejections"] = rejections
+            update.loop_condition = ""
+            update.memory.append(
+                {
+                    "kind": "coverage_requirement",
+                    "reason": "class_or_applicability_coverage_open",
+                    "remaining_classes": unresolved_coverage,
+                    "unreviewed_units": unreviewed_units,
+                }
+            )
+            coverage_gap_message = {
+                "kind": "finish_rejected",
+                "reason": "class_or_applicability_coverage_open",
+                "attempt": rejections,
+                "instruction": (
+                    "Resolve each remaining unit/class with a Judge-owned verdict, "
+                    "or record an applicability narrowing with a concrete reason and "
+                    "observed basis. Also record applicability for every unreviewed "
+                    "input unit. Finding one vulnerability never closes unrelated work."
+                ),
+                "remaining_coverage_requirements": unresolved_coverage[:64],
+                "unreviewed_applicability_units": unreviewed_units[:40],
+                **(
+                    {"earlier_gap": coverage_gap_message}
+                    if coverage_gap_message is not None
+                    else {}
+                ),
             }
     prompt_metrics = turn.get("_host_target_prompt_metrics")
     if isinstance(prompt_metrics, Mapping):
