@@ -628,6 +628,9 @@ class HostTargetTransitionEventSink:
                 if str(item.get("kind") or "") == "transcript_compaction"
             ),
             "budget": dict(state.budget),
+            "metadata": {
+                "applicability_records": list(state.applicability_records),
+            },
         }
         self.emitter(event_type, payload, state.model_copy(deep=True))
         if not terminal_transition:

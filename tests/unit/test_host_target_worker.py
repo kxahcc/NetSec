@@ -185,6 +185,59 @@ def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
     assert host_target_worker._target_session_tool_limit(512, 8) == 512
 
 
+def test_host_usage_cost_is_recorded_as_a_live_session_reading() -> None:
+    usage = host_target_worker._usage_with_estimated_cost(
+        {
+            "prompt_tokens": 1_000_000,
+            "cached_prompt_tokens": 800_000,
+            "completion_tokens": 100_000,
+        },
+        {"provider": "deepseek_official", "model": "deepseek-flash"},
+    )
+
+    assert usage["cost_usd"] > 0
+    explicit = host_target_worker._usage_with_estimated_cost(
+        {"prompt_tokens": 1, "cost_usd": 0.123},
+        {"provider": "deepseek_official", "model": "deepseek-flash"},
+    )
+    assert explicit["cost_usd"] == 0.123
+
+
+def test_host_coverage_guidance_is_hydrated_from_recorded_surface_events() -> None:
+    class CoverageClient:
+        def get_json(self, path: str) -> dict:
+            assert path.endswith('/events?limit=2000')
+            return {
+                'events': [
+                    {
+                        'event_type': 'web_surface.assessed',
+                        'payload': {
+                            'payload': {
+                                'input_points': [
+                                    {
+                                        'endpoint': 'http://target.test/search',
+                                        'method': 'GET',
+                                        'location': 'query',
+                                        'name': 'q',
+                                    }
+                                ]
+                            }
+                        },
+                    }
+                ]
+            }
+
+    guidance = host_target_worker._load_host_coverage_gaps(
+        CoverageClient(),
+        engagement_id='eng-1',
+    )
+
+    assert guidance['unreviewed_unit_count'] == 1
+    assert {
+        row['class'] for row in guidance['coverage_requirements']
+    } == {'sqli', 'xss', 'command_injection', 'open_redirect', 'ssti', 'path_traversal'}
+
+
 def test_host_auth_context_exposes_handles_without_secret_bytes() -> None:
     class _AuthClient:
         def get_json(self, path: str) -> dict:

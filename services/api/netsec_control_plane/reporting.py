@@ -2965,13 +2965,64 @@ def _report_partial_state(
     count after it continues to see how much the partial view missed.
     """
 
-    reasons: list[str] = []
     runs = tuple(host_runs or ())
+    reasons: list[str] = []
+    status_by_id = {
+        str(getattr(run, "run_id", "") or ""): str(
+            getattr(getattr(run, "status", ""), "value", getattr(run, "status", ""))
+            or ""
+        ).lower()
+        for run in runs
+    }
+    parents: dict[str, str] = {}
+    for event in events or ():
+        event_type = str(
+            getattr(event, "event_type", None)
+            or (event.get("event_type") if isinstance(event, Mapping) else "")
+            or ""
+        )
+        if event_type != "host.session.forked":
+            continue
+        payload = (
+            getattr(event, "payload", None)
+            if not isinstance(event, Mapping)
+            else event.get("payload")
+        )
+        if not isinstance(payload, Mapping):
+            continue
+        child = str(payload.get("forked_host_run_id") or "")
+        parent = str(payload.get("source_host_run_id") or "")
+        if child and parent:
+            parents[child] = parent
+    # A failed/cancelled branch that was explicitly forked into a successful
+    # continuation is history, not a missing part of the final result.  Count
+    # every ancestor on a successful fork lineage; unrelated targets that failed
+    # still keep the project report partial.
+    superseded: set[str] = set()
+    stack = [
+        run_id
+        for run_id, status in status_by_id.items()
+        if status in {"completed", "succeeded"}
+    ]
+    while stack:
+        child = stack.pop()
+        parent = parents.get(child, "")
+        if not parent:
+            continue
+        if status_by_id.get(parent) in {
+            "failed",
+            "cancelled",
+            "budget_exhausted",
+        }:
+            superseded.add(parent)
+        stack.append(parent)
     for run in runs:
         status = str(getattr(getattr(run, "status", ""), "value", getattr(run, "status", "")) or "").lower()
+        run_id = str(getattr(run, "run_id", "") or "")
+        if run_id in superseded:
+            continue
         if status in {"completed", "succeeded"}:
             continue
-        run_id = str(getattr(run, "run_id", "") or "")
         if status == "paused":
             reasons.append(f"host run {run_id} is paused (resumable): {getattr(run, 'last_message', '') or 'budget or operator stop'}")
         elif status in {"failed", "budget_exhausted", "cancelled"}:

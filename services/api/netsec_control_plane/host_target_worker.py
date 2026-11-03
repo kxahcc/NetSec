@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -33,6 +35,8 @@ from netsec_agent_framework.tool_gateway import (
 )
 
 from .host_target_adapters import build_control_plane_claim_judge
+from .coverage_guidance import coverage_gap_guidance
+from .costing import estimate_llm_cost
 from .shape_vocabulary import (
     CUSTOM_SHAPE_PLACEHOLDER,
     EVIDENCE_SHAPE_NAMES,
@@ -107,6 +111,12 @@ def run_host_target_session(
     state = HostTargetLoopState.model_validate(
         state_payload.get("state") if isinstance(state_payload, Mapping) else {}
     )
+    live_coverage = _load_host_coverage_gaps(
+        client,
+        engagement_id=str(task.get("engagement_id") or config.engagement_id),
+    )
+    if live_coverage:
+        state.coverage_gaps = live_coverage
     auth_context = _load_host_auth_context(
         client,
         engagement_id=str(config.engagement_id),
@@ -186,6 +196,10 @@ def run_host_target_session(
             temperature=float(provider_meta.get("temperature") or 0.2),
             tool_choice="auto",
         )
+        usage = _usage_with_estimated_cost(
+            dict(getattr(result, "usage", {}) or {}),
+            provider_meta,
+        )
         _record_target_model_call(
             client=client,
             config=config,
@@ -193,11 +207,13 @@ def run_host_target_session(
             execution_id=execution_id,
             turn_index=model_call_count,
             provider_meta=provider_meta,
-            usage=dict(getattr(result, "usage", {}) or {}),
+            usage=usage,
             duration_ms=round((time.perf_counter() - started) * 1000),
             purpose="agent_turn",
         )
-        return _decision_from_provider_result(result)
+        decision = _decision_from_provider_result(result)
+        decision["usage"] = usage
+        return decision
 
     model_turn = HostTargetPromptModelAdapter(
         prompt_provider,
@@ -369,7 +385,7 @@ def run_host_target_session(
         claims: tuple[dict[str, Any], ...],
         current: HostTargetLoopState,
     ) -> dict[str, Any]:
-        usage_total: dict[str, int] = {}
+        usage_total: dict[str, int | float] = {}
         verdicts: list[dict[str, Any]] = []
         # A single all-claims Judge response hit 8192 completion tokens on r32
         # and was truncated before its verdict array closed.  Judge one claim at
@@ -390,10 +406,16 @@ def run_host_target_session(
                     temperature=0.0,
                     tool_choice="none",
                 )
-                usage = dict(getattr(result, "usage", {}) or {})
+                usage = _usage_with_estimated_cost(
+                    dict(getattr(result, "usage", {}) or {}),
+                    effective_judge_provider_meta,
+                )
                 for key, value in usage.items():
-                    if isinstance(value, int) and not isinstance(value, bool):
-                        usage_total[key] = usage_total.get(key, 0) + value
+                    if isinstance(value, int | float) and not isinstance(value, bool):
+                        usage_total[key] = round(
+                            float(usage_total.get(key, 0)) + float(value),
+                            6 if key == "cost_usd" else 0,
+                        )
                 _record_target_model_call(
                     client=client,
                     config=config,
@@ -557,6 +579,37 @@ def _cache_status(usage: Mapping[str, Any]) -> str:
     if prompt <= 0:
         return "unknown"
     return "hit" if cached > 0 else "miss"
+
+
+def _usage_with_estimated_cost(
+    usage: Mapping[str, Any],
+    provider_meta: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Make per-session cost a live reading, not a report-only recomputation."""
+
+    result = dict(usage)
+    if float(result.get("cost_usd") or 0.0) > 0:
+        return result
+    prompt = _non_negative_int(
+        result.get("prompt_tokens") or result.get("input_tokens")
+    )
+    completion = _non_negative_int(
+        result.get("completion_tokens") or result.get("output_tokens")
+    )
+    cached = _non_negative_int(
+        result.get("cached_prompt_tokens")
+        or result.get("cached_input_tokens")
+        or result.get("prompt_cache_hit_tokens")
+    )
+    result["cost_usd"] = estimate_llm_cost(
+        str(provider_meta.get("provider") or ""),
+        str(provider_meta.get("model") or ""),
+        prompt,
+        completion,
+        cached_tokens=cached,
+        timestamp=datetime.now(UTC),
+    )
+    return result
 
 
 def _load_host_auth_context(
@@ -856,6 +909,33 @@ def _read_evidence_bytes(runtime: Any, uri: str) -> bytes | None:
         except OSError:
             continue
     return None
+
+
+def _load_host_coverage_gaps(
+    client: Any,
+    *,
+    engagement_id: str,
+) -> dict[str, Any]:
+    """Read the same coverage ledger the report and self-audit consume."""
+
+    try:
+        payload = client.get_json(
+            f"/engagements/{quote(engagement_id, safe='')}/events?limit=2000"
+        )
+    except Exception:  # noqa: BLE001 - guidance must not block execution
+        return {}
+    rows = payload.get("events") if isinstance(payload, Mapping) else None
+    if not isinstance(rows, list):
+        return {}
+    events = [
+        SimpleNamespace(
+            event_type=str(row.get("event_type") or ""),
+            payload=row.get("payload") if isinstance(row.get("payload"), Mapping) else {},
+        )
+        for row in rows
+        if isinstance(row, Mapping)
+    ]
+    return coverage_gap_guidance(events)
 
 
 def _judge_messages(

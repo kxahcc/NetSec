@@ -59,6 +59,12 @@ _SYSTEM_POLICY = (
     "forms, parameters and reachable modules before treating the target review as complete. "
     "Only the independent Judge writes an obligation's terminal verdict. To request one, "
     "use submit_claims and do not set the obligation status yourself. "
+    "Treat coverage_gaps as the target's current structural coverage ledger. Before finish, "
+    "every listed unit/class pair must either reach a Judge-owned claim verdict or be narrowed "
+    "with a model applicability record that names the observed basis and reason. Every input "
+    "unit in coverage_gaps.unreviewed_units also needs one applicability record. This is how "
+    "you distinguish work you tested/refuted from work nobody examined; do not skip a class "
+    "merely because another vulnerability was already found. "
     "A narrower or authenticated-only effect does not satisfy a broader pre-auth "
     "obligation: preserve the exact obligation semantics and create a separate "
     "falsifiable hypothesis for the narrower effect when it matters. "
@@ -70,7 +76,7 @@ _SYSTEM_POLICY = (
     '{"decision":"execute_tools|request_gate|submit_claims|finish",'
     '"reason":"why this is the next useful move","phase_label":"observe|hypothesize|validate|exploit|verify|close",'
     '"tool_calls":[],"hypothesis_updates":[],"obligation_updates":[],'
-    '"claim_submissions":[],"memory_updates":[],"pending_gate":{}}. '
+    '"claim_submissions":[],"memory_updates":[],"applicability_records":[],"pending_gate":{}}. '
     "Use submit_claims only when every claim names an obligation and target-bound "
     "evidence. Finish only after every required obligation is terminal or when the "
     "platform has forced a budget stop."
@@ -347,6 +353,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
         "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:24],
+        "coverage_gaps": _bounded_json_value(
+            state.coverage_gaps,
+            max_string=500,
+            max_items=64,
+        ),
+        "applicability_records": _bounded_json_value(
+            state.applicability_records[-32:],
+            max_string=300,
+            max_items=32,
+        ),
         "obligation_window": obligations["window"],
         "memory": _bounded_json_value(state.memory[-12:], max_string=220, max_items=12),
         "project_memory": _bounded_json_value(

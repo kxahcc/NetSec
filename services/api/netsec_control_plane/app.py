@@ -9584,6 +9584,22 @@ def _report_writer_full_markdown(
             validator=_validate_narrative,
         )
 
+    def _parallel_ordered(
+        items: list[Any],
+        worker: Any,
+        *,
+        max_workers: int = 3,
+    ) -> list[Any]:
+        """Run independent report sections concurrently and keep assembly order."""
+
+        if len(items) <= 1:
+            return [worker(item) for item in items]
+        with ThreadPoolExecutor(
+            max_workers=min(max(1, max_workers), len(items)),
+            thread_name_prefix=f"report-{kind}-sections",
+        ) as pool:
+            return list(pool.map(worker, items))
+
     def _finding_entries(
         label: str,
         rows: list[dict[str, Any]],
@@ -9668,40 +9684,54 @@ def _report_writer_full_markdown(
                 }
                 for item in (dossier.get("observations") or ())
             ]
-            confirmed_markdown: list[str] = []
-            for offset in range(
-                0,
-                len(confirmed_rows),
-                REPORT_WRITER_CONFIRMED_FINDING_BATCH,
-            ):
-                confirmed_markdown.append(
-                    _finding_entries(
-                        f"已确认漏洞 {offset + 1}-"
-                        f"{min(offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH, len(confirmed_rows))}",
-                        confirmed_rows[
-                            offset : offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH
-                        ],
-                        start_number=offset + 1,
-                        verified=True,
-                    )
+            def _confirmed_batch(offset: int) -> str:
+                end = min(
+                    offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH,
+                    len(confirmed_rows),
                 )
-            candidate_markdown: list[str] = []
-            for offset in range(
-                0,
-                len(candidate_rows),
-                REPORT_WRITER_CANDIDATE_FINDING_BATCH,
-            ):
-                candidate_markdown.append(
-                    _finding_entries(
-                        f"候选发现 {offset + 1}-"
-                        f"{min(offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH, len(candidate_rows))}",
-                        candidate_rows[
-                            offset : offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH
-                        ],
-                        start_number=len(confirmed_rows) + offset + 1,
-                        verified=False,
-                    )
+                return _finding_entries(
+                    f"已确认漏洞 {offset + 1}-{end}",
+                    confirmed_rows[
+                        offset : offset + REPORT_WRITER_CONFIRMED_FINDING_BATCH
+                    ],
+                    start_number=offset + 1,
+                    verified=True,
                 )
+
+            def _candidate_batch(offset: int) -> str:
+                end = min(
+                    offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH,
+                    len(candidate_rows),
+                )
+                return _finding_entries(
+                    f"候选发现 {offset + 1}-{end}",
+                    candidate_rows[
+                        offset : offset + REPORT_WRITER_CANDIDATE_FINDING_BATCH
+                    ],
+                    start_number=len(confirmed_rows) + offset + 1,
+                    verified=False,
+                )
+
+            confirmed_markdown = _parallel_ordered(
+                list(
+                    range(
+                        0,
+                        len(confirmed_rows),
+                        REPORT_WRITER_CONFIRMED_FINDING_BATCH,
+                    )
+                ),
+                _confirmed_batch,
+            )
+            candidate_markdown = _parallel_ordered(
+                list(
+                    range(
+                        0,
+                        len(candidate_rows),
+                        REPORT_WRITER_CANDIDATE_FINDING_BATCH,
+                    )
+                ),
+                _candidate_batch,
+            )
 
             def _entry_reading(markdown: str, label: str) -> list[str]:
                 values: list[str] = []
@@ -9841,10 +9871,15 @@ def _report_writer_full_markdown(
                     },
                 ),
             ]
-            bodies = {
-                heading: _narrative_body(heading, instructions, facts)
-                for heading, instructions, facts in sections
-            }
+            bodies = dict(
+                _parallel_ordered(
+                    list(sections),
+                    lambda section: (
+                        section[0],
+                        _narrative_body(section[0], section[1], section[2]),
+                    ),
+                )
+            )
             observation_lines = [
                 "| "
                 + " | ".join(
@@ -9925,8 +9960,15 @@ def _report_writer_full_markdown(
         project = str(dossier.get("project_name") or audit_facts.get("项目名") or "安全评估项目").strip()
         title_suffix = "过程审计报告" if zh else "Process Audit Report"
         pieces = [f"# {project} {title_suffix}", ""]
-        for heading, instructions, facts in audit_sections:
-            body = _narrative_body(heading, instructions, facts)
+        audit_bodies = _parallel_ordered(
+            list(audit_sections),
+            lambda section: _narrative_body(section[0], section[1], section[2]),
+        )
+        for (heading, _instructions, _facts), body in zip(
+            audit_sections,
+            audit_bodies,
+            strict=True,
+        ):
             pieces.extend([f"## {heading}", body, ""])
         return "\n".join(pieces).strip()
 

@@ -509,6 +509,17 @@ def test_checkpoint_adapter_restores_plan_hypotheses_and_evidence() -> None:
     state = _state(
         hypotheses=[{"id": "hyp-1", "claim": "custom effect exists"}],
         evidence_refs=["ev-1"],
+        applicability_records=[
+            {
+                "endpoint": "http://target.test/search",
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+                "classes": ["sqli", "xss"],
+                "basis": ["observed reflected query value"],
+                "decided_by": "model",
+            }
+        ],
         evidence_index={
             "ev-1": {
                 "evidence_id": "ev-1",
@@ -646,6 +657,17 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
     state = _state(
         hypotheses=[{"id": "hyp-1", "claim": "candidate"}],
         evidence_refs=["ev-1"],
+        applicability_records=[
+            {
+                "endpoint": "http://target.test/search",
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+                "classes": ["sqli", "xss"],
+                "basis": ["observed reflected query value"],
+                "decided_by": "model",
+            }
+        ],
         turn_index=3,
         recent_results=[
             {
@@ -672,6 +694,7 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
     assert events[0][1]["recent_results"][0]["request_arguments"]["uri"].endswith(
         "env-1"
     )
+    assert events[0][1]["metadata"]["applicability_records"][0]["name"] == "q"
     assert events[0][1]["open_obligation_ids"] == ["obligation:custom"]
     assert classify_event_type("host.tool_batch.completed") == "execution"
 
