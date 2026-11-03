@@ -41,6 +41,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _report_writer_full_markdown,
     _valid_cvss31_vector,
 )
+from netsec_control_plane import app as app_module  # noqa: E402
 from netsec_control_plane.app_models import AgentRuntimeDispatchRequest  # noqa: E402
 
 
@@ -320,6 +321,40 @@ def test_report_writer_dispatch_can_target_project_reports_only() -> None:
     request = AgentRuntimeDispatchRequest(include_mission_reports=False)
 
     assert request.include_mission_reports is False
+
+
+def test_startup_reconciliation_marks_dead_direct_writer_task_deferred(
+    monkeypatch,
+) -> None:
+    task = SimpleNamespace(
+        task_id="task.report.writer.stale",
+        worker_kind="report_writer",
+        status="running",
+        metadata={"report_writer_direct_launch": True},
+    )
+    engagement = SimpleNamespace(engagement_id="eng-stale-report")
+    emitted: list[dict] = []
+    runtime = SimpleNamespace(
+        active_store=SimpleNamespace(list_engagements=lambda: (engagement,)),
+        active_model_config_store=object(),
+        report_writer_single_flight_guard=__import__("threading").RLock(),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "current_engagement_agent_runtime",
+        lambda *_args, **_kwargs: SimpleNamespace(tasks=(task,)),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "emit_control_plane_event",
+        lambda _store, _engagement_id, **kwargs: emitted.append(kwargs),
+    )
+
+    app_module._reconcile_interrupted_report_writer_tasks(runtime=runtime)
+
+    assert emitted[0]["payload"]["task_id"] == task.task_id
+    assert emitted[0]["payload"]["update"]["status"] == "deferred"
+    assert emitted[0]["payload"]["update"]["metadata"]["retryable"] is True
 
 
 def test_writer_streams_long_reports_and_records_usage() -> None:
