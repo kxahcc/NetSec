@@ -135,7 +135,7 @@ class LiteLLMProvider:
             ),
             # LiteLLM-native retries absorb transient provider resets before
             # the Agent task ever sees a failure.
-            "num_retries": 3,
+            "num_retries": int(os.environ.get("NETSEC_LLM_REQUEST_RETRIES", "1")),
         }
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
@@ -192,7 +192,7 @@ class LiteLLMProvider:
                 if self.config.timeout_seconds is not None
                 else _DEFAULT_REQUEST_TIMEOUT_SECONDS
             ),
-            "num_retries": 3,
+            "num_retries": int(os.environ.get("NETSEC_LLM_REQUEST_RETRIES", "1")),
         }
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)

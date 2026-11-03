@@ -6608,7 +6608,11 @@ def _build_task_provider(
                         auth_env=str(route.get("auth_env") or ""),
                         max_output_tokens=safe_int(route.get("max_output_tokens"), default=0) or None,
                         reasoning_effort=str(route.get("reasoning_effort") or "") or None,
-                        timeout_seconds=float(route.get("timeout_seconds") or 300.0),
+                        timeout_seconds=float(
+                            route.get("timeout_seconds")
+                            or os.environ.get("NETSEC_LLM_REQUEST_TIMEOUT_SECONDS")
+                            or 120.0
+                        ),
                     )
                 ),
                 configured=not route.get("auth_env") or bool(os.environ.get(str(route.get("auth_env") or ""))),
