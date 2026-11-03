@@ -238,6 +238,41 @@ def test_host_coverage_guidance_is_hydrated_from_recorded_surface_events() -> No
     } == {'sqli', 'xss', 'command_injection', 'open_redirect', 'ssti', 'path_traversal'}
 
 
+def test_worker_failure_terminalizes_the_persistent_host_run() -> None:
+    class FailureClient:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def get_json(self, path: str) -> dict:
+            assert path.endswith('/target-loop/state')
+            return {
+                'state': {
+                    'engagement_id': 'eng-failure',
+                    'host_run_id': 'host-failure',
+                    'target': 'http://target.test/',
+                }
+            }
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {}
+
+    client = FailureClient()
+    agent_worker_runner._finalize_host_target_after_worker_failure(
+        client,
+        SimpleNamespace(engagement_id='eng-failure'),
+        task={
+            'host_run_id': 'host-failure',
+            'metadata': {'host_target_loop': True},
+        },
+        reason='context assembly failed',
+    )
+
+    assert client.posts[0][0].endswith('/target-loop:complete')
+    assert client.posts[0][1]['status'] == 'failed'
+    assert client.posts[0][1]['state']['terminal_status'] == 'failed'
+
+
 def test_host_auth_context_exposes_handles_without_secret_bytes() -> None:
     class _AuthClient:
         def get_json(self, path: str) -> dict:

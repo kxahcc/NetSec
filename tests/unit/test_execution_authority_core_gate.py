@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Iterator
 
 import pytest
@@ -132,6 +133,52 @@ def test_claim_is_rejected_while_core_is_active_or_cancelled(
 
     with pytest.raises(ContractViolation):
         authority.claim_next(engagement.engagement_id, _claim_request())
+
+
+def test_cancelling_persistent_host_task_cancels_its_host_run(monkeypatch) -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-host-task-cancel",
+            root_domains=("example.test",),
+        )
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={"metadata": {"host_target_loop": True}}
+    )
+    updates: list[Any] = []
+    host_run = SimpleNamespace(
+        status=SimpleNamespace(value="running"),
+        model_copy=lambda *, update: SimpleNamespace(**update),
+    )
+    monkeypatch.setattr(
+        store,
+        "get_host_run",
+        lambda _engagement_id, _run_id: host_run,
+    )
+    monkeypatch.setattr(
+        store,
+        "update_host_run",
+        lambda updated, **_kwargs: updates.append(updated) or updated,
+    )
+    authority = _authority(
+        store,
+        _snapshot(engagement.engagement_id, task),
+        FakeExecutionCoreRegistry(None),
+    )
+
+    result = authority.cancel(
+        engagement.engagement_id,
+        task.task_id,
+        AgentRuntimeTaskCancelRequest(
+            actor_id="operator",
+            reason="operator stopped target branch",
+        ),
+    )
+
+    assert result.task.status == "cancelled"
+    assert len(updates) == 1
+    assert updates[0].status.value == "cancelled"
 
 
 def test_claim_records_inactive_core_status() -> None:

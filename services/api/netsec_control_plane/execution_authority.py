@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager
 from datetime import datetime, timezone
 from typing import Any
 
-from netsec_v2_contracts import ContractViolation
+from netsec_v2_contracts import ContractViolation, HostRunStatus
 
 from .agent_runtime import (
     AgentRuntimeMutationResponse,
@@ -489,6 +489,52 @@ class TaskBoardExecutionAuthority:
                 },
             },
         )
+        if cancelled_task.host_run_id and bool(
+            (cancelled_task.metadata or {}).get("host_target_loop")
+        ):
+            try:
+                host_run = self.store.get_host_run(
+                    engagement_id,
+                    str(cancelled_task.host_run_id),
+                )
+                raw_status = getattr(host_run, "status", "")
+                status = str(getattr(raw_status, "value", raw_status) or "").lower()
+                if status not in {"completed", "succeeded", "failed", "cancelled"}:
+                    now = datetime.now(timezone.utc)
+                    self.store.update_host_run(
+                        host_run.model_copy(
+                            update={
+                                "status": HostRunStatus.CANCELLED,
+                                "last_message": (
+                                    f"Host Mission cancelled by {request.actor_id}: "
+                                    f"{request.reason or 'operator cancelled Host target task'}"
+                                ),
+                                "completed_at": now,
+                                "updated_at": now,
+                            }
+                        ),
+                        actor=request.actor_id,
+                        event_type="host_run.cancelled",
+                        payload={
+                            "reason": request.reason
+                            or "operator cancelled Host target task",
+                            "previous_status": status,
+                            "source": "agent_runtime_task_cancel",
+                        },
+                    )
+            except Exception as exc:  # noqa: BLE001 - the task cancellation remains authoritative.
+                emit_control_plane_event(
+                    self.store,
+                    engagement_id,
+                    event_type="agent_runtime.task_cancellation_reconciliation_failed",
+                    actor=request.actor_id,
+                    run_id=cancelled_task.host_run_id,
+                    payload={
+                        "task_id": task_id,
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:800],
+                    },
+                )
         return AgentRuntimeMutationResponse(
             engagement_id=engagement_id,
             task=cancelled_task,
