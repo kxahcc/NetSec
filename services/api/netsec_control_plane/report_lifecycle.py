@@ -125,14 +125,15 @@ def project_report_lifecycle(
             revision = ReportLifecycleRevision.model_validate(payload)
         except Exception:
             continue
-        event_created_at = event.created_at
-        revision_created_at = revision.created_at
-        if event_created_at.tzinfo is None:
-            event_created_at = event_created_at.replace(tzinfo=timezone.utc)
-        if revision_created_at.tzinfo is None:
-            revision_created_at = revision_created_at.replace(tzinfo=timezone.utc)
-        if (revision_created_at - event_created_at).total_seconds() > 300:
-            revision = revision.model_copy(update={"created_at": event_created_at})
+        event_created_at = getattr(event, "created_at", None)
+        if isinstance(event_created_at, datetime):
+            revision_created_at = revision.created_at
+            if event_created_at.tzinfo is None:
+                event_created_at = event_created_at.replace(tzinfo=timezone.utc)
+            if revision_created_at.tzinfo is None:
+                revision_created_at = revision_created_at.replace(tzinfo=timezone.utc)
+            if (revision_created_at - event_created_at).total_seconds() > 300:
+                revision = revision.model_copy(update={"created_at": event_created_at})
         if revision.engagement_id != engagement_id:
             continue
         if mission_id and revision.mission_id != mission_id:
@@ -209,13 +210,14 @@ def lifecycle_report_payload(events: tuple[AgentEvent, ...], report_id: str) -> 
                     )
                     if parsed.tzinfo is None:
                         parsed = parsed.replace(tzinfo=timezone.utc)
-                    event_created_at = event.created_at
-                    if event_created_at.tzinfo is None:
-                        event_created_at = event_created_at.replace(
-                            tzinfo=timezone.utc
-                        )
-                    if (parsed - event_created_at).total_seconds() > 300:
-                        snapshot["generated_at"] = event_created_at.isoformat()
+                    event_created_at = getattr(event, "created_at", None)
+                    if isinstance(event_created_at, datetime):
+                        if event_created_at.tzinfo is None:
+                            event_created_at = event_created_at.replace(
+                                tzinfo=timezone.utc
+                            )
+                        if (parsed - event_created_at).total_seconds() > 300:
+                            snapshot["generated_at"] = event_created_at.isoformat()
                 except ValueError:
                     pass
             if str(snapshot.get("markdown") or "").strip():

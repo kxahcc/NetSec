@@ -152,6 +152,75 @@ def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:
     assert stale.is_source_current is False
 
 
+def test_persisted_report_currentness_uses_ledger_order_not_wall_clock() -> None:
+    store = CountingStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-report-currentness-clock",
+            root_domains=("example.test",),
+        )
+    )
+    report = EngagementReportResponse(
+        engagement_id="eng-report-currentness-clock",
+        report_id="reportdoc_clock:r1",
+        document_id="reportdoc_clock",
+        revision=1,
+        lifecycle_status="draft",
+        # Deliberately later than every event in the test: the old timestamp
+        # comparison would miss real post-report evidence and call it current.
+        generated_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+        title="Clock-safe report",
+        executive_summary="",
+        safety_boundary=(),
+        source_sha256="c" * 64,
+        markdown_sha256="d" * 64,
+        metrics={},
+        sections=(),
+        markdown="# Report",
+    )
+    store.append_event(
+        report.engagement_id,
+        event_type="report.draft_created",
+        actor="host_target_agent",
+        payload={
+            "lifecycle": {
+                "document_id": report.document_id,
+                "report_id": report.report_id,
+                "engagement_id": report.engagement_id,
+                "revision": 1,
+                "status": "draft",
+            },
+            "report": {"report_id": report.report_id, "markdown": report.markdown},
+        },
+    )
+    store.append_event(
+        report.engagement_id,
+        event_type="agent_runtime.task_updated",
+        actor="report_writer",
+        payload={
+            "task_id": f"task.report.writer.{report.engagement_id}",
+            "update": {"status": "completed"},
+        },
+    )
+
+    result = _with_report_currentness(store, report)
+
+    # The writer's own lifecycle churn is not new report content.
+    assert result.is_source_current is True
+    assert store.full_event_reads == 0
+
+    store.append_event(
+        report.engagement_id,
+        event_type="host.tool_batch.completed",
+        actor="host_target_agent",
+        payload={"task_id": "task.host.real-new-evidence"},
+    )
+
+    stale = _with_report_currentness(store, report)
+
+    assert stale.is_source_current is False
+
+
 def test_persisted_report_lookup_uses_the_global_report_event_index() -> None:
     store = CountingStore()
     engagement = store.create_engagement(

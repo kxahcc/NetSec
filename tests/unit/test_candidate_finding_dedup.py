@@ -302,6 +302,7 @@ def test_class_knowledge_lives_in_one_module() -> None:
     assert class_alias("weak_credentials") == "default_credentials"
     assert class_alias("xss_reflected") == "xss"
     assert class_alias("unrestricted_file_upload") == "file_upload"
+    assert class_alias("unrestricted_file_upload_to_webroot") == "file_upload"
     assert class_alias("sensitive_file_exposure") == "info_disclosure"
     assert class_alias("weak_authentication") == "auth"
     assert class_alias("weak_password_policy") == "default_credentials"
@@ -338,6 +339,24 @@ def test_a_non_class_category_is_not_printed_as_a_class() -> None:
     # (CWE ids stay 未分类 above: they give a risk baseline, not a class name.)
     assert _zh_category_label("dom_xss") == "跨站脚本"
     assert _zh_category_label("upload") == "文件上传"
+    assert _zh_category_label("unrestricted_file_upload_to_webroot") == "文件上传"
+
+
+def test_a_model_named_upload_variant_survives_the_finding_row() -> None:
+    from netsec_control_plane.reporting import _host_finding_row
+
+    row = _host_finding_row(
+        {
+            "finding_id": "finding-upload-webroot",
+            "title": "Executable file upload to webroot",
+            "category": "unrestricted_file_upload_to_webroot",
+            "evidence_refs": (),
+        },
+        "zh-CN",
+    )
+
+    assert row["category"] == "unrestricted_file_upload_to_webroot"
+    assert row["category_label"] == "文件上传"
 
 
 def test_a_cwe_only_claim_keeps_its_cwe_without_inventing_a_rating() -> None:
