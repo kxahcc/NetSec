@@ -888,6 +888,7 @@ def build_engagement_report(
     _input_coverage = build_input_coverage(
         coverage_source_events,
         extra_urls=(tuple(assessment.web_surface.urls) if assessment is not None else ()),
+        extra_inputs=_recorded_input_points(events),
     )
     _ledger_summary_for_coverage = summarize_judgement_ledger(
         ledger_for_events_cached(engagement.engagement_id, events)
@@ -5176,19 +5177,55 @@ def report_ledger_consistency(
 
 
 def _recorded_input_points(events: Sequence[Any]) -> list[dict[str, Any]]:
-    """Input points the Stage 1 probe recorded (``web_surface.assessed``)."""
+    """Input points recorded by Stage 1 and discovered later by the Host Agent."""
 
     rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+
+    def add(item: Any) -> None:
+        if not isinstance(item, Mapping):
+            return
+        endpoint = str(item.get("endpoint") or "")
+        name = str(item.get("name") or item.get("param") or "")
+        if not endpoint or not name:
+            return
+        key = (
+            endpoint,
+            str(item.get("method") or "GET").upper(),
+            str(item.get("location") or "").lower(),
+            name,
+        )
+        if key in seen:
+            return
+        seen.add(key)
+        rows.append(
+            {
+                **dict(item),
+                "endpoint": key[0],
+                "method": key[1],
+                "location": key[2],
+                "name": key[3],
+            }
+        )
+
     for event in events:
-        if str(getattr(event, "event_type", "") or "") != "web_surface.assessed":
-            continue
+        event_type = str(getattr(event, "event_type", "") or "")
         payload = getattr(event, "payload", None)
         if not isinstance(payload, Mapping):
             continue
         body = payload.get("payload") if isinstance(payload.get("payload"), Mapping) else payload
-        for item in body.get("input_points") or ():
-            if isinstance(item, Mapping) and str(item.get("endpoint") or ""):
-                rows.append(dict(item))
+        if event_type == "web_surface.assessed":
+            for item in body.get("input_points") or ():
+                add(item)
+            continue
+        for container in (
+            body,
+            body.get("state") if isinstance(body.get("state"), Mapping) else None,
+            body.get("metadata") if isinstance(body.get("metadata"), Mapping) else None,
+        ):
+            if isinstance(container, Mapping):
+                for item in container.get("input_points") or ():
+                    add(item)
     return rows
 
 

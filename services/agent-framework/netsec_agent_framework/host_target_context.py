@@ -17,6 +17,7 @@ from .host_target_loop import (
     provider_tool_calls,
     tool_result_summary,
     uncovered_candidate_inputs,
+    unvisited_surface_endpoints,
 )
 
 
@@ -59,6 +60,11 @@ _SYSTEM_POLICY = (
     "command to reread evidence paths. "
     "After establishing authentication, re-enumerate the authenticated navigation, "
     "forms, parameters and reachable modules before treating the target review as complete. "
+    "The platform automatically merges same-origin links/forms from tool bytes into input_points "
+    "and discovered_endpoints. Visit every listed endpoint, or record a surface_review_records "
+    "entry with disposition + observed basis + reason when a safe request is unnecessary or blocked, and "
+    "review every input unit; use input_unit_updates or surface_endpoint_updates only for structured "
+    "surfaces that the parser cannot infer (for example a GraphQL operation or a route named only in JavaScript). "
     "Delegate with agent_spawn only when a bounded hypothesis can advance independently "
     "and in parallel; bind it to an obligation and evidence contract, keep the child "
     "inside this target session, wait with agent_wait, and merge only evidence-backed "
@@ -89,7 +95,8 @@ _SYSTEM_POLICY = (
     '{"decision":"execute_tools|request_gate|submit_claims|finish",'
     '"reason":"why this is the next useful move","phase_label":"observe|hypothesize|validate|exploit|verify|close",'
     '"tool_calls":[],"hypothesis_updates":[],"obligation_updates":[],'
-    '"claim_submissions":[],"memory_updates":[],"applicability_records":[],'
+    '"claim_submissions":[],"memory_updates":[],"input_unit_updates":[],'
+    '"surface_endpoint_updates":[],"surface_review_records":[],"applicability_records":[],'
     '"source_usage":[],"pending_gate":{}}. '
     "Use submit_claims only when every claim names an obligation and target-bound "
     "evidence. Finish only after every required obligation is terminal or when the "
@@ -365,6 +372,25 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
         "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:24],
+        "discovered_endpoints": _bounded_json_value(
+            unvisited_surface_endpoints(state),
+            max_string=300,
+            max_items=64,
+        ),
+        "discovered_endpoint_count": len(state.discovered_endpoints),
+        "visited_endpoint_count": len(set(state.visited_endpoints)),
+        "unvisited_endpoint_count": len(unvisited_surface_endpoints(state)),
+        "surface_review_records": _bounded_json_value(
+            state.surface_review_records[-24:],
+            max_string=240,
+            max_items=24,
+        ),
+        "input_points": _bounded_json_value(
+            state.input_points[-40:],
+            max_string=240,
+            max_items=40,
+        ),
+        "input_point_count": len(state.input_points),
         "coverage_gaps": _bounded_json_value(
             state.coverage_gaps,
             max_string=500,

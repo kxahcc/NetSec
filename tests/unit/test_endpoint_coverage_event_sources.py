@@ -106,6 +106,30 @@ def test_host_tool_batch_results_count_as_probes() -> None:
     assert coverage["probed_count"] == 1
 
 
+def test_host_discovered_links_are_not_lost_when_page_text_is_compacted() -> None:
+    event = SimpleNamespace(
+        event_type="host.tool_batch.completed",
+        payload={
+            "host_run_id": "host-1",
+            "recent_results": [],
+            "discovered_endpoints": [
+                {
+                    "endpoint": "http://app.test:8080/vulnerabilities/exec/",
+                    "method": "GET",
+                    "source_ref": "ev-index",
+                }
+            ],
+        },
+    )
+
+    coverage = build_endpoint_coverage(
+        _assessment("/vulnerabilities/captcha/"),
+        events=(event,),
+    )
+
+    assert "http://app.test:8080/vulnerabilities/exec/" in coverage["unprobed"]
+
+
 def test_truncated_preview_urls_are_not_endpoints() -> None:
     event = SimpleNamespace(
         event_type="host.tool_batch.completed",

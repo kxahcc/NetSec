@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
@@ -62,6 +63,8 @@ _MAX_HYPOTHESES = 128
 _MAX_MEMORY_ITEMS = 128
 _MAX_SUBAGENT_MESSAGES = 128
 _MAX_EVIDENCE_INDEX = 512
+_MAX_INPUT_POINTS = 256
+_MAX_DISCOVERED_ENDPOINTS = 256
 _MAX_LOADED_SKILLS = 4
 _MAX_LOADED_SKILL_GUIDANCE_CHARS = 6_000
 _MAX_SOURCE_USAGE_ROWS = 64
@@ -72,6 +75,9 @@ _MAX_CLAIMS_PER_TURN = 48
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 8_000
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
+)
+_SURFACE_REVIEW_DISPOSITIONS = frozenset(
+    {"tested", "not_applicable", "blocked", "out_of_scope", "duplicate"}
 )
 _TOOL_READ_COMPLETED_STATUSES = frozenset({"success", "completed", "ok"})
 _ARTIFACT_RESOURCE_PREFIX = "netsec://artifacts/"
@@ -86,6 +92,7 @@ _MODEL_OUTPUT_TOOL_LIMITS = {
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
 )
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>(){}\[\],;|\\]+", re.IGNORECASE)
 
 
 class HostTargetLoopState(BaseModel):
@@ -104,6 +111,13 @@ class HostTargetLoopState(BaseModel):
     obligations: dict[str, dict[str, Any]] = Field(default_factory=dict)
     evidence_refs: list[str] = Field(default_factory=list)
     evidence_index: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    #: The live attack-surface inventory discovered from tool bytes.  Stage-1
+    #: candidate surfaces are a starting map, not a ceiling: authenticated
+    #: pages, API responses and crawler output extend these two lists.
+    input_points: list[dict[str, Any]] = Field(default_factory=list)
+    discovered_endpoints: list[dict[str, Any]] = Field(default_factory=list)
+    visited_endpoints: list[str] = Field(default_factory=list)
+    surface_review_records: list[dict[str, Any]] = Field(default_factory=list)
     recent_results: list[dict[str, Any]] = Field(default_factory=list)
     memory: list[dict[str, Any]] = Field(default_factory=list)
     project_memory: list[dict[str, Any]] = Field(default_factory=list)
@@ -210,6 +224,7 @@ class HostTargetLoopRunner:
             for row in state.transcript
             if not _is_transient_target_context_message(row)
         ]
+        _synchronize_coverage_guidance(state)
         terminal = self._terminal_result(state)
         if terminal is not None:
             return terminal
@@ -396,11 +411,13 @@ class HostTargetLoopRunner:
             _merge_subagent_result(update, result)
             _merge_capability_result(update, result)
             _merge_target_observations(update, result)
+            _merge_observed_surface(update, result)
         update.recent_results = [
             _compact_durable_tool_result(result)
             for result in update.recent_results[-_MAX_RECENT_RESULTS:]
         ]
         update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
+        _synchronize_coverage_guidance(update)
         update.evidence_refs = list(
             dict.fromkeys(
                 (
@@ -2281,6 +2298,207 @@ def _surface_key(target: Any, method: Any, parameter: Any) -> tuple[str, str, st
     )
 
 
+def _canonical_endpoint(value: Any) -> str:
+    """Stable endpoint identity for discovery, visitation and prompt paging."""
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return ""
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return (
+        f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+        f"{parsed.path or '/'}"
+    ).rstrip("/") or f"{parsed.scheme.lower()}://{parsed.netloc.lower()}/"
+
+
+def _normalize_input_location(value: Any) -> str:
+    location = str(value or "").strip().lower().replace("-", "_")
+    return {
+        "body": "body_form",
+        "form": "body_form",
+        "multipart": "upload",
+        "file": "upload",
+        "json": "body_json",
+        "url": "query",
+        "header": "headers",
+        "path_param": "path",
+    }.get(location, location)
+
+
+def _input_unit_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
+    return (
+        _canonical_endpoint(row.get("endpoint")),
+        str(row.get("method") or "GET").strip().upper(),
+        _normalize_input_location(row.get("location")),
+        str(row.get("name") or "").strip(),
+    )
+
+
+def _normalize_input_point(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    key = _input_unit_key(row)
+    if not all(key):
+        return None
+    return {
+        "endpoint": key[0],
+        "method": key[1],
+        "location": key[2],
+        "name": key[3],
+        "declared_type": _bounded_text(row.get("declared_type") or "", limit=80),
+        "required": bool(row.get("required")),
+        "is_token": bool(row.get("is_token")),
+        "sample": _bounded_text(row.get("sample") or "", limit=200),
+        "source_ref": _bounded_text(row.get("source_ref") or "", limit=300),
+        "tool_id": _bounded_text(row.get("tool_id") or "", limit=120),
+    }
+
+
+def _merge_input_points(
+    state: HostTargetLoopState,
+    rows: Iterable[Any],
+) -> int:
+    merged = {
+        _input_unit_key(row): dict(row)
+        for row in state.input_points
+        if isinstance(row, Mapping) and all(_input_unit_key(row))
+    }
+    added = 0
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        row = _normalize_input_point(raw)
+        if row is None:
+            continue
+        key = _input_unit_key(row)
+        existing = merged.get(key)
+        if existing is None:
+            merged[key] = row
+            added += 1
+        else:
+            merged[key] = {
+                **existing,
+                **{name: value for name, value in row.items() if value not in ("", False, None)},
+            }
+    state.input_points = list(merged.values())[-_MAX_INPUT_POINTS:]
+    return added
+
+
+def _merge_discovered_endpoints(
+    state: HostTargetLoopState,
+    rows: Iterable[Any],
+) -> int:
+    merged = {
+        _canonical_endpoint(row.get("endpoint")): dict(row)
+        for row in state.discovered_endpoints
+        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+    }
+    added = 0
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        endpoint = _canonical_endpoint(raw.get("endpoint") or raw.get("url"))
+        if not endpoint:
+            continue
+        if endpoint not in merged:
+            added += 1
+        merged[endpoint] = {
+            **merged.get(endpoint, {}),
+            "endpoint": endpoint,
+            "method": str(raw.get("method") or "GET").strip().upper(),
+            "source_ref": _bounded_text(raw.get("source_ref") or "", limit=300),
+            "tool_id": _bounded_text(raw.get("tool_id") or "", limit=120),
+        }
+    state.discovered_endpoints = list(merged.values())[-_MAX_DISCOVERED_ENDPOINTS:]
+    return added
+
+
+def _record_visited_endpoint(state: HostTargetLoopState, value: Any) -> None:
+    endpoint = _canonical_endpoint(value)
+    if endpoint and endpoint not in state.visited_endpoints:
+        state.visited_endpoints = [*state.visited_endpoints[-255:], endpoint]
+
+
+def _record_visited_value(state: HostTargetLoopState, value: Any) -> None:
+    if isinstance(value, Mapping):
+        for nested in value.values():
+            _record_visited_value(state, nested)
+        return
+    if isinstance(value, (list, tuple)):
+        for nested in value:
+            _record_visited_value(state, nested)
+        return
+    text = str(value or "")
+    if not text:
+        return
+    _record_visited_endpoint(state, text)
+    for match in _URL_IN_TEXT_RE.findall(text):
+        _record_visited_endpoint(state, match.rstrip(".,:;"))
+
+
+def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any]) -> None:
+    """Persist deterministic discovery fields attached by the tool adapter."""
+
+    _merge_input_points(state, result.get("discovered_input_points") or ())
+    _merge_discovered_endpoints(state, result.get("discovered_endpoints") or ())
+    arguments = (
+        result.get("request_arguments")
+        if isinstance(result.get("request_arguments"), Mapping)
+        else {}
+    )
+    for key in (
+        "url",
+        "urls",
+        "target",
+        "targets",
+        "endpoint",
+        "endpoints",
+        "uri",
+        "uris",
+        "command",
+        "argv",
+        "arguments",
+        "input",
+        "stdin",
+    ):
+        value = arguments.get(key)
+        if value:
+            _record_visited_value(state, value)
+    for stage in ("change", "rollback", "readback"):
+        nested = arguments.get(stage)
+        if isinstance(nested, Mapping):
+            for key in ("url", "target", "endpoint", "uri"):
+                value = nested.get(key)
+                if value:
+                    _record_visited_value(state, value)
+
+
+def _reviewed_applicability_keys(
+    rows: Iterable[Any],
+) -> set[tuple[str, str, str, str]]:
+    """Keys with a usable model disposition, not merely a matching shell row."""
+
+    reviewed: set[tuple[str, str, str, str]] = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        key = _input_unit_key(row)
+        if not all(key) or not _string_values(row.get("basis")):
+            continue
+        classes = _string_values(row.get("classes") or row.get("class"))
+        narrowed = _string_values(row.get("narrowed") or row.get("narrowed_classes"))
+        reason = str(row.get("reason") or "").strip()
+        # Applicable classes are reviewable only with the evidence that made
+        # them plausible.  An explicit no-applicability disposition needs a
+        # reason instead; an empty record is still "nobody judged this".
+        if classes or narrowed or reason:
+            reviewed.add(key)
+    return reviewed
+
+
 def uncovered_candidate_inputs(
     state: HostTargetLoopState,
 ) -> list[dict[str, str]]:
@@ -2511,30 +2729,85 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
     """Derive live coverage readings from typed applicability and verdict state."""
 
     guidance = dict(state.coverage_gaps)
-    reviewed = {
-        (
-            str(row.get("endpoint") or "").strip(),
-            str(row.get("method") or "GET").strip().upper(),
-            str(row.get("location") or "").strip().lower(),
-            str(row.get("name") or "").strip(),
-        )
-        for row in state.applicability_records
-        if isinstance(row, Mapping)
-    }
-    remaining_units: list[dict[str, Any]] = []
+    # The inventory has three producers: Stage-1 coverage guidance, Host tool
+    # bytes, and optional structured model discovery.  Merge all three before
+    # deriving the finish gate so a newly discovered authenticated form cannot
+    # disappear between checkpoints.
+    inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for row in state.input_points:
+        if not isinstance(row, Mapping):
+            continue
+        normalized = _normalize_input_point(row)
+        if normalized is not None:
+            inventory[_input_unit_key(normalized)] = normalized
     for raw in guidance.get("unreviewed_units") or ():
         if not isinstance(raw, Mapping):
             continue
-        key = (
-            str(raw.get("endpoint") or "").strip(),
-            str(raw.get("method") or "GET").strip().upper(),
-            str(raw.get("location") or "").strip().lower(),
-            str(raw.get("name") or "").strip(),
-        )
-        if not all(key) or key not in reviewed:
-            remaining_units.append(dict(raw))
+        normalized = _normalize_input_point(raw)
+        if normalized is not None:
+            inventory.setdefault(_input_unit_key(normalized), normalized)
+    requirements = guidance.get("coverage_requirements")
+    if not isinstance(requirements, list):
+        requirements = guidance.get("work_orders") or []
+    for raw in requirements:
+        if not isinstance(raw, Mapping):
+            continue
+        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
+        normalized = _normalize_input_point(unit)
+        if normalized is not None:
+            inventory.setdefault(_input_unit_key(normalized), normalized)
+
+    state.input_points = list(inventory.values())[-_MAX_INPUT_POINTS:]
+    reviewed = _reviewed_applicability_keys(state.applicability_records)
+    remaining_units = [
+        row for key, row in inventory.items() if key not in reviewed
+    ]
     guidance["unreviewed_units"] = remaining_units[:40]
     guidance["unreviewed_unit_count"] = len(remaining_units)
+    guidance["input_point_count"] = len(inventory)
+    guidance["dynamic_input_unit_count"] = sum(
+        1
+        for row in state.input_points
+        if str(row.get("tool_id") or "").strip()
+    )
+
+    discovered = {
+        _canonical_endpoint(row.get("endpoint")): dict(row)
+        for row in state.discovered_endpoints
+        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+    }
+    visited = {
+        endpoint
+        for endpoint in (
+            _canonical_endpoint(value)
+            for value in state.visited_endpoints
+        )
+        if endpoint
+    }
+    guidance["discovered_endpoint_count"] = len(discovered)
+    guidance["visited_endpoint_count"] = len(visited)
+    guidance["reviewed_endpoint_count"] = sum(
+        1
+        for row in state.surface_review_records
+        if isinstance(row, Mapping)
+        and _canonical_endpoint(row.get("endpoint"))
+        and _string_values(row.get("basis"))
+        and (str(row.get("reason") or "").strip() or str(row.get("disposition") or "").strip())
+    )
+    guidance["unvisited_endpoint_count"] = sum(
+        1
+        for endpoint in discovered
+        if endpoint not in visited
+        and not any(
+            _canonical_endpoint(row.get("endpoint")) == endpoint
+            and str(row.get("method") or "GET").strip().upper()
+            == str(discovered[endpoint].get("method") or "GET").strip().upper()
+            for row in state.surface_review_records
+            if isinstance(row, Mapping)
+            and _string_values(row.get("basis"))
+            and (str(row.get("reason") or "").strip() or str(row.get("disposition") or "").strip())
+        )
+    )
 
     objective = state.objective_scope if isinstance(state.objective_scope, Mapping) else {}
     non_claim_classes = {
@@ -2563,39 +2836,76 @@ def unreviewed_applicability_units(
     """Input units for which the model never recorded its applicability judgement."""
 
     guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
-    rows = guidance.get("unreviewed_units")
-    if not isinstance(rows, list):
-        return []
-    reviewed = {
-        (
-            str(row.get("endpoint") or "").strip(),
-            str(row.get("method") or "GET").strip().upper(),
-            str(row.get("location") or "").strip().lower(),
-            str(row.get("name") or "").strip(),
-        )
-        for row in state.applicability_records
-        if isinstance(row, Mapping)
-    }
+    rows = guidance.get("unreviewed_units") if isinstance(guidance.get("unreviewed_units"), list) else []
+    inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for source in (state.input_points, rows):
+        for raw in source or ():
+            if not isinstance(raw, Mapping):
+                continue
+            normalized = _normalize_input_point(raw)
+            if normalized is not None:
+                inventory.setdefault(_input_unit_key(normalized), normalized)
+    reviewed = _reviewed_applicability_keys(state.applicability_records)
     unresolved: list[dict[str, Any]] = []
-    for raw in rows[:40]:
-        if not isinstance(raw, Mapping):
-            continue
-        key = (
-            str(raw.get("endpoint") or "").strip(),
-            str(raw.get("method") or "GET").strip().upper(),
-            str(raw.get("location") or "").strip().lower(),
-            str(raw.get("name") or "").strip(),
-        )
-        if all(key) and key not in reviewed:
+    for key, row in inventory.items():
+        if key not in reviewed:
             unresolved.append(
                 {
                     "endpoint": key[0],
                     "method": key[1],
                     "location": key[2],
                     "name": key[3],
+                    "source_ref": str(row.get("source_ref") or ""),
                 }
             )
-    return unresolved
+    return unresolved[:40]
+
+
+def unvisited_surface_endpoints(
+    state: HostTargetLoopState,
+) -> list[dict[str, Any]]:
+    """Same-origin endpoints discovered from tool bytes but never requested."""
+
+    visited = {
+        endpoint
+        for endpoint in (
+            _canonical_endpoint(value)
+            for value in state.visited_endpoints
+        )
+        if endpoint
+    }
+    reviewed = {
+        (
+            _canonical_endpoint(row.get("endpoint")),
+            str(row.get("method") or "GET").strip().upper(),
+        )
+        for row in state.surface_review_records
+        if isinstance(row, Mapping)
+        and _canonical_endpoint(row.get("endpoint"))
+        and _string_values(row.get("basis"))
+        and (str(row.get("reason") or "").strip() or str(row.get("disposition") or "").strip())
+    }
+    root = _canonical_endpoint(state.target)
+    unvisited: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in state.discovered_endpoints:
+        if not isinstance(row, Mapping):
+            continue
+        endpoint = _canonical_endpoint(row.get("endpoint"))
+        method = str(row.get("method") or "GET").upper()
+        if not endpoint or endpoint == root or endpoint in visited or endpoint in seen:
+            continue
+        if (endpoint, method) in reviewed:
+            continue
+        seen.add(endpoint)
+        unvisited.append(
+            {
+                "endpoint": endpoint,
+                "method": method,
+                "source_ref": str(row.get("source_ref") or ""),
+            }
+        )
+    return unvisited[:64]
 
 
 def validate_agent_decision_turn(
@@ -2644,6 +2954,9 @@ def validate_agent_decision_turn(
     obligation_updates = list(turn.get("obligation_updates") or ())
     memory_updates = list(turn.get("memory_updates") or ())
     source_usage_updates = list(turn.get("source_usage") or ())
+    input_unit_updates = list(turn.get("input_unit_updates") or ())
+    surface_endpoint_updates = list(turn.get("surface_endpoint_updates") or ())
+    surface_review_updates = list(turn.get("surface_review_records") or ())
     if any(
         len(rows) > _MAX_UPDATES_PER_TURN
         for rows in (
@@ -2651,6 +2964,9 @@ def validate_agent_decision_turn(
             obligation_updates,
             memory_updates,
             source_usage_updates,
+            input_unit_updates,
+            surface_endpoint_updates,
+            surface_review_updates,
         )
     ):
         raise ValueError("too_many_state_updates_in_one_turn")
@@ -2780,6 +3096,40 @@ def validate_agent_decision_turn(
     for row in memory_updates:
         if isinstance(row, dict):
             update.memory.append(dict(row))
+    # Discovery is bookkeeping, not a vulnerability verdict.  A tool result can
+    # already carry this inventory deterministically; the model may add
+    # structured surfaces it inferred from JS, API schemas or prose that the
+    # parser cannot see.  Both producers land in the same durable set.
+    _merge_input_points(update, input_unit_updates)
+    _merge_discovered_endpoints(update, surface_endpoint_updates)
+    if surface_review_updates:
+        reviews = {
+            (
+                _canonical_endpoint(row.get("endpoint")),
+                str(row.get("method") or "GET").strip().upper(),
+            ): dict(row)
+            for row in update.surface_review_records
+            if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+        }
+        for raw in surface_review_updates[:_MAX_UPDATES_PER_TURN]:
+            if not isinstance(raw, Mapping):
+                continue
+            endpoint = _canonical_endpoint(raw.get("endpoint"))
+            method = str(raw.get("method") or "GET").strip().upper()
+            disposition = str(raw.get("disposition") or "").strip().lower()
+            basis = _string_values(raw.get("basis"))
+            reason = str(raw.get("reason") or "").strip()
+            if not endpoint or disposition not in _SURFACE_REVIEW_DISPOSITIONS or not basis or not reason:
+                continue
+            reviews[(endpoint, method)] = {
+                "endpoint": endpoint,
+                "method": method,
+                "disposition": disposition,
+                "basis": basis,
+                "reason": reason,
+                "decided_by": "model",
+            }
+        update.surface_review_records = list(reviews.values())[-_MAX_DISCOVERED_ENDPOINTS:]
     raw_applicability = turn.get("applicability_records")
     if isinstance(raw_applicability, list):
         merged = {
@@ -2936,7 +3286,8 @@ def validate_agent_decision_turn(
             }
         unresolved_coverage = unresolved_coverage_requirements(update)
         unreviewed_units = unreviewed_applicability_units(update)
-        if unresolved_coverage or unreviewed_units:
+        unvisited_endpoints = unvisited_surface_endpoints(update)
+        if unresolved_coverage or unreviewed_units or unvisited_endpoints:
             rejections = int(
                 update.budget.get("finish_coverage_rejections") or 0
             ) + 1
@@ -2948,6 +3299,7 @@ def validate_agent_decision_turn(
                     "reason": "class_or_applicability_coverage_open",
                     "remaining_classes": unresolved_coverage,
                     "unreviewed_units": unreviewed_units,
+                    "unvisited_endpoints": unvisited_endpoints,
                 }
             )
             coverage_gap_message = {
@@ -2957,11 +3309,13 @@ def validate_agent_decision_turn(
                 "instruction": (
                     "Resolve each remaining unit/class with a Judge-owned verdict, "
                     "or record an applicability narrowing with a concrete reason and "
-                    "observed basis. Also record applicability for every unreviewed "
-                    "input unit. Finding one vulnerability never closes unrelated work."
+                        "observed basis. Request every unvisited endpoint or explicitly "
+                        "disposition it. Also record applicability for every unreviewed "
+                        "input unit. Finding one vulnerability never closes unrelated work."
                 ),
                 "remaining_coverage_requirements": unresolved_coverage[:64],
                 "unreviewed_applicability_units": unreviewed_units[:40],
+                    "unvisited_surface_endpoints": unvisited_endpoints,
                 **(
                     {"earlier_gap": coverage_gap_message}
                     if coverage_gap_message is not None

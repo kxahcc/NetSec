@@ -41,6 +41,63 @@ def test_guidance_is_empty_without_recorded_input_points() -> None:
     assert _coverage_gap_guidance([_Event("web_surface.assessed", {})]) == {}
 
 
+def test_host_tool_discovery_extends_the_same_coverage_reading() -> None:
+    guidance = _coverage_gap_guidance(
+        [
+            _Event(
+                "host.tool_batch.completed",
+                {
+                    "input_points": [
+                        {
+                            "endpoint": "http://h/vulnerabilities/sqli/",
+                            "method": "GET",
+                            "location": "query",
+                            "name": "id",
+                        }
+                    ],
+                    "discovered_endpoints": [
+                        {"endpoint": "http://h/setup.php", "method": "GET"},
+                        {"endpoint": "http://h/vulnerabilities/sqli", "method": "GET"},
+                    ],
+                    "visited_endpoints": ["http://h/vulnerabilities/sqli/"],
+                },
+            )
+        ]
+    )
+
+    assert guidance["input_point_count"] == 1
+    assert guidance["discovered_endpoint_count"] == 2
+    assert guidance["unvisited_endpoint_count"] == 1
+    assert guidance["unvisited_endpoints"][0]["endpoint"] == "http://h/setup.php"
+
+
+def test_risky_discovered_endpoint_can_close_with_a_basis_and_disposition() -> None:
+    guidance = _coverage_gap_guidance(
+        [
+            _Event(
+                "host.tool_batch.completed",
+                {
+                    "discovered_endpoints": [
+                        {"endpoint": "http://h/account/delete", "method": "GET"}
+                    ],
+                    "surface_review_records": [
+                        {
+                            "endpoint": "http://h/account/delete",
+                            "method": "GET",
+                            "disposition": "blocked",
+                            "basis": ["link text says delete account"],
+                            "reason": "would destroy target state",
+                        }
+                    ],
+                },
+            )
+        ]
+    )
+
+    assert guidance["unvisited_endpoint_count"] == 0
+    assert guidance["reviewed_endpoint_count"] == 1
+
+
 def test_claimed_classes_drop_out_of_the_gap_list() -> None:
     events = [
         _assessed_event(

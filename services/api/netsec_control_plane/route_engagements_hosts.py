@@ -27,6 +27,7 @@ from netsec_agent_framework.host_target_loop import (
     open_obligation_ids,
     unresolved_coverage_requirements,
     unreviewed_applicability_units,
+    unvisited_surface_endpoints,
 )
 from .recovery import build_host_run_recovery_response
 from .capability_probe_executor import discover_cookie_jars, discover_credentials
@@ -413,6 +414,7 @@ def register_engagement_host_routes(
         if loop_status == "finished" and (
             unresolved_coverage_requirements(state)
             or unreviewed_applicability_units(state)
+            or unvisited_surface_endpoints(state)
         ):
             raise ContractViolation(
                 "Host target loop cannot finish with unresolved coverage obligations"

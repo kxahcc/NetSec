@@ -266,6 +266,11 @@ export interface AgentRuntimeTargetSessionProjection {
   registered_obligation_count: number;
   accepted_finding_count: number;
   open_obligation_count: number;
+  input_point_count: number;
+  unreviewed_input_unit_count: number;
+  discovered_endpoint_count: number;
+  visited_endpoint_count: number;
+  unvisited_endpoint_count: number;
   hypotheses: AgentRuntimeTargetHypothesis[];
   obligations: AgentRuntimeTargetObligation[];
   evidence: AgentRuntimeTargetEvidence[];

@@ -75,17 +75,89 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
     except Exception:  # noqa: BLE001 - guidance must never block a node
         return {}
     input_points: list[dict[str, Any]] = []
+    seen_inputs: set[tuple[str, str, str, str]] = set()
+    discovered_endpoints: dict[str, dict[str, Any]] = {}
+    visited_endpoints: set[str] = set()
+    reviewed_endpoint_keys: set[tuple[str, str]] = set()
+
+    def add_input(item: Any) -> None:
+        if not isinstance(item, dict):
+            return
+        endpoint = str(item.get("endpoint") or "").strip()
+        name = str(item.get("name") or item.get("param") or "").strip()
+        if not endpoint or not name:
+            return
+        location = str(item.get("location") or "").strip().lower().replace("-", "_")
+        location = {
+            "body": "body_form",
+            "form": "body_form",
+            "multipart": "upload",
+            "file": "upload",
+            "json": "body_json",
+            "url": "query",
+            "header": "headers",
+            "path_param": "path",
+        }.get(location, location)
+        key = (
+            endpoint,
+            str(item.get("method") or "GET").strip().upper(),
+            location,
+            name,
+        )
+        if key in seen_inputs:
+            return
+        seen_inputs.add(key)
+        input_points.append(
+            {
+                **dict(item),
+                "endpoint": key[0],
+                "method": key[1],
+                "location": key[2],
+                "name": key[3],
+            }
+        )
+
     for event in events:
-        if str(getattr(event, "event_type", "") or "") != "web_surface.assessed":
-            continue
+        event_type = str(getattr(event, "event_type", "") or "")
         payload = getattr(event, "payload", None)
         if not isinstance(payload, dict):
             continue
         body = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
-        for item in body.get("input_points") or ():
-            if isinstance(item, dict) and str(item.get("endpoint") or ""):
-                input_points.append(dict(item))
-    if not input_points:
+        if event_type == "web_surface.assessed":
+            for item in body.get("input_points") or ():
+                add_input(item)
+            continue
+        # Host sessions discover authenticated forms, query parameters and API
+        # fields after the Stage-1 snapshot was frozen.  The same ledger must
+        # read those durable checkpoints or a run can find a module and still
+        # claim coverage from only the pre-login page.
+        for container in (
+            body,
+            body.get("state") if isinstance(body.get("state"), dict) else None,
+            body.get("metadata") if isinstance(body.get("metadata"), dict) else None,
+        ):
+            if not isinstance(container, dict):
+                continue
+            for item in container.get("input_points") or ():
+                add_input(item)
+            for item in container.get("discovered_endpoints") or ():
+                if not isinstance(item, dict):
+                    continue
+                endpoint = str(item.get("endpoint") or "").strip().rstrip("/")
+                if endpoint:
+                    discovered_endpoints.setdefault(endpoint, dict(item))
+            for item in container.get("visited_endpoints") or ():
+                endpoint = str(item or "").strip().rstrip("/")
+                if endpoint:
+                    visited_endpoints.add(endpoint)
+            for item in container.get("surface_review_records") or ():
+                if not isinstance(item, dict) or not item.get("basis"):
+                    continue
+                endpoint = str(item.get("endpoint") or "").strip().rstrip("/")
+                method = str(item.get("method") or "GET").strip().upper()
+                if endpoint and (item.get("reason") or item.get("disposition")):
+                    reviewed_endpoint_keys.add((endpoint, method))
+    if not input_points and not discovered_endpoints:
         return {}
     ledger = ledger_from_events(tuple(events))
     summary = summarize(ledger)
@@ -279,6 +351,27 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             "收窄必须写出观察事实（如无回显/无 sink/认证态一致），否则视为未判读。"
         ),
         "input_point_count": len(input_points),
+        "discovered_endpoint_count": len(discovered_endpoints),
+        "visited_endpoint_count": len(visited_endpoints),
+        "reviewed_endpoint_count": len(reviewed_endpoint_keys),
+        "unvisited_endpoints": [
+            {
+                "endpoint": endpoint,
+                "method": str(row.get("method") or "GET").upper(),
+                "source_ref": str(row.get("source_ref") or ""),
+            }
+            for endpoint, row in list(discovered_endpoints.items())[:40]
+            if endpoint not in visited_endpoints
+            and (endpoint, str(row.get("method") or "GET").upper())
+            not in reviewed_endpoint_keys
+        ],
+        "unvisited_endpoint_count": sum(
+            1
+            for endpoint, row in discovered_endpoints.items()
+            if endpoint not in visited_endpoints
+            and (endpoint, str(row.get("method") or "GET").upper())
+            not in reviewed_endpoint_keys
+        ),
         # the run's own unanswered hypotheses are the most specific work
         # orders there are -- each already names what evidence would settle it.
         # They are projected from the recorded facts (no new events), so the

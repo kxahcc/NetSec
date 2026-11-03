@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
+
+from netsec_control_plane.surface_discovery import discover_surface_observations  # noqa: E402
+
+
+HTML = b"""<!doctype html>
+<html><body>
+  <a href="/vulnerabilities/sqli/?id=1&Submit=Submit">SQL</a>
+  <a href="/vulnerabilities/exec/">Command</a>
+  <a href="/static/app.js">script</a>
+  <a href="https://outside.example/collect">outside</a>
+  <a href="/logout.php">Logout</a>
+  <form action="/vulnerabilities/upload/" method="post" enctype="multipart/form-data">
+    <input type="file" name="uploaded">
+    <input type="hidden" name="user_token" value="secret">
+    <input type="submit" name="Upload" value="Upload">
+  </form>
+</body></html>"""
+
+
+def test_tool_bytes_extend_the_same_origin_surface_inventory() -> None:
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "request_arguments": {"url": "http://target.test/index.php"},
+        "evidence_refs": ["ev-index"],
+        "artifact_refs": {"workflow_stdout": "artifacts/index.txt"},
+    }
+
+    found = discover_surface_observations(
+        result,
+        target="http://target.test/",
+        read_bytes=lambda uri: HTML if uri == "artifacts/index.txt" else None,
+    )
+
+    endpoints = {row["endpoint"] for row in found["discovered_endpoints"]}
+    assert endpoints == {
+        "http://target.test/vulnerabilities/sqli/",
+        "http://target.test/vulnerabilities/exec/",
+        "http://target.test/vulnerabilities/upload/",
+    }
+    inputs = {
+        (row["endpoint"], row["method"], row["location"], row["name"], row["source_ref"])
+        for row in found["discovered_input_points"]
+    }
+    assert (
+        "http://target.test/vulnerabilities/sqli/",
+        "GET",
+        "query",
+        "id",
+        "ev-index",
+    ) in inputs
+    assert (
+        "http://target.test/vulnerabilities/upload/",
+        "POST",
+        "upload",
+        "uploaded",
+        "ev-index",
+    ) in inputs
+    assert all(row["endpoint"].startswith("http://target.test/") for row in found["discovered_input_points"])
+    assert not any(row["name"] == "Upload" for row in found["discovered_input_points"])
+    assert "http://target.test/logout" not in endpoints
+
+
+def test_failed_tool_output_cannot_expand_attack_surface() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "failed",
+            "request_arguments": {"url": "http://target.test/"},
+            "artifact_refs": {"workflow_stdout": "artifacts/index.txt"},
+        },
+        target="http://target.test/",
+        read_bytes=lambda _uri: HTML,
+    )
+
+    assert found == {"discovered_endpoints": [], "discovered_input_points": []}

@@ -1,0 +1,325 @@
+"""Deterministically inventory attack surfaces observed by Host tools.
+
+The Host Agent is allowed to choose what to test and which vulnerability class
+to hypothesise.  It must not have to remember to transcribe every link and form
+from a page into a coverage ledger.  This module turns target-bound tool output
+into two small inventories:
+
+* reachable, same-origin endpoints (navigation and API routes);
+* input units (query parameters and form fields), using the same parser as the
+  Stage-1 surface agent.
+
+The result is evidence, not a verdict.  A discovered endpoint still has to be
+requested (or explicitly dispositioned) and every input unit still has to be
+reviewed by the model.  Target-specific vocabulary, payloads and vulnerability
+classes are deliberately absent.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Mapping
+from html.parser import HTMLParser
+from typing import Any
+from urllib.parse import urljoin, urlparse, urlunparse
+
+from netsec_web_intel_agent.surface_inputs import (
+    MAX_HTML_PARSE_CHARS,
+    build_input_inventory,
+)
+
+MAX_DISCOVERED_ENDPOINTS = 256
+MAX_DISCOVERED_INPUTS = 200
+MAX_ARTIFACT_BYTES = MAX_HTML_PARSE_CHARS
+
+_STATIC_SUFFIXES = (
+    ".css",
+    ".js",
+    ".mjs",
+    ".map",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".ico",
+    ".webp",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".eot",
+    ".mp4",
+    ".webm",
+)
+_IGNORED_SCHEMES = frozenset({"data", "javascript", "mailto", "tel", "blob"})
+_URL_RE = re.compile(r"https?://[^\s'\"<>(){}\[\],;|\\]+", re.IGNORECASE)
+_SUCCESS_STATUSES = frozenset({"success", "succeeded", "completed", "ok"})
+_NON_INPUT_CONTROL_TYPES = frozenset({"submit", "button", "image", "reset"})
+_SESSION_END_PATH_NAMES = frozenset({"logout", "signout", "logoff", "sign-out", "log-out"})
+
+
+class _LinkParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[str] = []
+        self.action: str = ""
+
+    def handle_starttag(
+        self,
+        tag: str,
+        attrs: list[tuple[str, str | None]],
+    ) -> None:
+        values = {str(key).lower(): str(value or "") for key, value in attrs}
+        for key in ("href", "src"):
+            value = values.get(key, "").strip()
+            if value:
+                self.links.append(value)
+        if tag.lower() == "form" and not self.action:
+            self.action = values.get("action", "").strip()
+            if self.action:
+                self.links.append(self.action)
+
+
+def _origin(value: str) -> tuple[str, str, int] | None:
+    try:
+        parsed = urlparse(str(value or "").strip())
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return None
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return parsed.scheme.lower(), parsed.hostname.lower(), int(port)
+
+
+def _same_origin(left: str, right: str) -> bool:
+    return bool(_origin(left) and _origin(left) == _origin(right))
+
+
+def _canonical_endpoint(value: str, *, base_url: str = "") -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.startswith("//"):
+        scheme = urlparse(base_url).scheme or "http"
+        text = f"{scheme}:{text}"
+    if base_url:
+        text = urljoin(base_url, text)
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return ""
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path or "/", "", "", ""))
+
+
+def _is_static_path(value: str) -> bool:
+    try:
+        path = urlparse(value).path.lower().rstrip("/")
+    except ValueError:
+        return True
+    return bool(path and path.endswith(_STATIC_SUFFIXES))
+
+
+def _ends_session(value: str) -> bool:
+    try:
+        name = urlparse(value).path.rstrip("/").rsplit("/", 1)[-1].lower()
+        name = name.rsplit(".", 1)[0]
+    except ValueError:
+        return True
+    return name in _SESSION_END_PATH_NAMES
+
+
+def _iter_strings(value: Any, *, depth: int = 0) -> Iterable[str]:
+    if depth > 5:
+        return
+    if isinstance(value, str):
+        if value:
+            yield value
+        return
+    if isinstance(value, Mapping):
+        for nested in value.values():
+            yield from _iter_strings(nested, depth=depth + 1)
+        return
+    if isinstance(value, (list, tuple)):
+        for nested in value:
+            yield from _iter_strings(nested, depth=depth + 1)
+
+
+def _request_url(arguments: Mapping[str, Any]) -> str:
+    for key in ("url", "target", "endpoint", "uri"):
+        value = str(arguments.get(key) or "").strip()
+        if value.startswith(("http://", "https://")):
+            return value
+    for stage in ("change", "rollback", "readback"):
+        nested = arguments.get(stage)
+        if isinstance(nested, Mapping):
+            found = _request_url(nested)
+            if found:
+                return found
+    return ""
+
+
+def _artifact_text(
+    result: Mapping[str, Any],
+    read_bytes: Callable[[str], bytes | None] | None,
+) -> str:
+    if read_bytes is None:
+        return ""
+    refs = result.get("artifact_refs")
+    candidates: list[str] = []
+    if isinstance(refs, Mapping):
+        candidates.extend(str(value or "") for value in refs.values())
+    for record in result.get("evidence_records") or ():
+        if isinstance(record, Mapping):
+            candidates.append(str(record.get("artifact_uri") or ""))
+    chunks: list[str] = []
+    remaining = MAX_ARTIFACT_BYTES
+    for uri in dict.fromkeys(item for item in candidates if item):
+        if remaining <= 0:
+            break
+        payload = read_bytes(uri)
+        if not payload:
+            continue
+        chunk = payload[:remaining].decode("utf-8", errors="replace")
+        if chunk:
+            chunks.append(chunk)
+            remaining -= len(chunk.encode("utf-8", errors="ignore"))
+    return "\n".join(chunks)
+
+
+def discover_surface_observations(
+    result: Mapping[str, Any],
+    *,
+    target: str,
+    read_bytes: Callable[[str], bytes | None] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Extract same-origin endpoints and inputs from one successful tool result."""
+
+    if str(result.get("status") or "").strip().lower() not in _SUCCESS_STATUSES:
+        return {"discovered_endpoints": [], "discovered_input_points": []}
+    arguments = (
+        result.get("request_arguments")
+        if isinstance(result.get("request_arguments"), Mapping)
+        else {}
+    )
+    request_url = _request_url(arguments)
+    base_url = request_url or str(target or "")
+    if not _origin(base_url):
+        return {"discovered_endpoints": [], "discovered_input_points": []}
+
+    text_parts = list(_iter_strings(result.get("summary")))
+    text_parts.extend(_iter_strings(result.get("payload")))
+    artifact_text = _artifact_text(result, read_bytes)
+    if artifact_text:
+        text_parts.append(artifact_text)
+    text = "\n".join(text_parts)[: MAX_ARTIFACT_BYTES * 2]
+    if not text:
+        return {"discovered_endpoints": [], "discovered_input_points": []}
+
+    parser = _LinkParser()
+    try:
+        parser.feed(text)
+    except Exception:  # noqa: BLE001 - malformed target HTML is still an observation
+        pass
+    raw_links = [*parser.links, *(_URL_RE.findall(text) or ())]
+    endpoints_by_url: dict[str, dict[str, Any]] = {}
+    absolute_input_urls: list[str] = []
+    for raw in raw_links:
+        text_value = str(raw or "").strip().rstrip(".,:;")
+        parsed = urlparse(text_value)
+        if parsed.scheme.lower() in _IGNORED_SCHEMES:
+            continue
+        endpoint = _canonical_endpoint(text_value, base_url=base_url)
+        if (
+            not endpoint
+            or not _same_origin(endpoint, target)
+            or _is_static_path(endpoint)
+            or _ends_session(endpoint)
+        ):
+            continue
+        absolute = urljoin(base_url, text_value)
+        if urlparse(absolute).query:
+            absolute_input_urls.append(absolute)
+        endpoints_by_url.setdefault(
+            endpoint,
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "source_ref": str(
+                    (result.get("evidence_refs") or [""])[0]
+                    or result.get("envelope_id")
+                    or result.get("call_id")
+                    or ""
+                ),
+                "tool_id": str(result.get("tool_id") or ""),
+            },
+        )
+
+    source_ref = str(
+        (result.get("evidence_refs") or [""])[0]
+        or result.get("envelope_id")
+        or result.get("call_id")
+        or request_url
+    )
+    inventory = build_input_inventory(
+        urls=absolute_input_urls,
+        documents=((request_url or base_url, text),) if "<form" in text.lower() else (),
+        source_ref=source_ref,
+    )
+    inputs: list[dict[str, Any]] = []
+    seen_inputs: set[tuple[str, str, str, str]] = set()
+    for item in inventory:
+        if (
+            not item.endpoint
+            or not item.name
+            or not _same_origin(item.endpoint, target)
+            or item.declared_type.strip().lower() in _NON_INPUT_CONTROL_TYPES
+        ):
+            continue
+        key = item.unit_key
+        if key in seen_inputs:
+            continue
+        seen_inputs.add(key)
+        inputs.append(
+            {
+                "endpoint": item.endpoint,
+                "method": item.method.upper(),
+                "location": item.location,
+                "name": item.name,
+                "declared_type": item.declared_type,
+                "required": item.required,
+                "is_token": item.is_token,
+                "sample": item.sample,
+                "source_ref": item.source_ref or source_ref,
+                "tool_id": str(result.get("tool_id") or ""),
+            }
+        )
+        if len(inputs) >= MAX_DISCOVERED_INPUTS:
+            break
+
+    endpoints = list(endpoints_by_url.values())[:MAX_DISCOVERED_ENDPOINTS]
+    return {
+        "discovered_endpoints": endpoints,
+        "discovered_input_points": inputs,
+    }
+
+
+def attach_surface_observations(
+    result: Mapping[str, Any],
+    *,
+    target: str,
+    read_bytes: Callable[[str], bytes | None] | None = None,
+) -> dict[str, Any]:
+    """Return a result copy with deterministic surface inventory fields."""
+
+    enriched = dict(result)
+    enriched.update(
+        discover_surface_observations(
+            result,
+            target=target,
+            read_bytes=read_bytes,
+        )
+    )
+    return enriched

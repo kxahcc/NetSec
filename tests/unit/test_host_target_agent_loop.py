@@ -24,6 +24,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     open_obligation_ids,
     unresolved_coverage_requirements,
     unreviewed_applicability_units,
+    unvisited_surface_endpoints,
     validate_agent_decision_turn,
     _contract_repair_correction,
 )
@@ -248,6 +249,265 @@ def test_finish_rejects_untried_floor_classes_and_unreviewed_units() -> None:
     assert rejection["reason"] == "class_or_applicability_coverage_open"
     assert rejection["remaining_coverage_requirements"][0]["class"] == "open_redirect"
     assert rejection["unreviewed_applicability_units"][0]["name"] == "next"
+
+
+def test_finish_rejects_unvisited_endpoints_discovered_from_tool_bytes() -> None:
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {
+                "endpoint": "http://target.test/vulnerabilities/sqli/",
+                "method": "GET",
+                "source_ref": "ev-index",
+            }
+        ],
+        visited_endpoints=[],
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {"decision": "finish", "phase_label": "close"},
+    )
+
+    rejection = json.loads(updated.transcript[-1]["content"])
+    assert rejection["reason"] == "class_or_applicability_coverage_open"
+    assert rejection["unvisited_surface_endpoints"] == [
+        {
+            "endpoint": "http://target.test/vulnerabilities/sqli",
+            "method": "GET",
+            "source_ref": "ev-index",
+        }
+    ]
+
+
+def test_visiting_a_discovered_endpoint_closes_that_surface_item() -> None:
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {
+                "endpoint": "http://target.test/vulnerabilities/sqli/",
+                "method": "GET",
+                "source_ref": "ev-index",
+            }
+        ],
+        visited_endpoints=["http://target.test/vulnerabilities/sqli/"],
+    )
+
+    assert unvisited_surface_endpoints(state) == []
+
+
+def test_risky_endpoint_can_be_explicitly_dispositioned_without_being_requested() -> None:
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {
+                "endpoint": "http://target.test/account/delete",
+                "method": "GET",
+                "source_ref": "ev-index",
+            }
+        ],
+        surface_review_records=[
+            {
+                "endpoint": "http://target.test/account/delete",
+                "method": "GET",
+                "disposition": "blocked",
+                "basis": ["the link is a state-changing account action"],
+                "reason": "requesting it would destroy target state",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    assert unvisited_surface_endpoints(state) == []
+
+
+def test_surface_review_without_observed_basis_does_not_close_the_endpoint() -> None:
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {
+                "endpoint": "http://target.test/account/delete",
+                "method": "GET",
+                "source_ref": "ev-index",
+            }
+        ],
+        surface_review_records=[
+            {
+                "endpoint": "http://target.test/account/delete",
+                "method": "GET",
+                "disposition": "blocked",
+                "basis": [],
+                "reason": "looks risky",
+            }
+        ],
+    )
+
+    assert unvisited_surface_endpoints(state)[0]["endpoint"].endswith("/account/delete")
+
+
+def test_model_applicability_is_review_but_not_an_invented_proof_order() -> None:
+    unit = {
+        "endpoint": "http://target.test/graphql",
+        "method": "POST",
+        "location": "body_json",
+        "name": "query",
+    }
+    state = _state(
+        obligations={},
+        input_points=[unit],
+        coverage_gaps={"unreviewed_units": [unit], "coverage_requirements": []},
+        applicability_records=[
+            {
+                **unit,
+                "classes": ["graphql_batching_abuse"],
+                "basis": ["the response accepted a JSON operation envelope"],
+                "narrowed": [],
+                "reason": "",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    assert unresolved_coverage_requirements(state) == []
+    assert unreviewed_applicability_units(state) == []
+
+
+def test_an_unknown_class_enters_proof_work_only_when_the_model_hypothesises_it() -> None:
+    updated, _condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "execute_tools",
+            "hypothesis_updates": [
+                {
+                    "id": "hyp-graphql-batching",
+                    "claim": "Batching two aliases bypasses the per-request rate limit.",
+                    "claim_class": "graphql_batching_abuse",
+                    "target": "http://target.test/graphql",
+                    "method": "POST",
+                    "parameter": "query",
+                    "evidence_criteria": ["both alias results are returned in one response"],
+                    "falsification_criteria": ["the second alias is rejected or throttled"],
+                    "status": "hypothesis",
+                }
+            ],
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/graphql"},
+                }
+            ],
+        },
+    )
+
+    assert any(
+        row.get("claim_class") == "graphql_batching_abuse"
+        for row in updated.obligations.values()
+    )
+
+
+def test_empty_applicability_shell_does_not_count_as_review() -> None:
+    unit = {
+        "endpoint": "http://target.test/item",
+        "method": "GET",
+        "location": "query",
+        "name": "id",
+    }
+    state = _state(
+        obligations={},
+        input_points=[unit],
+        coverage_gaps={"unreviewed_units": [unit]},
+        applicability_records=[{**unit, "classes": [], "basis": [], "narrowed": [], "reason": ""}],
+    )
+
+    assert unreviewed_applicability_units(state)[0]["name"] == "id"
+
+
+def test_tool_result_surface_inventory_is_merged_in_one_turn() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-index",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/index.php"},
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-index",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "request_arguments": {"url": "http://target.test/index.php"},
+                "discovered_endpoints": [
+                    {
+                        "endpoint": "http://target.test/vulnerabilities/exec/",
+                        "method": "GET",
+                        "source_ref": "ev-index",
+                    }
+                ],
+                "discovered_input_points": [
+                    {
+                        "endpoint": "http://target.test/vulnerabilities/exec/",
+                        "method": "POST",
+                        "location": "body_form",
+                        "name": "ip",
+                        "source_ref": "ev-index",
+                    }
+                ],
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(_state(obligations={}))
+
+    assert result.state.visited_endpoints == [
+        "http://target.test/index.php"
+    ]
+    assert result.state.input_points[0]["name"] == "ip"
+    assert result.state.discovered_endpoints[0]["endpoint"] == (
+        "http://target.test/vulnerabilities/exec"
+    )
+    assert result.state.coverage_gaps["unreviewed_unit_count"] == 1
+    assert result.state.coverage_gaps["unvisited_endpoint_count"] == 1
+
+
+def test_model_can_add_a_structured_surface_the_parser_cannot_see() -> None:
+    updated, _condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "execute_tools",
+            "surface_endpoint_updates": [
+                {
+                    "endpoint": "http://target.test/api/graphql",
+                    "method": "POST",
+                    "source_ref": "ev-js-bundle",
+                }
+            ],
+            "input_unit_updates": [
+                {
+                    "endpoint": "http://target.test/api/graphql",
+                    "method": "POST",
+                    "location": "body_json",
+                    "name": "operationName",
+                    "source_ref": "ev-js-bundle",
+                }
+            ],
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/api/graphql"},
+                }
+            ],
+        },
+    )
+
+    assert updated.input_points[0]["name"] == "operationName"
+    assert updated.discovered_endpoints[0]["endpoint"] == "http://target.test/api/graphql"
+    assert updated.coverage_gaps["unreviewed_unit_count"] == 1
 
 
 def test_judged_class_and_justified_narrowing_close_coverage_requirements() -> None:

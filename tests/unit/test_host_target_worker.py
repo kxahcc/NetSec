@@ -475,6 +475,23 @@ def test_tool_call_turn_keeps_model_state_updates_from_structured_content() -> N
                     "hypothesis_updates": [
                         {"id": "hyp-1", "status": "testing"}
                     ],
+                    "input_unit_updates": [
+                        {
+                            "endpoint": "http://target.test/api/graphql",
+                            "method": "POST",
+                            "location": "body_json",
+                            "name": "operationName",
+                        }
+                    ],
+                    "surface_review_records": [
+                        {
+                            "endpoint": "http://target.test/account/delete",
+                            "method": "GET",
+                            "disposition": "blocked",
+                            "basis": ["destructive account action"],
+                            "reason": "avoid changing target state",
+                        }
+                    ],
                 }
             ),
         },
@@ -495,6 +512,8 @@ def test_tool_call_turn_keeps_model_state_updates_from_structured_content() -> N
     assert turn["decision"] == "execute_tools"
     assert turn["phase_label"] == "validate"
     assert turn["hypothesis_updates"] == [{"id": "hyp-1", "status": "testing"}]
+    assert turn["input_unit_updates"][0]["name"] == "operationName"
+    assert turn["surface_review_records"][0]["disposition"] == "blocked"
     assert turn["tool_calls"][0]["tool_id"] == "curl_http_probe"
 
 
