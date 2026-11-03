@@ -326,13 +326,37 @@ def test_current_turn_context_is_bounded_without_losing_identity_fields() -> Non
     context = json.loads(prompt.context_message["content"])
 
     assert context["target_state"]["asset_id"] == "asset-1"
-    assert len(context["target_state"]["observations"]) == 4
-    assert context["target_state"]["observations"][0]["observation_id"] == "obs-76"
+    assert len(context["target_state"]["observations"]) == 2
+    assert context["target_state"]["observations"][0]["observation_id"] == "obs-78"
     assert context["target_state"]["observations"][-1]["observation_id"] == "obs-79"
     assert len(context["target_state"]["observations"][0]["summary"]) <= 180
-    assert len(context["memory"]) == 4
-    assert len(context["memory"][0]["summary"]) <= 160
-    assert len(prompt.context_message["content"]) < 60_000
+    assert len(context["memory"]) == 2
+    assert len(context["memory"][0]["summary"]) <= 130
+    assert len(prompt.context_message["content"]) < 25_000
+
+
+def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() -> None:
+    transcript = [
+        {
+            "role": "user" if index % 2 else "assistant",
+            "content": json.dumps(
+                {
+                    "decision": "execute_tools",
+                    "reason": "r" * 5_000,
+                    "turn": index,
+                }
+            ),
+        }
+        for index in range(14)
+    ]
+
+    compacted, report = compact_host_target_transcript(
+        _state(transcript=transcript)
+    )
+
+    assert report["compacted"] is True
+    assert report["ceiling_chars"] == 70_000
+    assert report["transcript_chars_after"] < report["transcript_chars_before"]
 
 
 def test_terminal_obligations_cannot_hide_open_work_from_the_model() -> None:
@@ -393,26 +417,26 @@ def test_large_obligation_and_surface_workboards_page_instead_of_vanishing() -> 
     context = json.loads(prompt.context_message["content"])
 
     assert context["open_obligation_count"] == 120
-    assert len(context["open_obligation_ids"]) == 120
+    assert len(context["open_obligation_ids"]) == 32
     assert context["obligation_window"] == {
-        "start": 16,
-        "returned": 16,
+        "start": 4,
+        "returned": 4,
         "total_open": 120,
         "has_more": True,
-        "max_open_ids": 512,
+        "max_open_ids": 32,
     }
-    assert context["obligations"][0]["id"] == "open-016"
+    assert context["obligations"][0]["id"] == "open-004"
     surface_window = context["target_state"]["inventory_windows"][
         "candidate_surfaces"
     ]
     assert surface_window == {
-        "start": 4,
-        "returned": 4,
+        "start": 2,
+        "returned": 2,
         "total": 70,
         "has_more": True,
     }
     assert context["target_state"]["candidate_surfaces"][0]["surface_id"] == (
-        "surface-004"
+        "surface-002"
     )
 
 

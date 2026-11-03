@@ -270,11 +270,7 @@ _RESIDENT_CORE_IDS: dict[str, tuple[str, ...]] = {
     ),
     "host_pentest": (
         "curl_http_probe",
-        "browser_session_create",
-        "browser_session_observe",
         "web_login_form",
-        "payload_generate",
-        "cve_lookup",
         "skill_search",
         "skill_load",
         # The class workhorses.  ``tool_selection_hints.specialized_tools`` routes by
@@ -285,17 +281,7 @@ _RESIDENT_CORE_IDS: dict[str, tuple[str, ...]] = {
         "nuclei_safe_templates",
         "dalfox_xss_scan",
         "browser_verify",
-        "browser_challenge_solve",
-        # Blind classes are confirmed by a callback, not by a status code; the OOB
-        # service is running for this host, so both halves of it are held.
-        "interaction_start",
-        "interaction_poll",
-        # The two the same guidance names for flows a single curl cannot express: a
-        # multi-step shell pipeline (CSRF token, cookie jar) and the replay workflow --
-        # whose advice already warns that discovering its contract costs turns, which is
-        # exactly the cost of not holding it.
         "kali_bash_exec",
-        "http_replay_workflow",
     ),
     "supervisor": (
         "agent_spawn",

@@ -206,6 +206,13 @@ def run_host_target_session(
         prompt_diagnostics["full_prompt_chars"] = len(
             json.dumps(diagnostic_messages, ensure_ascii=False, separators=(",", ":"))
         )
+        prompt_diagnostics["tool_schema_chars"] = len(
+            json.dumps(
+                [dict(tool) for tool in prompt_tools],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
         prompt_diagnostics["volatile_tail_messages"] = 1
         started = time.perf_counter()
         _record_target_model_call(

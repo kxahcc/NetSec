@@ -244,6 +244,13 @@ def test_finding_claim_requires_model_authored_report_fields() -> None:
     assert fields["risk_level"] == "high"
     assert "impact_untrusted" not in fields
     assert updated.claim_submissions[0]["report_fields"] == fields
+    assistant = next(
+        row for row in updated.transcript if row.get("role") == "assistant"
+    )
+    recorded = json.loads(assistant["content"])
+    assert recorded["claim_obligation_ids"] == ["obligation:finding"]
+    assert recorded["claim_report_titles"] == ["SQL injection in id"]
+    assert "An authenticated attacker can read database rows." not in assistant["content"]
 
 
 def test_required_objective_claim_keeps_model_authored_report_fields() -> None:
