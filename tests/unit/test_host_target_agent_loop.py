@@ -485,6 +485,11 @@ def test_model_can_add_a_structured_surface_the_parser_cannot_see() -> None:
                     "endpoint": "http://target.test/api/graphql",
                     "method": "POST",
                     "source_ref": "ev-js-bundle",
+                },
+                {
+                    "endpoint": "http://outside.test/collect",
+                    "method": "POST",
+                    "source_ref": "untrusted-model-output",
                 }
             ],
             "input_unit_updates": [
@@ -494,6 +499,13 @@ def test_model_can_add_a_structured_surface_the_parser_cannot_see() -> None:
                     "location": "body_json",
                     "name": "operationName",
                     "source_ref": "ev-js-bundle",
+                },
+                {
+                    "endpoint": "http://outside.test/collect",
+                    "method": "POST",
+                    "location": "body_json",
+                    "name": "event",
+                    "source_ref": "untrusted-model-output",
                 }
             ],
             "tool_calls": [
@@ -507,6 +519,8 @@ def test_model_can_add_a_structured_surface_the_parser_cannot_see() -> None:
 
     assert updated.input_points[0]["name"] == "operationName"
     assert updated.discovered_endpoints[0]["endpoint"] == "http://target.test/api/graphql"
+    assert all("outside.test" not in row["endpoint"] for row in updated.input_points)
+    assert all("outside.test" not in row["endpoint"] for row in updated.discovered_endpoints)
     assert updated.coverage_gaps["unreviewed_unit_count"] == 1
 
 
