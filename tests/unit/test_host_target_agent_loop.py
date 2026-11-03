@@ -2593,3 +2593,35 @@ def test_settlement_contract_repair_exhaustion_finishes_with_partial_coverage() 
         "settlement_forced_finish_reason"
     ]
     assert calls == 4
+
+
+def test_settlement_budget_finishes_when_every_obligation_is_terminal() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(
+        _state(
+            turn_index=4,
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "accepted",
+                }
+            },
+            budget={
+                "max_turns": 2,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 2,
+                "max_settlement_turns": 2,
+            },
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.budget["coverage_disposition"] == "partial_after_settlement_budget"
