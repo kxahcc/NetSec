@@ -2975,6 +2975,7 @@ def _report_partial_state(
         for run in runs
     }
     parents: dict[str, str] = {}
+    children: dict[str, set[str]] = {}
     for event in events or ():
         event_type = str(
             getattr(event, "event_type", None)
@@ -2994,6 +2995,7 @@ def _report_partial_state(
         parent = str(payload.get("source_host_run_id") or "")
         if child and parent:
             parents[child] = parent
+            children.setdefault(parent, set()).add(child)
     # A failed/cancelled branch that was explicitly forked into a successful
     # continuation is history, not a missing part of the final result.  Count
     # every ancestor on a successful fork lineage; unrelated targets that failed
@@ -3016,6 +3018,16 @@ def _report_partial_state(
         }:
             superseded.add(parent)
         stack.append(parent)
+    # A failed diagnostic fork is historical when a sibling fork of the same
+    # source run completed the target. Both are alternate executions of one
+    # source state; the successful sibling supersedes the failed attempt for
+    # final-report completeness while remaining visible in the audit trail.
+    for parent, child_runs in children.items():
+        if not any(status_by_id.get(child) in {"completed", "succeeded"} for child in child_runs):
+            continue
+        for child in child_runs:
+            if status_by_id.get(child) in {"failed", "cancelled", "budget_exhausted"}:
+                superseded.add(child)
     for run in runs:
         status = str(getattr(getattr(run, "status", ""), "value", getattr(run, "status", "")) or "").lower()
         run_id = str(getattr(run, "run_id", "") or "")

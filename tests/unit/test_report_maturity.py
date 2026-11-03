@@ -295,6 +295,49 @@ def test_failed_fork_ancestor_does_not_make_successful_result_partial() -> None:
     assert partial["partial_reason"] == ""
 
 
+def test_failed_diagnostic_sibling_fork_is_superseded_by_successful_branch() -> None:
+    from netsec_control_plane.reporting import _report_partial_state
+
+    partial = _report_partial_state(
+        (
+            SimpleNamespace(
+                run_id="host-run-source",
+                status="succeeded",
+                last_message="source complete",
+            ),
+            SimpleNamespace(
+                run_id="host-run-failed-sibling",
+                status="failed",
+                last_message="diagnostic branch stopped",
+            ),
+            SimpleNamespace(
+                run_id="host-run-successful-sibling",
+                status="succeeded",
+                last_message="final branch complete",
+            ),
+        ),
+        (
+            {
+                "event_type": "host.session.forked",
+                "payload": {
+                    "source_host_run_id": "host-run-source",
+                    "forked_host_run_id": "host-run-failed-sibling",
+                },
+            },
+            {
+                "event_type": "host.session.forked",
+                "payload": {
+                    "source_host_run_id": "host-run-source",
+                    "forked_host_run_id": "host-run-successful-sibling",
+                },
+            },
+        ),
+    )
+
+    assert partial["is_partial"] is False
+    assert partial["partial_reason"] == ""
+
+
 def test_process_stats_counts_tool_outcomes_not_lifecycle_events() -> None:
     from netsec_control_plane.reporting import _process_stats_section
 
