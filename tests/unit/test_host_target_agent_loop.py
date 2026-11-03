@@ -362,7 +362,7 @@ def test_ready_for_claim_requires_bound_evidence() -> None:
         )
 
 
-def test_claim_after_source_lookup_must_declare_attribution() -> None:
+def test_claim_after_source_lookup_records_unattributed_gap_without_failing() -> None:
     state = _state(
         obligations={
             "obligation:finding": {
@@ -396,11 +396,15 @@ def test_claim_after_source_lookup_must_declare_attribution() -> None:
         },
     }
 
-    with pytest.raises(ValueError, match="claim_source_usage_missing"):
-        validate_agent_decision_turn(
-            state,
-            {"decision": "submit_claims", "claim_submissions": [claim]},
-        )
+    audit_only, _condition = validate_agent_decision_turn(
+        state,
+        {"decision": "submit_claims", "claim_submissions": [claim]},
+    )
+    assert audit_only.source_usage[-1]["claim_id"] == "obligation:finding"
+    assert audit_only.source_usage[-1]["no_source_reason"].startswith(
+        "platform_observed_unattributed_source_tools:"
+    )
+    assert audit_only.budget["source_usage_gap_count"] == 1
 
     updated, _condition = validate_agent_decision_turn(
         state,

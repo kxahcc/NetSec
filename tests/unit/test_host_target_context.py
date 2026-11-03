@@ -106,6 +106,7 @@ def test_settlement_turns_remove_provider_tools() -> None:
     assert "Target tools are unavailable" in settlement.messages[0]["content"]
     assert "execute_tools and request_gate are invalid" in settlement.messages[0]["content"]
     assert "submit_claims|record_state|finish" in settlement.messages[0]["content"]
+    assert "source_usage" in settlement.messages[0]["content"]
 
 
 def test_loaded_skill_guidance_is_durable_until_explicitly_unloaded() -> None:
