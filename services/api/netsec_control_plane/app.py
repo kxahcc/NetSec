@@ -24497,6 +24497,13 @@ def _schedule_control_plane_graph_continuation(
 ) -> None:
     if str(runtime.active_settings.agent_worker_execution_mode) != "projection":
         return
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    if bool(metadata.get("host_target_loop")):
+        # The persistent target session owns its own decide/tool/verify loop
+        # and reports only at a terminal transition. Running the legacy Host
+        # stage graph in parallel raises host_target_loop_active_path and was
+        # flooding the log with a stack trace after every target turn.
+        return
     host_continuation = _worker_report_needs_host_graph_continuation(task)
     global_continuation = _worker_report_needs_global_graph_continuation(task)
     if not host_continuation and not global_continuation:
