@@ -2727,6 +2727,14 @@ def _coverage_ledger_signature(state: HostTargetLoopState) -> str:
     )
 
 
+def _remaining_coverage_gap_count(state: HostTargetLoopState) -> int:
+    return (
+        len(unresolved_coverage_requirements(state))
+        + len(unreviewed_applicability_units(state))
+        + len(unvisited_surface_endpoints(state))
+    )
+
+
 def _record_visited_endpoint(state: HostTargetLoopState, value: Any) -> None:
     endpoint = _canonical_endpoint(value)
     if endpoint and endpoint not in state.visited_endpoints:
@@ -3245,6 +3253,7 @@ def validate_agent_decision_turn(
 
     update = state.model_copy(deep=True)
     coverage_ledger_before = _coverage_ledger_signature(update)
+    coverage_gap_count_before = _remaining_coverage_gap_count(update)
     # The typed state tail is supplied fresh by the prompt assembler on every
     # model call.  Persisting a second copy in conversation history made state
     # grow quadratically and caused 20 compactions in r36; it is intentionally
@@ -3548,7 +3557,10 @@ def validate_agent_decision_turn(
     _synchronize_coverage_guidance(update)
     if (
         decision == "record_state"
-        and _coverage_ledger_signature(update) == coverage_ledger_before
+        and (
+            _coverage_ledger_signature(update) == coverage_ledger_before
+            or _remaining_coverage_gap_count(update) >= coverage_gap_count_before
+        )
     ):
         raise ValueError("record_state_no_progress")
     ready_obligations = [

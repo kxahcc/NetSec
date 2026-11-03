@@ -361,6 +361,44 @@ def test_host_resume_clears_only_terminal_target_state_latches() -> None:
     assert "failure_reason" not in saved["budget"]
 
 
+def test_host_resume_after_proof_handoff_does_not_reopen_proof_budget() -> None:
+    terminal = HostTargetLoopState(
+        engagement_id="eng-r29-proof",
+        host_run_id="host-run-r29-proof",
+        target="http://target.test/",
+        turn_index=40,
+        terminal_status="cancelled",
+        budget={
+            "tool_calls_used": 110,
+            "max_turns": 36,
+            "max_tool_calls": 256,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "max_settlement_turns": 6,
+        },
+    )
+    saved: dict = {}
+    store = SimpleNamespace(
+        get_host_target_state=lambda _engagement, _run: terminal.model_dump(mode="json"),
+        save_host_target_state=lambda _engagement, _run, state: saved.update(state),
+    )
+
+    resumed = _reset_host_target_state_for_recovery(
+        engagement_id="eng-r29-proof",
+        record=SimpleNamespace(
+            run_id="host-run-r29-proof",
+            resume_checkpoint_id="checkpoint-proof",
+        ),
+        active_store=store,
+    )
+
+    assert resumed is not None
+    assert saved["budget"]["max_turns"] == 36
+    assert saved["budget"]["max_tool_calls"] == 256
+    assert saved["budget"]["proof_budget_handoff_done"] is True
+    assert saved["budget"]["settlement_mode"] is True
+
+
 def test_stage1_bootstrap_uses_an_operator_registered_identity(monkeypatch) -> None:
     calls: list[dict] = []
 

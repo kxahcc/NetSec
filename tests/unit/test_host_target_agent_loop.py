@@ -1359,6 +1359,17 @@ def test_record_state_persists_settlement_coverage_without_tools() -> None:
         _state(
             turn_index=36,
             obligations={},
+            input_points=[
+                {
+                    "endpoint": "http://target.test/search",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "q",
+                }
+            ],
+            discovered_endpoints=[
+                {"endpoint": "http://target.test/search", "method": "GET"}
+            ],
             budget={
                 "max_turns": 36,
                 "settlement_mode": True,
@@ -1368,6 +1379,15 @@ def test_record_state_persists_settlement_coverage_without_tools() -> None:
         {
             "decision": "record_state",
             "phase_label": "close",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/search",
+                    "method": "GET",
+                    "disposition": "tested",
+                    "basis": ["bounded GET completed"],
+                    "reason": "The input was reviewed.",
+                }
+            ],
             "applicability_records": [
                 {
                     "endpoint": "http://target.test/search",
@@ -2263,6 +2283,9 @@ def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
         _state(
             budget={"max_turns": 2, "max_settlement_turns": 2},
             obligations={},
+            discovered_endpoints=[
+                {"endpoint": "http://target.test/static", "method": "GET"}
+            ],
         )
     )
 
