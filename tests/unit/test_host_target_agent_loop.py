@@ -2540,3 +2540,56 @@ def test_model_contract_repair_is_bounded() -> None:
     assert "model_contract_repair_exhausted" in result.reason
     assert result.state.terminal_status == "failed"
     assert calls == 4
+
+
+def test_settlement_contract_repair_exhaustion_finishes_with_partial_coverage() -> None:
+    calls = 0
+
+    def invalid_record_state(_state):
+        nonlocal calls
+        calls += 1
+        return {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/static",
+                    "method": "GET",
+                    "disposition": "not_applicable",
+                    "reason": "Missing basis is intentionally invalid.",
+                }
+            ],
+        }
+
+    runner = HostTargetLoopRunner(
+        model_turn=invalid_record_state,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=4,
+    )
+
+    result = runner.run(
+        _state(
+            turn_index=2,
+            obligations={},
+            discovered_endpoints=[
+                {"endpoint": "http://target.test/static", "method": "GET"}
+            ],
+            budget={
+                "max_turns": 2,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 2,
+                "max_settlement_turns": 4,
+            },
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.budget["coverage_disposition"] == (
+        "partial_after_settlement_contract_repairs"
+    )
+    assert "record_state_no_progress" in result.state.budget[
+        "settlement_forced_finish_reason"
+    ]
+    assert calls == 4

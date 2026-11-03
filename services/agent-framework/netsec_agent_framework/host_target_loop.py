@@ -580,6 +580,27 @@ class HostTargetLoopRunner:
         failures = int(update.budget.get("model_contract_failures") or 0) + 1
         update.budget["model_contract_failures"] = failures
         if failures > _MAX_MODEL_CONTRACT_REPAIRS:
+            if (
+                bool(update.budget.get("settlement_mode"))
+                and not open_obligation_ids(update)
+            ):
+                update.loop_condition = FINISH
+                update.budget["coverage_disposition"] = (
+                    "partial_after_settlement_contract_repairs"
+                )
+                update.budget["settlement_forced_finish_reason"] = (
+                    f"{type(error).__name__}:{error}"
+                )
+                update.memory.append(
+                    {
+                        "kind": "settlement_forced_finish",
+                        "reason": "coverage_records_exhausted_contract_repairs",
+                        "detail": _bounded_text(str(error), limit=600),
+                    }
+                )
+                self._remember(update)
+                self._save_checkpoint(update, AGENT_TURN)
+                return update
             raise ValueError(
                 f"model_contract_repair_exhausted:{type(error).__name__}:{error}"
             ) from error

@@ -147,7 +147,12 @@ _SETTLEMENT_SYSTEM_POLICY = (
     '{"decision":"submit_claims|record_state|finish","reason":"...",'
     '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
     '"surface_review_records":[],"input_unit_updates":[],"surface_endpoint_updates":[],'
-    '"source_usage":[]}.'
+    '"source_usage":[]}. '
+    "record_state item shapes: surface_review_records=[{endpoint,method,disposition,basis,reason}] "
+    "where disposition is tested|not_applicable|blocked|out_of_scope|duplicate and basis is a "
+    "non-empty observed-ref list; applicability_records=[{endpoint,method,location,name,classes,"
+    "basis,narrowed,reason}] where classes and narrowed are class-code lists, never booleans. "
+    "Persist valid records in batches of up to 64 and only then call finish."
 )
 
 _CLAIM_REPAIR_SYSTEM_POLICY = (
