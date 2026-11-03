@@ -129,6 +129,24 @@ _SYSTEM_POLICY = (
     '"cvss":{"score":0,"vector":"optional"},"repro":"optional"}}.'
 )
 
+_SETTLEMENT_SYSTEM_POLICY = (
+    "You are closing one authorized Host target session. Target tools are unavailable; "
+    "all proof work is frozen. Use only facts, evidence references, open obligations and "
+    "coverage gaps already present in current_target_state. Return exactly one JSON object "
+    "and no prose or function call. Allowed decisions are only submit_claims, record_state, "
+    "and finish; execute_tools and request_gate are invalid in this stage. Submit every "
+    "evidence-ready obligation to the independent Judge. A finding or objective claim must "
+    "include target-bound evidence_refs and model-authored report_fields with title, "
+    "risk_level, impact, poc and remediation; add description, cwe, cvss and repro when "
+    "supported by the evidence. Use record_state to persist bounded batches of "
+    "applicability_records and surface_review_records, without claims, hypotheses, "
+    "obligations or tools. After the ledgers are current, use finish. Do not invent target "
+    "effects, evidence, or coverage dispositions. Required JSON shape: "
+    '{"decision":"submit_claims|record_state|finish","reason":"...",'
+    '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
+    '"surface_review_records":[],"input_unit_updates":[],"surface_endpoint_updates":[]}.'
+)
+
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
     {"accepted", "refuted", "inconclusive", "not_attempted"}
 )
@@ -160,7 +178,14 @@ class HostTargetPromptAssembler:
         self.tools = tuple(dict(tool) for tool in tools if isinstance(tool, Mapping))
 
     def __call__(self, state: HostTargetLoopState) -> HostTargetPrompt:
-        system_message = {"role": "system", "content": _SYSTEM_POLICY}
+        proof_turn_limit = int(state.budget.get("max_turns") or 0)
+        settlement_only = bool(state.budget.get("settlement_mode")) and (
+            proof_turn_limit > 0 and state.turn_index >= proof_turn_limit
+        )
+        system_message = {
+            "role": "system",
+            "content": _SETTLEMENT_SYSTEM_POLICY if settlement_only else _SYSTEM_POLICY,
+        }
         scope_message = {
             "role": "user",
             "content": json.dumps(
@@ -196,10 +221,6 @@ class HostTargetPromptAssembler:
                 default=str,
             ),
         }
-        proof_turn_limit = int(state.budget.get("max_turns") or 0)
-        settlement_only = bool(state.budget.get("settlement_mode")) and (
-            proof_turn_limit > 0 and state.turn_index >= proof_turn_limit
-        )
         prompt_tools = () if settlement_only else self.tools
         messages = (system_message, scope_message, *transcript, context_message)
         stable_prefix = (system_message, scope_message)

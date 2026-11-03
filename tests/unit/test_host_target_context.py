@@ -103,6 +103,9 @@ def test_settlement_turns_remove_provider_tools() -> None:
     assert settlement.tools == ()
     assert settlement.segment_metrics["provider_tools_disabled_for_settlement"] is True
     assert settlement.segment_metrics["tool_count"] == 0
+    assert "Target tools are unavailable" in settlement.messages[0]["content"]
+    assert "execute_tools and request_gate are invalid" in settlement.messages[0]["content"]
+    assert "submit_claims|record_state|finish" in settlement.messages[0]["content"]
 
 
 def test_loaded_skill_guidance_is_durable_until_explicitly_unloaded() -> None:
