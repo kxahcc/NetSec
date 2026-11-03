@@ -48,6 +48,7 @@ from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
 from .tool_capabilities import resident_core_tool_ids
 
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
+_HOST_TARGET_PROOF_TURN_FLOOR = 36
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
 _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     {
@@ -75,6 +76,23 @@ def _host_target_model_tools(
         if str((tool.get("function") or {}).get("name") or tool.get("tool_id") or "")
         in _HOST_TARGET_RESIDENT_TOOL_IDS
     )
+
+
+def _host_target_turn_budget(value: Any, *, fallback: Any) -> int:
+    """Give a persistent target session its proof budget without shrinking.
+
+    The generic task limit was 24/32 turns and measured too short once a Host
+    session had six live hypotheses plus real evidence reads. Thirty-six proof
+    turns plus the Runner's four settlement turns keeps the full session at the
+    acceptance ceiling of forty while preventing pre-claim recovery from being
+    immediately exhausted.
+    """
+
+    try:
+        declared = int(value or fallback or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    return max(_HOST_TARGET_PROOF_TURN_FLOOR, declared)
 
 
 def host_target_loop_paths(
@@ -178,6 +196,10 @@ def run_host_target_session(
                 }
             },
         }
+    state.budget["max_turns"] = _host_target_turn_budget(
+        state.budget.get("max_turns"),
+        fallback=max_turns,
+    )
     if "engagement_uncached_remaining" in state.budget:
         state.budget["claim_uncached_baseline"] = (
             _non_negative_int(
