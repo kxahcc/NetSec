@@ -11604,6 +11604,16 @@ def _rearm_host_target_run_agent(
                     "host_stage_node": "observe",
                     "terminal_closure": False,
                     "terminal_closure_reason": "",
+                    "host_target_loop_status": "",
+                    "host_target_loop_reason": "",
+                    "failure_category": "",
+                    "failure_attribution": {},
+                    "last_worker_report_summary": "",
+                    "reflection_required": False,
+                    "judge_required": False,
+                    "repair_actions": [],
+                    "worker_reported_release": False,
+                    "cancellation_reason": "",
                     "host_target_rearmed_at": datetime.now(
                         timezone.utc
                     ).isoformat(),
