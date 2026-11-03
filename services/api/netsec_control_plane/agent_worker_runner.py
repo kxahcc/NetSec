@@ -6609,8 +6609,8 @@ def _build_task_provider(
                         max_output_tokens=safe_int(route.get("max_output_tokens"), default=0) or None,
                         reasoning_effort=str(route.get("reasoning_effort") or "") or None,
                         timeout_seconds=float(
-                            route.get("timeout_seconds")
-                            or os.environ.get("NETSEC_LLM_REQUEST_TIMEOUT_SECONDS")
+                            os.environ.get("NETSEC_LLM_REQUEST_TIMEOUT_SECONDS")
+                            or route.get("timeout_seconds")
                             or 120.0
                         ),
                     )

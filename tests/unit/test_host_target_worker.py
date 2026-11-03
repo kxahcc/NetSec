@@ -678,13 +678,20 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     assert client.checkpoints[-1][0] == "finish"
     assert result.state.model_usage["calls"] == 4
     assert result.state.model_usage["prompt_tokens"] == 280
-    assert len(client.model_calls) == 4
-    assert [row["metadata"]["purpose"] for row in client.model_calls].count(
+    completed_model_calls = [
+        row for row in client.model_calls if row["status"] == "completed"
+    ]
+    assert len(completed_model_calls) == 4
+    assert [row["metadata"]["purpose"] for row in completed_model_calls].count(
         "claim_judge"
     ) == 1
+    assert [
+        row for row in client.model_calls
+        if row["status"] == "started" and row["metadata"]["purpose"] == "agent_turn"
+    ]
     agent_calls = [
         row
-        for row in client.model_calls
+        for row in completed_model_calls
         if row["metadata"]["purpose"] == "agent_turn"
     ]
     prefixes = [row["metadata"]["prompt_prefix"] for row in agent_calls]
