@@ -338,6 +338,67 @@ def test_failed_diagnostic_sibling_fork_is_superseded_by_successful_branch() -> 
     assert partial["partial_reason"] == ""
 
 
+def test_successful_target_supersedes_older_terminal_attempts_for_same_target() -> None:
+    from netsec_control_plane.reporting import _report_partial_state
+
+    def _run(run_id: str, status: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            run_id=run_id,
+            status=status,
+            last_message="historical attempt",
+            handoff=SimpleNamespace(
+                target=SimpleNamespace(
+                    asset_id="asset-1",
+                    url="http://target.test/",
+                    host="target.test",
+                    port=80,
+                )
+            ),
+        )
+
+    partial = _report_partial_state(
+        (
+            _run("old-failed", "failed"),
+            _run("old-cancelled", "cancelled"),
+            _run("final-success", "succeeded"),
+        ),
+        (),
+    )
+
+    assert partial["is_partial"] is False
+    assert partial["partial_reason"] == ""
+
+
+def test_unresolved_target_attempt_keeps_project_report_partial() -> None:
+    from netsec_control_plane.reporting import _report_partial_state
+
+    def _run(run_id: str, status: str, asset_id: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            run_id=run_id,
+            status=status,
+            last_message="different target",
+            handoff=SimpleNamespace(
+                target=SimpleNamespace(
+                    asset_id=asset_id,
+                    url=f"http://{asset_id}.test/",
+                    host=f"{asset_id}.test",
+                    port=80,
+                )
+            ),
+        )
+
+    partial = _report_partial_state(
+        (
+            _run("asset-one-failed", "failed", "asset-one"),
+            _run("asset-two-success", "succeeded", "asset-two"),
+        ),
+        (),
+    )
+
+    assert partial["is_partial"] is True
+    assert "asset-one-failed" in partial["partial_reason"]
+
+
 def test_process_stats_counts_tool_outcomes_not_lifecycle_events() -> None:
     from netsec_control_plane.reporting import _process_stats_section
 

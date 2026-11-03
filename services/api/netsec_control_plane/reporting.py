@@ -2976,6 +2976,25 @@ def _report_partial_state(
     }
     parents: dict[str, str] = {}
     children: dict[str, set[str]] = {}
+    target_key_by_run: dict[str, tuple[str, ...]] = {}
+    for run in runs:
+        run_id = str(getattr(run, "run_id", "") or "")
+        handoff = getattr(run, "handoff", None)
+        target = getattr(handoff, "target", None)
+        target_key = (
+            str(getattr(target, "asset_id", "") or ""),
+            str(getattr(target, "url", "") or ""),
+            str(getattr(target, "host", "") or ""),
+            str(getattr(target, "port", "") or ""),
+        )
+        if run_id and any(target_key):
+            target_key_by_run[run_id] = target_key
+    successful_targets = {
+        target_key_by_run[run_id]
+        for run_id, status in status_by_id.items()
+        if status in {"completed", "succeeded"}
+        and run_id in target_key_by_run
+    }
     for event in events or ():
         event_type = str(
             getattr(event, "event_type", None)
@@ -3032,6 +3051,11 @@ def _report_partial_state(
         status = str(getattr(getattr(run, "status", ""), "value", getattr(run, "status", "")) or "").lower()
         run_id = str(getattr(run, "run_id", "") or "")
         if run_id in superseded:
+            continue
+        if (
+            status in {"failed", "cancelled", "budget_exhausted"}
+            and target_key_by_run.get(run_id) in successful_targets
+        ):
             continue
         if status in {"completed", "succeeded"}:
             continue
