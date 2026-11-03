@@ -89,6 +89,21 @@ def test_chinese_negation_is_supported() -> None:
     assert {"xss", "csrf"} <= scope.excluded_categories
 
 
+def test_chinese_vulnerability_names_become_structured_requirements() -> None:
+    scope = ObjectiveScope.parse(
+        "覆盖 SQLi、命令注入、文件上传、文件包含、XSS、CSRF 等适用类别。"
+    )
+
+    assert scope.required_categories == {
+        "sql_injection",
+        "command_injection",
+        "file_upload",
+        "path_traversal",
+        "xss",
+        "csrf",
+    }
+
+
 def test_positive_and_negative_categories_can_share_one_sentence() -> None:
     scope = ObjectiveScope.parse("Prove SQL injection and do not test XSS.")
 

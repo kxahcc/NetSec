@@ -18,14 +18,23 @@ from .class_vocabulary import class_alias
 
 
 CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("sql_injection", ("sqli", "sql injection")),
-    ("command_injection", ("command injection", "rce", "exec")),
-    ("xss", ("xss", "cross-site scripting")),
-    ("path_traversal", ("file inclusion", "lfi", "path traversal")),
-    ("file_upload", ("file upload", "upload")),
-    ("auth", ("auth", "authentication", "credential", "session", "login")),
+    ("sql_injection", ("sqli", "sql injection", "sql 注入", "sql注入")),
+    ("command_injection", ("command injection", "rce", "exec", "命令注入", "命令执行")),
+    ("xss", ("xss", "cross-site scripting", "跨站脚本", "跨站脚本攻击")),
+    (
+        "path_traversal",
+        ("file inclusion", "lfi", "path traversal", "文件包含", "路径遍历", "目录遍历"),
+    ),
+    ("file_upload", ("file upload", "upload", "文件上传", "上传漏洞")),
+    (
+        "auth",
+        ("auth", "authentication", "credential", "session", "login", "认证", "登录", "凭据", "口令"),
+    ),
     ("csrf", ("csrf",)),
-    ("access_control", ("access control", "idor", "authorization")),
+    (
+        "access_control",
+        ("access control", "idor", "authorization", "访问控制", "越权", "权限绕过"),
+    ),
 )
 
 _NEGATIVE_MARKERS = (

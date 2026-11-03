@@ -123,6 +123,47 @@ def test_agent_turn_records_capability_source_attribution() -> None:
     ]
 
 
+def test_applicability_updates_remove_stale_unreviewed_units() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(
+            coverage_gaps={
+                "unreviewed_units": [
+                    {
+                        "endpoint": "http://target.test/item",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "id",
+                    }
+                ],
+                "claimed_class_count": 0,
+            }
+        ),
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item?id=1"},
+                }
+            ],
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                    "classes": ["sqli"],
+                    "basis": ["paired response"],
+                    "reason": "The parameter reaches the SQL sink.",
+                }
+            ],
+        },
+    )
+
+    assert state.coverage_gaps["unreviewed_units"] == []
+    assert state.coverage_gaps["unreviewed_unit_count"] == 0
+
+
 def test_unknown_capability_source_kind_degrades_to_attribution_warning() -> None:
     state, _condition = validate_agent_decision_turn(
         _state(),
