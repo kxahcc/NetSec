@@ -376,6 +376,17 @@ def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
                 "decided_by": "model",
             }
         ],
+        source_usage=[
+            {
+                "claim_id": "obligation:sqli",
+                "class": "sqli",
+                "sources": ["skill"],
+                "query": "boolean response differential",
+                "outcome": "informed the paired request test",
+                "no_source_reason": "",
+                "turn_index": 2,
+            }
+        ],
         recent_results=[
             {
                 "call_id": "call-old",
@@ -404,3 +415,11 @@ def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
     ]
     assert payload["recent_results"][0]["duration_ms"] == 17
     assert payload["metadata"]["applicability_records"][0]["name"] == "q"
+    assert payload["metadata"]["source_usage"] == []
+
+    agent_payload = host_target_event_payload(
+        state,
+        node_id="agent_turn",
+        include_state=False,
+    )
+    assert agent_payload["metadata"]["source_usage"][0]["sources"] == ["skill"]

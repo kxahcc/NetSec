@@ -425,12 +425,25 @@ function TargetSessionPanel({
         <span>
           {targetSession.subagents.length} {L("ui.activeSubagents")}
         </span>
+        <span>
+          {targetSession.loaded_skills.length} {L("ui.loadedSkills")}
+        </span>
         {targetSession.gaps.slice(0, 4).map((gap) => (
           <Badge key={gap} tone="warn">
             {L("ui.targetGaps")}: {compact(hostTargetGapLabel(gap, L), 48)}
           </Badge>
         ))}
       </div>
+      {targetSession.loaded_skills.length ? (
+        <ul className="compact-list">
+          {targetSession.loaded_skills.slice(0, 3).map((skill) => (
+            <li key={skill.name}>
+              <strong>{skill.name}</strong>{" "}
+              <span className="muted">{compact(skill.summary, 160)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

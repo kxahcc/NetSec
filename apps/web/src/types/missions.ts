@@ -271,6 +271,7 @@ export interface AgentRuntimeTargetSessionProjection {
   evidence: AgentRuntimeTargetEvidence[];
   experiments: AgentRuntimeTargetExperiment[];
   subagents: AgentRuntimeTargetSubagent[];
+  loaded_skills: AgentRuntimeTargetLoadedSkill[];
   budget: AgentRuntimeTargetBudget;
   gaps: string[];
 }
@@ -321,6 +322,13 @@ export interface AgentRuntimeTargetSubagent {
   status: string;
   objective: string;
   obligation_id: string;
+}
+
+export interface AgentRuntimeTargetLoadedSkill {
+  name: string;
+  path: string;
+  summary: string;
+  loaded_at_turn: number;
 }
 
 export interface AgentRuntimeTargetBudget {

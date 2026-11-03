@@ -145,6 +145,35 @@ def test_target_session_uses_one_bounded_projection() -> None:
     assert projection.budget.cost_usd == 0.01
 
 
+def test_target_session_projects_loaded_equipment_without_transcript() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-projection",
+        host_run_id=RUN_ID,
+        target="http://target.test/login.php",
+        loaded_skills={
+            "file-upload-validation": {
+                "name": "file-upload-validation",
+                "path": "/skills/file-upload-validation/SKILL.md",
+                "summary": "Validate uploads with benign markers.",
+                "guidance": "long guidance not needed by the UI",
+                "loaded_at_turn": 3,
+            }
+        },
+    )
+
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        _events(),
+        target_loop_state=state,
+    )
+
+    assert len(projection.loaded_skills) == 1
+    assert projection.loaded_skills[0].name == "file-upload-validation"
+    assert projection.loaded_skills[0].loaded_at_turn == 3
+    assert "long guidance" not in projection.model_dump_json()
+
+
 def test_target_session_filters_records_from_other_host_runs() -> None:
     unrelated = {
         "event_id": "evt_other",

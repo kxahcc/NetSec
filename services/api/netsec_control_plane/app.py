@@ -2131,7 +2131,7 @@ def _zh_report_stage_label(node: str) -> str:
         "host_run_complete": "Host 运行完成",
         "host_session_start": "Host 会话启动",
         "host_session_complete": "Host 会话完成",
-        "host_agent_turn": "Host Agent 回合",
+        "host_agent_turn": "Host 决策回合",
         "host_tool_batch": "Host 工具批次",
         "report_writer": "报告生成",
         "report": "报告生成",

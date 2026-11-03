@@ -37,7 +37,9 @@ _SYSTEM_POLICY = (
     "read needs a specific missing field and a different extraction mode. "
     "Before designing an unfamiliar or specialized test, use skill_search or "
     "skill_suggest and load the most relevant approved skill; use knowledge_search "
-    "for methodology or vulnerability context, never as target proof. "
+    "for methodology or vulnerability context, never as target proof. Loaded skills "
+    "remain in context.loaded_skills with their guidance until you call skill_unload; "
+    "use that guidance while active and unload procedures that no longer apply. "
     "Candidate surfaces are inventory and context, not proof obligations; create a "
     "falsifiable vulnerability hypothesis before opening proof work. To do that, emit "
     "hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,"
@@ -57,6 +59,15 @@ _SYSTEM_POLICY = (
     "command to reread evidence paths. "
     "After establishing authentication, re-enumerate the authenticated navigation, "
     "forms, parameters and reachable modules before treating the target review as complete. "
+    "Delegate with agent_spawn only when a bounded hypothesis can advance independently "
+    "and in parallel; bind it to an obligation and evidence contract, keep the child "
+    "inside this target session, wait with agent_wait, and merge only evidence-backed "
+    "results. Do not delegate one tightly coupled exploit step merely to create activity. "
+    "When a skill, knowledge lookup, online source, MCP result or prior experience "
+    "materially shaped a hypothesis or claim, declare it in source_usage with the claim id, "
+    "source kinds, query and outcome; if a claim used no such source, give a short "
+    "no_source_reason. Source attribution explains your judgement but never replaces "
+    "target-bound evidence. "
     "Only the independent Judge writes an obligation's terminal verdict. To request one, "
     "use submit_claims and do not set the obligation status yourself. "
     "Treat coverage_gaps as the target's current structural coverage ledger. Before finish, "
@@ -78,7 +89,8 @@ _SYSTEM_POLICY = (
     '{"decision":"execute_tools|request_gate|submit_claims|finish",'
     '"reason":"why this is the next useful move","phase_label":"observe|hypothesize|validate|exploit|verify|close",'
     '"tool_calls":[],"hypothesis_updates":[],"obligation_updates":[],'
-    '"claim_submissions":[],"memory_updates":[],"applicability_records":[],"pending_gate":{}}. '
+    '"claim_submissions":[],"memory_updates":[],"applicability_records":[],'
+    '"source_usage":[],"pending_gate":{}}. '
     "Use submit_claims only when every claim names an obligation and target-bound "
     "evidence. Finish only after every required obligation is terminal or when the "
     "platform has forced a budget stop."
@@ -370,6 +382,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_string=180,
             max_items=8,
         ),
+        "loaded_skills": _bounded_json_value(
+            list(state.loaded_skills.values()),
+            max_string=6_000,
+            max_items=4,
+        ),
+        "source_usage": _bounded_json_value(
+            state.source_usage[-16:],
+            max_string=320,
+            max_items=16,
+        ),
+        "source_kinds": ["skill", "knowledge", "online_search", "external_mcp", "experience"],
         "evidence_ref_count": len(set(state.evidence_refs)),
         "evidence_refs": list(dict.fromkeys(state.evidence_refs))[-16:],
         "agent_read_evidence_ids": [

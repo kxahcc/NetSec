@@ -475,6 +475,18 @@ def host_target_event_payload(
         "budget": dict(state.budget),
         "metadata": {
             "applicability_records": list(state.applicability_records),
+            # A source declaration belongs to one decision turn. Repeating the
+            # whole accumulated list on every tool/Judge/terminal checkpoint
+            # made the attribution ledger count the same use many times.
+            "source_usage": (
+                [
+                    dict(row)
+                    for row in state.source_usage
+                    if int(row.get("turn_index") or 0) == state.turn_index
+                ][-32:]
+                if node_id == "agent_turn"
+                else []
+            ),
         },
     }
     if include_state:

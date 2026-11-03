@@ -682,6 +682,23 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     assert [row["metadata"]["purpose"] for row in client.model_calls].count(
         "claim_judge"
     ) == 1
+    agent_calls = [
+        row
+        for row in client.model_calls
+        if row["metadata"]["purpose"] == "agent_turn"
+    ]
+    prefixes = [row["metadata"]["prompt_prefix"] for row in agent_calls]
+    assert len(prefixes) == 3
+    assert prefixes[0]["divergence"] == "first_call"
+    assert prefixes[1]["divergence"] == "appended"
+    # The JSON list envelope replaces its final ']' with ',' when the next
+    # message is appended, so a byte-prefix ratio is just below 1.0 even when
+    # every prior provider message is identical.
+    assert prefixes[1]["prefix_ratio"] > 0.999
+    assert all(row["head"]["tool_count"] == 1 for row in prefixes)
+    assert len({row["head"]["tools_sha"] for row in prefixes}) == 1
+    assert prefixes[-1]["head"]["segments"]["stable_prefix"]["chars"] > 0
+    assert prefixes[-1]["head"]["segments"]["durable_transcript"]["chars"] > 0
 
 
 def test_claim_judge_repairs_malformed_output_before_accepting(

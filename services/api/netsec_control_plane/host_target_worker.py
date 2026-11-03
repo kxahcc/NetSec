@@ -37,6 +37,7 @@ from netsec_agent_framework.tool_gateway import (
 from .host_target_adapters import build_control_plane_claim_judge
 from .coverage_guidance import coverage_gap_guidance
 from .costing import estimate_llm_cost
+from .runner_helpers import _prompt_prefix_diagnostics, prompt_segment_names
 from .shape_vocabulary import (
     CUSTOM_SHAPE_PLACEHOLDER,
     EVIDENCE_SHAPE_NAMES,
@@ -182,13 +183,21 @@ def run_host_target_session(
     )
     execution_id = str(envelope.get("execution_id") or "")
     model_call_count = 0
+    previous_agent_prompt: str | None = None
 
     def prompt_provider(
         messages: tuple[dict[str, Any], ...],
         prompt_tools: tuple[dict[str, Any], ...],
     ) -> Mapping[str, Any]:
-        nonlocal model_call_count
+        nonlocal model_call_count, previous_agent_prompt
         model_call_count += 1
+        diagnostic_messages = [dict(message) for message in messages]
+        prompt_diagnostics, previous_agent_prompt = _prompt_prefix_diagnostics(
+            diagnostic_messages,
+            previous_agent_prompt,
+            segments=prompt_segment_names(diagnostic_messages),
+            tools=[dict(tool) for tool in prompt_tools],
+        )
         started = time.perf_counter()
         result = provider.chat(
             messages=list(messages),
@@ -210,6 +219,7 @@ def run_host_target_session(
             usage=usage,
             duration_ms=round((time.perf_counter() - started) * 1000),
             purpose="agent_turn",
+            metadata={"prompt_prefix": prompt_diagnostics},
         )
         decision = _decision_from_provider_result(result)
         decision["usage"] = usage
@@ -527,6 +537,7 @@ def _record_target_model_call(
     usage: Mapping[str, Any],
     duration_ms: int,
     purpose: str,
+    metadata: Mapping[str, Any] | None = None,
 ) -> None:
     """Record target-loop and Judge calls in the shared usage ledger."""
 
@@ -561,6 +572,7 @@ def _record_target_model_call(
                         or ""
                     ),
                     "purpose": purpose,
+                    **dict(metadata or {}),
                 },
             },
         )

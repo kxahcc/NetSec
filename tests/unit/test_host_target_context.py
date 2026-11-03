@@ -15,6 +15,9 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
     HostTargetLoopState,
+    _merge_capability_result,
+    _tool_transcript_message,
+    _compact_durable_tool_result,
     compact_host_target_transcript,
     validate_agent_decision_turn,
 )
@@ -57,6 +60,101 @@ def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
     assert first.segment_metrics["system_sha"] == second.segment_metrics["system_sha"]
     assert first.segment_metrics["scope_sha"] == second.segment_metrics["scope_sha"]
     assert first.segment_metrics["context_sha"] != second.segment_metrics["context_sha"]
+
+
+def test_loaded_skill_guidance_is_durable_until_explicitly_unloaded() -> None:
+    state = _state()
+    guidance = "# Procedure\n\nUse a benign upload marker, then verify the stored path."
+    _merge_capability_result(
+        state,
+        {
+            "tool_id": "skill_load",
+            "status": "success",
+            "request_arguments": {"name": "file-upload-validation"},
+            "payload": {
+                "type": "skill_load_result",
+                "skill": {
+                    "name": "file-upload-validation",
+                    "path": "/skills/file-upload-validation/SKILL.md",
+                    "summary": "Validate upload handling without executable payloads.",
+                    "body": guidance,
+                },
+                "guidance": guidance,
+            },
+        },
+    )
+
+    context = json.loads(HostTargetPromptAssembler()(state).context_message["content"])
+
+    assert context["loaded_skills"][0]["name"] == "file-upload-validation"
+    assert context["loaded_skills"][0]["guidance"] == guidance
+
+    _merge_capability_result(
+        state,
+        {
+            "tool_id": "skill_unload",
+            "status": "success",
+            "request_arguments": {"name": "file-upload-validation"},
+            "payload": {},
+        },
+    )
+    assert state.loaded_skills == {}
+
+
+def test_skill_load_audit_reports_the_body_that_reached_the_agent() -> None:
+    result = {
+        "tool_id": "skill_load",
+        "status": "success",
+        "payload": {
+            "type": "skill_load_result",
+            "skill": {
+                "name": "file-upload-validation",
+                "path": "/skills/file-upload-validation/SKILL.md",
+                "body": "12345678",
+            },
+        },
+        "request_arguments": {"name": "file-upload-validation"},
+        "evidence_refs": [],
+    }
+
+    compact = _compact_durable_tool_result(result)
+
+    assert compact["loaded_skill"]["name"] == "file-upload-validation"
+    assert compact["loaded_skill"]["body_chars"] == 8
+    assert compact["loaded_skill"]["body_tokens_estimate"] == 2
+
+
+def test_content_tools_send_payload_content_not_only_their_status_summary() -> None:
+    message = _tool_transcript_message(
+        {
+            "tool_id": "resource_read",
+            "status": "success",
+            "summary": "resource_read ok: artifact.txt; mode=full",
+            "payload": {
+                "content": "proof marker: ACME-123\nroot:x:0:0:root:/root:/bin/bash",
+                "truncated": False,
+            },
+            "request_arguments": {},
+            "evidence_refs": [],
+        }
+    )
+    content = json.loads(message["content"])
+
+    assert "ACME-123" in content["output"]
+    assert "root:x:0:0" in content["output"]
+
+    mcp_message = _tool_transcript_message(
+        {
+            "tool_id": "external_mcp:kb:lookup",
+            "status": "success",
+            "summary": "external MCP call completed",
+            "payload": {"result": {"guidance": "Verify the exact sink before claiming impact."}},
+            "request_arguments": {},
+            "evidence_refs": [],
+        }
+    )
+    mcp_content = json.loads(mcp_message["content"])
+    assert "exact sink" in mcp_content["output"]
 
 
 def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
@@ -139,6 +237,28 @@ def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
             for index in range(80)
         ],
     )
+    state.transcript[0] = {
+        "role": "assistant",
+        "content": json.dumps(
+            {
+                "decision": "execute_tools",
+                "phase_label": "validate",
+                "reason": "Test the durable custom mechanism.",
+            }
+        ),
+    }
+    state.transcript[1] = {
+        "role": "tool",
+        "content": json.dumps(
+            {
+                "kind": "tool_result",
+                "tool_id": "curl_http_probe",
+                "status": "failed",
+                "summary": "connection reset; inspect route before retrying",
+                "evidence_refs": ["ev-durable"],
+            }
+        ),
+    }
 
     compacted, report = compact_host_target_transcript(
         state,
@@ -149,15 +269,18 @@ def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
     summary = json.loads(compacted.transcript[0]["content"])
     assert report["compacted"] is True
     assert report["omitted_messages"] > 0
-    assert summary["kind"] == "compacted_target_state"
-    assert summary["hypotheses"][0]["id"] == "hyp-durable"
-    assert summary["hypotheses"][0]["claim"] == "candidate"
-    assert summary["obligations"][0]["missing"] == ["baseline_pair"]
-    assert summary["evidence_refs"] == ["ev-durable"]
-    assert json.loads(summary["project_memory"][0]) == {
-        "section": "lab",
-        "summary": "DVWA uses MariaDB",
-    }
+    assert summary["kind"] == "compacted_target_transcript"
+    assert summary["durable_state_source"] == "current_target_state"
+    assert summary["decision_trace"][0]["decision"] == "execute_tools"
+    assert summary["decision_trace"][0]["phase_label"] == "validate"
+    assert summary["tool_trace"][0]["tool_id"] == "curl_http_probe"
+    assert summary["tool_trace"][0]["evidence_refs"] == ["ev-durable"]
+    assert summary["failed_attempts"][0]["status"] == "failed"
+    # Durable hypotheses/obligations/memory are intentionally not duplicated:
+    # HostTargetPromptAssembler sends them once in current_target_state.
+    assert "hypotheses" not in summary
+    assert "obligations" not in summary
+    assert "project_memory" not in summary
     assert len(compacted.transcript) < len(state.transcript)
     assert compacted.context_metrics[-1]["kind"] == "transcript_compaction"
 
