@@ -1,0 +1,952 @@
+#!/usr/bin/env python3
+"""Metric-driven acceptance scorecard for one security-agent engagement.
+
+The scorecard deliberately separates four questions that a single "run
+completed" bit cannot answer:
+
+* did the Agent execute a valid, single-owned target session;
+* did it discover and exercise the attack surface;
+* did its evidence and decisions survive the Judge/report chain; and
+* was the work economically and operationally healthy.
+
+It reads the same API projections the operator sees.  It does not infer a
+finding from prose and it never changes state.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter
+from pathlib import Path
+from typing import Any, Mapping
+
+
+SCORECARD_SCHEMA = "netsec.agent_acceptance_scorecard/1"
+
+DIMENSIONS: dict[str, str] = {
+    "A": "授权、Scope 与输入契约",
+    "B": "Recon、资产与阶段交接",
+    "C": "Host 执行与会话完整性",
+    "D": "假设与模型决策",
+    "E": "工具、技能、知识与 MCP",
+    "F": "证据完整性与归因",
+    "G": "Judge、账本与结算",
+    "H": "覆盖与业务结果",
+    "I": "报告质量与生命周期",
+    "J": "上下文、缓存、成本与效率",
+    "K": "前端、恢复与运行时可运维性",
+}
+
+PROFILES: dict[str, dict[str, float | int]] = {
+    "generic": {
+        "min_confirmed_findings": 1,
+        "min_confirmed_classes": 1,
+        "min_input_coverage": 0.80,
+        "min_endpoint_coverage": 0.80,
+        "min_cache_hit": 0.85,
+        "max_prompt_tokens_median": 16_000,
+        "max_context_growth": 2.5,
+        "max_compactions": 2,
+        "max_host_turns": 60,
+        "max_host_model_calls": 65,
+        "max_duplicate_call_ratio": 0.10,
+    },
+    "dvwa": {
+        "min_confirmed_findings": 6,
+        "min_confirmed_classes": 5,
+        "min_input_coverage": 0.85,
+        "min_endpoint_coverage": 0.85,
+        "min_cache_hit": 0.85,
+        "max_prompt_tokens_median": 16_000,
+        "max_context_growth": 2.5,
+        "max_compactions": 2,
+        "max_host_turns": 40,
+        "max_host_model_calls": 45,
+        "max_duplicate_call_ratio": 0.10,
+    },
+}
+
+REQUIRED_FINDING_FIELDS = (
+    "title",
+    "category",
+    "risk_level",
+    "description",
+    "impact",
+    "poc",
+    "remediation",
+)
+
+
+def _flatten(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [dict(item) for item in value if isinstance(item, Mapping)]
+
+
+def _section_items(report: Mapping[str, Any], section_id: str) -> list[dict[str, Any]]:
+    for section in report.get("sections") or ():
+        if isinstance(section, Mapping) and str(section.get("section_id") or "") == section_id:
+            return _flatten(section.get("items"))
+    return []
+
+
+def _as_mapping(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _json_mapping(value: Any) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if not isinstance(value, str) or not value.strip():
+        return {}
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return {}
+    return dict(parsed) if isinstance(parsed, Mapping) else {}
+
+
+def _keyed_int_metric(value: Any) -> dict[str, int]:
+    """Parse either JSON or the collector's compact ``key=count, key=count`` form."""
+
+    parsed = _json_mapping(value)
+    if parsed:
+        return {str(key): _as_int(item) for key, item in parsed.items()}
+    result: dict[str, int] = {}
+    if not isinstance(value, str):
+        return result
+    for part in value.split(","):
+        key, separator, raw = part.partition("=")
+        if separator and key.strip():
+            result[key.strip()] = _as_int(raw.strip())
+    return result
+
+
+def _ratio(numerator: Any, denominator: Any) -> float:
+    top = _as_float(numerator)
+    bottom = _as_float(denominator)
+    return top / bottom if bottom else 0.0
+
+
+def _confirmed_findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        row
+        for row in _section_items(report, "vulnerability_findings")
+        if bool(row.get("verified"))
+        or str(row.get("status") or "").strip().lower() in {"accepted", "confirmed"}
+    ]
+
+
+def _finding_field_completeness(
+    findings: list[dict[str, Any]],
+    fields: tuple[str, ...],
+) -> dict[str, float]:
+    result: dict[str, float] = {}
+    for field in fields:
+        good = 0
+        for row in findings:
+            value = row.get(field)
+            text = str(value or "").strip()
+            if field == "category":
+                label = str(row.get("category_label") or "").strip()
+                good += int(
+                    bool(text)
+                    and text not in {"未分类", "unclassified", "unknown"}
+                    and label not in {"未分类", "Unclassified", "unknown"}
+                )
+            elif field == "risk_level":
+                good += int(bool(text) and text not in {"unstated", "unknown"})
+            else:
+                good += int(bool(text))
+        result[field] = good / len(findings) if findings else 0.0
+    return result
+
+
+def _service_findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return _section_items(report, "vulnerability_findings")
+
+
+def _model_decision_counts(metrics: Mapping[str, Any]) -> tuple[int, int]:
+    parsed = _json_mapping(metrics.get("model_route_decision_points"))
+    model = platform = 0
+    for value in parsed.values():
+        row = value if isinstance(value, Mapping) else {}
+        model += _as_int(row.get("model"))
+        platform += _as_int(row.get("platform"))
+    return model, platform
+
+
+def _event_tool_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
+    calls = 0
+    invalid_arguments = 0
+    failures = 0
+    fingerprints: Counter[tuple[str, str]] = Counter()
+    ignored_duplicate_tools = {
+        "resource_read",
+        "tool_search",
+        "tool_detail",
+        "knowledge_search",
+        "prompt_get",
+    }
+    for event in events:
+        if str(event.get("event_type") or "") != "host.tool_batch.completed":
+            continue
+        payload = _as_mapping(event.get("payload"))
+        for row in payload.get("recent_results") or ():
+            if not isinstance(row, Mapping):
+                continue
+            calls += 1
+            status = str(row.get("status") or "").strip().lower()
+            tool_id = str(row.get("tool_id") or "").strip()
+            if status == "invalid_arguments":
+                invalid_arguments += 1
+            if status in {"failed", "error"}:
+                failures += 1
+            if tool_id and tool_id not in ignored_duplicate_tools:
+                try:
+                    args = json.dumps(
+                        row.get("request_arguments") or {},
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        default=str,
+                    )
+                except (TypeError, ValueError):
+                    args = str(row.get("request_arguments") or "")
+                fingerprints[(tool_id, args)] += 1
+    duplicate_calls = sum(max(0, count - 1) for count in fingerprints.values())
+    return {
+        "calls": calls,
+        "invalid_arguments": invalid_arguments,
+        "failures": failures,
+        "duplicate_calls": duplicate_calls,
+        "duplicate_ratio": _ratio(duplicate_calls, calls),
+    }
+
+
+def _compaction_count(state: Mapping[str, Any]) -> int:
+    return sum(
+        1
+        for row in state.get("context_metrics") or ()
+        if isinstance(row, Mapping) and row.get("kind") == "transcript_compaction"
+    )
+
+
+def _latest_host_run(host_runs: list[dict[str, Any]]) -> dict[str, Any]:
+    if not host_runs:
+        return {}
+    return sorted(
+        host_runs,
+        key=lambda row: (
+            str(row.get("completed_at") or ""),
+            str(row.get("updated_at") or ""),
+            str(row.get("run_id") or ""),
+        ),
+    )[-1]
+
+
+def evaluate_scorecard(
+    report: Mapping[str, Any],
+    *,
+    host_runs: list[dict[str, Any]],
+    host_state: Mapping[str, Any],
+    events: list[dict[str, Any]],
+    runtime: Mapping[str, Any] | None = None,
+    profile: str = "generic",
+    latencies_ms: Mapping[str, float] | None = None,
+) -> dict[str, Any]:
+    """Evaluate one immutable-ish snapshot and return a machine-readable scorecard."""
+
+    if profile not in PROFILES:
+        raise ValueError(f"unknown profile {profile!r}")
+    thresholds = PROFILES[profile]
+    metrics = _as_mapping(report.get("metrics"))
+    state = _as_mapping(host_state.get("state") or host_state)
+    coverage = _as_mapping(state.get("coverage_gaps"))
+    runtime_payload = _as_mapping(runtime)
+    runtime_metrics = _as_mapping(runtime_payload.get("metrics"))
+    findings = _confirmed_findings(report)
+    all_findings = _service_findings(report)
+    field_ratios = _finding_field_completeness(findings, REQUIRED_FINDING_FIELDS)
+    cvss_ratio = _ratio(
+        sum(1 for row in findings if row.get("cvss_score") is not None or row.get("cvss_vector")),
+        len(findings),
+    )
+    latest_host = _latest_host_run(host_runs)
+    host_status = str(latest_host.get("status") or "")
+    host_terminal = str(state.get("terminal_status") or "")
+    tool_stats = _event_tool_stats(events)
+    input_ratio = _ratio(metrics.get("input_tested_count"), metrics.get("input_discovered_count"))
+    endpoint_ratio = _ratio(metrics.get("endpoint_probed_count"), metrics.get("endpoint_discovered_count"))
+    cache_hit = _ratio(metrics.get("cached_prompt_tokens"), metrics.get("prompt_tokens"))
+    model_decisions, platform_decisions = _model_decision_counts(metrics)
+    summary = (_section_items(report, "summary") or [{}])[0]
+    stage1_complete = bool(summary.get("stage1_asm_completed"))
+    stage2_started = bool(summary.get("stage2_host_started"))
+    confirmed_classes = len(
+        {
+            str(row.get("category") or "").strip().lower()
+            for row in findings
+            if str(row.get("category") or "").strip()
+            and str(row.get("category") or "").strip() not in {"unclassified", "unknown"}
+        }
+    )
+    rules: list[dict[str, Any]] = []
+
+    def add(
+        rule_id: str,
+        dimension: str,
+        title: str,
+        actual: Any,
+        target: Any,
+        status: str,
+        blocking: bool,
+        diagnosis: str,
+    ) -> None:
+        rules.append(
+            {
+                "id": rule_id,
+                "dimension": dimension,
+                "title": title,
+                "actual": actual,
+                "target": target,
+                "status": status,
+                "blocking": blocking,
+                "diagnosis": diagnosis,
+            }
+        )
+
+    def minimum(
+        rule_id: str,
+        dimension: str,
+        title: str,
+        actual: Any,
+        target: float,
+        *,
+        blocking: bool = True,
+        diagnosis: str = "",
+        precision: int = 3,
+    ) -> None:
+        value = _as_float(actual)
+        status = "PASS" if value >= target else "FAIL" if blocking else "WARN"
+        add(
+            rule_id,
+            dimension,
+            title,
+            round(value, precision),
+            target,
+            status,
+            blocking,
+            diagnosis if value < target else "",
+        )
+
+    def maximum(
+        rule_id: str,
+        dimension: str,
+        title: str,
+        actual: Any,
+        target: float,
+        *,
+        blocking: bool = True,
+        diagnosis: str = "",
+        precision: int = 3,
+    ) -> None:
+        value = _as_float(actual)
+        status = "PASS" if value <= target else "FAIL" if blocking else "WARN"
+        add(
+            rule_id,
+            dimension,
+            title,
+            round(value, precision),
+            f"<={target}",
+            status,
+            blocking,
+            diagnosis if value > target else "",
+        )
+
+    def exact_zero(
+        rule_id: str,
+        dimension: str,
+        title: str,
+        actual: Any,
+        *,
+        blocking: bool = True,
+        diagnosis: str = "",
+    ) -> None:
+        value = _as_int(actual)
+        add(
+            rule_id,
+            dimension,
+            title,
+            value,
+            0,
+            "PASS" if value == 0 else "FAIL" if blocking else "WARN",
+            blocking,
+            diagnosis if value else "",
+        )
+
+    exact_zero("A01", "A", "报告不是部分快照", report.get("is_partial"), diagnosis="报告仍标记为 partial")
+    add(
+        "A02",
+        "A",
+        "报告源仍是当前账本",
+        bool(report.get("is_source_current")),
+        True,
+        "PASS" if bool(report.get("is_source_current")) else "FAIL",
+        True,
+        "" if report.get("is_source_current") else "报告生成后账本继续变化",
+    )
+    add(
+        "A03",
+        "A",
+        "Host scope snapshot 存在",
+        bool(state.get("scope_snapshot_id")),
+        "non-empty",
+        "PASS" if state.get("scope_snapshot_id") else "FAIL",
+        True,
+        "" if state.get("scope_snapshot_id") else "Host state 没有绑定不可变 scope snapshot",
+    )
+    exact_zero(
+        "B01",
+        "B",
+        "已批准资产全部完成 Recon",
+        metrics.get("approved_unassessed_asset_count"),
+        diagnosis="存在已批准但未测绘的资产",
+    )
+    add(
+        "B02",
+        "B",
+        "Recon 完成并进入 Host",
+        {"stage1": stage1_complete, "stage2": stage2_started},
+        {"stage1": True, "stage2": True},
+        "PASS" if stage1_complete and stage2_started else "FAIL",
+        True,
+        "" if stage1_complete and stage2_started else "两阶段交接事实不完整",
+    )
+    add(
+        "C01",
+        "C",
+        "存在 Host run",
+        len(host_runs),
+        ">=1",
+        "PASS" if host_runs else "FAIL",
+        True,
+        "" if host_runs else "没有 Host run",
+    )
+    add(
+        "C02",
+        "C",
+        "最新 Host run succeeded",
+        host_status or "missing",
+        "succeeded",
+        "PASS" if host_status == "succeeded" else "FAIL",
+        True,
+        "" if host_status == "succeeded" else "Host run 非成功终态",
+    )
+    add(
+        "C03",
+        "C",
+        "Host target loop finished",
+        host_terminal or "missing",
+        "finished",
+        "PASS" if host_terminal == "finished" else "FAIL",
+        True,
+        "" if host_terminal == "finished" else "target loop 未正常收尾",
+    )
+    exact_zero(
+        "C04",
+        "C",
+        "运行结束后无活动任务",
+        runtime_metrics.get("active_task_count"),
+        diagnosis="终态 run 后仍有活动任务",
+    )
+    exact_zero(
+        "C05",
+        "C",
+        "运行结束后无活动租约",
+        runtime_metrics.get("active_lease_count"),
+        diagnosis="终态 run 后仍有租约",
+    )
+    add(
+        "D01",
+        "D",
+        "decide 阶段由模型提案",
+        {"model": model_decisions, "platform": platform_decisions},
+        {"model": ">0", "platform": 0},
+        "PASS" if model_decisions > 0 and platform_decisions == 0 else "FAIL",
+        True,
+        "" if model_decisions > 0 and platform_decisions == 0 else "decide 仍有平台代替模型的提案",
+    )
+    minimum(
+        "D02",
+        "D",
+        "假设闭合率",
+        metrics.get("hypotheses_closed_ratio"),
+        0.80,
+        diagnosis="仍有假设未完成验证",
+    )
+    exact_zero(
+        "D03",
+        "D",
+        "从未测试的假设",
+        metrics.get("hypotheses_never_tested_count"),
+        blocking=False,
+        diagnosis="存在提出后从未测试的假设",
+    )
+    if _as_int(metrics.get("tool_discovery_search_count")):
+        minimum(
+            "E01",
+            "E",
+            "搜索结果转化为实际能力使用",
+            metrics.get("tools_used_from_search_ratio"),
+            0.25,
+            diagnosis="搜到了工具但没有执行其中任一能力",
+        )
+    if _as_int(metrics.get("skill_loaded_count")):
+        minimum(
+            "E02",
+            "E",
+            "已加载技能实际参与结论",
+            metrics.get("skills_loaded_and_used_ratio"),
+            0.90,
+            diagnosis="技能加载未进入来源归因",
+        )
+    if _as_int(metrics.get("knowledge_tool_call_count")):
+        minimum(
+            "E03",
+            "E",
+            "检索知识实际参与结论",
+            metrics.get("knowledge_retrieved_and_used_ratio"),
+            0.50,
+            diagnosis="有知识检索但没有 claim 引用",
+        )
+    if _as_int(metrics.get("tool_failure_count")):
+        minimum(
+            "E04",
+            "E",
+            "工具失败后修复比例",
+            metrics.get("tool_failure_repaired_ratio"),
+            0.80,
+            blocking=False,
+            diagnosis="工具失败后的修复率偏低",
+        )
+    exact_zero(
+        "E05",
+        "E",
+        "无效参数调用",
+        tool_stats["invalid_arguments"],
+        blocking=False,
+        diagnosis="存在可以被 schema/提示阻断的无效参数",
+    )
+    minimum(
+        "F01",
+        "F",
+        "证据 artifact 可解析率",
+        metrics.get("artifact_read_resolvable_ratio"),
+        0.95,
+        diagnosis="引用证据无法稳定解析",
+    )
+    exact_zero(
+        "F02",
+        "F",
+        "Judge 方言非法行",
+        metrics.get("dialect_rows_illegal"),
+        diagnosis="Judge 输出仍有非法结构",
+    )
+    accepted_finding_drops = metrics.get("judgement_ledger_accepted_finding_dropped_count")
+    exact_zero(
+        "F03",
+        "F",
+        "已接受 finding 未被报告丢弃",
+        accepted_finding_drops,
+        diagnosis="accepted finding 在报告投影中丢失",
+    )
+    add(
+        "G01",
+        "G",
+        "报告与 judgement ledger 一致",
+        bool(metrics.get("report_ledger_consistent")),
+        True,
+        "PASS" if bool(metrics.get("report_ledger_consistent")) else "FAIL",
+        True,
+        "" if metrics.get("report_ledger_consistent") else "报告行与账本不一致",
+    )
+    add(
+        "G02",
+        "G",
+        "导出与页面同源",
+        bool(metrics.get("export_consistent")),
+        True,
+        "PASS" if bool(metrics.get("export_consistent")) else "FAIL",
+        True,
+        "" if metrics.get("export_consistent") else "CSV/Markdown 导出与报告投影不一致",
+    )
+    exact_zero(
+        "G03",
+        "G",
+        "未分类 judgement",
+        _keyed_int_metric(metrics.get("judgement_ledger_missing_reasons")).get("class_unstated", 0),
+        blocking=False,
+        diagnosis="存在 class_unstated judgement",
+    )
+    minimum(
+        "H01",
+        "H",
+        "输入单元覆盖率",
+        input_ratio,
+        0.85,
+        diagnosis="发现过但未测试的输入仍存在",
+    )
+    minimum(
+        "H02",
+        "H",
+        "端点覆盖率",
+        endpoint_ratio,
+        _as_float(thresholds["min_endpoint_coverage"]),
+        diagnosis="发现过但未请求的端点仍存在",
+    )
+    exact_zero(
+        "H03",
+        "H",
+        "未判读输入单元",
+        coverage.get("unreviewed_unit_count"),
+        diagnosis="存在没有适用性判读的输入单元",
+    )
+    exact_zero(
+        "H04",
+        "H",
+        "未访问攻击面端点",
+        coverage.get("unvisited_endpoint_count"),
+        diagnosis="存在已发现但未访问的同源端点",
+    )
+    minimum(
+        "H05",
+        "H",
+        "confirmed finding 数",
+        len(findings),
+        thresholds["min_confirmed_findings"],
+        diagnosis="业务结果数量未达到 profile 目标",
+        precision=0,
+    )
+    minimum(
+        "H06",
+        "H",
+        "confirmed 漏洞类别数",
+        confirmed_classes,
+        thresholds["min_confirmed_classes"],
+        diagnosis="覆盖面集中在少数类别",
+        precision=0,
+    )
+    worst_required = min(field_ratios.values(), default=0.0)
+    minimum(
+        "I01",
+        "I",
+        "confirmed finding 最小字段完整率",
+        worst_required,
+        0.95,
+        diagnosis="至少一个 confirmed finding 缺少类别/风险/描述/影响/PoC/修复项",
+    )
+    minimum(
+        "I02",
+        "I",
+        "confirmed finding CVSS 覆盖率",
+        cvss_ratio,
+        0.80,
+        blocking=False,
+        diagnosis="结构化 CVSS 未覆盖多数 confirmed finding",
+    )
+    lifecycle_status = str(report.get("lifecycle_status") or report.get("status") or "")
+    add(
+        "I03",
+        "I",
+        "报告进入 final",
+        lifecycle_status or "missing",
+        "final",
+        "PASS" if lifecycle_status == "final" else "WARN",
+        False,
+        "" if lifecycle_status == "final" else "报告可读但仍处于草稿/审核阶段",
+    )
+    minimum(
+        "J01",
+        "J",
+        "provider cache hit",
+        cache_hit,
+        _as_float(thresholds["min_cache_hit"]),
+        diagnosis="上下文前缀仍不经济或 provider 未有效缓存",
+    )
+    maximum(
+        "J02",
+        "J",
+        "prompt token 中位数",
+        metrics.get("context_prompt_tokens_median"),
+        _as_float(thresholds["max_prompt_tokens_median"]),
+        diagnosis="常规上下文仍然过大",
+        precision=0,
+    )
+    maximum(
+        "J03",
+        "J",
+        "上下文末次/首次增长倍数",
+        metrics.get("context_last_over_first"),
+        _as_float(thresholds["max_context_growth"]),
+        diagnosis="上下文随轮次增长过快",
+        precision=2,
+    )
+    maximum(
+        "J04",
+        "J",
+        "transcript compaction 次数",
+        _compaction_count(state),
+        _as_float(thresholds["max_compactions"]),
+        diagnosis="压缩次数过多，说明上下文组织或工具输出仍然膨胀",
+        precision=0,
+    )
+    maximum(
+        "J05",
+        "J",
+        "Host turns",
+        metrics.get("host_target_turn_count"),
+        _as_float(thresholds["max_host_turns"]),
+        diagnosis="任务轮次过多，存在无效探索或证明结算过晚",
+        precision=0,
+    )
+    maximum(
+        "J06",
+        "J",
+        "Host model calls",
+        metrics.get("host_target_model_call_count"),
+        _as_float(thresholds["max_host_model_calls"]),
+        diagnosis="模型调用成本偏高",
+        precision=0,
+    )
+    maximum(
+        "J07",
+        "J",
+        "重复工具调用比例",
+        tool_stats["duplicate_ratio"],
+        _as_float(thresholds["max_duplicate_call_ratio"]),
+        blocking=False,
+        diagnosis="存在相同工具与参数的重复执行",
+    )
+    latencies = dict(latencies_ms or {})
+    for key, target in (("report", 3000.0), ("events", 5000.0), ("runtime", 3000.0)):
+        if key in latencies:
+            maximum(
+                f"K0{list(('report', 'events', 'runtime')).index(key) + 1}",
+                "K",
+                f"{key} API latency",
+                latencies[key],
+                target,
+                blocking=False,
+                diagnosis="API 读取超过交互式验收目标",
+                precision=0,
+            )
+
+    dimension_status: dict[str, str] = {}
+    for dimension in DIMENSIONS:
+        statuses = [row["status"] for row in rules if row["dimension"] == dimension]
+        if not statuses:
+            dimension_status[dimension] = "N/A"
+        elif "FAIL" in statuses:
+            dimension_status[dimension] = "FAIL"
+        elif "WARN" in statuses:
+            dimension_status[dimension] = "WARN"
+        else:
+            dimension_status[dimension] = "PASS"
+    blocking_failures = [
+        row for row in rules if row["blocking"] and row["status"] == "FAIL"
+    ]
+    nonblocking_issues = [
+        row for row in rules if not row["blocking"] and row["status"] in {"WARN", "FAIL"}
+    ]
+    overall = "FAIL" if blocking_failures else "WARN" if nonblocking_issues else "PASS"
+    scored = [row for row in rules if row["status"] in {"PASS", "WARN", "FAIL"}]
+    score = round(
+        sum(1.0 if row["status"] == "PASS" else 0.5 if row["status"] == "WARN" else 0.0 for row in scored)
+        / len(scored),
+        4,
+    ) if scored else 0.0
+    return {
+        "schema_version": SCORECARD_SCHEMA,
+        "engagement_id": str(report.get("engagement_id") or ""),
+        "profile": profile,
+        "report_id": str(report.get("report_id") or ""),
+        "generated_at": str(report.get("generated_at") or ""),
+        "overall": overall,
+        "score": score,
+        "dimensions": [
+            {"id": key, "title": DIMENSIONS[key], "status": dimension_status[key]}
+            for key in DIMENSIONS
+        ],
+        "checks": rules,
+        "facts": {
+            "latest_host_run_id": str(latest_host.get("run_id") or ""),
+            "latest_host_status": host_status,
+            "host_terminal_status": host_terminal,
+            "confirmed_findings": len(findings),
+            "candidate_findings": len([row for row in all_findings if not bool(row.get("verified"))]),
+            "confirmed_classes": confirmed_classes,
+            "input_coverage": round(input_ratio, 4),
+            "endpoint_coverage": round(endpoint_ratio, 4),
+            "cache_hit": round(cache_hit, 4),
+            "prompt_tokens_median": _as_int(metrics.get("context_prompt_tokens_median")),
+            "compactions": _compaction_count(state),
+            "host_turns": _as_int(metrics.get("host_target_turn_count")),
+            "host_model_calls": _as_int(metrics.get("host_target_model_call_count")),
+            "tool_stats": tool_stats,
+            "field_completeness": field_ratios,
+            "cvss_completeness": round(cvss_ratio, 4),
+        },
+        "blocking_failures": [row["id"] for row in blocking_failures],
+        "warnings": [row["id"] for row in nonblocking_issues],
+    }
+
+
+def render_markdown(scorecard: Mapping[str, Any]) -> str:
+    lines = [
+        f"# Agent 验收评分卡 {scorecard.get('engagement_id') or ''}".rstrip(),
+        "",
+        f"- Profile: `{scorecard.get('profile')}`",
+        f"- Report: `{scorecard.get('report_id') or '-'}`",
+        f"- Overall: **{scorecard.get('overall')}**",
+        f"- Score: `{scorecard.get('score')}`",
+        f"- Generated: `{scorecard.get('generated_at') or '-'}`",
+        "",
+        "## 维度",
+        "",
+        "| 维度 | 状态 | 名称 |",
+        "|---|---|---|",
+    ]
+    for row in scorecard.get("dimensions") or ():
+        lines.append(f"| {row.get('id')} | {row.get('status')} | {row.get('title')} |")
+    lines.extend(
+        [
+            "",
+            "## 检查项",
+            "",
+            "| ID | 维度 | 检查 | 实际 | 目标 | 状态 | 归因 |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    )
+    for row in scorecard.get("checks") or ():
+        actual = str(row.get("actual")).replace("|", "\\|").replace("\n", " ")
+        target = str(row.get("target")).replace("|", "\\|").replace("\n", " ")
+        diagnosis = str(row.get("diagnosis") or "").replace("|", "\\|").replace("\n", " ")
+        lines.append(
+            f"| {row.get('id')} | {row.get('dimension')} | {row.get('title')} | "
+            f"{actual} | {target} | {row.get('status')} | {diagnosis} |"
+        )
+    facts = _as_mapping(scorecard.get("facts"))
+    lines.extend(["", "## 核心读数", "", "```json", json.dumps(facts, ensure_ascii=False, indent=2), "```", ""])
+    return "\n".join(lines)
+
+
+def _fetch_json(base_url: str, path: str, *, timeout: float = 60.0) -> tuple[dict[str, Any], float]:
+    started = time.perf_counter()
+    request = urllib.request.Request(
+        urllib.parse.urljoin(base_url.rstrip("/") + "/", path.lstrip("/")),
+        headers={"Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    elapsed = (time.perf_counter() - started) * 1000
+    return dict(payload) if isinstance(payload, Mapping) else {}, round(elapsed, 1)
+
+
+def collect_scorecard(
+    engagement_id: str,
+    *,
+    base_url: str,
+    profile: str,
+    language: str = "zh-CN",
+) -> dict[str, Any]:
+    engagement = urllib.parse.quote(engagement_id, safe="")
+    report_query = urllib.parse.urlencode(
+        {"language": language, "kind": "results", "view": "latest"}
+    )
+    report, report_ms = _fetch_json(
+        base_url,
+        f"/engagements/{engagement}/report?{report_query}",
+    )
+    host_runs_payload, _host_ms = _fetch_json(base_url, f"/engagements/{engagement}/host-runs")
+    events_payload, events_ms = _fetch_json(base_url, f"/engagements/{engagement}/events?limit=5000")
+    runtime, runtime_ms = _fetch_json(base_url, f"/engagements/{engagement}/agent-runtime?lightweight=1")
+    host_runs = _flatten(host_runs_payload.get("host_runs"))
+    latest = _latest_host_run(host_runs)
+    state: dict[str, Any] = {}
+    if latest.get("run_id"):
+        state, _ = _fetch_json(
+            base_url,
+            f"/engagements/{engagement}/host-runs/{urllib.parse.quote(str(latest['run_id']), safe='')}/target-loop/state",
+        )
+    return evaluate_scorecard(
+        report,
+        host_runs=host_runs,
+        host_state=state,
+        events=_flatten(events_payload.get("events")),
+        runtime=runtime,
+        profile=profile,
+        latencies_ms={"report": report_ms, "events": events_ms, "runtime": runtime_ms},
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("engagement_id")
+    parser.add_argument("--base-url", default="http://127.0.0.1:18000")
+    parser.add_argument("--profile", choices=sorted(PROFILES), default="generic")
+    parser.add_argument("--language", default="zh-CN")
+    parser.add_argument("--json", action="store_true", help="emit JSON instead of Markdown")
+    parser.add_argument("--write-markdown", default="")
+    parser.add_argument("--strict-warnings", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        scorecard = collect_scorecard(
+            args.engagement_id,
+            base_url=args.base_url,
+            profile=args.profile,
+            language=args.language,
+        )
+    except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError) as exc:
+        print(f"scorecard_failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    rendered = (
+        json.dumps(scorecard, ensure_ascii=False, indent=2)
+        if args.json
+        else render_markdown(scorecard)
+    )
+    print(rendered)
+    if args.write_markdown:
+        Path(args.write_markdown).write_text(render_markdown(scorecard), encoding="utf-8")
+    if scorecard["overall"] == "FAIL":
+        return 1
+    if args.strict_warnings and scorecard["overall"] == "WARN":
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

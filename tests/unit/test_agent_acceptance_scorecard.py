@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import json
+import sys
+from copy import deepcopy
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.agent_acceptance_scorecard import (  # noqa: E402
+    _keyed_int_metric,
+    evaluate_scorecard,
+    render_markdown,
+)
+
+
+def _finding(index: int, **updates) -> dict:
+    row = {
+        "finding_id": f"finding-{index}",
+        "verified": True,
+        "title": f"Confirmed issue {index}",
+        "category": f"class_{index}",
+        "category_label": f"Class {index}",
+        "risk_level": "high",
+        "description": "A target-bound response demonstrates the claimed effect.",
+        "impact": "An authorized attacker can change target state.",
+        "poc": f"curl --data payload_{index} http://target.test/item",
+        "remediation": "Validate and encode the input before use.",
+        "cvss_score": 7.5,
+        "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+    }
+    row.update(updates)
+    return row
+
+
+def _report(findings: list[dict] | None = None) -> dict:
+    rows = findings if findings is not None else [_finding(index) for index in range(6)]
+    return {
+        "engagement_id": "eng-scorecard",
+        "report_id": "report:r1",
+        "generated_at": "2026-11-04T00:00:00Z",
+        "is_partial": False,
+        "is_source_current": True,
+        "lifecycle_status": "final",
+        "metrics": {
+            "approved_unassessed_asset_count": 0,
+            "input_discovered_count": 10,
+            "input_tested_count": 10,
+            "endpoint_discovered_count": 10,
+            "endpoint_probed_count": 10,
+            "hypotheses_closed_ratio": 0.9,
+            "hypotheses_never_tested_count": 0,
+            "tool_discovery_search_count": 2,
+            "tools_used_from_search_ratio": 0.5,
+            "skill_loaded_count": 1,
+            "skills_loaded_and_used_ratio": 1.0,
+            "knowledge_tool_call_count": 2,
+            "knowledge_retrieved_and_used_ratio": 1.0,
+            "tool_failure_count": 1,
+            "tool_failure_repaired_ratio": 1.0,
+            "artifact_read_resolvable_ratio": 1.0,
+            "dialect_rows_illegal": 0,
+            "judgement_ledger_accepted_finding_dropped_count": 0,
+            "judgement_ledger_missing_reasons": "",
+            "report_ledger_consistent": True,
+            "export_consistent": True,
+            "model_route_decision_points": json.dumps(
+                {"decide": {"model": 1, "platform": 0}}
+            ),
+            "cached_prompt_tokens": 900,
+            "prompt_tokens": 1000,
+            "context_prompt_tokens_median": 12_000,
+            "context_last_over_first": 2.0,
+            "host_target_turn_count": 30,
+            "host_target_model_call_count": 35,
+        },
+        "sections": [
+            {"section_id": "summary", "items": [{"stage1_asm_completed": True, "stage2_host_started": True}]},
+            {"section_id": "vulnerability_findings", "items": rows},
+        ],
+    }
+
+
+def _host_state() -> dict:
+    return {
+        "state": {
+            "scope_snapshot_id": "scope-1",
+            "terminal_status": "finished",
+            "coverage_gaps": {
+                "unreviewed_unit_count": 0,
+                "unvisited_endpoint_count": 0,
+            },
+            "context_metrics": [{"kind": "host_target_prompt"}],
+        }
+    }
+
+
+def _events() -> list[dict]:
+    return [
+        {
+            "event_type": "host.tool_batch.completed",
+            "payload": {
+                "recent_results": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                        "request_arguments": {"url": "http://target.test/a"},
+                    },
+                    {
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                        "request_arguments": {"url": "http://target.test/b"},
+                    },
+                ]
+            },
+        }
+    ]
+
+
+def _evaluate(report: dict | None = None, state: dict | None = None) -> dict:
+    return evaluate_scorecard(
+        report or _report(),
+        host_runs=[{"run_id": "host-1", "status": "succeeded", "updated_at": "2026-11-04"}],
+        host_state=state or _host_state(),
+        events=_events(),
+        runtime={"metrics": {"active_task_count": 0, "active_lease_count": 0}},
+        profile="dvwa",
+        latencies_ms={"report": 100, "events": 200, "runtime": 50},
+    )
+
+
+def test_complete_scorecard_passes_every_blocking_check() -> None:
+    scorecard = _evaluate()
+    assert scorecard["overall"] == "PASS", scorecard["blocking_failures"]
+    assert scorecard["score"] == 1.0
+    assert all(row["status"] == "PASS" for row in scorecard["checks"])
+
+
+def test_scorecard_names_the_business_failures_instead_of_only_counting_tokens() -> None:
+    report = _report()
+    report["metrics"].update(
+        {
+            "cached_prompt_tokens": 600,
+            "prompt_tokens": 1000,
+            "context_prompt_tokens_median": 36_000,
+            "context_last_over_first": 3.7,
+            "host_target_turn_count": 64,
+            "host_target_model_call_count": 65,
+            "tools_used_from_search_ratio": 0.0,
+            "knowledge_retrieved_and_used_ratio": 0.0,
+            "judgement_ledger_missing_reasons": "class_unstated=4",
+            "endpoint_discovered_count": 10,
+            "endpoint_probed_count": 6,
+        }
+    )
+    report["sections"][1]["items"] = [
+        _finding(1, impact="", risk_level="unstated"),
+        _finding(2),
+        _finding(3),
+        _finding(4),
+    ]
+    state = deepcopy(_host_state())
+    state["state"]["coverage_gaps"] = {
+        "unreviewed_unit_count": 2,
+        "unvisited_endpoint_count": 4,
+    }
+    state["state"]["context_metrics"].extend(
+        {"kind": "transcript_compaction"} for _ in range(20)
+    )
+
+    scorecard = _evaluate(report, state)
+
+    assert scorecard["overall"] == "FAIL"
+    failed = set(scorecard["blocking_failures"])
+    assert {"E01", "E03", "H02", "H03", "H04", "H05", "I01", "J01", "J02", "J03", "J04", "J05"} <= failed
+    assert "G03" in scorecard["warnings"]
+
+
+def test_scorecard_counts_compact_key_value_metrics_and_renders_markdown() -> None:
+    assert _keyed_int_metric("counterexample=2, class_unstated=3") == {
+        "counterexample": 2,
+        "class_unstated": 3,
+    }
+    markdown = render_markdown(_evaluate())
+    assert "Agent 验收评分卡" in markdown
+    assert "| H05 | H |" in markdown
