@@ -18,6 +18,9 @@ from netsec_control_plane.agent_runtime import (
     _task_is_projection_only,
     _task_or_retry_successor_completed,
 )
+from netsec_control_plane.agent_framework_bridge import (
+    _graph_worker_generation_wait_reason,
+)
 from netsec_control_plane.app_models import AgentRuntimeTask
 
 
@@ -150,6 +153,38 @@ def test_completed_resume_branch_satisfies_its_failed_source() -> None:
         {failed.task_id: failed, resumed.task_id: resumed},
         visited=set(),
     )
+
+
+def test_completed_resume_closes_the_graph_worker_generation() -> None:
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.task_created",
+            payload={
+                "task": {
+                    "task_id": "source",
+                    "status": "ready",
+                    "metadata": {"source": "agent_framework_service_handler"},
+                }
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.task_created",
+            payload={
+                "task": {
+                    "task_id": "resume",
+                    "status": "completed",
+                    "source_task_id": "source",
+                    "metadata": {
+                        "source": "agent_framework_service_handler",
+                        "branch_mode": "resume",
+                    },
+                }
+            },
+        ),
+    )
+    store = SimpleNamespace(list_events=lambda _engagement_id: events)
+
+    assert _graph_worker_generation_wait_reason(store, "eng-1") == ""
 
 
 def test_real_lanes_are_never_rewritten() -> None:
