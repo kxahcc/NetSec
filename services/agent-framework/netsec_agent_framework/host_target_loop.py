@@ -3648,7 +3648,11 @@ def validate_agent_decision_turn(
         if isinstance(row, Mapping)
         and str(row.get("status") or "").strip().lower() == "ready_for_claim"
     ]
-    if decision == "execute_tools" and ready_obligations:
+    if (
+        decision == "execute_tools"
+        and ready_obligations
+        and not bool(update.budget.get("claim_repair_active"))
+    ):
         deferrals = {
             str(row.get("obligation_id") or "").strip(): row
             for row in (turn.get("settlement_deferrals") or ())

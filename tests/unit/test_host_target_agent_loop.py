@@ -424,6 +424,40 @@ def test_claim_after_source_lookup_records_unattributed_gap_without_failing() ->
     assert updated.source_usage[-1]["claim_id"] == "obligation:finding"
 
 
+def test_repair_context_can_run_tools_for_a_ready_claim() -> None:
+    state = _state(
+        obligations={
+            "obligation:finding": {
+                "id": "obligation:finding",
+                "claim_kind": "objective",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-before-repair"],
+            }
+        },
+        budget={
+            "settlement_mode": True,
+            "claim_repair_active": True,
+            "claim_repair_tool_calls_remaining": 8,
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "browser_verify",
+                    "arguments": {"url": "http://target.test/"},
+                }
+            ],
+        },
+    )
+
+    assert condition == "execute_tools"
+    assert updated.pending_tool_calls[0]["tool_id"] == "browser_verify"
+
+
 def test_each_provider_request_keeps_one_volatile_state_tail() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
