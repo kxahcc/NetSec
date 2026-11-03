@@ -156,7 +156,16 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         if classes:
             model_classes[key] = classes
         excluded = [str(item) for item in (applicability.get("narrowed") or []) if str(item).strip()]
-        if excluded:
+        if (
+            excluded
+            and str(applicability.get("reason") or "").strip()
+            and applicability.get("basis")
+            and all(
+                value.strip().lower().replace("-", "_")
+                not in {"true", "false", "yes", "no", "n/a", "na", "none", "null"}
+                for value in excluded
+            )
+        ):
             narrowed[key] = excluded
     units_by_class = class_unit_map(inputs=input_points)
     source_kinds = _source_kinds_used(events)
@@ -184,7 +193,7 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
                 unit["name"],
             )
             declared = model_classes.get(key)
-            if declared and class_name not in declared:
+            if class_name in (narrowed.get(key) or ()):
                 continue
             if len(coverage_requirements) < 256:
                 coverage_requirements.append(
@@ -204,7 +213,7 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
                 unit["name"],
             )
             declared = model_classes.get(key)
-            if declared and class_name not in declared:
+            if class_name in (narrowed.get(key) or ()):
                 # The model narrowed this unit away from the floor's suggestion:
                 # respect it, and say so (the narrowing is what A8 asked for).
                 continue
