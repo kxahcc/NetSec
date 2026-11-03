@@ -365,6 +365,17 @@ def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
         target="http://target.test/",
         phase_label="validate",
         turn_index=2,
+        applicability_records=[
+            {
+                "endpoint": "http://target.test/search",
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+                "classes": ["sqli"],
+                "basis": ["observed differential"],
+                "decided_by": "model",
+            }
+        ],
         recent_results=[
             {
                 "call_id": "call-old",
@@ -392,3 +403,4 @@ def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
         "call-current"
     ]
     assert payload["recent_results"][0]["duration_ms"] == 17
+    assert payload["metadata"]["applicability_records"][0]["name"] == "q"

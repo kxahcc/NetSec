@@ -473,6 +473,9 @@ def host_target_event_payload(
         "context_metrics": state.context_metrics[-8:],
         "model_usage": dict(state.model_usage),
         "budget": dict(state.budget),
+        "metadata": {
+            "applicability_records": list(state.applicability_records),
+        },
     }
     if include_state:
         payload["state"] = state_document

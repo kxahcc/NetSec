@@ -94,6 +94,44 @@ def test_persistent_host_target_judgements_enter_the_single_ledger() -> None:
     assert record.claim_kind == "finding"
 
 
+def test_host_target_applicability_enters_the_single_ledger() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-host-applicability",
+        host_run_id="host-run-applicability",
+        target="http://target.test/",
+        applicability_records=[
+            {
+                "endpoint": "http://target.test/search",
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+                "classes": ["sqli"],
+                "narrowed": ["ssti"],
+                "basis": ["ev-static-response"],
+                "reason": "the response never evaluates template syntax",
+                "decided_by": "model",
+            }
+        ],
+    )
+    payload = host_target_event_payload(
+        state,
+        node_id="agent_turn",
+        include_state=False,
+    )
+
+    ledger = ledger_from_events((_Event("host.agent_turn.completed", payload),))
+    records = [
+        record
+        for record in ledger.records.values()
+        if record.record_type == "applicability"
+    ]
+
+    assert len(records) == 1
+    assert records[0].applicability["classes"] == ["sqli"]
+    assert records[0].applicability["narrowed"] == ["ssti"]
+    assert records[0].decided_by == "model"
+
+
 def test_host_session_hypotheses_register_as_channels_before_a_verdict() -> None:
     state = HostTargetLoopState(
         engagement_id="eng-host-registration",
