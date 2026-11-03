@@ -513,6 +513,9 @@ def declared_claim_facts(body: Mapping[str, Any]) -> dict[str, dict[str, str]]:
         ).strip()
         if objective:
             row["claim"] = objective
+        source_hypothesis_id = str(item.get("source_hypothesis_id") or "").strip()
+        if source_hypothesis_id:
+            row["source_hypothesis_id"] = source_hypothesis_id
     # A *verdict* declares facts too: it names the channel and the class it
     # judged.  Without this the projection never learned a class the model only
     # ever stated in ``channel_verdicts`` (r19: 32 channels, 27 without a class,
@@ -568,6 +571,24 @@ def declared_claim_facts(body: Mapping[str, Any]) -> dict[str, dict[str, str]]:
     # One identity per channel: a work order that names the finding it works on
     # is merged under that finding's id, so the category the finding carried and
     # the verdict the judge later writes land on the same claim.
+    # A Host hypothesis and the Judge obligation materialized from it are one
+    # channel. New producers carry the relation explicitly; historical target
+    # states used the platform's stable obligation identity.
+    for canonical, row in list(facts.items()):
+        linked_hypothesis_id = str(row.get("source_hypothesis_id") or "").strip()
+        if not linked_hypothesis_id and canonical.startswith(
+            "obligation:hypothesis:"
+        ):
+            linked_hypothesis_id = canonical.removeprefix(
+                "obligation:hypothesis:"
+            )
+        hypothesis_row = facts.get(linked_hypothesis_id)
+        if not hypothesis_row or linked_hypothesis_id == canonical:
+            continue
+        for key, value in hypothesis_row.items():
+            row.setdefault(key, value)
+        del facts[linked_hypothesis_id]
+
     aliases = _id_aliases(_declared_objects(body))
     for alias, canonical in aliases.items():
         if alias not in facts:

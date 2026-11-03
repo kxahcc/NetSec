@@ -69,7 +69,16 @@ def test_host_target_state_projects_real_hypotheses_and_attempts() -> None:
     state = SimpleNamespace(
         engagement_id="eng-host",
         terminal_status="failed",
-        hypotheses=(),
+        hypotheses=(
+            {
+                "id": "hyp-sqli",
+                "claim": "The id parameter is injectable",
+                "claim_class": "sqli",
+                "target": "http://target.test/item?id=1",
+                "status": "testing",
+                "evidence_refs": ["ev-pair"],
+            },
+        ),
         obligations={
             "obligation:hypothesis:hyp-sqli": {
                 "id": "obligation:hypothesis:hyp-sqli",

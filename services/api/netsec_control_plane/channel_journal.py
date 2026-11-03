@@ -614,13 +614,24 @@ def host_target_channel_entries(
         str(row.get("id") or row.get("obligation_id") or "").strip()
         for row in rows
     }
+    linked_hypothesis_ids = {
+        str(row.get("source_hypothesis_id") or "").strip()
+        for row in rows
+        if str(row.get("source_hypothesis_id") or "").strip()
+    }
     for hypothesis in hypotheses:
         if not isinstance(hypothesis, Mapping):
             continue
         hypothesis_id = str(
             hypothesis.get("id") or hypothesis.get("hypothesis_id") or ""
         ).strip()
-        if not hypothesis_id or hypothesis_id in known_ids:
+        obligation_id = f"obligation:hypothesis:{hypothesis_id}"
+        if (
+            not hypothesis_id
+            or hypothesis_id in known_ids
+            or hypothesis_id in linked_hypothesis_ids
+            or obligation_id in known_ids
+        ):
             continue
         rows.append(
             {

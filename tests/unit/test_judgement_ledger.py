@@ -131,9 +131,10 @@ def test_host_session_hypotheses_register_as_channels_before_a_verdict() -> None
     ledger = ledger_from_events(
         (_Event("host.agent_turn.completed", payload),)
     )
-    record = ledger.record_for_claim("hyp-sqli")
+    record = ledger.record_for_claim("obligation:hypothesis:hyp-sqli")
 
     assert record is not None
+    assert ledger.record_for_claim("hyp-sqli") is None
     assert record.claim_class == "sqli"
     assert record.target == "http://target.test/item?id=1"
     assert record.status == STATUS_NOT_ATTEMPTED
