@@ -40,6 +40,7 @@ from .shape_vocabulary import (
 )
 
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
+_CLAIM_JUDGE_MAX_ATTEMPTS = 2
 
 
 def host_target_loop_paths(
@@ -381,12 +382,7 @@ def run_host_target_session(
                 read_bytes=lambda uri: _read_evidence_bytes(runtime, uri),
             )
             messages = list(base_messages)
-            claim_id = str(
-                claim.get("obligation_id")
-                or claim.get("obligation_ref")
-                or "<missing>"
-            )
-            for attempt in range(2):
+            for attempt in range(_CLAIM_JUDGE_MAX_ATTEMPTS):
                 started = time.perf_counter()
                 result = effective_judge_provider.chat(
                     messages=messages,
@@ -414,63 +410,53 @@ def run_host_target_session(
                     "get",
                     lambda *_: "",
                 )("content", "")
-                parsed = _parse_json_value(str(content or ""))
-                if isinstance(parsed, Mapping) and "verdicts" in parsed:
-                    raw_rows = parsed.get("verdicts")
-                elif isinstance(parsed, Mapping) and (
-                    parsed.get("obligation_id")
-                    or parsed.get("obligation_ref")
-                ):
-                    raw_rows = [parsed]
-                else:
-                    raw_rows = parsed
-                if not isinstance(raw_rows, list):
-                    raise ValueError(
-                        "Host claim judge did not return a verdict list "
-                        f"for {claim_id}"
-                    )
-                rows = [
-                    dict(row) for row in raw_rows if isinstance(row, Mapping)
-                ]
-                issues = _judge_contract_issues(rows, (claim,))
+                rows, issues = _claim_judge_rows_from_content(
+                    str(content or ""),
+                    claim,
+                )
                 if not issues:
                     verdicts.extend(rows)
                     break
-                if attempt:
-                    raise ValueError(
-                        "claim_judge_contract_invalid:"
-                        f"{claim_id}:" + ";".join(issues[:8])
-                    )
-                messages = [
-                    *base_messages,
-                    {"role": "assistant", "content": str(content or "")},
-                    {
-                        "role": "user",
-                        "content": json.dumps(
-                            {
-                                "kind": "claim_judge_contract_correction",
-                                "issues": list(issues),
-                                "required": {
-                                    "every_claim": "exactly one verdict",
-                                    "accepted_evidence_shape": [
-                                        *EVIDENCE_SHAPE_NAMES,
-                                        CUSTOM_SHAPE_PLACEHOLDER,
-                                    ],
-                                    "accepted_exposure_classes": (
-                                        "include a non-empty sensitivity_basis"
+                if attempt + 1 < _CLAIM_JUDGE_MAX_ATTEMPTS:
+                    messages = [
+                        *base_messages,
+                        {"role": "assistant", "content": str(content or "")},
+                        {
+                            "role": "user",
+                            "content": json.dumps(
+                                {
+                                    "kind": "claim_judge_contract_correction",
+                                    "issues": list(issues),
+                                    "required": {
+                                        "every_claim": "exactly one verdict",
+                                        "output": "one JSON object with a verdicts array",
+                                        "accepted_evidence_shape": [
+                                            *EVIDENCE_SHAPE_NAMES,
+                                            CUSTOM_SHAPE_PLACEHOLDER,
+                                        ],
+                                        "accepted_exposure_classes": (
+                                            "include a non-empty sensitivity_basis"
+                                        ),
+                                        "accepted_reason": "non-empty",
+                                    },
+                                    "instruction": (
+                                        "Return the corrected JSON now. Correct only the "
+                                        "structured fields. Do not change a verdict unless "
+                                        "the issue requires a different status."
                                     ),
-                                    "accepted_reason": "non-empty",
                                 },
-                                "instruction": (
-                                    "Correct only the structured fields. Do not change a "
-                                    "verdict unless the issue requires a different status."
-                                ),
-                            },
-                            ensure_ascii=False,
-                            sort_keys=True,
-                        ),
-                    },
-                ]
+                                ensure_ascii=False,
+                                sort_keys=True,
+                            ),
+                        },
+                    ]
+                    continue
+                # A malformed Judge response is a failure of this one
+                # verification pass, not a reason to discard validated claims
+                # for every other obligation and kill the whole target session.
+                # Keep the claim open with a retryable, non-accepting verdict;
+                # the proving Agent can attach better evidence or resubmit.
+                verdicts.append(_claim_judge_fallback_verdict(claim, issues))
         return {"verdicts": verdicts, "usage": usage_total}
 
     judge = build_control_plane_claim_judge(
@@ -1152,3 +1138,61 @@ def _parse_json_value(text: str) -> Any:
             return json.loads(value[start : end + 1])
         except json.JSONDecodeError:
             return None
+
+
+def _claim_judge_rows_from_content(
+    content: str,
+    claim: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
+    """Parse one independent Judge answer without inventing a verdict.
+
+    The Judge may return either the documented envelope
+    ``{"verdicts": [...]}`` or one bare verdict row.  Everything else is a
+    repairable contract issue.  Keeping this normalization separate makes the
+    retry path apply equally to malformed JSON, an empty answer and a
+    structurally invalid row.
+    """
+
+    parsed = _parse_json_value(content)
+    if isinstance(parsed, Mapping) and (
+        "verdicts" in parsed or "rows" in parsed
+    ):
+        raw_rows = parsed.get("verdicts")
+        if raw_rows is None:
+            raw_rows = parsed.get("rows")
+    elif isinstance(parsed, Mapping) and (
+        parsed.get("obligation_id") or parsed.get("obligation_ref")
+    ):
+        raw_rows = [parsed]
+    else:
+        raw_rows = parsed
+    if not isinstance(raw_rows, list):
+        return [], ("judge_output_not_verdict_list",)
+    rows = [dict(row) for row in raw_rows if isinstance(row, Mapping)]
+    if not rows:
+        return [], ("judge_output_has_no_verdict_rows",)
+    return rows, _judge_contract_issues(rows, (dict(claim),))
+
+
+def _claim_judge_fallback_verdict(
+    claim: Mapping[str, Any],
+    issues: Sequence[str],
+) -> dict[str, Any]:
+    """Keep one malformed verification retryable without accepting the claim."""
+
+    evidence_refs = _claim_evidence_ids((dict(claim),))
+    return {
+        "obligation_id": str(
+            claim.get("obligation_id")
+            or claim.get("obligation_ref")
+            or ""
+        ).strip(),
+        "status": "needs_evidence",
+        "evidence_refs": evidence_refs,
+        "missing": ["independent_judge_contract_invalid"],
+        "reason": (
+            "Independent Judge output remained invalid after a bounded "
+            "correction turn; the claim was kept open for resubmission. "
+            + "; ".join(issues[:8])
+        ),
+    }

@@ -596,6 +596,173 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     ) == 1
 
 
+def test_claim_judge_repairs_malformed_output_before_accepting(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-retry",
+        mission_id="mission-retry",
+        host_run_id="run-retry",
+        target="http://target.test/",
+        obligations={
+            "obligation:hyp-1": {
+                "id": "obligation:hyp-1",
+                "status": "pending",
+            }
+        },
+    )
+    client = _Client(state)
+    artifact = tmp_path / "ev-retry.json"
+    artifact.write_bytes(b'{"status":200}')
+    artifact_hash = "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest()
+    monkeypatch.setattr(
+        host_target_worker,
+        "ToolRuntimeCallableGateway",
+        lambda *args, **kwargs: _Gateway(
+            *args,
+            artifact_uri=str(artifact),
+            artifact_hash=artifact_hash,
+            **kwargs,
+        ),
+    )
+    runtime = SimpleNamespace(
+        registry=_Registry(),
+        _call_tool_runtime=lambda tool_id, arguments: None,
+        _native_tool_cancellation=None,
+    )
+
+    class RetryModelProvider:
+        calls = 0
+
+        def chat(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return LLMResult(
+                    raw={},
+                    message={"role": "assistant", "content": "probe"},
+                    tool_calls=(
+                        {
+                            "id": "call-1",
+                            "function": {
+                                "name": "curl_http_probe",
+                                "arguments": json.dumps({"url": "http://target.test/"}),
+                            },
+                        },
+                    ),
+                    usage={"prompt_tokens": 10},
+                )
+            if self.calls == 2:
+                return LLMResult(
+                    raw={},
+                    message={
+                        "role": "assistant",
+                        "content": json.dumps(
+                            {
+                                "decision": "submit_claims",
+                                "claim_submissions": [
+                                    {
+                                        "obligation_id": "obligation:hyp-1",
+                                        "evidence_refs": ["ev-1"],
+                                    }
+                                ],
+                            }
+                        ),
+                    },
+                    tool_calls=(),
+                    usage={"prompt_tokens": 10},
+                )
+            return LLMResult(
+                raw={},
+                message={
+                    "role": "assistant",
+                    "content": json.dumps({"decision": "finish"}),
+                },
+                tool_calls=(),
+                usage={"prompt_tokens": 10},
+            )
+
+    class RetryJudgeProvider:
+        calls = 0
+
+        def chat(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                content = "I could not decide."
+            else:
+                content = json.dumps(
+                    {
+                        "verdicts": [
+                            {
+                                "obligation_id": "obligation:hyp-1",
+                                "status": "accepted",
+                                "claim_kind": "finding",
+                                "evidence_shape": "readback",
+                                "evidence_refs": ["ev-1"],
+                                "reason": "target response proves the claim",
+                                "self_review": {
+                                    "counter_hypothesis": "the response is generic",
+                                    "ruled_out": True,
+                                },
+                            }
+                        ]
+                    }
+                )
+            return LLMResult(
+                raw={},
+                message={"role": "assistant", "content": content},
+                tool_calls=(),
+                usage={"prompt_tokens": 5},
+            )
+
+    judge_provider = RetryJudgeProvider()
+    result = host_target_worker.run_host_target_session(
+        client=client,
+        config=SimpleNamespace(engagement_id="eng-retry", actor_id="unit-test"),
+        task={"engagement_id": "eng-retry", "host_run_id": "run-retry"},
+        envelope={},
+        runtime=runtime,
+        provider=RetryModelProvider(),
+        provider_meta={"temperature": 0.2},
+        judge_provider=judge_provider,
+        judge_provider_meta={"temperature": 0.0},
+        tools=(
+            {
+                "type": "function",
+                "function": {
+                    "name": "curl_http_probe",
+                    "description": "Issue an HTTP request.",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+        ),
+        max_turns=8,
+    )
+
+    assert result.status == "finished", result.reason
+    assert judge_provider.calls == 2
+    assert result.state.obligations["obligation:hyp-1"]["status"] == "accepted"
+
+
+def test_claim_judge_malformed_fallback_stays_retryable() -> None:
+    claim = {
+        "obligation_id": "obligation:hyp-1",
+        "evidence_refs": ["ev-1"],
+    }
+
+    rows, issues = host_target_worker._claim_judge_rows_from_content(
+        "not-json",
+        claim,
+    )
+    verdict = host_target_worker._claim_judge_fallback_verdict(claim, issues)
+
+    assert rows == []
+    assert issues == ("judge_output_not_verdict_list",)
+    assert verdict["status"] == "needs_evidence"
+    assert verdict["evidence_refs"] == ["ev-1"]
+    assert verdict["missing"] == ["independent_judge_contract_invalid"]
+
+
 def test_target_session_tool_batch_receives_the_newly_recorded_cookie(
     monkeypatch,
     tmp_path,
