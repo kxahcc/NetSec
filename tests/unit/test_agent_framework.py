@@ -4784,6 +4784,7 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
                 host="127.0.0.1",
                 port=8000,
                 langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'host-fork.sqlite3'}",
+                agent_worker_execution_mode="execution",
             ),
         )
     )

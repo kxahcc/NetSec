@@ -8210,6 +8210,17 @@ def _fork_host_target_session(
         active_model_config_store=runtime.active_model_config_store,
         active_store=runtime.active_store,
     )
+    if request.worker_pool_control != "pause":
+        # Projection mode does not have a separate daemon tick that notices a
+        # brand-new forked task. Schedule the authoritative single-task driver
+        # explicitly, or the HostRunRecord says "running" while its real task
+        # waits forever in "ready".
+        _schedule_control_plane_worker_after_graph(
+            engagement_id=engagement_id,
+            actor_id=request.actor_id,
+            source="host_target_session_fork",
+            runtime=runtime,
+        )
     updated_snapshot = current_runtime(
         engagement_id,
         active_model_config_store=runtime.active_model_config_store,
