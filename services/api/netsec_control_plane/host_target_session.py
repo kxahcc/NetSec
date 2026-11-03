@@ -308,7 +308,42 @@ def latest_host_target_state(
             continue
         raw_state = payload.get("state")
         if not isinstance(raw_state, Mapping):
-            continue
+            # Runtime projection events publish the typed state as compact
+            # top-level fields rather than a nested ``state`` document.  The
+            # previous reader skipped every such event, so the Host mission
+            # endpoint could not see the target workboard at all.
+            raw_obligations = payload.get("obligations")
+            if isinstance(raw_obligations, (list, tuple)):
+                obligations = {
+                    str(row.get("id") or row.get("obligation_id") or ""): dict(row)
+                    for row in raw_obligations
+                    if isinstance(row, Mapping)
+                    and str(row.get("id") or row.get("obligation_id") or "").strip()
+                }
+            elif isinstance(raw_obligations, Mapping):
+                obligations = {
+                    str(key): dict(row)
+                    for key, row in raw_obligations.items()
+                    if isinstance(row, Mapping)
+                }
+            else:
+                obligations = {}
+            raw_state = {
+                "engagement_id": payload.get("engagement_id") or engagement_id,
+                "mission_id": payload.get("mission_id") or "",
+                "host_run_id": payload.get("host_run_id") or run_id,
+                "target": payload.get("target") or "",
+                "phase_label": payload.get("phase_label") or "observe",
+                "turn_index": int(payload.get("turn_index") or 0),
+                "terminal_status": payload.get("terminal_status") or "",
+                "hypotheses": list(payload.get("hypotheses") or ()),
+                "obligations": obligations,
+                "evidence_refs": list(payload.get("evidence_refs") or ()),
+                "recent_results": list(payload.get("recent_results") or ()),
+                "context_metrics": list(payload.get("context_metrics") or ()),
+                "model_usage": dict(payload.get("model_usage") or {}),
+                "budget": dict(payload.get("budget") or {}),
+            }
         try:
             state = HostTargetLoopState.model_validate(dict(raw_state))
         except ValueError:

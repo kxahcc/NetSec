@@ -318,3 +318,40 @@ def test_latest_target_state_uses_payload_host_run_id_when_event_run_id_is_empty
 
     assert loaded is not None
     assert loaded.turn_index == 9
+
+
+def test_latest_target_state_reads_compact_top_level_event_payload() -> None:
+    event = SimpleNamespace(
+        engagement_id="eng-1",
+        run_id="run-compact",
+        event_type="host.agent_turn.completed",
+        payload={
+            "schema_version": "netsec.host_target_session_event/1",
+            "engagement_id": "eng-1",
+            "host_run_id": "run-compact",
+            "target": "http://target.test/",
+            "phase_label": "validate",
+            "turn_index": 12,
+            "terminal_status": "failed",
+            "hypotheses": [{"id": "hyp-1", "status": "testing"}],
+            "obligations": [
+                {
+                    "id": "obligation:hypothesis:hyp-1",
+                    "status": "testing",
+                    "target": "http://target.test/item?id=1",
+                }
+            ],
+            "evidence_refs": ["ev-1"],
+        },
+    )
+
+    loaded = latest_host_target_state(
+        (event,),
+        engagement_id="eng-1",
+        run_id="run-compact",
+    )
+
+    assert loaded is not None
+    assert loaded.turn_index == 12
+    assert loaded.terminal_status == "failed"
+    assert loaded.obligations["obligation:hypothesis:hyp-1"]["status"] == "testing"
