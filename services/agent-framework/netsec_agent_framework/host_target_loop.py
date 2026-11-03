@@ -2316,6 +2316,20 @@ def _canonical_endpoint(value: Any) -> str:
     ).rstrip("/") or f"{parsed.scheme.lower()}://{parsed.netloc.lower()}/"
 
 
+def _origin_key(value: Any) -> tuple[str, str, int] | None:
+    try:
+        parsed = urlparse(str(value or "").strip())
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return None
+    return (
+        parsed.scheme.lower(),
+        parsed.hostname.lower(),
+        int(parsed.port or (443 if parsed.scheme == "https" else 80)),
+    )
+
+
 def _normalize_input_location(value: Any) -> str:
     location = str(value or "").strip().lower().replace("-", "_")
     return {
@@ -2360,6 +2374,8 @@ def _normalize_input_point(row: Mapping[str, Any]) -> dict[str, Any] | None:
 def _merge_input_points(
     state: HostTargetLoopState,
     rows: Iterable[Any],
+    *,
+    target: str = "",
 ) -> int:
     merged = {
         _input_unit_key(row): dict(row)
@@ -2372,6 +2388,8 @@ def _merge_input_points(
             continue
         row = _normalize_input_point(raw)
         if row is None:
+            continue
+        if target and _origin_key(row["endpoint"]) != _origin_key(target):
             continue
         key = _input_unit_key(row)
         existing = merged.get(key)
@@ -2390,6 +2408,8 @@ def _merge_input_points(
 def _merge_discovered_endpoints(
     state: HostTargetLoopState,
     rows: Iterable[Any],
+    *,
+    target: str = "",
 ) -> int:
     merged = {
         _canonical_endpoint(row.get("endpoint")): dict(row)
@@ -2401,7 +2421,7 @@ def _merge_discovered_endpoints(
         if not isinstance(raw, Mapping):
             continue
         endpoint = _canonical_endpoint(raw.get("endpoint") or raw.get("url"))
-        if not endpoint:
+        if not endpoint or (target and _origin_key(endpoint) != _origin_key(target)):
             continue
         if endpoint not in merged:
             added += 1
@@ -2442,8 +2462,16 @@ def _record_visited_value(state: HostTargetLoopState, value: Any) -> None:
 def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any]) -> None:
     """Persist deterministic discovery fields attached by the tool adapter."""
 
-    _merge_input_points(state, result.get("discovered_input_points") or ())
-    _merge_discovered_endpoints(state, result.get("discovered_endpoints") or ())
+    _merge_input_points(
+        state,
+        result.get("discovered_input_points") or (),
+        target=state.target,
+    )
+    _merge_discovered_endpoints(
+        state,
+        result.get("discovered_endpoints") or (),
+        target=state.target,
+    )
     arguments = (
         result.get("request_arguments")
         if isinstance(result.get("request_arguments"), Mapping)
@@ -3100,8 +3128,8 @@ def validate_agent_decision_turn(
     # already carry this inventory deterministically; the model may add
     # structured surfaces it inferred from JS, API schemas or prose that the
     # parser cannot see.  Both producers land in the same durable set.
-    _merge_input_points(update, input_unit_updates)
-    _merge_discovered_endpoints(update, surface_endpoint_updates)
+    _merge_input_points(update, input_unit_updates, target=update.target)
+    _merge_discovered_endpoints(update, surface_endpoint_updates, target=update.target)
     if surface_review_updates:
         reviews = {
             (
