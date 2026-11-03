@@ -24327,14 +24327,6 @@ def _initialize_prepared_host_graph(
             record=record,
             active_store=runtime.active_store,
         )
-        _rearm_host_target_run_agent(
-            engagement_id=record.engagement_id,
-            record=record,
-            actor_id=actor_id,
-            reason=reason,
-            active_model_config_store=runtime.active_model_config_store,
-            active_store=runtime.active_store,
-        )
         _materialize_host_stage_runtime_tasks(
             engagement_id=record.engagement_id,
             run_id=record.run_id,
@@ -24360,6 +24352,17 @@ def _initialize_prepared_host_graph(
             reason=f"{reason}; release persistent Host target task after start gate",
             runtime=runtime,
             start_node="observe",
+        )
+        # Materialization can project a terminal/blocked task gate from the old
+        # checkpoint.  Re-arm last so the final durable task state is ready,
+        # rather than immediately overwriting the explicit recovery re-arm.
+        _rearm_host_target_run_agent(
+            engagement_id=record.engagement_id,
+            record=record,
+            actor_id=actor_id,
+            reason=reason,
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
         )
         return runtime.active_store.get_host_run(record.engagement_id, record.run_id)
     resume_checkpoint_id = str(record.resume_checkpoint_id or "")
