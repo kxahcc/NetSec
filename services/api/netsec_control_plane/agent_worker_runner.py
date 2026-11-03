@@ -7325,7 +7325,12 @@ def _report_task_failure(
                         "lease_id": lease_id,
                         "status": "failed",
                         "actor_id": config.actor_id,
-                        "reason": f"Agent worker failure report could not be recorded: {type(report_exc).__name__}",
+                        "reason": (
+                            f"Agent worker failed at {failure_stage}: "
+                            f"{error_type}: {error_message}; the authoritative "
+                            f"failure report was rejected ({type(report_exc).__name__}: "
+                            f"{report_exc})"
+                        ),
                         "metadata": {
                             "failure_category": "agent_worker_runtime_error",
                             "worker_report_fallback_release": True,
