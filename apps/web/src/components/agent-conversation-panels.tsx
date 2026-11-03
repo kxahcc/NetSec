@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Bubble } from "@ant-design/x";
+import Bubble from "@ant-design/x/es/bubble";
 
 import { useI18n } from "../i18n";
 import { Button, Form, Select, Space, Typography } from "antd";

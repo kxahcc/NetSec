@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { Prompts } from "@ant-design/x";
+import Prompts from "@ant-design/x/es/prompts";
 import { Skeleton } from "antd";
 
 import { Badge } from "../../components/ui";

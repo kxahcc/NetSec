@@ -1,8 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ConfigProvider, App as AntdApp, theme } from "antd";
-import { XProvider } from "@ant-design/x";
-import xEnUS from "@ant-design/x/es/locale/en_US";
-import xZhCN from "@ant-design/x/es/locale/zh_CN";
 import enUS from "antd/locale/en_US";
 import zhCN from "antd/locale/zh_CN";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -41,7 +38,6 @@ export function ProductProviders({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const antdLocale = locale === "zh-CN" ? zhCN : enUS;
-  const antXLocale = locale === "zh-CN" ? xZhCN : xEnUS;
   const antdTheme = useMemo(
     () => ({
       algorithm: theme.defaultAlgorithm,
@@ -62,13 +58,11 @@ export function ProductProviders({ children }: { children: ReactNode }) {
 
   return (
     <ConfigProvider locale={antdLocale} theme={antdTheme} button={{ autoInsertSpace: false }}>
-      <XProvider locale={antXLocale} theme={antdTheme}>
-        <AntdApp>
-          <QueryClientProvider client={queryClient}>
-            <BrowserRouter basename={routerBaseName || undefined}>{children}</BrowserRouter>
-          </QueryClientProvider>
-        </AntdApp>
-      </XProvider>
+      <AntdApp>
+        <QueryClientProvider client={queryClient}>
+          <BrowserRouter basename={routerBaseName || undefined}>{children}</BrowserRouter>
+        </QueryClientProvider>
+      </AntdApp>
     </ConfigProvider>
   );
 }
