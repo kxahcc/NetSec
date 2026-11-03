@@ -100,6 +100,12 @@ def test_unused_projection_lane_stops_looking_pending_after_the_run_ends() -> No
 def test_failed_projection_is_repaired_from_completed_real_lane() -> None:
     tasks = (
         _task(
+            "operator.web_surface.failed",
+            status="failed",
+            worker_kind="web_surface",
+            agent_role="web_asset_intelligence",
+        ),
+        _task(
             "task.web.safe_validation.eng-1",
             status="failed",
             worker_kind="safe_validation",
