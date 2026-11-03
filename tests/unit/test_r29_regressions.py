@@ -20,8 +20,10 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
 )
 from netsec_control_plane.app import (  # noqa: E402
     _reset_host_target_state_for_recovery,
+    _rearm_host_target_run_agent,
     _coerce_web_surface_service_observations,
 )
+from netsec_v2_contracts import HostRunStatus  # noqa: E402
 from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
 from netsec_control_plane.app_helpers import (  # noqa: E402
     bind_operator_test_identities_for_web_probe,
@@ -397,6 +399,55 @@ def test_host_resume_after_proof_handoff_does_not_reopen_proof_budget() -> None:
     assert saved["budget"]["max_tool_calls"] == 256
     assert saved["budget"]["proof_budget_handoff_done"] is True
     assert saved["budget"]["settlement_mode"] is True
+
+
+def test_host_resume_rearm_clears_stale_failure_blockers(monkeypatch) -> None:
+    task = SimpleNamespace(
+        task_id="task-host-run-agent",
+        status="blocked",
+        metadata={
+            "host_stage_run_agent": True,
+            "host_target_loop": True,
+            "host_target_loop_status": "failed",
+            "failure_category": "model_contract_repair_exhausted",
+        },
+        lease=SimpleNamespace(status="released"),
+        mission_id="mission-1",
+        conversation_id="conversation-1",
+        graph_run_id="graph-1",
+    )
+    captured: dict = {}
+
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *_args, **_kwargs: task,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app.emit_control_plane_event",
+        lambda _store, _engagement_id, **payload: captured.update(payload),
+    )
+
+    _rearm_host_target_run_agent(
+        engagement_id="eng-rearm",
+        record=SimpleNamespace(
+            run_id="host-rearm",
+            status=HostRunStatus.RUNNING,
+            mission_id="mission-1",
+            conversation_id="conversation-1",
+            graph_run_id="graph-1",
+        ),
+        actor_id="operator",
+        reason="resume checkpoint",
+        active_model_config_store=object(),
+        active_store=object(),
+    )
+
+    update = captured["payload"]["update"]
+    assert update["status"] == "ready"
+    assert update["blockers"] == []
+    assert update["metadata"]["host_target_loop_status"] == ""
+    assert update["metadata"]["failure_category"] == ""
+    assert update["metadata"]["reflection_required"] is False
 
 
 def test_stage1_bootstrap_uses_an_operator_registered_identity(monkeypatch) -> None:
