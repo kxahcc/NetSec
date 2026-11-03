@@ -211,6 +211,9 @@ class HostTargetPromptAssembler:
             ),
             "context_chars": len(context_message["content"]),
             "tool_count": len(self.tools),
+            "tool_schema_chars": len(
+                json.dumps(self.tools, ensure_ascii=False, sort_keys=True)
+            ),
             "tools_sha": _sha(
                 json.dumps(self.tools, ensure_ascii=False, sort_keys=True)
             ),
