@@ -810,6 +810,13 @@ class _ReactSpaStaticFiles(StaticFiles):
         # from the server, producing a dynamic-import failure on navigation.
         if path == "index.html" or not Path(path).suffix:
             response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        elif response.status_code == 200 and re.search(
+            r"-[A-Za-z0-9_-]{8,}\.(?:js|css)$",
+            Path(path).name,
+        ):
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable"
+            )
         return response
 
 def _mount_operator_console(app: FastAPI) -> None:

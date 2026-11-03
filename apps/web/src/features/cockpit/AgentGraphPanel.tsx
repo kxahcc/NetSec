@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Badge, Space, Tag, Tooltip, Typography } from "antd";
 
 import { api } from "../../api";
@@ -45,11 +45,15 @@ export function AgentGraphPanel({
   const [error, setError] = useState("");
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agentEvents, setAgentEvents] = useState<AgentEventRow[]>([]);
+  const loadInFlight = useRef(false);
+  const selectedAgentLoadInFlight = useRef(false);
 
   useEffect(() => {
     if (!engagementId) return;
     let cancelled = false;
     const load = async () => {
+      if (loadInFlight.current) return;
+      loadInFlight.current = true;
       try {
         const payload = await api.agentGraph(engagementId);
         if (!cancelled) {
@@ -58,6 +62,8 @@ export function AgentGraphPanel({
         }
       } catch (exc) {
         if (!cancelled) setError(String(exc));
+      } finally {
+        loadInFlight.current = false;
       }
     };
     load();
@@ -75,6 +81,8 @@ export function AgentGraphPanel({
     }
     let cancelled = false;
     const load = async () => {
+      if (selectedAgentLoadInFlight.current) return;
+      selectedAgentLoadInFlight.current = true;
       try {
         const payload = await api.agentGraphAgentEvents(engagementId, selectedAgentId, 30);
         if (!cancelled) {
@@ -82,6 +90,8 @@ export function AgentGraphPanel({
         }
       } catch {
         if (!cancelled) setAgentEvents([]);
+      } finally {
+        selectedAgentLoadInFlight.current = false;
       }
     };
     load();

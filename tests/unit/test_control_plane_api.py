@@ -1910,8 +1910,10 @@ def test_operator_console_root_requires_and_serves_react_build(monkeypatch) -> N
         assert "npm ci && npm run build" in missing_app.text
 
         dist = temp_dir / "react-dist"
-        dist.mkdir()
+        assets_dir = dist / "assets"
+        assets_dir.mkdir(parents=True)
         (dist / "index.html").write_text("<!doctype html><title>React Operator Console</title>", encoding="utf-8")
+        (assets_dir / "ui-Abcd1234.js").write_text("console.log('x');" + ("x" * 4096), encoding="utf-8")
         monkeypatch.setattr(app_helpers_module, "_react_console_dist", lambda: dist)
         monkeypatch.setattr(app_helpers_module, "_react_console_index", lambda: dist / "index.html")
 
@@ -1920,14 +1922,22 @@ def test_operator_console_root_requires_and_serves_react_build(monkeypatch) -> N
         react_app = react_client.get("/app/")
         react_nested_route = react_client.get("/app/skills")
         missing_asset = react_client.get("/app/assets/missing-bundle.js")
+        hashed_asset = react_client.get(
+            "/app/assets/ui-Abcd1234.js",
+            headers={"Accept-Encoding": "gzip"},
+        )
 
         assert react_root.status_code == 307
         assert react_root.headers["location"] == "/app/"
         assert react_app.status_code == 200
         assert "React Operator Console" in react_app.text
+        assert react_app.headers["cache-control"] == "no-cache, must-revalidate"
         assert react_nested_route.status_code == 200
         assert "React Operator Console" in react_nested_route.text
         assert missing_asset.status_code == 404
+        assert hashed_asset.status_code == 200
+        assert hashed_asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+        assert hashed_asset.headers["content-encoding"] == "gzip"
 
 
 def test_control_plane_api_creates_demo_engagement() -> None:
