@@ -4,10 +4,10 @@ import {
   DeleteOutlined,
   EditOutlined,
   MessageOutlined,
+  MoreOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
-import { Conversations } from "@ant-design/x";
-import { App as AntdApp, Button, Input, Space, Tooltip, Typography } from "antd";
+import { App as AntdApp, Button, Dropdown, Input, Space, Tooltip, Typography } from "antd";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
@@ -92,10 +92,6 @@ export function ConversationSidebar({
     }
     return [...byConversation.values()];
   }, [activeProjectConversations, conversations]);
-  const byId = useMemo(
-    () => new Map(catalogConversations.map((conversation) => [conversation.conversation_id, conversation])),
-    [catalogConversations],
-  );
   const branchOrdinalById = useMemo(() => buildBranchOrdinals(catalogConversations), [catalogConversations]);
   const { data: engagementsData } = useQuery({
     queryKey: netsecQueryKeys.global.engagements,
@@ -126,11 +122,12 @@ export function ConversationSidebar({
       );
       return (
         title.toLowerCase().includes(query) ||
+        (projectTitleById.get(conversation.engagement_id) || "").toLowerCase().includes(query) ||
         conversation.summary.toLowerCase().includes(query) ||
         conversation.conversation_id.toLowerCase().includes(query)
       );
     });
-  }, [L, branchOrdinalById, catalogConversations, searchText]);
+  }, [L, branchOrdinalById, catalogConversations, projectTitleById, searchText]);
   const visibleConversations = useMemo(() => {
     if (showAll || searchText.trim()) return filteredConversations;
     const recent = filteredConversations.slice(0, 24);
@@ -162,36 +159,81 @@ export function ConversationSidebar({
     showAll,
     storedEngagementId,
   ]);
-  const expandedGroups = useMemo(
-    () => [...new Set(visibleConversations.map((conversation) => conversation.engagement_id || "unassigned"))],
-    [visibleConversations],
-  );
-  const items = useMemo(
-    () =>
-      visibleConversations
-        .map((conversation) => ({
-        key: conversation.conversation_id,
-        group: conversation.engagement_id || "unassigned",
-        icon: conversation.is_branch ? <BranchesOutlined /> : <MessageOutlined />,
-        label: (
-          <Tooltip title={conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1)} placement="right">
-            <span className="conversation-sidebar-label">
-              <span className="conversation-sidebar-title">
-                <span>{compact(conversationProductTitle(conversation, L, branchOrdinalById.get(conversation.conversation_id) || 1), 42)}</span>
-                {conversation.pending_action_count > 0 ? (
-                  <i className="conversation-attention-dot" aria-label={L("generated.needsReview")} />
-                ) : null}
-              </span>
-              <small>
-                {conversationPhaseLabel(conversation, L, executionReady)}
-                {conversation.pending_action_count ? ` - ${L("generated.needsReview")}` : ""}
-              </small>
-            </span>
-          </Tooltip>
-        ),
-      })),
-    [L, branchOrdinalById, executionReady, visibleConversations],
-  );
+  const groupedConversations = useMemo(() => {
+    const groups = new Map<string, AgentConversationSummary[]>();
+    for (const conversation of visibleConversations) {
+      const key = conversation.engagement_id || "unassigned";
+      const group = groups.get(key) || [];
+      group.push(conversation);
+      groups.set(key, group);
+    }
+    return [...groups.entries()];
+  }, [visibleConversations]);
+
+  const runConversationAction = (conversation: AgentConversationSummary, key: string) => {
+    if (key === "rename") {
+      modal.confirm({
+        title: L("generated.renameConversation"),
+        content: (() => {
+          const full = conversationProductTitle(
+            conversation,
+            L,
+            branchOrdinalById.get(conversation.conversation_id) || 1,
+          );
+          const { prefix, rest } = splitStageTitle(full);
+          return (
+            <>
+              <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+                {L("generated.renamePrefixLocked")}
+              </Typography.Paragraph>
+              <Space.Compact style={{ width: "100%" }}>
+                <Input disabled value={prefix ? `${prefix} ·` : ""} style={{ width: prefix ? 92 : 0 }} />
+                <Input defaultValue={rest} maxLength={200} id="conversation-rename-input" />
+              </Space.Compact>
+            </>
+          );
+        })(),
+        okText: L("generated.confirmAction"),
+        cancelText: L("common.cancel"),
+        onOk: async () => {
+          const input = document.getElementById("conversation-rename-input") as HTMLInputElement | null;
+          const rest = input?.value?.trim();
+          if (!rest) return;
+          const full = conversationProductTitle(
+            conversation,
+            L,
+            branchOrdinalById.get(conversation.conversation_id) || 1,
+          );
+          const { prefix } = splitStageTitle(full);
+          const nextTitle = prefix ? `${prefix}${STAGE_SEPARATOR}${rest}` : rest;
+          await api.renameConversation(conversation.conversation_id, nextTitle);
+          onRenamed();
+        },
+      });
+      return;
+    }
+    if (key === "archive") {
+      modal.confirm({
+        title: L("generated.archiveThisConversation"),
+        content: L("generated.theConversationWillBeHiddenFromTheSidebarItsTestEvidenceAnd"),
+        okText: L("generated.archive"),
+        cancelText: L("generated.cancel.68f563da"),
+        okButtonProps: { danger: true },
+        onOk: () => onArchive(conversation),
+      });
+      return;
+    }
+    if (key === "delete") {
+      modal.confirm({
+        title: L("generated.deleteThisConversation"),
+        content: L("generated.deleteConversationWarning"),
+        okText: L("generated.delete"),
+        cancelText: L("generated.cancel.68f563da"),
+        okButtonProps: { danger: true },
+        onOk: () => onDelete(conversation),
+      });
+    }
+  };
 
   return (
     <section className="sidebar-conversations" aria-label={L("generated.agentConversations")}>
@@ -209,112 +251,68 @@ export function ConversationSidebar({
       />
       {catalogConversations.length ? (
         <>
-          <Conversations
-            className="product-conversations"
-            items={items}
-            activeKey={effectiveActiveConversationId || undefined}
-            creation={{
-              icon: <PlusOutlined />,
-              label: L("generated.newConversation"),
-              onClick: onCreate,
-            }}
-            groupable={{
-              collapsible: true,
-              defaultExpandedKeys: expandedGroups,
-              label: (group) =>
-                projectTitleById.get(String(group)) ||
-                (String(group) === "unassigned" ? L("generated.conversations") : L("generated.stage1")),
-            }}
-            onActiveChange={(key) => {
-              const conversation = byId.get(String(key));
-              if (conversation) onSelect(conversation);
-            }}
-            menu={(item) => ({
-              items: [
-                {
-                  key: "rename",
-                  icon: <EditOutlined />,
-                  label: L("generated.renameConversation"),
-                },
-                {
-                  key: "archive",
-                  icon: <DeleteOutlined />,
-                  danger: true,
-                  label: L("generated.archiveConversation"),
-                },
-                {
-                  key: "delete",
-                  icon: <DeleteFilled />,
-                  danger: true,
-                  label: L("generated.deleteConversation"),
-                },
-              ],
-              onClick: ({ key, domEvent }) => {
-                domEvent.stopPropagation();
-                const conversation = byId.get(String(item.key));
-                if (!conversation) return;
-                if (key === "rename") {
-                  modal.confirm({
-                    title: L("generated.renameConversation"),
-                    content: (() => {
-                      const full = conversationProductTitle(
-                        conversation,
-                        L,
-                        branchOrdinalById.get(conversation.conversation_id) || 1,
-                      );
-                      const { prefix, rest } = splitStageTitle(full);
-                      return (
-                        <>
-                          <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-                            {L("generated.renamePrefixLocked")}
-                          </Typography.Paragraph>
-                          <Space.Compact style={{ width: "100%" }}>
-                            <Input disabled value={prefix ? `${prefix} ·` : ""} style={{ width: prefix ? 92 : 0 }} />
-                            <Input defaultValue={rest} maxLength={200} id="conversation-rename-input" />
-                          </Space.Compact>
-                        </>
-                      );
-                    })(),
-                    okText: L("generated.confirmAction"),
-                    cancelText: L("common.cancel"),
-                    onOk: async () => {
-                      const input = document.getElementById("conversation-rename-input") as HTMLInputElement | null;
-                      const rest = input?.value?.trim();
-                      if (!rest) return;
-                      const full = conversationProductTitle(
-                        conversation,
-                        L,
-                        branchOrdinalById.get(conversation.conversation_id) || 1,
-                      );
-                      const { prefix } = splitStageTitle(full);
-                      const nextTitle = prefix ? `${prefix}${STAGE_SEPARATOR}${rest}` : rest;
-                      await api.renameConversation(conversation.conversation_id, nextTitle);
-                      onRenamed();
-                    },
-                  });
-                }
-                if (key === "archive") {
-                  modal.confirm({
-                    title: L("generated.archiveThisConversation"),
-                    content: L("generated.theConversationWillBeHiddenFromTheSidebarItsTestEvidenceAnd"),
-                    okText: L("generated.archive"),
-                    cancelText: L("generated.cancel.68f563da"),
-                    okButtonProps: { danger: true },
-                    onOk: () => onArchive(conversation),
-                  });
-                } else if (key === "delete") {
-                  modal.confirm({
-                    title: L("generated.deleteThisConversation"),
-                    content: L("generated.deleteConversationWarning"),
-                    okText: L("generated.delete"),
-                    cancelText: L("generated.cancel.68f563da"),
-                    okButtonProps: { danger: true },
-                    onOk: () => onDelete(conversation),
-                  });
-                }
-              },
-            })}
-          />
+          <div className="product-conversations">
+            <Button className="conversation-create" type="text" icon={<PlusOutlined />} onClick={onCreate} block>
+              {L("generated.newConversation")}
+            </Button>
+            {groupedConversations.map(([groupId, conversations]) => (
+              <div className="conversation-group" key={groupId}>
+                <div className="conversation-group-title">
+                  {projectTitleById.get(groupId) ||
+                    (groupId === "unassigned" ? L("generated.conversations") : L("generated.stage1"))}
+                </div>
+                {conversations.map((conversation) => {
+                  const title = conversationProductTitle(
+                    conversation,
+                    L,
+                    branchOrdinalById.get(conversation.conversation_id) || 1,
+                  );
+                  const active = conversation.conversation_id === effectiveActiveConversationId;
+                  return (
+                    <div className={`conversation-row ${active ? "active" : ""}`} key={conversation.conversation_id}>
+                      <button
+                        type="button"
+                        className="conversation-main"
+                        onClick={() => onSelect(conversation)}
+                        aria-current={active ? "page" : undefined}
+                      >
+                        <span className="conversation-kind">
+                          {conversation.is_branch ? <BranchesOutlined /> : <MessageOutlined />}
+                        </span>
+                        <Tooltip title={title} placement="right">
+                          <span className="conversation-sidebar-label">
+                            <span className="conversation-sidebar-title">
+                              <span>{compact(title, 42)}</span>
+                              {conversation.pending_action_count > 0 ? (
+                                <i className="conversation-attention-dot" aria-label={L("generated.needsReview")} />
+                              ) : null}
+                            </span>
+                            <small>
+                              {conversationPhaseLabel(conversation, L, executionReady)}
+                              {conversation.pending_action_count ? ` - ${L("generated.needsReview")}` : ""}
+                            </small>
+                          </span>
+                        </Tooltip>
+                      </button>
+                      <Dropdown
+                        trigger={["click"]}
+                        menu={{
+                          items: [
+                            { key: "rename", icon: <EditOutlined />, label: L("generated.renameConversation") },
+                            { key: "archive", icon: <DeleteOutlined />, danger: true, label: L("generated.archiveConversation") },
+                            { key: "delete", icon: <DeleteFilled />, danger: true, label: L("generated.deleteConversation") },
+                          ],
+                          onClick: ({ key }) => runConversationAction(conversation, key),
+                        }}
+                      >
+                        <Button type="text" size="small" icon={<MoreOutlined />} aria-label={L("ui.actions")} />
+                      </Dropdown>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
           {!searchText.trim() && !showAll && filteredConversations.length > visibleConversations.length ? (
             <Button type="link" block onClick={() => setShowAll(true)}>
               {L("common.loadMore")}

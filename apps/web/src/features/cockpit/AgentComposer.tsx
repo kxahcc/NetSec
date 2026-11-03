@@ -1,4 +1,4 @@
-import { Sender } from "@ant-design/x";
+import Sender from "@ant-design/x/es/sender";
 import { Button, Tooltip, Typography } from "antd";
 import type { ReactNode } from "react";
 

@@ -7,6 +7,12 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    // Rolldown groups are currently preloaded as a union even when a group is
+    // referenced only from a lazy route (AgentCockpit's @ant-design/x chunk was
+    // fetched by every page).  Native ESM imports still load the true static
+    // dependency graph; disabling the eager union avoids paying for route-only
+    // chunks before the user opens that route.
+    modulePreload: false,
     rolldownOptions: {
       output: {
         // Vite 8（Rolldown）：manualChunks 只是软分组兼容层，多组并存时会把 React

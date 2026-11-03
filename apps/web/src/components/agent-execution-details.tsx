@@ -1,5 +1,5 @@
 import { Alert, Button, Collapse, Descriptions, List, Space, Tag, Typography } from "antd";
-import { CodeHighlighter } from "@ant-design/x";
+import CodeHighlighter from "@ant-design/x/es/code-highlighter";
 import { ArgumentTable, ArtifactCardList, MarkdownBlock, humanizeRepairAction } from "./agent-conversation-parts";
 import type { ReactNode } from "react";
 

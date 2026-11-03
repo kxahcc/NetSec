@@ -1,6 +1,10 @@
 import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { Collapse, Descriptions, Empty, Space, Tag, Typography } from "antd";
-import { CodeHighlighter, FileCard, Sources, Think, ThoughtChain } from "@ant-design/x";
+import CodeHighlighter from "@ant-design/x/es/code-highlighter";
+import FileCard from "@ant-design/x/es/file-card";
+import Sources from "@ant-design/x/es/sources";
+import Think from "@ant-design/x/es/think";
+import ThoughtChain from "@ant-design/x/es/thought-chain";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 

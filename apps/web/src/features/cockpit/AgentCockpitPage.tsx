@@ -1,9 +1,18 @@
 import type { ComponentProps } from "react";
+import XProvider from "@ant-design/x/es/x-provider";
+import xEnUS from "@ant-design/x/es/locale/en_US";
+import xZhCN from "@ant-design/x/es/locale/zh_CN";
 
 import { AgentConversationConsole } from "../../components/agent-conversation-console";
+import { useI18n } from "../../i18n";
 
 type AgentConversationConsoleProps = ComponentProps<typeof AgentConversationConsole>;
 
 export function AgentCockpitPage(props: AgentConversationConsoleProps) {
-  return <AgentConversationConsole {...props} />;
+  const { locale } = useI18n();
+  return (
+    <XProvider locale={locale === "zh-CN" ? xZhCN : xEnUS}>
+      <AgentConversationConsole {...props} />
+    </XProvider>
+  );
 }
