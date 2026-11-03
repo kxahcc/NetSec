@@ -84,3 +84,24 @@ def test_failed_tool_output_cannot_expand_attack_surface() -> None:
     )
 
     assert found == {"discovered_endpoints": [], "discovered_input_points": []}
+
+
+def test_json_escaped_html_does_not_create_quote_shaped_surface_objects() -> None:
+    escaped = HTML.decode("utf-8").replace('"', '\\"').replace("/", "\\/")
+    found = discover_surface_observations(
+        {
+            "tool_id": "resource_read",
+            "status": "success",
+            "request_arguments": {"url": "http://target.test/index.php"},
+            "evidence_refs": ["ev-escaped"],
+            "payload": {"output": escaped},
+        },
+        target="http://target.test/",
+    )
+
+    endpoints = {row["endpoint"] for row in found["discovered_endpoints"]}
+    names = {row["name"] for row in found["discovered_input_points"]}
+
+    assert "http://target.test/vulnerabilities/upload/" in endpoints
+    assert "uploaded" in names
+    assert not any("\\" in value or '"' in value for value in endpoints | names)

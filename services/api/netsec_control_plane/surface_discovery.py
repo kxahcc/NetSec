@@ -100,8 +100,14 @@ def _same_origin(left: str, right: str) -> bool:
 
 
 def _canonical_endpoint(value: str, *, base_url: str = "") -> str:
-    text = str(value or "").strip()
+    text = str(value or "").strip().strip("\"'")
+    # Tool summaries often carry JSON-encoded HTML (``\\\"``/``\\/``).  Decode
+    # the transport escaping before URL parsing so quote fragments never become
+    # same-origin endpoints or form-field names.
+    text = text.replace('\\"', '"').replace("\\/", "/").strip("\"'")
     if not text:
+        return ""
+    if any(marker in text for marker in ("\\", "%22", '""', "''")):
         return ""
     if text.startswith("//"):
         scheme = urlparse(base_url).scheme or "http"
@@ -220,6 +226,7 @@ def discover_surface_observations(
     text = "\n".join(text_parts)[: MAX_ARTIFACT_BYTES * 2]
     if not text:
         return {"discovered_endpoints": [], "discovered_input_points": []}
+    text = text.replace('\\"', '"').replace("\\/", "/")
 
     parser = _LinkParser()
     try:
@@ -234,7 +241,7 @@ def discover_surface_observations(
     endpoints_by_url: dict[str, dict[str, Any]] = {}
     absolute_input_urls: list[str] = []
     for raw in raw_links:
-        text_value = str(raw or "").strip().rstrip(".,:;")
+        text_value = str(raw or "").strip().strip("\"'").rstrip(".,:;")
         if any(marker in text_value for marker in ("{{", "}}", "...", "${")):
             continue
         parsed = urlparse(text_value)
@@ -280,9 +287,11 @@ def discover_surface_observations(
     inputs: list[dict[str, Any]] = []
     seen_inputs: set[tuple[str, str, str, str]] = set()
     for item in inventory:
+        input_name = str(item.name or "").strip().strip("\"'")
         if (
             not item.endpoint
-            or not item.name
+            or not input_name
+            or any(marker in input_name for marker in ("\\", '"', "'"))
             or not _same_origin(item.endpoint, target)
             or item.declared_type.strip().lower() in _NON_INPUT_CONTROL_TYPES
         ):
@@ -296,7 +305,7 @@ def discover_surface_observations(
                 "endpoint": item.endpoint,
                 "method": item.method.upper(),
                 "location": item.location,
-                "name": item.name,
+                "name": input_name,
                 "declared_type": item.declared_type,
                 "required": item.required,
                 "is_token": item.is_token,
