@@ -1479,7 +1479,8 @@ def _contract_repair_correction(error: str) -> str:
             "record_state is a coverage-only settlement action. Include a bounded batch of "
             "applicability_records, surface_review_records, input_unit_updates, or "
             "surface_endpoint_updates, and do not include tools, claims, hypotheses, or "
-            "obligation updates in that turn."
+            "obligation updates in that turn. If obligations are still open, submit their "
+            "claims first; coverage records follow only after Judge terminal verdicts."
         )
     if error.startswith("execute_tools requires at least one tool call"):
         return (
@@ -3267,6 +3268,8 @@ def validate_agent_decision_turn(
     surface_endpoint_updates = list(turn.get("surface_endpoint_updates") or ())
     surface_review_updates = list(turn.get("surface_review_records") or ())
     if decision == "record_state":
+        if open_obligation_ids(update):
+            raise ValueError("record_state_requires_terminal_obligations")
         if any(
             (
                 turn.get("tool_calls"),

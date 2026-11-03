@@ -1358,6 +1358,7 @@ def test_record_state_persists_settlement_coverage_without_tools() -> None:
     state, condition = validate_agent_decision_turn(
         _state(
             turn_index=36,
+            obligations={},
             budget={
                 "max_turns": 36,
                 "settlement_mode": True,
@@ -1390,7 +1391,11 @@ def test_record_state_persists_settlement_coverage_without_tools() -> None:
 def test_record_state_rejects_mixed_tool_work() -> None:
     with pytest.raises(ValueError, match="record_state accepts coverage records only"):
         validate_agent_decision_turn(
-            _state(turn_index=36, budget={"max_turns": 36, "settlement_mode": True}),
+            _state(
+                turn_index=36,
+                obligations={},
+                budget={"max_turns": 36, "settlement_mode": True},
+            ),
             {
                 "decision": "record_state",
                 "tool_calls": [
@@ -1404,6 +1409,25 @@ def test_record_state_rejects_mixed_tool_work() -> None:
                         "name": "q",
                         "basis": ["observed"],
                         "reason": "recorded",
+                    }
+                ],
+            },
+        )
+
+
+def test_record_state_waits_for_open_obligations_to_receive_claims() -> None:
+    with pytest.raises(ValueError, match="record_state_requires_terminal_obligations"):
+        validate_agent_decision_turn(
+            _state(turn_index=36, budget={"max_turns": 36, "settlement_mode": True}),
+            {
+                "decision": "record_state",
+                "surface_review_records": [
+                    {
+                        "endpoint": "http://target.test/static",
+                        "method": "GET",
+                        "disposition": "not_applicable",
+                        "basis": ["baseline navigation"],
+                        "reason": "Static asset has no input channel.",
                     }
                 ],
             },
