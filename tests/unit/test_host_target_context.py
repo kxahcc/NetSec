@@ -69,6 +69,7 @@ def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
     assert first.segment_metrics["system_sha"] == second.segment_metrics["system_sha"]
     assert first.segment_metrics["scope_sha"] == second.segment_metrics["scope_sha"]
     assert first.segment_metrics["context_sha"] != second.segment_metrics["context_sha"]
+    assert first.segment_metrics["tool_schema_chars"] == 2
 
 
 def test_loaded_skill_guidance_is_durable_until_explicitly_unloaded() -> None:
