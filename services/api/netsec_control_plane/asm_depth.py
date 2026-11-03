@@ -1060,23 +1060,48 @@ def build_asm_depth_view(
         lane_routing = _lane_routing_from_state(state)
 
     ownership_evidence = _relation_ownership_evidence(events)
+    required_lanes = {
+        str(lane)
+        for lane in (
+            effective_plan.lanes_required
+            if effective_plan is not None
+            else (state.lanes_required if state is not None else ())
+        )
+    }
+    ownership_applies = bool(
+        required_lanes & {"domain", "org_asn", "cloud_cdn"}
+    )
     ownership = []
     for asset in assets:
         asset_id = str(getattr(asset, "asset_id", "") or "")
         refs = ownership_evidence.get(asset_id, ())
-        evidenced = bool(refs)
+        evidenced = ownership_applies and bool(refs)
         ownership.append(
             {
                 "asset_id": asset_id,
                 "value": str(getattr(asset, "value", "") or ""),
                 "asset_type": str(getattr(asset, "asset_type", "") or ""),
-                "status": "evidenced" if evidenced else "unproven",
+                "status": (
+                    "not_applicable"
+                    if not ownership_applies
+                    else "evidenced"
+                    if evidenced
+                    else "unproven"
+                ),
                 "criteria": (
-                    "DNS/CNAME/certificate relation carries an evidence reference"
+                    "direct URL/IP targets are covered by authorization and do not require a DNS/ASN ownership relation"
+                    if not ownership_applies
+                    else "DNS/CNAME/certificate relation carries an evidence reference"
                     if evidenced
                     else "no DNS/ownership/certificate relation in this run carried an evidence reference"
                 ),
-                "criteria_code": "ownership_evidenced" if evidenced else "ownership_unproven",
+                "criteria_code": (
+                    "ownership_not_applicable"
+                    if not ownership_applies
+                    else "ownership_evidenced"
+                    if evidenced
+                    else "ownership_unproven"
+                ),
                 "evidence_refs": list(refs),
             }
         )

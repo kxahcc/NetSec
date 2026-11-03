@@ -91,7 +91,15 @@ export function AsmDepthPanel({
       ),
     [view, ownershipFilter],
   );
-  const ownershipUnproven = (view?.ownership || []).filter((row) => row.status !== "evidenced").length;
+  const ownershipProven = (view?.ownership || []).filter(
+    (row) => row.status === "evidenced",
+  ).length;
+  const ownershipUnproven = (view?.ownership || []).filter(
+    (row) => row.status === "unproven",
+  ).length;
+  const ownershipNotApplicable = (view?.ownership || []).filter(
+    (row) => row.status === "not_applicable",
+  ).length;
 
   const exposureRows = useMemo(() => {
     const all = view?.exposure || [];
@@ -367,8 +375,9 @@ export function AsmDepthPanel({
           defaultOpen
           title={L("asmDepth.ownership")}
           meta={L("asmDepth.ownershipSummary", {
-            proven: view.ownership.length - ownershipUnproven,
+            proven: ownershipProven,
             unproven: ownershipUnproven,
+            notApplicable: ownershipNotApplicable,
           })}
           description={L("asmDepth.ownershipHint")}
         >
@@ -388,7 +397,9 @@ export function AsmDepthPanel({
                 <Badge tone={ownershipTone(row.status)}>
                   {row.status === "evidenced"
                     ? L("asmDepth.ownershipEvidenced")
-                    : L("asmDepth.ownershipUnproven")}
+                    : row.status === "not_applicable"
+                      ? L("asmDepth.ownershipNotApplicable")
+                      : L("asmDepth.ownershipUnproven")}
                 </Badge>{" "}
                 <span>{row.value || row.asset_type}</span>
                 <div className="muted">

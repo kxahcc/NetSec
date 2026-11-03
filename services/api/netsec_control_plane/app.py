@@ -2272,7 +2272,12 @@ def _runtime_worker_pool_recovery_recommendations(
         )
     if policy.enabled and policy.paused:
         recommendations.append("工作池已暂停；确认当前任务后从会话驾驶舱继续。")
-    blocked_or_deferred = tuple(task for task in snapshot.tasks if task.status in {"blocked", "deferred", "failed"})
+    blocked_or_deferred = tuple(
+        task
+        for task in snapshot.tasks
+        if task.status in {"blocked", "deferred", "failed"}
+        and not _task_is_projection_only(task)
+    )
     if blocked_or_deferred:
         recommendations.append(
             f"{len(blocked_or_deferred)} 个任务需要查看阻塞项、证据与修复动作后恢复。"
@@ -7603,7 +7608,16 @@ def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             # Candidates are compressed so the full confirmed list always
             # fits inside the bounded prompt context (truncation previously
             # dropped verified findings, producing reports with only two
-            # confirmed entries).
+            # confirmed entries).  Compression must still retain the evidence
+            # pointer: dropping it made the writer state that candidates had no
+            # evidence even though every row in the API carried evidence ids.
+            number_map = dossier.get("evidence_number_map") or {}
+            evidence_ids = list(item.get("evidence_ids") or ())[:12]
+            numbered = [
+                f"证据 {number_map[evidence_id]}"
+                for evidence_id in evidence_ids
+                if number_map.get(evidence_id)
+            ]
             return {
                 "序号": index,
                 "标题": str(item.get("title") or ""),
@@ -7611,6 +7625,20 @@ def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
                 "风险等级": str(item.get("risk_level") or ""),
                 "目标": str(item.get("target") or ""),
                 "参数": str(item.get("param") or ""),
+                "方法": str(item.get("method") or ""),
+                "测试方式": str(item.get("test_tool") or ""),
+                "证据引用": (
+                    "、".join(numbered)
+                    if numbered
+                    else (
+                        "、".join(
+                            f"证据 {offset}"
+                            for offset in range(1, len(evidence_ids) + 1)
+                        )
+                        if evidence_ids
+                        else "-"
+                    )
+                ),
                 "状态": status,
                 "待验证项": _report_bounded_sentences(item.get("verification_summary") or item.get("description") or "", 240),
             }

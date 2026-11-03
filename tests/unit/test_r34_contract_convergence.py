@@ -24,6 +24,9 @@ from netsec_control_plane.host_target_projection import (  # noqa: E402
     _merge_target_state_obligations,
 )
 from netsec_control_plane.input_coverage import build_input_coverage  # noqa: E402
+from netsec_control_plane.obligation_projection import (  # noqa: E402
+    host_target_obligation_projection,
+)
 from netsec_control_plane.reporting import _writer_coverage_readings  # noqa: E402
 from netsec_control_plane.recovery import _llm_usage  # noqa: E402
 from netsec_control_plane.runner_helpers import (  # noqa: E402
@@ -145,6 +148,93 @@ def test_host_recovery_usage_reads_model_call_events() -> None:
     assert usage.totals["total_tokens"] == 1100
     assert usage.totals["cached_prompt_tokens"] == 800
     assert usage.last_route["provider"] == "deepseek_official"
+
+
+def test_host_mission_obligation_projection_does_not_reuse_recon_rows() -> None:
+    session = SimpleNamespace(
+        host_run_id="host-1",
+        target="http://target/",
+        status="failed",
+        phase="validate",
+        registered_obligation_count=5,
+        open_obligation_count=5,
+        obligations=(
+            SimpleNamespace(
+                claim_id="obligation:objective:target_review",
+                claim_class="target_review",
+                claim_kind="coverage",
+                target="http://target/",
+                status="pending",
+                evidence_refs=("ev-review",),
+                missing=(),
+                reason="",
+            ),
+            SimpleNamespace(
+                claim_id="obligation:hypothesis:sqli",
+                claim_class="sqli",
+                claim_kind="finding",
+                target="http://target/item?id=1",
+                status="testing",
+                evidence_refs=("ev-sqli",),
+                missing=(),
+                reason="",
+            ),
+        ),
+    )
+
+    projection = host_target_obligation_projection(
+        session,
+        engagement_id="eng-1",
+        event_count=20,
+    )
+
+    assert projection["summary"]["obligation_total"] == 2
+    assert projection["summary"]["open_obligation_count"] == 2
+    assert projection["summary"]["by_domain"] == {"host": 2}
+    assert projection["summary"]["accepted_surface_fact_count"] == 0
+    assert projection["host_target_session"]["status"] == "failed"
+    assert {
+        row["obligation_id"] for row in projection["obligations"]
+    } == {
+        "obligation:objective:target_review",
+        "obligation:hypothesis:sqli",
+    }
+
+
+def test_candidate_report_rows_keep_their_evidence_pointer() -> None:
+    readable = control_plane_app._readable_results_dossier(
+        {
+            "project_name": "DVWA",
+            "confirmed_count": 0,
+            "candidate_count": 1,
+            "highest_risk": "medium",
+            "targets": ["http://target/"],
+            "scope": {},
+            "verified_findings": [],
+            "candidate_findings": [
+                {
+                    "title": "candidate",
+                    "category": "sqli",
+                    "risk_level": "medium",
+                    "target": "http://target/item?id=1",
+                    "param": "id",
+                    "method": "GET",
+                    "evidence_ids": ["ev-candidate"],
+                    "verification_summary": "Need a differential response.",
+                }
+            ],
+            "observations": [],
+            "judgement_rows": [],
+            "proof_channels": [],
+            "submission_rows": [],
+            "evidence_number_map": {"ev-candidate": 7},
+            "workspace_state": {},
+        }
+    )
+
+    candidate = readable["候选发现与观察"][0]
+    assert candidate["证据引用"] == "证据 7"
+    assert candidate["方法"] == "GET"
 
 
 def test_target_state_obligation_canonicalizes_ledger_alias() -> None:

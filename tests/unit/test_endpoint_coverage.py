@@ -134,6 +134,31 @@ def test_tool_output_links_are_discovered_endpoints() -> None:
     assert "http://app.test:8080/vulnerabilities/xss_d" in discovered
 
 
+def test_external_intel_links_do_not_pollute_target_coverage_or_scope() -> None:
+    event = SimpleNamespace(
+        event_type="external_mcp.tool_call_completed",
+        payload={
+            "tool_id": "external_mcp:cve:cve_by_product",
+            "summary": (
+                "References: http://www.securityfocus.com/bid/306 "
+                "http://www.securityfocus.com/archive/1/14215"
+            ),
+            "metadata": {
+                "arguments_preview": {
+                    "component": "Apache HTTP Server",
+                    "version": "2.4.25",
+                }
+            },
+        },
+    )
+
+    coverage = build_endpoint_coverage(_assessment(), events=(event,))
+
+    assert coverage["discovered_count"] == 1
+    assert coverage["probed_off_target_count"] == 0
+    assert coverage["unprobed"] == ["http://app.test:8080/"]
+
+
 def test_xml_namespace_urls_do_not_become_the_relative_link_base() -> None:
     event = SimpleNamespace(
         event_type="agent_runtime.tool_call_completed",

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from netsec_control_plane.asm_depth import (
     ASM_DEPTH_GATES,
     ASM_MAX_RUN_AGENTS,
@@ -53,6 +55,25 @@ def test_single_url_stays_direct_and_skips_asn_expansion() -> None:
     assert plan.lanes_required == ("web",)
     assert "asn_cidr_expansion" not in plan.channels_required
     assert "active_subdomain_bruteforce" not in plan.channels_required
+
+
+def test_direct_url_scope_marks_ownership_check_not_applicable() -> None:
+    plan = build_recon_plan(ScopeShape(has_url=True, amount=1))
+    asset = SimpleNamespace(
+        asset_id="asset-url",
+        asset_type="url",
+        value="http://127.0.0.1:9100/",
+    )
+
+    view = build_asm_depth_view(
+        engagement_id="eng-direct-url",
+        events=(),
+        assets=(asset,),
+        plan=plan,
+    )
+
+    assert view["ownership"][0]["status"] == "not_applicable"
+    assert view["ownership"][0]["criteria_code"] == "ownership_not_applicable"
 
 
 def test_domain_scope_forces_at_least_standard_ownership() -> None:

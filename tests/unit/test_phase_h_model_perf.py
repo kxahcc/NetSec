@@ -222,6 +222,79 @@ def test_g48_span_tree_builds_run_execution_turn_tool_chain() -> None:
     assert filter_span_tree(tree, run_id="run-other")["metrics"]["tool_count"] == 0
 
 
+def test_g48_span_tree_reads_persistent_host_turns_and_batched_tools() -> None:
+    def event(
+        event_id: str,
+        event_type: str,
+        payload: dict,
+        run_id: str = "run-host",
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            event_id=event_id,
+            event_type=event_type,
+            run_id=run_id,
+            payload=payload,
+            created_at=None,
+        )
+
+    events = (
+        event(
+            "e1",
+            "agent_runtime.model_call_completed",
+            {"execution_id": "exec-host", "turn_index": 1},
+        ),
+        event(
+            "e2",
+            "host.agent_turn.completed",
+            {"host_run_id": "run-host", "turn_index": 1},
+        ),
+        event(
+            "e3",
+            "host.tool_batch.completed",
+            {
+                "host_run_id": "run-host",
+                "turn_index": 1,
+                "recent_results": [
+                    {
+                        "call_id": "call-curl",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                    },
+                    {
+                        "call_id": "call-read",
+                        "tool_id": "resource_read",
+                        "status": "success",
+                    },
+                ],
+            },
+        ),
+        event(
+            "e4",
+            "host.tool_batch.completed",
+            {
+                "host_run_id": "run-host",
+                "turn_index": 2,
+                "recent_results": [
+                    {
+                        "call_id": "call-curl",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                    }
+                ],
+            },
+        ),
+    )
+
+    tree = build_span_tree(events)
+
+    assert tree["metrics"]["turn_count"] == 1
+    assert tree["metrics"]["tool_count"] == 2
+    assert {row["label"] for row in tree["tools"]} == {
+        "curl_http_probe",
+        "resource_read",
+    }
+
+
 def test_g49_cost_estimation_and_analytics_tool_costs() -> None:
     # deepseek-v4-pro uses the operator-reviewed config price (1.32 input + 3.96 output),
     # which takes precedence over the LiteLLM bundled cost map snapshot.
@@ -483,8 +556,7 @@ def test_g47_kali_bash_rejected_under_docker_sandbox(tmp_path, monkeypatch) -> N
     """The persistent Kali shell is intentionally not one-shot docker-wrapped:
     docker mode must reject it with an actionable message instead of silently
     losing session semantics (G47 design decision)."""
-    import os
-    from agent.core.executor import ToolExecutionError, ToolExecutor
+    from agent.core.executor import ToolExecutor
     from agent.core.models import Decision, PolicyDecision, ToolCall
     from agent.core.tool_registry import ToolRegistry
     from agent.storage.evidence import EvidenceStore

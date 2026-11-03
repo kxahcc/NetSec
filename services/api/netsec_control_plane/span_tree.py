@@ -18,6 +18,19 @@ def build_span_tree(events: tuple[Any, ...]) -> dict[str, Any]:
     executions: dict[str, dict[str, Any]] = {}
     turns: dict[str, dict[str, Any]] = {}
     tools: dict[str, dict[str, Any]] = {}
+    execution_by_run: dict[str, str] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        event_run_id = str(
+            getattr(event, "run_id", "")
+            or payload.get("host_run_id")
+            or payload.get("run_id")
+            or ""
+        )
+        event_execution_id = str(payload.get("execution_id") or "")
+        if event_run_id and event_execution_id:
+            execution_by_run[event_run_id] = event_execution_id
+    seen_host_tool_calls: set[str] = set()
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
         run_id = str(event.run_id or payload.get("run_id") or "")
@@ -39,6 +52,33 @@ def build_span_tree(events: tuple[Any, ...]) -> dict[str, Any]:
         elif run_id:
             runs[run_id]["event_ids"] = (*runs[run_id]["event_ids"], event.event_id)
             runs[run_id]["event_ids"] = runs[run_id]["event_ids"][-500:]
+
+        if str(getattr(event, "event_type", "") or "") == "host.agent_turn.completed":
+            host_run_id = str(payload.get("host_run_id") or run_id)
+            host_execution_id = execution_by_run.get(host_run_id, "")
+            host_turn_index = payload.get("turn_index")
+            host_turn_id = (
+                f"{host_execution_id or host_run_id}:turn:{host_turn_index}"
+                if host_turn_index is not None
+                else ""
+            )
+            if host_turn_id and host_turn_id not in turns:
+                turns[host_turn_id] = _span_node(
+                    span_id=host_turn_id,
+                    kind="turn",
+                    label=f"turn {host_turn_index}",
+                    parent_id=(
+                        f"exec:{host_execution_id}"
+                        if host_execution_id
+                        else f"run:{host_run_id}"
+                    ),
+                    event_ids=(event.event_id,),
+                    created_at=_iso(event),
+                    status=str(payload.get("status") or "completed"),
+                    metadata={"turn_index": host_turn_index},
+                )
+            elif host_turn_id:
+                _append_event(turns[host_turn_id], event)
 
         if execution_id:
             exec_key = f"exec:{execution_id}"
@@ -90,6 +130,52 @@ def build_span_tree(events: tuple[Any, ...]) -> dict[str, Any]:
                     tools[tool_key]["status"] = str(payload["status"])
                 if payload.get("duration_ms"):
                     tools[tool_key]["metadata"]["duration_ms"] = payload["duration_ms"]
+
+        if str(getattr(event, "event_type", "") or "") == "host.tool_batch.completed":
+            host_run_id = str(payload.get("host_run_id") or run_id)
+            host_execution_id = execution_by_run.get(host_run_id, "")
+            host_turn_index = payload.get("turn_index")
+            host_turn_id = (
+                f"{host_execution_id or host_run_id}:turn:{host_turn_index}"
+                if host_turn_index is not None
+                else ""
+            )
+            for result_index, result in enumerate(
+                payload.get("recent_results") or ()
+            ):
+                if not isinstance(result, dict):
+                    continue
+                host_tool_id = str(result.get("tool_id") or "")
+                host_call_id = str(result.get("call_id") or "")
+                if not host_tool_id or not host_call_id:
+                    continue
+                if host_call_id in seen_host_tool_calls:
+                    continue
+                seen_host_tool_calls.add(host_call_id)
+                tool_key = (
+                    f"{host_turn_id or host_execution_id or host_run_id}:"
+                    f"tool:{host_call_id}"
+                )
+                tools[tool_key] = _span_node(
+                    span_id=tool_key,
+                    kind="tool",
+                    label=host_tool_id,
+                    parent_id=(
+                        host_turn_id
+                        or (
+                            f"exec:{host_execution_id}"
+                            if host_execution_id
+                            else f"run:{host_run_id}"
+                        )
+                    ),
+                    event_ids=(event.event_id,),
+                    created_at=_iso(event),
+                    status=str(result.get("status") or ""),
+                    metadata={
+                        "tool_id": host_tool_id,
+                        "call_index": result_index,
+                    },
+                )
 
     return {
         "schema_version": SPAN_TREE_SCHEMA_VERSION,

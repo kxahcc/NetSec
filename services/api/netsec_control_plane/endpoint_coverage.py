@@ -213,6 +213,15 @@ def discovered_endpoints(assessment: Any, events: Iterable[Any] = ()) -> dict[st
         origin = _origin_of(candidate)
         if origin:
             break
+    if origin:
+        # External-intelligence connectors can return their own web links in
+        # CVE evidence.  Those links are not target endpoints and must not enter
+        # the target obligation ledger.
+        observed_from_events = {
+            canonical: value
+            for canonical, value in observed_from_events.items()
+            if _origin_of(value) == origin
+        }
     found: dict[str, str] = {}
 
     def _add(value: str) -> None:
@@ -375,6 +384,15 @@ def build_endpoint_coverage(assessment: Any, events: Iterable[Any] = ()) -> dict
         for endpoint in probed
         if not origins or any(_is_same_host(endpoint, origin) for origin in origins)
     }
+    off_target_probed = {
+        endpoint
+        for endpoint in probed
+        if endpoint not in in_scope_probed
+        and any(
+            not tool_id.startswith(("external_mcp:", "knowledge_"))
+            for tool_id in probed.get(endpoint, ())
+        )
+    }
     target_probed = {endpoint for endpoint in in_scope_probed if endpoint in discovered}
     unprobed = sorted(endpoint for endpoint in in_scope_discovered if endpoint not in probed)
     unprobed_display = [discovered[endpoint] for endpoint in unprobed]
@@ -383,7 +401,7 @@ def build_endpoint_coverage(assessment: Any, events: Iterable[Any] = ()) -> dict
         "discovered_count": len(in_scope_discovered),
         "probed_count": len(target_probed),
         "unprobed_count": len(unprobed_display),
-        "probed_off_target_count": len(probed) - len(in_scope_probed),
+        "probed_off_target_count": len(off_target_probed),
         "unprobed": unprobed_display,
         "unprobed_limited": unprobed_display[:MAX_UNPROBED_LISTED],
         "unprobed_truncated": max(0, len(unprobed_display) - MAX_UNPROBED_LISTED),

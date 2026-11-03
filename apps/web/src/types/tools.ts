@@ -227,7 +227,7 @@ export interface AsmDepthOwnershipView {
   asset_id: string;
   value: string;
   asset_type: string;
-  status: "evidenced" | "unproven";
+  status: "evidenced" | "unproven" | "not_applicable";
   criteria: string;
   criteria_code?: string;
   evidence_refs: string[];

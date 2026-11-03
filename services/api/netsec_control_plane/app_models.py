@@ -1417,7 +1417,7 @@ class AsmDepthOwnershipView(BaseModel):
     asset_id: str
     value: str = ""
     asset_type: str = ""
-    status: Literal["evidenced", "unproven"] = "unproven"
+    status: Literal["evidenced", "unproven", "not_applicable"] = "unproven"
     criteria: str = ""
     criteria_code: str = ""
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)

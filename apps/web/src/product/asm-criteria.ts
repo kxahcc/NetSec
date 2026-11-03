@@ -27,6 +27,7 @@ export const ASM_CRITERIA_CODES: readonly string[] = [
   "version_cve_match",
   "ownership_evidenced",
   "ownership_unproven",
+  "ownership_not_applicable",
 ];
 
 /** The criterion code the panel falls back to when a code has no copy of its own. */
