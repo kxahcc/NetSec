@@ -465,6 +465,12 @@ class HostTargetLoopRunner:
             for result in update.recent_results[-_MAX_RECENT_RESULTS:]
         ]
         update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
+        # The proof budget and settlement budget are separate by design.  If
+        # the final proving turn ends with tool work (the common path when a
+        # large validation batch was launched), transition here before routing
+        # so the next model turn can submit Judge-ready claims or finish with
+        # coverage dispositions instead of terminating at max_turns.
+        self._enter_settlement_after_proof_budget(update)
         _synchronize_coverage_guidance(update)
         update.evidence_refs = list(
             dict.fromkeys(
@@ -796,6 +802,22 @@ class HostTargetLoopRunner:
         if state.turn_index >= self._effective_turn_limit(state) and not state.loop_condition:
             return "budget_exhausted"
         return AGENT_TURN
+
+    def _enter_settlement_after_proof_budget(
+        self,
+        state: HostTargetLoopState,
+    ) -> None:
+        if bool(state.budget.get("settlement_mode")):
+            return
+        proof_limit = _non_negative_int(state.budget.get("max_turns"))
+        if (
+            not proof_limit
+            or _non_negative_int(state.turn_index) < proof_limit
+            or self.max_settlement_turns <= 0
+        ):
+            return
+        state.budget["settlement_mode"] = True
+        state.budget["max_settlement_turns"] = self.max_settlement_turns
 
     def _effective_turn_limit(self, state: HostTargetLoopState) -> int:
         if bool(state.budget.get("settlement_mode")):

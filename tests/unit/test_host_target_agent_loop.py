@@ -2036,6 +2036,75 @@ def test_claim_settlement_gets_turns_after_the_proving_budget() -> None:
     assert result.state.budget["settlement_mode"] is True
 
 
+def test_tool_work_at_proof_budget_automatically_enters_settlement() -> None:
+    model_states: list[HostTargetLoopState] = []
+    model_turns = iter(
+        (
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+                ],
+            },
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/next"}}
+                ],
+            },
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:custom",
+                        "evidence_refs": ["ev-proof"],
+                    }
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+
+    def model_turn(state: HostTargetLoopState) -> dict:
+        model_states.append(state.model_copy(deep=True))
+        return next(model_turns)
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: ({"status": "completed"},),
+        verify_claims=lambda _claims, _state: (
+            {
+                "obligation_id": "obligation:custom",
+                "status": "accepted",
+                "evidence_refs": ["ev-proof"],
+                "reason": "Bound proof accepted.",
+            },
+        ),
+        max_turns=2,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(
+        _state(
+            budget={"max_turns": 2, "max_settlement_turns": 2},
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "pending",
+                    "evidence_refs": ["ev-proof"],
+                }
+            }
+        )
+    )
+
+    assert result.status == "finished"
+    assert len(model_states) == 4
+    assert model_states[1].budget.get("settlement_mode") is not True
+    assert model_states[2].budget["settlement_mode"] is True
+    assert model_states[2].turn_index == 2
+    assert result.state.turn_index == 4
+
+
 def test_shadow_runner_enforces_session_tool_budget_before_another_tool_batch() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {
