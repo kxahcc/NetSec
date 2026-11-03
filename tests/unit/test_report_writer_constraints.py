@@ -375,6 +375,32 @@ def test_large_report_is_composed_from_bounded_section_and_row_calls() -> None:
     assert len(provider.calls) == 11
 
 
+def test_confirmed_finding_rejects_risk_label_in_cvss_vector_slot() -> None:
+    class _RiskLabelAsVectorProvider(_BatchedSchemaProvider):
+        def chat(self, messages, temperature=0.1):  # noqa: ANN001
+            result = super().chat(messages, temperature=temperature)
+            content = str(result.message.get("content") or "")
+            if "CVSS:3.1/" in content:
+                result.message["content"] = content.replace(
+                    "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                    "中",
+                )
+            return result
+
+    provider = _RiskLabelAsVectorProvider()
+    with pytest.raises(ValueError) as excinfo:
+        _report_writer_full_markdown(
+            provider,
+            _dossier(confirmed=1, candidates=4, observations=1),
+            "results",
+            "zh-CN",
+            output_token_limit=16384,
+        )
+
+    assert "括号内不能写风险等级" in str(excinfo.value)
+    assert len(provider.calls) >= 3
+
+
 def test_exhausted_one_shot_switches_to_batches_without_repeating_the_prompt() -> None:
     provider = _BatchedSchemaProvider(exhaust_first_completion=True)
 

@@ -9435,7 +9435,10 @@ def _report_writer_full_markdown(
         # CVSS 3.1 vector shape check: the metric sequence must be legal so an
         # internally inconsistent vector (e.g. a 3.0 vector or a malformed
         # metric) is fed back for correction instead of silently accepted.
-        for _vector_text in _re.findall(r"CVSS[^:：]*[:：]\s*\d+(?:\.\d+)?\s*[（(]([^;；)）]*)[）)]", markdown):
+        for _vector_text in _re.findall(
+            r"CVSS[^:：]*[:：]\s*\d+(?:\.\d+)?\s*[（(]\s*`?(CVSS:3\.1/[^;；`()）]*)",
+            markdown,
+        ):
             _vector_text = _vector_text.strip()
             if _vector_text and not _valid_cvss31_vector(_vector_text):
                 raise ValueError(
@@ -9634,6 +9637,26 @@ def _report_writer_full_markdown(
                 title = re.sub(r"^####\s+\S+\s*", "", first_line).strip()
                 if not title:
                     raise ValueError("发现标题不能为空")
+                if verified:
+                    cvss_line = re.search(
+                        r"^- \*\*CVSS 3\.1\*\*[：:]\s*(.+)$",
+                        entry,
+                        flags=re.MULTILINE,
+                    )
+                    cvss_value = (
+                        cvss_line.group(1).strip().strip("`")
+                        if cvss_line is not None
+                        else ""
+                    )
+                    if not re.search(
+                        r"^\d+(?:\.\d+)?\s*[（(]\s*`?CVSS:3\.1/",
+                        cvss_value,
+                    ):
+                        raise ValueError(
+                            "确认发现的 **CVSS 3.1** 字段必须写成 "
+                            "`7.5 (CVSS:3.1/AV:N/...)`；括号内不能写风险等级"
+                            f"（当前为：{cvss_value or '<empty>'}）"
+                        )
                 rendered.append(
                     f"#### {start_number + offset}. {title}\n{remainder.strip()}"
                 )
@@ -9664,6 +9687,7 @@ def _report_writer_full_markdown(
             ),
             facts={"待写发现": rows},
             validator=_validate_entries,
+            attempts=3 if verified else 2,
         )
 
     def _batched_markdown() -> str:
