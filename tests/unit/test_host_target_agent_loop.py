@@ -1328,6 +1328,28 @@ def test_contract_repair_explains_the_non_tool_terminal_paths() -> None:
     assert "empty tool batch" in correction
 
 
+def test_settlement_after_proof_budget_refuses_more_tools() -> None:
+    state = _state(
+        turn_index=36,
+        budget={"max_turns": 36, "settlement_mode": True, "max_settlement_turns": 4},
+    )
+
+    with pytest.raises(ValueError, match="settlement_proof_budget_exhausted"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+                ],
+            },
+        )
+
+    correction = _contract_repair_correction("settlement_proof_budget_exhausted")
+    assert "Stop opening new probes" in correction
+    assert "Submit claims" in correction
+
+
 def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() -> None:
     state, _condition = validate_agent_decision_turn(
         _state(

@@ -1418,6 +1418,13 @@ def _contract_repair_correction(error: str) -> str:
             "or use finish and include applicability_records/surface_review_records for "
             "any coverage dispositions. Do not emit an empty tool batch."
         )
+    if error.startswith("settlement_proof_budget_exhausted"):
+        return (
+            "The proof-turn budget is exhausted. Stop opening new probes. Submit claims "
+            "from evidence already read, or use finish with evidence-backed applicability "
+            "and surface dispositions. A Judge may still return needs_evidence and the "
+            "bounded settlement turns will be used to repair that claim."
+        )
     if "artifact_not_read" in error:
         return (
             "Read every cited artifact with resource_read, then submit the "
@@ -3153,6 +3160,14 @@ def validate_agent_decision_turn(
     # grow quadratically and caused 20 compactions in r36; it is intentionally
     # not part of the append-only decision/tool transcript.
     update.turn_index += 1
+    proof_turn_limit = _non_negative_int(state.budget.get("max_turns"))
+    if (
+        decision == "execute_tools"
+        and bool(state.budget.get("settlement_mode"))
+        and proof_turn_limit
+        and _non_negative_int(state.turn_index) >= proof_turn_limit
+    ):
+        raise ValueError("settlement_proof_budget_exhausted")
     proposed_phase = str(
         turn.get("phase_label") or update.phase_label
     ).strip().lower()
