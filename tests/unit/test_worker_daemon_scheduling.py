@@ -70,6 +70,30 @@ def test_idle_daemon_reports_free_slots_from_capacity(tmp_path):
     assert daemon._in_flight_worker_count() == 0
 
 
+def test_idle_projection_daemon_does_not_report_zero_capacity(tmp_path):
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    class _ProjectionClient:
+        def get_json(self, path: str) -> dict:
+            return {"engagements": []}
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://control-plane",
+            execution_mode="projection",
+            max_parallel_tasks_per_engagement=4,
+            agent_runtime_config_path=str(tmp_path / "agent-runtime.json"),
+        )
+    )
+
+    daemon._poll_once(_ProjectionClient())
+
+    assert daemon._state_value("free_slots") == 4
+
+
 def test_disabled_or_paused_pool_without_running_host_is_not_poll_demand():
     """Old stage2_handoff rows must not delay live work when their pool is off."""
 

@@ -716,6 +716,18 @@ class AgentWorkerDaemon:
 
     def _poll_once(self, client: UrlLibJsonHttpClient) -> None:
         if self.config.execution_mode == "projection":
+            (
+                _poll_max_tasks,
+                poll_max_parallel,
+                _poll_max_turns,
+                _poll_max_total_turns,
+            ) = load_agent_runtime_limits(
+                self.config.agent_runtime_config_path,
+                fallback_max_tasks=self.config.max_tasks_per_engagement,
+                fallback_max_parallel=self.config.max_parallel_tasks_per_engagement,
+                fallback_max_turns=self.config.max_turns_per_task,
+                fallback_max_total_turns=self.config.max_total_turns_per_task,
+            )
             engagements_payload = client.get_json("/engagements?daemon=1")
             engagements = (
                 engagements_payload.get("engagements")
@@ -735,7 +747,10 @@ class AgentWorkerDaemon:
                 active_engagement_id="",
                 claimed_task_ids=(),
                 has_ready=False,
-                free_slots=0,
+                free_slots=max(
+                    0,
+                    poll_max_parallel - self._in_flight_worker_count(),
+                ),
             )
             return
         # The scheduler only needs the model availability bit. Calling the
