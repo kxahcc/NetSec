@@ -2157,7 +2157,10 @@ def test_tool_work_at_proof_budget_automatically_enters_settlement() -> None:
     assert len(model_states) == 4
     assert model_states[1].budget.get("settlement_mode") is not True
     assert model_states[2].budget["settlement_mode"] is True
+    assert model_states[2].budget["proof_budget_handoff_done"] is True
     assert model_states[2].turn_index == 2
+    assert len(model_states[2].transcript) == 1
+    assert "settlement_handoff" in model_states[2].transcript[0]["content"]
     assert result.state.turn_index == 4
 
 
@@ -2215,6 +2218,7 @@ def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
 
     assert result.status == "finished"
     assert model_states[2].budget["settlement_mode"] is True
+    assert model_states[2].budget["proof_budget_handoff_done"] is True
     assert result.state.turn_index == 4
     assert result.state.surface_review_records[0]["endpoint"] == "http://target.test/static"
 

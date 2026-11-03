@@ -807,8 +807,6 @@ class HostTargetLoopRunner:
         self,
         state: HostTargetLoopState,
     ) -> None:
-        if bool(state.budget.get("settlement_mode")):
-            return
         proof_limit = _non_negative_int(state.budget.get("max_turns"))
         if (
             not proof_limit
@@ -816,8 +814,51 @@ class HostTargetLoopRunner:
             or self.max_settlement_turns <= 0
         ):
             return
-        state.budget["settlement_mode"] = True
-        state.budget["max_settlement_turns"] = self.max_settlement_turns
+        if not bool(state.budget.get("settlement_mode")):
+            state.budget["settlement_mode"] = True
+            state.budget["max_settlement_turns"] = self.max_settlement_turns
+        if bool(state.budget.get("proof_budget_handoff_done")):
+            return
+        # Proof and closure are different jobs.  Keeping the full proof-loop
+        # transcript made models repeat execute_tools from an outdated action
+        # pattern even after provider tools were removed.  Typed target state,
+        # evidence references, report fields and coverage gaps are the durable
+        # memory needed for closure; old tool chatter is not.
+        previous_messages = len(state.transcript)
+        state.transcript = [
+            {
+                "role": "user",
+                "content": json.dumps(
+                    redact_secrets({
+                        "kind": "settlement_handoff",
+                        "reason": "proof_turn_budget_exhausted",
+                        "instruction": (
+                            "Target tools are closed and unavailable. Do not return "
+                            "decision=execute_tools. Submit Judge-ready claims from the "
+                            "already recorded evidence, persist coverage records in bounded "
+                            "record_state turns, and finish on a later settlement turn."
+                        ),
+                        "allowed_decisions": [
+                            "submit_claims",
+                            "record_state",
+                            "finish",
+                        ],
+                        "prior_transcript_messages_dropped": previous_messages,
+                    }),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        ]
+        state.phase_label = "close"
+        state.budget["proof_budget_handoff_done"] = True
+        state.context_metrics.append(
+            {
+                "kind": "settlement_transcript_handoff",
+                "prior_transcript_messages": previous_messages,
+                "remaining_transcript_messages": len(state.transcript),
+            }
+        )
 
     def _effective_turn_limit(self, state: HostTargetLoopState) -> int:
         if bool(state.budget.get("settlement_mode")):
