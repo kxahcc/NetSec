@@ -266,6 +266,7 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         "request": (
             "请为每个输入单元给出 applicability_records（字段：endpoint/method/location/name、"
             "classes、basis（引用的观察事实或证据 ref）、narrowed（如需收窄）、reason）。"
+            "classes 与 narrowed 都必须是精确类 code 数组；narrowed 不能写 true/false。"
             "收窄必须写出观察事实（如无回显/无 sink/认证态一致），否则视为未判读。"
         ),
         "input_point_count": len(input_points),
