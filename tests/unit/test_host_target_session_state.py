@@ -92,6 +92,29 @@ def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None
     assert state.target_state["service_findings"] == [{"service": "http"}]
 
 
+def test_chinese_operator_classes_become_completion_obligations() -> None:
+    host_run = _host_run()
+    host_run.handoff.scope_snapshot.objectives = (
+        "覆盖 SQLi、命令注入、文件上传、文件包含、XSS、CSRF 等适用类别。"
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+
+    classes = {
+        str(row.get("claim_class") or "")
+        for row in state.obligations.values()
+    }
+    assert {
+        "sqli",
+        "command_injection",
+        "file_upload",
+        "path_traversal",
+        "xss",
+        "csrf",
+    } <= classes
+    assert state.objective_scope["explicit"] is True
+
+
 def test_asm_candidate_surfaces_do_not_auto_open_proof_obligations() -> None:
     host_run = _host_run()
     host_run.handoff.hypotheses = (
