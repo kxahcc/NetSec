@@ -48,7 +48,7 @@ from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
 from .tool_capabilities import resident_core_tool_ids
 
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
-_HOST_TARGET_PROOF_TURN_FLOOR = 36
+_HOST_TARGET_PROOF_TURN_FLOOR = 48
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
 _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     {
@@ -82,10 +82,10 @@ def _host_target_turn_budget(value: Any, *, fallback: Any) -> int:
     """Give a persistent target session its proof budget without shrinking.
 
     The generic task limit was 24/32 turns and measured too short once a Host
-    session had six live hypotheses plus real evidence reads. Thirty-six proof
-    turns plus the Runner's four settlement turns keeps the full session at the
-    acceptance ceiling of forty while preventing pre-claim recovery from being
-    immediately exhausted.
+    session had six live hypotheses plus real evidence reads. Forty-eight proof
+    turns leave room to test each operator objective and model-added hypothesis,
+    while the Runner's separate ten-turn closure window handles claims, bounded
+    repair and reporting without reopening proof.
     """
 
     try:

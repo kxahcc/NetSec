@@ -39,8 +39,9 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
 
 
 def test_host_proof_turn_budget_keeps_the_acceptance_floor() -> None:
-    assert host_target_worker._host_target_turn_budget(24, fallback=24) == 36
-    assert host_target_worker._host_target_turn_budget(40, fallback=24) == 40
+    assert host_target_worker._host_target_turn_budget(24, fallback=24) == 48
+    assert host_target_worker._host_target_turn_budget(40, fallback=24) == 48
+    assert host_target_worker._host_target_turn_budget(60, fallback=24) == 60
 
 
 class _Client:
