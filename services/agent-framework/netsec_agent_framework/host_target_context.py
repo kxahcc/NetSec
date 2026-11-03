@@ -59,6 +59,9 @@ _SYSTEM_POLICY = (
     "before it can support an accepted claim. When an artifact needs more detail, call "
     "resource_read on its artifact URI; do not prepend the workspace root or use a shell "
     "command to reread evidence paths. "
+    "After tool_search, treat capability_shortlist as executable options: call tool_detail "
+    "for the chosen tool_id, then tool_call with that exact id; do not fall back to curl or "
+    "kali_bash merely because the dynamic-dispatch step looks unfamiliar. "
     "After establishing authentication, re-enumerate the authenticated navigation, "
     "forms, parameters and reachable modules before treating the target review as complete. "
     "The platform automatically merges same-origin links/forms from tool bytes into input_points "
@@ -433,6 +436,18 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             list(state.loaded_skills.values())[-2:],
             max_string=2_000,
             max_items=8,
+        ),
+        "capability_shortlist": _bounded_json_value(
+            sorted(
+                state.tool_shortlist,
+                key=lambda row: (
+                    int(row.get("used_count") or 0) > 0,
+                    -int(row.get("discovered_turn") or 0),
+                    str(row.get("tool_id") or ""),
+                ),
+            )[:8],
+            max_string=220,
+            max_items=12,
         ),
         "source_usage": _bounded_json_value(
             state.source_usage[-4:],

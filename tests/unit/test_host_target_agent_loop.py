@@ -26,6 +26,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     unreviewed_applicability_units,
     unvisited_surface_endpoints,
     validate_agent_decision_turn,
+    _merge_tool_shortlist,
     _contract_repair_correction,
 )
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
@@ -483,6 +484,67 @@ def test_tool_result_surface_inventory_is_merged_in_one_turn() -> None:
     )
     assert result.state.coverage_gaps["unreviewed_unit_count"] == 1
     assert result.state.coverage_gaps["unvisited_endpoint_count"] == 1
+
+
+def test_tool_search_result_rows_are_visible_to_the_agent() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-search",
+                    "tool_id": "tool_search",
+                    "arguments": {"query": "parameter discovery"},
+                }
+            ],
+        },
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-search",
+                "tool_id": "tool_search",
+                "status": "success",
+                "summary": "Tool Runtime search returned 1 capability result.",
+                "payload": {
+                    "type": "tool_search_result",
+                    "query": "parameter discovery",
+                    "results": [
+                        {
+                            "tool_id": "arjun_parameter_discovery",
+                            "purpose": "Discover hidden HTTP parameters.",
+                            "capabilities": ["parameter_discovery"],
+                            "schema": "tool_detail",
+                        }
+                    ],
+                },
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=1,
+    )
+
+    result = runner.run(_state(obligations={}))
+    tool_message = next(
+        row for row in result.state.transcript if row.get("role") == "tool"
+    )
+
+    assert "arjun_parameter_discovery" in tool_message["content"]
+    assert "Discover hidden HTTP parameters" in tool_message["content"]
+    assert result.state.tool_shortlist[0]["tool_id"] == "arjun_parameter_discovery"
+    context = json.loads(
+        HostTargetPromptAssembler()(result.state).context_message["content"]
+    )
+    assert context["capability_shortlist"][0]["tool_id"] == (
+        "arjun_parameter_discovery"
+    )
+
+    _merge_tool_shortlist(
+        result.state,
+        {
+            "tool_id": "arjun_parameter_discovery",
+            "status": "success",
+        },
+    )
+    assert result.state.tool_shortlist[0]["used_count"] == 1
 
 
 def test_model_can_add_a_structured_surface_the_parser_cannot_see() -> None:

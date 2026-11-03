@@ -93,3 +93,34 @@ def test_the_search_count_travels_with_the_usage_count() -> None:
     assert searched["tool_discovery_search_count"] == 1
     assert searched["tools_used_from_search_count"] == 0
     assert searched["tools_used_from_search_ratio"] == 0.0
+
+
+def test_host_shortlist_keeps_search_usage_readable_after_compaction() -> None:
+    event = SimpleNamespace(
+        event_type="host.tool_batch.completed",
+        payload={
+            "recent_results": [
+                {"tool_id": "tool_search", "status": "success"},
+                {"tool_id": "arjun_parameter_discovery", "status": "success"},
+            ],
+            "tool_shortlist": [
+                {
+                    "tool_id": "arjun_parameter_discovery",
+                    "discovered_turn": 4,
+                    "used_count": 2,
+                },
+                {
+                    "tool_id": "ffuf_content_discovery",
+                    "discovered_turn": 4,
+                    "used_count": 0,
+                },
+            ],
+        },
+    )
+
+    readout = summarize_tool_discovery_usage((event,))
+
+    assert readout["tool_discovery_search_count"] == 1
+    assert readout["tool_call_count"] == 1
+    assert readout["tools_used_from_search"] == ("arjun_parameter_discovery",)
+    assert readout["tools_used_from_search_count"] == 2

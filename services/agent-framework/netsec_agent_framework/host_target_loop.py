@@ -65,6 +65,7 @@ _MAX_SUBAGENT_MESSAGES = 128
 _MAX_EVIDENCE_INDEX = 512
 _MAX_INPUT_POINTS = 256
 _MAX_DISCOVERED_ENDPOINTS = 256
+_MAX_TOOL_SHORTLIST = 32
 _MAX_LOADED_SKILLS = 4
 _MAX_LOADED_SKILL_GUIDANCE_CHARS = 6_000
 _MAX_SOURCE_USAGE_ROWS = 64
@@ -87,7 +88,11 @@ _MODEL_OUTPUT_TOOL_LIMITS = {
     "resource_read": 12_000,
     "run_history_search": 8_000,
     "prompt_get": 8_000,
+    "tool_search": 8_000,
     "tool_detail": 8_000,
+    "skill_search": 8_000,
+    "skill_suggest": 8_000,
+    "skill_chain": 8_000,
 }
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
@@ -118,6 +123,10 @@ class HostTargetLoopState(BaseModel):
     discovered_endpoints: list[dict[str, Any]] = Field(default_factory=list)
     visited_endpoints: list[str] = Field(default_factory=list)
     surface_review_records: list[dict[str, Any]] = Field(default_factory=list)
+    #: Tools surfaced by tool_search and not yet exercised.  This is a durable
+    #: cache of the discovery result, so transcript compaction cannot turn a
+    #: successful search back into "no specialist tool was available".
+    tool_shortlist: list[dict[str, Any]] = Field(default_factory=list)
     recent_results: list[dict[str, Any]] = Field(default_factory=list)
     memory: list[dict[str, Any]] = Field(default_factory=list)
     project_memory: list[dict[str, Any]] = Field(default_factory=list)
@@ -410,6 +419,7 @@ class HostTargetLoopRunner:
             update.transcript.append(_tool_transcript_message(result))
             _merge_subagent_result(update, result)
             _merge_capability_result(update, result)
+            _merge_tool_shortlist(update, result)
             _merge_target_observations(update, result)
             _merge_observed_surface(update, result)
         update.recent_results = [
@@ -1715,6 +1725,79 @@ def _merge_capability_result(
         state.loaded_skills = dict(
             list(state.loaded_skills.items())[-_MAX_LOADED_SKILLS:]
         )
+
+
+def _result_payload_mapping(result: Mapping[str, Any]) -> dict[str, Any]:
+    payload = result.get("payload")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            return {}
+    if not isinstance(payload, Mapping):
+        return {}
+    for key in ("result", "json_value", "payload"):
+        nested = payload.get(key)
+        if isinstance(nested, Mapping):
+            return dict(nested)
+    return dict(payload)
+
+
+def _merge_tool_shortlist(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    """Keep discovered capabilities durable after their result leaves context."""
+
+    if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+        return
+    tool_id = str(result.get("tool_id") or "").strip()
+    if tool_id == "tool_search":
+        payload = _result_payload_mapping(result)
+        rows = payload.get("results")
+        if not isinstance(rows, list):
+            return
+        existing = {
+            str(row.get("tool_id") or ""): dict(row)
+            for row in state.tool_shortlist
+            if isinstance(row, Mapping) and str(row.get("tool_id") or "")
+        }
+        for raw in rows[:24]:
+            if not isinstance(raw, Mapping):
+                continue
+            discovered_id = str(raw.get("tool_id") or "").strip()
+            if not discovered_id:
+                continue
+            prior = existing.get(discovered_id, {})
+            existing[discovered_id] = {
+                **prior,
+                "tool_id": discovered_id,
+                "purpose": _bounded_text(raw.get("purpose") or raw.get("title") or "", limit=240),
+                "tool_group": _bounded_text(raw.get("tool_group") or "", limit=100),
+                "risk_level": _bounded_text(raw.get("risk_level") or "", limit=60),
+                "capabilities": _string_values(raw.get("capabilities"))[:12],
+                "preconditions": _string_values(raw.get("preconditions"))[:8],
+                "evidence_shapes": _string_values(raw.get("evidence_shapes"))[:8],
+                "auth_requirement": _bounded_text(raw.get("auth_requirement") or "", limit=80),
+                "callable": bool(raw.get("callable", True)),
+                "query": _bounded_text(payload.get("query") or "", limit=240),
+                "discovered_turn": int(state.turn_index),
+                "used_count": int(prior.get("used_count") or 0),
+                "last_used_turn": int(prior.get("last_used_turn") or 0),
+            }
+        state.tool_shortlist = sorted(
+            existing.values(),
+            key=lambda row: (int(row.get("discovered_turn") or 0), str(row.get("tool_id") or "")),
+            reverse=True,
+        )[:_MAX_TOOL_SHORTLIST]
+        return
+    if tool_id in {"tool_detail", "tool_call", ""}:
+        return
+    for row in state.tool_shortlist:
+        if str(row.get("tool_id") or "") != tool_id:
+            continue
+        row["used_count"] = int(row.get("used_count") or 0) + 1
+        row["last_used_turn"] = int(state.turn_index)
 
 
 def _tool_payload_document(payload: Any) -> dict[str, Any]:
