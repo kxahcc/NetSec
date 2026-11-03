@@ -16501,6 +16501,58 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
+def _reconcile_interrupted_report_writer_tasks(*, runtime: Any) -> None:
+    """Close direct writer tasks whose in-process thread died on restart."""
+
+    for engagement in runtime.active_store.list_engagements():
+        engagement_id = str(getattr(engagement, "engagement_id", "") or "")
+        if not engagement_id:
+            continue
+        try:
+            snapshot = current_engagement_agent_runtime(
+                engagement_id,
+                lightweight=True,
+                active_model_config_store=runtime.active_model_config_store,
+                active_store=runtime.active_store,
+            )
+        except Exception as exc:  # noqa: BLE001 - startup reconciliation is best effort
+            print(
+                f"[report-writer] startup reconciliation failed for {engagement_id}: "
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
+            continue
+        for task in snapshot.tasks:
+            metadata = task.metadata if isinstance(task.metadata, dict) else {}
+            if (
+                str(task.worker_kind or "") != "report_writer"
+                or str(task.status or "") != "running"
+                or not bool(metadata.get("report_writer_direct_launch"))
+            ):
+                continue
+            emit_control_plane_event(
+                runtime.active_store,
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor="system",
+                payload={
+                    "task_id": task.task_id,
+                    "update": {
+                        "status": "deferred",
+                        "next_action": "retry_report_writer_after_restart",
+                        "blockers": ["report_writer_process_interrupted"],
+                        "metadata": {
+                            "report_writer_completed": False,
+                            "report_writer_status": "process_interrupted",
+                            "retryable": True,
+                        },
+                    },
+                },
+            )
+            with runtime.report_writer_single_flight_guard:
+                _report_writer_watermarks.pop(engagement_id, None)
+
+
 #: engagement id -> newest non-report event the open report drafts were refreshed against.
 #: In-process on purpose: after a restart the first call rebuilds once, which is cheaper than
 #: persisting the watermark and having it disagree with the event stream.
@@ -26070,6 +26122,14 @@ def create_app(
             # accepting requests.  Without this scheduling window the first live
             # request can win the single-flight build and still pay the cold cost.
             time.sleep(0.1)
+        threading.Thread(
+            target=partial(
+                _reconcile_interrupted_report_writer_tasks,
+                runtime=runtime,
+            ),
+            name="report-writer-startup-reconcile",
+            daemon=True,
+        ).start()
         try:
             yield
         finally:
