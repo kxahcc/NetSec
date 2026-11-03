@@ -1118,7 +1118,13 @@ def task_from_retry_request(
     title_prefix = {"retry": "Retry", "resume": "Resume", "fork": "Fork"}[request.branch_mode]
     source_session_id = source.session_id or _session_id(engagement_id, source.agent_role, source.host_run_id)
     session_id = (
-        f"{source_session_id}:fork:{branch_id[-16:]}"
+        _fork_session_id(
+            source_session_id,
+            engagement_id=engagement_id,
+            role=source.agent_role,
+            host_run_id=source.host_run_id,
+            branch_id=branch_id,
+        )
         if request.branch_mode == "fork"
         else source_session_id
     )
@@ -3870,6 +3876,34 @@ def _stable_identity_digest(*parts: Any) -> str:
 
 def _session_id(engagement_id: str, role: str, host_run_id: str | None) -> str:
     return runtime_conversation_id(engagement_id, role, host_run_id)
+
+
+def _fork_session_id(
+    source_session_id: str,
+    *,
+    engagement_id: str,
+    role: str,
+    host_run_id: str | None,
+    branch_id: str,
+) -> str:
+    """Fork identity without compounding the parent's complete history."""
+
+    suffix = f":fork:{str(branch_id or '')[-16:]}"
+    source = str(source_session_id or "").strip()
+    if source and len(source) + len(suffix) <= 180:
+        return source + suffix
+    # The complete parent session remains in metadata. Repeating it in every
+    # descendant ID made the second fork exceed the 180-character contract.
+    core = (
+        f"session.{_safe_part(str(engagement_id or ''))[:60]}."
+        f"{_safe_part(str(role or 'agent'))[:20]}."
+        f"{_safe_part(str(host_run_id or 'branch'))[:64]}"
+    )
+    allowed = 180 - len(suffix)
+    if len(core) > allowed:
+        digest = hashlib.sha1(core.encode("utf-8")).hexdigest()[:10]
+        core = f"{core[: allowed - len(digest) - 1]}.{digest}"
+    return core + suffix
 
 
 def _safe_part(value: str) -> str:

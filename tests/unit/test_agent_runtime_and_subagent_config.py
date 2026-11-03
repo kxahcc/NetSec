@@ -13,6 +13,7 @@ from netsec_control_plane.agent_runtime_config import (  # noqa: E402
     LocalAgentRuntimeConfigStore,
 )
 import netsec_control_plane.agent_worker_daemon as agent_worker_daemon  # noqa: E402
+from netsec_control_plane.agent_runtime import _fork_session_id  # noqa: E402
 from netsec_control_plane.subagent_profile_config import (  # noqa: E402
     LocalSubagentProfileConfigStore,
     SubagentProfileUpdate,
@@ -22,6 +23,35 @@ from netsec_control_plane.subagent_profile_config import (  # noqa: E402
 from netsec_control_plane.subagent_profiles import (  # noqa: E402
     SubagentProfile,
 )
+
+
+def test_repeated_forks_keep_conversation_identity_bounded_and_unique() -> None:
+    source = (
+        "session.eng_accept_20261103_r35_dvwa_agent.host_pentest."
+        "host_asset_url_bafd3a744caf88caff06_handoff_5f472b626778b52e:"
+        "fork:88caff0.3ac2415e:fork:e3a0581.0e88ab95"
+    )
+
+    first = _fork_session_id(
+        source,
+        engagement_id="eng_accept_20261103_r35_dvwa_agent",
+        role="host_pentest",
+        host_run_id="host_run_fork_dcc544d0671c4a2cc0ed6610",
+        branch_id="branch.fork.host_pentest.host_pentest.33c1078df1.07bb2e5f",
+    )
+    second = _fork_session_id(
+        first,
+        engagement_id="eng_accept_20261103_r35_dvwa_agent",
+        role="host_pentest",
+        host_run_id="host_run_fork_3b6b889d24feb6308d283f96",
+        branch_id="branch.fork.host_pentest.host_pentest.6ab6b04034.abcdef12",
+    )
+
+    assert first != second
+    assert len(first) <= 180
+    assert len(second) <= 180
+    assert first.rsplit(":fork:", 1)[-1] == "1078df1.07bb2e5f"
+    assert second.rsplit(":fork:", 1)[-1] == "6b04034.abcdef12"
 
 
 def test_agent_runtime_config_defaults_and_persistence(tmp_path: Path) -> None:

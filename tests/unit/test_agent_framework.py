@@ -918,6 +918,8 @@ def test_agent_worker_failure_report_falls_back_to_lease_release() -> None:
     assert release_payload["lease_id"] == "lease-failure-release-1"
     assert release_payload["status"] == "failed"
     assert release_payload["metadata"]["worker_report_fallback_release"] is True
+    assert "RuntimeError: worker failed" in release_payload["reason"]
+    assert "context assembly unavailable" in release_payload["reason"]
 
 
 def test_agent_worker_recovers_terminal_turn_for_exact_claimed_lease() -> None:
