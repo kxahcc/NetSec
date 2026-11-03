@@ -359,6 +359,14 @@ def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() 
     assert report["transcript_chars_after"] < report["transcript_chars_before"]
 
 
+def test_tool_guidance_payloads_are_bounded_before_they_enter_transcript() -> None:
+    from netsec_agent_framework.host_target_loop import _MODEL_OUTPUT_TOOL_LIMITS
+
+    assert _MODEL_OUTPUT_TOOL_LIMITS["resource_read"] <= 6_000
+    assert _MODEL_OUTPUT_TOOL_LIMITS["tool_search"] <= 5_000
+    assert _MODEL_OUTPUT_TOOL_LIMITS["knowledge_search"] <= 4_000
+
+
 def test_terminal_obligations_cannot_hide_open_work_from_the_model() -> None:
     obligations = {
         f"terminal-{index:03d}": {

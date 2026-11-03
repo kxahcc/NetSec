@@ -16392,6 +16392,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
 
         def _run_report_writer_direct() -> None:
             """Run the report writer once and mark the runtime task complete."""
+            task_marked_terminal = False
             try:
                 with runtime.report_writer_single_flight_guard:
                     lock = runtime.report_writer_single_flight.setdefault(engagement_id, threading.Lock())
@@ -16450,6 +16451,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                             },
                         },
                     )
+                    task_marked_terminal = True
                 except Exception as exc:  # noqa: BLE001 - best-effort mark-complete
                     print(
                         f"[report-writer] mark-complete {task_id}: {type(exc).__name__}: {exc}",
@@ -16483,8 +16485,32 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                             },
                         },
                     )
+                    task_marked_terminal = True
                 except Exception:  # noqa: BLE001 - preserve the original failure
                     pass
+            finally:
+                if not task_marked_terminal:
+                    try:
+                        emit_control_plane_event(
+                            runtime.active_store,
+                            engagement_id,
+                            event_type="agent_runtime.task_updated",
+                            actor=actor_id,
+                            payload={
+                                "task_id": task_id,
+                                "update": {
+                                    "status": "deferred",
+                                    "blockers": ["report_writer_process_interrupted"],
+                                    "next_action": "retry_report_writer_after_process_interruption",
+                                    "metadata": {
+                                        "report_writer_completed": False,
+                                        "report_writer_status": "process_interrupted",
+                                    },
+                                },
+                            },
+                        )
+                    except Exception:  # noqa: BLE001 - preserve the original failure
+                        pass
 
         if watermark:
             # Latch on the watermark that authorised this launch, so the next advance of an
@@ -16492,11 +16518,40 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             # the thread, because the point is to bound the *launches*.  Set it before starting
             # the thread so an immediate failure cannot race its own release.
             _report_writer_watermarks[engagement_id] = watermark
-        threading.Thread(
+        writer_thread = threading.Thread(
             target=_run_report_writer_direct,
             name=f"report-writer:{engagement_id[:12]}",
             daemon=True,
-        ).start()
+        )
+        try:
+            writer_thread.start()
+        except Exception as exc:  # noqa: BLE001 - visibility row must not stay running
+            if watermark:
+                _report_writer_watermarks.pop(engagement_id, None)
+            emit_control_plane_event(
+                runtime.active_store,
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                payload={
+                    "task_id": task_id,
+                    "update": {
+                        "status": "deferred",
+                        "blockers": ["report_writer_thread_start_failed"],
+                        "next_action": "retry_report_writer_after_worker_capacity_recovers",
+                        "metadata": {
+                            "report_writer_completed": False,
+                            "report_writer_status": "thread_start_failed",
+                            "failure_category": type(exc).__name__,
+                        },
+                    },
+                },
+            )
+            print(
+                f"[report-writer] thread start failed {engagement_id}: "
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
     except Exception as exc:  # noqa: BLE001 - best-effort queue
         print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
