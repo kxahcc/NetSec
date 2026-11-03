@@ -1433,19 +1433,27 @@ def _contract_repair_correction(error: str) -> str:
             "settlement_deferrals entries with obligation_id, missing_evidence, and next_action "
             "before running more tools."
         )
+    if error.startswith("record_state"):
+        return (
+            "record_state is a coverage-only settlement action. Include a bounded batch of "
+            "applicability_records, surface_review_records, input_unit_updates, or "
+            "surface_endpoint_updates, and do not include tools, claims, hypotheses, or "
+            "obligation updates in that turn."
+        )
     if error.startswith("execute_tools requires at least one tool call"):
         return (
             "An execute_tools decision must include at least one concrete provider-native "
             "tool call. If no target tool is needed, use submit_claims for ready evidence, "
-            "or use finish and include applicability_records/surface_review_records for "
-            "any coverage dispositions. Do not emit an empty tool batch."
+            "use record_state to persist a bounded batch of applicability_records / "
+            "surface_review_records, or use finish after those records are already in the "
+            "ledger. Do not emit an empty tool batch."
         )
     if error.startswith("settlement_proof_budget_exhausted"):
         return (
             "The proof-turn budget is exhausted. Stop opening new probes. Submit claims "
-            "from evidence already read, or use finish with evidence-backed applicability "
-            "and surface dispositions. A Judge may still return needs_evidence and the "
-            "bounded settlement turns will be used to repair that claim."
+            "from evidence already read. If coverage gaps remain, persist them in bounded "
+            "batches with record_state, then finish on a later settlement turn. A Judge may "
+            "still return needs_evidence and the bounded settlement turns will repair it."
         )
     if "artifact_not_read" in error:
         return (
@@ -3172,6 +3180,7 @@ def validate_agent_decision_turn(
         "execute_tools",
         "request_gate",
         "submit_claims",
+        "record_state",
         "finish",
     }:
         raise ValueError(f"unknown Host Agent decision {decision!r}")
@@ -3204,6 +3213,8 @@ def validate_agent_decision_turn(
         update.loop_condition = VERIFY_CLAIMS
     elif decision == "request_gate":
         update.loop_condition = HUMAN_GATE
+    elif decision == "record_state":
+        update.loop_condition = ""
     elif decision == "finish":
         update.loop_condition = FINISH
 
@@ -3214,6 +3225,28 @@ def validate_agent_decision_turn(
     input_unit_updates = list(turn.get("input_unit_updates") or ())
     surface_endpoint_updates = list(turn.get("surface_endpoint_updates") or ())
     surface_review_updates = list(turn.get("surface_review_records") or ())
+    if decision == "record_state":
+        if any(
+            (
+                turn.get("tool_calls"),
+                turn.get("claim_submissions"),
+                hypothesis_updates,
+                obligation_updates,
+            )
+        ):
+            raise ValueError(
+                "record_state accepts coverage records only, not tools, claims, hypotheses, or obligations"
+            )
+        if not any(
+            (
+                memory_updates,
+                input_unit_updates,
+                surface_endpoint_updates,
+                surface_review_updates,
+                turn.get("applicability_records"),
+            )
+        ):
+            raise ValueError("record_state requires at least one coverage record")
     if any(
         len(rows) > _MAX_UPDATES_PER_TURN
         for rows in (
@@ -3606,8 +3639,8 @@ def validate_agent_decision_turn(
                 "reason": "uncovered_candidate_inputs",
                 "attempt": rejections,
                 "instruction": (
-                    "Test each remaining input or record an evidence-backed "
-                    "not-applicable/deferred disposition before finishing."
+                    "Test each remaining input or use record_state with an "
+                    "evidence-backed not-applicable/deferred disposition before finishing."
                 ),
                 "remaining": uncovered_inputs,
             }
@@ -3634,11 +3667,12 @@ def validate_agent_decision_turn(
                 "reason": "class_or_applicability_coverage_open",
                 "attempt": rejections,
                 "instruction": (
-                    "Resolve each remaining unit/class with a Judge-owned verdict, "
-                    "or record an applicability narrowing with a concrete reason and "
-                        "observed basis. Request every unvisited endpoint or explicitly "
-                        "disposition it. Also record applicability for every unreviewed "
-                        "input unit. Finding one vulnerability never closes unrelated work."
+                    "Resolve each remaining unit/class with a Judge-owned verdict, or use "
+                    "record_state in bounded batches to persist applicability narrowing "
+                    "with a concrete reason and observed basis. Request every unvisited "
+                    "endpoint or explicitly disposition it. Also record applicability for "
+                    "every unreviewed input unit. Finding one vulnerability never closes "
+                    "unrelated work; do not place a large record batch inside finish."
                 ),
                 "remaining_coverage_requirements": unresolved_coverage[:64],
                 "unreviewed_applicability_units": unreviewed_units[:40],
@@ -3693,27 +3727,35 @@ def validate_agent_decision_turn(
         for key, value in turn.items()
         if not str(key).startswith("_host_target_")
     }
-    transcript_turn = public_turn
-    if decision == "execute_tools":
-        # Provider function calls carry the tool name and arguments in their
-        # own paired field. Keeping a second copy inside the assistant JSON
-        # doubled large shell commands in the append-only transcript and
-        # worsened cache/context pressure on every later turn.
-        transcript_turn = {
-            key: value
-            for key, value in public_turn.items()
-            if key != "tool_calls"
-        }
-    elif decision == "submit_claims":
+    # Typed state is the authoritative copy of hypotheses, coverage records and
+    # report fields.  Repeating those arrays in append-only history made every
+    # later provider call pay for the same data again and caused r42's seven
+    # transcript compactions.  Keep only the decision trace and bounded counts;
+    # provider tool calls remain in their required paired field below.
+    transcript_turn = {
+        "decision": decision,
+        "phase_label": public_turn.get("phase_label"),
+        "reason": _bounded_text(public_turn.get("reason") or "", limit=600),
+        "tool_call_count": len(update.pending_tool_calls),
+        "hypothesis_update_count": len(hypothesis_updates),
+        "claim_count": len(update.claim_submissions),
+        "applicability_update_count": len(raw_applicability or ()),
+        "surface_review_update_count": len(surface_review_updates),
+        "input_unit_update_count": len(input_unit_updates),
+        "surface_endpoint_update_count": len(surface_endpoint_updates),
+        "applicability_record_total": len(update.applicability_records),
+        "surface_review_record_total": len(update.surface_review_records),
+        "input_point_total": len(update.input_points),
+        "discovered_endpoint_total": len(update.discovered_endpoints),
+    }
+    if decision == "submit_claims":
         # Full report_fields are durable on the obligations and are handed to
         # the claim Judge directly.  Repeating every PoC and remediation
         # paragraph in the append-only transcript on later turns spent thousands
         # of tokens per claim without adding a fact the state tail could not
         # identify.
         transcript_turn = {
-            "decision": "submit_claims",
-            "phase_label": public_turn.get("phase_label"),
-            "reason": _bounded_text(public_turn.get("reason") or "", limit=600),
+            **transcript_turn,
             "claim_obligation_ids": [
                 str(
                     claim.get("obligation_id")
@@ -3752,7 +3794,7 @@ def validate_agent_decision_turn(
                 ),
             }
         )
-    return update, decision
+    return update, ("" if decision == "record_state" else decision)
 
 
 def provider_tool_calls(calls: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:

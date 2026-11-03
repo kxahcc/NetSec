@@ -100,7 +100,10 @@ _SYSTEM_POLICY = (
     "without at least one concrete provider-native tool call; if no target tool is needed, use "
     "submit_claims or finish with the relevant state records. "
     "Once budget.settlement_mode is true and turn_index has reached budget.max_turns, stop probing: "
-    "submit claims from evidence already read, or finish with evidence-backed coverage dispositions. "
+    "submit claims from evidence already read. If coverage_gaps still contain records, use "
+    "decision=record_state in bounded batches to persist applicability_records and "
+    "surface_review_records, then use finish on a later turn after those records are in the ledger. "
+    "Do not repeat a large disposition list inside finish; long finish payloads can be truncated. "
     "A narrower or authenticated-only effect does not satisfy a broader pre-auth "
     "obligation: preserve the exact obligation semantics and create a separate "
     "falsifiable hypothesis for the narrower effect when it matters. "
@@ -109,7 +112,7 @@ _SYSTEM_POLICY = (
     "repeat the whole exploit unless the evidence itself was insufficient. "
     "You may call one or more function tools. When you do not call a tool, return "
     "exactly one JSON object and no prose: "
-    '{"decision":"execute_tools|request_gate|submit_claims|finish",'
+    '{"decision":"execute_tools|request_gate|submit_claims|record_state|finish",'
     '"reason":"why this is the next useful move","phase_label":"observe|hypothesize|validate|exploit|verify|close",'
     '"tool_calls":[],"hypothesis_updates":[],"obligation_updates":[],'
     '"claim_submissions":[],"memory_updates":[],"input_unit_updates":[],'
