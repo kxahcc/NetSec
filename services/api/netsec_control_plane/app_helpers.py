@@ -16135,16 +16135,17 @@ def _build_llm_intake_router_from_model_config(
     api_key = environ.get(role.auth_env or "") if role.auth_env else ""
     if role.auth_env and not api_key:
         return None
-    provider = build_provider(
-        LLMConfig(
-            provider=role.provider,
-            backend=role.backend,
-            model=role.model,
-            base_url=role.base_url or "",
-            api_path=role.api_path or "/chat/completions",
-            auth_env=role.auth_env or "",
+    def _provider():
+        return build_provider(
+            LLMConfig(
+                provider=role.provider,
+                backend=role.backend,
+                model=role.model,
+                base_url=role.base_url or "",
+                api_path=role.api_path or "/chat/completions",
+                auth_env=role.auth_env or "",
+            )
         )
-    )
 
     def _intake_messages(prompt: str, schema_hint: dict[str, Any]) -> list[dict[str, Any]]:
         return [
@@ -16165,7 +16166,7 @@ def _build_llm_intake_router_from_model_config(
 
     def _provider_chat(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
         with _temporary_model_provider_environment(environ):
-            result = provider.chat(
+            result = _provider().chat(
                 messages=_intake_messages(prompt, schema_hint),
                 temperature=role.temperature if role.temperature is not None else 0.1,
             )
@@ -16202,30 +16203,36 @@ def _build_llm_intake_router_from_model_config(
                 entries.popleft()
 
     def call(prompt: str, schema_hint: dict[str, Any]) -> dict[str, Any]:
-        stream_fn = getattr(provider, "chat_stream", None)
-        if stream_id and stream_store is not None and stream_lock is not None and callable(stream_fn):
-            chunks: list[LLMStreamChunk] = []
-            result: LLMResult | None = None
-            pending: list[str] = []
-            for chunk in stream_fn(
-                messages=_intake_messages(prompt, schema_hint),
-                temperature=role.temperature if role.temperature is not None else 0.1,
-            ):
-                chunks.append(chunk)
-                if chunk.result is not None:
-                    result = chunk.result
-                if chunk.reasoning or chunk.content:
-                    pending.append(chunk.reasoning or chunk.content)
-                    if len("".join(pending)) >= 96:
-                        _forward_intake_stream("".join(pending), False)
-                        pending = []
-                if chunk.done:
-                    break
-            _forward_intake_stream("".join(pending), True)
-            if result is None:
-                result = llm_result_from_stream_chunks(chunks)
-            content = str(result.message.get("content") or "")
-            return _load_json_object_from_model_content(content)
+        if stream_id and stream_store is not None and stream_lock is not None:
+            # The Web console always supplies a stream id.  The provider used to
+            # be constructed before the runtime secret file was injected, so the
+            # stream path failed authentication and silently fell back to the
+            # deterministic router even though the live model probe passed.
+            with _temporary_model_provider_environment(environ):
+                stream_fn = getattr(_provider(), "chat_stream", None)
+                if callable(stream_fn):
+                    chunks: list[LLMStreamChunk] = []
+                    result: LLMResult | None = None
+                    pending: list[str] = []
+                    for chunk in stream_fn(
+                        messages=_intake_messages(prompt, schema_hint),
+                        temperature=role.temperature if role.temperature is not None else 0.1,
+                    ):
+                        chunks.append(chunk)
+                        if chunk.result is not None:
+                            result = chunk.result
+                        if chunk.reasoning or chunk.content:
+                            pending.append(chunk.reasoning or chunk.content)
+                            if len("".join(pending)) >= 96:
+                                _forward_intake_stream("".join(pending), False)
+                                pending = []
+                        if chunk.done:
+                            break
+                    _forward_intake_stream("".join(pending), True)
+                    if result is None:
+                        result = llm_result_from_stream_chunks(chunks)
+                    content = str(result.message.get("content") or "")
+                    return _load_json_object_from_model_content(content)
         # Intake planning is a small structured classification call.  A hard
         # timeout keeps the Web "planning" spinner from hanging for the full
         # provider timeout when the model route is slow; route_operator_intake
