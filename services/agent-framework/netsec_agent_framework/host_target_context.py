@@ -17,6 +17,7 @@ from .host_target_loop import (
     provider_tool_calls,
     tool_result_summary,
     uncovered_candidate_inputs,
+    unreviewed_applicability_units,
     unvisited_surface_endpoints,
 )
 
@@ -106,7 +107,7 @@ _SYSTEM_POLICY = (
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
     {"accepted", "refuted", "inconclusive", "not_attempted"}
 )
-_OPEN_OBLIGATION_WINDOW = 32
+_OPEN_OBLIGATION_WINDOW = 16
 _RECENT_TERMINAL_OBLIGATIONS = 4
 _MAX_OPEN_OBLIGATION_IDS = 512
 
@@ -153,8 +154,13 @@ class HostTargetPromptAssembler:
                 default=str,
             ),
         }
-        transcript = _provider_transcript(
+        raw_transcript = tuple(
             message for message in state.transcript if isinstance(message, Mapping)
+        )
+        transcript = _provider_transcript(
+            message
+            for message in raw_transcript
+            if not _is_transient_target_context(message)
         )
         context_message = {
             "role": "user",
@@ -180,6 +186,9 @@ class HostTargetPromptAssembler:
             "stable_prefix_chars": len(json.dumps(stable_prefix, ensure_ascii=False)),
             "transcript_messages": len(transcript),
             "transcript_chars": len(json.dumps(transcript, ensure_ascii=False)),
+            "transient_contexts_omitted": sum(
+                1 for message in raw_transcript if _is_transient_target_context(message)
+            ),
             "context_chars": len(context_message["content"]),
             "tool_count": len(self.tools),
             "tools_sha": _sha(
@@ -351,6 +360,19 @@ def _provider_calls_from_decision_content(content: Any) -> list[dict[str, Any]]:
 
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     obligations = _obligation_context(state)
+    read_evidence_ids = {
+        evidence_id
+        for evidence_id, record in state.evidence_index.items()
+        if bool(record.get("agent_read"))
+    }
+    evidence_access_ids = list(
+        dict.fromkeys(
+            (
+                *[item for item in state.evidence_refs if item in read_evidence_ids][-4:],
+                *list(dict.fromkeys(state.evidence_refs))[-8:],
+            )
+        )
+    )[-8:]
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -359,77 +381,86 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             state.target_state,
             turn_index=state.turn_index,
         ),
-        # Hypotheses and observations are append-only work products.  The
-        # previous generic list bound kept the *oldest* entries after slicing,
-        # which hid the newest target evidence from the next decision.
+        # Newest work products first.  Older hypotheses remain in durable state,
+        # but repeating sixteen detailed rows every turn is not useful context.
         "hypotheses": _bounded_json_value(
-            list(reversed(state.hypotheses[-16:])),
-            max_string=360,
-            max_items=16,
+            list(reversed(state.hypotheses[-5:])),
+            max_string=220,
+            max_items=5,
         ),
         "obligations": obligations["rows"],
         "open_obligation_ids": obligations["open_ids"],
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
-        "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:24],
+        "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:12],
         "discovered_endpoints": _bounded_json_value(
             unvisited_surface_endpoints(state),
-            max_string=300,
-            max_items=64,
+            max_string=260,
+            max_items=24,
         ),
         "discovered_endpoint_count": len(state.discovered_endpoints),
         "visited_endpoint_count": len(set(state.visited_endpoints)),
         "unvisited_endpoint_count": len(unvisited_surface_endpoints(state)),
         "surface_review_records": _bounded_json_value(
-            state.surface_review_records[-24:],
-            max_string=240,
-            max_items=24,
+            state.surface_review_records[-12:],
+            max_string=200,
+            max_items=12,
         ),
-        "input_points": _bounded_json_value(
-            state.input_points[-40:],
-            max_string=240,
-            max_items=40,
+        "unreviewed_input_units": _bounded_json_value(
+            unreviewed_applicability_units(state)[:24],
+            max_string=220,
+            max_items=24,
         ),
         "input_point_count": len(state.input_points),
         "coverage_gaps": _bounded_json_value(
             state.coverage_gaps,
-            max_string=500,
-            max_items=64,
+            max_string=180,
+            max_items=16,
         ),
         "applicability_records": _bounded_json_value(
-            state.applicability_records[-16:],
-            max_string=240,
-            max_items=16,
+            state.applicability_records[-6:],
+            max_string=180,
+            max_items=6,
         ),
         "obligation_window": obligations["window"],
-        "memory": _bounded_json_value(state.memory[-8:], max_string=180, max_items=8),
+        "memory": _bounded_json_value(state.memory[-4:], max_string=160, max_items=4),
         "project_memory": _bounded_json_value(
-            state.project_memory[:8],
-            max_string=180,
-            max_items=8,
-        ),
-        "loaded_skills": _bounded_json_value(
-            list(state.loaded_skills.values()),
-            max_string=6_000,
+            state.project_memory[:4],
+            max_string=160,
             max_items=4,
         ),
+        "loaded_skills": _bounded_json_value(
+            list(state.loaded_skills.values())[-2:],
+            max_string=2_000,
+            max_items=8,
+        ),
         "source_usage": _bounded_json_value(
-            state.source_usage[-16:],
-            max_string=320,
-            max_items=16,
+            state.source_usage[-4:],
+            max_string=180,
+            max_items=4,
         ),
         "source_kinds": ["skill", "knowledge", "online_search", "external_mcp", "experience"],
         "evidence_ref_count": len(set(state.evidence_refs)),
-        "evidence_refs": list(dict.fromkeys(state.evidence_refs))[-16:],
-        "agent_read_evidence_ids": [
-            evidence_id
-            for evidence_id, record in state.evidence_index.items()
-            if bool(record.get("agent_read"))
-        ][-16:],
-        "recent_results": [
-            _compact_result(item) for item in state.recent_results[-3:]
+        "evidence_access": [
+            {
+                "id": evidence_id,
+                "read": evidence_id in read_evidence_ids,
+            }
+            for evidence_id in evidence_access_ids
         ],
-        "judge_feedback": _compact_verdicts(tuple(state.judge_feedback[-2:])),
+        "recent_results": [
+            _bounded_json_value(
+                _compact_result(item),
+                max_string=300,
+                max_items=12,
+            )
+            for item in state.recent_results[-2:]
+        ],
+        "judge_feedback": _bounded_json_value(
+            _compact_verdicts(tuple(state.judge_feedback[-2:])),
+            max_string=300,
+            max_items=8,
+        ),
         "obligation_contract": {
             "model_statuses": [
                 "pending",
@@ -554,18 +585,18 @@ def _compact_obligation(
             or ""
         ),
         "claim_kind": str(row.get("claim_kind") or ""),
-        "claim": _bounded_text_value(row.get("claim"), 500),
-        "target": _bounded_text_value(row.get("target"), 360),
+        "claim": _bounded_text_value(row.get("claim"), 240),
+        "target": _bounded_text_value(row.get("target"), 200),
         "method": _bounded_text_value(row.get("method"), 40),
         "parameter": _bounded_text_value(row.get("parameter"), 120),
         "required_depth": _bounded_text_value(row.get("required_depth"), 80),
         "retry_open": bool(row.get("retry_open")),
         "missing": list(_strings(row.get("missing"))[:8]),
-        "evidence_criteria": list(_strings(row.get("evidence_criteria"))[:6]),
+        "evidence_criteria": list(_strings(row.get("evidence_criteria"))[:3]),
         "falsification_criteria": list(
-            _strings(row.get("falsification_criteria"))[:6]
+            _strings(row.get("falsification_criteria"))[:3]
         ),
-        "evidence_refs": list(_strings(row.get("evidence_refs"))[:16]),
+        "evidence_refs": list(_strings(row.get("evidence_refs"))[:6]),
     }
 
 
@@ -578,12 +609,12 @@ def _target_state_context(
 
     compact = dict(target_state)
     list_limits = {
-        "observations": 6,
-        "candidate_surfaces": 8,
-        "excluded_surface_candidates": 4,
-        "prerequisite_context": 4,
-        "service_findings": 4,
-        "attack_paths": 4,
+        "observations": 4,
+        "candidate_surfaces": 4,
+        "excluded_surface_candidates": 2,
+        "prerequisite_context": 2,
+        "service_findings": 2,
+        "attack_paths": 2,
     }
     inventory_counts: dict[str, int] = {}
     inventory_windows: dict[str, dict[str, int | bool]] = {}
@@ -620,7 +651,7 @@ def _target_state_context(
     if inventory_counts:
         compact["inventory_counts"] = inventory_counts
         compact["inventory_windows"] = inventory_windows
-    return _bounded_json_value(compact, max_string=240, max_items=24)
+    return _bounded_json_value(compact, max_string=160, max_items=10)
 
 
 def _compact_inventory_row(value: Any, key: str) -> Any:

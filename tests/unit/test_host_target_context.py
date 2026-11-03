@@ -157,7 +157,7 @@ def test_content_tools_send_payload_content_not_only_their_status_summary() -> N
     assert "exact sink" in mcp_content["output"]
 
 
-def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
+def test_model_turn_preserves_the_stable_prefix_and_replaces_the_state_tail() -> None:
     calls: list[tuple[dict, ...]] = []
     tool_calls: list[tuple[dict, ...]] = []
 
@@ -202,9 +202,10 @@ def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
     second_prompt = assembler(second_state)
 
     assert second_prompt.messages[:2] == first_prompt.messages[:2]
-    assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
-    assert first_prompt.context_message in second_prompt.messages
+    assert first_prompt.context_message not in second_prompt.messages
     assert second_prompt.messages[-1] == second_prompt.context_message
+    assert second_prompt.segment_metrics["transient_contexts_omitted"] == 0
+    assert first_prompt.context_message not in second_state.transcript
     assert calls[0] == first_prompt.messages
     assert tool_calls[0] == tools
     assert first_prompt.segment_metrics["tool_count"] == 1
@@ -215,6 +216,12 @@ def test_model_turn_extends_the_exact_previous_prompt_prefix() -> None:
     )
     assert assistant["tool_calls"][0]["id"] == second_state.pending_tool_calls[0]["call_id"]
     assert assistant["tool_calls"][0]["function"]["name"] == "curl_http_probe"
+
+    legacy_state = second_state.model_copy(deep=True)
+    legacy_state.transcript.insert(1, first_prompt.context_message)
+    legacy_prompt = assembler(legacy_state)
+    assert legacy_prompt.segment_metrics["transient_contexts_omitted"] == 1
+    assert legacy_prompt.context_message not in legacy_prompt.messages[:-1]
 
 
 def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
@@ -310,12 +317,12 @@ def test_current_turn_context_is_bounded_without_losing_identity_fields() -> Non
     context = json.loads(prompt.context_message["content"])
 
     assert context["target_state"]["asset_id"] == "asset-1"
-    assert len(context["target_state"]["observations"]) == 6
-    assert context["target_state"]["observations"][0]["observation_id"] == "obs-74"
+    assert len(context["target_state"]["observations"]) == 4
+    assert context["target_state"]["observations"][0]["observation_id"] == "obs-76"
     assert context["target_state"]["observations"][-1]["observation_id"] == "obs-79"
-    assert len(context["target_state"]["observations"][0]["summary"]) <= 320
-    assert len(context["memory"]) == 8
-    assert len(context["memory"][0]["summary"]) <= 180
+    assert len(context["target_state"]["observations"][0]["summary"]) <= 180
+    assert len(context["memory"]) == 4
+    assert len(context["memory"][0]["summary"]) <= 160
     assert len(prompt.context_message["content"]) < 60_000
 
 
@@ -379,24 +386,24 @@ def test_large_obligation_and_surface_workboards_page_instead_of_vanishing() -> 
     assert context["open_obligation_count"] == 120
     assert len(context["open_obligation_ids"]) == 120
     assert context["obligation_window"] == {
-        "start": 32,
-        "returned": 32,
+        "start": 16,
+        "returned": 16,
         "total_open": 120,
         "has_more": True,
         "max_open_ids": 512,
     }
-    assert context["obligations"][0]["id"] == "open-032"
+    assert context["obligations"][0]["id"] == "open-016"
     surface_window = context["target_state"]["inventory_windows"][
         "candidate_surfaces"
     ]
     assert surface_window == {
-        "start": 8,
-        "returned": 8,
+        "start": 4,
+        "returned": 4,
         "total": 70,
         "has_more": True,
     }
     assert context["target_state"]["candidate_surfaces"][0]["surface_id"] == (
-        "surface-008"
+        "surface-004"
     )
 
 
@@ -502,7 +509,7 @@ def test_assistant_tool_call_without_all_results_is_omitted() -> None:
     )
 
 
-def test_runner_records_exactly_one_context_snapshot_per_agent_call() -> None:
+def test_runner_does_not_persist_state_snapshots_in_transcript() -> None:
     adapter = HostTargetPromptModelAdapter(
         lambda _messages, _tools: {"decision": "finish"}
     )
@@ -535,7 +542,7 @@ def test_runner_records_exactly_one_context_snapshot_per_agent_call() -> None:
         for row in result.state.transcript
         if isinstance(row.get("content"), str)
         and row["content"].startswith("{")
-    ) == 1
+    ) == 0
     assert result.state.context_metrics[-1]["kind"] == "host_target_prompt"
 
 

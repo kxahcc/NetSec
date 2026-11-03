@@ -22,6 +22,7 @@ HTML = b"""<!doctype html>
     <input type="hidden" name="user_token" value="secret">
     <input type="submit" name="Upload" value="Upload">
   </form>
+  <script>const graphqlEndpoint = "/api/graphql";</script>
 </body></html>"""
 
 
@@ -45,6 +46,7 @@ def test_tool_bytes_extend_the_same_origin_surface_inventory() -> None:
         "http://target.test/vulnerabilities/sqli/",
         "http://target.test/vulnerabilities/exec/",
         "http://target.test/vulnerabilities/upload/",
+        "http://target.test/api/graphql",
     }
     inputs = {
         (row["endpoint"], row["method"], row["location"], row["name"], row["source_ref"])

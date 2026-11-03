@@ -193,12 +193,20 @@ def run_host_target_session(
         nonlocal model_call_count, previous_agent_prompt
         model_call_count += 1
         diagnostic_messages = [dict(message) for message in messages]
+        # The last message is the regenerated typed-state tail.  Comparing it
+        # byte-for-byte would label every normal turn as a changed head even
+        # though system/scope/history remained a stable provider-cache prefix.
+        stable_messages = diagnostic_messages[:-1]
         prompt_diagnostics, previous_agent_prompt = _prompt_prefix_diagnostics(
-            diagnostic_messages,
+            stable_messages,
             previous_agent_prompt,
-            segments=prompt_segment_names(diagnostic_messages),
+            segments=prompt_segment_names(stable_messages),
             tools=[dict(tool) for tool in prompt_tools],
         )
+        prompt_diagnostics["full_prompt_chars"] = len(
+            json.dumps(diagnostic_messages, ensure_ascii=False, separators=(",", ":"))
+        )
+        prompt_diagnostics["volatile_tail_messages"] = 1
         started = time.perf_counter()
         _record_target_model_call(
             client=client,

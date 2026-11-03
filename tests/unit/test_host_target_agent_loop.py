@@ -189,7 +189,7 @@ def test_unknown_capability_source_kind_degrades_to_attribution_warning() -> Non
     assert "made_up_source" in state.source_usage[0]["no_source_reason"]
 
 
-def test_each_host_provider_request_extends_the_previous_append_only_prefix() -> None:
+def test_each_provider_request_keeps_one_volatile_state_tail() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
     first_prompt = assembler(state)
@@ -208,8 +208,18 @@ def test_each_host_provider_request_extends_the_previous_append_only_prefix() ->
     updated, _condition = validate_agent_decision_turn(state, first_turn)
     second_prompt = assembler(updated)
 
-    assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
+    # System and scope are a byte-stable cache prefix.  The typed state snapshot
+    # is a volatile tail: carrying every previous snapshot inside the transcript
+    # made the r36 request grow to 198K chars and forced 20 compactions.
+    assert second_prompt.messages[:2] == first_prompt.messages[:2]
+    assert sum(
+        1
+        for message in second_prompt.messages
+        if message == second_prompt.context_message
+    ) == 1
     assert second_prompt.messages[-1] != first_prompt.messages[-1]
+    assert second_prompt.segment_metrics["transient_contexts_omitted"] == 0
+    assert first_prompt.context_message not in updated.transcript
 
 
 def test_finish_rejects_untried_floor_classes_and_unreviewed_units() -> None:
