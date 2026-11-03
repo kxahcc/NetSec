@@ -17,51 +17,8 @@ from .report_lifecycle import (
 from .reporting import (
     EngagementReportResponse,
 )
+from .report_currentness import with_report_currentness as _with_report_currentness
 # NOTE: no names from the wildcard imports are used by this module.
-
-
-def _with_report_currentness(
-    active_store: Any,
-    report: EngagementReportResponse,
-) -> EngagementReportResponse:
-    """Read freshness from post-generation events, not a full report rebuild."""
-
-    read_after = getattr(active_store, "list_events_after_created_at", None)
-    currentness_events = (
-        read_after(
-            report.engagement_id,
-            created_at=report.generated_at,
-            limit=5000,
-        )
-        if callable(read_after)
-        else (
-            event
-            for event in active_store.list_events(report.engagement_id)
-            if event.created_at > report.generated_at
-        )
-    )
-    is_current = True
-    for event in currentness_events:
-        event_type = str(event.event_type or "")
-        if event_type.startswith(
-            ("report.", "agent_runtime.report_", "agent_runtime.host_report_")
-        ):
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        metadata = (
-            payload.get("metadata")
-            if isinstance(payload.get("metadata"), dict)
-            else {}
-        )
-        if (
-            str(payload.get("worker_kind") or "") == "report_writer"
-            or str(metadata.get("worker_kind") or "") == "report_writer"
-            or str(payload.get("task_id") or "").startswith("task.report.writer.")
-        ):
-            continue
-        is_current = False
-        break
-    return report.model_copy(update={"is_source_current": is_current})
 
 
 

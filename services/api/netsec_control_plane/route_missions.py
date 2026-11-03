@@ -34,6 +34,7 @@ from .reporting import (
     readable_report_payload,
     markdown_report_filename,
 )
+from .report_currentness import with_report_currentness
 from .report_export import (
     export_filename,
     findings_csv,
@@ -115,46 +116,11 @@ def register_missions_routes(
                 payload = lifecycle_report_payload(events, selected.report_id)
                 if payload is not None:
                     report = EngagementReportResponse.model_validate(readable_report_payload(payload))
-                    is_current = True
-                    read_after = getattr(
+                    return with_report_currentness(
                         active_store,
-                        "list_events_after_created_at",
-                        None,
+                        report,
+                        lifecycle_events=events,
                     )
-                    currentness_events = (
-                        read_after(
-                            engagement_id,
-                            created_at=report.generated_at,
-                            limit=5000,
-                        )
-                        if callable(read_after)
-                        else (
-                            event
-                            for event in active_store.list_events(engagement_id)
-                            if event.created_at > report.generated_at
-                        )
-                    )
-                    for event in currentness_events:
-                        event_type = str(event.event_type or "")
-                        if event_type.startswith(("report.", "agent_runtime.report_")):
-                            continue
-                        event_payload = event.payload if isinstance(event.payload, dict) else {}
-                        event_metadata = (
-                            event_payload.get("metadata")
-                            if isinstance(event_payload.get("metadata"), dict)
-                            else {}
-                        )
-                        if (
-                            str(event_payload.get("worker_kind") or "") == "report_writer"
-                            or str(event_metadata.get("worker_kind") or "") == "report_writer"
-                            or str(event_payload.get("task_id") or "").startswith(
-                                "task.report.writer."
-                            )
-                        ):
-                            continue
-                        is_current = False
-                        break
-                    return report.model_copy(update={"is_source_current": is_current})
         live = current_mission_report(
             mission_id,
             engagement_id=engagement_id,
