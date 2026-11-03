@@ -21,6 +21,23 @@ from netsec_control_plane import host_target_worker  # noqa: E402
 from netsec_control_plane import agent_worker_runner  # noqa: E402
 
 
+def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
+    tools = (
+        {"function": {"name": "tool_search", "parameters": {}}},
+        {"function": {"name": "curl_http_probe", "parameters": {}}},
+        {"function": {"name": "skill_search", "parameters": {}}},
+        {"function": {"name": "unrelated_long_tail_tool", "parameters": {}}},
+    )
+
+    selected = host_target_worker._host_target_model_tools(tools)
+
+    assert [row["function"]["name"] for row in selected] == [
+        "tool_search",
+        "curl_http_probe",
+        "skill_search",
+    ]
+
+
 class _Client:
     def __init__(self, state: HostTargetLoopState) -> None:
         self.state = state

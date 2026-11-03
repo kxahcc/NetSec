@@ -19,6 +19,7 @@ from agent.core.tool_call import (
     tool_call_function_name,
 )
 from agent.core.redaction import redact_secrets
+from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, NATIVE_KNOWLEDGE_TOOL_IDS
 from netsec_agent_framework.host_target_adapters import HostToolGatewayAdapter
 from netsec_agent_framework.host_target_context import (
     HostTargetPromptAssembler,
@@ -44,9 +45,36 @@ from .shape_vocabulary import (
     custom_shape_name,
 )
 from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
+from .tool_capabilities import resident_core_tool_ids
 
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
+_HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
+    {
+        *BOOTSTRAP_TOOL_IDS,
+        *NATIVE_KNOWLEDGE_TOOL_IDS,
+        *resident_core_tool_ids("host_pentest"),
+    }
+)
+
+
+def _host_target_model_tools(
+    tools: Sequence[Mapping[str, Any]],
+) -> tuple[Mapping[str, Any], ...]:
+    """Keep only the run-stable Host starting kit in the provider payload.
+
+    The runtime envelope can carry additional phase/product schemas. Re-sending
+    those on every Host turn defeated the resident catalog and made tool schemas
+    larger than the actual target state. Any omitted capability remains
+    reachable through tool_search/tool_detail/tool_call.
+    """
+
+    return tuple(
+        tool
+        for tool in tools
+        if str((tool.get("function") or {}).get("name") or tool.get("tool_id") or "")
+        in _HOST_TARGET_RESIDENT_TOOL_IDS
+    )
 
 
 def host_target_loop_paths(
@@ -170,7 +198,9 @@ def run_host_target_session(
     if not isinstance(cancellation, ExecutionCancellation):
         cancellation = ExecutionCancellation()
 
-    prompt_assembler = HostTargetPromptAssembler(tools=tools)
+    prompt_assembler = HostTargetPromptAssembler(
+        tools=_host_target_model_tools(tools)
+    )
     effective_judge_provider = judge_provider or provider
     effective_judge_provider_meta = (
         dict(judge_provider_meta)
