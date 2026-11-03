@@ -3494,7 +3494,7 @@ def validate_agent_decision_turn(
                 or obligation.get("kind")
                 or ""
             ).strip().lower()
-            if obligation_kind == "finding":
+            if obligation_kind in {"finding", "objective"}:
                 missing_report_fields = [
                     field
                     for field in _REQUIRED_FINDING_REPORT_FIELDS
