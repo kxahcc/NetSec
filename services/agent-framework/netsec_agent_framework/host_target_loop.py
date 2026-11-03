@@ -782,10 +782,10 @@ class HostTargetLoopRunner:
             update.budget["claim_repair_active"] = True
             update.budget["claim_repair_obligation_ids"] = list(needs_evidence_ids)
             update.budget["claim_repair_tool_turns_remaining"] = min(
-                2,
+                4,
                 self.max_settlement_turns,
             )
-            update.budget["claim_repair_tool_calls_remaining"] = 8
+            update.budget["claim_repair_tool_calls_remaining"] = 16
         else:
             update.budget["claim_repair_active"] = False
             update.budget.pop("claim_repair_obligation_ids", None)
