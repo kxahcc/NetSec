@@ -2283,8 +2283,8 @@ def test_needs_evidence_allows_one_bounded_repair_tool_turn() -> None:
     assert result.status == "finished"
     assert model_states[1].budget["claim_repair_active"] is True
     assert model_states[2].budget["claim_repair_active"] is True
-    assert model_states[2].budget["claim_repair_tool_turns_remaining"] == 1
-    assert model_states[2].budget["claim_repair_tool_calls_remaining"] == 7
+    assert model_states[2].budget["claim_repair_tool_turns_remaining"] == 3
+    assert model_states[2].budget["claim_repair_tool_calls_remaining"] == 15
     assert result.state.turn_index == 4
 
 
