@@ -246,6 +246,134 @@ def test_finding_claim_requires_model_authored_report_fields() -> None:
     assert updated.claim_submissions[0]["report_fields"] == fields
 
 
+def test_ready_for_claim_blocks_unexplained_further_tooling() -> None:
+    state = _state(
+        obligations={
+            "obligation:ready": {
+                "id": "obligation:ready",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "claim": "SQL injection is proven.",
+                "target": "http://target.test/item",
+                "status": "testing",
+                "evidence_refs": ["ev-proof"],
+            }
+        }
+    )
+    turn = {
+        "decision": "execute_tools",
+        "obligation_updates": [
+            {"id": "obligation:ready", "status": "ready_for_claim"}
+        ],
+        "tool_calls": [
+            {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+        ],
+    }
+
+    with pytest.raises(ValueError, match="claim_settlement_deferral_required"):
+        validate_agent_decision_turn(state, turn)
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            **turn,
+            "settlement_deferrals": [
+                {
+                    "obligation_id": "obligation:ready",
+                    "missing_evidence": ["database readback at the required impact depth"],
+                    "next_action": "collect one database readback with the same session",
+                }
+            ],
+        },
+    )
+    assert updated.obligations["obligation:ready"]["status"] == "ready_for_claim"
+
+
+def test_ready_for_claim_requires_bound_evidence() -> None:
+    with pytest.raises(ValueError, match="ready_for_claim_requires_bound_evidence"):
+        validate_agent_decision_turn(
+            _state(
+                obligations={
+                    "obligation:none": {
+                        "id": "obligation:none",
+                        "claim_kind": "finding",
+                        "claim_class": "sqli",
+                        "claim": "SQL injection is claimed.",
+                        "target": "http://target.test/item",
+                        "status": "testing",
+                    }
+                }
+            ),
+            {
+                "decision": "execute_tools",
+                "obligation_updates": [
+                    {"id": "obligation:none", "status": "ready_for_claim"}
+                ],
+                "tool_calls": [
+                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+                ],
+            },
+        )
+
+
+def test_claim_after_source_lookup_must_declare_attribution() -> None:
+    state = _state(
+        obligations={
+            "obligation:finding": {
+                "id": "obligation:finding",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "claim": "The input changes SQL evaluation.",
+                "target": "http://target.test/item",
+                "status": "testing",
+                "evidence_refs": ["ev-proof"],
+            }
+        },
+        recent_results=[
+            {
+                "tool_id": "knowledge_search",
+                "status": "success",
+                "summary": "returned one relevant knowledge chunk",
+            }
+        ],
+        source_tools_used=["knowledge"],
+    )
+    claim = {
+        "obligation_id": "obligation:finding",
+        "evidence_refs": ["ev-proof"],
+        "report_fields": {
+            "title": "SQL injection in item",
+            "risk_level": "high",
+            "impact": "The query result changes based on attacker input.",
+            "poc": "GET /item?id=1%27 HTTP/1.1",
+            "remediation": "Use parameterized queries.",
+        },
+    }
+
+    with pytest.raises(ValueError, match="claim_source_usage_missing"):
+        validate_agent_decision_turn(
+            state,
+            {"decision": "submit_claims", "claim_submissions": [claim]},
+        )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [claim],
+            "source_usage": [
+                {
+                    "claim_id": "obligation:finding",
+                    "sources": ["knowledge"],
+                    "query": "SQL differential validation",
+                    "outcome": "selected the paired-response evidence shape",
+                }
+            ],
+        },
+    )
+    assert updated.source_usage[-1]["claim_id"] == "obligation:finding"
+
+
 def test_each_provider_request_keeps_one_volatile_state_tail() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
@@ -601,6 +729,12 @@ def test_tool_search_result_rows_are_visible_to_the_agent() -> None:
         },
     )
     assert result.state.tool_shortlist[0]["used_count"] == 1
+
+    _merge_tool_shortlist(
+        result.state,
+        {"tool_id": "knowledge_search", "status": "success"},
+    )
+    assert result.state.source_tools_used == ["knowledge"]
 
 
 def test_model_can_add_a_structured_surface_the_parser_cannot_see() -> None:

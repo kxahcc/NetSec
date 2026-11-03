@@ -46,7 +46,15 @@ HostLoopDecision = Literal[
 _ACTIVE_HOST_TARGET_RUNS: set[str] = set()
 _HOST_TARGET_OWNERSHIP_LOCK = threading.RLock()
 _MODEL_OBLIGATION_STATUSES = frozenset(
-    {"", "pending", "in_progress", "testing", "hypothesis", "open"}
+    {
+        "",
+        "pending",
+        "in_progress",
+        "testing",
+        "hypothesis",
+        "open",
+        "ready_for_claim",
+    }
 )
 _JUDGE_ONLY_OBLIGATION_STATUSES = frozenset(
     {
@@ -115,6 +123,14 @@ _MODEL_OUTPUT_TOOL_LIMITS = {
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
 )
+_SOURCE_TOOL_KINDS = {
+    "knowledge_search": "knowledge",
+    "skill_search": "skill",
+    "skill_suggest": "skill",
+    "skill_chain": "skill",
+    "skill_load": "skill",
+    "online_search": "online_search",
+}
 _URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>(){}\[\],;|\\]+", re.IGNORECASE)
 
 
@@ -150,6 +166,7 @@ class HostTargetLoopState(BaseModel):
     project_memory: list[dict[str, Any]] = Field(default_factory=list)
     loaded_skills: dict[str, dict[str, Any]] = Field(default_factory=dict)
     source_usage: list[dict[str, Any]] = Field(default_factory=list)
+    source_tools_used: list[str] = Field(default_factory=list)
     transcript: list[dict[str, Any]] = Field(default_factory=list)
     context_metrics: list[dict[str, Any]] = Field(default_factory=list)
     model_usage: dict[str, Any] = Field(default_factory=dict)
@@ -1363,6 +1380,23 @@ def _contract_repair_correction(error: str) -> str:
             "request pairs in poc, not platform prose. Evidence is still judged "
             "independently and must not be invented."
         )
+    if error.startswith("claim_source_usage_missing:"):
+        return (
+            "A source tool was used during this target session. For each finding claim, "
+            "declare source_usage with that obligation id and the material source kinds, "
+            "or give a short no_source_reason. Source attribution never replaces evidence."
+        )
+    if error.startswith("ready_for_claim_requires_bound_evidence:"):
+        return (
+            "Do not mark an obligation ready_for_claim until it has target-bound evidence_refs. "
+            "Gather evidence first, or leave the status in testing."
+        )
+    if error.startswith("claim_settlement_deferral_required:"):
+        return (
+            "One or more obligations are ready_for_claim. Submit their claims now, or emit "
+            "settlement_deferrals entries with obligation_id, missing_evidence, and next_action "
+            "before running more tools."
+        )
     if "artifact_not_read" in error:
         return (
             "Read every cited artifact with resource_read, then submit the "
@@ -1780,6 +1814,11 @@ def _merge_tool_shortlist(
     if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
         return
     tool_id = str(result.get("tool_id") or "").strip()
+    source_kind = _SOURCE_TOOL_KINDS.get(tool_id) or (
+        "external_mcp" if tool_id.startswith("external_mcp:") else ""
+    )
+    if source_kind and source_kind not in state.source_tools_used:
+        state.source_tools_used = [*state.source_tools_used[-15:], source_kind]
     if tool_id == "tool_search":
         payload = _result_payload_mapping(result)
         rows = payload.get("results")
@@ -3244,6 +3283,15 @@ def validate_agent_decision_turn(
                 raise ValueError(
                     f"obligation_status_requires_judge:{obligation_id}:{proposed_status or '<empty>'}"
                 )
+            if (
+                proposed_status == "ready_for_claim"
+                and not _string_values(
+                    existing.get("evidence_refs") or row.get("evidence_refs")
+                )
+            ):
+                raise ValueError(
+                    f"ready_for_claim_requires_bound_evidence:{obligation_id}"
+                )
             update.obligations[obligation_id] = {
                 **existing,
                 **dict(row),
@@ -3346,6 +3394,30 @@ def validate_agent_decision_turn(
             ] = row
         update.applicability_records = list(merged.values())[-64:]
     _synchronize_coverage_guidance(update)
+    ready_obligations = [
+        obligation_id
+        for obligation_id, row in update.obligations.items()
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").strip().lower() == "ready_for_claim"
+    ]
+    if decision == "execute_tools" and ready_obligations:
+        deferrals = {
+            str(row.get("obligation_id") or "").strip(): row
+            for row in (turn.get("settlement_deferrals") or ())
+            if isinstance(row, Mapping)
+        }
+        missing_deferrals = [
+            obligation_id
+            for obligation_id in ready_obligations
+            if obligation_id not in deferrals
+            or not _string_values(deferrals[obligation_id].get("missing_evidence"))
+            or not str(deferrals[obligation_id].get("next_action") or "").strip()
+        ]
+        if missing_deferrals:
+            raise ValueError(
+                "claim_settlement_deferral_required:"
+                + ",".join(missing_deferrals)
+            )
     update.hypotheses = update.hypotheses[-_MAX_HYPOTHESES:]
     update.memory = update.memory[-_MAX_MEMORY_ITEMS:]
     update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
@@ -3427,6 +3499,22 @@ def validate_agent_decision_turn(
                         f"{obligation_id}:{','.join(missing_report_fields)}"
                     )
                 obligation["report_fields"] = report_fields
+            used_source_kinds = set(update.source_tools_used)
+            declared_source_claims = {
+                str(row.get("claim_id") or "").strip()
+                for row in update.source_usage
+                if isinstance(row, Mapping)
+                and str(row.get("claim_id") or "").strip()
+                and (
+                    _string_values(row.get("sources"))
+                    or str(row.get("no_source_reason") or "").strip()
+                )
+            }
+            if used_source_kinds and obligation_id not in declared_source_claims:
+                raise ValueError(
+                    "claim_source_usage_missing:"
+                    f"{obligation_id}:{','.join(sorted(used_source_kinds))}"
+                )
             if (
                 str(obligation.get("status") or "")
                 in _JUDGE_ONLY_OBLIGATION_STATUSES

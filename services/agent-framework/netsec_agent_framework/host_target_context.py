@@ -80,6 +80,9 @@ _SYSTEM_POLICY = (
     "target-bound evidence. "
     "Only the independent Judge writes an obligation's terminal verdict. To request one, "
     "use submit_claims and do not set the obligation status yourself. "
+    "When the evidence criteria for an obligation are met, mark it ready_for_claim and submit "
+    "the claim instead of continuing broad reconnaissance. If another tool is truly required, "
+    "emit settlement_deferrals for that obligation with the exact missing_evidence and next_action. "
     "Every claim whose obligation claim_kind is finding must include report_fields with "
     "model-authored title, risk_level, impact, poc, and remediation; include description, "
     "cwe, cvss, and repro when supported by the evidence. Do not invent severity or impact: "
@@ -104,7 +107,8 @@ _SYSTEM_POLICY = (
     '"reason":"why this is the next useful move","phase_label":"observe|hypothesize|validate|exploit|verify|close",'
     '"tool_calls":[],"hypothesis_updates":[],"obligation_updates":[],'
     '"claim_submissions":[],"memory_updates":[],"input_unit_updates":[],'
-    '"surface_endpoint_updates":[],"surface_review_records":[],"applicability_records":[],'
+    '"surface_endpoint_updates":[],"surface_review_records":[],"settlement_deferrals":[],'
+    '"applicability_records":[],'
     '"source_usage":[],"pending_gate":{}}. '
     "Use submit_claims only when every claim names an obligation and target-bound "
     "evidence. Finish only after every required obligation is terminal or when the "
@@ -492,6 +496,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                 "testing",
                 "hypothesis",
                 "open",
+                "ready_for_claim",
             ],
             "judge_statuses": [
                 "accepted",
