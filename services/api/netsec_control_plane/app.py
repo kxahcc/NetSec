@@ -24331,6 +24331,7 @@ def _initialize_prepared_host_graph(
             root_task is not None
             and root_task.metadata.get("host_target_loop")
         )
+        or (start_runtime and bool(record.resume_checkpoint_id))
     ):
         _reset_host_target_state_for_recovery(
             engagement_id=record.engagement_id,
