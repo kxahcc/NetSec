@@ -2492,6 +2492,20 @@ def validate_agent_decision_turn(
             name = str(raw.get("name") or "").strip()
             if not endpoint or not name:
                 continue
+            narrowed_values = _string_values(
+                raw.get("narrowed") or raw.get("narrowed_classes")
+            )
+            invalid_narrowed = [
+                value
+                for value in narrowed_values
+                if value.strip().lower()
+                in {"true", "false", "yes", "no", "n/a", "na", "none", "null"}
+            ]
+            if invalid_narrowed:
+                raise ValueError(
+                    "applicability_narrowed_must_list_class_codes:"
+                    + ",".join(invalid_narrowed)
+                )
             row = {
                 "endpoint": endpoint,
                 "method": str(raw.get("method") or "GET").strip().upper(),
@@ -2501,9 +2515,7 @@ def validate_agent_decision_turn(
                     raw.get("classes") or raw.get("class")
                 ),
                 "basis": _string_values(raw.get("basis")),
-                "narrowed": _string_values(
-                    raw.get("narrowed") or raw.get("narrowed_classes")
-                ),
+                "narrowed": narrowed_values,
                 "reason": str(raw.get("reason") or ""),
                 "decided_by": "model",
             }

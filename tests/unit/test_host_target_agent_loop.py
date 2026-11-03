@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
@@ -200,6 +202,34 @@ def test_decision_records_model_applicability_without_second_platform_judge() ->
             "decided_by": "model",
         }
     ]
+
+
+def test_applicability_narrowed_must_list_class_codes_not_booleans() -> None:
+    with pytest.raises(ValueError, match="applicability_narrowed_must_list_class_codes"):
+        validate_agent_decision_turn(
+            _state(obligations={}),
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/"},
+                    }
+                ],
+                "applicability_records": [
+                    {
+                        "endpoint": "http://target.test/search",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "q",
+                        "classes": ["open_redirect"],
+                        "narrowed": ["True"],
+                        "basis": ["no Location header"],
+                        "reason": "not applicable",
+                    }
+                ],
+            },
+        )
 
 
 def test_tool_observations_are_promoted_to_bounded_durable_target_state() -> None:
