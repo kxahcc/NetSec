@@ -76,6 +76,35 @@ def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
     assert first.segment_metrics["tool_schema_chars"] == 2
 
 
+def test_settlement_turns_remove_provider_tools() -> None:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "curl_http_probe",
+            "description": "Bounded HTTP probe.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    assembler = HostTargetPromptAssembler(tools=(tool,))
+    before = assembler(
+        _state(
+            turn_index=35,
+            budget={"max_turns": 36, "settlement_mode": True},
+        )
+    )
+    settlement = assembler(
+        _state(
+            turn_index=36,
+            budget={"max_turns": 36, "settlement_mode": True},
+        )
+    )
+
+    assert before.tools == (tool,)
+    assert settlement.tools == ()
+    assert settlement.segment_metrics["provider_tools_disabled_for_settlement"] is True
+    assert settlement.segment_metrics["tool_count"] == 0
+
+
 def test_loaded_skill_guidance_is_durable_until_explicitly_unloaded() -> None:
     state = _state()
     guidance = "# Procedure\n\nUse a benign upload marker, then verify the stored path."

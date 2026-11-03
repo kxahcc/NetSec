@@ -196,6 +196,11 @@ class HostTargetPromptAssembler:
                 default=str,
             ),
         }
+        proof_turn_limit = int(state.budget.get("max_turns") or 0)
+        settlement_only = bool(state.budget.get("settlement_mode")) and (
+            proof_turn_limit > 0 and state.turn_index >= proof_turn_limit
+        )
+        prompt_tools = () if settlement_only else self.tools
         messages = (system_message, scope_message, *transcript, context_message)
         stable_prefix = (system_message, scope_message)
         metrics = {
@@ -215,19 +220,20 @@ class HostTargetPromptAssembler:
                 1 for message in raw_transcript if _is_transient_target_context(message)
             ),
             "context_chars": len(context_message["content"]),
-            "tool_count": len(self.tools),
+            "tool_count": len(prompt_tools),
             "tool_schema_chars": len(
-                json.dumps(self.tools, ensure_ascii=False, sort_keys=True)
+                json.dumps(prompt_tools, ensure_ascii=False, sort_keys=True)
             ),
             "tools_sha": _sha(
-                json.dumps(self.tools, ensure_ascii=False, sort_keys=True)
+                json.dumps(prompt_tools, ensure_ascii=False, sort_keys=True)
             ),
+            "provider_tools_disabled_for_settlement": settlement_only,
             "turn_index": state.turn_index,
             "phase_label": state.phase_label,
         }
         return HostTargetPrompt(
             messages=messages,
-            tools=self.tools,
+            tools=prompt_tools,
             context_message=context_message,
             segment_metrics=metrics,
         )

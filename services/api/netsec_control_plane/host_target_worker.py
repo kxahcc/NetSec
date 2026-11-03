@@ -285,7 +285,7 @@ def run_host_target_session(
                 messages=list(messages),
                 tools=list(prompt_tools),
                 temperature=float(provider_meta.get("temperature") or 0.2),
-                tool_choice="auto",
+                tool_choice="auto" if prompt_tools else "none",
             )
         except Exception as exc:
             _record_target_model_call(
