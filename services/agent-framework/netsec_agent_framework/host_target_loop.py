@@ -2711,6 +2711,22 @@ def _merge_discovered_endpoints(
     return added
 
 
+def _coverage_ledger_signature(state: HostTargetLoopState) -> str:
+    """Stable fingerprint for record_state progress, not volatile reasoning."""
+
+    return json.dumps(
+        {
+            "input_points": state.input_points,
+            "discovered_endpoints": state.discovered_endpoints,
+            "surface_review_records": state.surface_review_records,
+            "applicability_records": state.applicability_records,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    )
+
+
 def _record_visited_endpoint(state: HostTargetLoopState, value: Any) -> None:
     endpoint = _canonical_endpoint(value)
     if endpoint and endpoint not in state.visited_endpoints:
@@ -3228,6 +3244,7 @@ def validate_agent_decision_turn(
         raise ValueError(f"unknown Host Agent decision {decision!r}")
 
     update = state.model_copy(deep=True)
+    coverage_ledger_before = _coverage_ledger_signature(update)
     # The typed state tail is supplied fresh by the prompt assembler on every
     # model call.  Persisting a second copy in conversation history made state
     # grow quadratically and caused 20 compactions in r36; it is intentionally
@@ -3529,6 +3546,11 @@ def validate_agent_decision_turn(
             ] = row
         update.applicability_records = list(merged.values())[-64:]
     _synchronize_coverage_guidance(update)
+    if (
+        decision == "record_state"
+        and _coverage_ledger_signature(update) == coverage_ledger_before
+    ):
+        raise ValueError("record_state_no_progress")
     ready_obligations = [
         obligation_id
         for obligation_id, row in update.obligations.items()

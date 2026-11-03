@@ -1434,6 +1434,28 @@ def test_record_state_waits_for_open_obligations_to_receive_claims() -> None:
         )
 
 
+def test_record_state_must_change_the_coverage_ledger() -> None:
+    with pytest.raises(ValueError, match="record_state_no_progress"):
+        validate_agent_decision_turn(
+            _state(
+                turn_index=36,
+                obligations={},
+                budget={"max_turns": 36, "settlement_mode": True},
+            ),
+            {
+                "decision": "record_state",
+                "surface_review_records": [
+                    {
+                        "endpoint": "http://target.test/static",
+                        "method": "GET",
+                        "disposition": "not_applicable",
+                        "reason": "No basis means this row must be rejected.",
+                    }
+                ],
+            },
+        )
+
+
 def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() -> None:
     state, _condition = validate_agent_decision_turn(
         _state(
