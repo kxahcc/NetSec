@@ -382,7 +382,21 @@ export function useConsoleLifecycleEffects({
       return;
     }
     setSelectedRuntimeSessionId((current) => {
-      if (current && agentRuntime.sessions.some((session) => session.session_id === current)) {
+      const currentSession = agentRuntime.sessions.find((session) => session.session_id === current);
+      if (currentSession && ["failed", "cancelled"].includes(currentSession.status)) {
+        const latestCompletedHost = agentRuntime.sessions
+          .filter(
+            (session) =>
+              session.agent_role === "host_pentest" &&
+              ["completed", "succeeded"].includes(session.status) &&
+              Boolean(session.host_run_id) &&
+              (!currentSession.context_fingerprint ||
+                session.context_fingerprint === currentSession.context_fingerprint),
+          )
+          .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
+        if (latestCompletedHost) return latestCompletedHost.session_id;
+      }
+      if (currentSession) {
         return current;
       }
       const selectedTaskSession = agentRuntime.tasks.find((task) => task.task_id === selectedRuntimeTaskId)?.session_id;
