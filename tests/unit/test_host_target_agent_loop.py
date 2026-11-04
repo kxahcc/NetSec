@@ -228,6 +228,7 @@ def test_finding_claim_requires_model_authored_report_fields() -> None:
                     "evidence_refs": ["ev-proof"],
                     "report_fields": {
                         "title": "SQL injection in id",
+                        "description": "The id value changes SQL evaluation.",
                         "risk_level": "high",
                         "impact": "An authenticated attacker can read database rows.",
                         "poc": "GET /item?id=1%27 HTTP/1.1",
@@ -256,6 +257,7 @@ def test_finding_claim_requires_model_authored_report_fields() -> None:
 def test_required_objective_claim_keeps_model_authored_report_fields() -> None:
     fields = {
         "title": "SQL injection in the id parameter",
+        "description": "The id value changes SQL evaluation.",
         "risk_level": "medium",
         "impact": "Authenticated users can read database rows.",
         "poc": "GET /sqli/?id=1%27",
@@ -377,6 +379,7 @@ def test_claim_after_source_lookup_records_unattributed_gap_without_failing() ->
         "evidence_refs": ["ev-proof"],
         "report_fields": {
             "title": "SQL injection in item",
+            "description": "The item query result changes with attacker input.",
             "risk_level": "high",
             "impact": "The query result changes based on attacker input.",
             "poc": "GET /item?id=1%27 HTTP/1.1",
@@ -1481,23 +1484,39 @@ def test_record_state_rejects_mixed_tool_work() -> None:
         )
 
 
-def test_record_state_waits_for_open_obligations_to_receive_claims() -> None:
-    with pytest.raises(ValueError, match="record_state_requires_terminal_obligations"):
-        validate_agent_decision_turn(
-            _state(turn_index=36, budget={"max_turns": 36, "settlement_mode": True}),
-            {
-                "decision": "record_state",
-                "surface_review_records": [
-                    {
-                        "endpoint": "http://target.test/static",
-                        "method": "GET",
-                        "disposition": "not_applicable",
-                        "basis": ["baseline navigation"],
-                        "reason": "Static asset has no input channel.",
-                    }
-                ],
+def test_record_state_records_coverage_while_obligations_stay_open() -> None:
+    state, condition = validate_agent_decision_turn(
+        _state(
+            turn_index=36,
+            obligations={
+                "obligation:open": {
+                    "id": "obligation:open",
+                    "status": "needs_evidence",
+                    "retry_open": True,
+                }
             },
-        )
+            discovered_endpoints=[
+                {"endpoint": "http://target.test/static", "method": "GET"}
+            ],
+            budget={"max_turns": 36, "settlement_mode": True},
+        ),
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/static",
+                    "method": "GET",
+                    "disposition": "not_applicable",
+                    "basis": ["baseline navigation"],
+                    "reason": "Static asset has no input channel.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert state.obligations["obligation:open"]["status"] == "needs_evidence"
+    assert state.surface_review_records[0]["disposition"] == "not_applicable"
 
 
 def test_record_state_must_change_the_coverage_ledger() -> None:
@@ -1762,6 +1781,7 @@ def test_hypothesis_update_is_materialized_before_claim_validation() -> None:
                     "evidence_refs": ["ev-control"],
                     "report_fields": {
                         "title": "SQL injection in id",
+                        "description": "The id value changes SQL evaluation.",
                         "risk_level": "high",
                         "impact": "An attacker can change SQL evaluation.",
                         "poc": "GET /item?id=1%27 HTTP/1.1",
@@ -2631,7 +2651,7 @@ def test_model_contract_repair_is_bounded() -> None:
     assert calls == 4
 
 
-def test_settlement_contract_repair_exhaustion_finishes_with_partial_coverage() -> None:
+def test_settlement_contract_repair_exhaustion_ends_budget_exhausted() -> None:
     calls = 0
 
     def invalid_record_state(_state):
@@ -2681,7 +2701,7 @@ def test_settlement_contract_repair_exhaustion_finishes_with_partial_coverage() 
         )
     )
 
-    assert result.status == "finished"
+    assert result.status == "budget_exhausted"
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_settlement_contract_repairs"
     )
@@ -2690,9 +2710,7 @@ def test_settlement_contract_repair_exhaustion_finishes_with_partial_coverage() 
     assert result.state.budget["settlement_unresolved_obligation_ids"] == [
         "obligation:open"
     ]
-    assert "record_state_requires_terminal_obligations" in result.state.budget[
-        "settlement_forced_finish_reason"
-    ]
+    assert result.state.budget["settlement_forced_finish_reason"]
     assert calls == 4
 
 
@@ -2758,7 +2776,7 @@ def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
         )
     )
 
-    assert result.status == "finished"
+    assert result.status == "budget_exhausted"
     assert result.state.budget["coverage_disposition"] == "partial_after_settlement_budget"
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.obligations["obligation:open"]["retry_open"] is False

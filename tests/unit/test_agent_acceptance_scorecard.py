@@ -74,6 +74,8 @@ def _report(findings: list[dict] | None = None) -> dict:
             "context_last_over_first": 2.0,
             "host_target_turn_count": 30,
             "host_target_model_call_count": 35,
+            "workspace_completion_ready": True,
+            "workspace_completion_blocker_count": 0,
         },
         "sections": [
             {"section_id": "summary", "items": [{"stage1_asm_completed": True, "stage2_host_started": True}]},
@@ -175,6 +177,21 @@ def test_scorecard_names_the_business_failures_instead_of_only_counting_tokens()
     failed = set(scorecard["blocking_failures"])
     assert {"E01", "E03", "H02", "H03", "H04", "H05", "I01", "J01", "J02", "J03", "J04", "J05"} <= failed
     assert "G03" in scorecard["warnings"]
+
+
+def test_scorecard_rejects_succeeded_host_with_incomplete_workspace() -> None:
+    report = _report()
+    report["metrics"].update(
+        {
+            "workspace_completion_ready": False,
+            "workspace_completion_blocker_count": 3,
+        }
+    )
+
+    scorecard = _evaluate(report)
+
+    assert scorecard["overall"] == "FAIL"
+    assert "C06" in scorecard["blocking_failures"]
 
 
 def test_scorecard_counts_compact_key_value_metrics_and_renders_markdown() -> None:

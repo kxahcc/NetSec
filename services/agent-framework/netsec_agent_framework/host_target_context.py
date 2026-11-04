@@ -91,7 +91,7 @@ _SYSTEM_POLICY = (
     "still needs proof, keep the ready obligation queued and submit all ready claims together "
     "after that bounded continuation. "
     "Every claim whose obligation claim_kind is finding must include report_fields with "
-    "model-authored title, risk_level, impact, poc, and remediation; include description, "
+    "model-authored title, description, risk_level, impact, poc, and remediation; include "
     "cwe, cvss, and repro when supported by the evidence. Do not invent severity or impact: "
     "state them exactly at the depth the cited bytes prove. "
     "Treat coverage_gaps as the target's current structural coverage ledger. Before finish, "
@@ -102,8 +102,9 @@ _SYSTEM_POLICY = (
     "merely because another vulnerability was already found. In each applicability record, "
     "`classes` is the list of applicable class codes; `narrowed` is a list of the exact class "
     "codes being removed (for example [\"ssti\",\"open_redirect\"]), never a boolean or prose. "
-    "When every obligation is already terminal and only coverage/applicability dispositions "
-    "remain, choose finish with those records in the same turn. Never return decision=execute_tools "
+    "Coverage/applicability facts may be recorded while obligations remain open; those records "
+    "do not decide the obligations, and finish remains forbidden until every obligation is terminal. "
+    "Never return decision=execute_tools "
     "without at least one concrete provider-native tool call; if no target tool is needed, use "
     "submit_claims or finish with the relevant state records. "
     "Once budget.settlement_mode is true and turn_index has reached budget.max_turns, stop probing: "
@@ -132,7 +133,7 @@ _SYSTEM_POLICY = (
     '{"obligation_id":"...","evidence_refs":["..."],"report_fields":'
     '{"title":"...","risk_level":"high|medium|low|info|critical",'
     '"impact":"...","poc":"exact request/payload or reproduction",'
-    '"remediation":"...","description":"optional","cwe":"optional",'
+    '"remediation":"...","description":"required","cwe":"optional",'
     '"cvss":{"score":0,"vector":"optional"},"repro":"optional"}}.'
 )
 

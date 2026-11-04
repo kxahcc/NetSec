@@ -3547,6 +3547,8 @@ _ZH_CATEGORY_LABELS = {
     "open_redirect": "开放重定向",
     "info_disclosure": "信息泄露",
     "information_disclosure": "信息泄露",
+    "sensitive_data_exposure": "敏感信息泄露",
+    "exposure_of_administrative_interface": "管理界面暴露",
     "security_misconfiguration": "安全配置",
     "misconfiguration": "安全配置",
     "access_control": "访问控制",

@@ -486,6 +486,27 @@ def evaluate_scorecard(
         runtime_metrics.get("active_lease_count"),
         diagnosis="终态 run 后仍有租约",
     )
+    completion_ready = bool(metrics.get("workspace_completion_ready"))
+    add(
+        "C06",
+        "C",
+        "Host 成功终态与覆盖完成读数一致",
+        {
+            "host_status": host_status or "missing",
+            "workspace_completion_ready": completion_ready,
+            "workspace_completion_blocker_count": _as_int(
+                metrics.get("workspace_completion_blocker_count")
+            ),
+        },
+        {"host_status": "succeeded", "workspace_completion_ready": True},
+        "PASS"
+        if host_status != "succeeded" or completion_ready
+        else "FAIL",
+        True,
+        ""
+        if host_status != "succeeded" or completion_ready
+        else "Host 被标记为成功，但工作台完成读数仍存在阻断项，属于部分完成被误报为成功",
+    )
     add(
         "D01",
         "D",

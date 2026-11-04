@@ -102,6 +102,7 @@ _REPORT_FIELD_KEYS = (
 )
 _REQUIRED_FINDING_REPORT_FIELDS = (
     "title",
+    "description",
     "risk_level",
     "impact",
     "poc",
@@ -626,9 +627,13 @@ class HostTargetLoopRunner:
                     update,
                     reason="settlement_contract_repair_exhausted",
                 )
-                update.loop_condition = FINISH
+                update.terminal_status = "budget_exhausted"
+                update.loop_condition = ""
                 update.budget["coverage_disposition"] = (
                     "partial_after_settlement_contract_repairs"
+                )
+                update.budget["exhausted_reason"] = (
+                    "settlement_contract_repair_exhausted"
                 )
                 update.budget["settlement_forced_finish_reason"] = (
                     f"{type(error).__name__}:{error}"
@@ -857,17 +862,45 @@ class HostTargetLoopRunner:
             # failed mission.  Any unresolved obligation is closed as an explicit
             # non-finding disposition, while every Judge-owned terminal verdict
             # remains untouched.
-            unresolved_obligation_ids = _terminalize_unresolved_obligations(
+            newly_unresolved_obligation_ids = _terminalize_unresolved_obligations(
                 update,
                 reason="proof_budget_exhausted",
             )
-            update.terminal_status = "finished"
-            update.budget["coverage_disposition"] = (
-                "partial_after_settlement_budget"
+            unresolved_obligation_ids = list(
+                dict.fromkeys(
+                    (
+                        *(
+                            str(item)
+                            for item in update.budget.get(
+                                "settlement_unresolved_obligation_ids", ()
+                            )
+                            if str(item)
+                        ),
+                        *newly_unresolved_obligation_ids,
+                    )
+                )
+            )
+            remaining_coverage_gap_count = _remaining_coverage_gap_count(update)
+            partially_settled = bool(unresolved_obligation_ids) or (
+                remaining_coverage_gap_count > 0
+            )
+            update.terminal_status = (
+                "budget_exhausted" if partially_settled else "finished"
+            )
+            update.budget.setdefault(
+                "coverage_disposition",
+                "partial_after_settlement_budget",
             )
             update.budget["settlement_unresolved_obligation_ids"] = list(
                 unresolved_obligation_ids
             )
+            if partially_settled:
+                update.budget["exhausted_reason"] = (
+                    "settlement_coverage_incomplete"
+                )
+                update.budget["settlement_unresolved_coverage_gap_count"] = (
+                    remaining_coverage_gap_count
+                )
         else:
             update.terminal_status = "budget_exhausted"
             update.budget["exhausted_reason"] = (
@@ -3455,8 +3488,6 @@ def validate_agent_decision_turn(
     surface_endpoint_updates = list(turn.get("surface_endpoint_updates") or ())
     surface_review_updates = list(turn.get("surface_review_records") or ())
     if decision == "record_state":
-        if open_obligation_ids(update):
-            raise ValueError("record_state_requires_terminal_obligations")
         if any(
             (
                 turn.get("tool_calls"),
