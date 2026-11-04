@@ -4719,6 +4719,7 @@ def test_host_start_gate_activates_one_persistent_target_session(
     for obligation in loop_state["obligations"].values():
         obligation["status"] = "accepted"
     loop_state["terminal_status"] = "finished"
+    loop_state["budget"]["coverage_disposition"] = "partial_test_fixture"
     finished_checkpoint = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:checkpoint",
         json={"node_id": "finish", "state": loop_state},
