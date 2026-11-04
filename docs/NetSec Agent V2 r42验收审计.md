@@ -17,6 +17,8 @@
 
 原始评分：`0.6463 FAIL`。
 
+用修正后的 evidence standard / canonical ledger 重生成同一 r42 报告后，评分提升为 `0.7195 FAIL`：confirmed 从 4 变为 6，类别从 4 变为 5，假设闭合与业务结果检查通过。剩余失败只来自该 run 已经发生的预算耗尽、旧输入面和旧上下文消耗，不能通过事后重算抹掉。
+
 | 维度 | 结果 | 主要读数 |
 | --- | --- | --- |
 | A 授权、Scope 与输入契约 | FAIL | Host 以 budget exhausted 结束，报告只能是 partial |
@@ -90,6 +92,12 @@ r42 每轮常驻 26 个完整工具 schema，约 37K 字符；历史工具批量
 - Host 起始工具面收敛到 15 个稳定协议/核心工具，加最多 2 个 MCP；专业长尾工具通过 `tool_search` / `tool_detail` / `tool_call` 渐进发现；
 - 单批工具全文预览总预算进一步收紧到 4K 字符，公平分配，完整内容仍保留在 artifact/evidence；
 - 不降低工具能力，只把完整 schema 和原始输出从每轮上下文移到按需读取。
+
+### 4.7 报告生成接口同步阻塞
+
+前端“生成报告”调用的是同步 `report-writer:run`。该接口会串行生成项目和每个 mission 的结果/审计报告；即使报告已经落盘，浏览器请求仍可能保持数分钟。
+
+修复：Web 改用已有的 `report-writer:enqueue` 异步入口，继续通过 runtime/event 轮询读取进度；同步入口保留给 CLI 和明确需要等待的维护脚本。
 
 ## 5. 分层结论：问题到底在哪
 

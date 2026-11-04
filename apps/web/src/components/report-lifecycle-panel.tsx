@@ -136,7 +136,10 @@ export function ReportLifecyclePanel({
   };
 
   const generateReport = useMutation({
-    mutationFn: () => api.runReportWriter(engagementId, { actor_id: "operator" }) as Promise<{ status: string }>,
+    // Report generation can take minutes because it writes both project and
+    // per-mission reports.  Queue it and let the existing event/task polling
+    // surface progress instead of holding the browser request open.
+    mutationFn: () => api.enqueueReportWriter(engagementId, { actor_id: "operator" }) as Promise<{ status: string }>,
     onSuccess: async () => {
       setError("");
       void invalidate();

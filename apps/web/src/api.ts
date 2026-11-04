@@ -1099,6 +1099,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  enqueueReportWriter: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/report-writer:enqueue`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   readEngagementResource: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/resources:read`, {
       method: "POST",
