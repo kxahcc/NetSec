@@ -16234,6 +16234,58 @@ def _run_report_writer(
     }
 
 
+def _complete_report_writer_visibility_tasks(
+    engagement_id: str,
+    *,
+    actor_id: str,
+    runtime: Any,
+) -> int:
+    """Close every stale direct writer row after a successful authoring pass."""
+
+    try:
+        snapshot = current_engagement_agent_runtime(
+            engagement_id,
+            lightweight=True,
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
+        )
+    except Exception as exc:  # noqa: BLE001 - report content is authoritative
+        print(
+            f"[report-writer] visibility cleanup failed {engagement_id}: "
+            f"{type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return 0
+    closed = 0
+    for task in snapshot.tasks:
+        if str(task.worker_kind or "") != "report_writer":
+            continue
+        if str(task.status or "") in {"completed", "failed", "cancelled"}:
+            continue
+        emit_control_plane_event(
+            runtime.active_store,
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=actor_id,
+            payload={
+                "task_id": task.task_id,
+                "update": {
+                    "status": "completed",
+                    "blockers": [],
+                    "next_action": "report_writer_completed",
+                    "metadata": {
+                        "report_writer_completed": True,
+                        "report_writer_status": "completed",
+                        "retryable": False,
+                        "failure_category": "",
+                    },
+                },
+            },
+        )
+        closed += 1
+    return closed
+
+
 def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
     """Queue and immediately launch the dedicated report-writing stage.
 
@@ -16425,6 +16477,12 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                     with runtime.report_writer_single_flight_guard:
                         if _report_writer_watermarks.get(engagement_id) == watermark:
                             _report_writer_watermarks.pop(engagement_id, None)
+                if status in {"completed", "already_completed"}:
+                    _complete_report_writer_visibility_tasks(
+                        engagement_id,
+                        actor_id=actor_id,
+                        runtime=runtime,
+                    )
                 task_status = (
                     "completed"
                     if status in {"completed", "already_completed"}
@@ -16433,29 +16491,30 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                     else "deferred"
                 )
                 try:
-                    emit_control_plane_event(runtime.active_store,
-                        engagement_id,
-                        event_type="agent_runtime.task_updated",
-                        actor=actor_id,
-                        payload={
-                            "task_id": task_id,
-                            "update": {
-                                "status": task_status,
-                                "blockers": [
-                                    str(item)
-                                    for item in (result or {}).get("blockers", ())
-                                    if str(item)
-                                ],
-                                "next_action": str((result or {}).get("reason") or status),
-                                "metadata": {
-                                    "report_writer_completed": task_status == "completed",
-                                    "report_writer_status": status,
-                                    "retryable": bool((result or {}).get("retryable", True)),
-                                    "failure_category": str((result or {}).get("reason") or ""),
+                    if task_status != "completed":
+                        emit_control_plane_event(runtime.active_store,
+                            engagement_id,
+                            event_type="agent_runtime.task_updated",
+                            actor=actor_id,
+                            payload={
+                                "task_id": task_id,
+                                "update": {
+                                    "status": task_status,
+                                    "blockers": [
+                                        str(item)
+                                        for item in (result or {}).get("blockers", ())
+                                        if str(item)
+                                    ],
+                                    "next_action": str((result or {}).get("reason") or status),
+                                    "metadata": {
+                                        "report_writer_completed": False,
+                                        "report_writer_status": status,
+                                        "retryable": bool((result or {}).get("retryable", True)),
+                                        "failure_category": str((result or {}).get("reason") or ""),
+                                    },
                                 },
                             },
-                        },
-                    )
+                        )
                     task_marked_terminal = True
                 except Exception as exc:  # noqa: BLE001 - best-effort mark-complete
                     print(

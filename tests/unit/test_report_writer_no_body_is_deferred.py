@@ -22,6 +22,43 @@ class _Store:
         return ()
 
 
+def test_successful_report_writer_closes_all_stale_visibility_tasks(monkeypatch) -> None:
+    tasks = (
+        SimpleNamespace(task_id="report-main", worker_kind="report_writer", status="ready"),
+        SimpleNamespace(task_id="report-retry", worker_kind="report_writer", status="ready"),
+        SimpleNamespace(task_id="report-done", worker_kind="report_writer", status="completed"),
+        SimpleNamespace(task_id="judge", worker_kind="evidence_judge", status="ready"),
+    )
+    emitted: list[dict] = []
+    monkeypatch.setattr(
+        app_module,
+        "current_engagement_agent_runtime",
+        lambda *_args, **_kwargs: SimpleNamespace(tasks=tasks),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "emit_control_plane_event",
+        lambda _store, _engagement_id, **payload: emitted.append(payload),
+    )
+    runtime = SimpleNamespace(
+        active_model_config_store=object(),
+        active_store=_Store(),
+    )
+
+    closed = app_module._complete_report_writer_visibility_tasks(
+        "eng-report",
+        actor_id="system",
+        runtime=runtime,
+    )
+
+    assert closed == 2
+    assert [event["payload"]["task_id"] for event in emitted] == [
+        "report-main",
+        "report-retry",
+    ]
+    assert all(event["payload"]["update"]["status"] == "completed" for event in emitted)
+
+
 def test_empty_model_output_is_deferred_not_completed(monkeypatch) -> None:
     emitted: list[str] = []
 
