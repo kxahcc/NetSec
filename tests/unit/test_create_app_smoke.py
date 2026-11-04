@@ -47,7 +47,10 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # alarm moves with them rather than staying red on a healthy route surface.
 # Two read/write splits followed: execution-envelope load became an explicit
 # POST, and the MCP resource catalog gained an audited POST beside its GET.
-_EXPECTED_ROUTE_COUNT = 428
+# The persistent Host target session added its state read plus the checkpoint
+# and completion writes.  Those are product capabilities, so the alarm moves
+# with them instead of staying red on the live route surface.
+_EXPECTED_ROUTE_COUNT = 431
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -61,6 +64,9 @@ _CRITICAL_PATHS = (
     "/agent-runtime/daemon",
     "/engagements/{engagement_id}/agent-runtime",
     "/engagements/{engagement_id}/host-runs:prepare",
+    "/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state",
+    "/engagements/{engagement_id}/host-runs/{run_id}/target-loop:checkpoint",
+    "/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
     "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
     "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope",
     "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope:load",

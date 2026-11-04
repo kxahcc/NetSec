@@ -11575,9 +11575,7 @@ def _rearm_host_target_run_agent(
         == "host_target_session_v1"
     ):
         return None
-    if task.status == "ready" and (
-        task.lease is None or task.lease.status != "active"
-    ):
+    if task.status == "ready" and task.lease is None:
         return None
     return emit_control_plane_event(
         active_store,

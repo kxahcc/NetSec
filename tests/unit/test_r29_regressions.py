@@ -96,6 +96,23 @@ def test_recovery_usage_derives_uncached_tokens_when_provider_omits_them() -> No
     assert usage.totals["uncached_prompt_tokens"] == 200
 
 
+def test_recovery_usage_does_not_report_unobserved_tokens_as_zero() -> None:
+    usage = _llm_usage(
+        (
+            SimpleNamespace(
+                event_type="agent_runtime.tool_loop_turn_recorded",
+                event_id="turn-1",
+                created_at=datetime(2026, 11, 4),
+                payload={"metadata": {}},
+            ),
+        )
+    )
+
+    assert usage.totals == {}
+    assert usage.count == 0
+    assert usage.recent == ()
+
+
 def test_doctype_namespace_cannot_become_the_base_for_relative_links() -> None:
     observed = _observed_urls_from_tool_output(
         {
@@ -471,6 +488,52 @@ def test_host_resume_rearm_clears_stale_failure_blockers(monkeypatch) -> None:
     assert update["metadata"]["host_target_loop_status"] == ""
     assert update["metadata"]["failure_category"] == ""
     assert update["metadata"]["reflection_required"] is False
+
+
+def test_host_resume_rearm_clears_a_stale_released_lease(monkeypatch) -> None:
+    task = SimpleNamespace(
+        task_id="task-host-run-agent",
+        status="ready",
+        metadata={
+            "host_stage_run_agent": True,
+            "host_target_loop": True,
+            "host_target_loop_status": "",
+        },
+        lease=SimpleNamespace(status="released"),
+        mission_id="mission-1",
+        conversation_id="conversation-1",
+        graph_run_id="graph-1",
+    )
+    captured: dict = {}
+
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *_args, **_kwargs: task,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app.emit_control_plane_event",
+        lambda _store, _engagement_id, **payload: captured.update(payload),
+    )
+
+    _rearm_host_target_run_agent(
+        engagement_id="eng-rearm-ready",
+        record=SimpleNamespace(
+            run_id="host-rearm-ready",
+            status=HostRunStatus.RUNNING,
+            mission_id="mission-1",
+            conversation_id="conversation-1",
+            graph_run_id="graph-1",
+        ),
+        actor_id="operator",
+        reason="remote reboot",
+        active_model_config_store=object(),
+        active_store=object(),
+    )
+
+    update = captured["payload"]["update"]
+    assert update["status"] == "ready"
+    assert update["lease"] is None
+    assert update["metadata"]["host_target_rearm_reason"] == "remote reboot"
 
 
 def test_stage1_bootstrap_uses_an_operator_registered_identity(monkeypatch) -> None:

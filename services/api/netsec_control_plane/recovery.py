@@ -530,24 +530,26 @@ def _llm_usage(
         )
     if not turns:
         return HostRunRecoveryLLMUsage()
-    totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    totals: dict[str, int] = {}
     recent: list[dict[str, Any]] = []
     routes: list[dict[str, Any]] = []
     for event in turns:
         metadata = event.payload.get("metadata") if isinstance(event.payload.get("metadata"), dict) else {}
         usage = metadata.get("usage") if isinstance(metadata.get("usage"), dict) else {}
-        for key in totals:
-            totals[key] += _int_value(usage.get(key)) or 0
         route = metadata.get("route") if isinstance(metadata.get("route"), dict) else {}
         if route:
             routes.append(route)
+        if not usage:
+            continue
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            totals[key] = totals.get(key, 0) + (_int_value(usage.get(key)) or 0)
         recent.append({"event_id": event.event_id, "created_at": event.created_at.isoformat(), "usage": usage})
-    if totals["total_tokens"] == 0:
-        totals["total_tokens"] = totals["prompt_tokens"] + totals["completion_tokens"]
+    if totals and totals["total_tokens"] == 0:
+        totals["total_tokens"] = totals.get("prompt_tokens", 0) + totals.get("completion_tokens", 0)
     return HostRunRecoveryLLMUsage(
         totals=totals,
         recent=tuple(recent[-12:]),
-        count=len(turns),
+        count=len(recent),
         last_route=routes[-1] if routes else {},
         routes=tuple(routes[-12:]),
     )
