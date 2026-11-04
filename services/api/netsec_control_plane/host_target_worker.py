@@ -19,7 +19,6 @@ from agent.core.tool_call import (
     tool_call_function_name,
 )
 from agent.core.redaction import redact_secrets
-from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, NATIVE_KNOWLEDGE_TOOL_IDS
 from netsec_agent_framework.host_target_adapters import HostToolGatewayAdapter
 from netsec_agent_framework.host_target_context import (
     HostTargetPromptAssembler,
@@ -45,16 +44,20 @@ from .shape_vocabulary import (
     custom_shape_name,
 )
 from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
-from .tool_capabilities import resident_core_tool_ids
 
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
 _HOST_TARGET_PROOF_TURN_FLOOR = 48
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
 _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     {
-        *BOOTSTRAP_TOOL_IDS,
-        *NATIVE_KNOWLEDGE_TOOL_IDS,
-        *resident_core_tool_ids("host_pentest"),
+        # Progressive disclosure and evidence access are the stable protocol.
+        "tool_search",
+        "tool_detail",
+        "tool_call",
+        "resource_read",
+        # The two capabilities almost every target session needs first.
+        "curl_http_probe",
+        "web_login_form",
     }
 )
 
@@ -948,6 +951,16 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     content = message.get("content", "") if isinstance(message, Mapping) else ""
     tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
     if tool_calls:
+        control_names = {"submit_claims", "record_state", "finish", "request_gate"}
+        if len(tool_calls) == 1:
+            control_name = tool_call_function_name(dict(tool_calls[0])).strip()
+            if control_name in control_names:
+                arguments = tool_call_arguments(dict(tool_calls[0]))
+                if isinstance(arguments, Mapping):
+                    decision = dict(arguments)
+                    decision["decision"] = control_name
+                    decision["usage"] = dict(getattr(result, "usage", {}) or {})
+                    return decision
         parsed = _parse_json_value(str(content or ""))
         decision = dict(parsed) if isinstance(parsed, Mapping) else {}
         if not decision:

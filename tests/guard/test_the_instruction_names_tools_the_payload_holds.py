@@ -33,8 +33,10 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_control_plane import tool_capabilities as capabilities  # noqa: E402
+from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS  # noqa: E402
 from netsec_control_plane.agent_worker_runner import native_tool_runtime_model_tools  # noqa: E402
 from netsec_control_plane.runner_helpers import _direct_model_tools  # noqa: E402
+from netsec_control_plane import host_target_worker  # noqa: E402
 
 TOOLS_PATH = ROOT / "configs" / "tool-registry.yaml"
 RUNNER_ROLES = ("host_pentest", "web_asset_intelligence", "supervisor")
@@ -60,7 +62,10 @@ _WORD = re.compile(r"\b[a-z][a-z0-9_]{2,40}\b")
 
 def _registered_tool_ids() -> frozenset[str]:
     registry = capabilities._load_registry(str(TOOLS_PATH), [])
-    return frozenset(tool.id for tool in registry.list(include_hidden=True))
+    return frozenset(
+        {tool.id for tool in registry.list(include_hidden=True)}
+        | set(BOOTSTRAP_TOOL_IDS)
+    )
 
 
 def _instruction_strings(source: tuple[str, str]) -> tuple[str, ...]:
@@ -194,7 +199,9 @@ def test_the_role_brief_only_names_tools_the_role_can_reach() -> None:
 def test_host_target_policy_only_names_tools_its_payload_holds() -> None:
     named = _constant_named_tool_ids(HOST_TARGET_POLICY_SOURCE)
     assert named, "the Host target policy names no registered tool -- guard source is wrong"
-    held = _resident_payload_ids("host_pentest")
+    held = _resident_payload_ids("host_pentest") & set(
+        host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
+    )
     missing = sorted(set(named) - held)
     assert missing == [], (
         "the persistent Host target policy names tools its direct payload does not hold: "

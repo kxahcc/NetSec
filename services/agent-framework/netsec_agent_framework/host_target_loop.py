@@ -825,13 +825,11 @@ class HostTargetLoopRunner:
             update.budget["claim_repair_tool_calls_remaining"] = 0
         update.claim_submissions = []
         update.loop_condition = ""
-        # Claim verification starts the settlement phase.  The proving turn
-        # budget must not make a Judge needs_evidence result immediately
-        # terminal: the Agent still has to repair/re-submit claims and record
-        # final coverage dispositions.  This reserve is only unlocked after the
-        # first independent verification, so it cannot be spent on more recon.
-        update.budget["settlement_mode"] = True
-        update.budget["max_settlement_turns"] = self.max_settlement_turns
+        # Verification is a checkpoint, not the end of proof.  A first accepted
+        # claim must not put the whole target into settlement while the proof
+        # budget and discovered coverage still justify more hypotheses.  The
+        # dedicated proof-budget handoff below enters settlement exactly once.
+        self._enter_settlement_after_proof_budget(update)
         _synchronize_coverage_guidance(update)
         self._remember(update)
         self.cancellation.raise_if_cancelled()
@@ -1581,12 +1579,6 @@ def _contract_repair_correction(error: str) -> str:
         return (
             "Do not mark an obligation ready_for_claim until it has target-bound evidence_refs. "
             "Gather evidence first, or leave the status in testing."
-        )
-    if error.startswith("claim_settlement_deferral_required:"):
-        return (
-            "One or more obligations are ready_for_claim. Submit their claims now, or emit "
-            "settlement_deferrals entries with obligation_id, missing_evidence, and next_action "
-            "before running more tools."
         )
     if error.startswith("record_state"):
         return (
@@ -3694,23 +3686,17 @@ def validate_agent_decision_turn(
         and ready_obligations
         and not bool(update.budget.get("claim_repair_active"))
     ):
-        deferrals = {
-            str(row.get("obligation_id") or "").strip(): row
-            for row in (turn.get("settlement_deferrals") or ())
-            if isinstance(row, Mapping)
-        }
-        missing_deferrals = [
-            obligation_id
-            for obligation_id in ready_obligations
-            if obligation_id not in deferrals
-            or not _string_values(deferrals[obligation_id].get("missing_evidence"))
-            or not str(deferrals[obligation_id].get("next_action") or "").strip()
-        ]
-        if missing_deferrals:
-            raise ValueError(
-                "claim_settlement_deferral_required:"
-                + ",".join(missing_deferrals)
-            )
+        # A ready claim is a checkpoint, not a lock on unrelated coverage.  The
+        # model may finish a second discovered surface before submitting both
+        # claims.  Record that choice so audit/readings can distinguish a
+        # deliberate continuation from a missed claim.
+        update.memory.append(
+            {
+                "kind": "claim_ready_continued",
+                "obligation_ids": list(ready_obligations),
+                "reason": "model_continued_other_verified_coverage",
+            }
+        )
     update.hypotheses = update.hypotheses[-_MAX_HYPOTHESES:]
     update.memory = update.memory[-_MAX_MEMORY_ITEMS:]
     update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]

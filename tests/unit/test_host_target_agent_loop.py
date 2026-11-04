@@ -292,7 +292,7 @@ def test_required_objective_claim_keeps_model_authored_report_fields() -> None:
     assert updated.claim_submissions[0]["report_fields"] == fields
 
 
-def test_ready_for_claim_blocks_unexplained_further_tooling() -> None:
+def test_ready_for_claim_does_not_block_other_coverage_during_proof() -> None:
     state = _state(
         obligations={
             "obligation:ready": {
@@ -316,23 +316,11 @@ def test_ready_for_claim_blocks_unexplained_further_tooling() -> None:
         ],
     }
 
-    with pytest.raises(ValueError, match="claim_settlement_deferral_required"):
-        validate_agent_decision_turn(state, turn)
+    updated, _condition = validate_agent_decision_turn(state, turn)
 
-    updated, _condition = validate_agent_decision_turn(
-        state,
-        {
-            **turn,
-            "settlement_deferrals": [
-                {
-                    "obligation_id": "obligation:ready",
-                    "missing_evidence": ["database readback at the required impact depth"],
-                    "next_action": "collect one database readback with the same session",
-                }
-            ],
-        },
-    )
     assert updated.obligations["obligation:ready"]["status"] == "ready_for_claim"
+    assert updated.pending_tool_calls[0]["tool_id"] == "curl_http_probe"
+    assert updated.memory[-1]["kind"] == "claim_ready_continued"
 
 
 def test_ready_for_claim_requires_bound_evidence() -> None:
@@ -2205,6 +2193,7 @@ def test_claim_settlement_gets_turns_after_the_proving_budget() -> None:
     result = runner.run(
         _state(
             turn_index=1,
+            budget={"max_turns": 2, "max_settlement_turns": 2},
             obligations={
                 "obligation:custom": {
                     "id": "obligation:custom",
@@ -2218,6 +2207,69 @@ def test_claim_settlement_gets_turns_after_the_proving_budget() -> None:
     assert result.status == "finished"
     assert result.state.turn_index == 4
     assert result.state.budget["settlement_mode"] is True
+
+
+def test_early_claim_verification_returns_to_proof_without_settlement() -> None:
+    model_states: list[HostTargetLoopState] = []
+    model_turns = iter(
+        (
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:custom",
+                        "evidence_refs": ["ev-proof"],
+                    }
+                ],
+            },
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/next"},
+                    }
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+
+    def model_turn(state: HostTargetLoopState) -> dict:
+        model_states.append(state.model_copy(deep=True))
+        return next(model_turns)
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: ({"status": "completed"},),
+        verify_claims=lambda claims, _state: (
+            {
+                "obligation_id": claims[0]["obligation_id"],
+                "status": "accepted",
+                "evidence_refs": ["ev-proof"],
+                "reason": "Bound proof accepted.",
+            },
+        ),
+        max_turns=8,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(
+        _state(
+            budget={"max_turns": 8, "max_settlement_turns": 2},
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "ready_for_claim",
+                    "evidence_refs": ["ev-proof"],
+                }
+            },
+        )
+    )
+
+    assert result.status == "finished"
+    assert model_states[1].budget.get("settlement_mode") is not True
+    assert model_states[1].turn_index == 1
 
 
 def test_needs_evidence_allows_one_bounded_repair_tool_turn() -> None:
@@ -2278,7 +2330,9 @@ def test_needs_evidence_allows_one_bounded_repair_tool_turn() -> None:
         max_settlement_turns=4,
     )
 
-    result = runner.run(_state())
+    result = runner.run(
+        _state(budget={"max_turns": 1, "max_settlement_turns": 4})
+    )
 
     assert result.status == "finished"
     assert model_states[1].budget["claim_repair_active"] is True

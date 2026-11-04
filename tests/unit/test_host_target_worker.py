@@ -34,14 +34,63 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
     assert [row["function"]["name"] for row in selected] == [
         "tool_search",
         "curl_http_probe",
-        "skill_search",
     ]
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 6
+    assert {"tool_detail", "tool_call", "resource_read"} <= (
+        host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
+    )
+    assert {
+        "sqlmap_safe_probe",
+        "nuclei_safe_templates",
+        "dalfox_xss_scan",
+        "browser_verify",
+        "kali_bash_exec",
+        "agent_spawn",
+        "agent_wait",
+        "agent_finish",
+        "skill_search",
+        "skill_load",
+        "skill_unload",
+        "knowledge_search",
+    }.isdisjoint(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS)
 
 
 def test_host_proof_turn_budget_keeps_the_acceptance_floor() -> None:
     assert host_target_worker._host_target_turn_budget(24, fallback=24) == 48
     assert host_target_worker._host_target_turn_budget(40, fallback=24) == 48
     assert host_target_worker._host_target_turn_budget(60, fallback=24) == 60
+
+
+def test_decision_shaped_tool_call_is_not_executed_as_an_unknown_tool() -> None:
+    result = SimpleNamespace(
+        message={"role": "assistant", "content": ""},
+        tool_calls=(
+            {
+                "id": "call-submit",
+                "function": {
+                    "name": "submit_claims",
+                    "arguments": json.dumps(
+                        {
+                            "reason": "The evidence is ready.",
+                            "claim_submissions": [
+                                {
+                                    "obligation_id": "obligation:hyp-1",
+                                    "evidence_refs": ["ev-1"],
+                                }
+                            ],
+                        }
+                    ),
+                },
+            },
+        ),
+        usage={"prompt_tokens": 10},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "submit_claims"
+    assert decision["claim_submissions"][0]["obligation_id"] == "obligation:hyp-1"
+    assert "tool_calls" not in decision
 
 
 class _Client:

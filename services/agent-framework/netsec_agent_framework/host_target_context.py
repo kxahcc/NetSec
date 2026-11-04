@@ -37,11 +37,11 @@ _SYSTEM_POLICY = (
     "instead of continuing open-ended reconnaissance. Do not re-read an artifact or "
     "repeat an equivalent probe when its evidence is already present in state; a second "
     "read needs a specific missing field and a different extraction mode. "
-    "Before designing an unfamiliar or specialized test, use skill_search or "
-    "skill_suggest and load the most relevant approved skill; use knowledge_search "
-    "for methodology or vulnerability context, never as target proof. Loaded skills "
-    "remain in context.loaded_skills with their guidance until you call skill_unload; "
-    "use that guidance while active and unload procedures that no longer apply. "
+    "Before designing an unfamiliar or specialized test, use tool_search to locate the "
+    "Skill and Knowledge capabilities, inspect their schemas with tool_detail, and call "
+    "the chosen resource through tool_call. Knowledge is methodology or vulnerability "
+    "context, never target proof. Loaded skill guidance remains in context.loaded_skills; "
+    "use it while active and unload procedures that no longer apply. "
     "Candidate surfaces are inventory and context, not proof obligations; create a "
     "falsifiable vulnerability hypothesis before opening proof work. To do that, emit "
     "hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,"
@@ -69,9 +69,9 @@ _SYSTEM_POLICY = (
     "entry with disposition + observed basis + reason when a safe request is unnecessary or blocked, and "
     "review every input unit; use input_unit_updates or surface_endpoint_updates only for structured "
     "surfaces that the parser cannot infer (for example a GraphQL operation or a route named only in JavaScript). "
-    "Delegate with agent_spawn only when a bounded hypothesis can advance independently "
-    "and in parallel; bind it to an obligation and evidence contract, keep the child "
-    "inside this target session, wait with agent_wait, and merge only evidence-backed "
+    "When a bounded hypothesis can advance independently and in parallel, use tool_search "
+    "to load the delegation lifecycle; bind it to an obligation and evidence contract, "
+    "keep the child inside this target session, wait for it, and merge only evidence-backed "
     "results. Do not delegate one tightly coupled exploit step merely to create activity. "
     "When a skill, knowledge lookup, online source, MCP result or prior experience "
     "materially shaped a hypothesis or claim, declare it in source_usage with the claim id, "
@@ -80,9 +80,13 @@ _SYSTEM_POLICY = (
     "target-bound evidence. "
     "Only the independent Judge writes an obligation's terminal verdict. To request one, "
     "use submit_claims and do not set the obligation status yourself. "
+    "Claim verification is a checkpoint, not target completion: after any Judge verdict, "
+    "recompute coverage and continue toward remaining uncovered or newly discovered surfaces "
+    "while proof budget remains. One accepted finding never closes unrelated work. "
     "When the evidence criteria for an obligation are met, mark it ready_for_claim and submit "
-    "the claim instead of continuing broad reconnaissance. If another tool is truly required, "
-    "emit settlement_deferrals for that obligation with the exact missing_evidence and next_action. "
+    "the claim instead of continuing broad reconnaissance. If a distinct discovered surface "
+    "still needs proof, keep the ready obligation queued and submit all ready claims together "
+    "after that bounded continuation. "
     "Every claim whose obligation claim_kind is finding must include report_fields with "
     "model-authored title, risk_level, impact, poc, and remediation; include description, "
     "cwe, cvss, and repro when supported by the evidence. Do not invent severity or impact: "
@@ -116,7 +120,7 @@ _SYSTEM_POLICY = (
     '"reason":"why this is the next useful move","phase_label":"observe|hypothesize|validate|exploit|verify|close",'
     '"tool_calls":[],"hypothesis_updates":[],"obligation_updates":[],'
     '"claim_submissions":[],"memory_updates":[],"input_unit_updates":[],'
-    '"surface_endpoint_updates":[],"surface_review_records":[],"settlement_deferrals":[],'
+    '"surface_endpoint_updates":[],"surface_review_records":[],'
     '"applicability_records":[],'
     '"source_usage":[],"pending_gate":{}}. '
     "Use submit_claims only when every claim names an obligation and target-bound "
