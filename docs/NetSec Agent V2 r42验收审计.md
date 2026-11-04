@@ -142,8 +142,8 @@ LangGraph/LangChain 已具备这些能力。后续应逐步用其 middleware/tri
 
 ## 8. 当前验证
 
-- Host/target/coverage/evidence/report/daemon 定向回归：`414 passed`
-- 全 guard：`143 passed`
+- Host/target/coverage/evidence/report/daemon/SDK-window 定向回归：`446 passed`
+- 全 guard：`147 passed`
 - agent-framework Host 关键路径：通过
 - frontend typecheck：通过
 
