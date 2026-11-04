@@ -291,12 +291,26 @@ class HostToolGatewayAdapter:
             or call.get("rationale")
             or ""
         ).strip()
-        if call_reason and not str(normalized_arguments.get("reason") or "").strip():
+        argument_reason = str(normalized_arguments.get("reason") or "").strip()
+        for alias in ("evidence_goal", "observation_goal", "expected_observation"):
+            alias_value = str(normalized_arguments.pop(alias, "") or "").strip()
+            if not alias_value:
+                continue
+            target_reason = argument_reason or call_reason
+            if alias_value not in target_reason:
+                target_reason = f"{target_reason}; {alias}: {alias_value}".strip("; ")
+            if argument_reason:
+                argument_reason = target_reason
+            else:
+                call_reason = target_reason
+        if call_reason and not argument_reason:
             # ``reason`` is part of every registered tool schema, while the
             # provider commonly places it once at call level.  They describe the
             # same audit fact; requiring the model to duplicate the string is a
             # mechanical schema failure, not a security decision.
             normalized_arguments["reason"] = call_reason
+        elif argument_reason:
+            normalized_arguments["reason"] = argument_reason
         return {
             **dict(call),
             "tool_id": tool_id,

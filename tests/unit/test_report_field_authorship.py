@@ -137,6 +137,36 @@ def test_host_obligation_report_fields_survive_into_the_finding_row() -> None:
     assert published["remediation"] == "Use parameterized queries."
 
 
+def test_protocol_detail_does_not_erase_the_models_description() -> None:
+    description = (
+        "The /config/ directory serves config.inc.php.bak as static text "
+        "(HTTP 200, Content-Type: application/x-trash, Last-Modified today). "
+        "Because .bak is not mapped to the PHP handler, Apache returns the source verbatim."
+    )
+
+    published = _host_finding_row(
+        _host_row(description=description),
+        "zh-CN",
+    )
+
+    assert published["description"]
+    assert "config.inc.php.bak" in published["description"]
+    assert "Apache returns the source verbatim" in published["description"]
+    assert "Content-Type:" not in published["description"]
+    assert "HTTP 200" not in published["description"]
+
+
+def test_empty_description_gets_a_safe_reader_facing_fallback() -> None:
+    published = _host_finding_row(
+        _host_row(description="HTTP/1.1 200 OK\nContent-Type: text/html"),
+        "zh-CN",
+    )
+
+    assert published["description"]
+    assert "http/1.1" not in published["description"].lower()
+    assert "content-type:" not in published["description"].lower()
+
+
 def test_the_rendered_block_says_a_field_is_unstated_instead_of_inventing_it() -> None:
     section = ReportSection(
         section_id="vulnerability_findings",

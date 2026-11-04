@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,6 +51,7 @@ from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
 _HOST_TARGET_PROOF_TURN_FLOOR = 48
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
+_HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
 _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     {
         # Progressive disclosure and evidence access are the stable protocol.
@@ -74,6 +77,113 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     }
 )
 _HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT = 4
+
+
+def _host_target_lease_context(
+    task: Mapping[str, Any],
+    config: Any,
+) -> tuple[str, str, int]:
+    """Return the claim identity needed to keep a Host lease fresh."""
+
+    lease = task.get("lease") if isinstance(task.get("lease"), Mapping) else {}
+    lease_id = str(lease.get("lease_id") or task.get("lease_id") or "")
+    holder_id = str(
+        lease.get("holder_id")
+        or task.get("holder_id")
+        or "embedded_agent_worker"
+    )
+    try:
+        ttl_seconds = int(getattr(config, "ttl_seconds", 0) or 0)
+    except (TypeError, ValueError):
+        ttl_seconds = 0
+    return lease_id, holder_id, ttl_seconds
+
+
+def _post_host_target_heartbeat(
+    client: Any,
+    task_path: str,
+    *,
+    lease_id: str,
+    holder_id: str,
+    ttl_seconds: int,
+    actor_id: str,
+    message: str,
+) -> None:
+    if not lease_id:
+        return
+    try:
+        client.post_json(
+            f"{task_path}:heartbeat",
+            {
+                "lease_id": lease_id,
+                "holder_id": holder_id,
+                "ttl_seconds": ttl_seconds,
+                "actor_id": actor_id,
+                "message": message,
+            },
+        )
+    except Exception:  # noqa: BLE001 - heartbeat must never abort target work.
+        return
+
+
+@contextmanager
+def _host_target_lease_heartbeat(
+    client: Any,
+    task_path: str,
+    *,
+    lease_id: str,
+    holder_id: str,
+    ttl_seconds: int,
+    actor_id: str,
+    turn_index: int,
+    activity: str,
+):
+    """Keep the authoritative Host claim alive through model/tool calls.
+
+    The Host target loop calls a provider and specialist tools directly instead
+    of the generic model-turn path.  Without a background lease heartbeat a
+    model call or browser/validator invocation longer than the lease TTL looked
+    dead, another runner claimed the same run, and the late original worker
+    could terminalize or contaminate a healthy session.
+    """
+
+    if not lease_id:
+        yield
+        return
+    stop = threading.Event()
+
+    def keepalive() -> None:
+        _post_host_target_heartbeat(
+            client,
+            task_path,
+            lease_id=lease_id,
+            holder_id=holder_id,
+            ttl_seconds=ttl_seconds,
+            actor_id=actor_id,
+            message=f"host target {activity} turn {turn_index}",
+        )
+        while not stop.wait(_HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS):
+            _post_host_target_heartbeat(
+                client,
+                task_path,
+                lease_id=lease_id,
+                holder_id=holder_id,
+                ttl_seconds=ttl_seconds,
+                actor_id=actor_id,
+                message=f"host target {activity} turn {turn_index}",
+            )
+
+    thread = threading.Thread(
+        target=keepalive,
+        name=f"netsec-host-heartbeat-{activity}",
+        daemon=True,
+    )
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=2.0)
 
 
 def _host_target_model_tools(
@@ -261,6 +371,11 @@ def run_host_target_session(
         f"/agent-runtime/tasks/{quote(task_id, safe='')}"
     )
     execution_id = str(envelope.get("execution_id") or "")
+    lease_id, lease_holder_id, lease_ttl_seconds = _host_target_lease_context(
+        task,
+        config,
+    )
+    heartbeat_actor_id = str(getattr(config, "actor_id", "") or "embedded_agent_worker")
     model_call_count = 0
     previous_agent_prompt: str | None = None
 
@@ -307,12 +422,22 @@ def run_host_target_session(
             metadata={"prompt_prefix": prompt_diagnostics},
         )
         try:
-            result = provider.chat(
-                messages=list(messages),
-                tools=list(prompt_tools),
-                temperature=float(provider_meta.get("temperature") or 0.2),
-                tool_choice="auto" if prompt_tools else "none",
-            )
+            with _host_target_lease_heartbeat(
+                client,
+                task_path,
+                lease_id=lease_id,
+                holder_id=lease_holder_id,
+                ttl_seconds=lease_ttl_seconds,
+                actor_id=heartbeat_actor_id,
+                turn_index=model_call_count,
+                activity="model",
+            ):
+                result = provider.chat(
+                    messages=list(messages),
+                    tools=list(prompt_tools),
+                    temperature=float(provider_meta.get("temperature") or 0.2),
+                    tool_choice="auto" if prompt_tools else "none",
+                )
         except Exception as exc:
             _record_target_model_call(
                 client=client,
@@ -500,18 +625,28 @@ def run_host_target_session(
         # route and form field is bookkeeping, not a model judgement, and
         # leaving it to prompt compliance made authenticated modules disappear
         # from the coverage ledger on r36.
-        results = tuple(
-            attach_surface_observations(
-                result,
-                target=current.target,
-                read_bytes=lambda uri: _read_evidence_bytes(
-                    runtime,
-                    uri,
-                    max_bytes=MAX_ARTIFACT_BYTES,
-                ),
+        with _host_target_lease_heartbeat(
+            client,
+            task_path,
+            lease_id=lease_id,
+            holder_id=lease_holder_id,
+            ttl_seconds=lease_ttl_seconds,
+            actor_id=heartbeat_actor_id,
+            turn_index=max(1, current.turn_index),
+            activity="tools",
+        ):
+            results = tuple(
+                attach_surface_observations(
+                    result,
+                    target=current.target,
+                    read_bytes=lambda uri: _read_evidence_bytes(
+                        runtime,
+                        uri,
+                        max_bytes=MAX_ARTIFACT_BYTES,
+                    ),
+                )
+                for result in tool_adapter(calls, current)
             )
-            for result in tool_adapter(calls, current)
-        )
         if any(
             str(result.get("tool_id") or "") == "web_login_form"
             and str(result.get("status") or "") in {"success", "completed"}
@@ -552,12 +687,22 @@ def run_host_target_session(
             messages = list(base_messages)
             for attempt in range(_CLAIM_JUDGE_MAX_ATTEMPTS):
                 started = time.perf_counter()
-                result = effective_judge_provider.chat(
-                    messages=messages,
-                    tools=None,
-                    temperature=0.0,
-                    tool_choice="none",
-                )
+                with _host_target_lease_heartbeat(
+                    client,
+                    task_path,
+                    lease_id=lease_id,
+                    holder_id=lease_holder_id,
+                    ttl_seconds=lease_ttl_seconds,
+                    actor_id=heartbeat_actor_id,
+                    turn_index=max(1, current.turn_index),
+                    activity="judge",
+                ):
+                    result = effective_judge_provider.chat(
+                        messages=messages,
+                        tools=None,
+                        temperature=0.0,
+                        tool_choice="none",
+                    )
                 usage = _usage_with_estimated_cost(
                     dict(getattr(result, "usage", {}) or {}),
                     effective_judge_provider_meta,

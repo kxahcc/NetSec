@@ -13,6 +13,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from agent.core.common import safe_int, utc_now_iso
+from netsec_agent_framework.host_target_loop import host_target_runner_active
 from .agent_worker_runner import (
     MAX_CONTRACT_AUTO_RETRIES,
     AgentWorkerExecutionError,
@@ -1322,7 +1323,14 @@ class AgentWorkerDaemon:
                     and now - submitted_at > wall_ceiling
                 ):
                     overdue.append(str(key[1]))
-                    overdue_run_keys.append(key)
+                    # A target loop that is still executing in this process is
+                    # slow, not dead.  Releasing its lease while the thread is
+                    # alive lets a second runner claim the same run; the old
+                    # thread then continues in parallel and can overwrite the
+                    # healthy run as failed.  Keep ownership until the loop
+                    # actually exits or the process dies and the lease expires.
+                    if not host_target_runner_active(str(key[1])):
+                        overdue_run_keys.append(key)
             for future, submitted_at in list(self._lane_future_submitted_at.items()):
                 if future in active and not future.done() and now - submitted_at > wall_ceiling:
                     overdue.append("lane")

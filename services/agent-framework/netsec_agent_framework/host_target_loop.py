@@ -45,6 +45,16 @@ HostLoopDecision = Literal[
 
 _ACTIVE_HOST_TARGET_RUNS: set[str] = set()
 _HOST_TARGET_OWNERSHIP_LOCK = threading.RLock()
+
+
+def host_target_runner_active(run_id: str) -> bool:
+    """Whether this process still owns a live target loop for ``run_id``."""
+
+    target = str(run_id or "").strip()
+    if not target:
+        return False
+    with _HOST_TARGET_OWNERSHIP_LOCK:
+        return target in _ACTIVE_HOST_TARGET_RUNS
 _MODEL_OBLIGATION_STATUSES = frozenset(
     {
         "",
@@ -122,6 +132,8 @@ _MODEL_OUTPUT_TOOL_LIMITS = {
     "skill_suggest": 3_000,
     "skill_chain": 3_000,
 }
+_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 8_000
+_MIN_TOOL_OUTPUT_CHARS = 600
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
 )
@@ -196,6 +208,7 @@ class HostTargetLoopResult:
         "budget_exhausted",
         "waiting_subagent",
         "cancelled",
+        "superseded_duplicate",
         "failed",
     ]
     state: HostTargetLoopState
@@ -281,14 +294,14 @@ class HostTargetLoopRunner:
         with self._run_lock:
             if self._active:
                 return HostTargetLoopResult(
-                    status="failed",
+                    status="superseded_duplicate",
                     state=state,
                     reason="host_target_loop_already_active",
                 )
             with _HOST_TARGET_OWNERSHIP_LOCK:
                 if state.host_run_id in _ACTIVE_HOST_TARGET_RUNS:
                     return HostTargetLoopResult(
-                        status="failed",
+                        status="superseded_duplicate",
                         state=state,
                         reason="host_run_already_has_active_runner",
                     )
@@ -482,8 +495,8 @@ class HostTargetLoopRunner:
                 )
                 > 0
             )
+        update.transcript.extend(_tool_transcript_messages(results))
         for result in results:
-            update.transcript.append(_tool_transcript_message(result))
             _merge_subagent_result(update, result)
             _merge_capability_result(update, result)
             _merge_tool_shortlist(update, result)
@@ -1928,9 +1941,17 @@ def apply_host_subagent_message(
     return update
 
 
-def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
+def _tool_transcript_message(
+    result: Mapping[str, Any],
+    *,
+    output_limit: int | None = None,
+) -> dict[str, Any]:
     tool_id = str(result.get("tool_id") or "")
-    model_output = _content_tool_output(tool_id, result)
+    model_output = _content_tool_output(
+        tool_id,
+        result,
+        limit_override=output_limit,
+    )
     content = json.dumps(
         redact_secrets({
             "kind": "tool_result",
@@ -1961,9 +1982,34 @@ def _tool_transcript_message(result: Mapping[str, Any]) -> dict[str, Any]:
     return message
 
 
+def _tool_transcript_messages(
+    results: tuple[Mapping[str, Any], ...],
+) -> tuple[dict[str, Any], ...]:
+    """Bound the complete tool batch, not only each individual result.
+
+    Eight concurrent content reads with independent four-kilobyte limits could
+    add more than thirty thousand characters in one turn.  That forced repeated
+    transcript compactions, reset the provider cache prefix, and made later
+    turns more expensive than the work they performed.  Full outputs remain in
+    their artifact/evidence handles; the transcript carries a fair per-call
+    preview within one aggregate batch budget.
+    """
+
+    per_call = max(
+        _MIN_TOOL_OUTPUT_CHARS,
+        _TOOL_BATCH_OUTPUT_CHAR_BUDGET // max(1, len(results)),
+    )
+    return tuple(
+        _tool_transcript_message(result, output_limit=per_call)
+        for result in results
+    )
+
+
 def _content_tool_output(
     tool_id: str,
     result: Mapping[str, Any],
+    *,
+    limit_override: int | None = None,
 ) -> str:
     """Expose retrieved guidance/content instead of its one-line wrapper summary."""
 
@@ -1972,6 +2018,8 @@ def _content_tool_output(
         limit = 6_000
     if not limit:
         return ""
+    if limit_override is not None:
+        limit = min(limit, max(1, int(limit_override)))
     payload = result.get("payload")
     if payload in (None, "", {}, []):
         return ""

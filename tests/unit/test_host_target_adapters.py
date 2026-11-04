@@ -269,6 +269,41 @@ def test_call_level_reason_satisfies_the_registered_tool_reason_field() -> None:
     )
 
 
+def test_evidence_goal_alias_is_merged_into_the_tool_reason() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.arguments: dict = {}
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.arguments = dict(arguments)
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "ok"},
+                request_arguments=dict(arguments),
+            )
+
+    gateway = Gateway()
+    result = HostToolGatewayAdapter(gateway)(
+        (
+            {
+                "call_id": "evidence-goal-call",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/",
+                    "reason": "Inspect the target",
+                    "evidence_goal": "Capture the response headers.",
+                },
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["status"] == "success"
+    assert "evidence_goal" not in gateway.arguments
+    assert "Capture the response headers." in gateway.arguments["reason"]
+
+
 def test_invalid_argument_observation_names_the_fields_to_repair() -> None:
     class Gateway:
         def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
@@ -669,7 +704,7 @@ def test_one_host_run_has_only_one_active_runner_across_instances() -> None:
     release.set()
     thread.join(timeout=3)
 
-    assert blocked.status == "failed"
+    assert blocked.status == "superseded_duplicate"
     assert blocked.reason == "host_run_already_has_active_runner"
     assert results[0].status == "finished"
 

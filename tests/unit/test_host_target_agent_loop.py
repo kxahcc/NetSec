@@ -28,6 +28,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     validate_agent_decision_turn,
     _merge_tool_shortlist,
     _contract_repair_correction,
+    _tool_transcript_messages,
 )
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 
@@ -47,6 +48,32 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
+    results = tuple(
+        {
+            "call_id": f"call-{index}",
+            "tool_id": "resource_read",
+            "status": "success",
+            "summary": f"resource_read {index}",
+            "payload": {"content": f"MARKER-{index}-" + ("x" * 20_000)},
+            "request_arguments": {},
+            "evidence_refs": [f"ev-{index}"],
+        }
+        for index in range(8)
+    )
+
+    messages = _tool_transcript_messages(results)
+    content_chars = [len(message["content"]) for message in messages]
+
+    assert len(messages) == 8
+    assert max(content_chars) < 2_000
+    assert sum(content_chars) < 12_000
+    for index, message in enumerate(messages):
+        parsed = json.loads(message["content"])
+        assert f"MARKER-{index}-" in parsed["output"]
+        assert parsed["evidence_refs"] == [f"ev-{index}"]
 
 
 def test_host_loop_is_one_target_session_not_a_stage_pipeline() -> None:

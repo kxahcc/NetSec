@@ -220,6 +220,8 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   host_target_loop_finished: "task.next.hostTargetLoopFinished",
   host_target_loop_budget_exhausted: "task.next.hostTargetLoopBudgetExhausted",
   host_run_cancelled: "task.next.hostRunCancelled",
+  do_not_duplicate_host_runner: "task.next.duplicateHostRunnerSkipped",
+  discard_late_worker_write: "task.next.discardLateWorkerWrite",
   inspect_host_target_loop_failure: "task.next.inspectHostTargetLoopFailure",
   // Codes on the evidence path that previously reached the console as raw tokens.
   continue_host_proof_loop: "task.next.continueHostProofLoop",

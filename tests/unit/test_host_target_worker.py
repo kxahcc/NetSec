@@ -4,6 +4,8 @@ import json
 import hashlib
 import inspect
 import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -469,6 +471,125 @@ def test_failed_target_loop_also_closes_the_host_run() -> None:
 
     assert client.posts[0][0].endswith("/target-loop:complete")
     assert client.posts[0][1]["status"] == "failed"
+
+
+def test_superseded_duplicate_never_terminalizes_the_host_run() -> None:
+    class _Client:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {}
+
+    client = _Client()
+    result = host_target_worker.HostTargetLoopResult(
+        status="superseded_duplicate",
+        state=HostTargetLoopState(
+            engagement_id="eng-1",
+            host_run_id="run-1",
+            target="http://target.test/",
+        ),
+        reason="host_run_already_has_active_runner",
+    )
+
+    host_target_worker.complete_host_target_session(
+        client=client,
+        task={"engagement_id": "eng-1", "host_run_id": "run-1"},
+        result=result,
+    )
+
+    assert client.posts == []
+
+
+def test_host_lease_heartbeat_runs_while_target_work_blocks(monkeypatch) -> None:
+    heartbeat_seen = threading.Event()
+
+    class _Client:
+        def __init__(self) -> None:
+            self.heartbeats: list[dict] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            assert path.endswith(":heartbeat")
+            self.heartbeats.append(dict(payload))
+            heartbeat_seen.set()
+            return {}
+
+    client = _Client()
+    monkeypatch.setattr(
+        host_target_worker,
+        "_HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS",
+        0.01,
+    )
+    with host_target_worker._host_target_lease_heartbeat(
+        client,
+        "/tasks/run-agent",
+        lease_id="lease-1",
+        holder_id="holder-1",
+        ttl_seconds=30,
+        actor_id="worker",
+        turn_index=4,
+        activity="tools",
+    ):
+        deadline = time.monotonic() + 1.0
+        while not heartbeat_seen.is_set() and time.monotonic() < deadline:
+            time.sleep(0.005)
+
+    assert heartbeat_seen.is_set()
+    assert client.heartbeats[0]["lease_id"] == "lease-1"
+    assert client.heartbeats[0]["ttl_seconds"] == 30
+    assert "tools turn 4" in client.heartbeats[0]["message"]
+
+
+def test_late_worker_failure_cannot_finalize_a_completed_host_run(monkeypatch) -> None:
+    finalized: list[str] = []
+
+    class _Client:
+        def get_json(self, path: str) -> dict:
+            assert path.endswith("/tool-loop?limit=50")
+            return {"turns": []}
+
+    monkeypatch.setattr(
+        agent_worker_runner,
+        "_post_tool_loop_turn",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError(
+                "task_completed: worker writes are closed for this runtime task"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        agent_worker_runner,
+        "_finalize_host_target_after_worker_failure",
+        lambda _client, _config, *, task, reason: finalized.append(
+            str(task.get("host_run_id") or reason)
+        ),
+    )
+    monkeypatch.setattr(
+        agent_worker_runner,
+        "_effective_dry_run_llm",
+        lambda _config: False,
+    )
+
+    result = agent_worker_runner._report_task_failure(
+        _Client(),
+        SimpleNamespace(
+            actor_id="worker",
+            engagement_id="eng-1",
+            execute_tools=True,
+        ),
+        task={
+            "task_id": "run-agent",
+            "host_run_id": "run-1",
+            "lease": {"lease_id": "lease-old"},
+        },
+        runner_id="runner-2",
+        exc=RuntimeError("late callback"),
+    )
+
+    assert result.status == "superseded_duplicate"
+    assert result.next_action == "discard_late_worker_write"
+    assert finalized == []
 
 
 def test_final_host_target_audit_turn_precedes_terminal_closure() -> None:

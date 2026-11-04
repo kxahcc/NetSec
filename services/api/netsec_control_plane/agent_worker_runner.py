@@ -274,7 +274,12 @@ _ENGAGEMENT_BUDGET_INTERRUPT_CATEGORIES: dict[str, str] = {
     "engagement_tool_budget_exhausted": "tool_budget_exhausted",
 }
 
-_TERMINAL_TASK_REJECTION_MARKERS = ("task_cancelled", "host_run_cancelled")
+_TERMINAL_TASK_REJECTION_MARKERS = (
+    "task_cancelled",
+    "host_run_cancelled",
+    "task_completed",
+    "task_failed",
+)
 _HOST_RUN_CANCELLED_MARKER = "host_run_cancelled"
 
 
@@ -624,7 +629,13 @@ def run_agent_worker_runner(
                         f"{type(exc).__name__}; the persisted task was not overwritten as failed."
                     )
             else:
-                if result.status in {"completed", "deferred", "waiting_user", "waiting_agent"}:
+                if result.status == "superseded_duplicate":
+                    skipped_count += 1
+                    warnings.append(
+                        f"Host runner {result.task_id} exited without terminalizing the run: "
+                        f"{result.blocker or result.summary}"
+                    )
+                elif result.status in {"completed", "deferred", "waiting_user", "waiting_agent"}:
                     completed_count += 1
                 else:
                     failed_count += 1
@@ -1980,6 +1991,37 @@ def _run_claimed_task_impl(
             tools=tools,
             max_turns=config.max_turns_per_task,
         )
+        if loop_result.status == "superseded_duplicate":
+            # This claim does not own the target loop.  It must never publish a
+            # final turn or terminal Host status: doing so previously converted
+            # a healthy long-running Host session into ``failed`` merely because
+            # a second runner reached the process-local ownership guard.
+            duplicate_summary = (
+                "Duplicate Host runner exited without modifying the authoritative "
+                f"run: {loop_result.reason or 'another runner already owns this run'}."
+            )
+            return AgentWorkerTaskSummary(
+                task_id=task_id,
+                agent_role=str(task.get("agent_role") or ""),
+                worker_kind=str(task.get("worker_kind") or ""),
+                host_run_id=str(task.get("host_run_id") or ""),
+                lease_id=lease_id,
+                status="superseded_duplicate",
+                turn_count=loop_result.state.turn_index,
+                tool_call_count=len(loop_result.state.recent_results),
+                envelope_count=len(loop_result.state.evidence_refs),
+                summary=duplicate_summary,
+                next_action="do_not_duplicate_host_runner",
+                blocker=loop_result.reason or "host_run_already_has_active_runner",
+                execution_id=execution_id,
+                llm_provider=str(provider_meta.get("provider") or ""),
+                llm_model=str(provider_meta.get("model") or ""),
+                dry_run_llm=_effective_dry_run_llm(config),
+                execute_tools=config.execute_tools,
+                mission_id=str(task.get("mission_id") or ""),
+                conversation_id=str(task.get("conversation_id") or ""),
+                graph_run_id=str(task.get("graph_run_id") or ""),
+            )
         status = {
             "finished": "completed",
             "waiting_gate": "waiting_user",
@@ -7289,7 +7331,7 @@ def _report_task_failure(
         )
     except Exception as report_exc:
         report_text = str(report_exc).lower()
-        cancellation_blocker = next(
+        terminal_blocker = next(
             (
                 marker
                 for marker in _TERMINAL_TASK_REJECTION_MARKERS
@@ -7297,25 +7339,36 @@ def _report_task_failure(
             ),
             "",
         )
-        if cancellation_blocker:
+        if terminal_blocker:
+            terminal_status = (
+                "cancelled"
+                if terminal_blocker in {"task_cancelled", "host_run_cancelled"}
+                else "superseded_duplicate"
+            )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
                 agent_role=str(task.get("agent_role") or ""),
                 worker_kind=str(task.get("worker_kind") or ""),
                 host_run_id=str(task.get("host_run_id") or ""),
                 lease_id=lease_id,
-                status="cancelled",
+                status=terminal_status,
                 turn_count=turn_index,
                 tool_call_count=0,
                 envelope_count=0,
                 summary=(
-                    "Task was already cancelled; the late worker failure report "
-                    "was rejected without overwriting the terminal state."
+                    "The runtime task was already terminal; the late worker "
+                    "failure report was rejected without overwriting it."
                 ),
-                next_action="host_mission_cancelled"
-                if cancellation_blocker == _HOST_RUN_CANCELLED_MARKER
-                else "task_cancelled",
-                blocker=cancellation_blocker,
+                next_action=(
+                    "host_mission_cancelled"
+                    if terminal_blocker == _HOST_RUN_CANCELLED_MARKER
+                    else (
+                        "task_cancelled"
+                        if terminal_status == "cancelled"
+                        else "discard_late_worker_write"
+                    )
+                ),
+                blocker=terminal_blocker,
                 execution_id=execution_id,
                 llm_provider=provider,
                 llm_model=model,

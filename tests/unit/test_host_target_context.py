@@ -56,6 +56,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "record_state|finish" in policy
     assert "Batch 3-8 independent, safe tool calls" in policy
     assert "curl is the fallback" in policy
+    assert "do not call web_login_form again" in policy
 
 
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:

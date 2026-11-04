@@ -97,6 +97,8 @@ _SYSTEM_POLICY = (
     "truncated and a narrower range is required. Use a purpose-built specialist capability via "
     "tool_search/tool_detail/tool_call when one matches the mechanism; curl is the fallback for "
     "simple control requests, not the default for every vulnerability class. "
+    "When target_state.auth_context reports a ready session or cookie jar, reuse that session "
+    "with session-aware tools; do not call web_login_form again for the same target. "
     "Every claim whose obligation claim_kind is finding must include report_fields with "
     "model-authored title, description, risk_level, impact, poc, and remediation; include "
     "cwe, cvss, and repro when supported by the evidence. Do not invent severity or impact: "

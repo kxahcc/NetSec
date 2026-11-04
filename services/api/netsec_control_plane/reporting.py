@@ -3776,15 +3776,35 @@ def _report_description(value: Any) -> str:
     text = " ".join(str(value or "").split())
     if not text:
         return ""
-    lowered = text.lower()
-    if any(marker in lowered for marker in (
+    markers = (
         "<!doctype",
         "<html",
         "content-type:",
         "http/1.",
         "http/2",
         "transfer-encoding:",
-    )):
+    )
+    # A rich model description often cites one protocol detail in parentheses
+    # (for example ``HTTP 200, Content-Type: application/x-trash``).  Dropping
+    # the whole description for that single clause erased valid report prose
+    # and produced confirmed findings with an empty description.  Remove only
+    # raw marker-bearing parentheticals/sentences, then keep the safe prose.
+    text = re.sub(
+        r"\([^)]*(?:content-type:|http/\d(?:\.\d)?|transfer-encoding:)[^)]*\)",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = " ".join(text.split())
+    lowered = text.lower()
+    if any(marker in lowered for marker in markers):
+        safe_sentences = [
+            sentence
+            for sentence in re.split(r"(?<=[.!?。！？])\s+", text)
+            if not any(marker in sentence.lower() for marker in markers)
+        ]
+        text = " ".join(safe_sentences).strip()
+    if not text:
         return ""
     return _bounded_sentences(text, 600)
 
@@ -3886,7 +3906,7 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         provenance_label = "Host 验证" if zh else "Host verified"
         test_tool = tool_map.get(channel, provenance_label)
     description = _report_description(row.get("description") or row.get("summary"))
-    if _is_generic_observation(description):
+    if not description or _is_generic_observation(description):
         description = _host_description(row, response_language)
     # P5: a "confirmed" finding without a target-bound evidence ref, or one whose
     # only proof is an L3 candidate, is not a confirmation.  It is downgraded to
