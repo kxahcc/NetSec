@@ -146,8 +146,35 @@ def test_needs_evidence_repair_reenables_only_target_repair_contract() -> None:
     assert prompt.tools == (tool,)
     assert prompt.segment_metrics["claim_repair_active"] is True
     assert prompt.segment_metrics["provider_tools_disabled_for_settlement"] is False
-    assert "repairing only the claims" in prompt.messages[0]["content"]
-    assert "do not broaden reconnaissance" in prompt.messages[0]["content"]
+    assert "persistent security Agent" in prompt.messages[0]["content"]
+    assert "repairing only the claims" in prompt.context_message["content"]
+    assert "do not broaden reconnaissance" in prompt.context_message["content"]
+
+
+def test_claim_repair_keeps_the_normal_system_prefix_byte_stable() -> None:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "curl_http_probe",
+            "description": "Bounded HTTP probe.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    assembler = HostTargetPromptAssembler(tools=(tool,))
+    normal = assembler(_state(turn_index=3, budget={"max_turns": 36}))
+    repair = assembler(
+        _state(
+            turn_index=4,
+            budget={
+                "max_turns": 36,
+                "claim_repair_active": True,
+                "claim_repair_tool_calls_remaining": 8,
+            },
+        )
+    )
+
+    assert normal.messages[0] == repair.messages[0]
+    assert normal.segment_metrics["system_sha"] == repair.segment_metrics["system_sha"]
 
 
 def test_loaded_skill_guidance_is_durable_until_explicitly_unloaded() -> None:

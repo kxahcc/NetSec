@@ -93,6 +93,22 @@ def evaluate_prioritisation(
     rejected: list[dict[str, str]] = []
     seen_units: set[str] = set()
 
+    def resolve_evidence_ref(ref: str) -> str:
+        """Resolve one unambiguous evidence-id prefix, otherwise return empty.
+
+        Tool envelopes and model-facing summaries can display stable prefixes of
+        a longer opaque id.  A unique prefix still names exactly one recorded
+        object; an ambiguous prefix never gets to decide which evidence the
+        model meant.
+        """
+
+        if ref in evidence_ids:
+            return ref
+        if len(ref) < 12:
+            return ""
+        matches = [candidate for candidate in evidence_ids if candidate.startswith(ref)]
+        return matches[0] if len(matches) == 1 else ""
+
     for index, raw in enumerate(raw_items or ()):
         if not isinstance(raw, Mapping):
             rejected.append({"unit": "", "reason": f"item {index} is not an object"})
@@ -113,9 +129,22 @@ def evaluate_prioritisation(
             # "high" with no reason is exactly the shape this whole mechanism exists to stop.
             rejected.append({"unit": unit, "reason": "reason is empty or too short to be a reason"})
             continue
-        evidence_refs = _seq(raw.get("evidence_refs"))
-        if evidence_ids and not all(ref in evidence_ids for ref in evidence_refs):
-            unknown = sorted({ref for ref in evidence_refs if ref not in evidence_ids})
+        raw_evidence_refs = _seq(raw.get("evidence_refs"))
+        evidence_refs = tuple(
+            dict.fromkeys(
+                resolved
+                for ref in raw_evidence_refs
+                if (resolved := resolve_evidence_ref(ref))
+            )
+        )
+        if evidence_ids and len(evidence_refs) != len(raw_evidence_refs):
+            unknown = sorted(
+                {
+                    ref
+                    for ref in raw_evidence_refs
+                    if not resolve_evidence_ref(ref)
+                }
+            )
             rejected.append({"unit": unit, "reason": f"evidence refs not found: {', '.join(unknown[:4])}"})
             continue
         if not evidence_refs:

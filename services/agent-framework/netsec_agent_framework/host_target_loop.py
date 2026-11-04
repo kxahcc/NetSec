@@ -621,10 +621,11 @@ class HostTargetLoopRunner:
         failures = int(update.budget.get("model_contract_failures") or 0) + 1
         update.budget["model_contract_failures"] = failures
         if failures > _MAX_MODEL_CONTRACT_REPAIRS:
-            if (
-                bool(update.budget.get("settlement_mode"))
-                and not open_obligation_ids(update)
-            ):
+            if bool(update.budget.get("settlement_mode")):
+                unresolved_obligation_ids = _terminalize_unresolved_obligations(
+                    update,
+                    reason="settlement_contract_repair_exhausted",
+                )
                 update.loop_condition = FINISH
                 update.budget["coverage_disposition"] = (
                     "partial_after_settlement_contract_repairs"
@@ -632,11 +633,15 @@ class HostTargetLoopRunner:
                 update.budget["settlement_forced_finish_reason"] = (
                     f"{type(error).__name__}:{error}"
                 )
+                update.budget["settlement_unresolved_obligation_ids"] = list(
+                    unresolved_obligation_ids
+                )
                 update.memory.append(
                     {
                         "kind": "settlement_forced_finish",
-                        "reason": "coverage_records_exhausted_contract_repairs",
+                        "reason": "settlement_records_exhausted_contract_repairs",
                         "detail": _bounded_text(str(error), limit=600),
+                        "unresolved_obligation_ids": list(unresolved_obligation_ids),
                     }
                 )
                 self._remember(update)
@@ -847,14 +852,21 @@ class HostTargetLoopRunner:
     def _budget_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         update = state.model_copy(deep=True)
         update.loop_condition = ""
-        if bool(update.budget.get("settlement_mode")) and not open_obligation_ids(update):
+        if bool(update.budget.get("settlement_mode")):
             # A consumed closure budget must not turn accepted findings into a
-            # failed mission.  Coverage that was not dispositioned stays an
-            # explicit partial ledger, while all Judge-owned obligations remain
-            # exactly as accepted/refuted/inconclusive/not_attempted.
+            # failed mission.  Any unresolved obligation is closed as an explicit
+            # non-finding disposition, while every Judge-owned terminal verdict
+            # remains untouched.
+            unresolved_obligation_ids = _terminalize_unresolved_obligations(
+                update,
+                reason="proof_budget_exhausted",
+            )
             update.terminal_status = "finished"
             update.budget["coverage_disposition"] = (
                 "partial_after_settlement_budget"
+            )
+            update.budget["settlement_unresolved_obligation_ids"] = list(
+                unresolved_obligation_ids
             )
         else:
             update.terminal_status = "budget_exhausted"
@@ -2636,6 +2648,43 @@ def open_obligation_ids(state: HostTargetLoopState) -> tuple[str, ...]:
         }
         or bool(row.get("retry_open"))
     )
+
+
+def _terminalize_unresolved_obligations(
+    state: HostTargetLoopState,
+    *,
+    reason: str,
+) -> tuple[str, ...]:
+    """Close residual work truthfully when the bounded session cannot continue.
+
+    This is a session disposition, not a vulnerability verdict.  Accepted and
+    otherwise Judge-decided obligations are never modified; only still-open work
+    becomes ``not_attempted`` so an infrastructure outage or exhausted repair
+    contract cannot turn already-proven findings into a failed mission.
+    """
+
+    obligation_ids = open_obligation_ids(state)
+    for obligation_id in obligation_ids:
+        row = state.obligations[obligation_id]
+        prior_status = str(row.get("status") or "pending")
+        row["status"] = "not_attempted"
+        row["retry_open"] = False
+        row["missing"] = list(
+            dict.fromkeys(
+                [
+                    *_string_values(row.get("missing")),
+                    reason,
+                ]
+            )
+        )
+        prior_reason = str(row.get("reason") or "").strip()
+        row["reason"] = (
+            f"Session ended before this obligation became terminal "
+            f"(prior_status={prior_status}; reason={reason})."
+            + (f" Previous detail: {prior_reason}" if prior_reason else "")
+        )
+        row["terminalized_by"] = "host_settlement"
+    return obligation_ids
 
 
 def _surface_key(target: Any, method: Any, parameter: Any) -> tuple[str, str, str]:

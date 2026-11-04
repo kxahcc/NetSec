@@ -2660,7 +2660,14 @@ def test_settlement_contract_repair_exhaustion_finishes_with_partial_coverage() 
     result = runner.run(
         _state(
             turn_index=2,
-            obligations={},
+            obligations={
+                "obligation:open": {
+                    "id": "obligation:open",
+                    "status": "needs_evidence",
+                    "retry_open": True,
+                    "missing": ["target became unreachable"],
+                }
+            },
             discovered_endpoints=[
                 {"endpoint": "http://target.test/static", "method": "GET"}
             ],
@@ -2678,7 +2685,12 @@ def test_settlement_contract_repair_exhaustion_finishes_with_partial_coverage() 
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_settlement_contract_repairs"
     )
-    assert "record_state_no_progress" in result.state.budget[
+    assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
+    assert result.state.obligations["obligation:open"]["retry_open"] is False
+    assert result.state.budget["settlement_unresolved_obligation_ids"] == [
+        "obligation:open"
+    ]
+    assert "record_state_requires_terminal_obligations" in result.state.budget[
         "settlement_forced_finish_reason"
     ]
     assert calls == 4
@@ -2714,6 +2726,45 @@ def test_settlement_budget_finishes_when_every_obligation_is_terminal() -> None:
 
     assert result.status == "finished"
     assert result.state.budget["coverage_disposition"] == "partial_after_settlement_budget"
+
+
+def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(
+        _state(
+            turn_index=2,
+            obligations={
+                "obligation:open": {
+                    "id": "obligation:open",
+                    "status": "needs_evidence",
+                    "retry_open": True,
+                    "missing": ["target became unreachable"],
+                }
+            },
+            budget={
+                "max_turns": 2,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 2,
+                "max_settlement_turns": 2,
+            },
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.budget["coverage_disposition"] == "partial_after_settlement_budget"
+    assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
+    assert result.state.obligations["obligation:open"]["retry_open"] is False
+    assert result.state.budget["settlement_unresolved_obligation_ids"] == [
+        "obligation:open"
+    ]
 
 
 def test_proof_loop_injects_periodic_claim_checkpoint() -> None:

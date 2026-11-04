@@ -213,9 +213,7 @@ class HostTargetPromptAssembler:
             or (proof_turn_limit > 0 and state.turn_index >= proof_turn_limit)
         ) and not repair_active
         system_content = _SYSTEM_POLICY
-        if repair_active:
-            system_content = _CLAIM_REPAIR_SYSTEM_POLICY
-        elif settlement_only:
+        if settlement_only:
             system_content = _SETTLEMENT_SYSTEM_POLICY
         system_message = {
             "role": "system",
@@ -247,10 +245,14 @@ class HostTargetPromptAssembler:
             for message in raw_transcript
             if not _is_transient_target_context(message)
         )
+        context_payload = _current_turn_context(state)
+        if repair_active:
+            context_payload["work_mode"] = "claim_repair"
+            context_payload["claim_repair_policy"] = _CLAIM_REPAIR_SYSTEM_POLICY
         context_message = {
             "role": "user",
             "content": json.dumps(
-                redact_secrets(_current_turn_context(state)),
+                redact_secrets(context_payload),
                 ensure_ascii=False,
                 sort_keys=True,
                 default=str,

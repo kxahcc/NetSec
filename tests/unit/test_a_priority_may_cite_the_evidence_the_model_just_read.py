@@ -19,6 +19,7 @@ sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
 
 from netsec_control_plane.route_engagements_stage1 import _evidence_ids_anywhere  # noqa: E402
+from netsec_control_plane.stage1_prioritisation import evaluate_prioritisation  # noqa: E402
 
 
 def test_envelope_refs_nested_in_a_payload_are_found() -> None:
@@ -60,3 +61,41 @@ def test_the_recorder_uses_the_walker() -> None:
         "the prioritisation validator's known-evidence set must include the ids carried by "
         "tool-result envelopes, not only the events' own evidence_refs"
     )
+
+
+def test_a_unique_evidence_prefix_resolves_to_the_full_record_id() -> None:
+    full_id = "ev_tool_370f7619748ad0c85e2ba54f"
+    decision = evaluate_prioritisation(
+        (
+            {
+                "unit": "http://target.test/config.bak",
+                "priority": "high",
+                "reason": "The backup exposes application configuration source.",
+                "evidence_refs": ["ev_tool_370f7619748ad0c85e2b"],
+            },
+        ),
+        known_evidence_ids=(full_id,),
+    )
+
+    assert not decision.rejected
+    assert decision.accepted[0].evidence_refs == (full_id,)
+
+
+def test_an_ambiguous_evidence_prefix_is_rejected() -> None:
+    decision = evaluate_prioritisation(
+        (
+            {
+                "unit": "http://target.test/config.bak",
+                "priority": "high",
+                "reason": "The backup exposes application configuration source.",
+                "evidence_refs": ["ev_tool_shared"],
+            },
+        ),
+        known_evidence_ids=(
+            "ev_tool_shared1111111111111111",
+            "ev_tool_shared2222222222222222",
+        ),
+    )
+
+    assert not decision.accepted
+    assert "evidence refs not found" in decision.rejected[0]["reason"]
