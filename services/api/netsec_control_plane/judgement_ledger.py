@@ -1390,6 +1390,55 @@ def _record_from_item(
     )
 
 
+def canonicalize_judgement_item(
+    item: Mapping[str, Any],
+    *,
+    declared_class: str = "",
+    declared_target: str = "",
+    evidence_targets: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Apply the ledger's class standard to one live Judge verdict.
+
+    The Host proving loop and the completion projection used to evaluate the
+    same accepted verdict independently.  r42 showed the two views disagreeing:
+    the proving loop published a stored-XSS claim as accepted while the ledger
+    downgraded the same row for an evidence-shape mismatch.  This function is the
+    shared live-entry boundary; callers merge its canonical fields back into the
+    verdict before it can affect obligation or hypothesis state.
+    """
+
+    record = _record_from_item(
+        item,
+        declared_class=declared_class,
+        declared_target=declared_target,
+        evidence_targets=evidence_targets,
+    )
+    canonical = dict(item)
+    canonical.update(
+        {
+            "claim_id": record.claim_id,
+            "claim_kind": record.claim_kind,
+            "class": record.claim_class,
+            "category": record.claim_class,
+            "target": record.target,
+            "evidence_refs": list(record.evidence_refs),
+            "evidence_shape": (
+                record.evidence_shapes[0]
+                if record.evidence_shapes
+                else DEFAULT_EVIDENCE_SHAPE
+            ),
+            "evidence_shapes": list(record.evidence_shapes),
+            "status": record.status,
+            "depth": record.depth,
+            "missing": list(record.missing),
+            "reason": record.reason,
+            "verified_by": list(record.verified_by),
+            "decided_by": record.decided_by,
+        }
+    )
+    return canonical
+
+
 def _class_from_claim_text(text: str) -> str:
     """Infer one class only when the claim unambiguously names one class."""
 

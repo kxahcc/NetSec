@@ -40,7 +40,6 @@ from .host_target_adapters import build_control_plane_claim_judge
 from .coverage_guidance import coverage_gap_guidance
 from .costing import estimate_llm_cost
 from .runner_helpers import _prompt_prefix_diagnostics, prompt_segment_names
-from .tool_capabilities import resident_core_tool_ids
 from .shape_vocabulary import (
     CUSTOM_SHAPE_PLACEHOLDER,
     EVIDENCE_SHAPE_NAMES,
@@ -54,14 +53,17 @@ _CLAIM_JUDGE_MAX_ATTEMPTS = 2
 _HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
 _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     {
-        # Progressive disclosure and evidence access are the stable protocol.
+        # The stable protocol is deliberately small.  Generic/provider-cache
+        # cost exploded when 23 full schemas were resident on every turn; r42
+        # carried 37K characters of tool schemas before target state.  A mature
+        # Agent discovers the long tail through tool_search/tool_detail and calls
+        # it through tool_call.  Only capabilities used to establish context,
+        # authenticate, execute a bounded control and inspect evidence remain
+        # resident.
         "tool_search",
         "tool_detail",
         "tool_call",
         "resource_read",
-        # Methodology discovery is part of the capability surface, not an
-        # optional nicety.  The old six-tool allow-list removed this family even
-        # when the role catalogue had made it resident.
         "knowledge_search",
         "skill_search",
         "skill_suggest",
@@ -69,14 +71,13 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
         "skill_load",
         "skill_unload",
         "run_history_search",
-        # Keep the role's selected workhorses (specialist validators, browser,
-        # delegation lifecycle and the baseline HTTP helpers) in the same
-        # provider payload.  Current_phase is not meaningful here: the
-        # persistent target session spans observe/prove/verify internally.
-        *resident_core_tool_ids("host_pentest"),
+        "curl_http_probe",
+        "web_login_form",
+        "browser_verify",
+        "kali_bash_exec",
     }
 )
-_HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT = 4
+_HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT = 2
 
 
 def _host_target_lease_context(

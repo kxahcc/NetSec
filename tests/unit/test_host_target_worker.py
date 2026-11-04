@@ -39,22 +39,15 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "tool_search",
         "curl_http_probe",
         "skill_search",
-        "sqlmap_safe_probe",
         "external_mcp:cve:get_cve",
     ]
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 24
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 16
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
     assert {
-        "sqlmap_safe_probe",
-        "nuclei_safe_templates",
-        "dalfox_xss_scan",
         "browser_verify",
         "kali_bash_exec",
-        "agent_spawn",
-        "agent_wait",
-        "agent_finish",
         "skill_search",
         "skill_load",
         "skill_unload",
@@ -312,9 +305,10 @@ def test_host_coverage_guidance_is_hydrated_from_recorded_surface_events() -> No
     )
 
     assert guidance['unreviewed_unit_count'] == 1
+    assert guidance['coverage_requirements'] == []
     assert {
-        row['class'] for row in guidance['coverage_requirements']
-    } == {'sqli', 'xss', 'command_injection', 'open_redirect', 'ssti', 'path_traversal'}
+        row['class'] for row in guidance['work_orders']
+    } >= {'sqli', 'xss'}
 
 
 def test_worker_failure_terminalizes_the_persistent_host_run() -> None:
@@ -500,6 +494,12 @@ def test_superseded_duplicate_never_terminalizes_the_host_run() -> None:
     )
 
     assert client.posts == []
+
+
+def test_budget_exhausted_is_an_operator_decision_not_a_runtime_failure() -> None:
+    assert agent_worker_runner._host_target_loop_task_status("budget_exhausted") == "waiting_user"
+    assert agent_worker_runner._host_target_loop_task_status("failed") == "failed"
+    assert agent_worker_runner._host_target_loop_task_status("finished") == "completed"
 
 
 def test_host_lease_heartbeat_runs_while_target_work_blocks(monkeypatch) -> None:

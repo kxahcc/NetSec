@@ -132,8 +132,8 @@ _MODEL_OUTPUT_TOOL_LIMITS = {
     "skill_suggest": 3_000,
     "skill_chain": 3_000,
 }
-_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 8_000
-_MIN_TOOL_OUTPUT_CHARS = 600
+_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 4_000
+_MIN_TOOL_OUTPUT_CHARS = 400
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
 )
@@ -3281,6 +3281,11 @@ def unresolved_coverage_requirements(
     seen: set[tuple[str, str, str, str, str]] = set()
     for raw in requirements[:256]:
         if not isinstance(raw, Mapping):
+            continue
+        if str(raw.get("class_basis") or "").strip().lower() != "model":
+            # The structural floor remains a prompt-time exploration suggestion.
+            # Completion is defined by model-reviewed units and model-created
+            # obligations, not by testing every known class on every input.
             continue
         unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
         class_name = str(raw.get("class") or "").strip().lower().replace("-", "_")

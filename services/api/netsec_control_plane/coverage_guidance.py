@@ -252,28 +252,33 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         for name, row in (coverage.get("classes") or {}).items()
         if int(row.get("claims") or 0)
     }
-    # This is the complete finish-gate ledger, not the prompt-sized sample.
-    # Build it independently from ``work_orders`` so stopping the sample at
-    # eight rows cannot make later coverage requirements disappear.
-    for row in untried:
-        class_name = str(row["class"])
-        for unit in units_by_class.get(class_name, []):
-            key = (
-                unit["endpoint"],
-                unit["method"],
-                unit["location"],
-                unit["name"],
-            )
-            declared = model_classes.get(key)
+    # This is the complete *model-declared* finish-gate ledger, not the
+    # prompt-sized sample.  Structural floor rows remain exploration
+    # suggestions in ``work_orders``; they are not a mandatory Cartesian
+    # product of every input and every known vulnerability class.  A model that
+    # has not reviewed a unit yet is covered by ``unreviewed_units`` below, and
+    # once it records applicable classes those class/unit rows become this gate.
+    for key, declared_classes in model_classes.items():
+        unit = {
+            "endpoint": key[0],
+            "method": key[1],
+            "location": key[2],
+            "name": key[3],
+        }
+        for class_name in declared_classes:
             if class_name in (narrowed.get(key) or ()):
                 continue
-            if len(coverage_requirements) < 256:
-                coverage_requirements.append(
-                    {
-                        "unit": dict(unit),
-                        "class": class_name,
-                    }
-                )
+            if len(coverage_requirements) >= 256:
+                break
+            coverage_requirements.append(
+                {
+                    "unit": dict(unit),
+                    "class": class_name,
+                    "class_basis": "model",
+                }
+            )
+        if len(coverage_requirements) >= 256:
+            break
     for row in untried:
         class_name = str(row["class"])
         units = units_by_class.get(class_name, [])

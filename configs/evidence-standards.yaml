@@ -56,7 +56,7 @@ families:
 
   xss:
     source: review-02 §3 (E6) + OWASP WSTG 4.7.1
-    required_shapes: [browser_execution, readback]
+    required_shapes: [browser_execution, readback, state_change_readback]
     not_enough: [response_bound, version_association]
     notes: Reflection in the response is a candidate; execution in the browser (or an independent read-back of an unencoded stored payload) is the proof.
 
@@ -150,7 +150,7 @@ families:
 
   info_disclosure:
     source: review-02 §3 (E7) + decision 2 (2026-09-17)
-    required_shapes: [unauthenticated_reachable, readback]
+    required_shapes: [unauthenticated_reachable, readback, differential]
     not_enough: [version_association]
     requires_sensitivity_rationale: true
     notes: Either public reachability or a read-back proves exposure; in both cases the model must say why the content is not meant to be public.

@@ -126,3 +126,29 @@ def test_local_artifact_paths_do_not_become_target_endpoints() -> None:
 
     assert found["discovered_endpoints"] == []
     assert found["discovered_input_points"] == []
+
+
+def test_html_artifact_without_an_http_source_does_not_bind_forms_to_the_root() -> None:
+    form_page = """
+    <html><body>
+      <form action="#" method="post">
+        <textarea name="mtxMessage"></textarea>
+        <input type="file" name="uploaded">
+      </form>
+    </body></html>
+    """
+
+    found = discover_surface_observations(
+        {
+            "tool_id": "resource_read",
+            "status": "success",
+            "request_arguments": {
+                "uri": "artifacts/runs/aw-host_pentest/evidence/000001.stdout.txt"
+            },
+            "evidence_refs": ["ev-artifact"],
+            "payload": {"content": form_page},
+        },
+        target="http://target.test/login.php",
+    )
+
+    assert found["discovered_input_points"] == []

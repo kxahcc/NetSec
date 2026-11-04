@@ -1837,6 +1837,25 @@ def _recovery_claim_turn_cap(task_metadata: dict[str, Any], default_cap: int) ->
     return default_cap
 
 
+def _host_target_loop_task_status(loop_status: str) -> str:
+    """Project the Host loop outcome onto the runtime task vocabulary.
+
+    ``budget_exhausted`` is an operator decision point with retained evidence,
+    not a runtime failure.  Labelling the task ``failed`` made a healthy Agent
+    session look like a broken component and hid the raise-budget/fork/close
+    choice on the task board.
+    """
+
+    return {
+        "finished": "completed",
+        "waiting_gate": "waiting_user",
+        "waiting_subagent": "waiting_agent",
+        "budget_exhausted": "waiting_user",
+        "cancelled": "cancelled",
+        "failed": "failed",
+    }.get(str(loop_status or ""), "failed")
+
+
 def _run_claimed_task_impl(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -2022,14 +2041,7 @@ def _run_claimed_task_impl(
                 conversation_id=str(task.get("conversation_id") or ""),
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
-        status = {
-            "finished": "completed",
-            "waiting_gate": "waiting_user",
-            "waiting_subagent": "waiting_agent",
-            "budget_exhausted": "failed",
-            "cancelled": "cancelled",
-            "failed": "failed",
-        }.get(loop_result.status, "failed")
+        status = _host_target_loop_task_status(loop_result.status)
         next_action = {
             "finished": "host_target_loop_finished",
             "waiting_gate": "review_host_target_gate",
@@ -3621,6 +3633,8 @@ def _run_claimed_task_impl(
                 and not _declares_source_usage(normalized)
             ):
                 normalized = _note_source_attribution_missing(normalized, source_tools_used)
+            else:
+                normalized = _clear_resolved_source_attribution_blockers(normalized)
             normalized = _note_unreviewed_applicability(normalized, task=task)
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             # Strix/LangGraph 对齐：模型不允许以 deferred 收尾。需要人工 →
@@ -7782,6 +7796,46 @@ def _note_source_attribution_missing(
     attribution["category"] = "structured_output_invalid"
     attribution["blockers"] = blockers
     normalized["failure_attribution"] = attribution
+    return normalized
+
+
+def _clear_resolved_source_attribution_blockers(
+    normalized: dict[str, Any],
+) -> dict[str, Any]:
+    """Remove a stale provenance gate once the model has answered it.
+
+    r42's Stage 1 completed the bounded source-attribution retry and included
+    two valid ``source_usage`` entries, but the task still carried the blocker
+    copied from the previous attempt.  A resolved contract gap must not survive
+    into the final task state merely because the original correction string was
+    part of task metadata.
+    """
+
+    if not _declares_source_usage(normalized):
+        return normalized
+    existing = normalized.get("failure_attribution")
+    if not isinstance(existing, dict):
+        return normalized
+    attribution = dict(existing)
+    blockers = [
+        str(item)
+        for item in (attribution.get("blockers") or ())
+        if str(item).strip()
+        and not str(item).startswith("source_attribution_missing:")
+    ]
+    if blockers:
+        attribution["blockers"] = blockers
+    else:
+        attribution.pop("blockers", None)
+    if (
+        str(attribution.get("category") or "").strip()
+        == "structured_output_invalid"
+    ):
+        attribution.pop("category", None)
+    if attribution:
+        normalized["failure_attribution"] = attribution
+    else:
+        normalized.pop("failure_attribution", None)
     return normalized
 
 

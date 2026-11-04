@@ -58,20 +58,10 @@ def test_a_gap_becomes_a_unit_by_class_work_order() -> None:
     assert row["evidence_shape"], "the row must say what shape of proof is expected"
     assert row["sources"], "the row must say where the proof may come from"
     assert row["why_untested"]
-    assert guidance["coverage_requirements"]
+    # The structural floor is exploration guidance, not a hard Cartesian gate.
+    assert guidance["coverage_requirements"] == []
     assert guidance["coverage_requirement_count"] == len(guidance["coverage_requirements"])
-    assert {
-        row["class"] for row in guidance["coverage_requirements"]
-    } == {
-        "sqli",
-        "xss",
-        "command_injection",
-        "open_redirect",
-        "ssti",
-        "path_traversal",
-        "csrf",
-        "file_upload",
-    }
+    assert "sqli" in {row["class"] for row in guidance["work_orders"]}
 
 
 def test_the_shape_vocabulary_is_the_generic_protocol_one() -> None:
@@ -103,8 +93,38 @@ def test_the_work_order_is_bounded() -> None:
     ]
     guidance = coverage_gap_guidance([_surface_event(*units)])
     assert 0 < len(guidance["work_orders"]) <= MAX_WORK_ORDERS
-    assert len(guidance["coverage_requirements"]) > len(guidance["work_orders"])
-    assert len(guidance["coverage_requirements"]) <= 256
+    assert len(guidance["coverage_requirements"]) == 0
+
+
+def test_completion_gate_uses_only_classes_the_model_declared() -> None:
+    applicability = _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "metadata": {
+                "applicability_records": [
+                    {
+                        "endpoint": "http://h/a",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "id",
+                        "classes": ["sqli", "xss"],
+                        "basis": ["ev-observed-query"],
+                        "reason": "the observed value is reflected and reaches a query-like response",
+                    }
+                ]
+            }
+        },
+    )
+
+    guidance = coverage_gap_guidance([_surface_event(*INPUT_POINTS), applicability])
+
+    assert {
+        row["class"] for row in guidance["coverage_requirements"]
+    } == {"sqli", "xss"}
+    assert all(
+        row["class_basis"] == "model"
+        for row in guidance["coverage_requirements"]
+    )
 
 
 def test_the_sources_say_which_ones_this_run_actually_used() -> None:
@@ -180,7 +200,7 @@ def test_unjustified_or_boolean_narrowing_cannot_hide_a_floor_class() -> None:
             )
         )
         guidance = coverage_gap_guidance(events)
-        requirements = guidance["coverage_requirements"]
+        requirements = guidance["work_orders"]
         assert any(
             row["class"] == "sqli"
             and row["unit"]["endpoint"] == "http://h/a"

@@ -68,8 +68,8 @@ def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
     content_chars = [len(message["content"]) for message in messages]
 
     assert len(messages) == 8
-    assert max(content_chars) < 2_000
-    assert sum(content_chars) < 12_000
+    assert max(content_chars) < 1_200
+    assert sum(content_chars) < 6_000
     for index, message in enumerate(messages):
         parsed = json.loads(message["content"])
         assert f"MARKER-{index}-" in parsed["output"]
@@ -509,20 +509,31 @@ def test_each_provider_request_keeps_one_volatile_state_tail() -> None:
     assert first_prompt.context_message not in updated.transcript
 
 
-def test_finish_rejects_untried_floor_classes_and_unreviewed_units() -> None:
+def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:
     state = _state(
         obligations={},
         coverage_gaps={
             "coverage_requirements": [
                 {
                     "class": "open_redirect",
+                    "class_basis": "model",
                     "unit": {
                         "endpoint": "http://target.test/item",
                         "method": "GET",
                         "location": "query",
                         "name": "next",
                     },
-                }
+                },
+                {
+                    "class": "ssti",
+                    "class_basis": "floor",
+                    "unit": {
+                        "endpoint": "http://target.test/item",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "next",
+                    },
+                },
             ],
             "unreviewed_units": [
                 {
@@ -545,6 +556,9 @@ def test_finish_rejects_untried_floor_classes_and_unreviewed_units() -> None:
     assert rejection["kind"] == "finish_rejected"
     assert rejection["reason"] == "class_or_applicability_coverage_open"
     assert rejection["remaining_coverage_requirements"][0]["class"] == "open_redirect"
+    assert {
+        row["class"] for row in rejection["remaining_coverage_requirements"]
+    } == {"open_redirect"}
     assert rejection["unreviewed_applicability_units"][0]["name"] == "next"
 
 
@@ -909,8 +923,8 @@ def test_judged_class_and_justified_narrowing_close_coverage_requirements() -> N
         obligations=obligations,
         coverage_gaps={
             "coverage_requirements": [
-                {"class": "open_redirect", "unit": unit},
-                {"class": "ssti", "unit": unit},
+                {"class": "open_redirect", "unit": unit, "class_basis": "model"},
+                {"class": "ssti", "unit": unit, "class_basis": "model"},
             ],
             "unreviewed_units": [unit],
         },

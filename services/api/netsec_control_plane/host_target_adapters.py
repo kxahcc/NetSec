@@ -20,6 +20,7 @@ from agent.core.tool_call import provider_tool_function_name
 
 from .evidence_replay import verify_judgements
 from .event_emitter import emit_control_plane_event
+from .judgement_ledger import canonicalize_judgement_item
 from .judgement_self_review import apply_self_review_gate
 from .tool_capabilities import AgentToolCapabilityCatalog
 
@@ -181,7 +182,38 @@ class ControlPlaneEvidenceVerifier:
                 if bool(record.get("agent_read"))
             ),
         )
-        return verified, report
+        evidence_targets = {
+            evidence_id: str(
+                record.get("target")
+                or record.get("url")
+                or record.get("endpoint")
+                or ""
+            )
+            for evidence_id, record in state.evidence_index.items()
+            if str(
+                record.get("target")
+                or record.get("url")
+                or record.get("endpoint")
+                or ""
+            ).strip()
+        }
+        canonical = tuple(
+            (
+                canonicalize_judgement_item(
+                    item,
+                    evidence_targets=evidence_targets,
+                )
+                if any(
+                    str(item.get(key) or "").strip()
+                    for key in ("category", "vulnerability_class", "class", "cwe")
+                )
+                and str(item.get("evidence_shape") or "").strip()
+                else dict(item)
+            )
+            for item in verified
+            if isinstance(item, Mapping)
+        )
+        return canonical, report
 
 
 def build_control_plane_claim_judge(

@@ -172,6 +172,71 @@ def test_authenticated_information_disclosure_can_be_proved_by_readback() -> Non
     assert record.accepted_finding is True
 
 
+def test_information_disclosure_can_be_proved_by_a_content_differential() -> None:
+    ledger = _judged(
+        {
+            "status": "accepted",
+            "evidence_shape": "differential",
+            "reason": "sessionless request redirects while the authenticated request returns phpinfo data",
+            "sensitivity_basis": [
+                "the page exposes exact runtime paths and PHP configuration"
+            ],
+        },
+        channel_class="info_disclosure",
+    )
+    record = ledger.record_for_claim("wo-1")
+
+    assert record is not None
+    assert record.status == STATUS_ACCEPTED
+    assert record.accepted_finding is True
+
+
+def test_stored_xss_readback_counts_as_persistence_evidence() -> None:
+    ledger = _judged(
+        {
+            "status": "accepted",
+            "evidence_shape": "state_change_readback",
+            "reason": "the stored script is read back on a fresh GET",
+        },
+        channel_class="xss",
+    )
+    record = ledger.record_for_claim("wo-1")
+
+    assert record is not None
+    assert record.status == STATUS_ACCEPTED
+
+
+def test_live_host_judge_uses_the_same_canonical_class_gate() -> None:
+    from netsec_control_plane.judgement_ledger import canonicalize_judgement_item
+
+    weak = canonicalize_judgement_item(
+        {
+            "claim_id": "obligation:hypothesis:xss",
+            "status": "accepted",
+            "category": "xss",
+            "target": "http://target.test/search?q=1",
+            "evidence_refs": ["ev-1"],
+            "evidence_shape": "response_bound",
+            "reason": "the payload was reflected",
+        }
+    )
+    strong = canonicalize_judgement_item(
+        {
+            "claim_id": "obligation:hypothesis:stored-xss",
+            "status": "accepted",
+            "category": "xss",
+            "target": "http://target.test/guestbook",
+            "evidence_refs": ["ev-2"],
+            "evidence_shape": "state_change_readback",
+            "reason": "a fresh GET reads the stored script back",
+        }
+    )
+
+    assert weak["status"] == STATUS_NEEDS_EVIDENCE
+    assert "insufficient_evidence_shape" in weak["missing"]
+    assert strong["status"] == STATUS_ACCEPTED
+
+
 def test_an_unknown_class_follows_the_declared_shape_meta_rule() -> None:
     """Review 02 §1.1 decision 1: the model proposes the threshold."""
 

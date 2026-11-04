@@ -10373,6 +10373,40 @@ def test_l2_requires_handoff_channels_not_derived_workbench_channels() -> None:
     assert _declares_source_usage(normalized) is True
 
 
+def test_resolved_source_attribution_clears_the_stale_retry_blocker() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        _clear_resolved_source_attribution_blockers,
+    )
+
+    normalized = {
+        "status": "completed",
+        "metadata": {
+            "source_usage": [
+                {
+                    "claim_id": "auth-surface",
+                    "sources": ["knowledge"],
+                    "query": "DVWA default credentials",
+                    "outcome": "Used only to orient the login surface test.",
+                }
+            ]
+        },
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": [
+                "source_attribution_missing:knowledge_search",
+                "another_unresolved_blocker",
+            ],
+        },
+    }
+
+    cleared = _clear_resolved_source_attribution_blockers(normalized)
+
+    assert cleared["failure_attribution"]["blockers"] == [
+        "another_unresolved_blocker"
+    ]
+    assert "category" not in cleared["failure_attribution"]
+
+
 def test_tool_loop_history_orders_persistent_agent_turns_by_event_time() -> None:
     from netsec_control_plane.app import _agent_tool_loop_turn_records
 

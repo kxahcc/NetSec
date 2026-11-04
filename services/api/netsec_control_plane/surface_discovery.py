@@ -308,9 +308,19 @@ def discover_surface_observations(
         or result.get("call_id")
         or request_url
     )
+    # A resource artifact may contain HTML from any page the run visited.  When
+    # the read itself carries no HTTP request URL, resolving an empty or ``#``
+    # form action against the engagement root falsely assigns every form field
+    # to that root page.  Measured on r42: upload and XSS fields were recorded as
+    # login.php inputs because a full authenticated page was read as an artifact.
+    # Keep link extraction, but only parse a document as a form source when the
+    # tool result identifies the actual HTTP page that produced those bytes.
+    document_url = request_url if request_url and _origin(request_url) else ""
     inventory = build_input_inventory(
         urls=absolute_input_urls,
-        documents=((request_url or base_url, text),) if "<form" in text.lower() else (),
+        documents=((document_url, text),)
+        if document_url and "<form" in text.lower()
+        else (),
         source_ref=source_ref,
     )
     inputs: list[dict[str, Any]] = []
