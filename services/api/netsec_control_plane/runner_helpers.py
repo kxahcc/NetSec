@@ -4646,8 +4646,16 @@ def _bounded_model_tool_call(item: Any) -> Any:
         return item
     bounded: dict[str, Any] = {}
     for key, value in item.items():
-        if key == "arguments":
-            bounded[key] = _bounded_tool_arguments(value)
+        if key == "function" and isinstance(value, dict):
+            function = {
+                name: part
+                for name, part in value.items()
+                if name != "arguments"
+            }
+            bounded[key] = {
+                **_bounded_model_tool_call(function),
+                "arguments": _bounded_tool_arguments(value.get("arguments")),
+            }
         elif key == "output_summary":
             bounded[key] = _bounded_text(str(value), 1600)
         elif isinstance(value, str):

@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.runner_helpers import (
     MODEL_FACT_KEYS,
+    _bounded_model_tool_call,
     MODEL_FINDING_KEYS,
     MODEL_HINT_KEYS,
     _bounded_summary_text,
@@ -510,6 +511,22 @@ def test_bounded_assistant_message_keeps_long_tool_arguments_valid_json() -> Non
     assert parsed["items"][0]["unit"] == "http://target.test/item"
     assert len(parsed["items"][0]["reason"]) <= 2000
     assert message_token_count([bounded]) > 0
+
+
+def test_bounded_call_record_keeps_arguments_as_a_mapping() -> None:
+    record = {
+        "call_id": "call_1",
+        "tool_id": "curl_http_probe",
+        "arguments": {"url": "http://target.test/", "reason": "baseline"},
+        "status": "completed",
+    }
+
+    bounded = _bounded_model_tool_call(record)
+
+    assert bounded["arguments"] == {
+        "url": "http://target.test/",
+        "reason": "baseline",
+    }
 
 
 def test_bounded_assistant_message_is_deterministic_and_idempotent() -> None:
