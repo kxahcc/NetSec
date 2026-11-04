@@ -152,3 +152,49 @@ def test_html_artifact_without_an_http_source_does_not_bind_forms_to_the_root() 
     )
 
     assert found["discovered_input_points"] == []
+
+
+def test_redirected_form_is_bound_to_the_final_url_not_the_protected_route() -> None:
+    redirected_login = """<!doctype html>
+    <html><body>
+      <form action="login.php" method="post">
+        <input type="text" name="username">
+        <input type="password" name="password">
+        <input type="hidden" name="user_token" value="token">
+      </form>
+    </body></html>"""
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "request_arguments": {
+            "url": "http://target.test/vulnerabilities/sqli/",
+        },
+        "summary": (
+            "HTTP/1.1 302 Found\r\n"
+            "Location: ../../login.php\r\n\r\n"
+            "HTTP/1.1 200 OK\r\n"
+        ),
+        "evidence_refs": ["ev-redirect"],
+        "artifact_refs": {"workflow_stdout": "artifacts/redirect.txt"},
+    }
+
+    found = discover_surface_observations(
+        result,
+        target="http://target.test/",
+        read_bytes=lambda uri: redirected_login.encode() if uri == "artifacts/redirect.txt" else None,
+    )
+
+    login_inputs = {
+        (row["endpoint"], row["name"])
+        for row in found["discovered_input_points"]
+        if row["name"] in {"username", "password", "user_token"}
+    }
+    assert login_inputs == {
+        ("http://target.test/login.php", "username"),
+        ("http://target.test/login.php", "password"),
+        ("http://target.test/login.php", "user_token"),
+    }
+    assert not any(
+        row["endpoint"] == "http://target.test/vulnerabilities/sqli/login.php"
+        for row in found["discovered_input_points"]
+    )

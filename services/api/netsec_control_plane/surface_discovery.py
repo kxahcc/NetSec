@@ -67,6 +67,7 @@ _LOCAL_ARTIFACT_MARKERS = (
     "/runtime/evidence/",
     "/knowledge/objects/",
 )
+_LOCATION_HEADER_RE = re.compile(r"(?im)^location:\s*([^\r\n]+)\s*$")
 _SUCCESS_STATUSES = frozenset({"success", "succeeded", "completed", "ok"})
 _NON_INPUT_CONTROL_TYPES = frozenset({"submit", "button", "image", "reset"})
 _SESSION_END_PATH_NAMES = frozenset({"logout", "signout", "logoff", "sign-out", "log-out"})
@@ -197,6 +198,39 @@ def _request_url(arguments: Mapping[str, Any]) -> str:
     return ""
 
 
+def _effective_document_url(result: Mapping[str, Any], request_url: str) -> str:
+    """Return the page URL after redirects, not merely the requested URL.
+
+    ``curl_http_probe`` records a redirect chain in its response summary but
+    keeps the original request in ``request_arguments``.  Parsing a redirected
+    login form relative to the protected route (for example
+    ``/vulnerabilities/sqli/`` plus ``Location: ../../login.php``) inventively
+    assigns the login fields to the SQLi endpoint.  Follow the recorded
+    Location headers before using the URL as an HTML base.
+    """
+
+    payload = result.get("payload") if isinstance(result.get("payload"), Mapping) else {}
+    current = ""
+    for source in (result, payload):
+        for key in ("final_url", "effective_url"):
+            value = str(source.get(key) or "").strip()
+            if _origin(value):
+                current = value
+                break
+        if current:
+            break
+    current = current or request_url
+    summary = str(result.get("summary") or "")
+    for match in _LOCATION_HEADER_RE.finditer(summary):
+        location = str(match.group(1) or "").strip().strip("\"'")
+        if not location or urlparse(location).scheme.lower() in _IGNORED_SCHEMES:
+            continue
+        candidate = urljoin(current, location)
+        if _origin(candidate):
+            current = candidate
+    return current
+
+
 def _artifact_text(
     result: Mapping[str, Any],
     read_bytes: Callable[[str], bytes | None] | None,
@@ -241,7 +275,7 @@ def discover_surface_observations(
         else {}
     )
     request_url = _request_url(arguments)
-    base_url = request_url or str(target or "")
+    base_url = _effective_document_url(result, request_url) or str(target or "")
     if not _origin(base_url):
         return {"discovered_endpoints": [], "discovered_input_points": []}
 
@@ -315,7 +349,7 @@ def discover_surface_observations(
     # login.php inputs because a full authenticated page was read as an artifact.
     # Keep link extraction, but only parse a document as a form source when the
     # tool result identifies the actual HTTP page that produced those bytes.
-    document_url = request_url if request_url and _origin(request_url) else ""
+    document_url = base_url if request_url and _origin(base_url) else ""
     inventory = build_input_inventory(
         urls=absolute_input_urls,
         documents=((document_url, text),)

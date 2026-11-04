@@ -19,16 +19,42 @@ from .class_vocabulary import class_alias
 
 CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("sql_injection", ("sqli", "sql injection", "sql 注入", "sql注入")),
-    ("command_injection", ("command injection", "rce", "exec", "命令注入", "命令执行")),
+    (
+        "command_injection",
+        (
+            "command injection",
+            "command execution",
+            "code execution",
+            "rce",
+            "命令注入",
+            "命令执行",
+        ),
+    ),
     ("xss", ("xss", "cross-site scripting", "跨站脚本", "跨站脚本攻击")),
     (
         "path_traversal",
         ("file inclusion", "lfi", "path traversal", "文件包含", "路径遍历", "目录遍历"),
     ),
-    ("file_upload", ("file upload", "upload", "文件上传", "上传漏洞")),
+    (
+        "file_upload",
+        ("file upload", "arbitrary file upload", "文件上传", "上传漏洞"),
+    ),
     (
         "auth",
-        ("auth", "authentication", "credential", "session", "login", "认证", "登录", "凭据", "口令"),
+        (
+            "auth",
+            "authentication",
+            "authenticated",
+            "credential",
+            "login vulnerability",
+            "session fixation",
+            "session hijack",
+            "session management",
+            "认证",
+            "登录漏洞",
+            "凭据",
+            "口令",
+        ),
     ),
     ("csrf", ("csrf",)),
     (
@@ -62,6 +88,62 @@ _PREREQUISITE_MARKERS = (
     "先决",
 )
 
+# Category words are ordinary nouns too: "the Host/Web target session",
+# "the /upload/ endpoint" and "the login page" describe observed surface, not
+# an operator demand to test a vulnerability class.  Free-text objectives only
+# become an explicit scope contract when the same clause also states the
+# requested action.  A shell route, page, or context label must stay context.
+_CATEGORY_SCOPE_MARKERS = (
+    "test",
+    "tests",
+    "testing",
+    "prove",
+    "proving",
+    "verify",
+    "verification",
+    "validate",
+    "validation",
+    "assess",
+    "assessment",
+    "check",
+    "checking",
+    "cover",
+    "coverage",
+    "focus",
+    "targeted",
+    "find",
+    "finding",
+    "look for",
+    "scan for",
+    "in scope",
+    "out of scope",
+    "include",
+    "exclude",
+    "excluded",
+    "only",
+    "objective",
+    "goal",
+    "demonstrate",
+    *_NEGATIVE_MARKERS,
+    *_PREREQUISITE_MARKERS,
+    "测试",
+    "验证",
+    "证明",
+    "覆盖",
+    "检查",
+    "评估",
+    "检测",
+    "排查",
+    "目标",
+    "范围",
+    "只",
+    "仅",
+    "排除",
+    "不含",
+    "前置",
+    "先决",
+)
+
 
 def _sentences(text: str) -> list[str]:
     return [part.strip() for part in re.split(r"[.!?;。；\n]", text) if part.strip()]
@@ -82,7 +164,19 @@ def _clauses(sentence: str) -> list[str]:
     return [clause.strip() for clause in clauses if clause.strip()]
 
 
-def _categories(clause: str) -> set[str]:
+def _category_scope_statement(clause: str) -> bool:
+    low = clause.lower()
+    return any(
+        marker in low
+        if not marker.isascii()
+        else re.search(rf"(?<![a-z]){re.escape(marker)}(?![a-z])", low)
+        for marker in _CATEGORY_SCOPE_MARKERS
+    )
+
+
+def _categories(clause: str, *, inherited_scope: bool = False) -> set[str]:
+    if not inherited_scope and not _category_scope_statement(clause):
+        return set()
     low = clause.lower()
     return {
         category
@@ -218,7 +312,7 @@ class ObjectiveScope:
         for sentence in _sentences(text.lower()):
             negative = False
             for clause in _clauses(sentence):
-                categories = _categories(clause)
+                categories = _categories(clause, inherited_scope=negative)
                 if not categories:
                     continue
                 if any(marker in clause for marker in _PREREQUISITE_MARKERS):

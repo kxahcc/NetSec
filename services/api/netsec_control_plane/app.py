@@ -11770,11 +11770,160 @@ def _release_gate_blocked_tasks(engagement_id: str, request_id: str, *, active_m
         )
 
 
+def _host_target_tool_loop_turn_records(
+    events: tuple[AgentEvent, ...],
+    *,
+    task_id: str,
+    host_run_id: str,
+    limit: int,
+) -> tuple[AgentToolLoopTurnRecord, ...]:
+    """Project the persistent Host target loop into the shared turn read model.
+
+    The Host loop owns a durable checkpoint and model/tool lifecycle, but its
+    event vocabulary (``host.agent_turn.completed`` and
+    ``host.tool_batch.completed``) previously stayed invisible to the common
+    task tool-loop and session cockpit readers.  That made a live run with
+    model calls and tools read as ``0 turns`` in the UI.  This adapter is a
+    read-time projection over those authoritative events; it neither duplicates
+    facts in the ledger nor invents assistant text.
+    """
+
+    groups: dict[int, dict[str, AgentEvent]] = {}
+    for event in events:
+        if event.event_type not in {
+            "host.agent_turn.completed",
+            "host.tool_batch.completed",
+        }:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("host_run_id") or event.run_id or "") != host_run_id:
+            continue
+        try:
+            turn_index = int(payload.get("turn_index") or 0)
+        except (TypeError, ValueError):
+            continue
+        if turn_index <= 0:
+            continue
+        group = groups.setdefault(turn_index, {})
+        if event.event_type == "host.agent_turn.completed":
+            group["agent"] = event
+        else:
+            group["tools"] = event
+
+    records: list[AgentToolLoopTurnRecord] = []
+    for turn_index, group in groups.items():
+        agent_event = group.get("agent")
+        tools_event = group.get("tools")
+        source_event = tools_event or agent_event
+        if source_event is None:
+            continue
+        payload = source_event.payload if isinstance(source_event.payload, dict) else {}
+        decision = payload.get("last_decision") if isinstance(payload.get("last_decision"), dict) else {}
+        evidence_refs = payload.get("evidence_refs") if isinstance(payload.get("evidence_refs"), list) else []
+        evidence_ids = tuple(
+            dict.fromkeys(
+                item
+                for item in (
+                    str(ref.get("evidence_id") or ref.get("id") or "").strip()
+                    if isinstance(ref, dict)
+                    else str(ref or "").strip()
+                    for ref in evidence_refs
+                )
+                if item
+            )
+        )
+        observation_ids = tuple(
+            dict.fromkeys(
+                str(ref.get("evidence_id") or ref.get("id") or "").strip()
+                for ref in evidence_refs
+                if isinstance(ref, dict)
+                and str(ref.get("information_source") or "") == "observation"
+                and str(ref.get("evidence_id") or ref.get("id") or "").strip()
+            )
+        )
+        result_rows = (
+            tools_event.payload.get("recent_results", [])
+            if tools_event is not None and isinstance(tools_event.payload, dict)
+            else []
+        )
+        tool_calls: list[dict[str, Any]] = []
+        result_envelopes: list[dict[str, Any]] = []
+        for item in result_rows if isinstance(result_rows, list) else []:
+            if not isinstance(item, dict):
+                continue
+            raw_status = str(item.get("status") or "").strip().lower()
+            status = (
+                "failed"
+                if raw_status in {"error", "failed", "failure"}
+                else "completed"
+            )
+            call = {
+                "call_id": str(item.get("call_id") or item.get("envelope_id") or ""),
+                "tool_id": str(item.get("tool_id") or "unknown"),
+                "status": status,
+                "duration_ms": max(0, int(item.get("duration_ms") or 0)),
+            }
+            tool_calls.append(call)
+            envelope = dict(call)
+            for key in ("summary", "result_preview", "error"):
+                value = item.get(key)
+                if value not in (None, "", [], {}):
+                    envelope[key] = value
+            result_envelopes.append(envelope)
+        metadata = {
+            "source": "host_target_session_event",
+            "phase_label": str(payload.get("phase_label") or ""),
+            "terminal_status": str(payload.get("terminal_status") or ""),
+            "hypothesis_count": len(payload.get("hypotheses") or ())
+            if isinstance(payload.get("hypotheses"), list)
+            else 0,
+            "obligation_count": len(payload.get("obligations") or ())
+            if isinstance(payload.get("obligations"), list)
+            else 0,
+            "last_decision": _compact_mapping_for_event(decision, limit=12, chars=600),
+            "context_metrics": _compact_mapping_for_event(
+                payload.get("context_metrics")
+                if isinstance(payload.get("context_metrics"), dict)
+                else {},
+                limit=16,
+                chars=500,
+            ),
+            "model_usage": payload.get("model_usage")
+            if isinstance(payload.get("model_usage"), dict)
+            else {},
+            "budget": payload.get("budget") if isinstance(payload.get("budget"), dict) else {},
+        }
+        records.append(
+            AgentToolLoopTurnRecord(
+                turn_id=f"{host_run_id}:turn:{turn_index}",
+                task_id=task_id,
+                event_id=source_event.event_id,
+                host_run_id=host_run_id,
+                turn_index=turn_index,
+                status="completed",
+                summary=_compact_event_text(decision.get("reason") or "", 1200),
+                chosen_action=_compact_event_text(decision.get("decision") or "", 240),
+                tool_calls=tuple(tool_calls),
+                tool_result_envelopes=tuple(result_envelopes),
+                tool_result_envelope_refs=tuple(
+                    item["call_id"] for item in tool_calls if item.get("call_id")
+                ),
+                evidence_ref_ids=evidence_ids,
+                observation_evidence_ref_ids=observation_ids,
+                actor=source_event.actor,
+                created_at=source_event.created_at,
+                metadata=metadata,
+            )
+        )
+    return tuple(sorted(records, key=lambda item: (item.created_at, item.turn_index))[-limit:])
+
+
 def _agent_tool_loop_turn_records(
     events: tuple[AgentEvent, ...],
     *,
     task_id: str,
     limit: int,
+    host_run_id: str = "",
 ) -> tuple[AgentToolLoopTurnRecord, ...]:
     records: list[AgentToolLoopTurnRecord] = []
     # Build the platform-owned observation set before projecting
@@ -11990,6 +12139,22 @@ def _agent_tool_loop_turn_records(
     # The persistent Host run-agent resets turn_index for each graph node.
     # Ordering by turn_index made an older node with index 2 look newer than a
     # just-completed node with index 1; event time is the actual chronology.
+    if host_run_id:
+        existing_turns = {
+            turn.turn_index
+            for turn in records
+            if turn.host_run_id == host_run_id
+        }
+        records.extend(
+            turn
+            for turn in _host_target_tool_loop_turn_records(
+                events,
+                task_id=task_id,
+                host_run_id=host_run_id,
+                limit=limit,
+            )
+            if turn.turn_index not in existing_turns
+        )
     return tuple(sorted(records, key=lambda item: (item.created_at, item.event_id, item.turn_id))[-limit:])
 
 
@@ -19224,7 +19389,12 @@ def _runtime_session_cockpit_response(
         ),
         None,
     )
-    latest_turns = _agent_tool_loop_turn_records(events, task_id=focus_task.task_id, limit=1)
+    latest_turns = _agent_tool_loop_turn_records(
+        events,
+        task_id=focus_task.task_id,
+        host_run_id=focus_task.host_run_id or "",
+        limit=1,
+    )
     latest_turn = latest_turns[-1] if latest_turns else None
     action_candidates = _runtime_session_action_candidates(events, session=session, tasks=tasks, limit=8)
     worker_pool_status = _runtime_worker_pool_status(

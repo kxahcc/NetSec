@@ -518,15 +518,20 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_items=3,
         ),
         "unreviewed_input_units": _bounded_json_value(
-            unreviewed_applicability_units(state)[:4],
-            max_string=160,
-            max_items=4,
+            unreviewed_applicability_units(state)[:40],
+            max_string=200,
+            max_items=40,
         ),
         "input_point_count": len(state.input_points),
         "coverage_gaps": _bounded_json_value(
             state.coverage_gaps,
-            max_string=120,
-            max_items=4,
+            # Settlement requires one applicability record for each key here.
+            # Truncating this ledger to four rows made the model unable to
+            # satisfy the contract it was given and repeatedly emit a
+            # ``record_state`` turn with no typed records.  Keep the complete
+            # bounded workbench; the per-item strings remain compact.
+            max_string=200,
+            max_items=40,
         ),
         "applicability_records": _bounded_json_value(
             state.applicability_records[-2:],

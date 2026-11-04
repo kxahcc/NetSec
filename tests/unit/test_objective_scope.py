@@ -82,6 +82,30 @@ def test_negative_only_objective_stays_general_with_exclusions() -> None:
     assert scope.allows_execution("xss") is False
 
 
+def test_general_assessment_does_not_treat_authorized_session_as_auth_scope() -> None:
+    scope = ObjectiveScope.parse(
+        "Authorized black-box security assessment of a Web application. "
+        "Start with comprehensive recon and asset-surface mapping, then "
+        "continue into a separate Host/Web target session. Prove findings "
+        "with bound evidence; do not assume answers."
+    )
+
+    assert scope.explicit is False
+    assert scope.required_categories == set()
+    assert scope.execution_categories is None
+    assert scope.completion_categories is None
+
+
+def test_surface_names_are_not_misread_as_requested_vulnerability_classes() -> None:
+    scope = ObjectiveScope.parse(
+        "The login page, /upload/ endpoint and /exec/ route are in scope. "
+        "Assess the application and demonstrate only evidence-backed results."
+    )
+
+    assert scope.explicit is False
+    assert scope.required_categories == set()
+
+
 def test_chinese_negation_is_supported() -> None:
     scope = ObjectiveScope.parse("只验证 SQL injection，不测试 XSS 和 CSRF。")
 

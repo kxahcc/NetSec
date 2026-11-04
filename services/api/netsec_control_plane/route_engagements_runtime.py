@@ -2304,6 +2304,7 @@ def register_engagement_agent_runtime_routes(
         turns = _agent_tool_loop_turn_records(
             active_store.list_recent_events(engagement_id, limit=2000),
             task_id=task_id,
+            host_run_id=task.host_run_id or "",
             limit=limit,
         )
         latest = turns[-1] if turns else None
@@ -2357,7 +2358,12 @@ def register_engagement_agent_runtime_routes(
 
         task = _runtime_task_by_id(engagement_id, task_id)
         events = active_store.list_recent_events(engagement_id, limit=3000)
-        turns = _agent_tool_loop_turn_records(events, task_id=task_id, limit=200)
+        turns = _agent_tool_loop_turn_records(
+            events,
+            task_id=task_id,
+            host_run_id=task.host_run_id or "",
+            limit=200,
+        )
         task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
         snapshots = [
             event

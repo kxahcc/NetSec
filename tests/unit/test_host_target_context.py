@@ -446,6 +446,41 @@ def test_current_turn_context_is_bounded_without_losing_identity_fields() -> Non
     assert len(prompt.context_message["content"]) < 25_000
 
 
+def test_coverage_context_lists_every_unit_the_finish_contract_requires() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/item/{index}.php",
+            "method": "GET",
+            "location": "query",
+            "name": f"p{index}",
+        }
+        for index in range(12)
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            input_points=units,
+            coverage_gaps={
+                "unreviewed_units": units,
+                "unreviewed_unit_count": len(units),
+                "coverage_requirements": [],
+                "work_orders": [],
+                "samples": [],
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert len(context["unreviewed_input_units"]) == 12
+    assert len(context["coverage_gaps"]["unreviewed_units"]) == 12
+    assert {
+        (row["endpoint"], row["name"])
+        for row in context["coverage_gaps"]["unreviewed_units"]
+    } == {
+        (f"http://target.test/item/{index}.php", f"p{index}")
+        for index in range(12)
+    }
+
+
 def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() -> None:
     transcript = [
         {
