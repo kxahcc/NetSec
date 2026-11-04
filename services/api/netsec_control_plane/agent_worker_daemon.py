@@ -422,6 +422,8 @@ class AgentWorkerDaemonState:
     last_error: str = ""
     poll_count: int = 0
     engagement_count: int = 0
+    raw_engagement_count: int = 0
+    active_host_run_count: int = 0
     claimed_count: int = 0
     completed_count: int = 0
     failed_count: int = 0
@@ -794,6 +796,7 @@ class AgentWorkerDaemon:
             int((item.get("metrics") or {}).get("running_host_run_count") or 0)
             for item in rows
         )
+        raw_engagement_count = len(rows)
         # Active runs first: a ready/running Host run must never wait behind a
         # long tail of old/completed engagements whose snapshot rebuilds
         # serialize the whole poll cycle.  Completed engagements are still
@@ -825,6 +828,8 @@ class AgentWorkerDaemon:
             status="running",
             last_poll_at=utc_now_iso(),
             engagement_count=len(rows),
+            raw_engagement_count=raw_engagement_count,
+            active_host_run_count=global_running_hosts,
             active_engagement_id="",
         )
 
