@@ -2558,6 +2558,7 @@ def _run_claimed_task_impl(
         # provider request even though the live transcript still fits the
         # model context window. Compaction itself keys off the context window
         # so a fitting transcript keeps a byte-stable prefix for cache hits.
+        messages = _sanitize_tool_message_pairs(messages)
         estimated_request_tokens = _estimate_llm_request_tokens(
             messages, tools, max_output_tokens=max_output_tokens
         )

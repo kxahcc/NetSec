@@ -200,6 +200,39 @@ def test_sanitize_tool_message_pairs_strips_redundant_top_level_fields():
     assert call["function"]["name"] == "x"
 
 
+def test_sanitize_tool_message_pairs_repairs_truncated_arguments_json():
+    import json
+
+    from netsec_agent_framework.sdk_message_window import message_token_count
+    from netsec_control_plane.agent_worker_runner import _sanitize_tool_message_pairs
+
+    messages = [
+        {
+            "role": "assistant",
+            "content": "calling a tool",
+            "tool_calls": [
+                {
+                    "id": "call_truncated",
+                    "type": "function",
+                    "function": {
+                        "name": "stage1_prioritisation",
+                        "arguments": '{"items":[{"reason":"unterminated',
+                    },
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_truncated", "content": "ok"},
+    ]
+
+    cleaned = _sanitize_tool_message_pairs(messages)
+    encoded = cleaned[0]["tool_calls"][0]["function"]["arguments"]
+    parsed = json.loads(encoded)
+
+    assert parsed["_invalid_arguments"] is True
+    assert "unterminated" in parsed["_arguments_preview"]
+    assert message_token_count(cleaned) > 0
+
+
 def test_langchain_compaction_keeps_tool_messages_paired():
     from netsec_agent_framework.sdk_message_window import trim_message_window
 

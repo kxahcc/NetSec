@@ -11278,6 +11278,12 @@ def _cancel_host_runtime_tasks(
                     },
                 ),
             )
+            if released_task.lease is not None:
+                active_store.persist_runtime_lease(
+                    record.engagement_id,
+                    released_task.task_id,
+                    released_task.lease,
+                )
             emit_control_plane_event(active_store,
                 record.engagement_id,
                 event_type="agent_runtime.task_released",
@@ -25083,6 +25089,12 @@ def _apply_worker_report(
                 metadata={"worker_report_id": report_id, "worker_reported_release": True},
             ),
         )
+        if final_task.lease is not None:
+            runtime.active_store.persist_runtime_lease(
+                engagement_id,
+                final_task.task_id,
+                final_task.lease,
+            )
         events.append(
             emit_control_plane_event(runtime.active_store,
                 engagement_id,

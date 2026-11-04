@@ -484,6 +484,34 @@ def test_bounded_assistant_message_truncates_reasoning_keeps_tool_calls() -> Non
     assert bounded["role"] == "assistant"
 
 
+def test_bounded_assistant_message_keeps_long_tool_arguments_valid_json() -> None:
+    from netsec_agent_framework.sdk_message_window import message_token_count
+
+    arguments = json.dumps(
+        {"items": [{"reason": "r" * 5000, "unit": "http://target.test/item"}]},
+        ensure_ascii=False,
+    )
+    message = {
+        "role": "assistant",
+        "content": "calling a tool",
+        "tool_calls": [
+            {
+                "id": "call_long",
+                "type": "function",
+                "function": {"name": "stage1_prioritisation", "arguments": arguments},
+            }
+        ],
+    }
+
+    bounded = _bounded_assistant_message(message)
+    encoded = bounded["tool_calls"][0]["function"]["arguments"]
+    parsed = json.loads(encoded)
+
+    assert parsed["items"][0]["unit"] == "http://target.test/item"
+    assert len(parsed["items"][0]["reason"]) <= 2000
+    assert message_token_count([bounded]) > 0
+
+
 def test_bounded_assistant_message_is_deterministic_and_idempotent() -> None:
     message = {"role": "assistant", "content": "x" * 4000, "tool_calls": []}
     once = _bounded_assistant_message(message)

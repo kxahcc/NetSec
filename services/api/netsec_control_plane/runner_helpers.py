@@ -4601,7 +4601,36 @@ def _bound_turn_messages(
             bounded.append(_bound_user_message(message))
     return bounded
 
+
+
+def _bounded_tool_arguments(value: Any) -> str:
+    """Keep model-authored tool arguments parseable while bounding long strings."""
+
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            parsed: Any = {}
+        else:
+            try:
+                parsed = json.loads(raw)
+            except (TypeError, ValueError):
+                return json.dumps(
+                    {
+                        "_invalid_arguments": True,
+                        "_arguments_preview": _bounded_text(raw, 1200),
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+        if len(raw) <= 2000:
+            return raw
+    else:
+        parsed = value
+    bounded = _bounded_model_tool_call(parsed)
+    return json.dumps(bounded, ensure_ascii=False, separators=(",", ":"))
 def _bounded_model_tool_call(item: Any) -> Any:
+
+
     """Bound every string field a model can author inside a tool-call record.
 
     The control-plane contract caps ``output_summary`` at 1600 characters and
@@ -4617,7 +4646,9 @@ def _bounded_model_tool_call(item: Any) -> Any:
         return item
     bounded: dict[str, Any] = {}
     for key, value in item.items():
-        if key == "output_summary":
+        if key == "arguments":
+            bounded[key] = _bounded_tool_arguments(value)
+        elif key == "output_summary":
             bounded[key] = _bounded_text(str(value), 1600)
         elif isinstance(value, str):
             bounded[key] = _bounded_text(value, 2000)
@@ -11906,6 +11937,12 @@ def _sanitize_tool_message_pairs(messages: list[dict[str, Any]]) -> list[dict[st
                     if key not in {"name", "arguments"} or value not in ("", None)
                 }
                 normalized_calls.append(normalized)
+                function = normalized.get("function")
+                if isinstance(function, dict):
+                    normalized["function"] = {
+                        **function,
+                        "arguments": _bounded_tool_arguments(function.get("arguments")),
+                    }
                 call_id = str(normalized.get("id") or "")
                 if call_id:
                     active_tool_ids.add(call_id)

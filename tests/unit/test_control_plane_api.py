@@ -5513,6 +5513,12 @@ def test_control_plane_api_classifies_nested_worker_file_error_as_local_environm
             "actor_id": "embedded-agent-worker-1",
         },
     )
+    runtime_task = next(
+        item
+        for item in client.get(f"/engagements/{engagement_id}/agent-runtime").json()["tasks"]
+        if item["task_id"] == task_id
+    )
+    assert runtime_task["lease"]["status"] == "released"
     actions = client.get(f"/engagements/{engagement_id}/agent-actions").json()["candidates"]
 
     assert reported.status_code == 200
