@@ -411,7 +411,10 @@ def register_engagement_host_routes(
             raise ContractViolation("Host target loop cannot finish from a non-terminal state")
         if loop_status == "finished" and open_obligation_ids(state):
             raise ContractViolation("Host target loop has open required obligations")
-        if loop_status == "finished" and (
+        partial_coverage = str(
+            state.budget.get("coverage_disposition") or ""
+        ).startswith("partial_")
+        if loop_status == "finished" and not partial_coverage and (
             unresolved_coverage_requirements(state)
             or unreviewed_applicability_units(state)
             or unvisited_surface_endpoints(state)
