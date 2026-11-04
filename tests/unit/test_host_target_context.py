@@ -47,9 +47,9 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     prompt = HostTargetPromptAssembler()(_state())
     policy = str(prompt.messages[0]["content"])
 
-    assert "only coverage/applicability dispositions" in policy
+    assert "Coverage/applicability facts may be recorded while obligations remain open" in policy
     assert "Never return decision=execute_tools" in policy
-    assert "finish with those records" in policy
+    assert "finish remains forbidden until every obligation is terminal" in policy
     assert "budget.settlement_mode is true" in policy
     assert "decision=record_state" in policy
     assert "long finish payloads can be truncated" in policy
@@ -76,7 +76,7 @@ def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
     assert first.segment_metrics["tool_schema_chars"] == 2
 
 
-def test_settlement_turns_remove_provider_tools() -> None:
+def test_settlement_keeps_provider_prefix_byte_stable() -> None:
     tool = {
         "type": "function",
         "function": {
@@ -111,15 +111,18 @@ def test_settlement_turns_remove_provider_tools() -> None:
     )
 
     assert before.tools == (tool,)
-    assert settlement.tools == ()
-    assert settlement.segment_metrics["provider_tools_disabled_for_settlement"] is True
-    assert settlement.segment_metrics["tool_count"] == 0
-    assert "Target tools are unavailable" in settlement.messages[0]["content"]
-    assert "execute_tools and request_gate are invalid" in settlement.messages[0]["content"]
-    assert "submit_claims|record_state|finish" in settlement.messages[0]["content"]
-    assert "source_usage" in settlement.messages[0]["content"]
-    assert resumed.tools == ()
-    assert "Target tools are unavailable" in resumed.messages[0]["content"]
+    assert settlement.tools == (tool,)
+    assert settlement.segment_metrics["provider_tools_disabled_for_settlement"] is False
+    assert settlement.segment_metrics["settlement_mode"] is True
+    assert settlement.segment_metrics["tool_count"] == 1
+    assert settlement.segment_metrics["system_sha"] == before.segment_metrics["system_sha"]
+    assert settlement.segment_metrics["tools_sha"] == before.segment_metrics["tools_sha"]
+    assert "settlement" in settlement.context_message["content"]
+    assert "execute_tools and request_gate are invalid" in settlement.context_message["content"]
+    assert "submit_claims|record_state|finish" in settlement.context_message["content"]
+    assert "source_usage" in settlement.context_message["content"]
+    assert resumed.tools == (tool,)
+    assert resumed.segment_metrics["system_sha"] == before.segment_metrics["system_sha"]
 
 
 def test_needs_evidence_repair_reenables_only_target_repair_contract() -> None:
@@ -468,7 +471,7 @@ def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() 
 def test_tool_guidance_payloads_are_bounded_before_they_enter_transcript() -> None:
     from netsec_agent_framework.host_target_loop import _MODEL_OUTPUT_TOOL_LIMITS
 
-    assert _MODEL_OUTPUT_TOOL_LIMITS["resource_read"] <= 6_000
+    assert _MODEL_OUTPUT_TOOL_LIMITS["resource_read"] <= 3_000
     assert _MODEL_OUTPUT_TOOL_LIMITS["tool_search"] <= 5_000
     assert _MODEL_OUTPUT_TOOL_LIMITS["knowledge_search"] <= 4_000
 

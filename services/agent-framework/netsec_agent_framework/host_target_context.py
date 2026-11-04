@@ -216,12 +216,9 @@ class HostTargetPromptAssembler:
             proof_handoff
             or (proof_turn_limit > 0 and state.turn_index >= proof_turn_limit)
         ) and not repair_active
-        system_content = _SYSTEM_POLICY
-        if settlement_only:
-            system_content = _SETTLEMENT_SYSTEM_POLICY
         system_message = {
             "role": "system",
-            "content": system_content,
+            "content": _SYSTEM_POLICY,
         }
         scope_message = {
             "role": "user",
@@ -250,6 +247,9 @@ class HostTargetPromptAssembler:
             if not _is_transient_target_context(message)
         )
         context_payload = _current_turn_context(state)
+        if settlement_only:
+            context_payload["work_mode"] = "settlement"
+            context_payload["settlement_policy"] = _SETTLEMENT_SYSTEM_POLICY
         if repair_active:
             context_payload["work_mode"] = "claim_repair"
             context_payload["claim_repair_policy"] = _CLAIM_REPAIR_SYSTEM_POLICY
@@ -262,7 +262,11 @@ class HostTargetPromptAssembler:
                 default=str,
             ),
         }
-        prompt_tools = () if settlement_only else self.tools
+        # Keep the provider tool schema byte-stable across proof and settlement.
+        # Settlement still rejects execute_tools/request_gate at the decision
+        # boundary; dropping the schema here only destroyed the provider's prompt
+        # cache at the most expensive point of the run.
+        prompt_tools = self.tools
         messages = (system_message, scope_message, *transcript, context_message)
         stable_prefix = (system_message, scope_message)
         metrics = {
@@ -289,7 +293,8 @@ class HostTargetPromptAssembler:
             "tools_sha": _sha(
                 json.dumps(prompt_tools, ensure_ascii=False, sort_keys=True)
             ),
-            "provider_tools_disabled_for_settlement": settlement_only,
+            "provider_tools_disabled_for_settlement": False,
+            "settlement_mode": settlement_only,
             "claim_repair_active": repair_active,
             "turn_index": state.turn_index,
             "phase_label": state.phase_label,

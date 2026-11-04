@@ -1167,6 +1167,7 @@ def test_multiple_claims_are_judged_in_separate_bounded_calls(
                             "evidence_refs": ["ev-one"],
                             "report_fields": {
                                 "title": "First confirmed effect",
+                                    "description": "The first target operation changes server state.",
                                 "risk_level": "medium",
                                 "impact": "The first target state can be changed.",
                                 "poc": "GET /one HTTP/1.1",
@@ -1178,6 +1179,7 @@ def test_multiple_claims_are_judged_in_separate_bounded_calls(
                             "evidence_refs": ["ev-two"],
                             "report_fields": {
                                 "title": "Second confirmed effect",
+                                    "description": "The second target operation changes server state.",
                                 "risk_level": "high",
                                 "impact": "The second target state can be changed.",
                                 "poc": "POST /two HTTP/1.1",

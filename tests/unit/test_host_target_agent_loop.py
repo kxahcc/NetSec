@@ -2785,6 +2785,36 @@ def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
     ]
 
 
+def test_finished_state_cannot_bypass_open_coverage() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(
+        _state(
+            terminal_status="finished",
+            obligations={
+                "obligation:open": {
+                    "id": "obligation:open",
+                    "status": "needs_evidence",
+                    "retry_open": True,
+                }
+            },
+            discovered_endpoints=[
+                {"endpoint": "http://target.test/unvisited", "method": "GET"}
+            ],
+        )
+    )
+
+    assert result.status == "budget_exhausted"
+    assert result.reason == "terminal_coverage_incomplete"
+    assert result.state.terminal_status == "budget_exhausted"
+    assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
+    assert result.state.budget["terminal_guard_remaining_coverage_gap_count"] > 0
+
+
 def test_proof_loop_injects_periodic_claim_checkpoint() -> None:
     model_states: list[HostTargetLoopState] = []
 

@@ -113,7 +113,7 @@ _ARTIFACT_RESOURCE_PREFIX = "netsec://artifacts/"
 _EVIDENCE_RESOURCE_PREFIX = "netsec://evidence/"
 _MODEL_OUTPUT_TOOL_LIMITS = {
     "knowledge_search": 4_000,
-    "resource_read": 6_000,
+    "resource_read": 3_000,
     "run_history_search": 5_000,
     "prompt_get": 4_000,
     "tool_search": 5_000,
@@ -274,6 +274,7 @@ class HostTargetLoopRunner:
             if not _is_transient_target_context_message(row)
         ]
         _synchronize_coverage_guidance(state)
+        state = _enforce_finished_state_consistency(state)
         terminal = self._terminal_result(state)
         if terminal is not None:
             return terminal
@@ -299,6 +300,7 @@ class HostTargetLoopRunner:
             config = {"configurable": {"thread_id": state.host_run_id}}
             result = self.graph.invoke(graph_input, config=config)
             state = HostTargetLoopState.model_validate(dict(result or {}))
+            state = _enforce_finished_state_consistency(state)
             self._last_state = state
             terminal = self._terminal_result(state)
             if terminal is not None:
@@ -1630,8 +1632,9 @@ def _contract_repair_correction(error: str) -> str:
             "record_state is a coverage-only settlement action. Include a bounded batch of "
             "applicability_records, surface_review_records, input_unit_updates, or "
             "surface_endpoint_updates, and do not include tools, claims, hypotheses, or "
-            "obligation updates in that turn. If obligations are still open, submit their "
-            "claims first; coverage records follow only after Judge terminal verdicts."
+            "obligation updates in that turn. Open obligations may remain open while these "
+            "coverage facts are recorded, but finish is still forbidden until every obligation "
+            "has an independent Judge terminal verdict."
         )
     if error.startswith("execute_tools requires at least one tool call"):
         return (
@@ -2921,6 +2924,44 @@ def _remaining_coverage_gap_count(state: HostTargetLoopState) -> int:
         + len(unreviewed_applicability_units(state))
         + len(unvisited_surface_endpoints(state))
     )
+
+
+def _enforce_finished_state_consistency(
+    state: HostTargetLoopState,
+) -> HostTargetLoopState:
+    """A finished session must have no open obligation or coverage gap.
+
+    The normal finish path checks both facts before routing.  This exit guard is
+    deliberately independent of that path: budget settlement, contract repair,
+    restored checkpoints and future routing changes must not be able to revive
+    the old "partial work reported as succeeded" failure mode.
+    """
+
+    if state.terminal_status != "finished":
+        return state
+    open_ids = open_obligation_ids(state)
+    remaining_coverage = _remaining_coverage_gap_count(state)
+    if not open_ids and remaining_coverage <= 0:
+        return state
+    update = state.model_copy(deep=True)
+    unresolved_ids = _terminalize_unresolved_obligations(
+        update,
+        reason="terminal_coverage_incomplete",
+    )
+    update.terminal_status = "budget_exhausted"
+    update.loop_condition = ""
+    update.budget.setdefault(
+        "coverage_disposition",
+        "partial_at_terminal_guard",
+    )
+    update.budget["exhausted_reason"] = "terminal_coverage_incomplete"
+    update.budget["terminal_guard_unresolved_obligation_ids"] = list(
+        dict.fromkeys((*open_ids, *unresolved_ids))
+    )
+    update.budget["terminal_guard_remaining_coverage_gap_count"] = (
+        remaining_coverage
+    )
+    return update
 
 
 def _record_visited_endpoint(state: HostTargetLoopState, value: Any) -> None:
