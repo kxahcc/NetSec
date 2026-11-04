@@ -34,6 +34,10 @@ from agent.integrations.mcp import (
     mcp_tools_to_deepseek_tools,
 )
 from netsec_v2_contracts import ToolResourceReadResponse
+from netsec_agent_framework.sdk_message_window import (
+    message_token_count,
+    trim_message_window,
+)
 from netsec_web_intel_agent.web_surface import (
     is_actionable_web_candidate_finding,
     is_web_context_candidate_finding,
@@ -89,7 +93,6 @@ __all__ = [
     'WEB_TRAFFIC_TOOL_IDS',
     'ZAP_TOOL_IDS',
     '_BOUNDED_STAGE1_WORKER_KINDS',
-    '_COMPACTION_TAIL_SIZES',
     '_EVAL_REPORT_WORKER_KINDS',
     '_HOST_COMMON_TOOL_ORDER',
     '_MODEL_CALL_HEARTBEAT_INTERVAL_SECONDS',
@@ -228,7 +231,6 @@ __all__ = [
     '_tool_result_is_error',
     '_tool_schema_fingerprint',
     '_try_json_object',
-    '_turn_aligned_tail_start',
     '_uncovered_attack_channels',
     '_unquote_dotenv',
     '_usage_total_tokens',
@@ -11711,12 +11713,14 @@ def _estimate_llm_input_tokens(
     """Estimate only the tokens the provider charges as prompt input."""
 
     tool_text = json.dumps(tools, ensure_ascii=False, default=str)
-    tool_tokens = max(0, len(tool_text) // 4)
+    tool_tokens = int(
+        message_token_count(({"role": "user", "content": tool_text},))
+    )
     # JSON/tokenizer differences and provider-side tool serialization can add a
     # small amount not represented by the local character heuristic. The margin
     # belongs to input, while max_output_tokens belongs to the full-window check.
     margin = max(0, int(input_margin_tokens or 0))
-    return _estimate_tokens(messages) + tool_tokens + margin
+    return message_token_count(messages) + tool_tokens + margin
 def _token_budget_allows(
     *,
     used_tokens: int,
@@ -11726,29 +11730,11 @@ def _token_budget_allows(
     if budget_tokens <= 0:
         return True
     return max(0, used_tokens) + max(0, estimated_request_tokens) <= budget_tokens
-# Prefer the smallest valid tail first.  A large tail fits sooner but leaves no
-# growth room, so the next turn compacts again and rewrites the cached middle;
-# a small tail pays one colder request and then remains append-only for longer.
-_COMPACTION_TAIL_SIZES = (2, 4, 6, 10, 0)
 def _message_text(message: dict[str, Any]) -> str:
     content = message.get("content")
     if isinstance(content, str):
         return content
     return json.dumps(content, ensure_ascii=False, default=str) if content is not None else ""
-def _turn_aligned_tail_start(messages: list[dict[str, Any]], tail_size: int, preamble: int) -> int:
-    """Start of the retained compaction tail, aligned to a turn boundary.
-
-    Never begin the tail on a role=tool message: its assistant(tool_calls)
-    predecessor would be folded away and providers reject an orphaned tool
-    message (DeepSeek HTTP 400).
-    """
-    start = len(messages) - tail_size
-    while (
-        preamble < start < len(messages)
-        and str(messages[start].get("role") or "") == "tool"
-    ):
-        start -= 1
-    return start
 def _compact_message_history_for_budget(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
@@ -11790,19 +11776,37 @@ def _compact_message_history_for_budget(
     ):
         return messages, current, False
     preamble = max(0, min(preamble, len(messages)))
-    for tail_size in _COMPACTION_TAIL_SIZES:
-        if tail_size >= len(messages) - preamble:
-            continue
-        # Align the retained tail to a turn boundary: never start the tail on
-        # a role=tool message whose assistant(tool_calls) would be folded away
-        # (DeepSeek/OpenAI reject an orphaned tool message).
-        tail_start = _turn_aligned_tail_start(messages, tail_size, preamble)
-        effective_tail = len(messages) - tail_start
-        tail = messages[tail_start:] if effective_tail else []
-        prefix = messages[preamble:tail_start] if tail_start > preamble else []
+    available = max(0, budget_tokens - max(0, used_tokens))
+    if not input_only:
+        available = max(0, available - max(0, int(max_output_tokens or 0)))
+    preamble_tokens = message_token_count(messages[:preamble])
+    summary_reserve = 512
+    body = messages[preamble:]
+    # Keep half the remaining window as growth room.  A near-full retained tail
+    # forces another rewrite on the next turn, which destroys the provider cache
+    # prefix we just tried to preserve.
+    tail_budget = max(
+        1,
+        (available - preamble_tokens - summary_reserve) // 2,
+    )
+    body_tokens = message_token_count(body)
+    # LangChain owns provider-valid suffix selection.  Repeated attempts give
+    # the inline domain summary room if the first tail leaves too little.
+    for divisor in (1, 2, 4):
+        tail = list(
+            trim_message_window(
+                body,
+                max_tokens=max(
+                    1,
+                    min(tail_budget // divisor, max(1, body_tokens - 1)),
+                ),
+            )
+        )
+        kept_count = min(len(tail), len(body))
+        prefix = body[:-kept_count] if kept_count else body
         summaries = _fold_chain_history(prefix)
         summary_block = (
-            "== Compressed earlier turns (G17 chain compression; full observations remain in envelopes) ==\n"
+            "== Compressed earlier turns (LangChain-trimmed window; full observations remain in envelopes) ==\n"
             + "\n".join(summaries[-12:])
             + (
                 "\nUse resource_read(netsec://tool-result-envelope/<envelope_id>) to fetch any folded tool "
@@ -11811,7 +11815,11 @@ def _compact_message_history_for_budget(
             + "\nIf this compression omitted state needed for the current plan, revise the plan explicitly."
             + "\n== End compressed history =="
         )
-        compacted = [*messages[:preamble], {"role": "user", "content": summary_block}, *tail]
+        compacted = [
+            *messages[:preamble],
+            {"role": "user", "content": summary_block},
+            *tail,
+        ]
         estimate = estimate_current(compacted, tools)
         if _token_budget_allows(
             used_tokens=used_tokens,

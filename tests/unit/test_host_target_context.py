@@ -390,8 +390,7 @@ def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
 
     compacted, report = compact_host_target_transcript(
         state,
-        max_chars=6_000,
-        keep_recent_messages=8,
+        max_tokens=1_500,
     )
 
     summary = json.loads(compacted.transcript[0]["content"])
@@ -467,7 +466,7 @@ def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() 
     )
 
     assert report["compacted"] is True
-    assert report["ceiling_chars"] == 50_000
+    assert report["ceiling_tokens"] == 12_000
     assert report["transcript_chars_after"] < report["transcript_chars_before"]
 
 

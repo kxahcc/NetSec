@@ -209,7 +209,6 @@ from .runner_helpers import (  # noqa: F401  (re-exported for other modules/test
     _token_budget_allows,
     _tool_catalog_schema_fingerprint,
     _tool_id_lookup_candidates,
-    _turn_aligned_tail_start,
     _uncovered_attack_channels,
 )
 from .objective_scope import ObjectiveScope

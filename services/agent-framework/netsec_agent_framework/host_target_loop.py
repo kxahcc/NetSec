@@ -20,6 +20,7 @@ from agent.core.tool_call import provider_tool_function_name
 from pydantic import BaseModel, Field
 
 from .graph_consistency import ensure_graph_spec_valid
+from .sdk_message_window import message_token_count, trim_message_window
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
 from .state import (
     default_checkpoint_policy,
@@ -1745,31 +1746,29 @@ def _trim_evidence_index(state: HostTargetLoopState) -> None:
 def compact_host_target_transcript(
     state: HostTargetLoopState,
     *,
-    max_chars: int | None = None,
+    max_tokens: int | None = None,
     compact_to_ratio: float = 0.4,
-    keep_recent_messages: int = 12,
 ) -> tuple[HostTargetLoopState, dict[str, Any]]:
-    """Compact a long target transcript once, preserving the durable workboard."""
+    """Compact a long target transcript with LangChain's message trimmer.
 
-    configured = int(state.budget.get("transcript_max_chars") or 0)
-    ceiling = max(8_000, int(max_chars or configured or 50_000))
+    The durable workboard remains Journey-owned.  Only the generic provider
+    history window is delegated to LangChain so token accounting and AI/tool
+    message-pair preservation do not drift from the SDK used by the runtime.
+    """
+
+    configured = int(state.budget.get("transcript_max_tokens") or 0)
+    ceiling = max(2_000, int(max_tokens or configured or 12_000))
+    tokens_before = message_token_count(state.transcript)
     transcript_chars = _transcript_chars(state.transcript)
-    if transcript_chars <= ceiling:
+    if tokens_before <= ceiling:
         return state, {
             "compacted": False,
+            "transcript_tokens": tokens_before,
+            "ceiling_tokens": ceiling,
             "transcript_chars": transcript_chars,
-            "ceiling_chars": ceiling,
         }
-    target_chars = max(2_000, int(ceiling * min(0.9, max(0.2, compact_to_ratio))))
-    keep: list[dict[str, Any]] = []
-    used = 0
-    for message in reversed(state.transcript):
-        size = _message_chars(message)
-        if keep and (used + size > target_chars or len(keep) >= keep_recent_messages):
-            break
-        keep.append(dict(message))
-        used += size
-    keep.reverse()
+    target_tokens = max(500, int(ceiling * min(0.9, max(0.2, compact_to_ratio))))
+    keep = list(trim_message_window(state.transcript, max_tokens=target_tokens))
     omitted = max(0, len(state.transcript) - len(keep))
     summary = {
         "role": "user",
@@ -1806,12 +1805,14 @@ def compact_host_target_transcript(
     update.transcript = [summary, *keep]
     report = {
         "compacted": True,
+        "transcript_tokens_before": tokens_before,
+        "transcript_tokens_after": message_token_count(update.transcript),
         "transcript_chars_before": transcript_chars,
         "transcript_chars_after": _transcript_chars(update.transcript),
         "omitted_messages": omitted,
         "kept_messages": len(keep),
-        "ceiling_chars": ceiling,
-        "target_chars": target_chars,
+        "ceiling_tokens": ceiling,
+        "target_tokens": target_tokens,
     }
     update.context_metrics.append({"kind": "transcript_compaction", **report})
     return update, report

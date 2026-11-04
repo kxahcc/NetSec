@@ -33,6 +33,8 @@ from datetime import datetime, timezone
 
 from functools import lru_cache
 
+from filelock import FileLock
+
 from pathlib import Path
 
 from typing import Any, Literal, Sequence
@@ -14115,13 +14117,51 @@ def _trim_runtime_task_projection_locked() -> None:
     ]:
         _runtime_task_projection.pop(stale_key, None)
 
-_ENGAGEMENT_CLAIM_LOCKS: dict[str, threading.Lock] = {}
+_ENGAGEMENT_CLAIM_LOCKS: dict[str, "_EngagementClaimLock"] = {}
 
 _ENGAGEMENT_CLAIM_LOCKS_GUARD = threading.Lock()
 
-def _engagement_claim_lock(engagement_id: str) -> threading.Lock:
+
+class _EngagementClaimLock:
+    """Thread- and process-safe claim mutex for one engagement.
+
+    Lease validation remains Journey-owned; the generic mutual exclusion is not.
+    A process-local threading lock only protected one embedded daemon. Multiple
+    control-plane processes on the same host could still race snapshot -> lease
+    -> event writes, so the lock now combines a thread lock with the mature
+    ``filelock`` primitive.
+    """
+
+    def __init__(self, engagement_id: str) -> None:
+        digest = hashlib.sha256(engagement_id.encode("utf-8")).hexdigest()[:24]
+        lock_dir = Path("runtime/state/locks")
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        self._thread_lock = threading.Lock()
+        self._file_lock = FileLock(str(lock_dir / f"engagement-claim-{digest}.lock"))
+
+    def __enter__(self) -> "_EngagementClaimLock":
+        self._thread_lock.acquire()
+        try:
+            self._file_lock.acquire()
+        except Exception:
+            self._thread_lock.release()
+            raise
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+        try:
+            self._file_lock.release()
+        finally:
+            self._thread_lock.release()
+
+
+def _engagement_claim_lock(engagement_id: str) -> _EngagementClaimLock:
     with _ENGAGEMENT_CLAIM_LOCKS_GUARD:
-        return _ENGAGEMENT_CLAIM_LOCKS.setdefault(engagement_id, threading.Lock())
+        lock = _ENGAGEMENT_CLAIM_LOCKS.get(engagement_id)
+        if lock is None:
+            lock = _EngagementClaimLock(engagement_id)
+            _ENGAGEMENT_CLAIM_LOCKS[engagement_id] = lock
+        return lock
 
 _STATEFUL_EVENT_PREFIXES = (
     "assets.",

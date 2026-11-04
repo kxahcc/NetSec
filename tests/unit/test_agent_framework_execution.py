@@ -200,8 +200,8 @@ def test_sanitize_tool_message_pairs_strips_redundant_top_level_fields():
     assert call["function"]["name"] == "x"
 
 
-def test_compaction_tail_never_starts_on_tool_message():
-    from netsec_control_plane.agent_worker_runner import _turn_aligned_tail_start
+def test_langchain_compaction_keeps_tool_messages_paired():
+    from netsec_agent_framework.sdk_message_window import trim_message_window
 
     messages = [
         {"role": "system", "content": "s"},
@@ -211,14 +211,17 @@ def test_compaction_tail_never_starts_on_tool_message():
         {"role": "assistant", "content": "t1", "tool_calls": [{"id": "c1", "function": {"name": "y", "arguments": "{}"}}]},
         {"role": "tool", "tool_call_id": "c1", "content": "r1"},
     ]
-    # tail_size=1 would cut right before the last tool message -> align back
-    start = _turn_aligned_tail_start(messages, tail_size=1, preamble=2)
-    assert start == 4
-    assert messages[start]["role"] != "tool"
-    # tail_size=4 keeps the whole second turn pair
-    assert _turn_aligned_tail_start(messages, tail_size=4, preamble=2) == 2
-    # tail_size=0 is safe
-    assert _turn_aligned_tail_start(messages, tail_size=0, preamble=2) == 6
+    trimmed = trim_message_window(messages[2:], max_tokens=20)
+
+    active_calls: set[str] = set()
+    for row in trimmed:
+        if row.get("role") == "assistant":
+            active_calls = {
+                str(call.get("id") or "")
+                for call in (row.get("tool_calls") or ())
+            }
+        elif row.get("role") == "tool":
+            assert str(row.get("tool_call_id") or "") in active_calls
 
 
 def _ber(tag: int, content: bytes) -> bytes:
