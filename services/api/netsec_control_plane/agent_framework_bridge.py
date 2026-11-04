@@ -4955,11 +4955,16 @@ def _graph_worker_generation_wait_reason(
         elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
             statuses[task_id] = str(payload.get("status") or "").strip().lower()
     active = {"ready", "running", "leased", "claimed", "queued", "started", "deferred"}
-    superseded = {
-        source_task_id
-        for successor_id, source_task_id in successor_sources.items()
-        if statuses.get(successor_id) == "completed"
-    }
+    superseded: set[str] = set()
+    for successor_id, status in statuses.items():
+        if status != "completed":
+            continue
+        source_task_id = successor_sources.get(successor_id)
+        seen: set[str] = set()
+        while source_task_id and source_task_id not in seen:
+            seen.add(source_task_id)
+            superseded.add(source_task_id)
+            source_task_id = successor_sources.get(source_task_id)
     return (
         "runtime_worker_generation_active"
         if any(

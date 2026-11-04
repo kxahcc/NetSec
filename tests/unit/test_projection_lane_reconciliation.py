@@ -194,6 +194,61 @@ def test_completed_resume_closes_the_graph_worker_generation() -> None:
     assert _graph_worker_generation_wait_reason(store, "eng-1") == ""
 
 
+def test_completed_resume_closes_the_entire_graph_generation_chain() -> None:
+    """A resumed retry must supersede every stale ancestor in its branch."""
+
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.task_created",
+            payload={
+                "task": {
+                    "task_id": "source",
+                    "status": "ready",
+                    "metadata": {"source": "agent_framework_service_handler"},
+                }
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.task_created",
+            payload={
+                "task": {
+                    "task_id": "resume-1",
+                    "status": "ready",
+                    "source_task_id": "source",
+                    "metadata": {
+                        "source": "agent_framework_service_handler",
+                        "branch_mode": "resume",
+                    },
+                }
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.task_created",
+            payload={
+                "task": {
+                    "task_id": "resume-2",
+                    "status": "ready",
+                    "source_task_id": "resume-1",
+                    "metadata": {
+                        "source": "agent_framework_service_handler",
+                        "branch_mode": "resume",
+                    },
+                }
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.task_updated",
+            payload={
+                "task_id": "resume-2",
+                "update": {"status": "completed"},
+            },
+        ),
+    )
+    store = SimpleNamespace(list_events=lambda _engagement_id: events)
+
+    assert _graph_worker_generation_wait_reason(store, "eng-1") == ""
+
+
 def test_real_lanes_are_never_rewritten() -> None:
     tasks = (_task("task.knowledge.retriever.eng-1", status="ready", worker_kind="knowledge_retriever", agent_role="knowledge"),)
     (row,) = _reconcile_projection_lanes(tasks, engagement_terminal=True)
