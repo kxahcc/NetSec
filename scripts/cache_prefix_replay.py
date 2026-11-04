@@ -91,6 +91,11 @@ def collect_calls(events: list[dict]) -> list[dict]:
         event_type = str(event.get("event_type") or "")
         if not event_type.startswith("agent_runtime.model_call_"):
             continue
+        # Started and completed events carry the same prompt prefix.  Counting
+        # both double-counts every call and makes each prefix break look like a
+        # pair.  Cache accounting uses terminal calls only.
+        if event_type.endswith("_started"):
+            continue
         payload = event.get("payload") or {}
         metadata = payload.get("metadata") or {}
         prefix = metadata.get("prompt_prefix")

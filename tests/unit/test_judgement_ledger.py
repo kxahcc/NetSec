@@ -853,6 +853,7 @@ def test_applicability_records_land_in_the_same_ledger() -> None:
     assert summary["applicability_record_count"] == 1
     assert summary["model_authored_unit_count"] == 1
     assert summary["zero_model_units_run"] is False
+    assert summary["hash_fallback_claim_count"] == 0
     record = next(
         item for item in ledger.records.values() if item.record_type == "applicability"
     )

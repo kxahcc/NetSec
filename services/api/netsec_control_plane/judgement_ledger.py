@@ -2453,14 +2453,26 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         # the loop (report/self-audit do exactly that).
         "zero_model_units_run": not applicability_records,
         "skipped_entry_count": ledger.skipped_entry_count,
+        "judgement_record_count": sum(
+            1 for record in ledger.records.values() if record.record_type == "judgement"
+        ),
         "declared_claim_id_count": sum(
-            1 for record in ledger.records.values() if record.claim_id_source == "declared"
+            1
+            for record in ledger.records.values()
+            if record.record_type == "judgement"
+            and record.claim_id_source == "declared"
         ),
         "semantic_claim_count": sum(
-            1 for record in ledger.records.values() if record.claim_id_source == "semantic"
+            1
+            for record in ledger.records.values()
+            if record.record_type == "judgement"
+            and record.claim_id_source == "semantic"
         ),
         "hash_fallback_claim_count": sum(
-            1 for record in ledger.records.values() if record.claim_id_source == "hashed"
+            1
+            for record in ledger.records.values()
+            if record.record_type == "judgement"
+            and record.claim_id_source == "hashed"
         ),
         "finding_claim_count": kind_counts.get(CLAIM_KIND_FINDING, 0),
         "observation_claim_count": kind_counts.get(CLAIM_KIND_OBSERVATION, 0),

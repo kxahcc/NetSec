@@ -62,6 +62,17 @@ def test_product_services_do_not_import_the_legacy_orchestrator() -> None:
     assert offenders == []
 
 
+
+def test_direct_openai_compatible_retry_also_uses_tenacity() -> None:
+    source = _source("agent/llm/openai_compatible.py")
+
+    assert "Retrying" in source
+    assert "retry_if_exception" in source
+    assert "stop_after_attempt" in source
+    assert "for attempt in range" not in source
+    assert "while True" not in source
+
+
 def test_provider_tool_schemas_have_one_sdk_conversion_source() -> None:
     helper = _source("agent/core/provider_tool_schema.py")
     registry = _source("agent/core/tool_registry.py")

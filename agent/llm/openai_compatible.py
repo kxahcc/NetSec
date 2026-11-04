@@ -6,6 +6,7 @@ import time
 import urllib.error
 from typing import Any
 
+from tenacity import Retrying, retry_if_exception, stop_after_attempt
 from agent.core.models import LLMConfig
 from agent.llm.model_names import bare_model_name, provider_supports_stream_usage
 from agent.llm.base import (
@@ -48,7 +49,11 @@ def _is_transient_provider_error(exc: BaseException) -> bool:
 def _provider_retry_delay(attempt: int) -> float:
     # 1s, 2s, 4s, 8s backoff capped at 30s; five total attempts absorb
     # transient resets without bouncing the whole Agent task back to ready.
+
     return min(30.0, float(2 ** attempt))
+
+def _provider_retry_wait(state: Any) -> float:
+    return _provider_retry_delay(int(state.attempt_number))
 
 
 class OpenAICompatibleProvider:
@@ -81,13 +86,11 @@ class OpenAICompatibleProvider:
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
         _apply_reasoning_controls(payload, self.config)
+        url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
+        headers = bearer_headers(self.config.auth_env)
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
-
-        url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
-        headers = bearer_headers(self.config.auth_env)
-        last_exc: BaseException | None = None
         timeout_seconds = int(self.config.timeout_seconds or 90)
         retry_count = (
             self.config.max_retries
@@ -95,18 +98,26 @@ class OpenAICompatibleProvider:
             else max(0, MAX_PROVIDER_RETRIES - 1)
         )
         retry_count = max(0, int(retry_count))
-        attempt_count = retry_count + 1
-        for attempt in range(1, attempt_count + 1):
-            try:
-                raw = post_json(url, payload, headers=headers, timeout=timeout_seconds)
-                message, tool_calls = extract_message_and_tool_calls(raw)
-                return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=extract_usage(raw))
-            except Exception as exc:  # noqa: BLE001 - provider transport errors are classified below.
-                last_exc = exc
-                if attempt >= attempt_count or not _is_transient_provider_error(exc):
-                    raise
-                time.sleep(_provider_retry_delay(attempt))
-        raise RuntimeError("no provider attempt was made") from last_exc
+
+        def _attempt() -> LLMResult:
+            raw = post_json(url, payload, headers=headers, timeout=timeout_seconds)
+            message, tool_calls = extract_message_and_tool_calls(raw)
+            return LLMResult(
+                raw=raw,
+                message=message,
+                tool_calls=tool_calls,
+                usage=extract_usage(raw),
+            )
+
+        retryer = Retrying(
+            sleep=time.sleep,
+            stop=stop_after_attempt(retry_count + 1),
+            retry=retry_if_exception(_is_transient_provider_error),
+            wait=_provider_retry_wait,
+            reraise=True,
+        )
+        return retryer(_attempt)
+
 
     def chat_stream(
         self,
@@ -131,34 +142,39 @@ class OpenAICompatibleProvider:
             payload["stream_options"] = {"include_usage": True}
         url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
         headers = bearer_headers(self.config.auth_env)
-        last_exc: BaseException | None = None
         retry_count = (
             self.config.max_retries
             if self.config.max_retries is not None
             else max(0, MAX_PROVIDER_RETRIES - 1)
         )
         retry_count = max(0, int(retry_count))
-        attempt_count = retry_count + 1
-        for attempt in range(1, attempt_count + 1):
-            yielded_any = False
-            try:
+        stream_state = {"yielded_any": False}
+
+        def _retryable_stream_error(exc: BaseException) -> bool:
+            # A retry after the first token would duplicate observations.
+            return not stream_state["yielded_any"] and _is_transient_provider_error(exc)
+
+        retryer = Retrying(
+            sleep=time.sleep,
+            stop=stop_after_attempt(retry_count + 1),
+            retry=retry_if_exception(_retryable_stream_error),
+            wait=_provider_retry_wait,
+            reraise=True,
+        )
+        for attempt in retryer:
+            with attempt:
+                stream_state["yielded_any"] = False
                 for chunk in bounded_stream(
                     streamed_openai_chunks(url, payload, headers=headers),
                     timeout_seconds=float(getattr(self.config, "timeout_seconds", None) or 180.0),
                 ):
-                    yielded_any = True
+                    stream_state["yielded_any"] = True
                     yield chunk
                     if chunk.done:
                         return
-            except Exception as exc:  # noqa: BLE001 - provider transport errors are classified below.
-                last_exc = exc
-                # Never retry a stream that already yielded tokens: the caller
-                # already saw partial content, so a fresh request would
-                # duplicate observations.  Retry only pre-first-byte resets.
-                if yielded_any or attempt >= attempt_count or not _is_transient_provider_error(exc):
-                    raise
-                time.sleep(_provider_retry_delay(attempt))
-        raise RuntimeError("no provider attempt was made") from last_exc
+                if stream_state["yielded_any"]:
+                    return
+        raise RuntimeError("provider stream ended without a terminal chunk")
 
     def _require_api_key(self) -> None:
         if self.config.auth_env and not os.environ.get(self.config.auth_env):
