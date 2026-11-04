@@ -2179,7 +2179,12 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
         command.extend(["--data", body])
         display_command.extend(["--data", "<redacted>"])
     auth_mode = str(args.get("auth_mode") or "").strip().lower()
-    if auth_mode and auth_mode not in {"none", "anonymous"}:
+    has_explicit_session = bool(cookie or cookie_jar)
+    if (
+        auth_mode
+        and auth_mode not in {"none", "anonymous"}
+        and not has_explicit_session
+    ):
         username = str(args.get("username") or "").strip()
         password_ref = str(args.get("password_ref") or "").strip()
         if not username:

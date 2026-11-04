@@ -236,6 +236,39 @@ def test_prepare_call_can_attach_runtime_session_metadata_before_execution() -> 
     assert gateway.arguments["cookie"] == "PHPSESSID=recorded"
 
 
+def test_call_level_reason_satisfies_the_registered_tool_reason_field() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.arguments: dict = {}
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.arguments = dict(arguments)
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "ok"},
+                request_arguments=dict(arguments),
+            )
+
+    gateway = Gateway()
+    result = HostToolGatewayAdapter(gateway)(
+        (
+            {
+                "call_id": "reasoned-call",
+                "tool_id": "curl_http_probe",
+                "reason": "Read the authenticated response for the current proof claim.",
+                "arguments": {"url": "http://target.test/private"},
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["status"] == "success"
+    assert gateway.arguments["reason"] == (
+        "Read the authenticated response for the current proof claim."
+    )
+
+
 def test_invalid_argument_observation_names_the_fields_to_repair() -> None:
     class Gateway:
         def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
@@ -1011,7 +1044,7 @@ def test_terminal_checkpoint_never_resurrects_the_agent() -> None:
         verify_claims=lambda _claims, _state: (),
     )
 
-    result = runner.run(_state(terminal_status="finished"))
+    result = runner.run(_state(terminal_status="finished", obligations={}))
 
     assert result.status == "finished"
     assert model_calls == 0

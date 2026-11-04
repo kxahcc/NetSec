@@ -284,7 +284,24 @@ class HostToolGatewayAdapter:
             raise HostTargetAdapterContractError(
                 f"tool call {tool_id!r} arguments must be an object"
             )
-        return {**dict(call), "tool_id": tool_id, "arguments": dict(arguments)}
+        normalized_arguments = dict(arguments)
+        call_reason = str(
+            call.get("reason")
+            or call.get("why")
+            or call.get("rationale")
+            or ""
+        ).strip()
+        if call_reason and not str(normalized_arguments.get("reason") or "").strip():
+            # ``reason`` is part of every registered tool schema, while the
+            # provider commonly places it once at call level.  They describe the
+            # same audit fact; requiring the model to duplicate the string is a
+            # mechanical schema failure, not a security decision.
+            normalized_arguments["reason"] = call_reason
+        return {
+            **dict(call),
+            "tool_id": tool_id,
+            "arguments": normalized_arguments,
+        }
 
     @staticmethod
     def _invalid_call_result(

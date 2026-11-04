@@ -1126,6 +1126,24 @@ def test_curl_http_probe_supports_session_aware_multipart_upload() -> None:
         )
 
 
+def test_curl_http_probe_accepts_an_explicit_cookie_session_without_username() -> None:
+    from agent.core.executor import _build_curl_http_probe
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    tool = registry.get("curl_http_probe")
+    plan = _build_curl_http_probe(
+        tool,
+        {
+            "url": "https://example.test/private",
+            "auth_mode": "configured_credential",
+            "cookie": "PHPSESSID=already-authenticated",
+        },
+    )
+
+    assert "Cookie: PHPSESSID=already-authenticated" in plan.argv
+    assert "--user" not in plan.argv
+
+
 def test_httpx_probe_supports_cookie_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from agent.core import executor as executor_module
 
