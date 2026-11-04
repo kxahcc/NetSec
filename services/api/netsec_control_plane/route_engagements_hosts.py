@@ -62,6 +62,7 @@ _PARTIAL_COVERAGE_DISPOSITIONS = frozenset(
     {
         "partial_after_settlement_contract_repairs",
         "partial_after_settlement_budget",
+        "partial_at_terminal_guard",
     }
 )
 
@@ -432,6 +433,11 @@ def register_engagement_host_routes(
                 f"{coverage_disposition!r}"
             )
         partial_coverage = coverage_disposition in _PARTIAL_COVERAGE_DISPOSITIONS
+        if loop_status == "finished" and partial_coverage:
+            raise ContractViolation(
+                "Host target loop cannot finish with a partial coverage disposition; "
+                "report budget_exhausted instead"
+            )
         if loop_status == "finished" and not partial_coverage and (
             unresolved_coverage_requirements(state)
             or unreviewed_applicability_units(state)

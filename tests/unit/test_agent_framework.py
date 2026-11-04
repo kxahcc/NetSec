@@ -4751,6 +4751,22 @@ def test_host_start_gate_activates_one_persistent_target_session(
     )
     assert rejected_unknown_partial.status_code == 400
     assert "unknown partial coverage disposition" in rejected_unknown_partial.text
+    rejected_partial_finish = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
+        json={
+            "status": "finished",
+            "reason": "partial coverage must not be reported as a successful finish",
+            "state": loop_state,
+        },
+    )
+    assert rejected_partial_finish.status_code == 400
+    assert "partial coverage disposition" in rejected_partial_finish.text
+    loop_state["budget"].pop("coverage_disposition", None)
+    loop_state["input_points"] = []
+    loop_state["discovered_endpoints"] = []
+    loop_state["surface_review_records"] = []
+    loop_state["applicability_records"] = []
+    loop_state["coverage_gaps"] = {}
     completed = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
         json={
