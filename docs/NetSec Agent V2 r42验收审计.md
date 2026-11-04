@@ -87,10 +87,13 @@ Stage 1 完成 source-attribution retry，并写入了有效 `source_usage`，�
 
 r42 每轮常驻 26 个完整工具 schema，约 37K 字符；历史工具批量输出还会推动 transcript 反复从约 20K 增到 50K 再压缩。
 
+离线 cache-prefix replay 给出了更直接的归因：如果把同一事件流按纯追加处理，预测命中率为 `92.3%`；实际只有 `69.2%`。最差的 prefix break 每次浪费 4.2–4.9 万字符，均发生在 transcript 压缩后“中间前缀变化”。因此主要损失不是 provider 不缓存，而是自写 compaction 在固定前缀之后改写了历史块。
+
 修复：
 
 - Host 起始工具面收敛到 15 个稳定协议/核心工具，加最多 2 个 MCP；专业长尾工具通过 `tool_search` / `tool_detail` / `tool_call` 渐进发现；
 - 单批工具全文预览总预算进一步收紧到 4K 字符，公平分配，完整内容仍保留在 artifact/evidence；
+- 减少无效轮次后，runtime compaction 将更少触发；后续应继续把自写字符阈值替换为 LangChain/LangGraph 的总结/消息裁剪中间件；
 - 不降低工具能力，只把完整 schema 和原始输出从每轮上下文移到按需读取。
 
 ### 4.7 报告生成接口同步阻塞
