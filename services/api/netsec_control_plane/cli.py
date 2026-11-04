@@ -470,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--agent-worker-execution-mode",
         choices=("execution", "projection"),
-        default=os.getenv("NETSEC_V2_AGENT_WORKER_EXECUTION_MODE", "projection"),
+        default=os.getenv("NETSEC_V2_AGENT_WORKER_EXECUTION_MODE", "execution"),
         help=(
             "Embedded daemon authority. Execution keeps the current worker handshake; "
             "projection observes without claiming work or advancing graphs."
