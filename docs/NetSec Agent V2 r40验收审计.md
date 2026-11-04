@@ -66,6 +66,16 @@ CLI 与 ServerSettings 默认是 `projection`。服务看似 online，但 daemon
 - confirmed finding 的 model-authored `description` 改为必填。
 - 补齐 `sensitive_data_exposure` 与 `exposure_of_administrative_interface` 的中文类别名称。
 
+### 3.7 Skill 与 MCP 载荷
+
+- 根因不是模型偏好，而是 Host 的六工具 allow-list 在发送给 provider 前过滤掉了全部 Skill 和 `external_mcp:*`。
+- Host 现在复用 `host_pentest` 的 resident-core 单一声明，直接载荷包含：
+  - `skill_search` / `skill_suggest` / `skill_chain` / `skill_load` / `skill_unload`
+  - `knowledge_search`
+  - SQLi、XSS、枚举、Nuclei、浏览器等专业验证器
+  - 最多 4 个已批准 MCP 直接工具；其余 MCP 仍可经 `tool_search` / `tool_call` 发现
+- 使用真实远端 MCP 配置复算后，Host provider 载荷从 6 个恢复到 26 个，其中 5 个 Skill 工具、4 个 MCP 工具。
+
 ## 4. 关键提交
 
 - `68bbc1953` rearm ready host tasks with stale leases
@@ -77,6 +87,7 @@ CLI 与 ServerSettings 默认是 `projection`。服务看似 online，但 daemon
 - `c6f82d49c` reject partial host coverage as success
 - `b74e79ee5` normalize authenticated HTTP probe arguments
 - `577b8233a` batch independent host probes
+- `6faa88ed1` restore skills and mcp in host payload
 
 ## 5. 本轮验证
 
