@@ -9,6 +9,10 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane import app as app_module  # noqa: E402
+from netsec_control_plane.agent_runtime import (  # noqa: E402
+    AgentRuntimeTask,
+    _apply_task_runtime_events,
+)
 
 
 class _Store:
@@ -57,6 +61,46 @@ def test_successful_report_writer_closes_all_stale_visibility_tasks(monkeypatch)
         "report-retry",
     ]
     assert all(event["payload"]["update"]["status"] == "completed" for event in emitted)
+
+
+def test_newer_completed_report_writer_closes_older_retry_projection() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    completed_at = datetime.now(timezone.utc)
+    base = {
+        "engagement_id": "eng-report",
+        "mission_id": "",
+        "conversation_id": "conv-report",
+        "graph_run_id": "",
+        "agent_role": "report_writer",
+        "title": "Report writer",
+        "objective": "write report",
+        "phase": "report_writer",
+        "worker_kind": "report_writer",
+        "session_id": "conv-report",
+    }
+    retry_task = AgentRuntimeTask(
+        **base,
+        task_id="retry-report",
+        status="ready",
+        updated_at=completed_at - timedelta(minutes=1),
+    )
+    completed_task = AgentRuntimeTask(
+        **base,
+        task_id="completed-report",
+        status="completed",
+        updated_at=completed_at,
+        metadata={"report_writer_completed": True},
+    )
+
+    projected = _apply_task_runtime_events(
+        (retry_task, completed_task),
+        events=(),
+    )
+
+    retry = next(task for task in projected if task.task_id == "retry-report")
+    assert retry.status == "completed"
+    assert retry.metadata["projection_closure"] == "newer_report_writer_succeeded"
 
 
 def test_empty_model_output_is_deferred_not_completed(monkeypatch) -> None:
