@@ -16,7 +16,7 @@ from netsec_agent_framework.host_target_loop import HostTargetLoopState
 from netsec_agent_framework.tool_gateway import ExecutionCancellation, ToolGateway
 
 from agent.core.tool_registry import ToolRegistry
-from agent.core.tool_call import provider_tool_function_name
+from agent.core.provider_tool_schema import provider_tool_definition
 
 from .evidence_replay import verify_judgements
 from .event_emitter import emit_control_plane_event
@@ -132,14 +132,11 @@ def build_host_target_prompt_assembler(
         schema.setdefault("type", "object")
         schema.setdefault("properties", {})
         tools.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": provider_tool_function_name(item.tool_id),
-                    "description": " ".join(part for part in contract if part)[:1800],
-                    "parameters": schema,
-                },
-            }
+            provider_tool_definition(
+                tool_id=item.tool_id,
+                description=" ".join(part for part in contract if part)[:1800],
+                parameters=schema,
+            )
         )
         if len(tools) >= max(1, int(limit)):
             break

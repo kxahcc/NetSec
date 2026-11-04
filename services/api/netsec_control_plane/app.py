@@ -688,6 +688,7 @@ from .agent_runtime import (
     AgentRuntimeSchedulerTickRequest,
     AgentRuntimeSchedulerTickResponse,
     AgentRuntimeTaskLeaseRequest,
+    AgentRuntimeTaskLease,
     AgentRuntimeTaskRetryRequest,
     AgentRuntimeWorkerReportResponse,
     claimable_task_for_scheduler_tick,
@@ -7275,6 +7276,18 @@ def current_engagement_agent_runtime(
                 watermark=str(getattr(rebuild_events[-1], "event_id", "") or ""),
                 current_phase=result.current_phase,
             )
+    leases = active_store.list_runtime_leases(engagement_id)
+    if leases:
+        result = result.model_copy(
+            update={
+                "tasks": tuple(
+                    task.model_copy(update={"lease": leases[task.task_id]})
+                    if task.task_id in leases
+                    else task
+                    for task in result.tasks
+                )
+            }
+        )
     with _agent_runtime_cache_lock:
         _agent_runtime_cache[cache_key] = (time.monotonic(), signature, result)
         if len(_agent_runtime_cache) > 64:
@@ -8972,6 +8985,16 @@ def _runtime_reap_expired_leases_if_enabled(
     )
     appended: list[AgentEvent] = []
     for event in events:
+        lease_payload = event.payload.get("lease") if isinstance(event.payload, dict) else None
+        if event.event_type == "agent_runtime.task_released" and isinstance(lease_payload, dict):
+            lease = AgentRuntimeTaskLease.model_validate(lease_payload)
+            current_lease = active_store.load_runtime_lease(engagement_id, lease.task_id)
+            if current_lease is None or current_lease.lease_id == lease.lease_id:
+                active_store.persist_runtime_lease(
+                    engagement_id,
+                    lease.task_id,
+                    lease,
+                )
         appended.append(
             emit_control_plane_event(active_store,
                 engagement_id,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
 from netsec_v2_contracts import (
@@ -35,6 +35,10 @@ from netsec_web_intel_agent import (
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .event_taxonomy import assert_event_type_is_classified
 from .obligations import existing_selection_for
+
+if TYPE_CHECKING:
+    from .agent_runtime import AgentRuntimeTaskLease
+
 
 
 _DEFAULT_VIEW_PAYLOAD_TYPES: frozenset[str] = frozenset(
@@ -467,7 +471,26 @@ class ControlPlaneStore(Protocol):
 
     def list_model_usage(self, engagement_id: str | None = None) -> tuple[ModelUsageRecord, ...]: ...
 
+
+    def load_runtime_lease(
+        self,
+        engagement_id: str,
+        task_id: str,
+    ) -> "AgentRuntimeTaskLease | None": ...
+
+    def list_runtime_leases(
+        self,
+        engagement_id: str,
+    ) -> dict[str, "AgentRuntimeTaskLease"]: ...
+
+    def persist_runtime_lease(
+        self,
+        engagement_id: str,
+        task_id: str,
+        lease: "AgentRuntimeTaskLease",
+    ) -> "AgentRuntimeTaskLease": ...
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]: ...
+
 
     def record_web_assessment(
         self,
@@ -547,6 +570,7 @@ class InMemoryControlPlaneStore:
         self._host_target_states: dict[str, dict[str, dict[str, Any]]] = {}
         self._web_assessments: dict[str, WebAssessmentRecord] = {}
         self._model_usage: dict[str, ModelUsageRecord] = {}
+        self._runtime_leases: dict[str, dict[str, "AgentRuntimeTaskLease"]] = {}
 
     def create_engagement(
         self,
@@ -569,6 +593,7 @@ class InMemoryControlPlaneStore:
         self._approvals[record.engagement_id] = []
         self._host_runs[record.engagement_id] = {}
         self._host_target_states[record.engagement_id] = {}
+        self._runtime_leases[record.engagement_id] = {}
         self.append_event(
             record.engagement_id,
             event_type="engagement.created",
@@ -645,6 +670,7 @@ class InMemoryControlPlaneStore:
         self._host_runs.pop(engagement_id, None)
         self._host_target_states.pop(engagement_id, None)
         self._web_assessments.pop(engagement_id, None)
+        self._runtime_leases.pop(engagement_id, None)
         return EngagementDeleteResult(
             engagement_id=engagement_id,
             event_count=event_count,
@@ -1021,6 +1047,38 @@ class InMemoryControlPlaneStore:
         if engagement_id is not None:
             rows = [row for row in rows if row.engagement_id == engagement_id]
         return tuple(sorted(rows, key=lambda row: (row.created_at, row.event_id)))
+
+    def load_runtime_lease(
+        self,
+        engagement_id: str,
+        task_id: str,
+    ) -> "AgentRuntimeTaskLease | None":
+        self.get_engagement(engagement_id)
+        lease = self._runtime_leases.get(engagement_id, {}).get(task_id)
+        return lease.model_copy(deep=True) if lease is not None else None
+
+    def list_runtime_leases(
+        self,
+        engagement_id: str,
+    ) -> dict[str, "AgentRuntimeTaskLease"]:
+        self.get_engagement(engagement_id)
+        return {
+            task_id: lease.model_copy(deep=True)
+            for task_id, lease in self._runtime_leases.get(engagement_id, {}).items()
+        }
+
+    def persist_runtime_lease(
+        self,
+        engagement_id: str,
+        task_id: str,
+        lease: "AgentRuntimeTaskLease",
+    ) -> "AgentRuntimeTaskLease":
+        self.get_engagement(engagement_id)
+        if lease.task_id != task_id:
+            raise ContractViolation("runtime lease task id does not match its owner row")
+        self._runtime_leases.setdefault(engagement_id, {})[task_id] = lease.model_copy(deep=True)
+        return lease.model_copy(deep=True)
+
 
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]:
         self.get_engagement(engagement_id)

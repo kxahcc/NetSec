@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 import sys
@@ -23,6 +23,7 @@ import netsec_control_plane.store as store_module  # noqa: E402
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults  # noqa: E402
 from netsec_control_plane.host_scheduler import HostRunLaunch, HostRunLaunchResult  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
+from netsec_control_plane.agent_runtime import AgentRuntimeTaskLease  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
@@ -936,3 +937,50 @@ def test_sql_store_reconciles_owner_column_on_legacy_database() -> None:
         )
         assert record.owner_user_id == "user_tenant_1"
         assert upgraded.get_engagement("legacy-owner-1").owner_user_id == "user_tenant_1"
+
+
+def test_sql_store_persists_runtime_lease_owner_as_a_revisioned_row(tmp_path: Path) -> None:
+    with disposable_sqlite_path() as path:
+        store = SqlControlPlaneStore(sqlite_url(path))
+        engagement = store.create_engagement(
+            EngagementCreateRequest(
+                engagement_id="eng-runtime-lease",
+                root_domains=("example.test",),
+            )
+        )
+        now = datetime.now(timezone.utc)
+        lease = AgentRuntimeTaskLease(
+            lease_id="lease-runtime-1",
+            task_id="task-runtime-1",
+            worker_id="worker-1",
+            holder_id="holder-1",
+            expires_at=now + timedelta(minutes=5),
+        )
+
+        store.persist_runtime_lease(engagement.engagement_id, lease.task_id, lease)
+        loaded = store.load_runtime_lease(engagement.engagement_id, lease.task_id)
+
+        assert loaded is not None
+        assert loaded.lease_id == lease.lease_id
+        assert store.list_runtime_leases(engagement.engagement_id) == {lease.task_id: loaded}
+
+        heartbeat = loaded.model_copy(
+            update={
+                "heartbeat_at": now + timedelta(seconds=30),
+                "expires_at": now + timedelta(minutes=6),
+                "heartbeat_count": 1,
+            }
+        )
+        store.persist_runtime_lease(engagement.engagement_id, heartbeat.task_id, heartbeat)
+
+        with store.engine.connect() as conn:
+            revision = conn.execute(
+                text(
+                    "SELECT revision FROM control_plane_runtime_leases "
+                    "WHERE engagement_id=:engagement_id AND task_id=:task_id"
+                ),
+                {"engagement_id": engagement.engagement_id, "task_id": lease.task_id},
+            ).scalar_one()
+        assert revision == 2
+
+        store.delete_engagement(engagement.engagement_id)

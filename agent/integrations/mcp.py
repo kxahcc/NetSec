@@ -21,6 +21,7 @@ from agent.core.redaction import redact_text
 from agent.core.tool_arguments import normalize_tool_arguments
 from agent.core.tool_discovery import discover_known_tools, registration_templates_for_available_tools
 from agent.core.tool_call import provider_tool_function_name, tool_call_from_json
+from agent.core.provider_tool_schema import provider_tool_definitions
 from agent.core.tool_call import normalize_dynamic_tool_call_arguments
 from agent.core.tool_registry import ToolRegistry
 from agent.storage.evidence import EvidenceStore
@@ -825,22 +826,7 @@ def call_bootstrap_tool(
 def mcp_tools_to_deepseek_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Convert Tool Runtime/MCP-compatible descriptors to DeepSeek/OpenAI-style function tools."""
 
-    converted: list[dict[str, Any]] = []
-    for tool in tools:
-        name = str(tool.get("name") or "")
-        if not name:
-            continue
-        converted.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": provider_tool_function_name(name),
-                    "description": str(tool.get("description") or ""),
-                    "parameters": tool.get("inputSchema") or {"type": "object", "properties": {}},
-                },
-            }
-        )
-    return converted
+    return provider_tool_definitions(tools)
 
 
 def search_registered_tools(

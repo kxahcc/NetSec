@@ -19,6 +19,8 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeTask,
     AgentRuntimeTaskCancelRequest,
     AgentRuntimeTaskClaimRequest,
+    AgentRuntimeTaskHeartbeatRequest,
+    AgentRuntimeTaskReleaseRequest,
 )
 from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
 from netsec_control_plane.execution_authority import TaskBoardExecutionAuthority  # noqa: E402
@@ -274,6 +276,11 @@ def test_persistent_target_loop_can_claim_before_its_first_checkpoint() -> None:
     assert response.claimed is True
     assert response.task is not None
     assert response.task.lease is not None
+    durable_lease = store.load_runtime_lease(engagement.engagement_id, task.task_id)
+    assert durable_lease is not None
+    assert durable_lease.lease_id == response.task.lease.lease_id
+    assert response.snapshot.tasks[0].lease is not None
+    assert response.snapshot.tasks[0].lease.lease_id == durable_lease.lease_id
     assert response.event is not None
     assert response.event.payload["execution_core_checkpoint_id"] == ""
 
@@ -365,3 +372,84 @@ def test_host_run_agent_checkpoint_match_is_audited() -> None:
     assert response.claimed is True
     assert response.event is not None
     assert response.event.payload["execution_core_checkpoint_verified"] is True
+
+
+def test_durable_lease_is_authoritative_for_heartbeat_and_release() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-lease-lifecycle", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={
+            "metadata": {
+                "host_stage_run_agent": True,
+                "host_target_loop": True,
+                "agent_loop": "host_target_session_v1",
+            }
+        }
+    )
+    authority = _authority(
+        store,
+        _snapshot(engagement.engagement_id, task),
+        FakeExecutionCoreRegistry(None),
+    )
+    claimed = authority.claim_next(engagement.engagement_id, _claim_request())
+    assert claimed.task is not None
+    assert claimed.task.lease is not None
+
+    heartbeat = authority.heartbeat(
+        engagement.engagement_id,
+        task.task_id,
+        AgentRuntimeTaskHeartbeatRequest(
+            lease_id=claimed.task.lease.lease_id,
+            holder_id="core-gate-holder",
+            actor_id="agent_worker",
+        ),
+    )
+    persisted = store.load_runtime_lease(engagement.engagement_id, task.task_id)
+    assert persisted is not None
+    assert persisted.heartbeat_count == 1
+    assert heartbeat.task.lease is not None
+    assert heartbeat.task.lease.heartbeat_count == 1
+
+    released = authority.release(
+        engagement.engagement_id,
+        task.task_id,
+        AgentRuntimeTaskReleaseRequest(
+            lease_id=claimed.task.lease.lease_id,
+            status="ready",
+            actor_id="agent_worker",
+            reason="unit test release",
+        ),
+    )
+    persisted = store.load_runtime_lease(engagement.engagement_id, task.task_id)
+    assert persisted is not None
+    assert persisted.status == "released"
+    assert released.task.status == "ready"
+
+
+def test_active_durable_lease_prevents_a_second_claim() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-lease-takeover", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={
+            "metadata": {
+                "host_stage_run_agent": True,
+                "host_target_loop": True,
+                "agent_loop": "host_target_session_v1",
+            }
+        }
+    )
+    authority = _authority(
+        store,
+        _snapshot(engagement.engagement_id, task),
+        FakeExecutionCoreRegistry(None),
+    )
+    first = authority.claim_next(engagement.engagement_id, _claim_request())
+    assert first.task is not None
+
+    second = authority.claim_next(engagement.engagement_id, _claim_request())
+    assert second.claimed is False
+    assert task.task_id in second.skipped_task_ids

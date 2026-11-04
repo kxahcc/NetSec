@@ -6,6 +6,7 @@ import random
 import socket
 import time
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
 from http.client import responses
@@ -13,6 +14,7 @@ from urllib import request as urllib_request
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
+from tenacity import Retrying, retry_if_exception, stop_after_attempt
 import httpx
 
 from agent.integrations.cancellable_http import CancellableHTTPCancelled, cancellable_http_request
@@ -192,8 +194,7 @@ class UrlLibJsonHttpClient:
 
         timeout = self.timeout_seconds if timeout_seconds is None else float(timeout_seconds)
         retry_ceiling = self.max_retries if max_retries is None else max(0, int(max_retries))
-        attempt = 0
-        while True:
+        def _attempt() -> dict[str, Any]:
             try:
                 response = cancellable_http_request(
                     method=req.get_method(),
@@ -204,26 +205,34 @@ class UrlLibJsonHttpClient:
                     cancellation=self.cancellation,
                 )
             except HTTPError as exc:
-                if attempt >= retry_ceiling or not _retryable_http_error(exc.code):
+                if not _retryable_http_error(exc.code):
                     self._raise_with_body(exc, req.full_url)
-                attempt += 1
-                time.sleep(_backoff_delay(attempt, base=self.backoff_base_seconds, cap=self.backoff_max_seconds))
-                continue
-            except CancellableHTTPCancelled:
                 raise
-            except (URLError, TimeoutError, ConnectionError, OSError, httpx.HTTPError):
-                if attempt >= retry_ceiling:
-                    raise
-                attempt += 1
-                time.sleep(_backoff_delay(attempt, base=self.backoff_base_seconds, cap=self.backoff_max_seconds))
-                continue
             if response.status_code >= 400:
                 body = response.content.decode("utf-8", errors="replace")[:800]
                 reason = responses.get(response.status_code, "HTTP Error")
                 if body:
                     reason = f"{reason}: {body}"
-                raise HTTPError(req.full_url, response.status_code, reason, None, None)
+                raise HTTPError(
+                    req.full_url,
+                    response.status_code,
+                    reason,
+                    getattr(response, "headers", None),
+                    None,
+                )
             return json.loads(response.content.decode("utf-8"))
+
+        retryer = Retrying(
+            sleep=time.sleep,
+            stop=stop_after_attempt(retry_ceiling + 1),
+            retry=retry_if_exception(_retryable_request_exception),
+            wait=_wait_for_http_retry(
+                base=self.backoff_base_seconds,
+                cap=self.backoff_max_seconds,
+            ),
+            reraise=True,
+        )
+        return retryer(_attempt)
 
 
 @dataclass(frozen=True)
@@ -241,6 +250,44 @@ class StopRequestedCancellation:
 
 def _retryable_http_error(code: int) -> bool:
     return code in {408, 429} or 500 <= code <= 599
+
+def _retryable_request_exception(exc: BaseException) -> bool:
+    if isinstance(exc, CancellableHTTPCancelled):
+        return False
+    if isinstance(exc, HTTPError):
+        return _retryable_http_error(exc.code)
+    return isinstance(exc, (URLError, TimeoutError, ConnectionError, OSError, httpx.HTTPError))
+
+
+def _retry_after_seconds(exc: BaseException | None) -> float | None:
+    headers = getattr(exc, "headers", None) or getattr(exc, "hdrs", None)
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    raw = str(headers.get("Retry-After") or "").strip()
+    if not raw:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    try:
+        retry_at = parsedate_to_datetime(raw)
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        return max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _wait_for_http_retry(*, base: float, cap: float) -> Callable[[Any], float]:
+    def _wait(state: Any) -> float:
+        exc = state.outcome.exception() if state.outcome is not None else None
+        retry_after = _retry_after_seconds(exc)
+        if retry_after is not None:
+            return min(retry_after, max(60.0, float(cap)))
+        return _backoff_delay(int(state.attempt_number), base=base, cap=cap)
+
+    return _wait
 
 
 def _backoff_delay(

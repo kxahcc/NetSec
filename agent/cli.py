@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import shlex
 import shutil
@@ -65,10 +66,37 @@ DEFAULT_CONFIG = "configs/runtime.defaults.yaml"
 DEFAULT_TOOLS = "configs/tool-registry.yaml"
 
 
+LEGACY_RUNTIME_OVERRIDE_ENV = "NETSEC_ALLOW_LEGACY_AGENT_RUNTIME"
+_LEGACY_EXECUTION_COMMANDS = frozenset({"run", "start", "present", "workbench"})
+
+
+def _legacy_runtime_execution_requested(args: argparse.Namespace) -> bool:
+    if args.command in _LEGACY_EXECUTION_COMMANDS:
+        return True
+    return args.command == "runs" and getattr(args, "runs_command", "") == "resume"
+
+
+def _legacy_runtime_disabled_message(args: argparse.Namespace) -> str:
+    command = str(getattr(args, "command", ""))
+    if command == "runs":
+        command = f"runs {getattr(args, 'runs_command', '')}".strip()
+    return (
+        f"Legacy Agent runtime command '{command}' is retired. Use the V2 web UI or "
+        "netsec-v2-control-plane. Set NETSEC_ALLOW_LEGACY_AGENT_RUNTIME=1 only for "
+        "an explicit offline migration/debug session."
+    )
+
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if _legacy_runtime_execution_requested(args) and os.getenv(
+        LEGACY_RUNTIME_OVERRIDE_ENV
+    ) != "1":
+        print(_legacy_runtime_disabled_message(args), file=sys.stderr)
+        return 2
     try:
         if args.command == "list-tools":
             return cmd_list_tools(args)

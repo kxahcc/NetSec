@@ -54,6 +54,8 @@ from netsec_web_intel_agent import (
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
 from .event_taxonomy import assert_event_type_is_classified
+
+from .agent_runtime import AgentRuntimeTaskLease
 from .obligations import existing_selection_for
 from .store import (
     AgentEventView,
@@ -74,7 +76,7 @@ from .store import (
     _utc_now,
 )
 
-SCHEMA_VERSION = "netsec-control-plane/8"
+SCHEMA_VERSION = "netsec-control-plane/9"
 
 metadata = MetaData()
 
@@ -189,6 +191,26 @@ model_usage = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
+runtime_leases = Table(
+    "control_plane_runtime_leases",
+    metadata,
+    Column("engagement_id", String(128), nullable=False),
+    Column("task_id", String(200), nullable=False),
+    Column("lease_id", String(180), nullable=False),
+    Column("worker_id", String(160), nullable=False),
+    Column("holder_id", String(160), nullable=False),
+    Column("status", String(32), nullable=False),
+    Column("acquired_at", DateTime(timezone=True), nullable=False),
+    Column("heartbeat_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("heartbeat_count", Integer, nullable=False),
+    Column("release_reason", String(2000), nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    PrimaryKeyConstraint("engagement_id", "task_id"),
+    UniqueConstraint("lease_id"),
+)
+
 
 class SqlControlPlaneStore:
     """Durable control-plane store for SQLite development and PostgreSQL production URLs."""
@@ -295,6 +317,12 @@ class SqlControlPlaneStore:
                     "ON control_plane_model_usage (engagement_id, created_at DESC)"
                 )
             )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_control_plane_runtime_leases_engagement_status "
+                    "ON control_plane_runtime_leases (engagement_id, status, expires_at)"
+                )
+            )
             _reconcile_web_assessment_columns(conn)
             _reconcile_engagement_demo_column(conn)
             _reconcile_engagement_owner_column(conn)
@@ -310,6 +338,7 @@ class SqlControlPlaneStore:
                 "netsec-control-plane/2",
                 "netsec-control-plane/3",
                 "netsec-control-plane/4",
+                "netsec-control-plane/8",
                 "netsec-control-plane/5",
                 "netsec-control-plane/6",
                 "netsec-control-plane/7",
@@ -342,6 +371,7 @@ class SqlControlPlaneStore:
             # tokens made a brand-new run begin at 12 calls / ~30k uncached
             # tokens (r10, created after an aborted probe with the same id).
             conn.execute(delete(model_usage).where(model_usage.c.engagement_id == request.engagement_id))
+            conn.execute(delete(runtime_leases).where(runtime_leases.c.engagement_id == request.engagement_id))
             conn.execute(
                 engagements.insert().values(
                     engagement_id=record.engagement_id,
@@ -477,6 +507,9 @@ class SqlControlPlaneStore:
                 delete(host_target_states).where(
                     host_target_states.c.engagement_id == engagement_id
                 )
+            )
+            conn.execute(
+                delete(runtime_leases).where(runtime_leases.c.engagement_id == engagement_id)
             )
             web_assessment_count = conn.execute(
                 delete(web_assessments).where(web_assessments.c.engagement_id == engagement_id)
@@ -1064,6 +1097,104 @@ class SqlControlPlaneStore:
                 )
                 for row in rows
             )
+
+
+    @staticmethod
+    def _runtime_lease_from_row(row: Any) -> AgentRuntimeTaskLease:
+        return AgentRuntimeTaskLease(
+            lease_id=str(row["lease_id"]),
+            task_id=str(row["task_id"]),
+            worker_id=str(row["worker_id"]),
+            holder_id=str(row["holder_id"]),
+            status=str(row["status"]),  # type: ignore[arg-type]
+            acquired_at=_coerce_datetime(row["acquired_at"]),
+            heartbeat_at=_coerce_datetime(row["heartbeat_at"]),
+            expires_at=_coerce_datetime(row["expires_at"]),
+            heartbeat_count=int(row["heartbeat_count"] or 0),
+            release_reason=str(row["release_reason"] or ""),
+        )
+
+    def load_runtime_lease(
+        self,
+        engagement_id: str,
+        task_id: str,
+    ) -> AgentRuntimeTaskLease | None:
+        with self.engine.begin() as conn:
+            row = (
+                conn.execute(
+                    select(runtime_leases).where(
+                        runtime_leases.c.engagement_id == engagement_id,
+                        runtime_leases.c.task_id == task_id,
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+            return self._runtime_lease_from_row(row) if row is not None else None
+
+    def list_runtime_leases(
+        self,
+        engagement_id: str,
+    ) -> dict[str, AgentRuntimeTaskLease]:
+        with self.engine.begin() as conn:
+            rows = (
+                conn.execute(
+                    select(runtime_leases).where(
+                        runtime_leases.c.engagement_id == engagement_id
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            return {
+                str(row["task_id"]): self._runtime_lease_from_row(row)
+                for row in rows
+            }
+
+    def persist_runtime_lease(
+        self,
+        engagement_id: str,
+        task_id: str,
+        lease: AgentRuntimeTaskLease,
+    ) -> AgentRuntimeTaskLease:
+        if lease.task_id != task_id:
+            raise ContractViolation("runtime lease task id does not match its owner row")
+        now = _utc_now()
+        values = {
+            "engagement_id": engagement_id,
+            "task_id": task_id,
+            "lease_id": lease.lease_id,
+            "worker_id": lease.worker_id,
+            "holder_id": lease.holder_id,
+            "status": lease.status,
+            "acquired_at": lease.acquired_at,
+            "heartbeat_at": lease.heartbeat_at,
+            "expires_at": lease.expires_at,
+            "heartbeat_count": lease.heartbeat_count,
+            "release_reason": lease.release_reason,
+            "updated_at": now,
+        }
+        with self.engine.begin() as conn:
+            existing = conn.execute(
+                select(runtime_leases.c.revision)
+                .where(
+                    runtime_leases.c.engagement_id == engagement_id,
+                    runtime_leases.c.task_id == task_id,
+                )
+                .with_for_update()
+            ).scalar_one_or_none()
+            if existing is None:
+                conn.execute(runtime_leases.insert().values(**values, revision=1))
+            else:
+                conn.execute(
+                    update(runtime_leases)
+                    .where(
+                        runtime_leases.c.engagement_id == engagement_id,
+                        runtime_leases.c.task_id == task_id,
+                    )
+                    .values(**values, revision=int(existing) + 1)
+                )
+        return lease
 
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]:
         with self.engine.begin() as conn:

@@ -6,7 +6,7 @@ from typing import Any
 
 from agent.core.config import load_yaml
 from agent.core.models import ToolSpec
-from agent.core.tool_call import provider_tool_function_name
+from agent.core.provider_tool_schema import provider_tool_definition
 
 
 # Tool binaries that are implemented inside the agent/control-plane process and
@@ -559,14 +559,11 @@ class ToolRegistry:
         schemas = []
         for tool in self.list(phase=phase):
             schemas.append(
-                {
-                    "type": "function",
-                    "function": {
-                        "name": provider_tool_function_name(tool.id),
-                        "description": _description(tool),
-                        "parameters": _parameters_schema(tool),
-                    },
-                }
+                provider_tool_definition(
+                    tool_id=tool.id,
+                    description=_description(tool),
+                    parameters=_parameters_schema(tool),
+                )
             )
         return schemas
 

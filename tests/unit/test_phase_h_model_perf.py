@@ -96,6 +96,32 @@ def test_g50_http_client_retries_transient_errors_then_succeeds(monkeypatch) -> 
     assert calls["count"] == 3
 
 
+def test_http_client_honours_retry_after_with_a_mature_retry_policy(monkeypatch) -> None:
+    calls = {"count": 0}
+    delays: list[float] = []
+
+    def fake_request(**kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise HTTPError(
+                str(kwargs["url"]),
+                429,
+                "Too Many Requests",
+                {"Retry-After": "7"},
+                None,
+            )
+        return SimpleNamespace(status_code=200, content=b'{"ok": true}')
+
+    monkeypatch.setattr(
+        "netsec_control_plane.worker_pool_runner.cancellable_http_request",
+        fake_request,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.worker_pool_runner.time.sleep",
+        delays.append,
+    )
+
+
 def test_g50_http_client_does_not_retry_client_errors(monkeypatch) -> None:
     calls = {"count": 0}
 

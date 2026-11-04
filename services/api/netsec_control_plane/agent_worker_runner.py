@@ -9,7 +9,6 @@ import socket
 import traceback
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -48,6 +47,7 @@ from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 from netsec_agent_framework.tool_gateway import PolicyViolationTracker, ToolRuntimeCallableGateway
 from netsec_agent_framework.host_target_loop import open_obligation_ids
+from netsec_agent_framework.sdk_tool_execution import execute_call_batch_with_tool_node
 
 from .agent_interrupts import (
     agent_task_interrupt_pending,
@@ -5349,26 +5349,19 @@ class _TaskToolRuntime(
                 except Exception as exc:  # noqa: BLE001 - preserved per call
                     outcomes.append(exc)
             return tuple(outcomes)
-        outcomes = [None] * len(calls)
-        with ThreadPoolExecutor(
-            max_workers=_PARALLEL_TOOL_MAX_WORKERS,
-            thread_name_prefix="netsec-tool-parallel",
-        ) as pool:
-            futures = [
-                pool.submit(
-                    self.execute_model_tool_call,
-                    raw,
-                    suppress_reason=suppress,
-                    browser_sessions=browser_sessions,
-                )
-                for raw, suppress in calls
-            ]
-            for index, future in enumerate(futures):
-                try:
-                    outcomes[index] = future.result()
-                except Exception as exc:  # noqa: BLE001 - preserved per call
-                    outcomes[index] = exc
-        return tuple(outcomes)  # type: ignore[return-value]
+        callbacks = tuple(
+            lambda raw=raw, suppress=suppress: self.execute_model_tool_call(
+                raw,
+                suppress_reason=suppress,
+                browser_sessions=browser_sessions,
+            )
+            for raw, suppress in calls
+        )
+        outcomes, _paired_call_ids = execute_call_batch_with_tool_node(
+            callbacks,
+            max_concurrency=_PARALLEL_TOOL_MAX_WORKERS,
+        )
+        return outcomes  # type: ignore[return-value]
 
     def cancel_background_jobs(self) -> tuple[str, ...]:
         """System-level cancellation of live Kali background jobs (G18).

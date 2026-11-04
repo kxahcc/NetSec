@@ -73,6 +73,7 @@ def test_category_fanout_selects_dedicated_validators() -> None:
     assert _category_fanout_profile("file_upload") == "file_upload_validator"
     assert _category_fanout_profile("path_traversal") == "path_traversal_validator"
     assert _category_fanout_profile("csrf") == "csrf_validator"
+    assert _category_fanout_profile("novel-protocol-state-confusion") == "web_validation_generalist"
 
 
 def test_apply_profile_to_spawn_overrides_role_worker_and_objective() -> None:

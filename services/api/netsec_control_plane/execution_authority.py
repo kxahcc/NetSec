@@ -53,9 +53,21 @@ class TaskBoardExecutionAuthority:
         self.execution_core_registry = execution_core_registry
 
     def _snapshot(self, engagement_id: str, *, force_refresh: bool = False) -> Any:
-        if force_refresh:
-            return self.snapshot_provider(engagement_id, force_refresh=True)
-        return self.snapshot_provider(engagement_id)
+        snapshot = (
+            self.snapshot_provider(engagement_id, force_refresh=True)
+            if force_refresh
+            else self.snapshot_provider(engagement_id)
+        )
+        leases = self.store.list_runtime_leases(engagement_id)
+        if not leases:
+            return snapshot
+        tasks = tuple(
+            task.model_copy(update={"lease": leases[task.task_id]})
+            if task.task_id in leases
+            else task
+            for task in snapshot.tasks
+        )
+        return snapshot.model_copy(update={"tasks": tasks})
 
     def _task_by_id(self, engagement_id: str, task_id: str) -> AgentRuntimeTask:
         snapshot = self._snapshot(engagement_id)
@@ -273,6 +285,13 @@ class TaskBoardExecutionAuthority:
             leased_task = self.claimed_task_with_coverage_guidance(
                 self.store, engagement_id, leased_task
             )
+            if leased_task.lease is None:
+                raise ContractViolation("runtime lease construction returned no lease")
+            self.store.persist_runtime_lease(
+                engagement_id,
+                leased_task.task_id,
+                leased_task.lease,
+            )
             event = emit_control_plane_event(
                 self.store,
                 engagement_id,
@@ -316,6 +335,15 @@ class TaskBoardExecutionAuthority:
         task_id: str,
         request: AgentRuntimeTaskLeaseRequest,
     ) -> AgentRuntimeMutationResponse:
+        with self.claim_lock(engagement_id):
+            return self._lease_locked(engagement_id, task_id, request)
+
+    def _lease_locked(
+        self,
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskLeaseRequest,
+    ) -> AgentRuntimeMutationResponse:
         task = self._task_by_id(engagement_id, task_id)
         self._require_core_allows_worker_write(self._execution_core_status(task))
         if task.status in {"completed", "failed", "cancelled"}:
@@ -328,6 +356,13 @@ class TaskBoardExecutionAuthority:
         ):
             raise ContractViolation(f"task {task_id} already has an active lease")
         leased_task = task_with_lease(task, request)
+        if leased_task.lease is None:
+            raise ContractViolation("runtime lease construction returned no lease")
+        self.store.persist_runtime_lease(
+            engagement_id,
+            task_id,
+            leased_task.lease,
+        )
         event = emit_control_plane_event(
             self.store,
             engagement_id,
@@ -354,6 +389,15 @@ class TaskBoardExecutionAuthority:
         task_id: str,
         request: AgentRuntimeTaskHeartbeatRequest,
     ) -> AgentRuntimeMutationResponse:
+        with self.claim_lock(engagement_id):
+            return self._heartbeat_locked(engagement_id, task_id, request)
+
+    def _heartbeat_locked(
+        self,
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskHeartbeatRequest,
+    ) -> AgentRuntimeMutationResponse:
         task = self._task_by_id(engagement_id, task_id)
         self._require_core_allows_worker_write(self._execution_core_status(task))
         self._require_writable(task)
@@ -366,6 +410,13 @@ class TaskBoardExecutionAuthority:
         if task.lease.expires_at <= datetime.now(timezone.utc):
             raise ContractViolation(f"task {task_id} lease already expired")
         updated_task = task_with_heartbeat(task, request)
+        if updated_task.lease is None:
+            raise ContractViolation("runtime heartbeat returned no lease")
+        self.store.persist_runtime_lease(
+            engagement_id,
+            task_id,
+            updated_task.lease,
+        )
         event = emit_control_plane_event(
             self.store,
             engagement_id,
@@ -390,11 +441,26 @@ class TaskBoardExecutionAuthority:
         task_id: str,
         request: AgentRuntimeTaskReleaseRequest,
     ) -> AgentRuntimeMutationResponse:
+        with self.claim_lock(engagement_id):
+            return self._release_locked(engagement_id, task_id, request)
+
+    def _release_locked(
+        self,
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskReleaseRequest,
+    ) -> AgentRuntimeMutationResponse:
         task = self._task_by_id(engagement_id, task_id)
         self._require_core_allows_worker_write(self._execution_core_status(task))
         if task.lease is not None and request.lease_id and request.lease_id != task.lease.lease_id:
             raise ContractViolation(f"task {task_id} lease id does not match")
         released_task = task_with_release(task, request)
+        if released_task.lease is not None:
+            self.store.persist_runtime_lease(
+                engagement_id,
+                task_id,
+                released_task.lease,
+            )
         event = emit_control_plane_event(
             self.store,
             engagement_id,
@@ -416,6 +482,15 @@ class TaskBoardExecutionAuthority:
         )
 
     def cancel(
+        self,
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskCancelRequest,
+    ) -> AgentRuntimeMutationResponse:
+        with self.claim_lock(engagement_id):
+            return self._cancel_locked(engagement_id, task_id, request)
+
+    def _cancel_locked(
         self,
         engagement_id: str,
         task_id: str,
@@ -449,6 +524,12 @@ class TaskBoardExecutionAuthority:
                 },
             ),
         )
+        if cancelled_task.lease is not None:
+            self.store.persist_runtime_lease(
+                engagement_id,
+                task_id,
+                cancelled_task.lease,
+            )
         update_event = emit_control_plane_event(
             self.store,
             engagement_id,

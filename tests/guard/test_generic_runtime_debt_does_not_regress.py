@@ -60,3 +60,71 @@ def test_product_services_do_not_import_the_legacy_orchestrator() -> None:
                 break
 
     assert offenders == []
+
+
+def test_provider_tool_schemas_have_one_sdk_conversion_source() -> None:
+    helper = _source("agent/core/provider_tool_schema.py")
+    registry = _source("agent/core/tool_registry.py")
+    mcp = _source("agent/integrations/mcp.py")
+    host_adapters = _source(
+        "services/api/netsec_control_plane/host_target_adapters.py"
+    )
+
+    assert "convert_to_openai_tool" in helper
+    assert "provider_tool_definition" in registry
+    assert "provider_tool_definitions" in mcp
+    assert "provider_tool_definition" in host_adapters
+    assert '"parameters": _parameters_schema(tool)' not in registry
+    assert '"parameters": tool.get("inputSchema")' not in mcp
+    assert '"parameters": schema' not in host_adapters
+
+
+def test_category_fanout_plan_is_not_auto_dispatched() -> None:
+    calls: list[str] = []
+    for path in (ROOT / "services").rglob("*.py"):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            name = (
+                function.id
+                if isinstance(function, ast.Name)
+                else function.attr if isinstance(function, ast.Attribute) else ""
+            )
+            if name == "spawn_subagent_fanout":
+                calls.append(str(path.relative_to(ROOT)))
+                break
+
+    assert calls == []
+
+
+def test_generic_parallel_tool_batching_uses_langgraph_tool_node() -> None:
+    helper = _source("services/agent-framework/netsec_agent_framework/sdk_tool_execution.py")
+    worker = _source("services/api/netsec_control_plane/agent_worker_runner.py")
+
+    assert "ToolNode" in helper
+    assert "StateGraph(MessagesState)" in helper
+    assert "execute_call_batch_with_tool_node" in worker
+    assert "ThreadPoolExecutor" not in worker
+
+
+def test_worker_pool_http_retry_uses_tenacity() -> None:
+    runner = _source("services/api/netsec_control_plane/worker_pool_runner.py")
+    requirements = _source("requirements.txt")
+
+    assert "Retrying" in runner
+    assert "retry_if_exception" in runner
+    assert "sleep=time.sleep" in runner
+    assert "tenacity" in requirements
+
+
+def test_legacy_agent_cli_runtime_is_fail_closed() -> None:
+    cli = _source("agent/cli.py")
+
+    assert "NETSEC_ALLOW_LEGACY_AGENT_RUNTIME" in cli
+    assert "_legacy_runtime_execution_requested" in cli
+    assert "return 2" in cli

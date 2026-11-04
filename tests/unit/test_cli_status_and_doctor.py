@@ -513,6 +513,7 @@ llm:
     monkeypatch.setattr("agent.cli.build_provider", fake_build_provider)
     monkeypatch.setattr("agent.core.orchestrator.build_provider", fake_build_provider)
 
+    monkeypatch.setenv("NETSEC_ALLOW_LEGACY_AGENT_RUNTIME", "1")
     assert main(["--config", str(config), "start"]) == 0
     out = capsys.readouterr().out
     assert "NetSec Agent" in out
@@ -575,6 +576,7 @@ llm:
     monkeypatch.setattr("agent.cli.build_provider", lambda _config: _FakeProvider())
     monkeypatch.setattr("agent.core.orchestrator.build_provider", lambda _config: _FakeProvider())
 
+    monkeypatch.setenv("NETSEC_ALLOW_LEGACY_AGENT_RUNTIME", "1")
     assert main(["--config", str(config), "start"]) == 0
     run_states = list((tmp_path / "runs").glob("*/run-state.json"))
     assert len(run_states) == 1
@@ -1259,6 +1261,7 @@ llm:
     monkeypatch.setattr("agent.cli.build_provider", fake_build_provider)
     monkeypatch.setattr("agent.core.orchestrator.build_provider", fake_build_provider)
 
+    monkeypatch.setenv("NETSEC_ALLOW_LEGACY_AGENT_RUNTIME", "1")
     assert (
         main(
             [
@@ -1397,7 +1400,7 @@ llm:
 
     assert main(["--config", str(config), "workbench"]) == 2
     err = capsys.readouterr().err
-    assert "Textual is not installed" in err
+    assert "Legacy Agent runtime command 'workbench' is retired" in err
 
 
 def test_workbench_command_dispatches_to_textual_workbench(tmp_path: Path, monkeypatch) -> None:
@@ -1434,6 +1437,8 @@ llm:
         called["run_id"] = run_id
 
     monkeypatch.setattr("agent.cli.run_textual_workbench", fake_run_textual_workbench)
+    monkeypatch.setenv("NETSEC_ALLOW_LEGACY_AGENT_RUNTIME", "1")
+
 
     assert main(["--config", str(config), "workbench", "--run-id", "run-1"]) == 0
     assert called["config_path"] == str(config)
