@@ -1726,6 +1726,50 @@ def test_idle_engagement_interval_escalates_and_caps() -> None:
     assert daemon._ENGAGEMENT_IDLE_POLL_INTERVAL == 60.0
 
 
+def test_active_host_run_bypasses_a_stale_idle_interval(monkeypatch) -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://control-plane.test",
+            poll_interval_seconds=3.0,
+        )
+    )
+    engagement_id = "eng-host-resumed"
+    daemon._engagement_poll_interval[engagement_id] = 300.0
+    daemon._engagement_last_poll_at[engagement_id] = time.monotonic()
+    daemon._finished_engagements[engagement_id] = time.monotonic()
+    polled: list[str] = []
+
+    class Client:
+        def get_json(self, path: str) -> dict[str, object]:
+            if path == "/model-provider":
+                return {"model_provider": {"configured": True}}
+            if path == "/engagements?daemon=1":
+                return {
+                    "engagements": [
+                        {
+                            "engagement_id": engagement_id,
+                            "current_phase": "host_pentest_running",
+                            "metrics": {"running_host_run_count": 1},
+                        }
+                    ]
+                }
+            raise AssertionError(path)
+
+    def fake_process(*_args, **_kwargs):
+        polled.append(engagement_id)
+        return {"claimed_ids": [], "errors": [], "success": 1, "has_ready": True}
+
+    monkeypatch.setattr(daemon, "_process_engagement_once", fake_process)
+
+    daemon._poll_once(Client())
+
+    assert polled == [engagement_id]
+    assert engagement_id not in daemon._finished_engagements
+    assert daemon._engagement_poll_interval[engagement_id] == 3.0
+
+
 def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None:
     config_path = _runtime_config_path(1, 1)
     attempted: list[str] = []

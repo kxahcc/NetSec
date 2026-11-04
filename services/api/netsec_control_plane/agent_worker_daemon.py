@@ -839,16 +839,25 @@ class AgentWorkerDaemon:
             engagement_id = str(row.get("engagement_id") or "").strip()
             if not engagement_id:
                 continue
+            metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+            running_hosts = int(metrics.get("running_host_run_count") or 0)
+            phase = str(row.get("current_phase") or "")
+            active_host_run = running_hosts > 0 or phase in _ACTIVE_PHASES
+            if active_host_run:
+                # A live Host run is never an idle project.  A polling interval
+                # or finished-project latch learned before an explicit resume
+                # must not survive the transition back to running: otherwise a
+                # ready run-agent can sit with no lease for the full backoff
+                # window (measured after a remote reboot and checkpoint resume).
+                self._finished_engagements.pop(engagement_id, None)
+                self._engagement_poll_interval[engagement_id] = self.config.poll_interval_seconds
             interval = self._engagement_poll_interval.get(
                 engagement_id, self.config.poll_interval_seconds
             )
             last_poll = self._engagement_last_poll_at.get(engagement_id, 0.0)
-            if now - last_poll < interval:
+            if not active_host_run and now - last_poll < interval:
                 continue
             self._engagement_last_poll_at[engagement_id] = now
-            metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
-            running_hosts = int(metrics.get("running_host_run_count") or 0)
-            phase = str(row.get("current_phase") or "")
             # A structurally finished project that was already confirmed clean
             # is short-circuited for a long interval: no snapshot, no worker
             # claim, no graph advance.  The latch expires so the daemon still
