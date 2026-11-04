@@ -482,18 +482,22 @@ def _llm_usage(
         for event in model_calls:
             payload = event.payload if isinstance(event.payload, dict) else {}
             usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-            prompt = _int_value(usage.get("prompt_tokens"))
-            completion = _int_value(usage.get("completion_tokens"))
+            prompt = _int_value(usage.get("prompt_tokens")) or 0
+            completion = _int_value(usage.get("completion_tokens")) or 0
             cached = _int_value(
                 usage.get("cached_prompt_tokens")
                 or usage.get("prompt_cache_hit_tokens")
-            )
+            ) or 0
             uncached = _int_value(
                 usage.get("uncached_prompt_tokens")
                 or usage.get("prompt_cache_miss_tokens")
-            )
-            if prompt and not cached and not uncached:
-                uncached = prompt
+            ) or 0
+            if prompt and not uncached:
+                # Some providers report only ``prompt_tokens`` plus the cached
+                # subset.  The uncached remainder is still billable and must
+                # not collapse to zero merely because the provider omitted its
+                # cache-miss field.
+                uncached = max(0, prompt - cached)
             totals["prompt_tokens"] += prompt
             totals["completion_tokens"] += completion
             totals["total_tokens"] += (

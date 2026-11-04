@@ -4719,7 +4719,7 @@ def test_host_start_gate_activates_one_persistent_target_session(
     for obligation in loop_state["obligations"].values():
         obligation["status"] = "accepted"
     loop_state["terminal_status"] = "finished"
-    loop_state["budget"]["coverage_disposition"] = "partial_test_fixture"
+    loop_state["budget"]["coverage_disposition"] = "partial_after_settlement_budget"
     finished_checkpoint = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:checkpoint",
         json={"node_id": "finish", "state": loop_state},
@@ -4734,6 +4734,23 @@ def test_host_start_gate_activates_one_persistent_target_session(
     )
     assert repeated_finish.status_code == 200
     assert repeated_finish.json()["idempotent_replay"] is True
+    unknown_partial_state = {
+        **loop_state,
+        "budget": {
+            **loop_state["budget"],
+            "coverage_disposition": "partial_test_fixture",
+        },
+    }
+    rejected_unknown_partial = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
+        json={
+            "status": "finished",
+            "reason": "unknown partial dispositions must fail closed",
+            "state": unknown_partial_state,
+        },
+    )
+    assert rejected_unknown_partial.status_code == 400
+    assert "unknown partial coverage disposition" in rejected_unknown_partial.text
     completed = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
         json={

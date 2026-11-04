@@ -107,6 +107,9 @@ TRIAGED: dict[str, str] = {
     "services/api/netsec_control_plane/roe.py:://": "parse",
     "services/api/netsec_control_plane/route_knowledge.py:html": "parse",
     "services/api/netsec_control_plane/runner_tool_mixins.py:unknown agent": "parse",
+    # HTML detection selects which parser receives a copy of the response.  The
+    # parser extracts endpoints and controls; the literal is not a verdict.
+    "services/api/netsec_control_plane/surface_discovery.py:<form": "parse",
     "services/api/netsec_control_plane/web_traffic.py:://": "parse",
     "services/api/netsec_control_plane/web_traffic.py:{payload}": "parse",
     "services/knowledge-service/netsec_knowledge_service/refresh.py:html": "parse",

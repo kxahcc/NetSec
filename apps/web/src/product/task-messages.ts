@@ -229,6 +229,10 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   remove_out_of_scope_work_orders: "task.next.removeOutOfScopeWorkOrders",
   repair_l2_hypothesis_contract: "task.next.repairL2HypothesisContract",
   close_with_unresolved_channels: "task.next.closeWithUnresolvedChannels",
+  report_writer_completed: "task.next.reportWriterCompleted",
+  report_writer_completed_superseded_by_newer_success: "task.next.reportWriterCompletedSuperseded",
+  retry_report_writer_after_process_interruption: "task.next.retryReportWriterAfterProcessInterruption",
+  retry_report_writer_after_worker_capacity_recovers: "task.next.retryReportWriterAfterCapacityRecovers",
   retry_report_writer_after_reading_the_error: "task.next.retryReportWriterAfterReadingTheError",
   retry_report_writer_after_restart: "task.next.retryReportWriterAfterRestart",
 };

@@ -58,6 +58,14 @@ from .app_models import (
 )
 
 
+_PARTIAL_COVERAGE_DISPOSITIONS = frozenset(
+    {
+        "partial_after_settlement_contract_repairs",
+        "partial_after_settlement_budget",
+    }
+)
+
+
 
 def _category_fanout_profile(category: str) -> str:
     """Map a workspace channel category to a registered subagent profile."""
@@ -411,9 +419,19 @@ def register_engagement_host_routes(
             raise ContractViolation("Host target loop cannot finish from a non-terminal state")
         if loop_status == "finished" and open_obligation_ids(state):
             raise ContractViolation("Host target loop has open required obligations")
-        partial_coverage = str(
+        coverage_disposition = str(
             state.budget.get("coverage_disposition") or ""
-        ).startswith("partial_")
+        ).strip()
+        if (
+            loop_status == "finished"
+            and coverage_disposition.startswith("partial_")
+            and coverage_disposition not in _PARTIAL_COVERAGE_DISPOSITIONS
+        ):
+            raise ContractViolation(
+                "Host target loop has an unknown partial coverage disposition "
+                f"{coverage_disposition!r}"
+            )
+        partial_coverage = coverage_disposition in _PARTIAL_COVERAGE_DISPOSITIONS
         if loop_status == "finished" and not partial_coverage and (
             unresolved_coverage_requirements(state)
             or unreviewed_applicability_units(state)

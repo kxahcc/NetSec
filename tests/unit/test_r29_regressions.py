@@ -34,6 +34,7 @@ from netsec_control_plane.reporting import (  # noqa: E402
     _process_stats_section,
     _process_timeline_section,
 )
+from netsec_control_plane.recovery import _llm_usage  # noqa: E402
 
 
 def test_stage1_relation_aliases_are_normalized_instead_of_silently_dropped() -> None:
@@ -71,6 +72,28 @@ def test_stage1_relation_aliases_are_normalized_instead_of_silently_dropped() ->
     assert relation["relation_type"] == "redirects_to"
     assert relation["relation_id"].startswith("asset_relation_")
     assert relation["evidence_refs"][0]["evidence_id"] == "ev_tool_session_1"
+
+
+def test_recovery_usage_derives_uncached_tokens_when_provider_omits_them() -> None:
+    usage = _llm_usage(
+        (
+            SimpleNamespace(
+                event_type="agent_runtime.model_call_completed",
+                event_id="model-1",
+                created_at=datetime(2026, 11, 4),
+                payload={
+                    "usage": {
+                        "prompt_tokens": 1_000,
+                        "completion_tokens": 100,
+                        "cached_prompt_tokens": 800,
+                    }
+                },
+            ),
+        )
+    )
+
+    assert usage.totals["cached_prompt_tokens"] == 800
+    assert usage.totals["uncached_prompt_tokens"] == 200
 
 
 def test_doctype_namespace_cannot_become_the_base_for_relative_links() -> None:
