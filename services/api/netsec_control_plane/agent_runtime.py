@@ -2705,6 +2705,37 @@ def _apply_task_runtime_events(
                     },
                 }
             )
+    completed_report_times = tuple(
+        task.updated_at
+        for task in by_id.values()
+        if str(task.worker_kind or "") == "report_writer"
+        and (
+            str(task.status or "") == "completed"
+            or bool((task.metadata or {}).get("report_writer_completed"))
+        )
+    )
+    if completed_report_times:
+        latest_completion = max(completed_report_times)
+        for task_id, task in tuple(by_id.items()):
+            if (
+                str(task.worker_kind or "") == "report_writer"
+                and str(task.status or "") not in {"completed", "failed", "cancelled"}
+                and task.updated_at <= latest_completion
+            ):
+                by_id[task_id] = task.model_copy(
+                    update={
+                        "status": "completed",
+                        "next_action": "report_writer_completed_superseded_by_newer_success",
+                        "blockers": (),
+                        "metadata": {
+                            **(task.metadata or {}),
+                            "report_writer_completed": True,
+                            "report_writer_status": "completed",
+                            "retryable": False,
+                            "projection_closure": "newer_report_writer_succeeded",
+                        },
+                    }
+                )
     return tuple(sorted(by_id.values(), key=lambda task: (-task.priority, task.created_at, task.task_id)))
 
 
