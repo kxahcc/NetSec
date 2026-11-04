@@ -14132,34 +14132,67 @@ class _EngagementClaimLock:
     ``filelock`` primitive.
     """
 
-    def __init__(self, engagement_id: str) -> None:
+    def __init__(self, engagement_id: str, *, store: Any | None = None) -> None:
         digest = hashlib.sha256(engagement_id.encode("utf-8")).hexdigest()[:24]
         lock_dir = Path("runtime/state/locks")
         lock_dir.mkdir(parents=True, exist_ok=True)
         self._thread_lock = threading.Lock()
         self._file_lock = FileLock(str(lock_dir / f"engagement-claim-{digest}.lock"))
+        self._connection: Any | None = None
+        self._advisory_key = int.from_bytes(
+            hashlib.sha256(f"engagement-claim:{engagement_id}".encode("utf-8")).digest()[:8],
+            "big",
+            signed=True,
+        )
+        engine = getattr(store, "engine", None) if store is not None else None
+        dialect = str(getattr(getattr(engine, "dialect", None), "name", "") or "")
+        self._postgres_engine = engine if dialect == "postgresql" else None
 
     def __enter__(self) -> "_EngagementClaimLock":
         self._thread_lock.acquire()
         try:
-            self._file_lock.acquire()
+            if self._postgres_engine is not None:
+                self._connection = self._postgres_engine.connect()
+                self._connection.execute(
+                    text("SELECT pg_advisory_lock(:key)"),
+                    {"key": self._advisory_key},
+                )
+            else:
+                self._file_lock.acquire()
         except Exception:
+            if self._connection is not None:
+                self._connection.close()
+                self._connection = None
             self._thread_lock.release()
             raise
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         try:
-            self._file_lock.release()
+            if self._connection is not None:
+                try:
+                    self._connection.execute(
+                        text("SELECT pg_advisory_unlock(:key)"),
+                        {"key": self._advisory_key},
+                    )
+                finally:
+                    self._connection.close()
+                    self._connection = None
+            else:
+                self._file_lock.release()
         finally:
             self._thread_lock.release()
 
 
-def _engagement_claim_lock(engagement_id: str) -> _EngagementClaimLock:
+def _engagement_claim_lock(
+    engagement_id: str,
+    *,
+    store: Any | None = None,
+) -> _EngagementClaimLock:
     with _ENGAGEMENT_CLAIM_LOCKS_GUARD:
         lock = _ENGAGEMENT_CLAIM_LOCKS.get(engagement_id)
         if lock is None:
-            lock = _EngagementClaimLock(engagement_id)
+            lock = _EngagementClaimLock(engagement_id, store=store)
             _ENGAGEMENT_CLAIM_LOCKS[engagement_id] = lock
         return lock
 

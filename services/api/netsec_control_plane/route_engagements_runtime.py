@@ -386,7 +386,10 @@ def register_engagement_agent_runtime_routes(
     execution_authority = TaskBoardExecutionAuthority(
         store=active_store,
         snapshot_provider=current_engagement_agent_runtime,
-        claim_lock=_engagement_claim_lock,
+        claim_lock=lambda engagement_id: _engagement_claim_lock(
+            engagement_id,
+            store=active_store,
+        ),
         record_claim_miss=_record_claim_miss,
         claimed_task_with_coverage_guidance=_claimed_task_with_coverage_guidance,
         execution_core_registry=execution_core_registry,

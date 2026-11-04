@@ -30,7 +30,7 @@ Journey 不应继续自研的是通用 Agent 基础设施：
 | MCP client / stdio / HTTP | 官方 `mcp` SDK | `agent/integrations/mcp.py`、external MCP gateway |
 | 消息转换/token 计数/消息窗口 | LangChain Core `convert_to_messages`、`trim_messages`、tiktoken | 新增 `sdk_message_window.py` |
 | SQL 持久化 | SQLAlchemy / PostgreSQL | `sql_store.py` |
-| 同主机跨进程互斥 | `filelock` | `app_helpers._engagement_claim_lock` |
+| PostgreSQL 分布式 claim 互斥 | PostgreSQL advisory lock；无 SQL 引擎时回退 `filelock` | `app_helpers._engagement_claim_lock` |
 | 并行执行 | 标准 `ThreadPoolExecutor` | worker daemon |
 
 ## 3. 本次已经清掉的通用自研
@@ -70,11 +70,12 @@ Journey 不应继续自研的是通用 Agent 基础设施：
 
 现为：
 
-- 线程锁 + `filelock.FileLock`；
+- PostgreSQL 后端使用 `pg_advisory_lock` / `pg_advisory_unlock`，跨主机共享数据库时同样有效；
+- 非 PostgreSQL / 内存 / SQLite 测试后端回退 `filelock.FileLock`；
 - 锁文件按 engagement id 哈希隔离；
 - API 和租约状态机不变。
 
-边界：跨主机并发仍应使用数据库 owner/leader 约束，`filelock` 不是分布式锁。
+任务 lease owner 的持久状态仍是事件投影；advisory lock 只保证同一时刻只有一个 claim 临界区，后续仍应把 lease owner 落成可查询表以支持更强的审计与故障恢复。
 
 ### 3.4 前端同步等待报告生成
 
@@ -86,7 +87,7 @@ Web 已改用异步 enqueue；同步 `report-writer:run` 仅保留给 CLI/维护
 
 | 优先级 | 债务 | 当前风险 | 目标 |
 | --- | --- | --- | --- |
-| P0 | 任务租约是事件投影上的领域适配器 | 目前已用跨进程文件锁兜底，但跨主机仍非数据库原子 | 引入 runtime lease/owner 表，`FOR UPDATE SKIP LOCKED` 或等价原子 claim |
+| P0 | 任务租约 owner 仍主要从事件投影读取 | claim 临界区已由数据库 advisory lock 串行化；owner 本身仍不是独立表 | 引入 runtime lease/owner 表，`FOR UPDATE SKIP LOCKED` 或等价原子 claim |
 | P1 | 通用 tool-loop 完全手写 | provider 协议、并行、重试、限流和取消各自维护 | 用 LangChain `ToolNode` / tool-call middleware 承接通用循环，Journey 只实现 Gateway 与安全策略 |
 | P1 | 通用工具 schema 手写转换 | 不同 provider 的 function schema、严格模式可能漂移 | 统一生成 LangChain `StructuredTool` / JSON Schema，再适配 provider |
 | P1 | 旧 `agent.core.orchestrator` 仍服务 CLI/Workbench | 两套 Agent 主循环长期并存，修复不会自动共享 | 将 CLI/Workbench 迁到 V2 worker 或明确隔离并停止扩展 |

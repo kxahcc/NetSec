@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,3 +38,32 @@ def test_engagement_claim_lock_is_stable_and_serializes_threads() -> None:
     assert first is second
     assert order == ["first-release", "second-enter"]
     assert entered.is_set() is False
+
+
+def test_postgres_store_uses_advisory_lock_instead_of_process_only_mutex() -> None:
+    statements: list[str] = []
+
+    class _Connection:
+        def execute(self, statement: object, _parameters: dict[str, object]) -> None:
+            statements.append(str(statement))
+
+        def close(self) -> None:
+            statements.append("close")
+
+    class _Engine:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def connect(self) -> _Connection:
+            statements.append("connect")
+            return _Connection()
+
+    with _engagement_claim_lock(
+        "eng-postgres-advisory-lock",
+        store=SimpleNamespace(engine=_Engine()),
+    ):
+        pass
+
+    assert statements[0] == "connect"
+    assert any("pg_advisory_lock" in statement for statement in statements)
+    assert any("pg_advisory_unlock" in statement for statement in statements)
+    assert statements[-1] == "close"

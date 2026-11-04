@@ -13177,7 +13177,7 @@ def _sync_host_stage_run_agent_lightweight(
     provider prompt cache before the next model call.
     """
 
-    with _engagement_claim_lock(engagement_id):
+    with _engagement_claim_lock(engagement_id, store=runtime.active_store):
         event = _sync_host_stage_run_agent_after_graph(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -26964,7 +26964,7 @@ def create_app(
         assignments: list[AgentRuntimeSchedulerAssignment] = []
         claim_reason = "scheduler tick completed"
         if request.allow_claims:
-            with _engagement_claim_lock(engagement_id):
+            with _engagement_claim_lock(engagement_id, store=active_store):
                 for index in range(request.max_claims):
                     snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
                     task, claim_skipped, claim_reason = claimable_task_for_scheduler_tick(snapshot, request)
