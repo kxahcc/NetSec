@@ -26,6 +26,8 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         {"function": {"name": "tool_search", "parameters": {}}},
         {"function": {"name": "curl_http_probe", "parameters": {}}},
         {"function": {"name": "skill_search", "parameters": {}}},
+        {"function": {"name": "sqlmap_safe_probe", "parameters": {}}},
+        {"function": {"name": "external_mcp:cve:get_cve", "parameters": {}}},
         {"function": {"name": "unrelated_long_tail_tool", "parameters": {}}},
     )
 
@@ -34,8 +36,11 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
     assert [row["function"]["name"] for row in selected] == [
         "tool_search",
         "curl_http_probe",
+        "skill_search",
+        "sqlmap_safe_probe",
+        "external_mcp:cve:get_cve",
     ]
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 6
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 24
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
@@ -52,7 +57,7 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "skill_load",
         "skill_unload",
         "knowledge_search",
-    }.isdisjoint(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS)
+    } <= host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
 
 
 def test_host_proof_turn_budget_keeps_the_acceptance_floor() -> None:

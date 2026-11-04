@@ -38,6 +38,7 @@ from .host_target_adapters import build_control_plane_claim_judge
 from .coverage_guidance import coverage_gap_guidance
 from .costing import estimate_llm_cost
 from .runner_helpers import _prompt_prefix_diagnostics, prompt_segment_names
+from .tool_capabilities import resident_core_tool_ids
 from .shape_vocabulary import (
     CUSTOM_SHAPE_PLACEHOLDER,
     EVIDENCE_SHAPE_NAMES,
@@ -55,11 +56,24 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
         "tool_detail",
         "tool_call",
         "resource_read",
-        # The two capabilities almost every target session needs first.
-        "curl_http_probe",
-        "web_login_form",
+        # Methodology discovery is part of the capability surface, not an
+        # optional nicety.  The old six-tool allow-list removed this family even
+        # when the role catalogue had made it resident.
+        "knowledge_search",
+        "skill_search",
+        "skill_suggest",
+        "skill_chain",
+        "skill_load",
+        "skill_unload",
+        "run_history_search",
+        # Keep the role's selected workhorses (specialist validators, browser,
+        # delegation lifecycle and the baseline HTTP helpers) in the same
+        # provider payload.  Current_phase is not meaningful here: the
+        # persistent target session spans observe/prove/verify internally.
+        *resident_core_tool_ids("host_pentest"),
     }
 )
+_HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT = 4
 
 
 def _host_target_model_tools(
@@ -73,12 +87,21 @@ def _host_target_model_tools(
     reachable through tool_search/tool_detail/tool_call.
     """
 
-    return tuple(
-        tool
-        for tool in tools
-        if str((tool.get("function") or {}).get("name") or tool.get("tool_id") or "")
-        in _HOST_TARGET_RESIDENT_TOOL_IDS
-    )
+    selected: list[Mapping[str, Any]] = []
+    external_count = 0
+    for tool in tools:
+        function = tool.get("function") if isinstance(tool.get("function"), Mapping) else {}
+        name = str(function.get("name") or tool.get("tool_id") or "").strip()
+        canonical = internal_tool_id_from_function_name(name) or name
+        if canonical in _HOST_TARGET_RESIDENT_TOOL_IDS:
+            selected.append(tool)
+        elif (
+            canonical.startswith("external_mcp:")
+            and external_count < _HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT
+        ):
+            selected.append(tool)
+            external_count += 1
+    return tuple(selected)
 
 
 def _host_target_turn_budget(value: Any, *, fallback: Any) -> int:
