@@ -7,11 +7,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from scripts.agent_acceptance_scorecard import (  # noqa: E402
     _keyed_int_metric,
+    _risk_relevant_input_resolution,
     evaluate_scorecard,
     render_markdown,
+)
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopState,
+    unresolved_coverage_requirements,
 )
 
 
@@ -257,6 +264,43 @@ def test_tool_search_is_graded_by_executed_search_yield_not_every_returned_row()
     assert checks["E01"]["status"] == "PASS"
     assert checks["E06"]["status"] == "WARN"
     assert checks["E06"]["blocking"] is False
+
+
+def test_scorecard_h07_and_host_finish_gate_name_the_same_unresolved_units() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-h07",
+        host_run_id="host-h07",
+        target="http://target.test/",
+        applicability_records=[
+            {
+                "endpoint": "http://target.test/item",
+                "method": "POST",
+                "location": "body_form",
+                "name": "search",
+                "classes": ["sqli", "xss"],
+                "narrowed": ["ssti"],
+                "basis": ["JSON response has no template sink"],
+                "reason": "Observed response renders no HTML or template output.",
+                "decided_by": "model",
+            }
+        ],
+        obligations={
+            "obligation:test:sqli": {
+                "status": "accepted",
+                "target": "http://target.test/item",
+                "method": "POST",
+                "parameter": "search",
+                "claim_class": "sqli",
+            }
+        },
+    )
+
+    scorecard_resolution = _risk_relevant_input_resolution(state.model_dump(mode="json"))
+    finish_gate_unresolved = unresolved_coverage_requirements(state)
+
+    assert scorecard_resolution["unresolved_count"] == len(finish_gate_unresolved) == 1
+    assert scorecard_resolution["unresolved"][0]["class"] == "xss"
+    assert finish_gate_unresolved[0]["class"] == "xss"
 
 
 def test_scorecard_rejects_succeeded_host_with_incomplete_workspace() -> None:
