@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from typing import Any
 from urllib.error import HTTPError
@@ -72,6 +73,138 @@ def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
         # Where to read the arguments before calling it.
         "schema": "tool_detail",
     }
+
+
+_TOOL_SEARCH_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "for",
+        "in",
+        "of",
+        "on",
+        "or",
+        "the",
+        "to",
+        "tool",
+        "use",
+        "using",
+        "via",
+        "with",
+    }
+)
+_TOOL_SEARCH_INTENT_ALIASES: dict[str, tuple[str, ...]] = {
+    "rce": ("remote_code_execution", "command_injection", "exploit", "webshell"),
+    "webshell": ("webshell", "file_upload", "upload", "php"),
+    "upload": ("upload", "multipart", "file_upload"),
+    "sqli": ("sql", "injection", "sqlmap"),
+    "xss": ("cross_site_scripting", "dalfox", "browser"),
+    "verify": ("validation", "verification", "probe", "confirm"),
+    "verifier": ("validation", "verification", "probe", "confirm"),
+    "scanner": ("scan", "probe", "fuzz"),
+}
+_TOOL_SEARCH_FIELD_WEIGHTS: tuple[tuple[str, int], ...] = (
+    ("tool_id", 12),
+    ("title", 8),
+    ("category", 7),
+    ("tool_group", 6),
+    ("capabilities", 6),
+    ("evidence_shapes", 5),
+    ("preconditions", 3),
+    ("binary", 4),
+    ("mcp_name", 5),
+    ("usage_hint", 2),
+    ("notes", 2),
+    ("description", 2),
+)
+
+
+def _tool_search_words(value: Any) -> set[str]:
+    return {
+        token
+        for token in re.split(r"[^a-z0-9]+", str(value or "").lower())
+        if token and token not in _TOOL_SEARCH_STOPWORDS
+    }
+
+
+def _tool_search_query_groups(query: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    groups: list[tuple[str, frozenset[str]]] = []
+    for term in sorted(_tool_search_words(query)):
+        variants = {term, *_TOOL_SEARCH_INTENT_ALIASES.get(term, ())}
+        groups.append((term, frozenset(variants)))
+    return tuple(groups)
+
+
+def _tool_search_match_score(
+    item: dict[str, Any], groups: tuple[tuple[str, frozenset[str]], ...]
+) -> tuple[int, int]:
+    """Score a capability by intent coverage, then by the field that matched.
+
+    A substring in a generic description is not equivalent to the capability's
+    own id/category saying it performs the requested effect.  The old flat
+    scorer let an unrelated coordination tool outrank ``sqlmap_safe_probe`` when
+    both merely mentioned a query word.  Coverage is compared first so a tool
+    matching two independent intents beats one matching the same word twice.
+    """
+
+    score = 0
+    covered = 0
+    for direct_term, group in groups:
+        best = 0
+        direct = False
+        for field, weight in _TOOL_SEARCH_FIELD_WEIGHTS:
+            words = _tool_search_words(item.get(field))
+            if group & words:
+                field_score = weight
+                if direct_term in words:
+                    direct = True
+                else:
+                    # Synonym/intent expansion helps rank a mechanism, but it is
+                    # not evidence that the tool names the user's requested
+                    # effect.  Alias-only matches therefore do not increase the
+                    # blocking relevance floor.
+                    field_score = max(1, weight // 2)
+                best = max(best, field_score)
+        if best:
+            covered += 1 if direct else 0
+            score += best
+    return covered, score
+
+
+def _rank_tool_search_candidates(
+    candidates: list[dict[str, Any]], query: str, limit: int = 8
+) -> list[dict[str, Any]]:
+    groups = _tool_search_query_groups(query)
+    ranked: list[tuple[int, int, str, dict[str, Any]]] = []
+    deduped: dict[str, dict[str, Any]] = {}
+    for item in candidates:
+        tool_id = str(item.get("tool_id") or "").strip()
+        if not tool_id:
+            continue
+        existing = deduped.get(tool_id)
+        if existing is None:
+            deduped[tool_id] = item
+            continue
+        # The catalogue can list one adapter under callable and unregistered
+        # projections.  Search returns capability identities, not catalogue
+        # rows; prefer the callable/richer projection and never repeat an id.
+        if bool(item.get("callable", True)) and not bool(existing.get("callable", True)):
+            deduped[tool_id] = item
+    for item in deduped.values():
+        covered, score = _tool_search_match_score(item, groups)
+        if score or not groups:
+            ranked.append((covered, score, str(item.get("tool_id") or ""), item))
+    ranked.sort(key=lambda row: (-row[1], -row[0], row[2]))
+    if len(groups) > 1 and ranked:
+        # Multi-intent queries use field-weighted relevance as a floor.  A
+        # generic tool can mention two query words in prose while naming
+        # neither requested effect; the strongest matching capability should
+        # stay well ahead of that noise.
+        strongest_score = ranked[0][1]
+        minimum_score = max(5, int(strongest_score * 0.35))
+        ranked = [row for row in ranked if row[1] >= minimum_score]
+    return [item for *_ranking, item in ranked[: max(1, min(30, limit))]]
 
 
 class _Stage1PrioritisationToolMixin:
@@ -1157,40 +1290,16 @@ class _ToolInspectionMixin:
             )
         else:
             query = str(arguments.get("query") or "").strip().lower()
-            terms = tuple(term for term in query.replace("/", " ").replace("_", " ").split() if term)
-            ranked: list[tuple[int, dict[str, Any]]] = []
-            for item in candidates:
-                haystack = " ".join(
-                    str(item.get(key) or "")
-                    for key in (
-                        "tool_id",
-                        "title",
-                        "binary",
-                        "category",
-                        "tool_group",
-                        "usage_hint",
-                        "notes",
-                        "description",
-                        "mcp_name",
-                        "external_mcp_server_id",
-                        "server_id",
-                        "capabilities",
-                        "preconditions",
-                        "evidence_shapes",
-                        "auth_requirement",
-                    )
-                ).lower()
-                score = sum(3 if term in str(item.get("tool_id") or "").lower() else 1 for term in terms if term in haystack)
-                if score or not terms:
-                    ranked.append((score, item))
-            ranked.sort(key=lambda row: (-row[0], str(row[1].get("tool_id") or "")))
             limit = max(1, min(30, int(arguments.get("limit") or 8)))
+            results = [
+                _tool_index_row(item)
+                for item in _rank_tool_search_candidates(candidates, query, limit)
+            ]
             # Index rows, not full schemas: the search answer has to be scannable, and
             # the schema a call needs comes from tool_detail.  A search that returned
             # every matched schema would put the catalogue back into the context the
             # moment it was used -- the payload is a starting kit, and this is how the
             # rest is reached.
-            results = [_tool_index_row(item) for _, item in ranked[:limit]]
             status = "success"
             payload = {
                 "type": "tool_search_result",
