@@ -448,6 +448,15 @@ class HostTargetLoopRunner:
             update, _condition = validate_agent_decision_turn(state, turn)
         except ValueError as exc:
             update = self._model_contract_repair_state(state, turn, exc)
+        # The proof budget can end on a no-tool turn (typically submit_claims
+        # or record_state).  Previously the settlement handoff was only
+        # evaluated after TOOL_ACTIONS, so those final turns fell straight
+        # through to max_turns_exhausted even though closure needed one more
+        # model turn.  Enter the separate settlement budget at the same
+        # validated boundary for every decision; pending tool calls from the
+        # final proof turn still run once before the tool-free handoff.
+        if update.loop_condition != "execute_tools":
+            self._enter_settlement_after_proof_budget(update)
         self._remember(update)
         self._save_checkpoint(update, AGENT_TURN)
         return update.model_dump(mode="json")

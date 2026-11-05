@@ -2475,6 +2475,81 @@ def test_tool_work_at_proof_budget_automatically_enters_settlement() -> None:
     assert result.state.turn_index == 4
 
 
+def test_record_state_at_proof_budget_still_gets_a_settlement_window() -> None:
+    model_states: list[HostTargetLoopState] = []
+    model_turns = iter(
+        (
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "applicability_records": [
+                    {
+                        "endpoint": "http://target.test/item",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "id",
+                        "classes": ["sqli"],
+                        "basis": ["id is reflected in a SQL error"],
+                        "narrowed": [],
+                        "reason": "The observed sink warrants SQLi proof.",
+                    }
+                ],
+            },
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "surface_review_records": [
+                    {
+                        "endpoint": "http://target.test/static",
+                        "method": "GET",
+                        "disposition": "not_applicable",
+                        "basis": ["baseline navigation"],
+                        "reason": "Static asset has no input channel.",
+                    }
+                ],
+            },
+            {"decision": "finish", "phase_label": "close"},
+        )
+    )
+
+    def model_turn(state: HostTargetLoopState) -> dict:
+        model_states.append(state.model_copy(deep=True))
+        return next(model_turns)
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(
+        _state(
+            turn_index=1,
+            budget={"max_turns": 2, "max_settlement_turns": 2},
+            obligations={},
+            input_points=[
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                }
+            ],
+            discovered_endpoints=[
+                {"endpoint": "http://target.test/static", "method": "GET"}
+            ],
+        )
+    )
+
+    assert result.status == "finished"
+    assert model_states[1].budget["settlement_mode"] is True
+    assert model_states[1].budget["proof_budget_handoff_done"] is True
+    assert result.state.applicability_records[0]["name"] == "id"
+    assert result.state.surface_review_records[0]["endpoint"] == "http://target.test/static"
+
+
 def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
     model_states: list[HostTargetLoopState] = []
     model_turns = iter(
