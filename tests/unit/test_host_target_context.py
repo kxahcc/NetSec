@@ -128,7 +128,7 @@ def test_settlement_keeps_provider_prefix_byte_stable() -> None:
     assert resumed.segment_metrics["system_sha"] == before.segment_metrics["system_sha"]
 
 
-def test_no_tool_contract_repair_forces_json_without_provider_tools() -> None:
+def test_no_tool_contract_repair_disables_execution_but_keeps_tool_prefix_stable() -> None:
     tool = {
         "type": "function",
         "function": {
@@ -146,8 +146,9 @@ def test_no_tool_contract_repair_forces_json_without_provider_tools() -> None:
         )
     )
 
-    assert prompt.tools == ()
-    assert prompt.segment_metrics["provider_tools_disabled_for_contract_repair"] is True
+    assert prompt.tools == (tool,)
+    assert prompt.segment_metrics["provider_tools_disabled_for_contract_repair"] is False
+    assert prompt.segment_metrics["provider_tool_execution_disabled_for_contract_repair"] is True
     assert "execute_tools without a provider-native tool call" in prompt.messages[0]["content"]
     context = json.loads(prompt.context_message["content"])
     assert context["work_mode"] == "contract_repair_no_tools"

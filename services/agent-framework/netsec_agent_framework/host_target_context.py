@@ -192,7 +192,7 @@ _CLAIM_REPAIR_SYSTEM_POLICY = (
 )
 _NO_TOOL_CONTRACT_REPAIR_POLICY = (
     "The previous response selected execute_tools without a provider-native tool call. "
-    "Target tools are intentionally unavailable for this repair turn. Return exactly "
+    "Target tool execution is disabled for this repair turn; do not call tools. Return exactly "
     "one JSON object and no prose. Allowed decisions are submit_claims, record_state, "
     "or finish. Persist coverage records from the observed facts already present in "
     "current_target_state; do not invent a tool result or claim an unobserved fact. "
@@ -298,7 +298,11 @@ class HostTargetPromptAssembler:
         # Settlement still rejects execute_tools/request_gate at the decision
         # boundary; dropping the schema here only destroyed the provider's prompt
         # cache at the most expensive point of the run.
-        prompt_tools = () if no_tool_contract_repair else self.tools
+        # Keep the schema payload byte-identical across proof, settlement and
+        # contract-repair turns.  The no-tool policy is enforced by
+        # validate_agent_decision_turn; removing the schemas here only changed
+        # the provider tool prefix and threw away the cache for the repair turn.
+        prompt_tools = self.tools
         messages = (system_message, scope_message, *transcript, context_message)
         stable_prefix = (system_message, scope_message)
         metrics = {
@@ -326,7 +330,8 @@ class HostTargetPromptAssembler:
                 json.dumps(prompt_tools, ensure_ascii=False, sort_keys=True)
             ),
             "provider_tools_disabled_for_settlement": False,
-            "provider_tools_disabled_for_contract_repair": no_tool_contract_repair,
+            "provider_tools_disabled_for_contract_repair": False,
+            "provider_tool_execution_disabled_for_contract_repair": no_tool_contract_repair,
             "settlement_mode": settlement_only,
             "claim_repair_active": repair_active,
             "turn_index": state.turn_index,
