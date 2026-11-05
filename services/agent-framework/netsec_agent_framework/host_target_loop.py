@@ -713,6 +713,13 @@ class HostTargetLoopRunner:
                 "error": _bounded_text(str(error), limit=1200),
             }
         )
+        if "execute_tools requires at least one tool call" in str(error):
+            # Provider-side tool-selection occasionally degrades to an
+            # execute_tools intent with no native call.  Generic JSON repair
+            # keeps offering tools and can repeat that failure until the whole
+            # session dies.  Force a JSON-only repair turn so typed coverage/claim
+            # records can still be emitted from evidence already in state.
+            update.budget["contract_repair_without_tools"] = True
         update.transcript.append(
             {
                 "role": "user",
@@ -4201,6 +4208,7 @@ def validate_agent_decision_turn(
                 ),
             }
         )
+    update.budget.pop("contract_repair_without_tools", None)
     return update, ("" if decision == "record_state" else decision)
 
 

@@ -186,6 +186,13 @@ _CLAIM_REPAIR_SYSTEM_POLICY = (
     '"phase_label":"validate|verify|close","tool_calls":[],"claim_submissions":[],'
     '"source_usage":[]}.'
 )
+_NO_TOOL_CONTRACT_REPAIR_POLICY = (
+    "The previous response selected execute_tools without a provider-native tool call. "
+    "Target tools are intentionally unavailable for this repair turn. Return exactly "
+    "one JSON object and no prose. Allowed decisions are submit_claims, record_state, "
+    "or finish. Persist coverage records from the observed facts already present in "
+    "current_target_state; do not invent a tool result or claim an unobserved fact."
+)
 
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
     {"accepted", "refuted", "inconclusive", "not_attempted"}
@@ -220,6 +227,9 @@ class HostTargetPromptAssembler:
     def __call__(self, state: HostTargetLoopState) -> HostTargetPrompt:
         proof_turn_limit = int(state.budget.get("max_turns") or 0)
         repair_active = bool(state.budget.get("claim_repair_active"))
+        no_tool_contract_repair = bool(
+            state.budget.get("contract_repair_without_tools")
+        )
         proof_handoff = bool(state.budget.get("proof_budget_handoff_done"))
         settlement_only = bool(state.budget.get("settlement_mode")) and (
             proof_handoff
@@ -227,7 +237,11 @@ class HostTargetPromptAssembler:
         ) and not repair_active
         system_message = {
             "role": "system",
-            "content": _SYSTEM_POLICY,
+            "content": (
+                f"{_SYSTEM_POLICY}\n\n{_NO_TOOL_CONTRACT_REPAIR_POLICY}"
+                if no_tool_contract_repair
+                else _SYSTEM_POLICY
+            ),
         }
         scope_message = {
             "role": "user",
@@ -262,6 +276,9 @@ class HostTargetPromptAssembler:
         if repair_active:
             context_payload["work_mode"] = "claim_repair"
             context_payload["claim_repair_policy"] = _CLAIM_REPAIR_SYSTEM_POLICY
+        if no_tool_contract_repair:
+            context_payload["work_mode"] = "contract_repair_no_tools"
+            context_payload["contract_repair_policy"] = _NO_TOOL_CONTRACT_REPAIR_POLICY
         context_message = {
             "role": "user",
             "content": json.dumps(
@@ -275,7 +292,7 @@ class HostTargetPromptAssembler:
         # Settlement still rejects execute_tools/request_gate at the decision
         # boundary; dropping the schema here only destroyed the provider's prompt
         # cache at the most expensive point of the run.
-        prompt_tools = self.tools
+        prompt_tools = () if no_tool_contract_repair else self.tools
         messages = (system_message, scope_message, *transcript, context_message)
         stable_prefix = (system_message, scope_message)
         metrics = {
@@ -303,6 +320,7 @@ class HostTargetPromptAssembler:
                 json.dumps(prompt_tools, ensure_ascii=False, sort_keys=True)
             ),
             "provider_tools_disabled_for_settlement": False,
+            "provider_tools_disabled_for_contract_repair": no_tool_contract_repair,
             "settlement_mode": settlement_only,
             "claim_repair_active": repair_active,
             "turn_index": state.turn_index,

@@ -2550,6 +2550,62 @@ def test_record_state_at_proof_budget_still_gets_a_settlement_window() -> None:
     assert result.state.surface_review_records[0]["endpoint"] == "http://target.test/static"
 
 
+def test_no_tool_execute_repair_switches_to_json_only_and_recovers() -> None:
+    model_states: list[HostTargetLoopState] = []
+    model_turns = iter(
+        (
+            {"decision": "execute_tools", "reason": "no native call"},
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "applicability_records": [
+                    {
+                        "endpoint": "http://target.test/item",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "id",
+                        "classes": ["sqli"],
+                        "basis": ["id reached a SQL sink"],
+                        "narrowed": [],
+                        "reason": "SQLi is the applicable class.",
+                    }
+                ],
+            },
+            {"decision": "finish", "phase_label": "close"},
+        )
+    )
+
+    def model_turn(state: HostTargetLoopState) -> dict:
+        model_states.append(state.model_copy(deep=True))
+        return next(model_turns)
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=8,
+        max_settlement_turns=2,
+    )
+    result = runner.run(
+        _state(
+            obligations={},
+            input_points=[
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                }
+            ],
+        )
+    )
+
+    assert result.status == "finished"
+    assert model_states[1].budget["contract_repair_without_tools"] is True
+    assert "contract_repair_without_tools" not in model_states[2].budget
+    assert result.state.applicability_records[0]["name"] == "id"
+
+
 def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
     model_states: list[HostTargetLoopState] = []
     model_turns = iter(

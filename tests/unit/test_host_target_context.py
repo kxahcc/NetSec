@@ -128,6 +128,31 @@ def test_settlement_keeps_provider_prefix_byte_stable() -> None:
     assert resumed.segment_metrics["system_sha"] == before.segment_metrics["system_sha"]
 
 
+def test_no_tool_contract_repair_forces_json_without_provider_tools() -> None:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "curl_http_probe",
+            "description": "HTTP request",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    prompt = HostTargetPromptAssembler(tools=(tool,))(
+        _state(
+            budget={
+                "contract_repair_without_tools": True,
+                "model_contract_failures": 1,
+            }
+        )
+    )
+
+    assert prompt.tools == ()
+    assert prompt.segment_metrics["provider_tools_disabled_for_contract_repair"] is True
+    assert "execute_tools without a provider-native tool call" in prompt.messages[0]["content"]
+    context = json.loads(prompt.context_message["content"])
+    assert context["work_mode"] == "contract_repair_no_tools"
+
+
 def test_needs_evidence_repair_reenables_only_target_repair_contract() -> None:
     tool = {
         "type": "function",
