@@ -18,6 +18,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _apply_subagent_budget_to_config,
     _apply_subagent_token_budget,
     _build_parent_context,
+    _budget_finalization_tools,
     _engagement_uncached_remaining_from_envelope,
     _enforce_fingerprint_cve_step,
     _initial_messages,
@@ -512,6 +513,16 @@ def test_settlement_token_reserve_keeps_a_bounded_final_tail() -> None:
     assert _settlement_token_reserve(1_000) == 333
     assert _settlement_token_reserve(50_000) == 5_000
     assert _settlement_token_reserve(2_000_000) == 64_000
+
+
+def test_subagent_finalization_keeps_only_agent_finish() -> None:
+    tools = [
+        {"type": "function", "function": {"name": "agent_finish", "parameters": {}}},
+        {"type": "function", "function": {"name": "curl_http_probe", "parameters": {}}},
+    ]
+
+    assert _budget_finalization_tools(tools, explicit_subagent=True) == [tools[0]]
+    assert _budget_finalization_tools(tools, explicit_subagent=False) == []
 
 
 def test_uncached_usage_is_counted_the_way_the_ledger_counts_it() -> None:

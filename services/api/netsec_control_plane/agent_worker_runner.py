@@ -328,6 +328,22 @@ def _budget_finalization_message() -> dict[str, Any]:
     }
 
 
+def _budget_finalization_tools(
+    tools: list[dict[str, Any]],
+    *,
+    explicit_subagent: bool,
+) -> list[dict[str, Any]]:
+    """Keep only the lifecycle tool a subagent needs to submit its result."""
+
+    if not explicit_subagent:
+        return []
+    return [
+        tool
+        for tool in tools
+        if str((tool.get("function") or {}).get("name") or "") == "agent_finish"
+    ]
+
+
 def _dedupe_model_tools(tools: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
     """Deduplicate function-calling schemas by name before a model call.
 
@@ -2191,7 +2207,10 @@ def _run_claimed_task_impl(
         # A prior claim reached the reserve and needs a final contract.  Keep
         # that state across the claim boundary instead of letting the new claim
         # reopen the proof loop with a fresh tool batch.
-        tools = []
+        tools = _budget_finalization_tools(
+            tools,
+            explicit_subagent=_subagent_budget_explicit(task),
+        )
         messages = _sanitize_tool_message_pairs(messages)
         messages.append(_budget_finalization_message())
     # What this claim has spent in the part of the usage a prompt cache cannot
@@ -2708,7 +2727,10 @@ def _run_claimed_task_impl(
             # target from opening another experiment is more important than the
             # one-turn schema transition; the result is still the current
             # task's structured summary, not a silent truncation.
-            tools = []
+            tools = _budget_finalization_tools(
+                tools,
+                explicit_subagent=explicit_subagent,
+            )
             messages = _sanitize_tool_message_pairs(messages)
             messages.append(_budget_finalization_message())
             estimated_request_tokens = _estimate_llm_request_tokens(
