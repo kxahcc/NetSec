@@ -3554,7 +3554,7 @@ def unvisited_surface_endpoints(
                 "source_ref": str(row.get("source_ref") or ""),
             }
         )
-    return unvisited[:128]
+    return unvisited[:64]
 
 
 def validate_agent_decision_turn(

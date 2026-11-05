@@ -504,6 +504,12 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             )
         )
     )[-8:]
+    unvisited_endpoints = unvisited_surface_endpoints(state)
+    guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
+    try:
+        recorded_unvisited_count = int(guidance.get("unvisited_endpoint_count") or 0)
+    except (TypeError, ValueError):
+        recorded_unvisited_count = 0
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -525,13 +531,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "terminal_obligation_count": obligations["terminal_count"],
         "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:4],
         "discovered_endpoints": _bounded_json_value(
-            unvisited_surface_endpoints(state)[:128],
+            unvisited_endpoints[:64],
             max_string=220,
-            max_items=128,
+            max_items=64,
         ),
         "discovered_endpoint_count": len(state.discovered_endpoints),
         "visited_endpoint_count": len(set(state.visited_endpoints)),
-        "unvisited_endpoint_count": len(unvisited_surface_endpoints(state)),
+        "unvisited_endpoint_count": max(
+            len(unvisited_endpoints),
+            recorded_unvisited_count,
+        ),
         "surface_review_records": _bounded_json_value(
             state.surface_review_records[-3:],
             max_string=140,
