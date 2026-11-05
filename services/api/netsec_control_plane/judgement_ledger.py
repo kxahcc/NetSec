@@ -222,9 +222,7 @@ _CLASS_NAMING_KEYS = (
 _SURFACE_KIND_KEYS = ("channel_type", "family")
 
 #: Shapes that describe the surface rather than a vulnerability.
-_OBSERVATION_SHAPES = frozenset(
-    {"version_association", "response_bound", "unauthenticated_reachable"}
-)
+_OBSERVATION_SHAPES = frozenset({"version_association", "response_bound"})
 
 #: Evidence shape -> (depth, verifier).  Nothing here mentions a target, a
 #: module or a response string: only "who initiated it, is there a comparison,
@@ -544,10 +542,15 @@ def infer_claim_kind(
     explicit = str(item.get("claim_kind") or item.get("kind") or "").strip().lower()
     if explicit in {"hypothesis", "vulnerability", "finding_claim"}:
         explicit = CLAIM_KIND_FINDING
-    # Reachability is an observation shape even when a producer attached a
-    # vulnerability-looking class such as ``auth``.  It says the page answered,
-    # not that a credential boundary was crossed.
-    if shape in _OBSERVATION_SHAPES:
+    # Reachability is an observation shape even when a producer attached the
+    # broad ``auth`` label; it says the page answered, not that a credential
+    # boundary was crossed.  Other classes (notably information disclosure) use
+    # this shape as one input to their own evidence gate and must keep running
+    # through it.
+    declared_token = normalize_class_token(
+        declared_class or item.get("category") or item.get("class")
+    )
+    if shape == "unauthenticated_reachable" and declared_token == "auth":
         return CLAIM_KIND_OBSERVATION
     if explicit in CLAIM_KINDS:
         declared_token = normalize_class_token(declared_class)
