@@ -778,6 +778,8 @@ class HostTargetLoopRunner:
         if (
             "execute_tools requires at least one tool call" in str(error)
             or "submit_claims requires at least one claim" in str(error)
+            or "submit_claims_without_open_obligations" in str(error)
+            or "terminal_obligation_cannot_be_resubmitted" in str(error)
             or "record_state_no_progress" in str(error)
             or "record_state requires at least one coverage record" in str(error)
             or "record_state accepts coverage records only" in str(error)
@@ -2037,6 +2039,21 @@ def _contract_repair_correction(error: str) -> str:
             "unreviewed_units is empty but discovered endpoints remain, copy up to 10 exact "
             "endpoint/method objects from context.discovered_endpoints into "
             "surface_review_records, with disposition, an observed basis list, and a reason."
+        )
+    if error.startswith("terminal_obligation_cannot_be_resubmitted"):
+        return (
+            "That obligation already has a terminal Judge verdict and the claim was already "
+            "submitted. Do not submit it again. If settlement coverage remains, return "
+            "decision=record_state with bounded, evidence-backed applicability_records for "
+            "the exact unreviewed units and unresolved unit/class entries; otherwise return "
+            "finish. Do not repeat submit_claims."
+        )
+    if error.startswith("submit_claims_without_open_obligations"):
+        return (
+            "Every obligation is already terminal. submit_claims is closed for this turn. "
+            "Use record_state with up to 10 exact evidence-backed applicability_records for "
+            "coverage_gaps.unreviewed_units / unresolved_coverage_requirements, then finish "
+            "only after both are empty. Never repeat the accepted claim."
         )
     if error.startswith("record_state_summary_without_records"):
         return (

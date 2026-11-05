@@ -102,6 +102,36 @@ def test_accepted_landed_artifact_claim_closes_its_source_input_identity() -> No
     assert unresolved_coverage_requirements(state) == []
 
 
+def test_settlement_cannot_resubmit_a_claim_after_all_obligations_terminal() -> None:
+    state = _state(
+        obligations={
+            "obligation:accepted": {
+                "id": "obligation:accepted",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "accepted",
+            }
+        },
+        budget={"settlement_mode": True},
+    )
+
+    with pytest.raises(ValueError, match="terminal_obligation_cannot_be_resubmitted"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:accepted",
+                        "evidence_refs": ["ev-1"],
+                    }
+                ],
+            },
+        )
+
+
 def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
     results = tuple(
         {
@@ -3125,6 +3155,69 @@ def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
     assert model_states[1].budget["contract_repair_without_tools"] is True
     assert "contract_repair_without_tools" not in model_states[2].budget
     assert result.state.applicability_records[0]["name"] == "id"
+
+
+def test_terminal_claim_resubmit_repair_reaches_record_state_and_finish() -> None:
+    unit = {
+        "endpoint": "http://target.test/item",
+        "method": "GET",
+        "location": "query",
+        "name": "id",
+    }
+    model_turns = iter(
+        (
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:accepted",
+                        "evidence_refs": ["ev-1"],
+                    }
+                ],
+            },
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "applicability_records": [
+                    {
+                        **unit,
+                        "classes": [],
+                        "narrowed": ["sqli"],
+                        "basis": ["ev-1"],
+                        "reason": "The unit was observed with no SQL sink.",
+                    }
+                ],
+            },
+            {"decision": "finish", "phase_label": "close"},
+        )
+    )
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(model_turns),
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=8,
+        max_settlement_turns=2,
+    )
+    result = runner.run(
+        _state(
+            obligations={
+                "obligation:accepted": {
+                    "id": "obligation:accepted",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item",
+                    "method": "GET",
+                    "parameter": "id",
+                    "status": "accepted",
+                }
+            },
+            input_points=[unit],
+            budget={"settlement_mode": True, "max_turns": 8, "max_settlement_turns": 2},
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.applicability_records[0]["narrowed"] == ["sqli"]
 
 
 def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
