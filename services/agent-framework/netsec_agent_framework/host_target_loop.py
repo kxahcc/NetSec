@@ -184,6 +184,25 @@ _SOURCE_TOOL_KINDS = {
     "online_search": "online_search",
 }
 _URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>(){}\[\],;|\\]+", re.IGNORECASE)
+_LOCAL_FILESYSTEM_PREFIXES = (
+    "/usr/",
+    "/bin/",
+    "/sbin/",
+    "/tmp/",
+    "/var/",
+    "/root/",
+)
+_LOCAL_FILESYSTEM_MARKERS = (
+    "/netsec/",
+    "/.local/",
+    "/.codex/",
+    "/AppData/",
+    "/artifacts/",
+    "/runtime/",
+    "/knowledge/objects/",
+    "/site-packages/",
+    "/.venv/",
+)
 
 
 class HostTargetLoopState(BaseModel):
@@ -3214,6 +3233,14 @@ def _canonical_endpoint(value: Any) -> str:
     except ValueError:
         return ""
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return ""
+    # Tool output often contains local paths next to the target response.
+    # Those are evidence locations, not routes on the target.  Resolving them
+    # against the target origin creates fake endpoints and poisons coverage.
+    path = parsed.path or "/"
+    if path.startswith(_LOCAL_FILESYSTEM_PREFIXES) or any(
+        marker in path for marker in _LOCAL_FILESYSTEM_MARKERS
+    ):
         return ""
     return (
         f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"

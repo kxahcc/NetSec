@@ -30,6 +30,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     validate_agent_decision_turn,
     _merge_tool_shortlist,
     _contract_repair_correction,
+    _canonical_endpoint,
     _tool_transcript_messages,
 )
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
@@ -50,6 +51,19 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_local_tool_paths_do_not_become_target_routes() -> None:
+    assert _canonical_endpoint("http://target.test/usr/bin/bash") == ""
+    assert _canonical_endpoint(
+        "http://target.test/home/kali/.local/share/sqlmap/output/results.csv"
+    ) == ""
+    assert _canonical_endpoint(
+        "http://target.test/home/kali/netsec/skills/example/SKILL.md"
+    ) == ""
+    assert _canonical_endpoint("http://target.test/home/dashboard") == (
+        "http://target.test/home/dashboard"
+    )
 
 
 def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:

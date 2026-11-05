@@ -128,6 +128,30 @@ def test_local_artifact_paths_do_not_become_target_endpoints() -> None:
     assert found["discovered_input_points"] == []
 
 
+def test_tool_local_filesystem_routes_are_not_target_surface() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "resource_read",
+            "status": "success",
+            "request_arguments": {"uri": "runtime/evidence/page.html"},
+            "evidence_refs": ["ev-local-routes"],
+            "payload": {
+                "content": """
+                <a href="/usr/bin/bash">binary</a>
+                <a href="/home/kali/.local/share/sqlmap/output/results.csv">sqlmap</a>
+                <a href="/home/kali/netsec/skills/example/SKILL.md">skill</a>
+                <a href="/home/dashboard">legitimate application route</a>
+                """
+            },
+        },
+        target="http://target.test/",
+        read_bytes=lambda _uri: None,
+    )
+
+    endpoints = {row["endpoint"] for row in found["discovered_endpoints"]}
+    assert endpoints == {"http://target.test/home/dashboard"}
+
+
 def test_shell_output_only_contributes_explicit_absolute_target_urls() -> None:
     found = discover_surface_observations(
         {

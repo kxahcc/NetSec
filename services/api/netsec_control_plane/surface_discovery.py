@@ -58,8 +58,16 @@ _QUOTED_ROUTE_RE = re.compile(
     r"""[\"']((?:\.?\.?/)[A-Za-z0-9_~!$&()*+,;=:@%?./-]{1,300})[\"']"""
 )
 _LOCAL_ARTIFACT_PATH_RE = re.compile(
-    r"^/(?:home|Users)/[^/]+/(?:netsec|\.codex|AppData)/",
+    r"^/(?:home|Users)/[^/]+/(?:netsec|\.codex|\.local|AppData)/",
     re.IGNORECASE,
+)
+_LOCAL_FILESYSTEM_PREFIXES = (
+    "/usr/",
+    "/bin/",
+    "/sbin/",
+    "/tmp/",
+    "/var/",
+    "/root/",
 )
 _LOCAL_ARTIFACT_MARKERS = (
     "/artifacts/runs/",
@@ -158,11 +166,15 @@ def _is_local_artifact_reference(value: str) -> bool:
     """
 
     text = str(value or "").strip().strip("\"'").replace("\\/", "/")
-    if not text.startswith("/"):
+    parsed = urlparse(text)
+    path = parsed.path if parsed.scheme in {"http", "https"} else text
+    if not path.startswith("/"):
         return False
-    return bool(_LOCAL_ARTIFACT_PATH_RE.match(text)) and any(
-        marker in text for marker in _LOCAL_ARTIFACT_MARKERS
-    )
+    if path.startswith(_LOCAL_FILESYSTEM_PREFIXES):
+        return True
+    if _LOCAL_ARTIFACT_PATH_RE.match(path):
+        return True
+    return any(marker in path for marker in _LOCAL_ARTIFACT_MARKERS)
 
 
 def _is_static_path(value: str) -> bool:
