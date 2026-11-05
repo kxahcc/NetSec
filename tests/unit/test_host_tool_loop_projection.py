@@ -93,3 +93,42 @@ def test_host_target_events_project_into_the_shared_tool_loop_reader() -> None:
     # Without the Host run binding the generic task reader must not borrow a
     # different run's events.
     assert _agent_tool_loop_turn_records(events, task_id=task_id, limit=50) == ()
+
+
+def test_host_tool_loop_exposes_evidence_added_by_each_turn_not_cumulative_state() -> None:
+    started = datetime(2026, 11, 5, tzinfo=timezone.utc)
+    host_run_id = "host_asset_2_handoff_2"
+    task_id = "host_stage.eng_2.host_asset_2_handoff_2.run_agent"
+
+    def agent_turn(turn_index: int, evidence_ids: list[str]) -> SimpleNamespace:
+        return SimpleNamespace(
+            event_type="host.agent_turn.completed",
+            payload={
+                "host_run_id": host_run_id,
+                "turn_index": turn_index,
+                "evidence_refs": [
+                    {"evidence_id": evidence_id, "information_source": "observation"}
+                    for evidence_id in evidence_ids
+                ],
+                "last_decision": {"decision": "record_state", "reason": "progress"},
+            },
+            run_id=host_run_id,
+            event_id=f"evt_agent_{turn_index}",
+            actor="host_target_agent",
+            created_at=started + timedelta(seconds=turn_index),
+        )
+
+    turns = _agent_tool_loop_turn_records(
+        (
+            agent_turn(1, ["ev_1", "ev_2"]),
+            agent_turn(2, ["ev_1", "ev_2", "ev_3"]),
+        ),
+        task_id=task_id,
+        host_run_id=host_run_id,
+        limit=50,
+    )
+
+    assert [turn.evidence_ref_ids for turn in turns] == [
+        ("ev_1", "ev_2"),
+        ("ev_3",),
+    ]

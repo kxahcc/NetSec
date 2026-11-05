@@ -11810,15 +11810,7 @@ def _host_target_tool_loop_turn_records(
         else:
             group["tools"] = event
 
-    records: list[AgentToolLoopTurnRecord] = []
-    for turn_index, group in groups.items():
-        agent_event = group.get("agent")
-        tools_event = group.get("tools")
-        source_event = tools_event or agent_event
-        if source_event is None:
-            continue
-        payload = source_event.payload if isinstance(source_event.payload, dict) else {}
-        decision = payload.get("last_decision") if isinstance(payload.get("last_decision"), dict) else {}
+    def _evidence_ids(payload: Mapping[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
         evidence_refs = payload.get("evidence_refs") if isinstance(payload.get("evidence_refs"), list) else []
         evidence_ids = tuple(
             dict.fromkeys(
@@ -11841,6 +11833,40 @@ def _host_target_tool_loop_turn_records(
                 and str(ref.get("evidence_id") or ref.get("id") or "").strip()
             )
         )
+        return evidence_ids, observation_ids
+
+    # Host events are snapshots: the same cumulative evidence list appears in
+    # each turn.  A turn record must expose what that turn added, otherwise a
+    # 37-turn run repeats thousands of old refs in the tool-loop/cockpit read.
+    evidence_delta_by_turn: dict[int, tuple[str, ...]] = {}
+    observation_delta_by_turn: dict[int, tuple[str, ...]] = {}
+    seen_evidence: set[str] = set()
+    seen_observations: set[str] = set()
+    for turn_index in sorted(groups):
+        group = groups[turn_index]
+        source_event = group.get("agent") or group.get("tools")
+        payload = source_event.payload if source_event is not None and isinstance(source_event.payload, dict) else {}
+        current_evidence, current_observations = _evidence_ids(payload)
+        evidence_delta_by_turn[turn_index] = tuple(
+            item for item in current_evidence if item not in seen_evidence
+        )[-8:]
+        observation_delta_by_turn[turn_index] = tuple(
+            item for item in current_observations if item not in seen_observations
+        )[-8:]
+        seen_evidence.update(current_evidence)
+        seen_observations.update(current_observations)
+
+    records: list[AgentToolLoopTurnRecord] = []
+    for turn_index, group in groups.items():
+        agent_event = group.get("agent")
+        tools_event = group.get("tools")
+        source_event = tools_event or agent_event
+        if source_event is None:
+            continue
+        payload = source_event.payload if isinstance(source_event.payload, dict) else {}
+        decision = payload.get("last_decision") if isinstance(payload.get("last_decision"), dict) else {}
+        evidence_ids = evidence_delta_by_turn.get(turn_index, ())
+        observation_ids = observation_delta_by_turn.get(turn_index, ())
         result_rows = (
             tools_event.payload.get("recent_results", [])
             if tools_event is not None and isinstance(tools_event.payload, dict)
