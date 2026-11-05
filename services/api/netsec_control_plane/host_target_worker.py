@@ -30,6 +30,7 @@ from netsec_agent_framework.host_target_loop import (
     HostTargetLoopResult,
     HostTargetLoopRunner,
     HostTargetLoopState,
+    reopen_failed_host_target_after_resume,
     reopen_host_settlement_after_budget_raise,
 )
 from netsec_agent_framework.tool_gateway import (
@@ -298,6 +299,9 @@ def run_host_target_session(
     state = HostTargetLoopState.model_validate(
         state_payload.get("state") if isinstance(state_payload, Mapping) else {}
     )
+    task_metadata = task.get("metadata") if isinstance(task.get("metadata"), Mapping) else {}
+    if task_metadata.get("host_target_rearmed_at") and state.terminal_status == "failed":
+        reopen_failed_host_target_after_resume(state)
     live_coverage = _load_host_coverage_gaps(
         client,
         engagement_id=str(task.get("engagement_id") or config.engagement_id),

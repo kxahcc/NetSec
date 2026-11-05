@@ -22,6 +22,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     build_host_target_agent_loop_graph_spec,
     open_obligation_ids,
+    reopen_failed_host_target_after_resume,
     reopen_host_settlement_after_budget_raise,
     unresolved_coverage_requirements,
     unreviewed_applicability_units,
@@ -1565,6 +1566,38 @@ def test_record_state_requires_bounded_coverage_batches() -> None:
             _state(),
             {"decision": "record_state", "applicability_records": records},
         )
+
+
+def test_failed_contract_repair_is_reopened_for_an_explicit_resume() -> None:
+    state = _state(
+        terminal_status="failed",
+        loop_condition="",
+        transcript=[
+            {"role": "assistant", "content": '{"decision":"record_state"}'},
+            {
+                "role": "user",
+                "content": '{"kind":"host_target_contract_repair","error":"record_state_no_progress"}',
+            },
+        ],
+        budget={
+            "failure_reason": "model_contract_repair_exhausted",
+            "contract_repair_without_tools": True,
+            "model_contract_failures": 3,
+            "consecutive_model_contract_failures": 3,
+            "model_contract_failure_signature": "record_state_no_progress",
+        },
+    )
+
+    assert reopen_failed_host_target_after_resume(state) is True
+    assert state.terminal_status == ""
+    assert state.loop_condition == ""
+    assert "failure_reason" not in state.budget
+    assert "contract_repair_without_tools" not in state.budget
+    assert state.budget["model_contract_failures"] == 0
+    assert state.budget["resume_count"] == 1
+    assert json.loads(state.transcript[-1]["content"])["kind"] == (
+        "host_target_resumed_after_contract_failure"
+    )
 
 
 def test_settlement_after_proof_budget_refuses_more_tools() -> None:

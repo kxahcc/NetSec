@@ -1443,6 +1443,77 @@ def reopen_host_settlement_after_budget_raise(
     return reopen_reason
 
 
+def reopen_failed_host_target_after_resume(state: HostTargetLoopState) -> bool:
+    """Reopen an explicitly retried failed target session from typed state.
+
+    A failed contract-repair turn is execution history, not a permanent target
+    verdict. The normal checkpoint loader used to return the same failed state
+    immediately, so prepare-resume/start could not actually give the repaired
+    runner a turn. Remove only the terminal failure markers and the failed
+    repair tail; durable evidence, obligations and coverage remain intact.
+    """
+
+    if state.terminal_status != "failed":
+        return False
+    failure_signature = str(
+        state.budget.get("model_contract_failure_signature")
+        or state.budget.get("failure_reason")
+        or "host_target_loop_failed"
+    )
+    transcript = list(state.transcript)
+    failed_turn_index: int | None = None
+    for index in range(len(transcript) - 1, -1, -1):
+        message = transcript[index]
+        if str(message.get("role") or "") != "assistant":
+            continue
+        try:
+            content = json.loads(str(message.get("content") or "{}"))
+        except (TypeError, ValueError):
+            continue
+        if isinstance(content, Mapping) and str(content.get("decision") or "") == "record_state":
+            failed_turn_index = index
+            break
+    if failed_turn_index is not None:
+        state.transcript = transcript[:failed_turn_index]
+    state.terminal_status = ""
+    state.loop_condition = ""
+    state.pending_tool_calls = []
+    state.pending_gate = {}
+    for key in (
+        "failure_reason",
+        "model_contract_failure_signature",
+        "contract_repair_without_tools",
+        "claim_repair_active",
+        "claim_repair_obligation_ids",
+    ):
+        state.budget.pop(key, None)
+    state.budget["model_contract_failures"] = 0
+    state.budget["consecutive_model_contract_failures"] = 0
+    state.budget["resume_count"] = _non_negative_int(state.budget.get("resume_count")) + 1
+    unreviewed = unreviewed_applicability_units(state)[:10]
+    unvisited = unvisited_surface_endpoints(state)[:10]
+    state.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "host_target_resumed_after_contract_failure",
+                    "failed_signature": failure_signature,
+                    "instruction": (
+                        "The prior failed repair turn was removed. Continue from the durable state. "
+                        "Emit at most 10 actual coverage records and never emit count-only summary fields."
+                    ),
+                    "unreviewed_input_units": unreviewed,
+                    "unvisited_endpoints": unvisited,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
+    return True
+
+
 def _merge_target_observations(
     state: HostTargetLoopState,
     result: Mapping[str, Any],
