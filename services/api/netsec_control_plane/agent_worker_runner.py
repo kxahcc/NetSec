@@ -2184,7 +2184,16 @@ def _run_claimed_task_impl(
     total_tool_seconds = 0.0
     total_envelopes = 0
     total_llm_tokens = 0
-    token_budget_finalization_started = False
+    token_budget_finalization_started = bool(
+        (task.get("metadata") or {}).get("token_budget_finalization_started")
+    )
+    if token_budget_finalization_started:
+        # A prior claim reached the reserve and needs a final contract.  Keep
+        # that state across the claim boundary instead of letting the new claim
+        # reopen the proof loop with a fresh tool batch.
+        tools = []
+        messages = _sanitize_tool_message_pairs(messages)
+        messages.append(_budget_finalization_message())
     # What this claim has spent in the part of the usage a prompt cache cannot
     # discount, so the engagement-wide cap can be enforced from inside the loop.
     engagement_uncached_tokens = 0
