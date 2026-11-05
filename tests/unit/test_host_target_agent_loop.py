@@ -1531,7 +1531,40 @@ def test_record_state_repair_names_the_next_surface_review_batch() -> None:
     assert "No typed coverage fact changed" in correction
     assert "unreviewed_units" in correction
     assert "surface_review_records" in correction
-    assert "16 exact endpoint/method" in correction
+    assert "at most 10 actual records" in correction
+    assert "up to 10 exact endpoint/method" in correction
+
+
+def test_record_state_rejects_count_only_summary_without_typed_records() -> None:
+    with pytest.raises(ValueError, match="record_state_summary_without_records"):
+        validate_agent_decision_turn(
+            _state(),
+            {
+                "decision": "record_state",
+                "applicability_update_count": 25,
+                "surface_review_update_count": 16,
+            },
+        )
+
+
+def test_record_state_requires_bounded_coverage_batches() -> None:
+    records = [
+        {
+            "endpoint": f"http://target.test/item/{index}",
+            "method": "GET",
+            "location": "query",
+            "name": "id",
+            "classes": ["sqli"],
+            "basis": ["observed input"],
+        }
+        for index in range(11)
+    ]
+
+    with pytest.raises(ValueError, match="too_many_applicability_records"):
+        validate_agent_decision_turn(
+            _state(),
+            {"decision": "record_state", "applicability_records": records},
+        )
 
 
 def test_settlement_after_proof_budget_refuses_more_tools() -> None:

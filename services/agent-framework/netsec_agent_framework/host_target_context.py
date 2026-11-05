@@ -527,6 +527,18 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         recorded_unvisited_count = int(guidance.get("unvisited_endpoint_count") or 0)
     except (TypeError, ValueError):
         recorded_unvisited_count = 0
+    coverage_context = dict(state.coverage_gaps) if isinstance(state.coverage_gaps, Mapping) else {}
+    for key in (
+        "unreviewed_units",
+        "work_orders",
+        "coverage_requirements",
+        "unvisited_endpoints",
+        "untried_classes",
+        "samples",
+        "open_hypotheses",
+    ):
+        if isinstance(coverage_context.get(key), list):
+            coverage_context[key] = coverage_context[key][:10]
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -548,9 +560,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "terminal_obligation_count": obligations["terminal_count"],
         "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:4],
         "discovered_endpoints": _bounded_json_value(
-            unvisited_endpoints[:16],
+            unvisited_endpoints[:10],
             max_string=220,
-            max_items=16,
+            max_items=10,
         ),
         "discovered_endpoint_count": len(state.discovered_endpoints),
         "visited_endpoint_count": len(set(state.visited_endpoints)),
@@ -564,20 +576,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_items=3,
         ),
         "unreviewed_input_units": _bounded_json_value(
-            unreviewed_applicability_units(state)[:40],
+            unreviewed_applicability_units(state)[:10],
             max_string=200,
-            max_items=40,
+            max_items=10,
         ),
         "input_point_count": len(state.input_points),
         "coverage_gaps": _bounded_json_value(
-            state.coverage_gaps,
-            # Settlement requires one applicability record for each key here.
-            # Truncating this ledger to four rows made the model unable to
-            # satisfy the contract it was given and repeatedly emit a
-            # ``record_state`` turn with no typed records.  Keep the complete
-            # bounded workbench; the per-item strings remain compact.
+            coverage_context,
+            # Settlement is explicitly batched. The model receives the next ten
+            # exact keys; larger frontier sets continue on later record_state turns.
             max_string=200,
-            max_items=40,
+            max_items=10,
         ),
         "applicability_records": _bounded_json_value(
             state.applicability_records[-2:],

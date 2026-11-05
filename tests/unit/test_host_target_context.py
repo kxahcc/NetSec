@@ -495,7 +495,7 @@ def test_current_turn_context_is_bounded_without_losing_identity_fields() -> Non
     assert len(prompt.context_message["content"]) < 25_000
 
 
-def test_coverage_context_lists_every_unit_the_finish_contract_requires() -> None:
+def test_coverage_context_exposes_one_bounded_settlement_batch() -> None:
     units = [
         {
             "endpoint": f"http://target.test/item/{index}.php",
@@ -519,18 +519,18 @@ def test_coverage_context_lists_every_unit_the_finish_contract_requires() -> Non
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["unreviewed_input_units"]) == 12
-    assert len(context["coverage_gaps"]["unreviewed_units"]) == 12
+    assert len(context["unreviewed_input_units"]) == 10
+    assert len(context["coverage_gaps"]["unreviewed_units"]) == 10
     assert {
         (row["endpoint"], row["name"])
         for row in context["coverage_gaps"]["unreviewed_units"]
     } == {
         (f"http://target.test/item/{index}.php", f"p{index}")
-        for index in range(12)
+        for index in range(10)
     }
 
 
-def test_unvisited_endpoint_context_is_complete_until_the_update_batch_cap() -> None:
+def test_unvisited_endpoint_context_is_bounded_to_one_update_batch() -> None:
     endpoints = [
         {"endpoint": f"http://target.test/route/{index}", "method": "GET"}
         for index in range(12)
@@ -543,11 +543,11 @@ def test_unvisited_endpoint_context_is_complete_until_the_update_batch_cap() -> 
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 12
+    assert len(context["discovered_endpoints"]) == 10
     assert context["unvisited_endpoint_count"] == 12
     assert {
         row["endpoint"] for row in context["discovered_endpoints"]
-    } == {row["endpoint"] for row in endpoints}
+    } == {row["endpoint"] for row in endpoints[:10]}
 
 
 def test_unvisited_endpoint_context_exposes_one_full_update_batch() -> None:
@@ -563,7 +563,7 @@ def test_unvisited_endpoint_context_exposes_one_full_update_batch() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 16
+    assert len(context["discovered_endpoints"]) == 10
     assert context["unvisited_endpoint_count"] == 70
 
 

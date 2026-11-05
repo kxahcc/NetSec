@@ -93,6 +93,11 @@ _MAX_MODEL_CONTRACT_REPAIRS = 3
 _MAX_TOTAL_MODEL_CONTRACT_REPAIRS = 12
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
+# Coverage settlement is intentionally smaller than the general update cap.
+# One live run asked for 25 applicability rows plus 16 surface reviews in one
+# response; the provider returned only summary counts, no typed arrays, and the
+# same no-progress repair repeated until the session failed.
+_MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 48
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 2_000
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
@@ -1932,9 +1937,25 @@ def _contract_repair_correction(error: str) -> str:
         return (
             "No typed coverage fact changed, so the turn cannot make progress. Do not repeat "
             "applicability records for units not present in coverage_gaps.unreviewed_units. "
-            "If unreviewed_units is empty but discovered endpoints remain, copy up to 16 exact "
+            "Emit at most 10 actual records in one turn; never emit count-only summary fields. "
+            "If more work remains, record another batch on a later record_state turn. If "
+            "unreviewed_units is empty but discovered endpoints remain, copy up to 10 exact "
             "endpoint/method objects from context.discovered_endpoints into "
             "surface_review_records, with disposition, an observed basis list, and a reason."
+        )
+    if error.startswith("record_state_summary_without_records"):
+        return (
+            "record_state requires the actual typed arrays, not applicability_update_count or "
+            "surface_review_update_count summary fields. Emit at most 10 complete "
+            "applicability_records or surface_review_records from the current_target_state "
+            "frontier; split larger sets across later record_state turns."
+        )
+    if error.startswith("too_many_applicability_records_in_one_turn") or error.startswith(
+        "too_many_surface_review_records_in_one_turn"
+    ):
+        return (
+            "A record_state turn accepts at most 10 coverage records in one array. Persist "
+            "the first 10 complete records now; later turns will expose the next frontier."
         )
     if error.startswith("contract_repair_without_tools_forbids_tool_actions"):
         return (
@@ -3951,6 +3972,24 @@ def validate_agent_decision_turn(
     input_unit_updates = list(turn.get("input_unit_updates") or ())
     surface_endpoint_updates = list(turn.get("surface_endpoint_updates") or ())
     surface_review_updates = list(turn.get("surface_review_records") or ())
+    if decision == "record_state" and any(
+        _non_negative_int(turn.get(key)) > 0
+        for key in (
+            "applicability_update_count",
+            "surface_review_update_count",
+            "input_unit_update_count",
+            "surface_endpoint_update_count",
+        )
+    ) and not any(
+        isinstance(turn.get(key), list) and bool(turn.get(key))
+        for key in (
+            "applicability_records",
+            "surface_review_records",
+            "input_unit_updates",
+            "surface_endpoint_updates",
+        )
+    ):
+        raise ValueError("record_state_summary_without_records")
     if decision == "record_state":
         non_coverage_fields = tuple(
             key
@@ -4016,6 +4055,20 @@ def validate_agent_decision_turn(
         )
     ):
         raise ValueError("too_many_state_updates_in_one_turn")
+    raw_applicability_updates = turn.get("applicability_records")
+    applicability_update_count = (
+        len(raw_applicability_updates)
+        if isinstance(raw_applicability_updates, list)
+        else 0
+    )
+    if applicability_update_count > _MAX_COVERAGE_RECORDS_PER_TURN:
+        raise ValueError(
+            f"too_many_applicability_records_in_one_turn:{applicability_update_count}"
+        )
+    if len(surface_review_updates) > _MAX_COVERAGE_RECORDS_PER_TURN:
+        raise ValueError(
+            f"too_many_surface_review_records_in_one_turn:{len(surface_review_updates)}"
+        )
     for index, row in enumerate(hypothesis_updates):
         if not isinstance(row, Mapping):
             raise ValueError(
