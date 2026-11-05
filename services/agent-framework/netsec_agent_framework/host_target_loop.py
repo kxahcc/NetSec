@@ -2021,13 +2021,6 @@ def _contract_repair_correction(error: str) -> str:
             "applicability_records or surface_review_records from the current_target_state "
             "frontier; split larger sets across later record_state turns."
         )
-    if error.startswith("too_many_applicability_records_in_one_turn") or error.startswith(
-        "too_many_surface_review_records_in_one_turn"
-    ):
-        return (
-            "A record_state turn accepts at most 10 coverage records in one array. Persist "
-            "the first 10 complete records now; later turns will expose the next frontier."
-        )
     if error.startswith("contract_repair_without_tools_forbids_tool_actions"):
         return (
             "This is a tool-free contract repair turn. Do not return execute_tools or "
@@ -4132,13 +4125,26 @@ def validate_agent_decision_turn(
         if isinstance(raw_applicability_updates, list)
         else 0
     )
-    if applicability_update_count > _MAX_COVERAGE_RECORDS_PER_TURN:
-        raise ValueError(
-            f"too_many_applicability_records_in_one_turn:{applicability_update_count}"
-        )
-    if len(surface_review_updates) > _MAX_COVERAGE_RECORDS_PER_TURN:
-        raise ValueError(
-            f"too_many_surface_review_records_in_one_turn:{len(surface_review_updates)}"
+    applicability_omitted = max(
+        0, applicability_update_count - _MAX_COVERAGE_RECORDS_PER_TURN
+    )
+    surface_review_omitted = max(
+        0, len(surface_review_updates) - _MAX_COVERAGE_RECORDS_PER_TURN
+    )
+    if applicability_omitted or surface_review_omitted:
+        update.memory.append(
+            {
+                "kind": "coverage_record_batch_truncated",
+                "applicability_kept": min(
+                    applicability_update_count, _MAX_COVERAGE_RECORDS_PER_TURN
+                ),
+                "applicability_omitted": applicability_omitted,
+                "surface_review_kept": min(
+                    len(surface_review_updates), _MAX_COVERAGE_RECORDS_PER_TURN
+                ),
+                "surface_review_omitted": surface_review_omitted,
+                "instruction": "Continue with the next frontier batch.",
+            }
         )
     for index, row in enumerate(hypothesis_updates):
         if not isinstance(row, Mapping):
@@ -4290,7 +4296,7 @@ def validate_agent_decision_turn(
             for row in update.surface_review_records
             if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
         }
-        for index, raw in enumerate(surface_review_updates[:_MAX_UPDATES_PER_TURN]):
+        for index, raw in enumerate(surface_review_updates[:_MAX_COVERAGE_RECORDS_PER_TURN]):
             if not isinstance(raw, Mapping):
                 continue
             endpoint = _canonical_endpoint(raw.get("endpoint"))
@@ -4334,7 +4340,7 @@ def validate_agent_decision_turn(
             for row in update.applicability_records
             if isinstance(row, dict)
         }
-        for raw in raw_applicability[:_MAX_UPDATES_PER_TURN]:
+        for raw in raw_applicability[:_MAX_COVERAGE_RECORDS_PER_TURN]:
             if not isinstance(raw, Mapping):
                 continue
             endpoint = str(raw.get("endpoint") or "").strip()

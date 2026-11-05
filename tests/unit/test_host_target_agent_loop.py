@@ -1548,24 +1548,35 @@ def test_record_state_rejects_count_only_summary_without_typed_records() -> None
         )
 
 
-def test_record_state_requires_bounded_coverage_batches() -> None:
+def test_record_state_keeps_one_bounded_coverage_batch_and_marks_the_remainder() -> None:
+    endpoints = [
+        {"endpoint": f"http://target.test/item/{index}", "method": "GET"}
+        for index in range(11)
+    ]
     records = [
         {
             "endpoint": f"http://target.test/item/{index}",
             "method": "GET",
-            "location": "query",
-            "name": "id",
-            "classes": ["sqli"],
-            "basis": ["observed input"],
+            "disposition": "tested",
+            "basis": ["GET returned the normal page shell"],
+            "reason": "The endpoint was fetched and reviewed.",
         }
         for index in range(11)
     ]
 
-    with pytest.raises(ValueError, match="too_many_applicability_records"):
-        validate_agent_decision_turn(
-            _state(),
-            {"decision": "record_state", "applicability_records": records},
-        )
+    state, _condition = validate_agent_decision_turn(
+        _state(
+            discovered_endpoints=endpoints,
+            coverage_gaps={"unvisited_endpoint_count": len(endpoints)},
+        ),
+        {"decision": "record_state", "surface_review_records": records},
+    )
+
+    assert len(state.surface_review_records) == 10
+    truncated = next(
+        row for row in state.memory if row.get("kind") == "coverage_record_batch_truncated"
+    )
+    assert truncated["surface_review_omitted"] == 1
 
 
 def test_failed_contract_repair_is_reopened_for_an_explicit_resume() -> None:
