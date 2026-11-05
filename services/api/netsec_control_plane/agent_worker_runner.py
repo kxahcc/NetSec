@@ -3690,7 +3690,7 @@ def _run_claimed_task_impl(
                     next_action=final_next_action,
                     evidence_judgements=normalized["evidence_judgements"],
                     failure_attribution={
-                        **normalized["failure_attribution"],
+                        **(normalized.get("failure_attribution") or {}),
                         "auto_retry": True,
                         "contract_failure_count": contract_retry["attempt"],
                         "contract_missing": contract_retry["missing_contract_hint"],
@@ -3768,7 +3768,7 @@ def _run_claimed_task_impl(
                 summary=final_summary,
                 next_action=final_next_action,
                 evidence_judgements=normalized["evidence_judgements"],
-                failure_attribution=normalized["failure_attribution"],
+                failure_attribution=normalized.get("failure_attribution") or {},
                 repair_actions=normalized["repair_actions"],
                 update_task=True,
                 release_lease=True,
