@@ -525,9 +525,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "terminal_obligation_count": obligations["terminal_count"],
         "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:4],
         "discovered_endpoints": _bounded_json_value(
-            unvisited_surface_endpoints(state),
-            max_string=180,
-            max_items=4,
+            unvisited_surface_endpoints(state)[:128],
+            max_string=220,
+            max_items=128,
         ),
         "discovered_endpoint_count": len(state.discovered_endpoints),
         "visited_endpoint_count": len(set(state.visited_endpoints)),

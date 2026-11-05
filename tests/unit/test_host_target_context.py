@@ -523,6 +523,21 @@ def test_coverage_context_lists_every_unit_the_finish_contract_requires() -> Non
     }
 
 
+def test_unvisited_endpoint_context_is_complete_until_the_bounded_cap() -> None:
+    endpoints = [
+        {"endpoint": f"http://target.test/route/{index}", "method": "GET"}
+        for index in range(20)
+    ]
+    prompt = HostTargetPromptAssembler()(_state(discovered_endpoints=endpoints))
+    context = json.loads(prompt.context_message["content"])
+
+    assert len(context["discovered_endpoints"]) == 20
+    assert context["unvisited_endpoint_count"] == 20
+    assert {
+        row["endpoint"] for row in context["discovered_endpoints"]
+    } == {row["endpoint"] for row in endpoints}
+
+
 def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() -> None:
     transcript = [
         {
