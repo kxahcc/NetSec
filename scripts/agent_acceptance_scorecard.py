@@ -621,13 +621,22 @@ def evaluate_scorecard(
         True,
         "" if metrics.get("export_consistent") else "CSV/Markdown 导出与报告投影不一致",
     )
+    finding_class_unstated = metrics.get(
+        "judgement_ledger_finding_class_unstated_count"
+    )
+    if finding_class_unstated is None:
+        # Older reports predate the finding-only reading.  Keep their value
+        # visible rather than silently declaring the historical warning gone.
+        finding_class_unstated = _keyed_int_metric(
+            metrics.get("judgement_ledger_missing_reasons")
+        ).get("class_unstated", 0)
     exact_zero(
         "G03",
         "G",
-        "未分类 judgement",
-        _keyed_int_metric(metrics.get("judgement_ledger_missing_reasons")).get("class_unstated", 0),
+        "未分类 finding judgement",
+        finding_class_unstated,
         blocking=False,
-        diagnosis="存在 class_unstated judgement",
+        diagnosis="存在没有漏洞类别的 finding judgement",
     )
     minimum(
         "H01",

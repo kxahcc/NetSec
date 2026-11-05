@@ -843,6 +843,50 @@ def test_worker_telemetry_clamps_turn_index_before_the_first_turn() -> None:
     assert http.posts[-1][1]["turn_index"] == 1
 
 
+def test_budget_settlement_latch_is_written_to_the_persistent_task_metadata() -> None:
+    class _RecordingHttp:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {}
+
+    http = _RecordingHttp()
+    config = agent_worker_runner_module.AgentWorkerRunnerConfig(
+        control_plane_url="http://testserver",
+        engagement_id="eng-budget-settlement",
+        actor_id="agent_worker_test",
+    )
+    metadata = {
+        "token_budget_finalization_started": True,
+        "token_budget_reserve_tokens": 9000,
+        "budget_finalization_per_run_token_budget": 90000,
+        "budget_finalization_engagement_uncached_remaining": 12000,
+        "budget_finalization_reason": "token_budget_reserve",
+    }
+    agent_worker_runner_module._post_tool_loop_turn(
+        http,
+        config,
+        task_path="/engagements/eng-budget-settlement/agent-runtime/tasks/task-1",
+        task={"task_id": "task-1", "metadata": metadata},
+        lease_id="lease-1",
+        worker_id="worker-1",
+        holder_id="holder-1",
+        execution_id="exec-1",
+        turn_index=1,
+        llm_message={"role": "assistant", "content": "finalizing"},
+        status="running",
+        summary="finalizing",
+        next_action="submit the final contract",
+        update_task=False,
+        release_lease=False,
+    )
+
+    persisted_slice = http.posts[-1][1]["metadata"]["task_metadata_slice"]
+    assert persisted_slice == metadata
+
+
 def test_model_call_event_carries_prompt_prefix_diagnostics() -> None:
     """The cache-prefix fingerprint must reach the persisted model-call record,
     which is what R1 uses to attribute cache misses offline."""

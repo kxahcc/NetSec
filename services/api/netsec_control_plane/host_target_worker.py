@@ -30,6 +30,7 @@ from netsec_agent_framework.host_target_loop import (
     HostTargetLoopResult,
     HostTargetLoopRunner,
     HostTargetLoopState,
+    reopen_host_settlement_after_budget_raise,
 )
 from netsec_agent_framework.tool_gateway import (
     ExecutionCancellation,
@@ -317,6 +318,7 @@ def run_host_target_session(
         if isinstance(envelope.get("budget"), Mapping)
         else {}
     )
+    previous_budget = dict(state.budget)
     if envelope_budget:
         state.budget = {
             **state.budget,
@@ -362,6 +364,7 @@ def run_host_target_session(
         state.budget.get("max_tool_calls"),
         (envelope_budget or {}).get("max_tool_calls"),
     )
+    reopen_host_settlement_after_budget_raise(state, previous_budget)
     cancellation = getattr(runtime, "_native_tool_cancellation", None)
     if not isinstance(cancellation, ExecutionCancellation):
         cancellation = ExecutionCancellation()

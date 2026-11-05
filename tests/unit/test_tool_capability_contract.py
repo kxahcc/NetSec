@@ -106,6 +106,15 @@ def test_search_index_and_builtin_contracts_expose_equipment_semantics() -> None
             "mutates_target_state": False,
             "repeatable": True,
             "auth_requirement": "optional",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "reason": {"type": "string"},
+                    "url": {"type": "string"},
+                    "script": {"type": "string"},
+                },
+                "required": ["reason", "url"],
+            },
         }
     )
 
@@ -113,6 +122,9 @@ def test_search_index_and_builtin_contracts_expose_equipment_semantics() -> None
     assert row["preconditions"] == ["browser_runtime"]
     assert row["evidence_shapes"] == ["browser_execution"]
     assert row["auth_requirement"] == "optional"
+    assert row["required_arguments"] == ["reason", "url"]
+    assert row["argument_keys"] == ["reason", "url", "script"]
+    assert row["execute_with"] == "tool_call"
     assert _builtin_capability_contract("skill_search")[0] == ("skill.discover",)
     assert _builtin_capability_contract("knowledge_search")[0] == ("knowledge.search",)
     assert _builtin_capability_contract("interaction_poll")[0] == ("callback.observe",)

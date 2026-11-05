@@ -1060,6 +1060,17 @@ class HostTargetLoopRunner:
         if not bool(state.budget.get("settlement_mode")):
             state.budget["settlement_mode"] = True
             state.budget["max_settlement_turns"] = self.max_settlement_turns
+            state.budget["settlement_phase_before"] = state.phase_label or "prove"
+            state.budget["settlement_basis_per_run_token_budget"] = (
+                _non_negative_int(state.budget.get("per_run_token_budget"))
+            )
+            state.budget["settlement_basis_max_turns"] = proof_limit
+            state.budget["settlement_basis_engagement_uncached_remaining"] = (
+                _non_negative_int(
+                    state.budget.get("engagement_uncached_remaining")
+                    or state.budget.get("claim_uncached_remaining")
+                )
+            )
             state.budget["settlement_token_reserve"] = max(
                 _settlement_budget_reserve(
                     _non_negative_int(state.budget.get("per_run_token_budget"))
@@ -1074,6 +1085,9 @@ class HostTargetLoopRunner:
         if bool(state.budget.get("proof_budget_handoff_done")):
             return
         state.budget["proof_budget_handoff_turn"] = proof_limit
+        state.budget["proof_budget_handoff_reason"] = (
+            reason or "proof_turn_budget_exhausted"
+        )
         # Proof and closure are different jobs.  Keeping the full proof-loop
         # transcript made models repeat execute_tools from an outdated action
         # pattern even after provider tools were removed.  Typed target state,
@@ -1311,6 +1325,96 @@ def _settlement_budget_reserve(token_budget: int) -> int:
         max(512, int(token_budget * 0.10)),
         max(1, token_budget // 3),
     )
+
+
+def reopen_host_settlement_after_budget_raise(
+    state: HostTargetLoopState,
+    previous_budget: Mapping[str, Any],
+) -> str:
+    """Reopen proof only when an operator raised the budget that closed it.
+
+    Settlement is a one-way boundary for ordinary checkpoint resume; otherwise
+    an interrupted final turn could silently turn back into unbounded probing.
+    An explicit budget increase is different: the operator has supplied the
+    resource that was missing, so the same target session may continue.  The
+    comparison is against both the immediately previous envelope value and the
+    value recorded at settlement time.
+    """
+
+    if not bool(state.budget.get("settlement_mode")):
+        return ""
+    token_budget = _non_negative_int(state.budget.get("per_run_token_budget"))
+    previous_token_budget = _non_negative_int(previous_budget.get("per_run_token_budget"))
+    recorded_token_budget = _non_negative_int(
+        state.budget.get("settlement_basis_per_run_token_budget")
+    )
+    token_raised = token_budget > max(previous_token_budget, recorded_token_budget)
+    max_turns = _non_negative_int(state.budget.get("max_turns"))
+    previous_max_turns = _non_negative_int(previous_budget.get("max_turns"))
+    recorded_max_turns = _non_negative_int(
+        state.budget.get("settlement_basis_max_turns")
+    )
+    turns_raised = max_turns > max(previous_max_turns, recorded_max_turns)
+    remaining_key = next(
+        (
+            key
+            for key in ("claim_uncached_remaining", "engagement_uncached_remaining")
+            if key in state.budget
+        ),
+        "",
+    )
+    remaining_raised = False
+    if remaining_key:
+        remaining = _non_negative_int(state.budget.get(remaining_key))
+        previous_remaining = _non_negative_int(previous_budget.get(remaining_key))
+        recorded_remaining = _non_negative_int(
+            state.budget.get("settlement_basis_engagement_uncached_remaining")
+        )
+        remaining_raised = remaining > max(previous_remaining, recorded_remaining)
+    handoff_reason = str(state.budget.get("proof_budget_handoff_reason") or "")
+    if handoff_reason == "proof_turn_budget_exhausted":
+        reopen_reason = "proof_turn_budget_increased" if turns_raised else ""
+    elif handoff_reason == "engagement_uncached_budget_reserve":
+        reopen_reason = (
+            "engagement_uncached_budget_increased" if remaining_raised else ""
+        )
+    else:
+        reopen_reason = (
+            "per_run_token_budget_increased"
+            if token_raised
+            else (
+                "engagement_uncached_budget_increased"
+                if remaining_raised
+                else ("proof_turn_budget_increased" if turns_raised else "")
+            )
+        )
+    if not reopen_reason:
+        return ""
+    previous_phase = str(state.budget.get("settlement_phase_before") or "prove")
+    for key in (
+        "settlement_mode",
+        "max_settlement_turns",
+        "settlement_token_reserve",
+        "proof_budget_handoff_done",
+        "proof_budget_handoff_turn",
+        "proof_budget_handoff_reason",
+        "settlement_phase_before",
+        "settlement_basis_per_run_token_budget",
+        "settlement_basis_max_turns",
+        "settlement_basis_engagement_uncached_remaining",
+    ):
+        state.budget.pop(key, None)
+    state.budget["settlement_reopened_reason"] = reopen_reason
+    state.loop_condition = ""
+    state.pending_tool_calls = []
+    state.phase_label = previous_phase
+    state.context_metrics.append(
+        {
+            "kind": "settlement_reopened_by_budget_raise",
+            "reason": reopen_reason,
+        }
+    )
+    return reopen_reason
 
 
 def _merge_target_observations(

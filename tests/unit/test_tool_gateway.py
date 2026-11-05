@@ -19,6 +19,7 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolRuntimeCallableGateway,
     canonical_external_mcp_resource_uri,
     normalize_tool_runtime_result,
+    normalize_registered_json_arguments,
     validate_tool_arguments,
 )
 
@@ -130,6 +131,35 @@ def test_gateway_rejects_invalid_arguments_before_calling_the_executor() -> None
     assert result.error == "tool_arguments_invalid"
     assert calls == []
     assert gateway.calls[0]["status"] == "invalid_arguments"
+
+
+def test_registered_json_text_accepts_a_structured_model_argument() -> None:
+    arguments = {
+        "reason": "prove that the reflected handler executes in the browser",
+        "url": "http://target.test/xss?name=<script>alert(1)</script>",
+        "script": {
+            "check_dialogs": True,
+            "marker": "alert(1)",
+            "capture_dom": True,
+        },
+    }
+
+    normalized = normalize_registered_json_arguments(
+        tool_id="browser_verify",
+        arguments=arguments,
+        registry=REGISTRY,
+    )
+
+    assert isinstance(normalized["script"], str)
+    assert json.loads(normalized["script"]) == arguments["script"]
+    assert validate_tool_arguments(
+        tool_id="browser_verify",
+        arguments=normalized,
+        registry=REGISTRY,
+    ) == {}
+    # The original caller payload is not mutated and non-JSON-text fields keep
+    # their provider type.
+    assert isinstance(arguments["script"], dict)
 
 
 def test_gateway_turns_unknown_and_broken_tools_into_recoverable_observations() -> None:

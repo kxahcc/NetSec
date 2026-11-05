@@ -22,6 +22,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     build_host_target_agent_loop_graph_spec,
     open_obligation_ids,
+    reopen_host_settlement_after_budget_raise,
     unresolved_coverage_requirements,
     unreviewed_applicability_units,
     unvisited_surface_endpoints,
@@ -1569,6 +1570,55 @@ def test_budget_handoff_does_not_hide_an_actual_hard_stop() -> None:
     )
 
     assert runner._route_to_next_turn(state) == "budget_exhausted"
+
+
+def test_host_settlement_reopens_only_when_its_budget_is_raised() -> None:
+    state = _state(
+        phase_label="validate",
+        budget={
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 48,
+            "proof_budget_handoff_reason": "token_budget_reserve",
+            "settlement_phase_before": "validate",
+            "settlement_basis_per_run_token_budget": 100_000,
+            "settlement_basis_max_turns": 48,
+            "per_run_token_budget": 100_000,
+            "max_turns": 48,
+        },
+    )
+    old_budget = dict(state.budget)
+
+    assert reopen_host_settlement_after_budget_raise(state, old_budget) == ""
+    assert state.budget["settlement_mode"] is True
+
+    state.budget["per_run_token_budget"] = 140_000
+    assert (
+        reopen_host_settlement_after_budget_raise(state, old_budget)
+        == "per_run_token_budget_increased"
+    )
+    assert "settlement_mode" not in state.budget
+    assert "proof_budget_handoff_done" not in state.budget
+    assert state.phase_label == "validate"
+    assert state.context_metrics[-1]["kind"] == "settlement_reopened_by_budget_raise"
+
+
+def test_host_settlement_stays_closed_when_a_different_budget_changes() -> None:
+    state = _state(
+        budget={
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_reason": "proof_turn_budget_exhausted",
+            "settlement_basis_per_run_token_budget": 100_000,
+            "settlement_basis_max_turns": 48,
+            "per_run_token_budget": 140_000,
+            "max_turns": 48,
+        },
+    )
+    previous = {**state.budget, "per_run_token_budget": 100_000}
+
+    assert reopen_host_settlement_after_budget_raise(state, previous) == ""
+    assert state.budget["settlement_mode"] is True
 
 
 def test_no_tool_contract_repair_rejects_tool_actions_even_if_provider_surfaces_one() -> None:

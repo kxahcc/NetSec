@@ -265,6 +265,43 @@ def test_a_row_without_a_class_says_class_unstated() -> None:
     assert "class_unstated" in record.missing, record.missing
 
 
+def test_unclassified_observations_do_not_count_as_unclassified_findings() -> None:
+    from netsec_control_plane.judgement_ledger import ledger_from_events, summarize
+
+    events = (
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "claim_kind": "observation",
+                            "channel_id": "surface-1",
+                            "status": "accepted",
+                            "evidence": ["ev_tool_1"],
+                            "reason": "the endpoint answered",
+                        },
+                        {
+                            "claim_kind": "finding",
+                            "claim_id": "finding-without-class",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_1"],
+                            "reason": "the class still needs to be stated",
+                        },
+                    ]
+                }
+            },
+        ),
+    )
+    summary = summarize(ledger_from_events(events))
+
+    assert summary["missing_reasons"]["class_unstated"] == 2
+    assert summary["finding_class_unstated_count"] == 1, (
+        "a valid surface observation is not a malformed vulnerability finding; "
+        "only the finding row should fail the finding-class quality gate"
+    )
+
+
 def test_a_verdict_without_a_reason_says_reason_unstated() -> None:
     """F62 (AS-2): the judge's verdict is on the record but nobody wrote why.
 

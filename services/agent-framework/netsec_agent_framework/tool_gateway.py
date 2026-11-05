@@ -243,6 +243,46 @@ def validate_tool_arguments(
     }
 
 
+def normalize_registered_json_arguments(
+    *,
+    tool_id: str,
+    arguments: dict[str, Any],
+    registry: ToolRegistry,
+) -> dict[str, Any]:
+    """Canonicalize structured values for registry fields declared as JSON text.
+
+    Several CLI adapters expose a JSON payload through one string argument.  A
+    provider may reasonably emit that payload as an object or array; rejecting
+    it as ``expected string`` wastes a tool turn even though no semantic fact is
+    missing.  Only fields whose registry semantic type says ``json`` and whose
+    provider-facing schema is a string are serialized.  Native object/array
+    schemas and every unrelated field keep their original type.
+    """
+
+    schema = registry.parameters_schema(tool_id)
+    properties = schema.get("properties") if isinstance(schema, dict) else {}
+    if not isinstance(properties, dict):
+        return arguments
+    normalized = dict(arguments)
+    for name, value in arguments.items():
+        property_schema = properties.get(name)
+        if not isinstance(property_schema, dict):
+            continue
+        semantic_type = str(property_schema.get("x-semantic-type") or "")
+        if (
+            str(property_schema.get("type") or "") == "string"
+            and "json" in semantic_type.lower()
+            and isinstance(value, (dict, list))
+        ):
+            normalized[name] = json.dumps(
+                value,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+    return normalized
+
+
 def normalize_tool_runtime_result(
     result: Any,
     *,
@@ -385,6 +425,12 @@ class ToolRuntimeCallableGateway:
     def execute(self, tool_id: str, arguments: dict[str, Any]) -> ToolGatewayResult:
         started = time.perf_counter()
         self.last_runtime_result = None
+        if self.registry is not None and self.registry.has(tool_id):
+            arguments = normalize_registered_json_arguments(
+                tool_id=tool_id,
+                arguments=arguments,
+                registry=self.registry,
+            )
         suppressed = self.policy_tracker.suppression_for(
             tool_id=tool_id,
             arguments=arguments,

@@ -18,6 +18,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _apply_subagent_budget_to_config,
     _apply_subagent_token_budget,
     _build_parent_context,
+    _budget_finalization_reopen_reason,
     _budget_finalization_tools,
     _engagement_uncached_remaining_from_envelope,
     _enforce_fingerprint_cve_step,
@@ -513,6 +514,37 @@ def test_settlement_token_reserve_keeps_a_bounded_final_tail() -> None:
     assert _settlement_token_reserve(1_000) == 333
     assert _settlement_token_reserve(50_000) == 5_000
     assert _settlement_token_reserve(2_000_000) == 64_000
+
+
+def test_budget_finalization_reopens_only_after_the_exhausted_budget_is_raised() -> None:
+    metadata = {
+        "token_budget_finalization_started": True,
+        "budget_finalization_per_run_token_budget": 100_000,
+        "budget_finalization_engagement_uncached_remaining": 20_000,
+    }
+
+    assert _budget_finalization_reopen_reason(
+        metadata,
+        token_budget=100_000,
+        engagement_uncached_remaining=20_000,
+    ) == ""
+    assert _budget_finalization_reopen_reason(
+        metadata,
+        token_budget=120_000,
+        engagement_uncached_remaining=20_000,
+    ) == "per_run_token_budget_increased"
+    assert _budget_finalization_reopen_reason(
+        metadata,
+        token_budget=100_000,
+        engagement_uncached_remaining=30_000,
+    ) == "engagement_uncached_budget_increased"
+    # Historical settlement records have no basis.  They remain closed rather
+    # than guessing that some unrelated budget change authorizes new probes.
+    assert _budget_finalization_reopen_reason(
+        {"token_budget_finalization_started": True},
+        token_budget=120_000,
+        engagement_uncached_remaining=30_000,
+    ) == ""
 
 
 def test_subagent_finalization_keeps_only_agent_finish() -> None:

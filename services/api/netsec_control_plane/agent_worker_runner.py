@@ -314,6 +314,55 @@ def _settlement_token_reserve(token_budget: int, *, explicit_subagent: bool = Fa
     )
 
 
+_BUDGET_FINALIZATION_METADATA_KEYS = frozenset(
+    {
+        "token_budget_finalization_started",
+        "token_budget_reserve_tokens",
+        "engagement_uncached_reserve_tokens",
+        "budget_finalization_reason",
+        "budget_finalization_per_run_token_budget",
+        "budget_finalization_engagement_uncached_remaining",
+        "budget_finalization_reopened_at",
+        "budget_finalization_reopen_reason",
+    }
+)
+
+
+def _budget_finalization_reopen_reason(
+    metadata: Mapping[str, Any],
+    *,
+    token_budget: int,
+    engagement_uncached_remaining: int | None,
+) -> str:
+    """Return why an operator budget increase may reopen proof work.
+
+    Settlement is sticky across claims so a failed final contract cannot turn
+    back into a new probe loop.  It is not permanent: when the operator raises
+    the exact budget that forced settlement, the next claim must resume the
+    same task.  Older records without a budget basis stay settled (fail safe).
+    """
+
+    if not bool(metadata.get("token_budget_finalization_started")):
+        return ""
+    previous_token_budget = safe_int(
+        metadata.get("budget_finalization_per_run_token_budget"),
+        default=-1,
+    )
+    if previous_token_budget >= 0 and token_budget > previous_token_budget:
+        return "per_run_token_budget_increased"
+    previous_engagement_remaining = safe_int(
+        metadata.get("budget_finalization_engagement_uncached_remaining"),
+        default=-1,
+    )
+    if (
+        engagement_uncached_remaining is not None
+        and previous_engagement_remaining >= 0
+        and engagement_uncached_remaining > previous_engagement_remaining
+    ):
+        return "engagement_uncached_budget_increased"
+    return ""
+
+
 def _budget_finalization_message() -> dict[str, Any]:
     return {
         "role": "user",
@@ -1931,6 +1980,10 @@ def _run_claimed_task_impl(
         provider_meta,
         subagent_budget_ttl,
     ) = _claim_task_and_resolve_provider(client, config, runner_id, task, trace)
+    claim_token_budget = safe_int(
+        provider_meta.get("per_run_token_budget"),
+        default=0,
+    )
     if subagent_budget_ttl > 0:
         deadline_epoch = _safe_float(claimed_metadata.get("subagent_budget_deadline_epoch"), default=0.0)
         if not deadline_epoch:
@@ -2200,10 +2253,37 @@ def _run_claimed_task_impl(
     total_tool_seconds = 0.0
     total_envelopes = 0
     total_llm_tokens = 0
-    token_budget_finalization_started = bool(
-        (task.get("metadata") or {}).get("token_budget_finalization_started")
+    # What this claim has spent in the part of the usage a prompt cache cannot
+    # discount, so the engagement-wide cap can be enforced from inside the loop.
+    engagement_uncached_tokens = 0
+    # ``None`` means the platform published no number for this claim: no cap is
+    # armed, or the reading was unavailable.  Never read that as zero.
+    engagement_uncached_remaining = _engagement_uncached_remaining_from_envelope(envelope)
+    task_metadata_at_claim = (
+        task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     )
-    if token_budget_finalization_started:
+    token_budget_finalization_started = bool(
+        task_metadata_at_claim.get("token_budget_finalization_started")
+    )
+    finalization_reopen_reason = _budget_finalization_reopen_reason(
+        task_metadata_at_claim,
+        token_budget=claim_token_budget,
+        engagement_uncached_remaining=engagement_uncached_remaining,
+    )
+    if finalization_reopen_reason:
+        # The previous claim had entered settlement, but the operator has now
+        # raised the exact budget that caused it.  Clear the sticky latch so
+        # this same task can continue; the new budget will create a new
+        # settlement baseline later if it is spent.
+        token_budget_finalization_started = False
+        task_metadata_at_claim["token_budget_finalization_started"] = False
+        task_metadata_at_claim["budget_finalization_reopen_reason"] = (
+            finalization_reopen_reason
+        )
+        task_metadata_at_claim["budget_finalization_reopened_at"] = (
+            datetime.now(timezone.utc).isoformat()
+        )
+    elif token_budget_finalization_started:
         # A prior claim reached the reserve and needs a final contract.  Keep
         # that state across the claim boundary instead of letting the new claim
         # reopen the proof loop with a fresh tool batch.
@@ -2213,12 +2293,6 @@ def _run_claimed_task_impl(
         )
         messages = _sanitize_tool_message_pairs(messages)
         messages.append(_budget_finalization_message())
-    # What this claim has spent in the part of the usage a prompt cache cannot
-    # discount, so the engagement-wide cap can be enforced from inside the loop.
-    engagement_uncached_tokens = 0
-    # ``None`` means the platform published no number for this claim: no cap is
-    # armed, or the reading was unavailable.  Never read that as zero.
-    engagement_uncached_remaining = _engagement_uncached_remaining_from_envelope(envelope)
     turns_since_progress = 0
     # evidence id -> recorded artifact, accumulated as tool batches run, so
     # the final judgement can be replayed against the artifact it cites.
@@ -2699,6 +2773,14 @@ def _run_claimed_task_impl(
             token_budget,
             explicit_subagent=explicit_subagent,
         )
+        if token_budget > 0:
+            # A percentage alone is not enough when the current prompt is
+            # already large.  Reserve at least one full estimated request, but
+            # never more than a third of this claim's allowance.
+            token_reserve = min(
+                max(1, token_budget // 3),
+                max(token_reserve, estimated_request_tokens),
+            )
         engagement_reserve = (
             _settlement_token_reserve(
                 int(engagement_uncached_remaining),
@@ -2744,6 +2826,14 @@ def _run_claimed_task_impl(
                     "token_budget_finalization_started": True,
                     "token_budget_reserve_tokens": token_reserve,
                     "engagement_uncached_reserve_tokens": engagement_reserve,
+                    "budget_finalization_per_run_token_budget": token_budget,
+                    "budget_finalization_engagement_uncached_remaining": (
+                        engagement_uncached_remaining
+                        if engagement_uncached_remaining is not None
+                        else -1
+                    ),
+                    "budget_finalization_reopened_at": "",
+                    "budget_finalization_reopen_reason": "",
                     "budget_finalization_reason": (
                         "engagement_uncached_budget_reserve"
                         if proof_engagement_exceeded
@@ -7267,7 +7357,13 @@ def _post_tool_loop_turn(
                 "task_metadata_slice": {
                     key: value
                     for key, value in ((task.get("metadata") or {}).items())
-                    if key in {"playbook_id", "playbook_step_index", "model_hint"}
+                    if key
+                    in {
+                        "playbook_id",
+                        "playbook_step_index",
+                        "model_hint",
+                        *_BUDGET_FINALIZATION_METADATA_KEYS,
+                    }
                 },
                 "knowledge_retrieval_guard": (
                     dict((task.get("metadata") or {}).get("knowledge_retrieval_guard") or {})

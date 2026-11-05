@@ -36,6 +36,12 @@ def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
                 return text[:200]
         return ""
 
+    input_schema = row.get("input_schema")
+    input_schema = input_schema if isinstance(input_schema, dict) else {}
+    properties = input_schema.get("properties")
+    properties = properties if isinstance(properties, dict) else {}
+    required = input_schema.get("required")
+    required = [str(item) for item in required] if isinstance(required, list) else []
     return {
         "tool_id": str(row.get("tool_id") or ""),
         "title": _line(row.get("title"), row.get("tool_id")),
@@ -56,6 +62,13 @@ def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
         ),
         "availability": str(row.get("availability") or ""),
         "missing_reason": str(row.get("missing_reason") or ""),
+        # A compact call contract: enough to know whether the capability is
+        # plausibly applicable, without re-inflating the full schema.  Exact
+        # types still come from tool_detail; this prevents a model from
+        # stopping after search merely because the call shape was absent.
+        "required_arguments": required,
+        "argument_keys": list(properties)[:32],
+        "execute_with": "tool_call",
         # Where to read the arguments before calling it.
         "schema": "tool_detail",
     }
@@ -1183,6 +1196,19 @@ class _ToolInspectionMixin:
                 "type": "tool_search_result",
                 "query": query,
                 "results": results,
+                "execution_contract": {
+                    "detail": {"tool_id": "<selected tool_id>", "via": "tool_detail"},
+                    "execute": {
+                        "via": "tool_call",
+                        "tool_id": "<selected tool_id>",
+                        "arguments": "<object from tool_detail>",
+                    },
+                    "rule": (
+                        "If a result matches the active hypothesis, inspect it and execute it "
+                        "when its preconditions are satisfied; otherwise state the concrete "
+                        "mismatch instead of silently abandoning the discovered capability."
+                    ),
+                },
                 "external_mcp_server_count": len(catalog.get("external_mcp_servers") or []),
                 "catalog_warnings": catalog.get("warnings") or [],
             }

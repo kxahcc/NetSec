@@ -2487,6 +2487,17 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         "finding_claim_count": kind_counts.get(CLAIM_KIND_FINDING, 0),
         "observation_claim_count": kind_counts.get(CLAIM_KIND_OBSERVATION, 0),
         "coverage_claim_count": kind_counts.get(CLAIM_KIND_COVERAGE, 0),
+        # A finding without a class cannot be accepted or published.  An
+        # observation/coverage row without a class is legitimate: it records
+        # that something exists, not that a vulnerability mechanism was proved.
+        # Keep this separate from the all-record missing counter so quality
+        # gates do not turn a valid observation into a finding defect.
+        "finding_class_unstated_count": sum(
+            1
+            for record in ledger.records.values()
+            if record.claim_kind == CLAIM_KIND_FINDING
+            and not record.claim_class
+        ),
         "accepted_finding_claim_count": sum(
             1 for record in ledger.records.values() if record.accepted_finding
         ),

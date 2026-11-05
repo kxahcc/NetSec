@@ -224,13 +224,19 @@ def test_results_cannot_be_called_complete_when_audit_is_missing(
         "_report_with_full_markdown",
         lambda result, _markdown: result,
     )
+    draft_calls: list[dict] = []
+
+    def _create_draft(_report, **kwargs):
+        draft_calls.append(kwargs)
+        return SimpleNamespace(
+            report_id="reportdoc-results:r1",
+            document_id="reportdoc-results",
+        )
+
     monkeypatch.setattr(
         app_module,
         "_create_persisted_report_draft",
-        lambda _report, **kwargs: SimpleNamespace(
-            report_id="reportdoc-results:r1",
-            document_id="reportdoc-results",
-        ),
+        _create_draft,
     )
     monkeypatch.setattr(
         app_module,
@@ -285,3 +291,8 @@ def test_results_cannot_be_called_complete_when_audit_is_missing(
     assert result["blockers"] == ["report_writer_audit_body_missing"]
     assert emitted[-1] == "agent_runtime.report_writer_deferred"
     assert "agent_runtime.report_writer_completed" not in emitted
+    assert draft_calls and draft_calls[0]["in_place"] is True, (
+        "an automatic model-authored refresh must reuse the open document "
+        "revision; minting a new revision on every writer pass caused r45's "
+        "single project report to accumulate six revisions"
+    )
