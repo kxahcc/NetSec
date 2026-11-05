@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from jsonpath_ng.ext import parse as parse_jsonpath
 
@@ -76,6 +76,17 @@ def read_engagement_resource(
     workspace_root = (workspace_root or Path.cwd()).resolve()
     events = store.list_events(engagement_id)
     index = build_resource_reference_index(store, engagement_id, events=events, workspace_root=workspace_root)
+    requested_uri = request.uri
+    raw_uri = str(requested_uri or "").strip()
+    if raw_uri and not urlparse(raw_uri).scheme:
+        if raw_uri in index.evidence_by_id:
+            request = request.model_copy(
+                update={"uri": f"netsec://evidence/{quote(raw_uri, safe=':')}"}
+            )
+        elif raw_uri in index.envelope_by_id:
+            request = request.model_copy(
+                update={"uri": f"netsec://tool-result-envelope/{quote(raw_uri, safe=':')}"}
+            )
 
     skill_resource = _resolve_skill_resource(request, skill_registry)
     if skill_resource is not None:

@@ -7003,6 +7003,51 @@ def test_control_plane_api_reads_referenced_tool_artifact_slices_and_audits() ->
         assert resource_events[-1]["payload"]["match_count"] == 0
 
 
+def test_bare_evidence_id_resolves_to_its_governed_artifact() -> None:
+    from netsec_control_plane.resource_reader import read_engagement_resource
+    from netsec_v2_contracts import ToolResourceReadMode, ToolResourceReadRequest
+
+    with workspace_temp_dir("bare-evidence-resource-read") as temp_dir:
+        artifact_path = temp_dir / "runtime" / "evidence" / "host" / "evidence-1.txt"
+        artifact_path.parent.mkdir(parents=True)
+        artifact_path.write_text("proof bytes\n", encoding="utf-8")
+        digest = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
+        store = InMemoryControlPlaneStore()
+        engagement = store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-bare-evidence-read-1", root_domains=("example.test",))
+        )
+        evidence = EvidenceReference(
+            evidence_id="evidence-bare-read-1",
+            stage=EvidenceStage.WEB_ASSET,
+            target_binding=TargetBinding(domain="www.example.test"),
+            artifact_uri=str(artifact_path),
+            artifact_hash=f"sha256:{digest}",
+            evidence_type=EvidenceType.RAW_OUTPUT,
+        )
+        store.record_web_assessment(
+            engagement.engagement_id,
+            asset_ids=("asset_www_example_test",),
+            web_surface=WebSurface(urls=("https://www.example.test",)),
+            evidence_refs=(evidence,),
+        )
+
+        response = read_engagement_resource(
+            store,
+            engagement.engagement_id,
+            ToolResourceReadRequest(
+                actor_id="operator",
+                uri="evidence-bare-read-1",
+                mode=ToolResourceReadMode.HEAD,
+                reason="read the evidence by the id shown in target state",
+            ),
+            workspace_root=temp_dir,
+        )
+
+        assert response.status == "ok"
+        assert response.resolved_uri == str(artifact_path)
+        assert "proof bytes" in response.text
+
+
 def test_control_plane_api_reads_virtual_tool_result_envelope_resource() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(
