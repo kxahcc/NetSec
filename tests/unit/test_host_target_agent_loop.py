@@ -1372,7 +1372,7 @@ def test_historical_tool_arguments_are_bounded_after_execution() -> None:
     historical_arguments = assistant["tool_calls"][0]["function"]["arguments"]
     parsed = json.loads(historical_arguments)
     assert assistant["tool_calls"][0]["id"] == "call-large"
-    assert len(historical_arguments) <= 8_000
+    assert len(historical_arguments) <= 2_000
     assert parsed["original_chars"] > 20_000
     assert "truncated_historical_arguments" in parsed
 

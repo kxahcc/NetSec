@@ -278,6 +278,23 @@ def test_content_tools_send_payload_content_not_only_their_status_summary() -> N
     assert "exact sink" in mcp_content["output"]
 
 
+def test_http_probe_transcript_keeps_body_preview_past_the_headers() -> None:
+    message = _tool_transcript_message(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "summary": "H" * 900 + " BODY_MARKER",
+            "request_arguments": {"url": "http://target.test/"},
+            "evidence_refs": ["ev-http"],
+        }
+    )
+
+    content = json.loads(message["content"])
+
+    assert "BODY_MARKER" in content["summary"]
+    assert len(content["summary"]) <= 1_800
+
+
 def test_model_turn_preserves_the_stable_prefix_and_replaces_the_state_tail() -> None:
     calls: list[tuple[dict, ...]] = []
     tool_calls: list[tuple[dict, ...]] = []

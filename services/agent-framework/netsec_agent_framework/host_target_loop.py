@@ -92,7 +92,7 @@ _MAX_MODEL_CONTRACT_REPAIRS = 3
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
 _MAX_CLAIMS_PER_TURN = 48
-_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 8_000
+_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 2_000
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
@@ -132,6 +132,17 @@ _MODEL_OUTPUT_TOOL_LIMITS = {
     "skill_search": 4_000,
     "skill_suggest": 3_000,
     "skill_chain": 3_000,
+}
+_MODEL_SUMMARY_TOOL_LIMITS = {
+    "curl_http_probe": 1_800,
+    "sqlmap_safe_probe": 1_800,
+    "browser_verify": 1_200,
+    "ffuf_content_discovery": 1_200,
+    "httpx_probe": 1_200,
+    "katana_crawl": 1_200,
+    "nuclei_safe_templates": 1_200,
+    "nmap_scan": 1_200,
+    "whatweb_fingerprint": 1_000,
 }
 _TOOL_BATCH_OUTPUT_CHAR_BUDGET = 4_000
 _MIN_TOOL_OUTPUT_CHARS = 400
@@ -1962,12 +1973,18 @@ def _tool_transcript_message(
         result,
         limit_override=output_limit,
     )
+    summary_limit = _MODEL_SUMMARY_TOOL_LIMITS.get(tool_id, 500)
     content = json.dumps(
         redact_secrets({
             "kind": "tool_result",
             "tool_id": tool_id,
             "status": str(result.get("status") or ""),
-            "summary": tool_result_summary(result),
+            # A 500-character network summary is usually consumed by response
+            # headers.  The body then becomes invisible and the model pays an
+            # extra resource_read turn for the same bytes.  Network tools get a
+            # bounded body-bearing preview; non-network tools keep the compact
+            # default.  Their full artifacts remain available for focused reads.
+            "summary": tool_result_summary(result, limit=summary_limit),
             **({"output": model_output} if model_output else {}),
             **(
                 {"output_truncated": True}

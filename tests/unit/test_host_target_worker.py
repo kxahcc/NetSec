@@ -252,6 +252,12 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
     assert host_target_worker._session_turn_limit(state, fallback=8) == 32
 
 
+def test_host_transcript_budget_avoids_frequent_cache_invalidating_compaction() -> None:
+    assert host_target_worker._host_transcript_token_limit(117_964) == 64_000
+    assert host_target_worker._host_transcript_token_limit(24_000) == 13_200
+    assert host_target_worker._host_transcript_token_limit(None) == 32_000
+
+
 def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
     assert host_target_worker._target_session_tool_limit(8, 8) == 256
     assert host_target_worker._target_session_tool_limit(512, 8) == 512

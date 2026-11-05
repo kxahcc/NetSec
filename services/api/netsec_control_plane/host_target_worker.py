@@ -337,6 +337,15 @@ def run_host_target_session(
         state.budget.get("max_turns"),
         fallback=max_turns,
     )
+    if _non_negative_int(state.budget.get("transcript_max_tokens")) <= 0:
+        # Prompt caching is prefix-based.  The old 12K transcript ceiling
+        # compacted every 3-5 Host turns and reset that prefix ten times in a
+        # 48-turn run.  Use a bounded 55% share of the model context, capped at
+        # 64K, so closure/settlement still has room while normal sessions avoid
+        # repeated history rewrites.
+        state.budget["transcript_max_tokens"] = _host_transcript_token_limit(
+            state.budget.get("context_budget_tokens")
+        )
     if "engagement_uncached_remaining" in state.budget:
         state.budget["claim_uncached_baseline"] = (
             _non_negative_int(
@@ -1113,6 +1122,13 @@ def _session_turn_limit(
     except (TypeError, ValueError):
         declared = 0
     return max(1, declared or int(fallback))
+
+
+def _host_transcript_token_limit(context_budget: Any) -> int:
+    """Bound Host history without resetting the provider cache every few turns."""
+
+    budget = _non_negative_int(context_budget)
+    return max(8_000, min(64_000, int(budget * 0.55))) if budget else 32_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
