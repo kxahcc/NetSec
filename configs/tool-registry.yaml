@@ -437,7 +437,7 @@ tools:
     output_parser: json_output_parser
     policy:
       path_allowlist_fields: [load_cookie_jar_path, cookie_jar_save_path]
-    notes: Headless Chromium verification (playwright) for XSS/redirect/webshell/client-side markers. Requires pip install playwright && python -m playwright install chromium.
+    notes: Headless Chromium verification (playwright) for client-side execution and redirect behavior; returns browser evaluations, session cookie flags, bounded token entropy readings and reusable cookies. Requires pip install playwright && python -m playwright install chromium.
 
   - id: browser_challenge_solve
     binary: python3

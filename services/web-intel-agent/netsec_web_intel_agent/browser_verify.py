@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -45,6 +46,48 @@ def _cookie_jar_payload(cookies: list[dict]) -> dict:
         },
         "cookies": [dict(item) for item in cookies],
     }
+
+
+def _value_entropy_bits(value: str) -> float:
+    text = str(value or "")
+    if not text:
+        return 0.0
+    counts = {character: text.count(character) for character in set(text)}
+    length = len(text)
+    per_character = -sum(
+        (count / length) * math.log2(count / length) for count in counts.values()
+    )
+    return round(per_character * length, 2)
+
+
+def _cookie_security_readings(cookies: list[dict]) -> list[dict]:
+    """Expose session-token facts without making a vulnerability verdict."""
+
+    readings: list[dict] = []
+    for item in cookies:
+        name = str(item.get("name") or "")
+        value = str(item.get("value") or "")
+        lowered = name.lower()
+        session_like = bool(value) and (
+            len(value) >= 16
+            or any(token in lowered for token in ("session", "sess", "sid", "auth", "jwt"))
+        )
+        readings.append(
+            {
+                "name": name,
+                "domain": str(item.get("domain") or ""),
+                "path": str(item.get("path") or "/"),
+                "session_like": session_like,
+                "value_length": len(value),
+                "unique_char_count": len(set(value)),
+                "entropy_bits": _value_entropy_bits(value),
+                "secure": bool(item.get("secure", False)),
+                "http_only": bool(item.get("httpOnly", False)),
+                "same_site": str(item.get("sameSite") or ""),
+                "expires": item.get("expires"),
+            }
+        )
+    return readings[:32]
 
 
 def _write_cookie_jar(path: str, cookies: list[dict]) -> str:
@@ -217,10 +260,15 @@ def _run(
                             "value": item.get("value"),
                             "domain": item.get("domain"),
                             "path": item.get("path"),
+                            "expires": item.get("expires"),
+                            "httpOnly": bool(item.get("httpOnly", False)),
+                            "secure": bool(item.get("secure", False)),
+                            "sameSite": item.get("sameSite") or "",
                         }
                         for item in cookies
                     ],
                     "cookie_jar": jar,
+                    "session_readings": _cookie_security_readings(cookies),
                     "evaluations": evaluations[:20],
                 }
             )
@@ -308,10 +356,15 @@ def _run_challenge(
                             "value": item.get("value"),
                             "domain": item.get("domain"),
                             "path": item.get("path"),
+                            "expires": item.get("expires"),
+                            "httpOnly": bool(item.get("httpOnly", False)),
+                            "secure": bool(item.get("secure", False)),
+                            "sameSite": item.get("sameSite") or "",
                         }
                         for item in cookies
                     ],
                     "cookie_jar": jar,
+                    "session_readings": _cookie_security_readings(cookies),
                 }
             )
             if screenshot:

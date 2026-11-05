@@ -271,6 +271,10 @@ _RESIDENT_CORE_IDS: dict[str, tuple[str, ...]] = {
     "host_pentest": (
         "curl_http_probe",
         "web_login_form",
+        # Durable mutations must be proved and rolled back in one bounded
+        # workflow.  The Host policy names this adapter, so it must be in the
+        # resident starting kit rather than merely reachable through discovery.
+        "http_state_change_workflow",
         "skill_search",
         "skill_load",
         # The class workhorses.  ``tool_selection_hints.specialized_tools`` routes by

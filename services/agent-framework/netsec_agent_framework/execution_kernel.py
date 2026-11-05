@@ -1,3 +1,11 @@
+"""Legacy non-product execution-kernel spike; do not import from product code.
+
+The supported runtime is the persistent Host target session
+(``host_target_loop`` / ``host_target_worker``) plus the Agent Worker tool loop.
+This module retains historical contract tests only and must not become a second
+runtime or a target-specific proof shortcut.
+"""
+
 from __future__ import annotations
 
 import hashlib

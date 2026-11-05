@@ -6,8 +6,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 
 from netsec_web_intel_agent.browser_verify import (  # noqa: E402
+    _cookie_security_readings,
     _cookie_jar_payload,
     _load_cookie_jar,
+    _value_entropy_bits,
     _write_cookie_jar,
 )
 
@@ -46,3 +48,44 @@ def test_cookie_jar_payload_contains_map_and_full_cookies() -> None:
     )
     assert payload["map"] == {"a": "1"}
     assert payload["cookies"] == [{"name": "a", "value": "1", "domain": "x.test", "path": "/"}]
+
+
+def test_session_readings_expose_entropy_and_cookie_flags_without_verdict() -> None:
+    assert _value_entropy_bits("") == 0.0
+    assert _value_entropy_bits("aaaaaaaa") == 0.0
+    assert _value_entropy_bits("abcd") == 8.0
+
+    readings = _cookie_security_readings(
+        [
+            {
+                "name": "PHPSESSID",
+                "value": "aaaaaaaa",
+                "domain": "portal.example.test",
+                "path": "/",
+                "secure": False,
+                "httpOnly": False,
+                "sameSite": "Lax",
+                "expires": 123.0,
+            },
+            {
+                "name": "theme",
+                "value": "dark",
+                "domain": "portal.example.test",
+                "path": "/",
+                "secure": True,
+                "httpOnly": True,
+                "sameSite": "Strict",
+            },
+        ]
+    )
+
+    session = readings[0]
+    assert session["session_like"] is True
+    assert session["value_length"] == 8
+    assert session["unique_char_count"] == 1
+    assert session["entropy_bits"] == 0.0
+    assert session["secure"] is False
+    assert session["http_only"] is False
+    assert session["same_site"] == "Lax"
+    assert readings[1]["session_like"] is False
+    assert "value" not in session
