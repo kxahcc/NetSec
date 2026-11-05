@@ -68,6 +68,18 @@ _LOCAL_ARTIFACT_MARKERS = (
     "/knowledge/objects/",
 )
 _LOCATION_HEADER_RE = re.compile(r"(?im)^location:\s*([^\r\n]+)\s*$")
+_UNSAFE_ROUTE_MARKERS = (
+    "<",
+    ">",
+    "{{",
+    "}}",
+    "${",
+    "%s",
+    "%d",
+    "%v",
+    "${",
+)
+_ABSOLUTE_HTTP_RE = re.compile(r"^https?://", re.IGNORECASE)
 _SUCCESS_STATUSES = frozenset({"success", "succeeded", "completed", "ok"})
 _NON_INPUT_CONTROL_TYPES = frozenset({"submit", "button", "image", "reset"})
 _SESSION_END_PATH_NAMES = frozenset({"logout", "signout", "logoff", "sign-out", "log-out"})
@@ -117,6 +129,8 @@ def _canonical_endpoint(value: str, *, base_url: str = "") -> str:
     # same-origin endpoints or form-field names.
     text = text.replace('\\"', '"').replace("\\/", "/").strip("\"'")
     if not text:
+        return ""
+    if any(marker in text for marker in _UNSAFE_ROUTE_MARKERS):
         return ""
     if any(marker in text for marker in ("\\", "%22", '""', "''")):
         return ""
@@ -196,6 +210,18 @@ def _request_url(arguments: Mapping[str, Any]) -> str:
             if found:
                 return found
     return ""
+
+
+def _accepts_relative_routes(tool_id: str) -> bool:
+    """Only HTTP/browser/document tools may interpret relative link text.
+
+    Shell output routinely contains executable paths, temporary files and printf
+    placeholders.  Resolving those against the target origin invents endpoints
+    such as ``/usr/bin/bash`` or ``/%s``.  An absolute same-origin URL in shell
+    output is still useful reconnaissance and remains accepted.
+    """
+
+    return tool_id not in {"kali_bash_exec", "kali_shell", "shell"}
 
 
 def _effective_document_url(result: Mapping[str, Any], request_url: str) -> str:
@@ -299,11 +325,15 @@ def discover_surface_observations(
         *(_URL_RE.findall(text) or ()),
         *(_QUOTED_ROUTE_RE.findall(text) or ()),
     ]
+    tool_id = str(result.get("tool_id") or "")
+    accepts_relative = _accepts_relative_routes(tool_id)
     endpoints_by_url: dict[str, dict[str, Any]] = {}
     absolute_input_urls: list[str] = []
     for raw in raw_links:
         text_value = str(raw or "").strip().strip("\"'").rstrip(".,:;")
-        if any(marker in text_value for marker in ("{{", "}}", "...", "${")):
+        if not accepts_relative and not _ABSOLUTE_HTTP_RE.match(text_value):
+            continue
+        if any(marker in text_value for marker in (*_UNSAFE_ROUTE_MARKERS, "...")):
             continue
         if _is_local_artifact_reference(text_value):
             continue

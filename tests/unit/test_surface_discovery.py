@@ -128,6 +128,51 @@ def test_local_artifact_paths_do_not_become_target_endpoints() -> None:
     assert found["discovered_input_points"] == []
 
 
+def test_shell_output_only_contributes_explicit_absolute_target_urls() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "kali_bash_exec",
+            "status": "success",
+            "request_arguments": {"command": "printf '%s' /usr/bin/bash"},
+            "evidence_refs": ["ev-shell"],
+            "payload": {
+                "stdout": (
+                    "/usr/bin/bash\n"
+                    "/tmp/nst_csrf_poc.html\n"
+                    "/%s\n"
+                    "http://target.test/real-endpoint\n"
+                    "http://outside.test/not-in-scope\n"
+                )
+            },
+        },
+        target="http://target.test/",
+    )
+
+    assert found["discovered_endpoints"] == [
+        {
+            "endpoint": "http://target.test/real-endpoint",
+            "method": "GET",
+            "source_ref": "ev-shell",
+            "tool_id": "kali_bash_exec",
+        }
+    ]
+
+
+def test_script_fragments_are_not_canonicalized_as_endpoints() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {"url": "http://target.test/csp/"},
+            "evidence_refs": ["ev-script"],
+            "payload": {"text": '<a href="/<script>alert(1)</script>">bad anchor</a>'},
+        },
+        target="http://target.test/",
+    )
+
+    assert all("<" not in row["endpoint"] and ">" not in row["endpoint"] for row in found["discovered_endpoints"])
+
+
 def test_html_artifact_without_an_http_source_does_not_bind_forms_to_the_root() -> None:
     form_page = """
     <html><body>
