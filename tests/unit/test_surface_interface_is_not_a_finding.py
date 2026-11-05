@@ -54,6 +54,16 @@ def test_auth_surface_and_target_review_are_not_findings() -> None:
     assert infer_claim_kind({"category": "target_review"}) == CLAIM_KIND_OBSERVATION
 
 
+def test_unauthenticated_reachability_is_an_observation_shape() -> None:
+    assert (
+        infer_claim_kind(
+            {"category": "auth", "claim": "the application root answered over HTTP"},
+            shape="unauthenticated_reachable",
+        )
+        == CLAIM_KIND_OBSERVATION
+    )
+
+
 def test_a_real_class_is_still_a_finding() -> None:
     assert infer_claim_kind({"category": "sqli", "finding_id": "f1"}) == CLAIM_KIND_FINDING
 
