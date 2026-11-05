@@ -1491,6 +1491,38 @@ def test_settlement_after_proof_budget_refuses_more_tools() -> None:
     assert "Submit claims" in correction
 
 
+def test_no_tool_contract_repair_rejects_tool_actions_even_if_provider_surfaces_one() -> None:
+    state = _state(
+        turn_index=12,
+        budget={
+            "contract_repair_without_tools": True,
+        },
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="contract_repair_without_tools_forbids_tool_actions",
+    ):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/"},
+                    }
+                ],
+            },
+        )
+
+    correction = _contract_repair_correction(
+        "contract_repair_without_tools_forbids_tool_actions"
+    )
+    assert "Do not return execute_tools" in correction
+    assert "submit_claims" in correction
+
+
 def test_proof_handoff_stays_closed_even_if_resume_inflated_max_turns() -> None:
     state = _state(
         turn_index=41,

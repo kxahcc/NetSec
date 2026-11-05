@@ -1717,6 +1717,15 @@ def _contract_repair_correction(error: str) -> str:
             "endpoint/method objects from context.discovered_endpoints into "
             "surface_review_records, with disposition, an observed basis list, and a reason."
         )
+    if error.startswith("contract_repair_without_tools_forbids_tool_actions"):
+        return (
+            "This is a tool-free contract repair turn. Do not return execute_tools or "
+            "request_gate, even if you can describe a useful probe. Use submit_claims "
+            "from already-read evidence, record_state for the exact coverage records "
+            "already present in current_target_state, or finish when the ledgers are "
+            "complete. A probe needs a later turn with provider tools, not a text-only "
+            "tool request."
+        )
     if error.startswith("record_state"):
         return (
             "record_state is a coverage-only settlement action. Include a bounded batch of "
@@ -3621,8 +3630,14 @@ def validate_agent_decision_turn(
     # grow quadratically and caused 20 compactions in r36; it is intentionally
     # not part of the append-only decision/tool transcript.
     update.turn_index += 1
-    proof_turn_limit = _non_negative_int(state.budget.get("max_turns"))
+    settlement_mode = bool(state.budget.get("settlement_mode"))
     repair_active = bool(state.budget.get("claim_repair_active"))
+    no_tool_repair = bool(state.budget.get("contract_repair_without_tools"))
+    if decision in {"execute_tools", "request_gate"} and no_tool_repair:
+        raise ValueError("contract_repair_without_tools_forbids_tool_actions")
+    if decision == "execute_tools" and settlement_mode and not repair_active:
+        raise ValueError("settlement_proof_budget_exhausted")
+    proof_turn_limit = _non_negative_int(state.budget.get("max_turns"))
     proof_handoff = bool(state.budget.get("proof_budget_handoff_done"))
     if (
         decision == "execute_tools"
