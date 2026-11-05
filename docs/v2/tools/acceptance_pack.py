@@ -607,11 +607,19 @@ def _print_expected_findings(engagement_id: str) -> None:
             for item in section.get("items") or ():
                 if isinstance(item, dict):
                     rows.append({**item, "_section": section_id})
+
+    def _row_target(row: dict) -> str:
+        for key in ("target", "url", "endpoint", "path"):
+            value = str(row.get(key) or "").strip()
+            if value:
+                return value
+        return ""
+
     print(f"\n== E5 期望清单对照（{path.name}，目标 {document.get('target') or '?'}）")
     seen_any: set[str] = set()
     missed = 0
     for pattern, reference_class in expected:
-        matched = [row for row in rows if _same_module(str(row.get("target") or ""), pattern)]
+        matched = [row for row in rows if _same_module(_row_target(row), pattern)]
         if matched:
             seen_any.add(pattern)
         confirmed = [
@@ -633,11 +641,11 @@ def _print_expected_findings(engagement_id: str) -> None:
         for row in rows
         if str(row.get("_section")) == "vulnerability_findings"
         and str(row.get("provenance") or "") in {"host_verified", "ledger_accepted"}
-        and not any(_same_module(str(row.get("target") or ""), pattern) for pattern, _ in expected)
+        and not any(_same_module(_row_target(row), pattern) for pattern, _ in expected)
     ]
     print(f"   小结：期望 {len(expected)} 条；missed {missed}；extra（不在期望里的确认行）{len(extra)}")
     for row in extra[:5]:
-        print(f"      extra: {str(row.get('title') or row.get('category'))[:60]} @ {str(row.get('target'))[:70]}")
+        print(f"      extra: {str(row.get('title') or row.get('category'))[:60]} @ {_row_target(row)[:70]}")
 
 
 def _runtime_task_statuses(engagement_id: str) -> dict[str, str]:
