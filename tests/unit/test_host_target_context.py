@@ -137,7 +137,9 @@ def test_no_tool_contract_repair_disables_execution_but_keeps_tool_prefix_stable
             "parameters": {"type": "object", "properties": {}},
         },
     }
-    prompt = HostTargetPromptAssembler(tools=(tool,))(
+    assembler = HostTargetPromptAssembler(tools=(tool,))
+    normal = assembler(_state())
+    prompt = assembler(
         _state(
             budget={
                 "contract_repair_without_tools": True,
@@ -149,8 +151,9 @@ def test_no_tool_contract_repair_disables_execution_but_keeps_tool_prefix_stable
     assert prompt.tools == (tool,)
     assert prompt.segment_metrics["provider_tools_disabled_for_contract_repair"] is False
     assert prompt.segment_metrics["provider_tool_execution_disabled_for_contract_repair"] is True
-    assert "execute_tools without a provider-native tool call" in prompt.messages[0]["content"]
+    assert prompt.messages[0] == normal.messages[0]
     context = json.loads(prompt.context_message["content"])
+    assert "execute_tools without a provider-native tool call" in context["contract_repair_policy"]
     assert context["work_mode"] == "contract_repair_no_tools"
 
 

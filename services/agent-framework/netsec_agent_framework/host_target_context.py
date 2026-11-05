@@ -241,13 +241,13 @@ class HostTargetPromptAssembler:
             proof_handoff
             or (proof_turn_limit > 0 and state.turn_index >= proof_turn_limit)
         ) and not repair_active
+        # Keep the system prefix byte-stable.  Repair instructions and the
+        # settlement policy belong in the volatile context tail; injecting a
+        # repair paragraph into the system message made every no-tool repair
+        # invalidate the provider prefix.
         system_message = {
             "role": "system",
-            "content": (
-                f"{_SYSTEM_POLICY}\n\n{_NO_TOOL_CONTRACT_REPAIR_POLICY}"
-                if no_tool_contract_repair
-                else _SYSTEM_POLICY
-            ),
+            "content": _SYSTEM_POLICY,
         }
         scope_message = {
             "role": "user",
