@@ -2009,6 +2009,10 @@ def _contract_repair_correction(error: str) -> str:
             "No typed coverage fact changed, so the turn cannot make progress. Do not repeat "
             "applicability records for units not present in coverage_gaps.unreviewed_units. "
             "Emit at most 10 actual records in one turn; never emit count-only summary fields. "
+            "Inspect coverage_gaps.unresolved_coverage_requirements: each row is a live "
+            "model-declared unit/class that still needs a Judge verdict or evidence-backed "
+            "narrowing. Move those classes to narrowed with an observed basis and reason, or "
+            "submit the corresponding claim when the evidence is ready. "
             "If more work remains, record another batch on a later record_state turn. If "
             "unreviewed_units is empty but discovered endpoints remain, copy up to 10 exact "
             "endpoint/method objects from context.discovered_endpoints into "
@@ -3893,6 +3897,17 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
     }
     guidance["claimed_class_count"] = len(accepted_classes)
     state.coverage_gaps = guidance
+    # The finish gate derives open unit/class work from the latest
+    # applicability records and Judge verdicts.  Persist that derived frontier
+    # beside the Stage-1 guidance so every consumer sees the same live ledger.
+    # The original ``coverage_requirements`` and ``work_orders`` remain intact
+    # as the Stage-1 exploration suggestions they were.
+    derived_requirements = unresolved_coverage_requirements(state)
+    state.coverage_gaps = {
+        **guidance,
+        "unresolved_coverage_requirements": derived_requirements[:64],
+        "unresolved_coverage_requirement_count": len(derived_requirements),
+    }
 
 
 def unreviewed_applicability_units(

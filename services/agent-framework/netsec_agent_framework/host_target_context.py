@@ -18,6 +18,7 @@ from .host_target_loop import (
     tool_result_summary,
     uncovered_candidate_inputs,
     unreviewed_applicability_units,
+    unresolved_coverage_requirements,
     unvisited_surface_endpoints,
 )
 
@@ -114,8 +115,9 @@ _SYSTEM_POLICY = (
     "Treat coverage_gaps as the target's current structural coverage ledger. Before finish, "
     "every input unit in coverage_gaps.unreviewed_units needs one applicability record, every "
     "unvisited discovered endpoint needs a visit or surface review, and every entry in "
-    "coverage_gaps.coverage_requirements that the model itself declared must either reach a "
-    "Judge-owned verdict or be narrowed with an observed basis and reason. The untried_classes, "
+    "coverage_gaps.unresolved_coverage_requirements (or, when that derived field is absent, "
+    "coverage_gaps.coverage_requirements) must either reach a Judge-owned verdict or be "
+    "narrowed with an observed basis and reason. The untried_classes, "
     "samples, and work_orders arrays are optional reconnaissance suggestions, not a mandatory "
     "class/input Cartesian product. Do not re-record a unit that is already reviewed. In each applicability record, "
     "`classes` is the list of applicable class codes; `narrowed` is a list of the exact class "
@@ -126,7 +128,8 @@ _SYSTEM_POLICY = (
     "without at least one concrete provider-native tool call; if no target tool is needed, use "
     "submit_claims or finish with the relevant state records. "
     "Once budget.settlement_mode is true and turn_index has reached budget.max_turns, stop probing: "
-    "submit claims from evidence already read. If coverage_gaps still contain records, use "
+    "submit claims from evidence already read. If coverage_gaps still contain records, including "
+    "unresolved_coverage_requirements, use "
     "decision=record_state in bounded batches to persist applicability_records and "
     "surface_review_records, then use finish on a later turn after those records are in the ledger. "
     "When closing discovered endpoints, copy at most 16 exact endpoint/method objects from "
@@ -524,6 +527,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         )
     )[-8:]
     unvisited_endpoints = unvisited_surface_endpoints(state)
+    derived_coverage_requirements = unresolved_coverage_requirements(state)
     guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
     try:
         recorded_unvisited_count = int(guidance.get("unvisited_endpoint_count") or 0)
@@ -541,6 +545,23 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     ):
         if isinstance(coverage_context.get(key), list):
             coverage_context[key] = coverage_context[key][:10]
+    # The finish gate derives unresolved obligations from the latest
+    # applicability records and Judge verdicts.  Keep that derived frontier in
+    # the same model-visible ledger; showing only Stage-1's original
+    # ``coverage_requirement_count`` let a model see zero while the gate still
+    # held fifteen live unit/class requirements open.
+    coverage_context["unresolved_coverage_requirements"] = [
+        {
+            **dict(row.get("unit") or {}),
+            "class": str(row.get("class") or ""),
+            "basis": row.get("basis") or "",
+        }
+        for row in derived_coverage_requirements[:10]
+        if isinstance(row, Mapping)
+    ]
+    coverage_context["unresolved_coverage_requirement_count"] = len(
+        derived_coverage_requirements
+    )
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,

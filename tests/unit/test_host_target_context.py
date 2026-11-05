@@ -530,6 +530,51 @@ def test_coverage_context_exposes_one_bounded_settlement_batch() -> None:
     }
 
 
+def test_coverage_context_exposes_derived_unresolved_unit_class_work() -> None:
+    unit = {
+        "endpoint": "http://target.test/item/1.php",
+        "method": "GET",
+        "location": "query",
+        "name": "id",
+    }
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            input_points=[unit],
+            applicability_records=[
+                {
+                    **unit,
+                    "classes": ["sqli"],
+                    "basis": ["ev-static-reflection"],
+                    "narrowed": [],
+                    "reason": "The parameter is reflected and has not been judged yet.",
+                }
+            ],
+            coverage_gaps={
+                "unreviewed_units": [],
+                "unreviewed_unit_count": 0,
+                "coverage_requirements": [],
+                "coverage_requirement_count": 0,
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+    gaps = context["coverage_gaps"]
+
+    assert gaps["coverage_requirement_count"] == 0
+    assert gaps["unresolved_coverage_requirement_count"] == 1
+    assert gaps["unresolved_coverage_requirements"] == [
+        {
+            "endpoint": "http://target.test/item/1.php",
+            "method": "GET",
+            "location": "query",
+            "name": "id",
+            "class": "sqli",
+            "basis": "model_applicability_requires_verdict_or_narrowing",
+        }
+    ]
+    assert "unresolved_coverage_requirements" in str(prompt.messages[0]["content"])
+
+
 def test_unvisited_endpoint_context_is_bounded_to_one_update_batch() -> None:
     endpoints = [
         {"endpoint": f"http://target.test/route/{index}", "method": "GET"}
