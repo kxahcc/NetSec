@@ -46,6 +46,14 @@ def test_an_admin_interface_is_an_observation() -> None:
     assert infer_claim_kind({"category": "admin_interface"}) == CLAIM_KIND_OBSERVATION
 
 
+def test_auth_surface_and_target_review_are_not_findings() -> None:
+    assert (
+        infer_claim_kind({"category": "authentication_surface"})
+        == CLAIM_KIND_OBSERVATION
+    )
+    assert infer_claim_kind({"category": "target_review"}) == CLAIM_KIND_OBSERVATION
+
+
 def test_a_real_class_is_still_a_finding() -> None:
     assert infer_claim_kind({"category": "sqli", "finding_id": "f1"}) == CLAIM_KIND_FINDING
 

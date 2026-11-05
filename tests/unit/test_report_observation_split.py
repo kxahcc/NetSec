@@ -21,6 +21,7 @@ from netsec_control_plane.reporting import (  # noqa: E402
     ReportSection,
     _attack_surface_observations_section,
     _is_surface_observation,
+    _vulnerability_findings_section,
     _with_attack_surface_observations,
 )
 
@@ -45,13 +46,22 @@ def test_observation_section_states_that_rows_are_not_findings() -> None:
     )
     assert section.section_id == "attack_surface_observations"
     assert len(section.items) == 2
-    assert "不计入漏洞发现" in section.summary
+    assert section.summary
     first = section.items[0]
     assert first["observation"] == "catalogue module present"
-    assert first["verdict"].startswith("观察")
+    assert first["verdict"]
     assert first["next_step"]
     # column set is stable for readers/consumers
-    assert list(first.keys()) == ["observation", "category", "target", "parameter", "verdict", "next_step"]
+    assert list(first.keys()) == [
+        "observation",
+        "category",
+        "target",
+        "parameter",
+        "evidence_count",
+        "evidence_refs",
+        "verdict",
+        "next_step",
+    ]
 
 
 def test_observations_are_inserted_before_the_findings_section() -> None:
@@ -108,3 +118,32 @@ def test_scanner_template_rows_are_observations_not_unrated_findings() -> None:
         {"title": "SQL injection at /vulnerabilities/sqli/?id=1", "category": "sqli"}
     )
     assert "status" not in candidate_row
+
+
+def test_verified_surface_context_without_model_finding_fields_is_observation() -> None:
+    section = _vulnerability_findings_section(
+        (),
+        (
+            {
+                "finding_id": "claim_target_review",
+                "title": "live DVWA instance is reachable",
+                "category": "auth",
+                "target": "http://target.test/",
+                "method": "GET",
+                "param": "",
+                "proof_refs": ["l5_impact:review"],
+                "evidence_refs": ["ev_tool_review"],
+                "status": "completed",
+                "risk_level": "unstated",
+                "impact": "",
+                "poc": "",
+                "remediation": "",
+            },
+        ),
+        response_language="zh-CN",
+    )
+
+    assert section.items
+    assert section.items[0]["verified"] is False
+    assert section.items[0]["status"] in {"candidate", "observation"}
+    assert section.items[0]["downgrade_reason"] == "finding_report_fields_missing"

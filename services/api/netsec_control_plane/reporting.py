@@ -1053,6 +1053,19 @@ def build_engagement_report(
         host_validation_findings,
         events,
     )
+    # An accepted coverage claim is not a vulnerability result.  The objective
+    # target-review row is deliberately allowed through the ledger, but it must
+    # not enter the confirmed-finding count or the summary just because the
+    # Judge accepted the review.  Require the model-authored finding fields
+    # promised by the claim contract before a verified row is publishable.
+    host_validation_findings = tuple(
+        row
+        for row in host_validation_findings
+        if not (
+            _host_finding_verification(row)[0]
+            and _missing_model_finding_fields(row)
+        )
+    )
     # Report/ledger consistency (ledger R10) is computed once, here, so the
     # section and the metrics cannot disagree with each other.
     _ledger_for_consistency = ledger_for_events_cached(engagement.engagement_id, events)
@@ -2390,6 +2403,26 @@ def _is_surface_observation(item: Mapping[str, Any]) -> bool:
         # observation, not a finding") belongs in the observations module too.
         return True
     return not status and not item.get("evidence_ids")
+
+
+_MODEL_FINDING_REQUIRED_FIELDS = ("impact", "poc", "remediation")
+
+
+def _missing_model_finding_fields(row: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return required finding prose the model did not author.
+
+    A ledger-accepted *coverage* claim (for example the objective's
+    ``target_review``) proves that a surface was reviewed; it is not a
+    vulnerability.  When such a row reaches the report without the finding
+    fields the claim contract requires, publishing it as a confirmed finding
+    inflates the result and invents an impact the model never stated.
+    """
+
+    return tuple(
+        field
+        for field in _MODEL_FINDING_REQUIRED_FIELDS
+        if not str(row.get(field) or "").strip()
+    )
 
 
 #: Scanner/template titles that describe an observation, not a proven
@@ -4470,6 +4503,15 @@ def _vulnerability_findings_section(
     rows: list[dict[str, Any]] = [
         _host_finding_row(best[key][1], response_language) for key in order
     ]
+    for row in rows:
+        missing_fields = _missing_model_finding_fields(row)
+        if row.get("verified") and missing_fields:
+            row["verified"] = False
+            row["status"] = "observation"
+            row["downgrade_reason"] = "finding_report_fields_missing"
+            row["downgrade_reason_label"] = (
+                "模型未提供完整的漏洞影响、PoC 或修复说明，按观测记录处理"
+            )
     # A candidate whose class+target is already covered by a confirmed host
     # finding is a redundant hypothesis; drop it so the report does not show
     # the same vulnerability twice (confirmed + candidate).
