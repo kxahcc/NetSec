@@ -1152,7 +1152,10 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     # the model window.  r46 compacted twice at ~64K transcript tokens and lost
     # the cached middle on both turns; the live context plus tools remained far
     # below the 117,964-token budget at that point.
-    return max(8_000, min(80_000, int(budget * 0.70))) if budget else 32_000
+    # Keep enough of the append-only transcript to avoid a second rewrite
+    # inside one long target session.  r51 compacted at ~80K tokens and cut to
+    # 32K twice, wasting 608K prompt characters through middle-prefix breaks.
+    return max(8_000, min(92_000, int(budget * 0.78))) if budget else 36_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:

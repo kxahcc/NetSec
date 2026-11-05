@@ -445,6 +445,7 @@ def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
     summary = json.loads(compacted.transcript[0]["content"])
     assert report["compacted"] is True
     assert report["omitted_messages"] > 0
+    assert report["target_tokens"] == 1_800
     assert summary["kind"] == "compacted_target_transcript"
     assert summary["durable_state_source"] == "current_target_state"
     assert summary["decision_trace"][0]["decision"] == "execute_tools"
