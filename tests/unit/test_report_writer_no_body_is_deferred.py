@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
@@ -101,6 +103,68 @@ def test_newer_completed_report_writer_closes_older_retry_projection() -> None:
     retry = next(task for task in projected if task.task_id == "retry-report")
     assert retry.status == "completed"
     assert retry.metadata["projection_closure"] == "newer_report_writer_succeeded"
+
+
+def test_first_in_place_writer_revision_appends_without_snapshot_lookup(monkeypatch) -> None:
+    report = SimpleNamespace(
+        engagement_id="eng-report-first",
+        mission_id="",
+        conversation_id="",
+        document_id="reportdoc-first",
+        sections=[],
+    )
+    lifecycle = SimpleNamespace(revisions=())
+    draft = SimpleNamespace(
+        report_id="reportdoc-first:r1",
+        document_id="reportdoc-first",
+        revision=1,
+        markdown="model-authored body",
+        markdown_sha256="same-hash",
+    )
+    appended: list[object] = []
+    written: list[object] = []
+
+    monkeypatch.setattr(
+        app_module,
+        "_report_lifecycle_projection",
+        lambda **_kwargs: lifecycle,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "create_report_draft",
+        lambda *_args, **_kwargs: (draft, lifecycle),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_report_snapshot_by_id",
+        lambda *_args, **_kwargs: pytest.fail(
+            "a first revision has no persisted snapshot to compare yet"
+        ),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_append_report_lifecycle_event",
+        lambda item, **_kwargs: appended.append(item),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_write_report_markdown",
+        lambda item, **_kwargs: written.append(item),
+    )
+
+    result = app_module._create_persisted_report_draft(
+        report,
+        actor_id="system",
+        in_place=True,
+        attach_narrative=False,
+        active_model_config_store=None,
+        active_settings=None,
+        active_store=object(),
+    )
+
+    assert result is draft
+    assert appended == [draft]
+    assert written == [draft]
 
 
 def test_empty_model_output_is_deferred_not_completed(monkeypatch) -> None:

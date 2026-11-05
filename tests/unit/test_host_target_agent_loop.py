@@ -1461,6 +1461,17 @@ def test_contract_repair_explains_the_non_tool_terminal_paths() -> None:
     assert "empty tool batch" in correction
 
 
+def test_empty_submit_claims_repair_names_the_typed_alternatives() -> None:
+    correction = _contract_repair_correction(
+        "submit_claims requires at least one claim"
+    )
+
+    assert "claim_submissions" in correction
+    assert "obligation_id" in correction
+    assert "record_state" in correction
+    assert "next tool-enabled turn" in correction
+
+
 def test_record_state_repair_names_the_next_surface_review_batch() -> None:
     correction = _contract_repair_correction("record_state_no_progress")
 
@@ -3132,6 +3143,31 @@ def test_model_contract_repair_is_bounded() -> None:
     assert "model_contract_repair_exhausted" in result.reason
     assert result.state.terminal_status == "failed"
     assert calls == 4
+
+
+def test_different_recoverable_contract_errors_do_not_exhaust_the_session() -> None:
+    turns = iter(
+        (
+            {"decision": "execute_tools", "tool_calls": []},
+            {"decision": "submit_claims", "claim_submissions": []},
+            {"decision": "record_state"},
+            {"decision": "still_invalid"},
+            {"decision": "finish"},
+        )
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=20,
+    )
+
+    result = runner.run(_state(obligations={}))
+
+    assert result.status == "finished"
+    assert result.state.budget["model_contract_failures"] == 4
+    assert "consecutive_model_contract_failures" not in result.state.budget
+    assert "model_contract_failure_signature" not in result.state.budget
 
 
 def test_settlement_contract_repair_exhaustion_ends_budget_exhausted() -> None:

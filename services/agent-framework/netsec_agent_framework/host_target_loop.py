@@ -89,6 +89,7 @@ _MAX_LOADED_SKILLS = 4
 _MAX_LOADED_SKILL_GUIDANCE_CHARS = 6_000
 _MAX_SOURCE_USAGE_ROWS = 64
 _MAX_MODEL_CONTRACT_REPAIRS = 3
+_MAX_TOTAL_MODEL_CONTRACT_REPAIRS = 12
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
 _MAX_CLAIMS_PER_TURN = 48
@@ -675,8 +676,22 @@ class HostTargetLoopRunner:
     ) -> HostTargetLoopState:
         update = state.model_copy(deep=True)
         failures = int(update.budget.get("model_contract_failures") or 0) + 1
+        signature = _model_contract_failure_signature(str(error))
+        previous_signature = str(
+            update.budget.get("model_contract_failure_signature") or ""
+        )
+        consecutive = (
+            int(update.budget.get("consecutive_model_contract_failures") or 0) + 1
+            if previous_signature == signature
+            else 1
+        )
         update.budget["model_contract_failures"] = failures
-        if failures > _MAX_MODEL_CONTRACT_REPAIRS:
+        update.budget["consecutive_model_contract_failures"] = consecutive
+        update.budget["model_contract_failure_signature"] = signature
+        if (
+            consecutive > _MAX_MODEL_CONTRACT_REPAIRS
+            or failures > _MAX_TOTAL_MODEL_CONTRACT_REPAIRS
+        ):
             if bool(update.budget.get("settlement_mode")):
                 unresolved_obligation_ids = _terminalize_unresolved_obligations(
                     update,
@@ -727,8 +742,10 @@ class HostTargetLoopRunner:
         update.context_metrics.append(
             {
                 "kind": "model_contract_repair",
-                "attempt": failures,
+                "attempt": consecutive,
                 "max_attempts": _MAX_MODEL_CONTRACT_REPAIRS,
+                "total_failures": failures,
+                "failure_signature": signature,
                 "error": _bounded_text(str(error), limit=1200),
             }
         )
@@ -751,8 +768,11 @@ class HostTargetLoopRunner:
                 "content": json.dumps(
                     {
                         "kind": "host_target_contract_repair",
-                        "attempt": failures,
+                        "attempt": consecutive,
                         "max_attempts": _MAX_MODEL_CONTRACT_REPAIRS,
+                        "total_failures": failures,
+                        "max_total_failures": _MAX_TOTAL_MODEL_CONTRACT_REPAIRS,
+                        "failure_signature": signature,
                         "error": str(error),
                         "correction": _contract_repair_correction(str(error)),
                         "required_response": (
@@ -1830,6 +1850,22 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
         }
 
 
+def _model_contract_failure_signature(error: str) -> str:
+    """Collapse instance ids while keeping the malformed-decision class stable."""
+
+    text = " ".join(str(error or "").split())
+    for phrase, signature in (
+        ("submit_claims requires at least one claim", "submit_claims_without_claims"),
+        ("execute_tools requires at least one tool call", "execute_tools_without_calls"),
+        ("record_state_no_progress", "record_state_no_progress"),
+        ("record_state requires at least one coverage record", "record_state_without_records"),
+        ("frontend_protocol_mismatch", "frontend_protocol_mismatch"),
+    ):
+        if phrase in text:
+            return signature
+    return text.split(":", 1)[0].strip()[:160] or "unknown_contract_error"
+
+
 def _contract_repair_correction(error: str) -> str:
     """Turn a fail-closed contract error into the next legal action."""
 
@@ -1926,6 +1962,15 @@ def _contract_repair_correction(error: str) -> str:
             "use record_state to persist a bounded batch of applicability_records / "
             "surface_review_records, or use finish after those records are already in the "
             "ledger. Do not emit an empty tool batch."
+        )
+    if error.startswith("submit_claims requires at least one claim"):
+        return (
+            "submit_claims is only for one or more ready obligations. Include a "
+            "claim_submissions list whose entries name a known obligation_id and "
+            "carry the target-bound evidence they ask the Judge to verify. If no "
+            "claim is ready yet, do not choose submit_claims: use record_state for "
+            "coverage/applicability facts already observed, then continue probing "
+            "on the next tool-enabled turn."
         )
     if error.startswith("settlement_proof_budget_exhausted"):
         return (
@@ -4505,6 +4550,11 @@ def validate_agent_decision_turn(
             }
         )
     update.budget.pop("contract_repair_without_tools", None)
+    # A valid decision proves the repair lane recovered.  The lifetime count is
+    # retained for telemetry, but only a consecutive run of the same malformed
+    # decision should exhaust the repair allowance.
+    update.budget.pop("consecutive_model_contract_failures", None)
+    update.budget.pop("model_contract_failure_signature", None)
     return update, ("" if decision == "record_state" else decision)
 
 

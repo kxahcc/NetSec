@@ -7433,7 +7433,7 @@ def _create_persisted_report_draft(
                 superseded_by=next_report_id,
             )
             _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
-    if in_place and supersedes_report_id == "":
+    if in_place and open_revisions and supersedes_report_id == "":
         # An in-place refresh that reproduces the same document (same revision,
         # same markdown hash) is not a lifecycle change: emitting another
         # ``report.draft_created`` event only inflated the event stream (r10: 11
