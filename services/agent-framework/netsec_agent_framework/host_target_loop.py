@@ -184,6 +184,7 @@ _SOURCE_TOOL_KINDS = {
     "online_search": "online_search",
 }
 _URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>(){}\[\],;|\\]+", re.IGNORECASE)
+_LANDED_ARTIFACT_SEPARATOR = " -> "
 _LOCAL_FILESYSTEM_PREFIXES = (
     "/usr/",
     "/bin/",
@@ -3230,8 +3231,8 @@ def _canonical_endpoint(value: Any) -> str:
     # ``source -> result``.  The surface identity is the source route; keeping
     # the arrow made an accepted file-upload claim fail to close its input
     # applicability record.
-    if " -> " in text:
-        text = text.split(" -> ", 1)[0].strip()
+    if _LANDED_ARTIFACT_SEPARATOR in text:
+        text = text.split(_LANDED_ARTIFACT_SEPARATOR, 1)[0].strip()
     if not text:
         return ""
     try:
