@@ -683,6 +683,68 @@ def test_model_applicability_is_review_but_not_an_invented_proof_order() -> None
     assert unreviewed_applicability_units(state) == []
 
 
+def test_applicability_narrowing_uses_canonical_unit_identity() -> None:
+    requirement_unit = {
+        "endpoint": "http://target.test/vulnerabilities/sqli/",
+        "method": "GET",
+        "location": "query",
+        "name": "id",
+    }
+    state = _state(
+        obligations={},
+        input_points=[requirement_unit],
+        coverage_gaps={
+            "unreviewed_units": [],
+            "coverage_requirements": [
+                {
+                    "unit": requirement_unit,
+                    "class": "ssti",
+                    "class_basis": "model",
+                }
+            ],
+        },
+        applicability_records=[
+            {
+                "endpoint": "http://target.test/vulnerabilities/sqli",
+                "method": "get",
+                "location": "url",
+                "name": "id",
+                "classes": [],
+                "basis": ["literal delimiters were returned without evaluation"],
+                "narrowed": ["ssti"],
+                "reason": "no template sink was observed",
+            }
+        ],
+    )
+
+    assert unresolved_coverage_requirements(state) == []
+
+
+def test_non_claim_surface_classes_do_not_create_finish_gates() -> None:
+    unit = {
+        "endpoint": "http://target.test/login.php",
+        "method": "POST",
+        "location": "body_form",
+        "name": "username",
+    }
+    state = _state(
+        obligations={},
+        input_points=[unit],
+        coverage_gaps={
+            "unreviewed_units": [],
+            "coverage_requirements": [
+                {
+                    "unit": unit,
+                    "class": "authentication_surface",
+                    "class_basis": "model",
+                }
+            ],
+        },
+    )
+
+    assert unresolved_coverage_requirements(state) == []
+
+
 def test_an_unknown_class_enters_proof_work_only_when_the_model_hypothesises_it() -> None:
     updated, _condition = validate_agent_decision_turn(
         _state(obligations={}),

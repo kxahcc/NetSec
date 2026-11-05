@@ -127,6 +127,34 @@ def test_completion_gate_uses_only_classes_the_model_declared() -> None:
     )
 
 
+def test_context_classes_never_become_proof_requirements() -> None:
+    applicability = _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "metadata": {
+                "applicability_records": [
+                    {
+                        "endpoint": "http://h/login.php",
+                        "method": "POST",
+                        "location": "body_form",
+                        "name": "username",
+                        "classes": ["authentication_surface", "sqli"],
+                        "basis": ["the login form submitted a credential pair"],
+                        "narrowed": ["sqli"],
+                        "reason": "no SQL error or authentication differential was observed",
+                    }
+                ]
+            }
+        },
+    )
+
+    guidance = coverage_gap_guidance(
+        [_surface_event({"endpoint": "http://h/login.php", "method": "POST", "location": "body_form", "name": "username"}), applicability]
+    )
+
+    assert guidance["coverage_requirements"] == []
+
+
 def test_the_sources_say_which_ones_this_run_actually_used() -> None:
     events = [
         _surface_event(*INPUT_POINTS),

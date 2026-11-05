@@ -15,6 +15,7 @@ drifting into two descriptions of the same thing.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse
 
 from .claim_sources import SOURCE_KINDS as _CLAIM_SOURCE_KINDS
 from .claim_sources import source_kinds_used_by_tools
@@ -57,6 +58,71 @@ SOURCE_KINDS: tuple[str, ...] = claim_source_kinds()
 #: Bytes' worth of work orders: enough to act on, small enough to stay cacheable.
 MAX_WORK_ORDERS = 8
 
+
+def _canonical_endpoint(value: Any) -> str:
+    """Match the Host loop's endpoint identity without importing its module."""
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return ""
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return (f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path or '/'}").rstrip("/") or (
+        f"{parsed.scheme.lower()}://{parsed.netloc.lower()}/"
+    )
+
+
+def _normalize_location(value: Any) -> str:
+    location = str(value or "").strip().lower().replace("-", "_")
+    return {
+        "body": "body_form",
+        "form": "body_form",
+        "multipart": "upload",
+        "file": "upload",
+        "json": "body_json",
+        "url": "query",
+        "header": "headers",
+        "path_param": "path",
+    }.get(location, location)
+
+
+def _coverage_key(row: Any) -> tuple[str, str, str, str]:
+    if not isinstance(row, dict):
+        return ("", "", "", "")
+    return (
+        _canonical_endpoint(row.get("endpoint")),
+        str(row.get("method") or "GET").strip().upper(),
+        _normalize_location(row.get("location")),
+        str(row.get("name") or "").strip(),
+    )
+
+
+# These are context/observation labels, not vulnerability classes.  They may
+# explain why a unit is applicable, but they must never create a proof gate.
+_NON_CLAIM_CLASSES = frozenset(
+    {
+        "authentication",
+        "authentication_surface",
+        "coverage",
+        "endpoint",
+        "info",
+        "information_disclosure",
+        "login_interface",
+        "other",
+        "surface_observation",
+        "target_review",
+        "technology",
+        "technology_context",
+        "unknown",
+        "unclassified",
+        "waf",
+    }
+)
+
 def _source_kinds_used(events: list[Any] | tuple[Any, ...]) -> list[str]:
     """Which of the four source kinds this run has actually reached for."""
 
@@ -83,21 +149,11 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
     def add_input(item: Any) -> None:
         if not isinstance(item, dict):
             return
-        endpoint = str(item.get("endpoint") or "").strip()
+        endpoint = _canonical_endpoint(item.get("endpoint"))
         name = str(item.get("name") or item.get("param") or "").strip()
         if not endpoint or not name:
             return
-        location = str(item.get("location") or "").strip().lower().replace("-", "_")
-        location = {
-            "body": "body_form",
-            "form": "body_form",
-            "multipart": "upload",
-            "file": "upload",
-            "json": "body_json",
-            "url": "query",
-            "header": "headers",
-            "path_param": "path",
-        }.get(location, location)
+        location = _normalize_location(item.get("location"))
         key = (
             endpoint,
             str(item.get("method") or "GET").strip().upper(),
@@ -143,17 +199,17 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             for item in container.get("discovered_endpoints") or ():
                 if not isinstance(item, dict):
                     continue
-                endpoint = str(item.get("endpoint") or "").strip().rstrip("/")
+                endpoint = _canonical_endpoint(item.get("endpoint"))
                 if endpoint:
                     discovered_endpoints.setdefault(endpoint, dict(item))
             for item in container.get("visited_endpoints") or ():
-                endpoint = str(item or "").strip().rstrip("/")
+                endpoint = _canonical_endpoint(item)
                 if endpoint:
                     visited_endpoints.add(endpoint)
             for item in container.get("surface_review_records") or ():
                 if not isinstance(item, dict) or not item.get("basis"):
                     continue
-                endpoint = str(item.get("endpoint") or "").strip().rstrip("/")
+                endpoint = _canonical_endpoint(item.get("endpoint"))
                 method = str(item.get("method") or "GET").strip().upper()
                 if endpoint and (item.get("reason") or item.get("disposition")):
                     reviewed_endpoint_keys.add((endpoint, method))
@@ -218,16 +274,20 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         if record.record_type != "applicability":
             continue
         applicability = record.applicability or {}
-        key = (
-            str(applicability.get("endpoint") or ""),
-            str(applicability.get("method") or "GET").upper(),
-            str(applicability.get("location") or "").lower(),
-            str(applicability.get("name") or ""),
-        )
-        classes = [str(item) for item in (applicability.get("classes") or []) if str(item).strip()]
+        key = _coverage_key(applicability)
+        classes = [
+            str(item).strip().lower().replace("-", "_")
+            for item in (applicability.get("classes") or [])
+            if str(item).strip()
+            and str(item).strip().lower().replace("-", "_") not in _NON_CLAIM_CLASSES
+        ]
         if classes:
             model_classes[key] = classes
-        excluded = [str(item) for item in (applicability.get("narrowed") or []) if str(item).strip()]
+        excluded = [
+            str(item).strip().lower().replace("-", "_")
+            for item in (applicability.get("narrowed") or [])
+            if str(item).strip()
+        ]
         if (
             excluded
             and str(applicability.get("reason") or "").strip()

@@ -100,6 +100,25 @@ _PHASE_LABELS = frozenset(
 _SURFACE_REVIEW_DISPOSITIONS = frozenset(
     {"tested", "not_applicable", "blocked", "out_of_scope", "duplicate"}
 )
+_NON_CLAIM_COVERAGE_CLASSES = frozenset(
+    {
+        "authentication",
+        "authentication_surface",
+        "coverage",
+        "endpoint",
+        "info",
+        "information_disclosure",
+        "login_interface",
+        "other",
+        "surface_observation",
+        "target_review",
+        "technology",
+        "technology_context",
+        "unknown",
+        "unclassified",
+        "waf",
+    }
+)
 _REPORT_FIELD_KEYS = (
     "title",
     "description",
@@ -3316,12 +3335,12 @@ def unresolved_coverage_requirements(
     for row in state.applicability_records:
         if not isinstance(row, Mapping):
             continue
-        key = (
-            str(row.get("endpoint") or "").strip(),
-            str(row.get("method") or "GET").strip().upper(),
-            str(row.get("location") or "").strip().lower(),
-            str(row.get("name") or "").strip(),
-        )
+        # Coverage requirements are emitted by the Stage-1 coverage builder and
+        # by the Host context.  The model often echoes the same endpoint without
+        # a trailing slash or uses a synonym such as ``body`` for ``body_form``.
+        # Compare the same canonical identity the input ledger uses; otherwise a
+        # valid narrowing is stored but the finish gate never sees it.
+        key = _input_unit_key(row)
         if all(key):
             applicability[key] = row
 
@@ -3339,12 +3358,9 @@ def unresolved_coverage_requirements(
         class_name = str(raw.get("class") or "").strip().lower().replace("-", "_")
         if not isinstance(unit, Mapping) or not class_name:
             continue
-        key = (
-            str(unit.get("endpoint") or "").strip(),
-            str(unit.get("method") or "GET").strip().upper(),
-            str(unit.get("location") or "").strip().lower(),
-            str(unit.get("name") or "").strip(),
-        )
+        if class_name in _NON_CLAIM_COVERAGE_CLASSES:
+            continue
+        key = _input_unit_key(unit)
         if not all(key):
             continue
         identity = (*key, class_name)
@@ -3844,7 +3860,7 @@ def validate_agent_decision_turn(
             for row in update.surface_review_records
             if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
         }
-        for raw in surface_review_updates[:_MAX_UPDATES_PER_TURN]:
+        for index, raw in enumerate(surface_review_updates[:_MAX_UPDATES_PER_TURN]):
             if not isinstance(raw, Mapping):
                 continue
             endpoint = _canonical_endpoint(raw.get("endpoint"))
@@ -3853,6 +3869,19 @@ def validate_agent_decision_turn(
             basis = _string_values(raw.get("basis"))
             reason = str(raw.get("reason") or "").strip()
             if not endpoint or disposition not in _SURFACE_REVIEW_DISPOSITIONS or not basis or not reason:
+                # Keep invalid rows out of the durable review ledger, but make
+                # the omission visible to the next model turn instead of
+                # silently turning a malformed batch into "no progress".
+                update.memory.append(
+                    {
+                        "kind": "surface_review_record_ignored",
+                        "index": index,
+                        "endpoint": str(raw.get("endpoint") or ""),
+                        "disposition": disposition,
+                        "basis_count": len(basis),
+                        "reason_present": bool(reason),
+                    }
+                )
                 continue
             reviews[(endpoint, method)] = {
                 "endpoint": endpoint,
@@ -3896,11 +3925,19 @@ def validate_agent_decision_turn(
                     "applicability_narrowed_must_list_class_codes:"
                     + ",".join(invalid_narrowed)
                 )
+            key = _input_unit_key(raw)
+            if not all(key):
+                raise ValueError(
+                    "applicability_record_invalid_key:"
+                    f"endpoint={str(raw.get('endpoint') or '')!r}:"
+                    f"location={str(raw.get('location') or '')!r}:"
+                    f"name={str(raw.get('name') or '')!r}"
+                )
             row = {
-                "endpoint": endpoint,
-                "method": str(raw.get("method") or "GET").strip().upper(),
-                "location": str(raw.get("location") or "").strip().lower(),
-                "name": name,
+                "endpoint": key[0],
+                "method": key[1],
+                "location": key[2],
+                "name": key[3],
                 "classes": _string_values(
                     raw.get("classes") or raw.get("class")
                 ),
