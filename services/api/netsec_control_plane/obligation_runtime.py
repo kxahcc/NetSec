@@ -24,6 +24,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from netsec_v2_contracts.class_names import canonical_class_name
+
 from .obligations import (
     ObligationLedger,
     ObligationRecord,
@@ -97,7 +99,7 @@ def _surface_identity(
 ) -> tuple[str, str, str, str]:
     normalized_method = str(method or "GET").strip().upper()
     normalized_parameter = str(parameter or "").strip().lower()
-    normalized_class = str(claim_class or "").strip().lower().replace("-", "_")
+    normalized_class = canonical_class_name(claim_class)
     key = ObligationKey.build(
         domain="web",
         unit_kind="input",
@@ -179,7 +181,7 @@ def obligations_from_applicability_records(events: Sequence[Any]) -> ObligationL
         name = str(row.get("name") or "").strip()
         method = str(row.get("method") or "GET").strip().upper() or "GET"
         narrowed = {
-            str(item).strip().lower().replace("-", "_")
+            canonical_class_name(item)
             for item in (row.get("narrowed") or row.get("narrowed_classes") or ())
             if str(item).strip()
         }
@@ -188,7 +190,7 @@ def obligations_from_applicability_records(events: Sequence[Any]) -> ObligationL
         for claim_class in (
             str(item).strip() for item in (row.get("classes") or ()) if str(item).strip()
         ):
-            normalized_class = claim_class.lower().replace("-", "_")
+            normalized_class = canonical_class_name(claim_class)
             if is_surface_fact_class(normalized_class):
                 # Login fields and technology labels are observations, not proof work.
                 continue

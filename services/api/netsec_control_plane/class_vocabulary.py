@@ -15,6 +15,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from netsec_v2_contracts.class_names import (
+    CLASS_ALIASES,
+    canonical_class_name,
+    normalize_class_token,
+)
+
 #: Categories that describe the *surface*, not a vulnerability class.  These are
 #: the pseudo-categories the Stage 1 candidate derivation emits for pure
 #: observations (technology / WAF / CDN / service facts), plus the explicit
@@ -115,12 +121,6 @@ VULNERABILITY_CLASS_VOCABULARY: frozenset[str] = OBSERVATION_CATEGORIES | frozen
 )
 
 
-def normalize_class_token(value: Any) -> str:
-    """Vocabulary form of a class name (``SQL Injection`` -> ``sql_injection``)."""
-
-    return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
-
-
 def is_vulnerability_class(value: Any) -> bool:
     """True when ``value`` names a vulnerability class (not a surface fact)."""
 
@@ -153,67 +153,6 @@ def is_novel_proof_class(value: Any) -> bool:
         return False
     return len(key) >= 4 and any(char.isdigit() or char == "_" for char in key)
 
-
-#: Spellings that mean the same *class*: one canonical name per alias.  Used for
-#: severity baselines and for the class family a row belongs to.
-#:
-#: This is the only alias table.  It used to exist twice in ``reporting`` (a
-#: private ``_RISK_REFERENCE_ALIASES`` for the risk band and a local map inside
-#: the findings section), so "rce" was a command injection for the risk column
-#: and for nothing else.
-#:
-#: Only *generic* spellings belong here.  Consolidating the old copies surfaced
-#: three entries that were one product's module names rather than spellings of a
-#: class (that product suffixes its reflected/stored XSS modules and its blind
-#: injection module with short tokens); they were carried as "approved generic
-#: words" by an inline allow-marker and are gone instead.  The generic spellings
-#: for the same classes (`reflected_xss`, `stored_xss`, `blind_sqli`,
-#: `blind_sql_injection`) are right below and always were.
-CLASS_ALIASES: dict[str, str] = {
-    # A class spelled two ways is one obligation.  These five pairs were measured as
-    # separate obligations on one unit in the first full acceptance run (17 class tokens
-    # for 9 classes), which raised the denominator, asked the same question twice, and
-    # split one verdict across two identities.
-    "authentication": "auth",
-    "authn": "auth",
-    "authentication_bypass": "auth_bypass",
-    "authbypass": "auth_bypass",
-    "exposed_configuration": "exposed_config",
-    "config_exposure": "exposed_config",
-    "directory_listing": "autoindex",
-    "dir_listing": "autoindex",
-    "cmdi": "command_injection",
-    "cmd_injection": "command_injection",
-    "os_command_injection": "command_injection",
-    "rce": "command_injection",
-    "sql_injection": "sqli",
-    "blind_sqli": "sqli",
-    "blind_sql_injection": "sqli",
-    "reflected_xss": "xss",
-    "stored_xss": "xss",
-    "dom_xss": "xss",
-    "xss_reflected": "xss",
-    "file_inclusion": "path_traversal",
-    "directory_traversal": "path_traversal",
-    "lfi": "path_traversal",
-    "upload": "file_upload",
-    "unrestricted_file_upload": "file_upload",
-    "arbitrary_file_upload": "file_upload",
-    "file_upload_to_webroot": "file_upload",
-    "unrestricted_file_upload_to_webroot": "file_upload",
-    "upload_to_webroot": "file_upload",
-    "cross_site_request_forgery": "csrf",
-    "insecure_direct_object_reference": "idor",
-    "information_disclosure": "info_disclosure",
-    "sensitive_file_exposure": "info_disclosure",
-    "misconfiguration": "security_misconfiguration",
-    "weak_authentication": "auth",
-    "weak_credentials": "default_credentials",
-    "weak_password_policy": "default_credentials",
-    "sensitive_information_exposure": "info_disclosure",
-    "sensitive_interface_exposure": "info_disclosure",
-    "exposed_sensitive_file": "info_disclosure",
-}
 
 #: Classes that a report may treat as one *family* when de-duplicating
 #: instances and counting "distinct categories".  Deliberately overlapping
@@ -286,7 +225,8 @@ def class_alias(value: Any) -> str:
         aliased = CLASS_ALIASES.get(suffix) or CWE_CLASSES.get(suffix) or suffix
         if aliased in VULNERABILITY_CLASS_VOCABULARY and aliased not in OBSERVATION_CATEGORIES:
             return aliased
-    return CLASS_ALIASES.get(key) or CWE_CLASSES.get(key) or key
+    aliased = canonical_class_name(key)
+    return CWE_CLASSES.get(key) or aliased
 
 
 def known_class_names() -> tuple[str, ...]:

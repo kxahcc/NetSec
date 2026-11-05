@@ -26,6 +26,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
 
+_ROOT = Path(__file__).resolve().parents[1]
+_CONTRACTS = _ROOT / "packages" / "contracts"
+if str(_CONTRACTS) not in sys.path:
+    sys.path.insert(0, str(_CONTRACTS))
+
+from netsec_v2_contracts.class_names import canonical_class_name  # noqa: E402
+
 
 SCORECARD_SCHEMA = "netsec.agent_acceptance_scorecard/1"
 
@@ -316,7 +323,7 @@ def _risk_relevant_input_resolution(state: Mapping[str, Any]) -> dict[str, Any]:
         status = str(row.get("status") or "").strip().lower()
         if status not in _TERMINAL_OBLIGATION_STATUSES:
             continue
-        claim_class = str(row.get("claim_class") or "").strip().lower().replace("-", "_")
+        claim_class = canonical_class_name(row.get("claim_class"))
         if not claim_class:
             continue
         judged_surfaces.add(
@@ -342,12 +349,12 @@ def _risk_relevant_input_resolution(state: Mapping[str, Any]) -> dict[str, Any]:
         if not endpoint or not name:
             continue
         classes = {
-            str(value).strip().lower().replace("-", "_")
+            canonical_class_name(value)
             for value in (raw.get("classes") or ())
             if str(value).strip()
         } - _NON_CLAIM_APPLICABILITY_CLASSES
         narrowed = {
-            str(value).strip().lower().replace("-", "_")
+            canonical_class_name(value)
             for value in (raw.get("narrowed") or raw.get("narrowed_classes") or ())
             if str(value).strip()
         } - _NON_CLAIM_APPLICABILITY_CLASSES

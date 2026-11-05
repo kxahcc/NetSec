@@ -198,6 +198,48 @@ def test_terminal_host_verdict_closes_the_matching_applicability_obligation() ->
     assert record.evidence_refs == ("ev_browser_execution",)
 
 
+def test_terminal_host_verdict_closes_an_applicability_class_alias() -> None:
+    applicability = _Event(
+        "host.agent_turn.completed",
+        {
+            "metadata": {
+                "applicability_records": [
+                    {
+                        "endpoint": "http://h/file",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "page",
+                        "classes": ["lfi"],
+                        "basis": ["file wrapper observed"],
+                    }
+                ]
+            }
+        },
+    )
+    judged = _Event(
+        "host.evidence.judged",
+        {
+            "hypotheses": [
+                {
+                    "claim_class": "path_traversal",
+                    "target": "http://h/file?page=php://filter",
+                    "method": "GET",
+                    "parameter": "page",
+                    "status": "accepted",
+                    "evidence_refs": ["ev_file_read"],
+                    "reason": "foreign file bytes were read back",
+                }
+            ]
+        },
+    )
+
+    ledger = obligations_from_applicability_records([applicability, judged])
+
+    record = next(iter(ledger.records.values()))
+    assert record.key.claim_class == "path_traversal"
+    assert record.status == STATUS_ACCEPTED
+
+
 def test_a_judged_obligation_and_its_observation_are_one_obligation() -> None:
     """The same unit x class from two sources must not become two obligations."""
 

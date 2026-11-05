@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
+from netsec_v2_contracts.class_names import canonical_class_name
 from pydantic import BaseModel, Field
 
 from .graph_consistency import ensure_graph_spec_valid
@@ -1635,21 +1636,19 @@ def _normalize_hypothesis_update(
             "hypothesis_update_missing_field:"
             f"{index}:{','.join(missing)}"
         )
-    claim_token = (
-        claim_class.lower().replace("-", "_").replace(" ", "_")
-    )
+    claim_token = canonical_class_name(claim_class)
     excluded_tokens = {
-        str(item).strip().lower().replace("-", "_").replace(" ", "_")
+        canonical_class_name(item)
         for item in objective_scope.get("excluded_categories") or ()
         if str(item).strip()
     }
     allowed_tokens = {
-        str(item).strip().lower().replace("-", "_").replace(" ", "_")
+        canonical_class_name(item)
         for item in objective_scope.get("execution_categories") or ()
         if str(item).strip()
     }
     non_claim_tokens = {
-        str(item).strip().lower().replace("-", "_").replace(" ", "_")
+        canonical_class_name(item)
         for item in objective_scope.get("non_claim_classes") or ()
         if str(item).strip()
     } or {
@@ -3440,7 +3439,7 @@ def uncovered_candidate_inputs(
         else {}
     )
     non_claim_classes = {
-        str(item or "").strip().lower().replace("-", "_")
+        canonical_class_name(item)
         for item in objective.get("non_claim_classes") or ()
     }
     non_claim_classes.update(
@@ -3581,7 +3580,7 @@ def unresolved_coverage_requirements(
             obligation.get("method"),
             obligation.get("parameter"),
         )
-        claim_class = str(obligation.get("claim_class") or "").strip().lower().replace("-", "_")
+        claim_class = canonical_class_name(obligation.get("claim_class"))
         if claim_class:
             judged_surfaces.add((*key, claim_class))
 
@@ -3609,7 +3608,7 @@ def unresolved_coverage_requirements(
             # obligations, not by testing every known class on every input.
             continue
         unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
-        class_name = str(raw.get("class") or "").strip().lower().replace("-", "_")
+        class_name = canonical_class_name(raw.get("class"))
         if not isinstance(unit, Mapping) or not class_name:
             continue
         if class_name in _NON_CLAIM_COVERAGE_CLASSES:
@@ -3627,7 +3626,7 @@ def unresolved_coverage_requirements(
         record = applicability.get(key)
         if record is not None:
             narrowed = {
-                str(value).strip().lower().replace("-", "_")
+                canonical_class_name(value)
                 for value in _string_values(
                     record.get("narrowed") or record.get("narrowed_classes")
                 )
@@ -3657,14 +3656,14 @@ def unresolved_coverage_requirements(
     # coverage, which let the xss_d unit in r46 disappear before finish.
     for key, record in applicability.items():
         classes = {
-            str(value).strip().lower().replace("-", "_")
+            canonical_class_name(value)
             for value in _string_values(record.get("classes"))
             if str(value).strip()
         }
         if not classes:
             continue
         narrowed = {
-            str(value).strip().lower().replace("-", "_")
+            canonical_class_name(value)
             for value in _string_values(
                 record.get("narrowed") or record.get("narrowed_classes")
             )
@@ -3785,19 +3784,19 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
 
     objective = state.objective_scope if isinstance(state.objective_scope, Mapping) else {}
     non_claim_classes = {
-        str(item or "").strip().lower().replace("-", "_")
+        canonical_class_name(item)
         for item in objective.get("non_claim_classes") or ()
     }
     non_claim_classes.update(
         {"coverage", "target_review", "unclassified", "unknown"}
     )
     accepted_classes = {
-        str(row.get("claim_class") or "").strip().lower().replace("-", "_")
+        canonical_class_name(row.get("claim_class"))
         for row in state.obligations.values()
         if isinstance(row, Mapping)
         and str(row.get("status") or "").strip().lower() == "accepted"
         and str(row.get("claim_class") or "").strip()
-        and str(row.get("claim_class") or "").strip().lower().replace("-", "_")
+        and canonical_class_name(row.get("claim_class"))
         not in non_claim_classes
     }
     guidance["claimed_class_count"] = len(accepted_classes)

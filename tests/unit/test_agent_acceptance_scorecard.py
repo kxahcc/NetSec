@@ -303,6 +303,41 @@ def test_scorecard_h07_and_host_finish_gate_name_the_same_unresolved_units() -> 
     assert finish_gate_unresolved[0]["class"] == "xss"
 
 
+def test_scorecard_and_finish_gate_treat_class_aliases_as_one_identity() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-alias",
+        host_run_id="host-alias",
+        target="http://target.test/",
+        applicability_records=[
+            {
+                "endpoint": "http://target.test/file",
+                "method": "GET",
+                "location": "query",
+                "name": "page",
+                "classes": ["lfi"],
+                "narrowed": [],
+                "basis": ["file wrapper reached the requested path"],
+                "reason": "Local file inclusion applies.",
+                "decided_by": "model",
+            }
+        ],
+        obligations={
+            "obligation:test:lfi": {
+                "status": "accepted",
+                "target": "http://target.test/file",
+                "method": "GET",
+                "parameter": "page",
+                "claim_class": "path_traversal",
+            }
+        },
+    )
+
+    resolution = _risk_relevant_input_resolution(state.model_dump(mode="json"))
+
+    assert resolution["unresolved_count"] == 0
+    assert unresolved_coverage_requirements(state) == []
+
+
 def test_scorecard_rejects_succeeded_host_with_incomplete_workspace() -> None:
     report = _report()
     report["metrics"].update(

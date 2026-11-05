@@ -26,6 +26,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+from netsec_v2_contracts.class_names import canonical_class_name
+
 APPLICABILITY_SCHEMA_VERSION = "netsec.applicability/1"
 
 DECIDED_BY_MODEL = "model"
@@ -119,13 +121,13 @@ def record_from_item(item: Mapping[str, Any]) -> ApplicabilityRecord | None:
     if not all((key[0], key[3])):
         return None
     classes = tuple(
-        str(value).strip().lower().replace("-", "_")
+        canonical_class_name(value)
         for value in (item.get("classes") or item.get("class") or ())
         if str(value).strip()
     )
     basis = tuple(str(value).strip() for value in (item.get("basis") or ()) if str(value).strip())
     narrowed = tuple(
-        str(value).strip().lower().replace("-", "_")
+        canonical_class_name(value)
         for value in (item.get("narrowed") or item.get("narrowed_classes") or ())
         if str(value).strip()
     )

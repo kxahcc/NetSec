@@ -68,6 +68,7 @@ from .models import (
     risk_mode_value,
 )
 from .endpoints import canonical_endpoint, endpoint_origin
+from .class_names import CLASS_ALIASES, canonical_class_name, normalize_class_token
 from .resources import (
     LOADER_RESOURCE_ROUTES,
     PATH_URI_FORMS,
@@ -159,6 +160,9 @@ __all__ = [
     "contract_model_map",
     "canonical_endpoint",
     "endpoint_origin",
+    "CLASS_ALIASES",
+    "canonical_class_name",
+    "normalize_class_token",
     "LOADER_RESOURCE_ROUTES",
     "PATH_URI_FORMS",
     "READER_RESOURCE_ROUTES",

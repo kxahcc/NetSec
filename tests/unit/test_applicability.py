@@ -131,6 +131,30 @@ def test_model_record_supersedes_the_floor_and_counts_as_authored() -> None:
     assert "idor" in authored.classes, "the model may extend past the floor"
 
 
+def test_applicability_uses_the_shared_class_identity() -> None:
+    records = build_applicability(
+        units=UNITS,
+        floor_classes_for=_floor,
+        model_records=[
+            {
+                "endpoint": "http://h/item",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+                "classes": ["SQL Injection", "dom-xss"],
+                "narrowed": ["LFI"],
+                "basis": ["observed response has no include sink"],
+                "reason": "No local file include primitive was observed.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    authored = next(record for record in records if record.reviewed)
+    assert authored.classes == ("sqli", "xss")
+    assert authored.narrowed == ("path_traversal",)
+
+
 def test_narrowing_without_an_observation_is_not_a_judgement() -> None:
     """F87 (2026-09-17 external review): the criterion is structural.
 

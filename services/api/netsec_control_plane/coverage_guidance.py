@@ -17,6 +17,8 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
+from netsec_v2_contracts.class_names import canonical_class_name
+
 from .claim_sources import SOURCE_KINDS as _CLAIM_SOURCE_KINDS
 from .claim_sources import source_kinds_used_by_tools
 from .evidence_standard import EVIDENCE_SHAPE_QUESTIONS as _SHAPE_QUESTIONS
@@ -276,15 +278,15 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         applicability = record.applicability or {}
         key = _coverage_key(applicability)
         classes = [
-            str(item).strip().lower().replace("-", "_")
+            canonical_class_name(item)
             for item in (applicability.get("classes") or [])
             if str(item).strip()
-            and str(item).strip().lower().replace("-", "_") not in _NON_CLAIM_CLASSES
+            and canonical_class_name(item) not in _NON_CLAIM_CLASSES
         ]
         if classes:
             model_classes[key] = classes
         excluded = [
-            str(item).strip().lower().replace("-", "_")
+            canonical_class_name(item)
             for item in (applicability.get("narrowed") or [])
             if str(item).strip()
         ]
@@ -293,7 +295,7 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             and str(applicability.get("reason") or "").strip()
             and applicability.get("basis")
             and all(
-                value.strip().lower().replace("-", "_")
+                canonical_class_name(value)
                 not in {"true", "false", "yes", "no", "n/a", "na", "none", "null"}
                 for value in excluded
             )
