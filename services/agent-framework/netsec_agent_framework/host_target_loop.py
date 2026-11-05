@@ -713,7 +713,12 @@ class HostTargetLoopRunner:
                 "error": _bounded_text(str(error), limit=1200),
             }
         )
-        if "execute_tools requires at least one tool call" in str(error):
+        if (
+            "execute_tools requires at least one tool call" in str(error)
+            or "record_state_no_progress" in str(error)
+            or "record_state requires at least one coverage record" in str(error)
+            or "record_state accepts coverage records only" in str(error)
+        ):
             # Provider-side tool-selection occasionally degrades to an
             # execute_tools intent with no native call.  Generic JSON repair
             # keeps offering tools and can repeat that failure until the whole
