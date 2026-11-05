@@ -120,6 +120,9 @@ _SYSTEM_POLICY = (
     "submit claims from evidence already read. If coverage_gaps still contain records, use "
     "decision=record_state in bounded batches to persist applicability_records and "
     "surface_review_records, then use finish on a later turn after those records are in the ledger. "
+    "When closing discovered endpoints, copy at most 16 exact endpoint/method objects from "
+    "context.discovered_endpoints into surface_review_records per turn; the remaining count and "
+    "next batch are recomputed on the following turn. "
     "Do not repeat a large disposition list inside finish; long finish payloads can be truncated. "
     "A narrower or authenticated-only effect does not satisfy a broader pre-auth "
     "obligation: preserve the exact obligation semantics and create a separate "
@@ -531,9 +534,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "terminal_obligation_count": obligations["terminal_count"],
         "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:4],
         "discovered_endpoints": _bounded_json_value(
-            unvisited_endpoints[:64],
+            unvisited_endpoints[:16],
             max_string=220,
-            max_items=64,
+            max_items=16,
         ),
         "discovered_endpoint_count": len(state.discovered_endpoints),
         "visited_endpoint_count": len(set(state.visited_endpoints)),

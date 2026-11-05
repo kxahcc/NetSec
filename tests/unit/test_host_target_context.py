@@ -526,18 +526,18 @@ def test_coverage_context_lists_every_unit_the_finish_contract_requires() -> Non
 def test_unvisited_endpoint_context_is_complete_until_the_update_batch_cap() -> None:
     endpoints = [
         {"endpoint": f"http://target.test/route/{index}", "method": "GET"}
-        for index in range(20)
+        for index in range(12)
     ]
     prompt = HostTargetPromptAssembler()(
         _state(
             discovered_endpoints=endpoints,
-            coverage_gaps={"unvisited_endpoint_count": 20},
+            coverage_gaps={"unvisited_endpoint_count": 12},
         )
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 20
-    assert context["unvisited_endpoint_count"] == 20
+    assert len(context["discovered_endpoints"]) == 12
+    assert context["unvisited_endpoint_count"] == 12
     assert {
         row["endpoint"] for row in context["discovered_endpoints"]
     } == {row["endpoint"] for row in endpoints}
@@ -556,7 +556,7 @@ def test_unvisited_endpoint_context_exposes_one_full_update_batch() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 64
+    assert len(context["discovered_endpoints"]) == 16
     assert context["unvisited_endpoint_count"] == 70
 
 
