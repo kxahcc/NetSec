@@ -1525,6 +1525,52 @@ def test_record_state_rejects_mixed_tool_work() -> None:
         )
 
 
+def test_no_tools_repair_keeps_valid_coverage_and_ignores_planned_actions() -> None:
+    state, condition = validate_agent_decision_turn(
+        _state(
+            turn_index=36,
+            obligations={},
+            input_points=[
+                {
+                    "endpoint": "http://target.test/",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "q",
+                }
+            ],
+            budget={
+                "max_turns": 36,
+                "contract_repair_without_tools": True,
+            },
+        ),
+        {
+            "decision": "record_state",
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+            ],
+            "hypothesis_updates": [{"id": "H-ignored", "claim": "must not land"}],
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "q",
+                    "classes": ["xss"],
+                    "basis": ["observed reflection"],
+                    "narrowed": [],
+                    "reason": "The unit reaches a reflection sink.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert state.applicability_records[0]["name"] == "q"
+    assert all(row.get("id") != "H-ignored" for row in state.hypotheses)
+    assert state.pending_tool_calls == []
+    assert state.memory[-1]["kind"] == "record_state_noncoverage_fields_ignored"
+
+
 def test_record_state_records_coverage_while_obligations_stay_open() -> None:
     state, condition = validate_agent_decision_turn(
         _state(

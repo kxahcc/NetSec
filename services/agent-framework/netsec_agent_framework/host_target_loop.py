@@ -3622,18 +3622,17 @@ def validate_agent_decision_turn(
     surface_endpoint_updates = list(turn.get("surface_endpoint_updates") or ())
     surface_review_updates = list(turn.get("surface_review_records") or ())
     if decision == "record_state":
-        if any(
-            (
-                turn.get("tool_calls"),
-                turn.get("claim_submissions"),
-                hypothesis_updates,
-                obligation_updates,
+        non_coverage_fields = tuple(
+            key
+            for key, value in (
+                ("tool_calls", turn.get("tool_calls")),
+                ("claim_submissions", turn.get("claim_submissions")),
+                ("hypothesis_updates", hypothesis_updates),
+                ("obligation_updates", obligation_updates),
             )
-        ):
-            raise ValueError(
-                "record_state accepts coverage records only, not tools, claims, hypotheses, or obligations"
-            )
-        if not any(
+            if value
+        )
+        has_coverage = any(
             (
                 memory_updates,
                 input_unit_updates,
@@ -3641,8 +3640,39 @@ def validate_agent_decision_turn(
                 surface_review_updates,
                 turn.get("applicability_records"),
             )
+        )
+        if non_coverage_fields and not bool(
+            update.budget.get("contract_repair_without_tools")
         ):
+            raise ValueError(
+                "record_state accepts coverage records only, not tools, claims, hypotheses, or obligations"
+            )
+        if not has_coverage:
             raise ValueError("record_state requires at least one coverage record")
+        if non_coverage_fields:
+            # In the no-tools contract repair, the model may still echo planned
+            # actions alongside valid typed coverage.  None of those fields can
+            # execute in record_state; persist the legitimate coverage and make
+            # the ignored intent auditable instead of failing the whole session.
+            turn = {
+                key: value
+                for key, value in turn.items()
+                if key
+                not in {
+                    "tool_calls",
+                    "claim_submissions",
+                    "hypothesis_updates",
+                    "obligation_updates",
+                }
+            }
+            hypothesis_updates = []
+            obligation_updates = []
+            update.memory.append(
+                {
+                    "kind": "record_state_noncoverage_fields_ignored",
+                    "fields": list(non_coverage_fields),
+                }
+            )
     if any(
         len(rows) > _MAX_UPDATES_PER_TURN
         for rows in (

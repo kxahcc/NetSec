@@ -191,7 +191,9 @@ _NO_TOOL_CONTRACT_REPAIR_POLICY = (
     "Target tools are intentionally unavailable for this repair turn. Return exactly "
     "one JSON object and no prose. Allowed decisions are submit_claims, record_state, "
     "or finish. Persist coverage records from the observed facts already present in "
-    "current_target_state; do not invent a tool result or claim an unobserved fact."
+    "current_target_state; do not invent a tool result or claim an unobserved fact. "
+    "For record_state, tool_calls, claim_submissions, hypothesis_updates and "
+    "obligation_updates must be omitted or empty."
 )
 
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
