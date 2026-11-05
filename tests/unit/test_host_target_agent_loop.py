@@ -2550,11 +2550,14 @@ def test_record_state_at_proof_budget_still_gets_a_settlement_window() -> None:
     assert result.state.surface_review_records[0]["endpoint"] == "http://target.test/static"
 
 
-def test_no_tool_execute_repair_switches_to_json_only_and_recovers() -> None:
+@pytest.mark.parametrize("invalid_decision", ("execute_tools", "submit_claims"))
+def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
+    invalid_decision: str,
+) -> None:
     model_states: list[HostTargetLoopState] = []
     model_turns = iter(
         (
-            {"decision": "execute_tools", "reason": "no native call"},
+            {"decision": invalid_decision, "reason": "missing required payload"},
             {
                 "decision": "record_state",
                 "phase_label": "close",

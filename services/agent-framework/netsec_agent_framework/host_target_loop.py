@@ -715,6 +715,7 @@ class HostTargetLoopRunner:
         )
         if (
             "execute_tools requires at least one tool call" in str(error)
+            or "submit_claims requires at least one claim" in str(error)
             or "record_state_no_progress" in str(error)
             or "record_state requires at least one coverage record" in str(error)
             or "record_state accepts coverage records only" in str(error)
