@@ -28,7 +28,13 @@ from .obligations import (
     ObligationLedger,
     ObligationRecord,
     ObligationKey,
+    STATUS_ACCEPTED,
+    STATUS_INCONCLUSIVE,
+    STATUS_NOT_ATTEMPTED,
     STATUS_PENDING,
+    STATUS_REFUTED,
+    TERMINAL_STATUSES,
+    is_surface_fact_class,
     obligation_id as build_obligation_id,
     merge_records,
     obligations_from_hypotheses,
@@ -79,6 +85,36 @@ def _event_body(event: Any) -> Mapping[str, Any]:
     return inner if isinstance(inner, Mapping) else payload
 
 
+def _event_type(event: Any) -> str:
+    return str(
+        event.get("event_type") if isinstance(event, Mapping) else getattr(event, "event_type", "")
+        or ""
+    )
+
+
+def _surface_identity(
+    *, target: Any, method: Any, parameter: Any, claim_class: Any
+) -> tuple[str, str, str, str]:
+    normalized_method = str(method or "GET").strip().upper()
+    normalized_parameter = str(parameter or "").strip().lower()
+    normalized_class = str(claim_class or "").strip().lower().replace("-", "_")
+    key = ObligationKey.build(
+        domain="web",
+        unit_kind="input",
+        claim_class=normalized_class,
+        endpoint=str(target or "").strip(),
+        method=normalized_method,
+        location="query" if normalized_parameter else "",
+        name=normalized_parameter,
+    )
+    return (
+        key.unit_id,
+        normalized_method,
+        normalized_parameter,
+        normalized_class,
+    )
+
+
 def obligations_from_applicability_records(events: Sequence[Any]) -> ObligationLedger:
     """The model's per-unit applicability calls, as work on the table.
 
@@ -94,11 +130,27 @@ def obligations_from_applicability_records(events: Sequence[Any]) -> ObligationL
     record itself is where a reader finds it.
     """
 
-    ledger = ObligationLedger()
+    latest: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
+    judged: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
     for event in events or ():
         body = _event_body(event)
         if not body:
             continue
+        if _event_type(event) == "host.evidence.judged":
+            for hypothesis in body.get("hypotheses") or ():
+                if not isinstance(hypothesis, Mapping):
+                    continue
+                status = str(hypothesis.get("status") or "").strip().lower()
+                if status not in TERMINAL_STATUSES:
+                    continue
+                identity = _surface_identity(
+                    target=hypothesis.get("target"),
+                    method=hypothesis.get("method"),
+                    parameter=hypothesis.get("parameter"),
+                    claim_class=hypothesis.get("claim_class") or hypothesis.get("class"),
+                )
+                if all(identity):
+                    judged[identity] = dict(hypothesis)
         metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
         for holder in (body, metadata):
             for row in holder.get("applicability_records") or ():
@@ -112,31 +164,84 @@ def obligations_from_applicability_records(events: Sequence[Any]) -> ObligationL
                 ]
                 if not endpoint or not classes:
                     continue
-                location = str(row.get("location") or "").strip()
-                name = str(row.get("name") or "").strip()
-                method = str(row.get("method") or "GET").strip().upper() or "GET"
-                for claim_class in classes:
-                    key = ObligationKey.build(
-                        domain=str(row.get("domain") or "web"),
-                        unit_kind="input" if (name or location) else "endpoint",
-                        claim_class=claim_class,
-                        endpoint=endpoint,
-                        method=method,
-                        location=location or ("query" if name else ""),
-                        name=name,
-                    )
-                    record = ObligationRecord(
-                        obligation_id=build_obligation_id(key),
-                        key=key,
-                        status=STATUS_PENDING,
-                        origin="applicability",
-                        reason=str(row.get("reason") or "")[:400],
-                        evidence_refs=tuple(
-                            str(item) for item in (row.get("basis") or ()) if str(item).strip()
-                        ),
-                        missing=("prove",),
-                    )
-                    ledger.records.setdefault(record.obligation_id, record)
+                identity = (
+                    endpoint,
+                    str(row.get("method") or "GET").strip().upper() or "GET",
+                    str(row.get("location") or "").strip().lower(),
+                    str(row.get("name") or "").strip(),
+                )
+                latest[identity] = row
+
+    ledger = ObligationLedger()
+    for row in latest.values():
+        endpoint = str(row.get("endpoint") or row.get("url") or row.get("target") or "").strip()
+        location = str(row.get("location") or "").strip()
+        name = str(row.get("name") or "").strip()
+        method = str(row.get("method") or "GET").strip().upper() or "GET"
+        narrowed = {
+            str(item).strip().lower().replace("-", "_")
+            for item in (row.get("narrowed") or row.get("narrowed_classes") or ())
+            if str(item).strip()
+        }
+        basis = tuple(str(item) for item in (row.get("basis") or ()) if str(item).strip())
+        has_narrowing_basis = bool(basis) and bool(str(row.get("reason") or "").strip())
+        for claim_class in (
+            str(item).strip() for item in (row.get("classes") or ()) if str(item).strip()
+        ):
+            normalized_class = claim_class.lower().replace("-", "_")
+            if is_surface_fact_class(normalized_class):
+                # Login fields and technology labels are observations, not proof work.
+                continue
+            identity = _surface_identity(
+                target=endpoint,
+                method=method,
+                parameter=name,
+                claim_class=normalized_class,
+            )
+            verdict = judged.get(identity)
+            verdict_status = (
+                str(verdict.get("status") or "").strip().lower() if verdict else ""
+            )
+            counterexample = verdict.get("counterexample") if verdict else None
+            if verdict_status in {STATUS_ACCEPTED, STATUS_REFUTED, STATUS_INCONCLUSIVE, STATUS_NOT_ATTEMPTED}:
+                status = verdict_status
+                evidence_refs = tuple(
+                    str(item) for item in (verdict.get("evidence_refs") or ()) if str(item).strip()
+                )
+                reason = str(verdict.get("reason") or "")[:400]
+                missing: tuple[str, ...] = ()
+            elif normalized_class in narrowed and has_narrowing_basis:
+                status = STATUS_NOT_ATTEMPTED
+                evidence_refs = basis
+                reason = "Applicability narrowed with recorded basis: " + str(
+                    row.get("reason") or ""
+                )[:300]
+                missing = ()
+            else:
+                status = STATUS_PENDING
+                evidence_refs = basis
+                reason = str(row.get("reason") or "")[:400]
+                missing = ("prove",)
+            key = ObligationKey.build(
+                domain=str(row.get("domain") or "web"),
+                unit_kind="input" if (name or location) else "endpoint",
+                claim_class=claim_class,
+                endpoint=endpoint,
+                method=method,
+                location=location or ("query" if name else ""),
+                name=name,
+            )
+            record = ObligationRecord(
+                obligation_id=build_obligation_id(key),
+                key=key,
+                status=status,
+                origin="applicability",
+                reason=reason,
+                evidence_refs=evidence_refs,
+                missing=missing,
+                counterexample=counterexample,
+            )
+            ledger.records.setdefault(record.obligation_id, record)
     return ledger
 
 

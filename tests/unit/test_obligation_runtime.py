@@ -24,8 +24,15 @@ from netsec_control_plane.obligation_runtime import (  # noqa: E402
     close_state,
     decide_next_batch,
     merge_ledgers,
+    obligations_from_applicability_records,
 )
-from netsec_control_plane.obligations import ObligationKey, ObligationLedger  # noqa: E402
+from netsec_control_plane.obligations import (  # noqa: E402
+    STATUS_ACCEPTED,
+    STATUS_NOT_ATTEMPTED,
+    STATUS_PENDING,
+    ObligationKey,
+    ObligationLedger,
+)
 from netsec_control_plane.recon_obligations import (  # noqa: E402
     CLASS_ENDPOINT_EXISTS,
 )
@@ -97,6 +104,98 @@ def test_enumerate_merges_observations_verdicts_and_hypotheses_into_one_ledger()
     accepted = [record for record in ledger.records.values() if record.status == "accepted"]
     assert [record.evidence_refs for record in accepted] == [("ev_tool_9",)]
     assert summary["obligation_total"] == 4
+
+
+def test_latest_applicability_narrowing_removes_stale_work_and_ignores_context_classes() -> None:
+    early = _Event(
+        "host.agent_turn.completed",
+        {
+            "metadata": {
+                "applicability_records": [
+                    {
+                        "endpoint": "http://h/search",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "q",
+                        "classes": ["xss", "sqli", "authentication_surface"],
+                        "basis": ["baseline response"],
+                    }
+                ]
+            }
+        },
+    )
+    latest = _Event(
+        "host.agent_turn.completed",
+        {
+            "metadata": {
+                "applicability_records": [
+                    {
+                        "endpoint": "http://h/search",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "q",
+                        "classes": ["xss", "sqli", "authentication_surface"],
+                        "narrowed": ["xss"],
+                        "basis": ["control and payload responses are byte-identical"],
+                        "reason": "The response is JSON and no HTML sink exists.",
+                    }
+                ]
+            }
+        },
+    )
+
+    ledger = obligations_from_applicability_records([early, latest])
+
+    by_class = {
+        record.key.claim_class: record for record in ledger.records.values()
+    }
+    assert set(by_class) == {"xss", "sqli"}
+    assert by_class["xss"].status == STATUS_NOT_ATTEMPTED
+    assert by_class["sqli"].status == STATUS_PENDING
+    assert [record.key.claim_class for record in ledger.open_records()] == ["sqli"]
+
+
+def test_terminal_host_verdict_closes_the_matching_applicability_obligation() -> None:
+    applicability = _Event(
+        "host.agent_turn.completed",
+        {
+            "metadata": {
+                "applicability_records": [
+                    {
+                        "endpoint": "http://h/search",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "q",
+                        "classes": ["xss"],
+                        "basis": ["HTML sink observed"],
+                    }
+                ]
+            }
+        },
+    )
+    judged = _Event(
+        "host.evidence.judged",
+        {
+            "hypotheses": [
+                {
+                    "claim_class": "xss",
+                    "target": "http://h/search?q=payload",
+                    "method": "GET",
+                    "parameter": "q",
+                    "status": "accepted",
+                    "evidence_refs": ["ev_browser_execution"],
+                    "reason": "marker executed in Chromium",
+                }
+            ]
+        },
+    )
+
+    ledger = obligations_from_applicability_records([applicability, judged])
+
+    assert len(ledger.records) == 1
+    record = next(iter(ledger.records.values()))
+    assert record.status == STATUS_ACCEPTED
+    assert record.evidence_refs == ("ev_browser_execution",)
 
 
 def test_a_judged_obligation_and_its_observation_are_one_obligation() -> None:
