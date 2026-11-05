@@ -26,6 +26,30 @@ def test_cookie_jar_roundtrip_keeps_full_cookies(tmp_path: Path) -> None:
     assert loaded == cookies
 
 
+def test_cookie_jar_resolves_agent_relative_run_path(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    jar = tmp_path / "artifacts" / "runs" / "run-1" / "artifacts" / "session.json"
+    jar.parent.mkdir(parents=True)
+    jar.write_text(
+        '{"session": "run-cookie"}',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    loaded = _load_cookie_jar("artifacts/session.json", "https://portal.example.test/")
+
+    assert loaded == [
+        {
+            "name": "session",
+            "value": "run-cookie",
+            "domain": "portal.example.test",
+            "path": "/",
+        }
+    ]
+
+
 def test_load_cookie_jar_accepts_legacy_flat_map(tmp_path: Path) -> None:
     path = tmp_path / "legacy.json"
     path.write_text('{"session": "legacy-abc"}', encoding="utf-8")

@@ -537,6 +537,42 @@ def test_state_change_workflow_executes_rollback_and_readback(tmp_path) -> None:
     ]
 
 
+def test_state_change_workflow_accepts_target_and_url_template_aliases(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-alias",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {"target": "http://target.test/change"},
+            "rollback": {"url_template": "http://target.test/restore"},
+            "readback": {"target": "http://target.test/state"},
+        }
+    )
+
+    assert result.output.status == "success"
+    template_urls = [
+        payload.get("url")
+        for path, payload in client.calls
+        if path.endswith("/web-traffic/templates")
+    ]
+    assert template_urls == [
+        "http://target.test/change",
+        "http://target.test/restore",
+        "http://target.test/state",
+    ]
+
+
 def test_state_change_workflow_does_not_report_login_page_as_success_and_still_rolls_back(
     tmp_path,
 ) -> None:

@@ -1425,7 +1425,12 @@ class _WebTrafficToolMixin:
         template_id = str(arguments.get("template_id") or "").strip()
         if template_id:
             return template_id
-        url = str(arguments.get("url") or "").strip()
+        url = str(
+            arguments.get("url")
+            or arguments.get("target")
+            or arguments.get("url_template")
+            or ""
+        ).strip()
         if not url:
             return ""
         try:

@@ -97,13 +97,40 @@ def _write_cookie_jar(path: str, cookies: list[dict]) -> str:
     return str(jar_path)
 
 
+def _resolve_cookie_jar_path(path: str) -> Path:
+    """Resolve the path agents commonly write relative to a run directory.
+
+    ``kali_bash_exec`` runs with the target run directory as cwd, while the
+    browser helper is launched by the control-plane process.  A jar entered as
+    ``artifacts/session.json`` therefore must also be discoverable under an
+    ``artifacts/runs/<run>/artifacts/`` directory.
+    """
+
+    raw = Path(path).expanduser()
+    if raw.is_absolute():
+        return raw
+    direct = Path.cwd() / raw
+    if direct.is_file():
+        return direct
+    for parent in Path.cwd().parents:
+        candidate = parent / raw
+        if candidate.is_file():
+            return candidate
+    runs_root = Path.cwd() / "artifacts" / "runs"
+    if runs_root.is_dir():
+        matches = sorted(runs_root.glob(f"*/{raw.as_posix()}"))
+        if matches:
+            return matches[-1]
+    return direct
+
+
 def _load_cookie_jar(path: str, url: str) -> list[dict]:
     """Load a cookie jar written by this helper, a legacy flat map, or a
     Netscape-format jar produced by curl -c (the format agents commonly use)."""
 
     if not path:
         return []
-    jar_path = Path(path).expanduser()
+    jar_path = _resolve_cookie_jar_path(path)
     if not jar_path.is_file():
         return []
     raw = jar_path.read_text(encoding="utf-8", errors="replace")
