@@ -2021,6 +2021,13 @@ def _contract_repair_correction(error: str) -> str:
             "applicability_records or surface_review_records from the current_target_state "
             "frontier; split larger sets across later record_state turns."
         )
+    if error.startswith("settlement_applicability_not_terminal"):
+        return (
+            "Target tools are frozen in settlement. Do not retain an applicability class that "
+            "has no terminal Judge obligation for the same unit/class. Either cite the existing "
+            "terminal obligation or move the class to narrowed with a concrete reason and observed "
+            "basis. Persist at most 10 corrected records in the next record_state turn."
+        )
     if error.startswith("contract_repair_without_tools_forbids_tool_actions"):
         return (
             "This is a tool-free contract repair turn. Do not return execute_tools or "
@@ -4392,6 +4399,12 @@ def validate_agent_decision_turn(
             ] = row
         update.applicability_records = list(merged.values())[-64:]
     _synchronize_coverage_guidance(update)
+    if settlement_mode:
+        unresolved_applicability = unresolved_coverage_requirements(update)
+        if unresolved_applicability:
+            raise ValueError(
+                f"settlement_applicability_not_terminal:{len(unresolved_applicability)}"
+            )
     if (
         decision == "record_state"
         and (

@@ -1611,6 +1611,54 @@ def test_failed_contract_repair_is_reopened_for_an_explicit_resume() -> None:
     )
 
 
+def test_settlement_cannot_retain_unproven_applicability_classes() -> None:
+    unit = {
+        "endpoint": "http://target.test/search",
+        "method": "GET",
+        "location": "query",
+        "name": "q",
+    }
+    state = _state(
+        settlement_mode=True,
+        budget={"settlement_mode": True},
+        input_points=[unit],
+        coverage_gaps={"unreviewed_units": [unit], "unreviewed_unit_count": 1},
+    )
+
+    with pytest.raises(ValueError, match="settlement_applicability_not_terminal"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "record_state",
+                "applicability_records": [
+                    {
+                        **unit,
+                        "classes": ["xss"],
+                        "basis": ["HTML sink observed"],
+                        "reason": "A reflected sink remains applicable.",
+                    }
+                ],
+            },
+        )
+
+    updated, _ = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "applicability_records": [
+                {
+                    **unit,
+                    "classes": [],
+                    "narrowed": ["xss"],
+                    "basis": ["control response contains no script context"],
+                    "reason": "The parameter is consumed as a numeric selector.",
+                }
+            ],
+        },
+    )
+    assert updated.applicability_records[0]["narrowed"] == ["xss"]
+
+
 def test_settlement_after_proof_budget_refuses_more_tools() -> None:
     state = _state(
         turn_index=36,
@@ -1858,7 +1906,7 @@ def test_record_state_persists_settlement_coverage_without_tools() -> None:
                     "method": "GET",
                     "location": "query",
                     "name": "q",
-                    "classes": ["xss", "sqli"],
+                        "classes": ["xss"],
                     "basis": ["baseline GET returned static content"],
                     "narrowed": ["xss"],
                     "reason": "The input is server-rendered without reflection.",
