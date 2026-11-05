@@ -22,6 +22,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _enforce_fingerprint_cve_step,
     _initial_messages,
     _normalize_final_agent_response,
+    _settlement_token_reserve,
     _stable_ref,
     _subagent_budget_explicit,
     _usage_uncached_tokens,
@@ -504,6 +505,13 @@ def test_subagent_budget_materializes_runner_caps() -> None:
     plain = _apply_subagent_budget_to_config(base, {"metadata": {}})
     assert plain.max_turns_per_task == base.max_turns_per_task
     assert _subagent_budget_explicit({"metadata": {}}) is False
+
+
+def test_settlement_token_reserve_keeps_a_bounded_final_tail() -> None:
+    assert _settlement_token_reserve(0) == 0
+    assert _settlement_token_reserve(1_000) == 333
+    assert _settlement_token_reserve(50_000) == 5_000
+    assert _settlement_token_reserve(2_000_000) == 64_000
 
 
 def test_uncached_usage_is_counted_the_way_the_ledger_counts_it() -> None:

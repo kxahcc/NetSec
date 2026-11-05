@@ -1491,6 +1491,86 @@ def test_settlement_after_proof_budget_refuses_more_tools() -> None:
     assert "Submit claims" in correction
 
 
+def test_budget_handoff_reserves_a_final_settlement_tail() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=100,
+        max_settlement_turns=4,
+    )
+    state = _state(
+        turn_index=10,
+        budget={
+            "max_turns": 100,
+            "per_run_token_budget": 1000,
+        },
+        model_usage={
+            "prompt_tokens": 700,
+            "completion_tokens": 20,
+        },
+    )
+
+    assert runner._budget_handoff_reason(state) == "token_budget_reserve"
+    assert runner._route_to_next_turn(state) == AGENT_TURN
+    assert state.budget["settlement_mode"] is True
+    assert state.budget["proof_budget_handoff_done"] is True
+    assert state.budget["settlement_token_reserve"] > 0
+    assert runner._budget_stop_reason(state) == ""
+
+
+def test_budget_handoff_converts_a_late_tool_decision_into_settlement() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=100,
+        max_settlement_turns=4,
+    )
+    state = _state(
+        turn_index=10,
+        budget={
+            "max_turns": 100,
+            "per_run_token_budget": 1000,
+        },
+        model_usage={
+            "prompt_tokens": 700,
+            "completion_tokens": 20,
+        },
+        pending_tool_calls=[
+            {"call_id": "late-call", "tool_id": "curl_http_probe", "arguments": {}}
+        ],
+    )
+    state.loop_condition = "execute_tools"
+
+    assert runner._route_from_agent_turn(state) == AGENT_TURN
+    assert state.budget["settlement_mode"] is True
+    assert state.pending_tool_calls == []
+
+
+def test_budget_handoff_does_not_hide_an_actual_hard_stop() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=100,
+        max_settlement_turns=4,
+    )
+    state = _state(
+        turn_index=10,
+        budget={
+            "max_turns": 100,
+            "per_run_token_budget": 1000,
+        },
+        model_usage={
+            "prompt_tokens": 1000,
+            "completion_tokens": 0,
+        },
+    )
+
+    assert runner._route_to_next_turn(state) == "budget_exhausted"
+
+
 def test_no_tool_contract_repair_rejects_tool_actions_even_if_provider_surfaces_one() -> None:
     state = _state(
         turn_index=12,

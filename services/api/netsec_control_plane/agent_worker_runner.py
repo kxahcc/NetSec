@@ -295,6 +295,39 @@ def _task_wall_clock_exceeded(*, config: AgentWorkerRunnerConfig, claim_started_
     return time.monotonic() - claim_started_at > config.max_task_wall_clock_seconds
 
 
+def _settlement_token_reserve(token_budget: int, *, explicit_subagent: bool = False) -> int:
+    """Keep a bounded final-response allowance outside the proof budget.
+
+    A task that spends its last token on a tool call cannot emit the structured
+    result the parent needs.  Reserve a small tail for one no-tool finalization
+    turn; the reserve is capped so a large run does not keep a second full proof
+    phase alive.
+    """
+
+    if token_budget <= 0:
+        return 0
+    ratio = 0.15 if explicit_subagent else 0.10
+    return min(
+        64_000,
+        max(512, int(token_budget * ratio)),
+        max(1, token_budget // 3),
+    )
+
+
+def _budget_finalization_message() -> dict[str, Any]:
+    return {
+        "role": "user",
+        "content": (
+            "== Budget settlement ==\n"
+            "The proof budget has reached its reserved tail. Do not call tools or start "
+            "another experiment. Return the complete final structured result now from the "
+            "evidence already read. If this is a subagent, call agent_finish with a concrete "
+            "result_summary and evidence_refs; otherwise return the node output contract with "
+            "status, summary, next_action and repair_actions as required."
+        ),
+    }
+
+
 def _dedupe_model_tools(tools: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
     """Deduplicate function-calling schemas by name before a model call.
 
@@ -2151,6 +2184,7 @@ def _run_claimed_task_impl(
     total_tool_seconds = 0.0
     total_envelopes = 0
     total_llm_tokens = 0
+    token_budget_finalization_started = False
     # What this claim has spent in the part of the usage a prompt cache cannot
     # discount, so the engagement-wide cap can be enforced from inside the loop.
     engagement_uncached_tokens = 0
@@ -2632,6 +2666,60 @@ def _run_claimed_task_impl(
             engagement_uncached_remaining is not None
             and engagement_uncached_tokens >= engagement_uncached_remaining
         )
+        explicit_subagent = _subagent_budget_explicit(task)
+        token_reserve = _settlement_token_reserve(
+            token_budget,
+            explicit_subagent=explicit_subagent,
+        )
+        engagement_reserve = (
+            _settlement_token_reserve(
+                int(engagement_uncached_remaining),
+                explicit_subagent=explicit_subagent,
+            )
+            if engagement_uncached_remaining is not None
+            else 0
+        )
+        proof_token_exceeded = (
+            token_budget > 0
+            and total_llm_tokens + estimated_request_tokens
+            >= max(0, token_budget - token_reserve)
+        )
+        proof_engagement_exceeded = (
+            engagement_uncached_remaining is not None
+            and engagement_uncached_tokens
+            >= max(0, engagement_uncached_remaining - engagement_reserve)
+        )
+        if (
+            not token_budget_finalization_started
+            and (proof_token_exceeded or proof_engagement_exceeded)
+            and (token_budget <= 0 or total_llm_tokens + estimated_request_tokens <= token_budget)
+        ):
+            token_budget_finalization_started = True
+            # The finalization turn is intentionally tool-free.  Keeping the
+            # target from opening another experiment is more important than the
+            # one-turn schema transition; the result is still the current
+            # task's structured summary, not a silent truncation.
+            tools = []
+            messages = _sanitize_tool_message_pairs(messages)
+            messages.append(_budget_finalization_message())
+            estimated_request_tokens = _estimate_llm_request_tokens(
+                messages,
+                tools,
+                max_output_tokens=max_output_tokens,
+            )
+            task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            task_metadata.update(
+                {
+                    "token_budget_finalization_started": True,
+                    "token_budget_reserve_tokens": token_reserve,
+                    "engagement_uncached_reserve_tokens": engagement_reserve,
+                    "budget_finalization_reason": (
+                        "engagement_uncached_budget_reserve"
+                        if proof_engagement_exceeded
+                        else "token_budget_reserve"
+                    ),
+                }
+            )
         if token_budget > 0 and total_llm_tokens + estimated_request_tokens > token_budget:
             messages = None
         elif engagement_budget_stop:

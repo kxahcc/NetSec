@@ -996,6 +996,16 @@ class HostTargetLoopRunner:
             return "budget_exhausted"
         if self._budget_stop_reason(state):
             return "budget_exhausted"
+        handoff_reason = self._budget_handoff_reason(state)
+        if handoff_reason and not bool(state.budget.get("settlement_mode")):
+            # A tool decision made at the reserve boundary must not start one
+            # more tool batch.  Convert it into a settlement prompt instead.
+            self._enter_settlement_after_proof_budget(
+                state,
+                force=True,
+                reason=handoff_reason,
+            )
+            return AGENT_TURN
         if state.loop_condition == "execute_tools":
             return TOOL_ACTIONS
         if state.loop_condition == HUMAN_GATE:
@@ -1013,10 +1023,19 @@ class HostTargetLoopRunner:
         )
 
     def _route_to_next_turn(self, state: HostTargetLoopState) -> str:
-        if (
-            state.terminal_status == "budget_exhausted"
-            or self._budget_stop_reason(state)
-        ):
+        if state.terminal_status == "budget_exhausted":
+            return "budget_exhausted"
+        handoff_reason = self._budget_handoff_reason(state)
+        if handoff_reason and not bool(state.budget.get("settlement_mode")):
+            self._enter_settlement_after_proof_budget(
+                state,
+                force=True,
+                reason=handoff_reason,
+            )
+            if self._budget_stop_reason(state):
+                return "budget_exhausted"
+            return AGENT_TURN
+        if self._budget_stop_reason(state):
             return "budget_exhausted"
         if state.loop_condition == "waiting_subagent":
             return "waiting_subagent"
@@ -1027,17 +1046,31 @@ class HostTargetLoopRunner:
     def _enter_settlement_after_proof_budget(
         self,
         state: HostTargetLoopState,
+        *,
+        force: bool = False,
+        reason: str = "",
     ) -> None:
         proof_limit = _non_negative_int(state.budget.get("max_turns"))
         if (
-            not proof_limit
-            or _non_negative_int(state.turn_index) < proof_limit
+            (not force and not proof_limit)
+            or (not force and _non_negative_int(state.turn_index) < proof_limit)
             or self.max_settlement_turns <= 0
         ):
             return
         if not bool(state.budget.get("settlement_mode")):
             state.budget["settlement_mode"] = True
             state.budget["max_settlement_turns"] = self.max_settlement_turns
+            state.budget["settlement_token_reserve"] = max(
+                _settlement_budget_reserve(
+                    _non_negative_int(state.budget.get("per_run_token_budget"))
+                ),
+                _settlement_budget_reserve(
+                    _non_negative_int(
+                        state.budget.get("engagement_uncached_remaining")
+                        or state.budget.get("claim_uncached_remaining")
+                    )
+                ),
+            )
         if bool(state.budget.get("proof_budget_handoff_done")):
             return
         state.budget["proof_budget_handoff_turn"] = proof_limit
@@ -1053,7 +1086,7 @@ class HostTargetLoopRunner:
                 "content": json.dumps(
                     redact_secrets({
                         "kind": "settlement_handoff",
-                        "reason": "proof_turn_budget_exhausted",
+                        "reason": reason or "proof_turn_budget_exhausted",
                         "instruction": (
                             "Target tools are closed and unavailable. Do not return "
                             "decision=execute_tools. Submit Judge-ready claims from the "
@@ -1081,6 +1114,7 @@ class HostTargetLoopRunner:
                 "remaining_transcript_messages": len(state.transcript),
             }
         )
+        state.pending_tool_calls = []
 
     def _effective_turn_limit(self, state: HostTargetLoopState) -> int:
         if bool(state.budget.get("settlement_mode")):
@@ -1089,6 +1123,39 @@ class HostTargetLoopRunner:
             ) or self.max_turns
             return proof_limit + self.max_settlement_turns
         return self.max_turns
+
+    def _budget_handoff_reason(self, state: HostTargetLoopState) -> str:
+        """Return when proof work must stop, leaving room for settlement."""
+
+        if bool(state.budget.get("settlement_mode")):
+            return ""
+        budget = state.budget
+        token_limit = _non_negative_int(budget.get("per_run_token_budget"))
+        tokens_used = _non_negative_int(state.model_usage.get("prompt_tokens")) + (
+            _non_negative_int(state.model_usage.get("completion_tokens"))
+        )
+        if token_limit:
+            reserve = _settlement_budget_reserve(token_limit)
+            if tokens_used >= max(0, token_limit - reserve):
+                return "token_budget_reserve"
+        remaining_key = next(
+            (
+                key
+                for key in ("claim_uncached_remaining", "engagement_uncached_remaining")
+                if key in budget
+            ),
+            "",
+        )
+        if remaining_key:
+            remaining = _non_negative_int(budget.get(remaining_key))
+            reserve = _settlement_budget_reserve(remaining)
+            baseline = _non_negative_int(budget.get("claim_uncached_baseline"))
+            uncached_used = _non_negative_int(
+                state.model_usage.get("uncached_prompt_tokens")
+            ) + _non_negative_int(state.model_usage.get("completion_tokens"))
+            if uncached_used - baseline >= max(0, remaining - reserve):
+                return "engagement_uncached_budget_reserve"
+        return ""
 
     def _budget_stop_reason(self, state: HostTargetLoopState) -> str:
         budget = state.budget
@@ -1232,6 +1299,18 @@ def _non_negative_int(value: Any) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _settlement_budget_reserve(token_budget: int) -> int:
+    """Keep a bounded tail for one final structured Host settlement turn."""
+
+    if token_budget <= 0:
+        return 0
+    return min(
+        64_000,
+        max(512, int(token_budget * 0.10)),
+        max(1, token_budget // 3),
+    )
 
 
 def _merge_target_observations(
@@ -1530,6 +1609,7 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
                 str(hypothesis.get("parameter") or "").strip(),
             )
         )
+        state.pending_tool_calls = []
         claim_signature = hashlib.sha256(
             signature_source.encode("utf-8")
         ).hexdigest()[:12]
