@@ -91,6 +91,28 @@ def _host_state() -> dict:
         "state": {
             "scope_snapshot_id": "scope-1",
             "terminal_status": "finished",
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "search",
+                    "classes": ["sqli"],
+                    "narrowed": ["xss"],
+                    "basis": ["response is JSON and the parameter is not reflected"],
+                    "reason": "The observed response has no HTML sink.",
+                    "decided_by": "model",
+                }
+            ],
+            "obligations": {
+                "o1": {
+                    "status": "accepted",
+                    "target": "http://target.test/item",
+                    "method": "POST",
+                    "parameter": "search",
+                    "claim_class": "sqli",
+                }
+            },
             "coverage_gaps": {
                 "unreviewed_unit_count": 0,
                 "unvisited_endpoint_count": 0,
@@ -171,6 +193,19 @@ def test_scorecard_names_the_business_failures_instead_of_only_counting_tokens()
         "unreviewed_unit_count": 2,
         "unvisited_endpoint_count": 4,
     }
+    state["state"]["applicability_records"].append(
+        {
+            "endpoint": "http://target.test/next",
+            "method": "GET",
+            "location": "query",
+            "name": "next",
+            "classes": ["open_redirect"],
+            "narrowed": [],
+            "basis": [],
+            "reason": "",
+            "decided_by": "model",
+        }
+    )
     state["state"]["context_metrics"].extend(
         {"kind": "transcript_compaction"} for _ in range(20)
     )
@@ -179,8 +214,27 @@ def test_scorecard_names_the_business_failures_instead_of_only_counting_tokens()
 
     assert scorecard["overall"] == "FAIL"
     failed = set(scorecard["blocking_failures"])
-    assert {"E01", "E03", "H02", "H03", "H04", "H05", "I01", "J01", "J02", "J03", "J04", "J05"} <= failed
+    assert {"E01", "E03", "H02", "H03", "H04", "H05", "H07", "I01", "J01", "J02", "J03", "J04", "J05"} <= failed
     assert "G03" in scorecard["warnings"]
+
+
+def test_low_raw_payload_coverage_is_visible_but_risk_relevant_resolution_is_the_gate() -> None:
+    report = _report()
+    report["metrics"].update(
+        {
+            "input_discovered_count": 48,
+            "input_tested_count": 13,
+        }
+    )
+
+    scorecard = _evaluate(report)
+
+    checks = {row["id"]: row for row in scorecard["checks"]}
+    assert checks["H01"]["status"] == "WARN"
+    assert checks["H01"]["blocking"] is False
+    assert checks["H07"]["status"] == "PASS"
+    assert "H01" in scorecard["warnings"]
+    assert "H01" not in scorecard["blocking_failures"]
 
 
 def test_scorecard_rejects_succeeded_host_with_incomplete_workspace() -> None:

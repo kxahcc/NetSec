@@ -48,6 +48,7 @@ PROFILES: dict[str, dict[str, float | int]] = {
         "min_confirmed_findings": 1,
         "min_confirmed_classes": 1,
         "min_input_coverage": 0.80,
+        "min_risk_relevant_input_resolution": 0.95,
         "min_endpoint_coverage": 0.80,
         "min_cache_hit": 0.85,
         "max_prompt_tokens_median": 16_000,
@@ -61,6 +62,7 @@ PROFILES: dict[str, dict[str, float | int]] = {
         "min_confirmed_findings": 6,
         "min_confirmed_classes": 5,
         "min_input_coverage": 0.85,
+        "min_risk_relevant_input_resolution": 0.95,
         "min_endpoint_coverage": 0.85,
         "min_cache_hit": 0.85,
         "max_prompt_tokens_median": 16_000,
@@ -251,6 +253,132 @@ def _compaction_count(state: Mapping[str, Any]) -> int:
     )
 
 
+_NON_CLAIM_APPLICABILITY_CLASSES = frozenset(
+    {
+        "authentication",
+        "authentication_surface",
+        "coverage",
+        "endpoint",
+        "info",
+        "information_disclosure",
+        "login_interface",
+        "other",
+        "surface_observation",
+        "target_review",
+        "technology",
+        "technology_context",
+        "unknown",
+        "unclassified",
+        "waf",
+    }
+)
+_TERMINAL_OBLIGATION_STATUSES = frozenset(
+    {"accepted", "refuted", "inconclusive", "not_attempted"}
+)
+
+
+def _canonical_endpoint(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urllib.parse.urlparse(text)
+    except ValueError:
+        return ""
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return text.rstrip("/").casefold()
+    path = parsed.path.rstrip("/") or "/"
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{path}".casefold()
+
+
+def _risk_relevant_input_resolution(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Model-declared input/class pairs that reached a verdict or justified narrowing.
+
+    H01 historically required a payload on every discovered parameter, which
+    rewarded a class × input Cartesian product.  This reading instead uses the
+    model's applicability records as the denominator: every class it kept on a
+    unit needs a terminal obligation for the same surface, or an explicit
+    narrowing backed by recorded observations.  Raw payload exercise remains a
+    separate non-blocking reading so untested inputs are still visible.
+    """
+
+    records = state.get("applicability_records") or ()
+    obligations = state.get("obligations") or {}
+    if isinstance(obligations, Mapping):
+        obligation_rows = [row for row in obligations.values() if isinstance(row, Mapping)]
+    elif isinstance(obligations, list):
+        obligation_rows = [row for row in obligations if isinstance(row, Mapping)]
+    else:
+        obligation_rows = []
+
+    judged_surfaces: set[tuple[str, str, str, str]] = set()
+    for row in obligation_rows:
+        status = str(row.get("status") or "").strip().lower()
+        if status not in _TERMINAL_OBLIGATION_STATUSES:
+            continue
+        claim_class = str(row.get("claim_class") or "").strip().lower().replace("-", "_")
+        if not claim_class:
+            continue
+        judged_surfaces.add(
+            (
+                _canonical_endpoint(row.get("target")),
+                str(row.get("method") or "GET").strip().upper(),
+                str(row.get("parameter") or "").strip().casefold(),
+                claim_class,
+            )
+        )
+
+    total = 0
+    resolved = 0
+    unresolved: list[dict[str, Any]] = []
+    for raw in records:
+        if not isinstance(raw, Mapping):
+            continue
+        if str(raw.get("decided_by") or "").strip().lower() != "model":
+            continue
+        endpoint = _canonical_endpoint(raw.get("endpoint"))
+        name = str(raw.get("name") or "").strip()
+        method = str(raw.get("method") or "GET").strip().upper()
+        if not endpoint or not name:
+            continue
+        classes = {
+            str(value).strip().lower().replace("-", "_")
+            for value in (raw.get("classes") or ())
+            if str(value).strip()
+        } - _NON_CLAIM_APPLICABILITY_CLASSES
+        narrowed = {
+            str(value).strip().lower().replace("-", "_")
+            for value in (raw.get("narrowed") or raw.get("narrowed_classes") or ())
+            if str(value).strip()
+        } - _NON_CLAIM_APPLICABILITY_CLASSES
+        has_narrowing_basis = bool(raw.get("basis")) and bool(
+            str(raw.get("reason") or "").strip()
+        )
+        for class_name in sorted(classes | narrowed):
+            total += 1
+            surface = (endpoint, method, name.casefold(), class_name)
+            judged_class = surface in judged_surfaces
+            narrowed_away = class_name not in classes and class_name in narrowed and has_narrowing_basis
+            if judged_class or narrowed_away:
+                resolved += 1
+                continue
+            unresolved.append(
+                {
+                    "endpoint": endpoint,
+                    "method": method,
+                    "name": name,
+                    "class": class_name,
+                }
+            )
+    return {
+        "total_count": total,
+        "resolved_count": resolved,
+        "unresolved_count": len(unresolved),
+        "ratio": round(resolved / total, 4) if total else 1.0,
+        "unresolved": unresolved[:16],
+    }
+
+
 def _latest_host_run(host_runs: list[dict[str, Any]]) -> dict[str, Any]:
     if not host_runs:
         return {}
@@ -297,6 +425,7 @@ def evaluate_scorecard(
     tool_stats = _event_tool_stats(events)
     input_ratio = _ratio(metrics.get("input_tested_count"), metrics.get("input_discovered_count"))
     endpoint_ratio = _ratio(metrics.get("endpoint_probed_count"), metrics.get("endpoint_discovered_count"))
+    risk_resolution = _risk_relevant_input_resolution(state)
     cache_hit = _ratio(metrics.get("cached_prompt_tokens"), metrics.get("prompt_tokens"))
     model_decisions, platform_decisions = _model_decision_counts(metrics)
     summary = (_section_items(report, "summary") or [{}])[0]
@@ -644,10 +773,11 @@ def evaluate_scorecard(
     minimum(
         "H01",
         "H",
-        "输入单元覆盖率",
+        "原始输入 payload 执行覆盖率",
         input_ratio,
-        0.85,
-        diagnosis="发现过但未测试的输入仍存在",
+        _as_float(thresholds["min_input_coverage"]),
+        blocking=False,
+        diagnosis="发现过但未直接喂值的输入仍存在（非阻断；风险相关性由 H07 判定）",
     )
     minimum(
         "H02",
@@ -663,6 +793,17 @@ def evaluate_scorecard(
         "未判读输入单元",
         coverage.get("unreviewed_unit_count"),
         diagnosis="存在没有适用性判读的输入单元",
+    )
+    minimum(
+        "H07",
+        "H",
+        "模型声明风险相关输入处置率",
+        risk_resolution["ratio"],
+        _as_float(thresholds["min_risk_relevant_input_resolution"]),
+        diagnosis=(
+            "模型保留为风险相关的输入/类别尚未全部获得终态或带依据的收窄；"
+            f" unresolved={risk_resolution['unresolved_count']}"
+        ),
     )
     exact_zero(
         "H04",
