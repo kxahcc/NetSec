@@ -3649,6 +3649,53 @@ def unresolved_coverage_requirements(
                 },
             }
         )
+    # Applicability is a model-authored statement about what may be worth
+    # testing, not a verdict.  If the model keeps a class applicable on a unit,
+    # it must either create a Judge-verifiable claim/hypothesis or explicitly
+    # narrow that class with an observed basis.  Leaving a class in ``classes``
+    # and then closing the target silently turned "reviewed but unproven" into
+    # coverage, which let the xss_d unit in r46 disappear before finish.
+    for key, record in applicability.items():
+        classes = {
+            str(value).strip().lower().replace("-", "_")
+            for value in _string_values(record.get("classes"))
+            if str(value).strip()
+        }
+        if not classes:
+            continue
+        narrowed = {
+            str(value).strip().lower().replace("-", "_")
+            for value in _string_values(
+                record.get("narrowed") or record.get("narrowed_classes")
+            )
+        }
+        has_narrowing_basis = bool(_string_values(record.get("basis"))) and bool(
+            str(record.get("reason") or "").strip()
+        )
+        surface_key = _surface_key(key[0], key[1], key[3])
+        for class_name in sorted(classes):
+            if class_name in _NON_CLAIM_COVERAGE_CLASSES:
+                continue
+            identity = (*key, class_name)
+            if identity in seen:
+                continue
+            if (*surface_key, class_name) in judged_surfaces:
+                continue
+            if class_name in narrowed and has_narrowing_basis:
+                continue
+            seen.add(identity)
+            unresolved.append(
+                {
+                    "class": class_name,
+                    "unit": {
+                        "endpoint": key[0],
+                        "method": key[1],
+                        "location": key[2],
+                        "name": key[3],
+                    },
+                    "basis": "model_applicability_requires_verdict_or_narrowing",
+                }
+            )
     return unresolved
 
 

@@ -592,6 +592,45 @@ def test_finish_rejects_unvisited_endpoints_discovered_from_tool_bytes() -> None
     ]
 
 
+def test_finish_rejects_model_applicable_class_without_a_verdict() -> None:
+    unit = {
+        "endpoint": "http://target.test/vulnerabilities/xss_d",
+        "method": "GET",
+        "location": "query",
+        "name": "default",
+    }
+    state = _state(
+        obligations={},
+        input_points=[unit],
+        coverage_gaps={"unreviewed_units": [], "coverage_requirements": []},
+        applicability_records=[
+            {
+                **unit,
+                "classes": ["xss"],
+                "narrowed": [],
+                "basis": ["the selected value feeds a client-side DOM sink"],
+                "reason": "xss remains applicable; browser execution was not achieved",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {"decision": "finish", "phase_label": "close"},
+    )
+
+    rejection = json.loads(updated.transcript[-1]["content"])
+    assert rejection["reason"] == "class_or_applicability_coverage_open"
+    assert rejection["remaining_coverage_requirements"] == [
+        {
+            "class": "xss",
+            "unit": unit,
+            "basis": "model_applicability_requires_verdict_or_narrowing",
+        }
+    ]
+
+
 def test_visiting_a_discovered_endpoint_closes_that_surface_item() -> None:
     state = _state(
         obligations={},
@@ -657,7 +696,7 @@ def test_surface_review_without_observed_basis_does_not_close_the_endpoint() -> 
     assert unvisited_surface_endpoints(state)[0]["endpoint"].endswith("/account/delete")
 
 
-def test_model_applicability_is_review_but_not_an_invented_proof_order() -> None:
+def test_model_applicability_requires_a_verdict_or_an_explicit_narrowing() -> None:
     unit = {
         "endpoint": "http://target.test/graphql",
         "method": "POST",
@@ -680,7 +719,13 @@ def test_model_applicability_is_review_but_not_an_invented_proof_order() -> None
         ],
     )
 
-    assert unresolved_coverage_requirements(state) == []
+    unresolved = unresolved_coverage_requirements(state)
+    assert len(unresolved) == 1
+    assert unresolved[0]["class"] == "graphql_batching_abuse"
+    assert unresolved[0]["unit"]["name"] == "query"
+    assert unresolved[0]["basis"] == (
+        "model_applicability_requires_verdict_or_narrowing"
+    )
     assert unreviewed_applicability_units(state) == []
 
 
@@ -980,7 +1025,15 @@ def test_judged_class_and_justified_narrowing_close_coverage_requirements() -> N
             "method": "GET",
             "parameter": "next",
             "status": "refuted",
-        }
+        },
+        "obligation:sqli": {
+            "id": "obligation:sqli",
+            "claim_class": "sqli",
+            "target": "http://target.test/item?next=x",
+            "method": "GET",
+            "parameter": "next",
+            "status": "accepted",
+        },
     }
     state = _state(
         obligations=obligations,
@@ -1799,10 +1852,10 @@ def test_no_tools_repair_keeps_valid_coverage_and_ignores_planned_actions() -> N
                     "method": "GET",
                     "location": "query",
                     "name": "q",
-                    "classes": ["xss"],
-                    "basis": ["observed reflection"],
-                    "narrowed": [],
-                    "reason": "The unit reaches a reflection sink.",
+                    "classes": [],
+                    "basis": ["baseline response was static"],
+                    "narrowed": ["xss"],
+                    "reason": "No reflection or browser sink was observed for this unit.",
                 }
             ],
         },
@@ -2778,10 +2831,10 @@ def test_record_state_at_proof_budget_still_gets_a_settlement_window() -> None:
                         "method": "GET",
                         "location": "query",
                         "name": "id",
-                        "classes": ["sqli"],
-                        "basis": ["id is reflected in a SQL error"],
-                        "narrowed": [],
-                        "reason": "The observed sink warrants SQLi proof.",
+                        "classes": [],
+                        "basis": ["baseline response was static"],
+                        "narrowed": ["sqli"],
+                        "reason": "No SQL sink was observed for this unit.",
                     }
                 ],
             },
@@ -2857,10 +2910,10 @@ def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
                         "method": "GET",
                         "location": "query",
                         "name": "id",
-                        "classes": ["sqli"],
-                        "basis": ["id reached a SQL sink"],
-                        "narrowed": [],
-                        "reason": "SQLi is the applicable class.",
+                        "classes": [],
+                        "basis": ["baseline response was static"],
+                        "narrowed": ["sqli"],
+                        "reason": "No SQL sink was observed for this unit.",
                     }
                 ],
             },

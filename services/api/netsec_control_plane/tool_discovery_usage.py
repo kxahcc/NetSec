@@ -169,17 +169,28 @@ def summarize_tool_discovery_usage(events: Iterable[Any]) -> dict[str, Any]:
                 count,
             )
     used = sum(used_from_discovery.values())
+    surfaced_distinct = len(surfaced)
     return {
         "tool_discovery_search_count": searches,
         "tool_call_count": calls,
+        "tool_discovery_surfaced_distinct_count": surfaced_distinct,
         "tools_used_from_search_count": used,
         "tools_used_from_search_distinct_count": len(used_from_discovery),
         "tools_used_from_search": tuple(sorted(used_from_discovery)),
         "tools_used_from_search_ratio": round(used / calls, 4) if calls else 0.0,
+        # Can the model turn a discovered capability into an execution?  The
+        # denominator is the capabilities actually surfaced, not every unrelated
+        # direct tool call in the whole target session.
+        "tool_discovery_conversion_ratio": (
+            round(len(used_from_discovery) / surfaced_distinct, 4)
+            if surfaced_distinct
+            else 0.0
+        ),
         # A search whose answer could not be read is a reading, not a zero.
         "tool_discovery_unreadable_result_count": unreadable_search_results,
         "tool_discovery_readable": (
             f"searches={searches} calls={calls} from_search={used} "
+            f"surfaced_distinct={surfaced_distinct} "
             f"distinct={len(used_from_discovery)} unreadable={unreadable_search_results}"
             if calls or searches
             else "no tool calls recorded"

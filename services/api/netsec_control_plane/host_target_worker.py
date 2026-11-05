@@ -1131,7 +1131,12 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Bound Host history without resetting the provider cache every few turns."""
 
     budget = _non_negative_int(context_budget)
-    return max(8_000, min(64_000, int(budget * 0.55))) if budget else 32_000
+    # Leave the typed context and stable tool schema their own headroom, but do
+    # not rewrite the append-only transcript while it still comfortably fits in
+    # the model window.  r46 compacted twice at ~64K transcript tokens and lost
+    # the cached middle on both turns; the live context plus tools remained far
+    # below the 117,964-token budget at that point.
+    return max(8_000, min(80_000, int(budget * 0.70))) if budget else 32_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:

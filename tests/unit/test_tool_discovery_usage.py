@@ -59,6 +59,8 @@ def test_a_tool_that_is_always_in_the_payload_is_not_found_by_search() -> None:
     readout = summarize_tool_discovery_usage(events)
     assert readout["tools_used_from_search"] == ("sqlmap_safe_probe",)
     assert readout["tools_used_from_search_count"] == 1
+    assert readout["tool_discovery_surfaced_distinct_count"] == 1
+    assert readout["tool_discovery_conversion_ratio"] == 1.0
 
 
 def test_a_detail_request_counts_as_reaching_for_that_tool() -> None:
@@ -93,6 +95,8 @@ def test_the_search_count_travels_with_the_usage_count() -> None:
     assert searched["tool_discovery_search_count"] == 1
     assert searched["tools_used_from_search_count"] == 0
     assert searched["tools_used_from_search_ratio"] == 0.0
+    assert searched["tool_discovery_surfaced_distinct_count"] == 1
+    assert searched["tool_discovery_conversion_ratio"] == 0.0
 
 
 def test_host_shortlist_keeps_search_usage_readable_after_compaction() -> None:
@@ -124,3 +128,5 @@ def test_host_shortlist_keeps_search_usage_readable_after_compaction() -> None:
     assert readout["tool_call_count"] == 1
     assert readout["tools_used_from_search"] == ("arjun_parameter_discovery",)
     assert readout["tools_used_from_search_count"] == 2
+    assert readout["tool_discovery_surfaced_distinct_count"] == 2
+    assert readout["tool_discovery_conversion_ratio"] == 0.5

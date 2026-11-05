@@ -220,7 +220,7 @@ tools:
       password_ref: optional_configured_secret_ref
       credential_id: optional_credential_candidate_id
     output_parser: http_response_summary
-    notes: "HTTP(S) request probe via curl. Supports GET/HEAD/OPTIONS/POST/PUT/PATCH/DELETE; pass body/body_type for POST-style payloads and cookie or cookie_jar for session-bound requests. Prefer this tool for simple request/response pairs (including CSRF-token login POSTs); use http_replay_workflow only when you already have a baseline template."
+    notes: "HTTP(S) request probe via curl. Supports GET/HEAD/OPTIONS/POST/PUT/PATCH/DELETE; pass body/body_type for raw/form/json POST payloads and cookie or cookie_jar for session-bound requests. body/body_type are mutually exclusive with multipart_fields/multipart_file. Prefer this tool for simple request/response pairs (including CSRF-token login POSTs); use http_replay_workflow only when you already have a baseline template."
     policy:
       defaults:
         method: GET

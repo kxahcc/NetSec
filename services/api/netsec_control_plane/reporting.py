@@ -1485,12 +1485,18 @@ def build_engagement_report(
     # readings, so the search count travels with the usage count.
     _discovery = summarize_tool_discovery_usage(events)
     metrics["tool_discovery_search_count"] = _discovery["tool_discovery_search_count"]
+    metrics["tool_discovery_surfaced_distinct_count"] = _discovery[
+        "tool_discovery_surfaced_distinct_count"
+    ]
     metrics["tools_used_from_search_count"] = _discovery["tools_used_from_search_count"]
     metrics["tools_used_from_search_distinct_count"] = _discovery[
         "tools_used_from_search_distinct_count"
     ]
     metrics["tools_used_from_search"] = ", ".join(_discovery["tools_used_from_search"][:12])
     metrics["tools_used_from_search_ratio"] = _discovery["tools_used_from_search_ratio"]
+    metrics["tool_discovery_conversion_ratio"] = _discovery[
+        "tool_discovery_conversion_ratio"
+    ]
     metrics["tool_discovery_unreadable_result_count"] = _discovery[
         "tool_discovery_unreadable_result_count"
     ]
