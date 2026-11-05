@@ -51,6 +51,9 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "Never return decision=execute_tools" in policy
     assert "finish remains forbidden until every obligation is terminal" in policy
     assert "budget.settlement_mode is true" in policy
+    assert "http_state_change_workflow" in policy
+    assert "session identifiers" in policy
+    assert "reflection alone is not browser execution" in policy
     assert "decision=record_state" in policy
     assert "long finish payloads can be truncated" in policy
     assert "record_state|finish" in policy

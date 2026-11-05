@@ -41,12 +41,13 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "skill_search",
         "external_mcp:cve:get_cve",
     ]
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 16
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 17
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
     assert {
         "browser_verify",
+        "http_state_change_workflow",
         "kali_bash_exec",
         "skill_search",
         "skill_load",

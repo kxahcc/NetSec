@@ -74,6 +74,7 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
         "run_history_search",
         "curl_http_probe",
         "web_login_form",
+        "http_state_change_workflow",
         "browser_verify",
         "kali_bash_exec",
     }
