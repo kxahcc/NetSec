@@ -42,6 +42,7 @@ class _Event:
         self.event_type = str(row.get("type") or "")
         self.payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
         self.created_at = row.get("at")
+        self.actor = str(row.get("actor") or "")
 
 
 def _body(event: _Event) -> dict:
@@ -407,6 +408,14 @@ def _print_checklist(engagement_id: str, events: tuple[_Event, ...] = ()) -> Non
     if summary_row:
         print(f"   {'F4 最高风险等级（summary）':<20} {summary_row.get('highest_risk_level')}")
     drafts = sum(1 for event in events if event.event_type == "report.draft_created")
+    operator_drafts = 0
+    for event in events:
+        if event.event_type != "report.draft_created":
+            continue
+        report = _body(event).get("report") if isinstance(_body(event).get("report"), dict) else {}
+        actor = event.actor or str(report.get("created_by") or "")
+        if actor == "operator":
+            operator_drafts += 1
     # F73 (r22): "10 draft events" is not "10 rewrites".  The checklist target is
     # about one document churning; r22's ten events were six documents (three
     # results + three audit), the busiest of which carried **two** revisions --
@@ -425,11 +434,30 @@ def _print_checklist(engagement_id: str, events: tuple[_Event, ...] = ()) -> Non
         if not document_id:
             continue
         per_document.setdefault(document_id, set()).add(revision or f"event:{event.event_id}")
-    busiest = max((len(items) for items in per_document.values()), default=0)
-    busiest_doc = max(per_document, key=lambda key: len(per_document[key])) if per_document else ""
+    automatic_per_document: dict[str, set[str]] = {}
+    for event in events:
+        if event.event_type != "report.draft_created":
+            continue
+        payload = _body(event)
+        report = payload.get("report") if isinstance(payload.get("report"), dict) else {}
+        actor = event.actor or str(report.get("created_by") or "")
+        if actor == "operator":
+            continue
+        document_id = str(report.get("document_id") or "")
+        revision = str(report.get("revision") or "")
+        if document_id:
+            automatic_per_document.setdefault(document_id, set()).add(
+                revision or f"event:{event.event_id}"
+            )
+    busiest = max((len(items) for items in automatic_per_document.values()), default=0)
+    busiest_doc = (
+        max(automatic_per_document, key=lambda key: len(automatic_per_document[key]))
+        if automatic_per_document
+        else ""
+    )
     print(
-        f"   {'G3 报告草稿':<20} 事件 {drafts} 次 / 文档 {len(per_document)} 份 / "
-        f"单文档最多 {busiest} 个 revision（目标 ≤2）"
+        f"   {'G3 报告草稿':<20} 事件 {drafts} 次（operator {operator_drafts}） / 文档 {len(per_document)} 份 / "
+        f"非 operator 单文档最多 {busiest} 个 revision（目标 ≤2）"
         + (f" ← {busiest_doc[-14:]}" if busiest_doc else "")
     )
 
