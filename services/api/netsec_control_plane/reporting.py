@@ -1233,6 +1233,9 @@ def build_engagement_report(
     metrics["judgement_ledger_accepted_finding_claim_count"] = _ledger_summary[
         "accepted_finding_claim_count"
     ]
+    metrics["judgement_ledger_finding_class_unstated_count"] = _ledger_summary[
+        "finding_class_unstated_count"
+    ]
     # Openings: every channel the orchestrator opens gets a
     # ledger record at birth, so "opened and never adjudicated" is a count.  The
     # ledger has published both numbers since then; the report did not, which is

@@ -123,6 +123,24 @@ def test_a_class_floor_accepts_the_shape_it_names() -> None:
     assert MISSING_INSUFFICIENT_SHAPE not in record.missing
 
 
+def test_controlled_timing_is_valid_blind_sqli_evidence() -> None:
+    ledger = _judged(
+        {
+            "status": "accepted",
+            "evidence_shape": "timing",
+            "reason": (
+                "Same-session controls and SLEEP(0) returned in about 16ms; "
+                "the injected SLEEP(3) returned in 3.333s and repeated at 3.015s."
+            ),
+        },
+        channel_class="sqli",
+    )
+    record = ledger.record_for_claim("wo-1")
+    assert record is not None
+    assert record.status == STATUS_ACCEPTED
+    assert MISSING_INSUFFICIENT_SHAPE not in record.missing
+
+
 def test_information_disclosure_needs_the_sensitivity_reason() -> None:
     """Decision 2 (2026-09-17): unreachable-but-public is not a finding."""
 

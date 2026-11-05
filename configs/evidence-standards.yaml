@@ -50,7 +50,7 @@ families:
 
   sqli:
     source: review-02 §3 (E1/E2) + OWASP WSTG 4.7.5
-    required_shapes: [readback, differential]
+    required_shapes: [readback, differential, timing]
     not_enough: [response_bound, version_association]
     notes: Row read-back, or a stable payload-vs-baseline difference (a single 200 is not enough).
 
