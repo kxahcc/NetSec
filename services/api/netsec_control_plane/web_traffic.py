@@ -412,6 +412,25 @@ def build_request(
     headers = dict(template.headers or {})
     query_params = {key: list(values) for key, values in (template.query_params or {}).items()}
     body = template.body
+    if template.cookies:
+        # ``cookies`` is a first-class field on the stored request.  Dropping it
+        # here silently converted authenticated replays into fresh anonymous
+        # sessions, so a CSRF/state-change workflow could return HTTP 200 from
+        # the login page and be mistaken for success.
+        cookie_key = next(
+            (key for key in headers if key.lower() == "cookie"),
+            "Cookie",
+        )
+        existing = str(headers.pop(cookie_key, "") or "")
+        cookie_values: dict[str, str] = {}
+        for segment in existing.split(";"):
+            name, separator, _value = segment.strip().partition("=")
+            if name and separator:
+                cookie_values[name] = segment.strip()
+        for name, value in template.cookies.items():
+            cookie_values[str(name)] = f"{name}={value}"
+        if cookie_values:
+            headers["Cookie"] = "; ".join(cookie_values.values())
     if payload is None or not insertion_point:
         return url, headers, query_params, body
     kind, _, key = insertion_point.partition(":")

@@ -144,6 +144,21 @@ def test_build_request_substitutes_all_insertion_point_kinds() -> None:
     assert url == "https://app.example.test/download/a%20b"
 
 
+def test_build_request_materializes_cookie_field_into_the_cookie_header() -> None:
+    template = HttpRequestTemplate(
+        template_id="t-cookie-auth",
+        engagement_id="eng-1",
+        url="https://app.example.test/account",
+        headers={"Cookie": "fixed=old; locale=en"},
+        cookies={"PHPSESSID": "session-123", "fixed": "new"},
+    )
+
+    _, headers, _, _ = build_request(template)
+
+    assert headers["Cookie"] == "fixed=new; locale=en; PHPSESSID=session-123"
+    assert "Cookie" not in template.headers or template.headers["Cookie"] == "fixed=old; locale=en"
+
+
 def test_run_intruder_evaluates_differential_match_conditions() -> None:
     template = HttpRequestTemplate(
         template_id="t-intruder",

@@ -1382,20 +1382,38 @@ class _WebTrafficToolMixin:
             )
             error = str(response.get("error") or "")
             response_status = response.get("response_status")
-            ok = bool(response_status is not None and not error)
+            assertions = (
+                response.get("assertion_results")
+                if isinstance(response.get("assertion_results"), dict)
+                else {}
+            )
+            failed_assertions = sorted(
+                str(marker)
+                for marker, passed in assertions.items()
+                if passed is not True
+            )
+            assertion_error = (
+                "assertion_failed: " + ", ".join(failed_assertions)
+                if failed_assertions
+                else ""
+            )
+            ok = bool(response_status is not None and not error and not failed_assertions)
+            diagnostic = error or assertion_error
             summary = _localized(
                 self.envelope,
                 (
                     f"Replay {response.get('method')} {response.get('url')} → HTTP "
-                    f"{response_status}（{response.get('response_length')}B / {response.get('duration_ms')}ms）。"
-                    if ok
-                    else f"Replay 失败：{error}"
+                    f"{response_status}（{response.get('response_length')}B / {response.get('duration_ms')}ms）"
+                    + (f"；响应未满足断言：{', '.join(failed_assertions)}。" if failed_assertions else "。")
+                    if response_status is not None and not error
+                    else f"Replay 失败：{diagnostic}"
                 ),
                 (
                     f"Replay {response.get('method')} {response.get('url')} -> HTTP "
-                    f"{response_status} ({response.get('response_length')}B / {response.get('duration_ms')}ms)."
-                    if ok
-                    else f"Replay failed: {error}"
+                    f"{response_status} ({response.get('response_length')}B / {response.get('duration_ms')}ms)"
+                    + (f"; assertions failed: {', '.join(failed_assertions)}." if failed_assertions else ".")
+                    if response_status is not None and not error
+                    else f"Replay failed: {diagnostic}"
                 ),
             )
             return self._synthetic_result(
@@ -1403,7 +1421,7 @@ class _WebTrafficToolMixin:
                 status="success" if ok else "failed",
                 summary=summary,
                 stdout=response,
-                stderr=error,
+                stderr=diagnostic,
                 command=("web-traffic", "replay", str(response.get("url") or "")),
                 request_arguments=arguments,
             )
@@ -1558,77 +1576,76 @@ class _WebTrafficToolMixin:
                     payload = {}
             return _replay_workflow_snapshot(payload if isinstance(payload, dict) else {})
 
+        # A failed or timed-out change may still have reached the server.  Run the
+        # compensation after every attempted change so safety does not depend on
+        # whether the first response was observable.  Success, however, requires
+        # transport success and every caller assertion on all three phases.
         change_result = self._call_http_replay(dict(change))
-        if change_result.output.status != "success":
-            change_error = str(
-                getattr(change_result.output, "stderr", "")
-                or getattr(change_result.output, "summary", "")
-            )
-            return self._synthetic_result(
-                tool_id="http_state_change_workflow",
-                status="failed",
-                summary="State-change request failed; rollback was not needed.",
-                stdout={
-                    "stage": "change",
-                    "response": _snapshot(change_result),
-                    "error": change_error,
-                },
-                stderr=change_error or "change_request_failed",
-                command=("web-traffic", "state-change-workflow", "change"),
-                request_arguments=arguments,
-            )
-
         rollback_result = self._call_http_replay(dict(rollback))
-        if rollback_result.output.status != "success":
-            return self._synthetic_result(
-                tool_id="http_state_change_workflow",
-                status="failed",
-                summary="State change succeeded but rollback failed; repair the target state before continuing.",
-                stdout={
-                    "stage": "rollback",
-                    "change": _snapshot(change_result),
-                    "rollback": _snapshot(rollback_result),
-                    "rollback_executed": False,
-                },
-                stderr="rollback_failed",
-                command=("web-traffic", "state-change-workflow", "rollback"),
-                request_arguments=arguments,
+        readback_result = (
+            self._call_http_replay(dict(readback)) if readback is not None else None
+        )
+
+        change_snapshot = _snapshot(change_result)
+        rollback_snapshot = _snapshot(rollback_result)
+        readback_snapshot = (
+            _snapshot(readback_result) if readback_result is not None else None
+        )
+        change_ok = change_result.output.status == "success"
+        rollback_ok = rollback_result.output.status == "success"
+        readback_ok = readback_result is None or readback_result.output.status == "success"
+        rollback_executed = rollback_snapshot.get("status") is not None
+        errors: list[str] = []
+        if not change_ok:
+            errors.append(
+                "change: "
+                + str(change_result.output.stderr or change_result.output.summary)
             )
-
-        readback_result = None
-        if readback is not None:
-            readback_result = self._call_http_replay(dict(readback))
-            if readback_result.output.status != "success":
-                return self._synthetic_result(
-                    tool_id="http_state_change_workflow",
-                    status="failed",
-                    summary="Rollback succeeded but the restored-state readback failed.",
-                    stdout={
-                        "stage": "readback",
-                        "change": _snapshot(change_result),
-                        "rollback": _snapshot(rollback_result),
-                        "readback": _snapshot(readback_result),
-                        "rollback_executed": True,
-                    },
-                    stderr="readback_failed",
-                    command=("web-traffic", "state-change-workflow", "readback"),
-                    request_arguments=arguments,
-                )
-
+        if not rollback_ok:
+            errors.append(
+                "rollback: "
+                + str(rollback_result.output.stderr or rollback_result.output.summary)
+            )
+        if not readback_ok and readback_result is not None:
+            errors.append(
+                "readback: "
+                + str(readback_result.output.stderr or readback_result.output.summary)
+            )
+        if not rollback_ok:
+            stage = "rollback"
+        elif not change_ok:
+            stage = "change"
+        elif not readback_ok:
+            stage = "readback"
+        else:
+            stage = "completed"
+        ok = stage == "completed"
         payload = {
             "type": "http_state_change_workflow",
-            "stage": "completed",
-            "change": _snapshot(change_result),
-            "rollback": _snapshot(rollback_result),
-            "readback": _snapshot(readback_result) if readback_result is not None else None,
-            "rollback_executed": True,
+            "stage": stage,
+            "change": change_snapshot,
+            "rollback": rollback_snapshot,
+            "readback": readback_snapshot,
+            "rollback_attempted": True,
+            "rollback_executed": rollback_executed,
+            "rollback_verified": rollback_ok,
+            "change_verified": change_ok,
+            "readback_verified": readback_ok,
+            "errors": errors,
         }
         return self._synthetic_result(
             tool_id="http_state_change_workflow",
-            status="success",
-            summary="State-change workflow completed; rollback executed in the same tool call.",
+            status="success" if ok else "failed",
+            summary=(
+                "State-change workflow completed; change, rollback and readback were verified."
+                if ok
+                else (
+                    "State-change workflow failed at "
+                    f"{stage}; rollback was attempted and is reported in the evidence payload."
+                )
+            ),
             stdout=payload,
-            stderr="",
+            stderr="; ".join(errors),
             command=("web-traffic", "state-change-workflow", "change,rollback,readback"),
             request_arguments=arguments,
         )

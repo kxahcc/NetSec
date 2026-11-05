@@ -537,6 +537,62 @@ def test_state_change_workflow_executes_rollback_and_readback(tmp_path) -> None:
     ]
 
 
+def test_state_change_workflow_does_not_report_login_page_as_success_and_still_rolls_back(
+    tmp_path,
+) -> None:
+    class _FailedAssertionClient(_FakeWorkflowClient):
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            response = super().post_json(path, payload)
+            if path.endswith("/web-traffic/replay"):
+                response["response_preview"] = "Login"
+                response["assertion_results"] = {
+                    str(marker): False
+                    for marker in payload.get("assert_contains") or ()
+                }
+            return response
+
+    config_path = _write_minimal_config(tmp_path)
+    client = _FailedAssertionClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-auth",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/change",
+                "assert_contains": ["Password Changed"],
+            },
+            "rollback": {
+                "url": "http://target.test/restore",
+                "assert_contains": ["Password Changed"],
+            },
+            "readback": {
+                "url": "http://target.test/state",
+                "assert_contains": ["password_new"],
+            },
+        }
+    )
+
+    assert result.output.status == "failed"
+    payload = json.loads(result.output.stdout)
+    assert payload["stage"] == "rollback"
+    assert payload["change_verified"] is False
+    assert payload["rollback_attempted"] is True
+    assert payload["rollback_executed"] is True
+    assert payload["rollback_verified"] is False
+    assert payload["readback_verified"] is False
+    assert len([path for path, _ in client.calls if path.endswith("/web-traffic/replay")]) == 3
+
+
 def test_state_change_workflow_requires_rollback(tmp_path) -> None:
     config_path = _write_minimal_config(tmp_path)
     runtime = _TaskToolRuntime(
