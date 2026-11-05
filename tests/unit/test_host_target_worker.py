@@ -94,6 +94,68 @@ def test_decision_shaped_tool_call_is_not_executed_as_an_unknown_tool() -> None:
     assert "tool_calls" not in decision
 
 
+def test_provider_applicability_tool_call_is_a_record_state_decision() -> None:
+    result = SimpleNamespace(
+        message={"role": "assistant", "content": ""},
+        tool_calls=(
+            {
+                "id": "call-applicability",
+                "function": {
+                    "name": "applicability_records",
+                    "arguments": json.dumps(
+                        {
+                            "records": [
+                                {
+                                    "endpoint": "http://target.test/item",
+                                    "method": "GET",
+                                    "location": "query",
+                                    "name": "id",
+                                    "classes": [],
+                                    "narrowed": ["sqli"],
+                                    "basis": ["ev-static"],
+                                    "reason": "static response",
+                                }
+                            ]
+                        }
+                    ),
+                },
+            },
+        ),
+        usage={"prompt_tokens": 10},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "record_state"
+    assert decision["applicability_records"][0]["narrowed"] == ["sqli"]
+    assert "tool_calls" not in decision
+
+
+def test_provider_hypothesis_tool_call_is_a_state_update_not_a_tool() -> None:
+    result = SimpleNamespace(
+        message={"role": "assistant", "content": ""},
+        tool_calls=(
+            {
+                "id": "call-hypothesis",
+                "function": {
+                    "name": "hypothesis_updates",
+                    "arguments": json.dumps(
+                        {"items": [{"id": "hyp-1", "status": "testing"}]}
+                    ),
+                },
+            },
+        ),
+        usage={"prompt_tokens": 10},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "record_state"
+    assert decision["hypothesis_updates"] == [{"id": "hyp-1", "status": "testing"}]
+    assert decision["_provider_control_hypothesis_updates"] is True
+    assert "tool_calls" not in decision
+
+
 class _Client:
     def __init__(self, state: HostTargetLoopState) -> None:
         self.state = state

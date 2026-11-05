@@ -64,6 +64,42 @@ def test_local_tool_paths_do_not_become_target_routes() -> None:
     assert _canonical_endpoint("http://target.test/home/dashboard") == (
         "http://target.test/home/dashboard"
     )
+    assert _canonical_endpoint(
+        "http://target.test/upload -> http://target.test/uploads/result.php"
+    ) == "http://target.test/upload"
+
+
+def test_accepted_landed_artifact_claim_closes_its_source_input_identity() -> None:
+    unit = {
+        "endpoint": "http://target.test/upload",
+        "method": "POST",
+        "location": "upload",
+        "name": "uploaded",
+    }
+    state = _state(
+        obligations={
+            "obligation:upload": {
+                "id": "obligation:upload",
+                "claim_class": "unrestricted_file_upload",
+                "target": "http://target.test/upload -> http://target.test/uploads/result.php",
+                "method": "POST",
+                "parameter": "uploaded",
+                "status": "accepted",
+            }
+        },
+        input_points=[unit],
+        applicability_records=[
+            {
+                **unit,
+                "classes": ["file_upload"],
+                "narrowed": [],
+                "basis": ["ev-upload"],
+                "reason": "The accepted upload claim binds this source input.",
+            }
+        ],
+    )
+
+    assert unresolved_coverage_requirements(state) == []
 
 
 def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:

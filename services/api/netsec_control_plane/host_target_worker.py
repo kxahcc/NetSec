@@ -81,6 +81,15 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     }
 )
 _HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT = 2
+_HOST_TARGET_PROVIDER_STATE_FIELDS = frozenset(
+    {
+        "applicability_records",
+        "surface_review_records",
+        "input_unit_updates",
+        "surface_endpoint_updates",
+        "hypothesis_updates",
+    }
+)
 
 
 def _host_target_lease_context(
@@ -1153,14 +1162,55 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     if tool_calls:
         control_names = {"submit_claims", "record_state", "finish", "request_gate"}
         if len(tool_calls) == 1:
-            control_name = tool_call_function_name(dict(tool_calls[0])).strip()
+            call = dict(tool_calls[0])
+            control_name = tool_call_function_name(call).strip()
+            control_arguments = tool_call_arguments(call)
+            if control_name == "tool_call":
+                # Some providers wrap typed state writes in the generic
+                # tool_call function instead of emitting the documented JSON
+                # decision.  Unwrap the nested capability before deciding
+                # whether this is a target action or a state write.
+                try:
+                    nested_name, nested_arguments, _reason = (
+                        normalize_dynamic_tool_call_arguments(
+                            dict(control_arguments)
+                            if isinstance(control_arguments, Mapping)
+                            else {}
+                        )
+                    )
+                except (TypeError, ValueError):
+                    nested_name = ""
+                    nested_arguments = {}
+                if nested_name:
+                    control_name = nested_name
+                    control_arguments = nested_arguments
             if control_name in control_names:
-                arguments = tool_call_arguments(dict(tool_calls[0]))
-                if isinstance(arguments, Mapping):
-                    decision = dict(arguments)
+                if isinstance(control_arguments, Mapping):
+                    decision = dict(control_arguments)
                     decision["decision"] = control_name
                     decision["usage"] = dict(getattr(result, "usage", {}) or {})
                     return decision
+            if control_name in _HOST_TARGET_PROVIDER_STATE_FIELDS:
+                if isinstance(control_arguments, Mapping):
+                    value = (
+                        control_arguments.get(control_name)
+                        or control_arguments.get("records")
+                        or control_arguments.get("items")
+                        or control_arguments
+                    )
+                else:
+                    value = control_arguments
+                if not isinstance(value, list):
+                    value = [value]
+                decision: dict[str, Any] = {
+                    "decision": "record_state",
+                    "reason": str(content or "provider typed-state update"),
+                    control_name: value,
+                    "usage": dict(getattr(result, "usage", {}) or {}),
+                }
+                if control_name == "hypothesis_updates":
+                    decision["_provider_control_hypothesis_updates"] = True
+                return decision
         parsed = _parse_json_value(str(content or ""))
         decision = dict(parsed) if isinstance(parsed, Mapping) else {}
         if not decision:

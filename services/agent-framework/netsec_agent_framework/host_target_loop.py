@@ -3207,7 +3207,7 @@ def _terminalize_unresolved_obligations(
 
 
 def _surface_key(target: Any, method: Any, parameter: Any) -> tuple[str, str, str]:
-    target_text = str(target or "").strip()
+    target_text = _canonical_endpoint(target) or str(target or "").strip()
     if target_text:
         parsed = urlparse(target_text)
         if parsed.scheme and parsed.netloc:
@@ -3226,6 +3226,12 @@ def _canonical_endpoint(value: Any) -> str:
     """Stable endpoint identity for discovery, visitation and prompt paging."""
 
     text = str(value or "").strip()
+    # Some accepted claims bind a source route to the landed artifact with
+    # ``source -> result``.  The surface identity is the source route; keeping
+    # the arrow made an accepted file-upload claim fail to close its input
+    # applicability record.
+    if " -> " in text:
+        text = text.split(" -> ", 1)[0].strip()
     if not text:
         return ""
     try:
@@ -4104,6 +4110,9 @@ def validate_agent_decision_turn(
     ):
         raise ValueError("record_state_summary_without_records")
     if decision == "record_state":
+        allow_provider_hypothesis_update = bool(
+            turn.get("_provider_control_hypothesis_updates")
+        ) and not bool(update.budget.get("settlement_mode"))
         non_coverage_fields = tuple(
             key
             for key, value in (
@@ -4113,6 +4122,10 @@ def validate_agent_decision_turn(
                 ("obligation_updates", obligation_updates),
             )
             if value
+            and not (
+                key == "hypothesis_updates"
+                and allow_provider_hypothesis_update
+            )
         )
         has_coverage = any(
             (
@@ -4122,7 +4135,7 @@ def validate_agent_decision_turn(
                 surface_review_updates,
                 turn.get("applicability_records"),
             )
-        )
+        ) or (allow_provider_hypothesis_update and bool(hypothesis_updates))
         if non_coverage_fields and not bool(
             update.budget.get("contract_repair_without_tools")
         ):
