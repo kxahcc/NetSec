@@ -1674,6 +1674,14 @@ def _contract_repair_correction(error: str) -> str:
             "Do not mark an obligation ready_for_claim until it has target-bound evidence_refs. "
             "Gather evidence first, or leave the status in testing."
         )
+    if error.startswith("record_state_no_progress"):
+        return (
+            "No typed coverage fact changed, so the turn cannot make progress. Do not repeat "
+            "applicability records for units not present in coverage_gaps.unreviewed_units. "
+            "If unreviewed_units is empty but discovered endpoints remain, copy up to 16 exact "
+            "endpoint/method objects from context.discovered_endpoints into "
+            "surface_review_records, with disposition, an observed basis list, and a reason."
+        )
     if error.startswith("record_state"):
         return (
             "record_state is a coverage-only settlement action. Include a bounded batch of "

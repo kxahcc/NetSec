@@ -1398,6 +1398,15 @@ def test_contract_repair_explains_the_non_tool_terminal_paths() -> None:
     assert "empty tool batch" in correction
 
 
+def test_record_state_repair_names_the_next_surface_review_batch() -> None:
+    correction = _contract_repair_correction("record_state_no_progress")
+
+    assert "No typed coverage fact changed" in correction
+    assert "unreviewed_units" in correction
+    assert "surface_review_records" in correction
+    assert "16 exact endpoint/method" in correction
+
+
 def test_settlement_after_proof_budget_refuses_more_tools() -> None:
     state = _state(
         turn_index=36,
