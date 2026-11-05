@@ -2845,6 +2845,35 @@ def test_shadow_runner_stops_before_model_when_engagement_budget_is_spent() -> N
     assert model_calls == 0
 
 
+def test_worker_envelope_uncached_budget_is_a_hard_stop() -> None:
+    model_calls = 0
+
+    def model_turn(_state):
+        nonlocal model_calls
+        model_calls += 1
+        return {"decision": "finish"}
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(
+        _state(
+            budget={
+                "max_turns": 8,
+                "engagement_uncached_remaining": 0,
+                "claim_uncached_baseline": 0,
+            }
+        )
+    )
+
+    assert result.status == "budget_exhausted"
+    assert result.reason == "engagement_uncached_budget_exhausted"
+    assert model_calls == 0
+
+
 def test_invalid_model_turn_is_repaired_inside_the_same_target_session() -> None:
     turns = iter(
         (

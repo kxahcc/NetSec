@@ -1102,9 +1102,25 @@ class HostTargetLoopRunner:
         )
         if token_limit and tokens_used >= token_limit:
             return "token_budget_exhausted"
-        if "claim_uncached_remaining" in budget:
+        # The worker envelope names the engagement allowance
+        # ``engagement_uncached_remaining``; older checkpoints used a
+        # claim-scoped alias.  Both are hard stop signals.  Missing the former
+        # let r45 keep calling the model after its token allowance was zero and
+        # end in a contract-repair loop instead of stopping honestly.
+        remaining_key = next(
+            (
+                key
+                for key in (
+                    "claim_uncached_remaining",
+                    "engagement_uncached_remaining",
+                )
+                if key in budget
+            ),
+            "",
+        )
+        if remaining_key:
             engagement_remaining = _non_negative_int(
-                budget.get("claim_uncached_remaining")
+                budget.get(remaining_key)
             )
             baseline = _non_negative_int(budget.get("claim_uncached_baseline"))
             uncached_used = _non_negative_int(
