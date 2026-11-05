@@ -195,6 +195,75 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
     assert deferred_update["metadata"]["host_stage_node"] == "l3_safe_validation"
 
 
+def test_running_target_loop_cannot_be_reblocked_by_stale_stage_graph(monkeypatch) -> None:
+    state = _state(
+        phase="host_context_bootstrap",
+        status="blocked",
+        metadata={"latest_host_stage_node": "host_context_bootstrap"},
+    )
+    state_response = SimpleNamespace(
+        state=state,
+        node_tasks=(SimpleNamespace(node_id="host_context_bootstrap", status="blocked"),),
+    )
+    run_agent = SimpleNamespace(
+        task_id="run-agent-target",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="blocked",
+        phase="host_context_bootstrap",
+        next_action="inspect_host_run_recovery:host-loop",
+        lease=None,
+        metadata={
+            "host_target_loop": True,
+            "host_stage_node": "host_context_bootstrap",
+            "input_evidence_refs": ("ev-1",),
+            "input_evidence_frozen": True,
+        },
+    )
+    appended: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        "netsec_control_plane.app._build_host_stage_framework_state",
+        lambda *args, **kwargs: state_response,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._input_evidence_context_from_refs",
+        lambda *args, **kwargs: {"input_evidence_refs": ("ev-1",)},
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_requires_explicit_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+
+    class Store:
+        @staticmethod
+        def get_host_run(*args: object, **kwargs: object) -> object:
+            return SimpleNamespace(status="running")
+
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    update = appended["payload"]["update"]  # type: ignore[index]
+    assert update["status"] == "ready"
+    assert update["phase"] == "host_target_session"
+    assert update["next_action"] == "continue_host_target_agent_loop"
+
+
 def test_budget_exhausted_same_node_rearm_stays_contract_only(monkeypatch) -> None:
     state = _state(
         phase="l3_safe_validation",

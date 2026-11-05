@@ -13205,6 +13205,14 @@ def _sync_host_stage_run_agent_after_graph(
             approved_gate_ids=approved_gate_ids,
         )
     )
+    host_run_is_running = (
+        host_record is not None
+        and str(getattr(host_record.status, "value", host_record.status) or "")
+        == "running"
+    )
+    persistent_target_loop_active = host_run_is_running and bool(
+        run_agent.metadata.get("host_target_loop")
+    )
     if recovery_node:
         target_status = "ready"
     # Reuse the graph resolver instead of naming the last executed node.  A
@@ -13253,10 +13261,13 @@ def _sync_host_stage_run_agent_after_graph(
         state,
         events=reopen_events,
     )
-    host_run_is_running = (
-        host_record is not None
-        and str(getattr(host_record.status, "value", host_record.status) or "") == "running"
-    )
+    if persistent_target_loop_active and not recovery_node:
+        # The persistent target session owns execution while its Host record is
+        # running.  The legacy stage graph remains useful as context/read model,
+        # but its stale blocked/deferred projection must not re-block the one
+        # worker that can advance the checkpoint.
+        current_node = "host_target_session"
+        target_status = "ready"
     current_node_waiting_worker = host_run_is_running and node_task_statuses.get(current_node) in {
         "waiting_worker",
         "interrupted",
@@ -13284,6 +13295,11 @@ def _sync_host_stage_run_agent_after_graph(
         ) >= MAX_HOST_STAGE_NODE_MODEL_CALLS:
             target_status = "blocked"
             target_blockers = ["host_stage_node_model_call_budget_exhausted"]
+    target_next_action = (
+        "continue_host_target_agent_loop"
+        if persistent_target_loop_active and target_status == "ready"
+        else state.next_action or run_agent.next_action
+    )
     if target_status == "waiting_user" and (
         _host_stage_node_waits_for_runtime_start(state, current_node)
         or "host_runtime_start_required" in {str(item) for item in state.blockers}
@@ -13375,7 +13391,7 @@ def _sync_host_stage_run_agent_after_graph(
             "update": {
                 "status": target_status,
                 "phase": current_node,
-                "next_action": state.next_action or run_agent.next_action,
+                "next_action": target_next_action,
                 "blockers": target_blockers,
                 "metadata": target_metadata,
             },
