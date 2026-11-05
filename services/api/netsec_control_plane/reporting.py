@@ -1497,6 +1497,9 @@ def build_engagement_report(
     metrics["tool_discovery_conversion_ratio"] = _discovery[
         "tool_discovery_conversion_ratio"
     ]
+    metrics["tool_discovery_search_yield_ratio"] = _discovery[
+        "tool_discovery_search_yield_ratio"
+    ]
     metrics["tool_discovery_unreadable_result_count"] = _discovery[
         "tool_discovery_unreadable_result_count"
     ]

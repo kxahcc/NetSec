@@ -54,6 +54,7 @@ def _report(findings: list[dict] | None = None) -> dict:
             "tool_discovery_search_count": 2,
             "tools_used_from_search_ratio": 0.5,
             "tool_discovery_conversion_ratio": 0.5,
+            "tool_discovery_search_yield_ratio": 0.5,
             "skill_loaded_count": 1,
             "skills_loaded_and_used_ratio": 1.0,
             "knowledge_tool_call_count": 2,
@@ -175,6 +176,7 @@ def test_scorecard_names_the_business_failures_instead_of_only_counting_tokens()
             "host_target_model_call_count": 65,
             "tools_used_from_search_ratio": 0.0,
             "tool_discovery_conversion_ratio": 0.0,
+            "tool_discovery_search_yield_ratio": 0.0,
             "knowledge_retrieved_and_used_ratio": 0.0,
             "judgement_ledger_finding_class_unstated_count": 4,
             "judgement_ledger_missing_reasons": "class_unstated=4",
@@ -235,6 +237,26 @@ def test_low_raw_payload_coverage_is_visible_but_risk_relevant_resolution_is_the
     assert checks["H07"]["status"] == "PASS"
     assert "H01" in scorecard["warnings"]
     assert "H01" not in scorecard["blocking_failures"]
+
+
+def test_tool_search_is_graded_by_executed_search_yield_not_every_returned_row() -> None:
+    report = _report()
+    report["metrics"].update(
+        {
+            "tool_discovery_search_count": 3,
+            "tool_discovery_surfaced_distinct_count": 11,
+            "tools_used_from_search_distinct_count": 1,
+            "tool_discovery_conversion_ratio": 0.0909,
+            "tool_discovery_search_yield_ratio": 0.3333,
+        }
+    )
+
+    scorecard = _evaluate(report)
+    checks = {row["id"]: row for row in scorecard["checks"]}
+
+    assert checks["E01"]["status"] == "PASS"
+    assert checks["E06"]["status"] == "WARN"
+    assert checks["E06"]["blocking"] is False
 
 
 def test_scorecard_rejects_succeeded_host_with_incomplete_workspace() -> None:

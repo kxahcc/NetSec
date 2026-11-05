@@ -52,6 +52,7 @@ def _search_envelope(*tool_ids: str) -> dict:
 
 def test_a_tool_that_is_always_in_the_payload_is_not_found_by_search() -> None:
     events = (
+        _call("tool_search"),
         _turn(_search_envelope("resource_read", "sqlmap_safe_probe")),
         _call("resource_read"),
         _call("sqlmap_safe_probe"),
@@ -61,6 +62,7 @@ def test_a_tool_that_is_always_in_the_payload_is_not_found_by_search() -> None:
     assert readout["tools_used_from_search_count"] == 1
     assert readout["tool_discovery_surfaced_distinct_count"] == 1
     assert readout["tool_discovery_conversion_ratio"] == 1.0
+    assert readout["tool_discovery_search_yield_ratio"] == 1.0
 
 
 def test_a_detail_request_counts_as_reaching_for_that_tool() -> None:
@@ -97,6 +99,7 @@ def test_the_search_count_travels_with_the_usage_count() -> None:
     assert searched["tools_used_from_search_ratio"] == 0.0
     assert searched["tool_discovery_surfaced_distinct_count"] == 1
     assert searched["tool_discovery_conversion_ratio"] == 0.0
+    assert searched["tool_discovery_search_yield_ratio"] == 0.0
 
 
 def test_host_shortlist_keeps_search_usage_readable_after_compaction() -> None:
@@ -130,3 +133,23 @@ def test_host_shortlist_keeps_search_usage_readable_after_compaction() -> None:
     assert readout["tools_used_from_search_count"] == 2
     assert readout["tool_discovery_surfaced_distinct_count"] == 2
     assert readout["tool_discovery_conversion_ratio"] == 0.5
+    assert readout["tool_discovery_search_yield_ratio"] == 1.0
+
+
+def test_search_yield_counts_executed_searches_not_every_returned_row() -> None:
+    events = (
+        _call("tool_search"),
+        _turn(_search_envelope("sqlmap_safe_probe", "curl_http_probe", "browser_verify")),
+        _call("tool_search"),
+        _turn(_search_envelope("ffuf_content_discovery", "dalfox_xss_scan")),
+        _call("tool_search"),
+        _turn(_search_envelope("nuclei_safe_templates", "arjun_parameter_discovery")),
+        _call("browser_verify"),
+    )
+
+    readout = summarize_tool_discovery_usage(events)
+
+    assert readout["tool_discovery_search_count"] == 3
+    assert readout["tools_used_from_search_distinct_count"] == 1
+    assert readout["tool_discovery_conversion_ratio"] == 0.1429
+    assert readout["tool_discovery_search_yield_ratio"] == 0.3333

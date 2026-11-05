@@ -170,28 +170,38 @@ def summarize_tool_discovery_usage(events: Iterable[Any]) -> dict[str, Any]:
             )
     used = sum(used_from_discovery.values())
     surfaced_distinct = len(surfaced)
+    used_distinct = len(used_from_discovery)
     return {
         "tool_discovery_search_count": searches,
         "tool_call_count": calls,
         "tool_discovery_surfaced_distinct_count": surfaced_distinct,
         "tools_used_from_search_count": used,
-        "tools_used_from_search_distinct_count": len(used_from_discovery),
+        "tools_used_from_search_distinct_count": used_distinct,
         "tools_used_from_search": tuple(sorted(used_from_discovery)),
         "tools_used_from_search_ratio": round(used / calls, 4) if calls else 0.0,
         # Can the model turn a discovered capability into an execution?  The
         # denominator is the capabilities actually surfaced, not every unrelated
         # direct tool call in the whole target session.
         "tool_discovery_conversion_ratio": (
-            round(len(used_from_discovery) / surfaced_distinct, 4)
+            round(used_distinct / surfaced_distinct, 4)
             if surfaced_distinct
             else 0.0
+        ),
+        # A search is a decision point, not a promise to execute every row it
+        # returns.  This reading asks whether at least one surfaced capability
+        # became an execution for each search performed.  The distinct/surfaced
+        # ratio remains visible separately as search precision, but using it as
+        # the blocking conversion gate punished the model for returning eight
+        # plausible rows and correctly choosing one.
+        "tool_discovery_search_yield_ratio": (
+            round(min(searches, used_distinct) / searches, 4) if searches else 0.0
         ),
         # A search whose answer could not be read is a reading, not a zero.
         "tool_discovery_unreadable_result_count": unreadable_search_results,
         "tool_discovery_readable": (
             f"searches={searches} calls={calls} from_search={used} "
             f"surfaced_distinct={surfaced_distinct} "
-            f"distinct={len(used_from_discovery)} unreadable={unreadable_search_results}"
+            f"distinct={used_distinct} unreadable={unreadable_search_results}"
             if calls or searches
             else "no tool calls recorded"
         ),

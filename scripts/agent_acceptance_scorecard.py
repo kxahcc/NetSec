@@ -663,17 +663,29 @@ def evaluate_scorecard(
         diagnosis="存在提出后从未测试的假设",
     )
     if _as_int(metrics.get("tool_discovery_search_count")):
-        discovery_conversion = metrics.get("tool_discovery_conversion_ratio")
+        discovery_conversion = metrics.get("tool_discovery_search_yield_ratio")
+        if discovery_conversion is None:
+            discovery_conversion = metrics.get("tool_discovery_conversion_ratio")
         if discovery_conversion is None:
             discovery_conversion = metrics.get("tools_used_from_search_ratio")
         minimum(
             "E01",
             "E",
-            "搜索结果转化为实际能力使用",
+            "每次能力搜索产生实际执行",
             discovery_conversion,
             0.25,
-            diagnosis="被发现的能力没有形成足够的实际执行",
+            diagnosis="搜索没有形成足够的可执行能力转化",
         )
+        if metrics.get("tool_discovery_conversion_ratio") is not None:
+            minimum(
+                "E06",
+                "E",
+                "discovered capability 精度",
+                metrics.get("tool_discovery_conversion_ratio"),
+                0.10,
+                blocking=False,
+                diagnosis="搜索结果中实际采用的不同能力占比偏低；需在下一轮检查检索排序与查询意图",
+            )
     if _as_int(metrics.get("skill_loaded_count")):
         minimum(
             "E02",
