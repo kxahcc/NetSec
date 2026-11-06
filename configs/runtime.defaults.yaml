@@ -103,7 +103,7 @@ run:
   mode: open_mode
   output_dir: artifacts/runs
   max_llm_turns: 16
-  context_token_budget: 131072
+  context_token_budget: 900000
   transcript_compaction_message_threshold: 48
   transcript_compaction_recent_messages: 24
   transcript_compaction_high_watermark_tokens: 64000

@@ -1252,7 +1252,7 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
         },
         "host_pentest": {
             "temperature": 0.1,
-            "max_context_tokens": 131072,
+            "max_context_tokens": 900_000,
             # Web verdict/judge contracts contain one structured row per
             # channel and consume hidden reasoning tokens before the final JSON.
             # Recorded Host runs exhausted a 6144-token cap four times before
@@ -1347,6 +1347,11 @@ def _local_no_key_provider(normalized_provider: str) -> bool:
 
 def _context_window_hint(model: str) -> int | None:
     normalized = str(model or "").lower()
+    # DeepSeek Flash exposes a 1M-token window for this deployment.  Keep the
+    # model-specific hint ahead of the generic deepseek=128K rule; otherwise a
+    # valid role budget is silently capped back to 117,964 tokens.
+    if normalized in {"deepseek-flash", "deepseek-flash-latest"}:
+        return 1_000_000
     if "gpt-4.1" in normalized:
         return 400_000
     rules = (

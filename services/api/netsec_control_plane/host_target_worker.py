@@ -1155,7 +1155,7 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     # Keep enough of the append-only transcript to avoid a second rewrite
     # inside one long target session.  r51 compacted at ~80K tokens and cut to
     # 32K twice, wasting 608K prompt characters through middle-prefix breaks.
-    return max(8_000, min(92_000, int(budget * 0.78))) if budget else 36_000
+    return max(8_000, min(800_000, int(budget * 0.78))) if budget else 36_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:

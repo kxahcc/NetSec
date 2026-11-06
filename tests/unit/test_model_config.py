@@ -289,6 +289,28 @@ def test_role_provider_status_budget_follows_model_window() -> None:
     assert status.max_tool_calls == 160
 
 
+def test_deepseek_flash_opens_host_context_to_one_million() -> None:
+    from netsec_control_plane.model_config import (
+        default_role_profile,
+        resolve_role_model_provider_status,
+    )
+
+    status = resolve_role_model_provider_status(
+        ModelProviderDefaults(
+            provider="deepseek_official",
+            backend="litellm",
+            model="deepseek-flash",
+            base_url="https://api.deepseek.com",
+            auth_env="DEEPSEEK_API_KEY",
+        ),
+        default_role_profile("host_pentest"),
+        environ={"DEEPSEEK_API_KEY": "secret"},
+    )
+
+    assert status.context_window_tokens == 1_000_000
+    assert status.max_context_tokens == 900_000
+
+
 def test_evidence_judge_has_reasoning_output_headroom() -> None:
     """A judge result must survive reasoning models that spend hidden tokens."""
 
