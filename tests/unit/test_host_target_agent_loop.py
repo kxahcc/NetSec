@@ -4254,6 +4254,45 @@ def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
     ]
 
 
+def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(
+        _state(
+            turn_index=2,
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "accepted",
+                }
+            },
+            discovered_endpoints=[
+                {"endpoint": "http://target.test/unvisited", "method": "GET"}
+            ],
+            budget={
+                "max_turns": 2,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 2,
+                "max_settlement_turns": 2,
+            },
+        )
+    )
+
+    assert result.status == "budget_exhausted"
+    assert result.state.terminal_status == "budget_exhausted"
+    assert result.state.budget["coverage_disposition"] == (
+        "partial_after_settlement_budget"
+    )
+    assert result.state.budget["settlement_unvisited_endpoints"]
+
+
 def test_finished_state_cannot_bypass_open_coverage() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},

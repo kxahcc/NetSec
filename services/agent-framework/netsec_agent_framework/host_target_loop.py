@@ -1095,8 +1095,15 @@ class HostTargetLoopRunner:
                 )
             )
             remaining_coverage_gap_count = _remaining_coverage_gap_count(update)
-            partially_settled = bool(unresolved_obligation_ids) or (
-                remaining_coverage_gap_count > 0
+            unresolved_coverage = unresolved_coverage_requirements(update)
+            unreviewed_units = unreviewed_applicability_units(update)
+            unvisited_endpoints = unvisited_surface_endpoints(update)
+            partially_settled = bool(
+                unresolved_obligation_ids
+                or remaining_coverage_gap_count > 0
+                or unresolved_coverage
+                or unreviewed_units
+                or unvisited_endpoints
             )
             update.terminal_status = (
                 "budget_exhausted" if partially_settled else "finished"
@@ -1118,6 +1125,15 @@ class HostTargetLoopRunner:
                 )
                 update.budget["settlement_unresolved_coverage_gap_count"] = (
                     remaining_coverage_gap_count
+                )
+                update.budget["settlement_unresolved_coverage_requirements"] = list(
+                    unresolved_coverage
+                )
+                update.budget["settlement_unreviewed_units"] = list(
+                    unreviewed_units
+                )
+                update.budget["settlement_unvisited_endpoints"] = list(
+                    unvisited_endpoints
                 )
         else:
             update.terminal_status = "budget_exhausted"
