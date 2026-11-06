@@ -37,6 +37,8 @@ if str(_AGENT_FRAMEWORK) not in sys.path:
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     coverage_resolution_reading,
+    unreviewed_applicability_units,
+    unvisited_surface_endpoints,
 )
 
 
@@ -292,6 +294,17 @@ def _runtime_model_usage(events: list[dict[str, Any]]) -> tuple[int, int]:
     return prompt_total, cached_total
 
 
+def _host_state_for_reading(state: Mapping[str, Any]) -> HostTargetLoopState:
+    return HostTargetLoopState.model_validate(
+        {
+            **dict(state),
+            "engagement_id": str(state.get("engagement_id") or "scorecard"),
+            "host_run_id": str(state.get("host_run_id") or "scorecard-host"),
+            "target": str(state.get("target") or "http://scorecard.invalid/"),
+        }
+    )
+
+
 def _compaction_count(state: Mapping[str, Any]) -> int:
     return sum(
         1
@@ -352,14 +365,7 @@ def _risk_relevant_input_resolution(state: Mapping[str, Any]) -> dict[str, Any]:
     # API projections may omit identity fields when a caller is testing a
     # partial state.  They are irrelevant to coverage resolution; supply
     # stable placeholders rather than reimplementing the canonical algorithm.
-    loop_state = HostTargetLoopState.model_validate(
-        {
-            **dict(state),
-            "engagement_id": str(state.get("engagement_id") or "scorecard"),
-            "host_run_id": str(state.get("host_run_id") or "scorecard-host"),
-            "target": str(state.get("target") or "http://scorecard.invalid/"),
-        }
-    )
+    loop_state = _host_state_for_reading(state)
     reading = coverage_resolution_reading(loop_state)
     unresolved = [
         {
@@ -410,7 +416,6 @@ def evaluate_scorecard(
     thresholds = PROFILES[profile]
     metrics = _as_mapping(report.get("metrics"))
     state = _as_mapping(host_state.get("state") or host_state)
-    coverage = _as_mapping(state.get("coverage_gaps"))
     runtime_payload = _as_mapping(runtime)
     runtime_metrics = _as_mapping(runtime_payload.get("metrics"))
     findings = _confirmed_findings(report)
@@ -427,6 +432,9 @@ def evaluate_scorecard(
     input_ratio = _ratio(metrics.get("input_tested_count"), metrics.get("input_discovered_count"))
     endpoint_ratio = _ratio(metrics.get("endpoint_probed_count"), metrics.get("endpoint_discovered_count"))
     risk_resolution = _risk_relevant_input_resolution(state)
+    canonical_loop_state = _host_state_for_reading(state)
+    canonical_unreviewed_count = len(unreviewed_applicability_units(canonical_loop_state))
+    canonical_unvisited_count = len(unvisited_surface_endpoints(canonical_loop_state))
     runtime_prompt_tokens, runtime_cached_prompt_tokens = _runtime_model_usage(events)
     cache_hit = (
         _ratio(runtime_cached_prompt_tokens, runtime_prompt_tokens)
@@ -818,7 +826,7 @@ def evaluate_scorecard(
         "H03",
         "H",
         "未判读输入单元",
-        coverage.get("unreviewed_unit_count"),
+        canonical_unreviewed_count,
         diagnosis="存在没有适用性判读的输入单元",
     )
     minimum(
@@ -836,7 +844,7 @@ def evaluate_scorecard(
         "H04",
         "H",
         "未访问攻击面端点",
-        coverage.get("unvisited_endpoint_count"),
+        canonical_unvisited_count,
         diagnosis="存在已发现但未访问的同源端点",
     )
     minimum(

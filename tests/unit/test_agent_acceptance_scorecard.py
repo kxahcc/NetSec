@@ -227,6 +227,19 @@ def test_scorecard_names_the_business_failures_instead_of_only_counting_tokens()
         "unreviewed_unit_count": 2,
         "unvisited_endpoint_count": 4,
     }
+    state["state"]["input_points"] = [
+        {
+            "endpoint": f"http://target.test/input-{index}",
+            "method": "GET",
+            "location": "query",
+            "name": "q",
+        }
+        for index in range(2)
+    ]
+    state["state"]["discovered_endpoints"] = [
+        {"endpoint": f"http://target.test/route-{index}", "method": "GET"}
+        for index in range(4)
+    ]
     state["state"]["applicability_records"].append(
         {
             "endpoint": "http://target.test/next",
@@ -414,6 +427,23 @@ def test_scorecard_and_finish_gate_deduplicate_requirement_and_applicability_row
     assert resolution["unresolved_count"] == 1
     assert len(finish_gate_unresolved) == 1
     assert resolution["unresolved"][0]["class"] == finish_gate_unresolved[0]["class"]
+
+
+def test_scorecard_reads_unvisited_endpoints_from_the_host_state_not_stale_counts() -> None:
+    state = deepcopy(_host_state())
+    state["state"]["discovered_endpoints"] = [
+        {"endpoint": "http://target.test/next", "method": "GET"}
+    ]
+    state["state"]["coverage_gaps"]["unvisited_endpoint_count"] = 0
+
+    stale_count = _evaluate(state=state)
+    stale_checks = {row["id"]: row for row in stale_count["checks"]}
+    assert stale_checks["H04"]["actual"] == 1
+
+    state["state"]["visited_endpoints"] = ["http://target.test/next"]
+    canonical = _evaluate(state=state)
+    canonical_checks = {row["id"]: row for row in canonical["checks"]}
+    assert canonical_checks["H04"]["actual"] == 0
 
 
 def test_scorecard_rejects_succeeded_host_with_incomplete_workspace() -> None:
