@@ -2307,6 +2307,34 @@ def test_record_state_rejects_an_incomplete_surface_review_specifically() -> Non
         )
 
 
+def test_open_proof_repair_keeps_tools_available_after_repeated_coverage() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            "obligation:open": {
+                "id": "obligation:open",
+                "claim_class": "sqli",
+                "status": "testing",
+            }
+        },
+        budget={},
+    )
+
+    repaired = runner._model_contract_repair_state(
+        state,
+        {"decision": "record_state"},
+        ValueError("record_state_no_progress"),
+    )
+
+    assert "contract_repair_without_tools" not in repaired.budget
+    correction = json.loads(repaired.transcript[-1]["content"])
+    assert "Open proof obligations remain" in correction["correction"]
+
+
 def test_surface_review_semantic_disposition_is_normalized_and_closes_endpoint() -> None:
     state, _condition = validate_agent_decision_turn(
         _state(

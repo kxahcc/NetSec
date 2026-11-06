@@ -880,12 +880,21 @@ class HostTargetLoopRunner:
                 "error": _bounded_text(str(error), limit=1200),
             }
         )
+        open_proof_obligations = bool(open_obligation_ids(update))
+        keep_tools_for_open_proof = (
+            "record_state_no_progress" in str(error)
+            and not bool(update.budget.get("settlement_mode"))
+            and open_proof_obligations
+        )
         if (
             "execute_tools requires at least one tool call" in str(error)
             or "submit_claims requires at least one claim" in str(error)
             or "submit_claims_without_open_obligations" in str(error)
             or "terminal_obligation_cannot_be_resubmitted" in str(error)
-            or "record_state_no_progress" in str(error)
+            or (
+                "record_state_no_progress" in str(error)
+                and not keep_tools_for_open_proof
+            )
             or "record_state requires at least one coverage record" in str(error)
             or "record_state accepts coverage records only" in str(error)
         ):
@@ -895,6 +904,14 @@ class HostTargetLoopRunner:
             # session dies.  Force a JSON-only repair turn so typed coverage/claim
             # records can still be emitted from evidence already in state.
             update.budget["contract_repair_without_tools"] = True
+        correction = _contract_repair_correction(str(error))
+        if keep_tools_for_open_proof:
+            correction = (
+                "Open proof obligations remain. Do not repeat coverage records that "
+                "are already in the ledger. Continue with execute_tools for the active "
+                "hypotheses, or submit_claims from evidence you already inspected; use "
+                "record_state only when it changes the live coverage frontier."
+            )
         update.transcript.append(
             {
                 "role": "user",
@@ -907,7 +924,7 @@ class HostTargetLoopRunner:
                         "max_total_failures": _MAX_TOTAL_MODEL_CONTRACT_REPAIRS,
                         "failure_signature": signature,
                         "error": str(error),
-                        "correction": _contract_repair_correction(str(error)),
+                        "correction": correction,
                         "required_response": (
                             "Return one valid JSON decision, or a valid provider "
                             "tool call. Use only the documented decision names and "
