@@ -4075,7 +4075,9 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
     state.input_points = list(inventory.values())[-_MAX_INPUT_POINTS:]
     reviewed = _reviewed_applicability_keys(state.applicability_records)
     remaining_units = [
-        row for key, row in inventory.items() if key not in reviewed
+        row
+        for key, row in inventory.items()
+        if key not in reviewed and not context_only_input_reason(row)
     ]
     guidance["unreviewed_units"] = remaining_units[:40]
     guidance["unreviewed_unit_count"] = len(remaining_units)
@@ -4102,6 +4104,22 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         )
         if endpoint
     }
+    # `visited` is also discovery evidence.  A model may request a concrete URL
+    # found in prose or a form action without the extractor adding a separate
+    # discovered row; keeping only the extractor's list made the cockpit report
+    # fewer discovered endpoints than visited endpoints.
+    for endpoint in visited:
+        discovered.setdefault(
+            endpoint,
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "source_ref": "observed_request",
+            },
+        )
+    state.discovered_endpoints = list(discovered.values())[
+        -_MAX_DISCOVERED_ENDPOINTS:
+    ]
     guidance["discovered_endpoint_count"] = len(discovered)
     guidance["visited_endpoint_count"] = len(visited)
     guidance["reviewed_endpoint_count"] = sum(

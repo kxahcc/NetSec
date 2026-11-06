@@ -14,7 +14,10 @@ from .judgement_ledger import (
 )
 from .host_phase import project_host_event_phase
 from .host_target_session import latest_host_target_state
-from netsec_agent_framework.host_target_loop import HostTargetLoopState
+from netsec_agent_framework.host_target_loop import (
+    HostTargetLoopState,
+    _synchronize_coverage_guidance,
+)
 
 
 def host_target_channel_entries_for_engagement(
@@ -260,11 +263,15 @@ def build_host_target_session_projection(
             if gap
         )
     )[:24]
-    coverage = (
-        loop_state.coverage_gaps
-        if loop_state is not None and isinstance(loop_state.coverage_gaps, Mapping)
-        else {}
-    )
+    coverage: Mapping[str, Any] = {}
+    if loop_state is not None and isinstance(loop_state.coverage_gaps, Mapping):
+        # Recompute the read-only frontier from typed input/applicability state.
+        # Older checkpoints persisted raw context controls as "unreviewed" and
+        # retained tool-output paths as endpoints; the cockpit must not display
+        # those stale debts after the canonical classifier has learned better.
+        live_loop_state = loop_state.model_copy(deep=True)
+        _synchronize_coverage_guidance(live_loop_state)
+        coverage = live_loop_state.coverage_gaps
     input_point_count = int(
         coverage.get("input_point_count")
         or len(getattr(loop_state, "input_points", ()) or ())

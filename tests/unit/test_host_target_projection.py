@@ -215,6 +215,51 @@ def test_target_session_projects_live_surface_coverage() -> None:
     assert projection.unvisited_endpoint_count == 1
 
 
+def test_target_session_reprojects_stale_context_and_tool_paths() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-projection",
+        host_run_id=RUN_ID,
+        target="http://target.test/",
+        input_points=[
+            {
+                "endpoint": "http://target.test/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "user_token",
+                "declared_type": "hidden",
+            },
+            {
+                "endpoint": "http://target.test/item",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            },
+        ],
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/admin", "method": "GET"},
+            {"endpoint": "http://target.test/home/kali/netsec", "method": "GET"},
+            {"endpoint": "http://target.test/*", "method": "GET"},
+        ],
+        visited_endpoints=["http://target.test/item"],
+        coverage_gaps={
+            "unreviewed_unit_count": 2,
+            "unvisited_endpoint_count": 3,
+        },
+    )
+
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        _events(),
+        target_loop_state=state,
+    )
+
+    assert projection.unreviewed_input_unit_count == 1
+    assert projection.discovered_endpoint_count == 2
+    assert projection.visited_endpoint_count == 1
+    assert projection.unvisited_endpoint_count == 1
+
+
 def test_target_session_filters_records_from_other_host_runs() -> None:
     unrelated = {
         "event_id": "evt_other",
