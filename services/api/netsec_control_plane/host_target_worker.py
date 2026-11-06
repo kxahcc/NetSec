@@ -57,7 +57,7 @@ from .shape_vocabulary import (
 from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
 
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
-_HOST_TARGET_PROOF_TURN_FLOOR = 64
+_HOST_TARGET_PROOF_TURN_FLOOR = 96
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
 _HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
 _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
@@ -237,9 +237,9 @@ def _host_target_turn_budget(value: Any, *, fallback: Any) -> int:
     """Give a persistent target session its proof budget without shrinking.
 
     The generic task limit was 24/32 turns and measured too short once a Host
-    session had six live hypotheses plus real evidence reads. Forty-eight proof
-    turns leave room to test each operator objective and model-added hypothesis,
-    while the Runner's separate ten-turn closure window handles claims, bounded
+    r56 reached 64 proof turns with only 12 of 29 endpoints investigated and 16
+    live coverage requirements. A 96-turn floor covers one application-sized
+    target while the separate ten-turn closure window handles claims, bounded
     repair and reporting without reopening proof.
     """
 

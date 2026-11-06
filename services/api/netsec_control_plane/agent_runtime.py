@@ -1628,6 +1628,14 @@ def _task_is_projection_only(task: AgentRuntimeTask) -> bool:
     )
 
 
+def _task_is_control_plane_direct(task: AgentRuntimeTask) -> bool:
+    """A direct in-process task is not a stale unleased worker claim."""
+
+    return str(task.metadata.get("execution_owner") or "").strip().lower() == (
+        "control_plane_direct"
+    )
+
+
 # Project-level support lanes that exist only as supervisor-plan read models.
 # They are declared as ``(worker_kind, agent_role)`` so a projection row can be
 # reconciled against the real lane that actually ran them: the Knowledge lane
@@ -3022,6 +3030,7 @@ def sweep_expired_task_leases(
         if task.lease is None
         and task.status in {"running", "claimed", "leased", "waiting_agent"}
         and not _task_is_projection_only(task)
+        and not _task_is_control_plane_direct(task)
         and (
             timestamp - (task.updated_at or task.created_at)
         ).total_seconds()

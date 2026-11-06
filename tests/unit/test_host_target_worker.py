@@ -93,9 +93,10 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
 
 
 def test_host_proof_turn_budget_keeps_the_acceptance_floor() -> None:
-    assert host_target_worker._host_target_turn_budget(24, fallback=24) == 64
-    assert host_target_worker._host_target_turn_budget(40, fallback=24) == 64
-    assert host_target_worker._host_target_turn_budget(60, fallback=24) == 64
+    assert host_target_worker._host_target_turn_budget(24, fallback=24) == 96
+    assert host_target_worker._host_target_turn_budget(40, fallback=24) == 96
+    assert host_target_worker._host_target_turn_budget(60, fallback=24) == 96
+    assert host_target_worker._host_target_turn_budget(120, fallback=24) == 120
 
 
 def test_decision_shaped_tool_call_is_not_executed_as_an_unknown_tool() -> None:

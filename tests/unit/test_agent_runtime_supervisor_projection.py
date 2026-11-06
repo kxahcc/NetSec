@@ -11,6 +11,7 @@ for sub in ("packages/contracts", "services/agent-framework", "services/web-inte
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     _derive_supervisor_root_status,
     _superseded_active_host_run_ids,
+    _task_is_control_plane_direct,
 )
 
 
@@ -58,3 +59,8 @@ def test_supervisor_root_accepts_enum_status_value():
         value = "succeeded"
 
     assert _derive_supervisor_root_status((SimpleNamespace(status=_Status()),)) == "completed"
+
+
+def test_direct_report_writer_task_is_not_reaped_as_an_unleased_worker() -> None:
+    task = SimpleNamespace(metadata={"execution_owner": "control_plane_direct"})
+    assert _task_is_control_plane_direct(task) is True
