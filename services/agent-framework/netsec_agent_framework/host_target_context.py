@@ -31,7 +31,7 @@ _SYSTEM_POLICY = (
     "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference context, and tool_search/tool_detail/tool_call for execution capabilities not already resident. Use loaded skills while active, unload stale procedures, and cite skill, knowledge, MCP or history only when that source materially shaped the work; a namespaced value such as skill:wstg-injection is accepted and preserves the exact source. Knowledge never replaces target evidence. "
     "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If tool_search surfaced a callable tool whose capabilities match the named proof mechanism, call tool_detail on it and use it before treating curl or shell as the verifier. For state-changing proof, discover and use a bounded transactional workflow with change, readback and rollback when available. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. Do not repeat already-read evidence unless a different extraction is required. Platform-provided artifact URIs are exact; never prepend a workspace root. "
     "Candidate surfaces are observations, not findings. Emit hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,evidence_refs,evidence_criteria,falsification_criteria,status}. A claim must describe a concrete abusive effect and a control that could falsify it. Respect objective_scope.execution_categories and excluded_categories. "
-    "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. "
+    "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. If a refutation proves a narrower condition than the exact claim (for example authenticated file read instead of unauthenticated read), keep the narrower evidence and open a new, precisely scoped hypothesis with a new id; never rewrite or resubmit the terminal verdict. "
     "The platform merges discovered endpoints/forms/inputs. Visit each endpoint or persist a surface_review_records disposition from tested|not_applicable|blocked|out_of_scope|duplicate with observed basis and reason. Review each input; persist applicability_records with class-code lists. Coverage/applicability facts may be recorded while obligations remain open. context_only_input_units are controls, not vulnerabilities. Finding one issue never closes unrelated work, and finish remains forbidden until every obligation is terminal and the live coverage frontier (including unresolved_coverage_requirements) is resolved or explicitly narrowed. "
     "Never return decision=execute_tools without at least one concrete provider-native tool call. Batch 3-8 independent, safe tool calls in one turn. After authentication, enumerate authenticated navigation and forms. When budget.settlement_mode is true, stop probing, use decision=record_state for bounded coverage batches (record_state|finish are the terminal paths), and finish on a later turn. Do not repeat a long dislocation list inside finish; long finish payloads can be truncated. "
     "Delegate with agent_spawn only for an independent obligation that needs separate context or capability; bind it to that obligation, collect it with agent_wait, correct it with agent_send_message, and stop non-contributing children. Consume only evidence-backed results in the parent ledger. "
@@ -690,11 +690,12 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
     the model to rediscover earlier hypotheses and evidence.
     """
 
-    # Model window size is a safety ceiling, not a working-set target.  Scaling
-    # the prompt to 6x merely because the provider advertises a 1M window made
-    # r53's ordinary context tail grow to ~50K characters and spend cache on
-    # rows the model could retrieve on demand through resource_read.  Keep a
-    # small active frontier; durable ledgers remain complete in state.
+    # Model window size is a safety ceiling, not a reason to replay every
+    # durable row.  Inventory rows are different: r55 exposed only eight
+    # endpoints and six unreviewed inputs from a 35/41 frontier, so the model
+    # repeatedly rediscovered the same surfaces and left later modules
+    # unreviewed.  Keep narrative state small, but expose one complete
+    # application-sized inventory window (48 compact rows).
     scale = 1
     return {
         "observations": 2 * scale,
@@ -703,17 +704,17 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         "prerequisite_context": scale,
         "service_findings": scale,
         "attack_paths": scale,
-        "obligations": 4 * scale,
+        "obligations": 12,
         "terminal_obligations": 0,
-        "evidence": 2 * scale,
-        "hypotheses": 3 * scale,
-        "candidate_inputs": 4 * scale,
-        "endpoints": 8 * scale,
-        "surface_reviews": 3 * scale,
-        "unreviewed": 6 * scale,
-        "context_only": scale,
-        "coverage": 2 * scale,
-        "applicability": 2 * scale,
+        "evidence": 4,
+        "hypotheses": 12,
+        "candidate_inputs": 48,
+        "endpoints": 48,
+        "surface_reviews": 8,
+        "unreviewed": 48,
+        "context_only": 16,
+        "coverage": 24,
+        "applicability": 24,
         "memory": 2 * scale,
         "project_memory": 2 * scale,
         "skills": scale,

@@ -15,8 +15,12 @@ Pins:
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
-from netsec_control_plane.agent_runtime import _agent_activity_reading
+from netsec_control_plane.agent_runtime import (
+    _agent_activity_reading,
+    _latest_host_run_status,
+)
 
 
 class _Event:
@@ -43,3 +47,22 @@ def test_a_quiet_engagement_reads_as_waiting() -> None:
 def test_an_engagement_with_no_events_says_so() -> None:
     activity, reason = _agent_activity_reading(())
     assert activity == "waiting" and reason == "no_activity_recorded"
+
+
+def test_activity_uses_the_latest_run_instead_of_an_abandoned_running_row() -> None:
+    rows = (
+        SimpleNamespace(
+            run_id="abandoned",
+            status="running",
+            created_at="2026-01-01T00:00:00Z",
+            updated_at="2026-01-01T00:00:00Z",
+        ),
+        SimpleNamespace(
+            run_id="latest",
+            status="budget_exhausted",
+            created_at="2026-01-01T00:10:00Z",
+            updated_at="2026-01-01T00:20:00Z",
+        ),
+    )
+
+    assert _latest_host_run_status(rows) == "budget_exhausted"

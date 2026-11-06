@@ -511,7 +511,10 @@ class HostTargetLoopRunner:
         self.cancellation.raise_if_cancelled()
         if state.loop_condition:
             return state.model_dump(mode="json")
-        state, _compaction = compact_host_target_transcript(state)
+        state, _compaction = compact_host_target_transcript(
+            state,
+            compact_to_ratio=0.25,
+        )
         self._remember(state)
         try:
             turn = dict(self.model_turn(state) or {})

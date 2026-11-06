@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _current_flow_phase,
     _flow_survey_is_open,
+    _latest_host_run_status,
 )
 
 
@@ -111,3 +112,33 @@ def test_an_active_stage1_worker_cannot_be_projected_as_handoff_ready() -> None:
     )
 
     assert phase == "web_surface_assessment"
+
+
+def test_the_newest_host_run_controls_phase_instead_of_stale_history() -> None:
+    stale_running = SimpleNamespace(
+        run_id="host-old-running",
+        status="running",
+        created_at="2026-01-01T00:00:00Z",
+        updated_at="2026-01-01T00:00:00Z",
+    )
+    latest_terminal = SimpleNamespace(
+        run_id="host-latest-terminal",
+        status="budget_exhausted",
+        created_at="2026-01-01T00:10:00Z",
+        updated_at="2026-01-01T00:20:00Z",
+    )
+
+    assert _latest_host_run_status((stale_running, latest_terminal)) == "budget_exhausted"
+    phase = _current_flow_phase(
+        assets=(object(),),
+        candidate_assets=(),
+        approved_assets=(object(),),
+        approved_assessed=(object(),),
+        approved_unmeasured=(),
+        assessment=object(),
+        host_runs=(stale_running, latest_terminal),
+        prepared_runs=(),
+        running_runs=(stale_running,),
+    )
+
+    assert phase == "host_run_review"

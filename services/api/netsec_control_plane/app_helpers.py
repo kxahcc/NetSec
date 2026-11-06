@@ -14466,8 +14466,13 @@ def _build_flow_state(
         # in this projection (``approved_unassessed_asset_count``).  An English sentence here
         # travelled all the way to a Chinese screen.
         blockers.append("web_surface_assessment_pending")
-    if failed_runs:
+    latest_host_run_status = _latest_host_run_status(host_runs)
+    if latest_host_run_status == "failed":
         blockers.append("host_runtime_failed")
+    elif latest_host_run_status == "cancelled":
+        blockers.append("host_runtime_cancelled")
+    elif latest_host_run_status == "budget_exhausted":
+        blockers.append("host_runtime_budget_exhausted")
     current_phase = _current_flow_phase(
         assets=assets,
         candidate_assets=candidate_assets,
@@ -14700,9 +14705,12 @@ def _current_flow_phase(
     running_runs: tuple[HostRunRecord, ...],
     events: tuple[AgentEvent, ...] = (),
 ) -> str:
-    if running_runs:
+    latest_host_run_status = _latest_host_run_status(host_runs)
+    if latest_host_run_status == "running" or (not host_runs and running_runs):
         return "host_pentest_running"
-    if prepared_runs:
+    if latest_host_run_status in {"prepared", "queued"} or (
+        not host_runs and prepared_runs
+    ):
         return "host_run_start"
     if host_runs:
         return "host_run_review"
@@ -14753,6 +14761,29 @@ def _current_flow_phase(
     if assets:
         return "asset_review"
     return "asset_discovery"
+
+
+def _latest_host_run_status(host_runs: tuple[HostRunRecord, ...]) -> str:
+    """Read workflow phase from the newest Host run, not stale history.
+
+    Retries and diagnostic forks leave older rows in the engagement.  Taking
+    any historical ``running`` row made a later terminal run project as still
+    active forever (r55 had a terminal budget-exhausted fork plus an earlier
+    abandoned running row).
+    """
+
+    if not host_runs:
+        return ""
+    latest = max(
+        host_runs,
+        key=lambda run: (
+            str(getattr(run, "created_at", "") or ""),
+            str(getattr(run, "updated_at", "") or ""),
+            str(getattr(run, "run_id", "") or ""),
+        ),
+    )
+    status = getattr(latest, "status", "")
+    return str(getattr(status, "value", status) or "")
 
 def _flow_has_gate(events: tuple[AgentEvent, ...], gate_type: str) -> bool:
     for event in events:

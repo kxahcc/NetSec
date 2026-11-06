@@ -62,6 +62,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "do not repeat form login" in policy
     assert "agent_spawn" in policy
     assert "independent obligation" in policy
+    assert "open a new, precisely scoped hypothesis" in policy
 
 
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
@@ -654,7 +655,7 @@ def test_stale_coverage_guidance_is_reprojected_after_input_classification() -> 
     assert context["proof_relevant_input_count"] == 1
 
 
-def test_coverage_context_exposes_one_bounded_settlement_batch() -> None:
+def test_coverage_context_exposes_the_application_sized_frontier() -> None:
     units = [
         {
             "endpoint": f"http://target.test/item/{index}.php",
@@ -678,7 +679,7 @@ def test_coverage_context_exposes_one_bounded_settlement_batch() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["unreviewed_input_units"]) == 6
+    assert len(context["unreviewed_input_units"]) == 12
     assert context["coverage_gaps"]["unreviewed_unit_count"] == 12
     assert "unreviewed_units" not in context["coverage_gaps"]
     assert {
@@ -686,7 +687,7 @@ def test_coverage_context_exposes_one_bounded_settlement_batch() -> None:
         for row in context["unreviewed_input_units"]
     } == {
         (f"http://target.test/item/{index}.php", f"p{index}")
-        for index in range(6)
+            for index in range(12)
     }
 
 
@@ -763,7 +764,7 @@ def test_coverage_context_exposes_derived_unresolved_unit_class_work() -> None:
     assert "unresolved_coverage_requirements" in str(prompt.messages[0]["content"])
 
 
-def test_one_million_token_window_keeps_a_small_live_frontier() -> None:
+def test_one_million_token_window_keeps_durable_narrative_small_but_inventory_complete() -> None:
     units = [
         {
             "endpoint": f"http://target.test/item/{index}.php",
@@ -802,14 +803,14 @@ def test_one_million_token_window_keeps_a_small_live_frontier() -> None:
     context = json.loads(prompt.context_message["content"])
 
     assert context["input_point_count"] == 30
-    assert len(context["unreviewed_input_units"]) == 6
-    assert len(context["hypotheses"]) == 3
-    assert len(context["applicability_records"]) == 2
+    assert len(context["unreviewed_input_units"]) == 18
+    assert len(context["hypotheses"]) == 12
+    assert len(context["applicability_records"]) == 12
     assert len(context["target_state"]["observations"]) == 2
     assert len(prompt.context_message["content"]) < 20_000
 
 
-def test_unvisited_endpoint_context_is_bounded_to_one_update_batch() -> None:
+def test_unvisited_endpoint_context_exposes_a_short_application_inventory() -> None:
     endpoints = [
         {"endpoint": f"http://target.test/route/{index}", "method": "GET"}
         for index in range(12)
@@ -822,11 +823,11 @@ def test_unvisited_endpoint_context_is_bounded_to_one_update_batch() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 8
+    assert len(context["discovered_endpoints"]) == 12
     assert context["unvisited_endpoint_count"] == 12
     assert {
         row["endpoint"] for row in context["discovered_endpoints"]
-    } == {row["endpoint"] for row in endpoints[:8]}
+        } == {row["endpoint"] for row in endpoints}
 
 
 def test_unvisited_endpoint_context_ignores_a_stale_guidance_count() -> None:
@@ -844,7 +845,7 @@ def test_unvisited_endpoint_context_ignores_a_stale_guidance_count() -> None:
     assert context["discovered_endpoints"] == []
 
 
-def test_unvisited_endpoint_context_exposes_one_full_update_batch() -> None:
+def test_unvisited_endpoint_context_is_capped_at_forty_eight_compact_rows() -> None:
     endpoints = [
         {"endpoint": f"http://target.test/route/{index}", "method": "GET"}
         for index in range(70)
@@ -857,7 +858,7 @@ def test_unvisited_endpoint_context_exposes_one_full_update_batch() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 8
+    assert len(context["discovered_endpoints"]) == 48
     assert context["unvisited_endpoint_count"] == 70
 
 
@@ -909,6 +910,25 @@ def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() 
     assert report["compacted"] is True
     assert report["ceiling_tokens"] == 12_000
     assert report["transcript_chars_after"] < report["transcript_chars_before"]
+
+
+def test_host_compaction_can_keep_only_the_recent_quarter() -> None:
+    transcript = [
+        {
+            "role": "user" if index % 2 else "assistant",
+            "content": json.dumps({"turn": index, "reason": "r" * 1_000}),
+        }
+        for index in range(80)
+    ]
+
+    compacted, report = compact_host_target_transcript(
+        _state(transcript=transcript, budget={"transcript_max_tokens": 12_000}),
+        compact_to_ratio=0.25,
+    )
+
+    assert report["compacted"] is True
+    assert report["target_tokens"] == 3_000
+    assert report["transcript_tokens_after"] < 5_000
 
 
 def test_tool_guidance_payloads_are_bounded_before_they_enter_transcript() -> None:
@@ -979,13 +999,13 @@ def test_large_obligation_and_surface_workboards_page_instead_of_vanishing() -> 
     assert context["open_obligation_count"] == 120
     assert len(context["open_obligation_ids"]) == 32
     assert context["obligation_window"] == {
-        "start": 4,
-        "returned": 4,
+        "start": 12,
+        "returned": 12,
         "total_open": 120,
         "has_more": True,
         "max_open_ids": 32,
     }
-    assert context["obligations"][0]["id"] == "open-004"
+    assert context["obligations"][0]["id"] == "open-012"
     surface_window = context["target_state"]["inventory_windows"][
         "candidate_surfaces"
     ]

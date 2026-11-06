@@ -707,17 +707,18 @@ def build_agent_runtime_snapshot(
         # that it still is.  Once every task and lease is terminal, the stale
         # five-minute activity window made a finished or failed run continue to
         # display "running" beside "0 active tasks".
-        run_states = {
-            str(getattr(run, "status", "") or "").lower()
-            for run in host_runs
-        }
-        if run_states and run_states <= {
+        latest_run_status = _latest_host_run_status(host_runs)
+        if latest_run_status == "paused":
+            activity = "paused"
+            activity_reason = "latest_run_paused_without_active_work"
+        elif latest_run_status and latest_run_status in {
             "completed",
             "succeeded",
             "failed",
             "cancelled",
+            "budget_exhausted",
         }:
-            if run_states & {"failed", "cancelled"}:
+            if latest_run_status in {"failed", "cancelled", "budget_exhausted"}:
                 activity = "failed"
                 activity_reason = "terminal_run_without_active_work"
             else:
@@ -1661,6 +1662,21 @@ def _host_runs_all_terminal(host_runs: tuple[Any, ...]) -> bool:
         if value not in {"succeeded", "budget_exhausted", "failed", "cancelled"}:
             return False
     return True
+
+
+def _latest_host_run_status(host_runs: tuple[Any, ...]) -> str:
+    if not host_runs:
+        return ""
+    latest = max(
+        host_runs,
+        key=lambda run: (
+            str(getattr(run, "created_at", "") or ""),
+            str(getattr(run, "updated_at", "") or ""),
+            str(getattr(run, "run_id", "") or ""),
+        ),
+    )
+    status = getattr(latest, "status", None)
+    return str(getattr(status, "value", status) or "").lower()
 
 
 def _reconcile_projection_lanes(

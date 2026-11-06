@@ -122,14 +122,16 @@ def _draft(client: TestClient, engagement_id: str) -> dict:
     return response.json()
 
 
-def test_direct_report_writer_task_keeps_deferred_visible() -> None:
-    """A completion-gate deferral must stay on the task board, not vanish."""
+def test_direct_report_writer_task_closes_through_the_visibility_helper() -> None:
+    """Deferred work remains visible and success closes the same task row."""
 
     source = (ROOT / "services" / "api" / "netsec_control_plane" / "app.py").read_text(
         encoding="utf-8"
     )
     assert '"deferred"' in source
-    assert '"report_writer_completed": task_status == "completed"' in source
+    assert "_complete_report_writer_visibility_tasks(" in source
+    assert '"report_writer_completed": True' in source
+    assert '"next_action": "report_writer_completed"' in source
 
 
 @pytest.mark.allow_model_provider

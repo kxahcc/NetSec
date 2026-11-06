@@ -30,8 +30,11 @@ from netsec_agent_framework.host_target_loop import (
     HostTargetLoopResult,
     HostTargetLoopRunner,
     HostTargetLoopState,
+    coverage_resolution_reading,
     reopen_failed_host_target_after_resume,
     reopen_host_settlement_after_budget_raise,
+    unvisited_surface_endpoints,
+    unreviewed_applicability_units,
 )
 from netsec_agent_framework.tool_gateway import (
     ExecutionCancellation,
@@ -361,8 +364,8 @@ def run_host_target_session(
     if _non_negative_int(state.budget.get("transcript_max_tokens")) <= 0:
         # Prompt caching is prefix-based.  The old 12K transcript ceiling
         # compacted every 3-5 Host turns and reset that prefix ten times in a
-        # 48-turn run.  Use a bounded 55% share of the model context, capped at
-        # 64K, so closure/settlement still has room while normal sessions avoid
+        # 48-turn run.  Keep a bounded 7% working transcript, capped at 64K,
+        # and compact it to one quarter when full so normal sessions avoid
         # repeated history rewrites.
         state.budget["transcript_max_tokens"] = _host_transcript_token_limit(
             state.budget.get("context_budget_tokens")
@@ -594,7 +597,13 @@ def run_host_target_session(
             if isinstance(schema, Mapping)
             else {}
         )
-        if not isinstance(properties, Mapping) or "cookie" not in properties:
+        if not isinstance(properties, Mapping):
+            return call
+        supports_cookie = "cookie" in properties
+        supports_cookie_jar = bool(
+            {"load_cookie_jar_path", "cookie_jar_path"} & set(properties)
+        )
+        if not supports_cookie and not supports_cookie_jar:
             return call
         sessions = refresh_browser_sessions()
         if sessions:
@@ -617,15 +626,34 @@ def run_host_target_session(
         )
         if not cookie_header:
             return call
-        headers = effective_arguments.get("headers")
-        has_cookie_header = any(
-            str(key).lower() == "cookie"
-            for key in (headers.keys() if isinstance(headers, Mapping) else ())
-        )
-        explicit_cookie = str(effective_arguments.get("cookie") or "").strip()
-        if has_cookie_header or explicit_cookie:
-            return call
-        effective_arguments["cookie"] = cookie_header
+        if supports_cookie_jar:
+            explicit_load_jar = str(
+                effective_arguments.get("load_cookie_jar_path") or ""
+            ).strip()
+            explicit_cookie_jar = str(
+                effective_arguments.get("cookie_jar_path") or ""
+            ).strip()
+            if explicit_load_jar or explicit_cookie_jar:
+                return call
+            try:
+                cookie_jar_path = _write_host_browser_cookie_jar(
+                    host_run_id=current.host_run_id,
+                    session_id=session_id,
+                    cookie_header=cookie_header,
+                )
+            except OSError:
+                return call
+            effective_arguments["load_cookie_jar_path"] = str(cookie_jar_path)
+        else:
+            headers = effective_arguments.get("headers")
+            has_cookie_header = any(
+                str(key).lower() == "cookie"
+                for key in (headers.keys() if isinstance(headers, Mapping) else ())
+            )
+            explicit_cookie = str(effective_arguments.get("cookie") or "").strip()
+            if has_cookie_header or explicit_cookie:
+                return call
+            effective_arguments["cookie"] = cookie_header
         call["arguments"] = (
             {
                 **dict(arguments),
@@ -815,7 +843,11 @@ def run_host_target_session(
         claims: tuple[dict[str, Any], ...],
         current: HostTargetLoopState,
     ) -> dict[str, Any]:
-        verdicts = judge(claims, current)
+        verdicts = _enforce_coverage_claim_truth(
+            judge(claims, current),
+            claims,
+            current,
+        )
         return {
             "verdicts": verdicts,
             "usage": dict(judge.last_model_usage),
@@ -1098,6 +1130,65 @@ def _tool_target_from_arguments(arguments: Mapping[str, Any]) -> str:
     return ""
 
 
+def _safe_artifact_component(value: str, *, fallback: str) -> str:
+    cleaned = "".join(
+        ch if ch.isalnum() or ch in "._-" else "_"
+        for ch in str(value or "")
+    ).strip("._-")
+    return cleaned[:96] or fallback
+
+
+def _write_host_browser_cookie_jar(
+    *,
+    host_run_id: str,
+    session_id: str,
+    cookie_header: str,
+) -> Path:
+    """Materialize a recorded session for browser tools without exposing it.
+
+    ``browser_verify`` and challenge tools accept a cookie-jar path rather than
+    a Cookie header.  The jar is Agent-owned, narrowly scoped to the Host run
+    and target session, and written atomically with owner-only permissions.
+    Raw cookie values never enter the prompt or task metadata.
+    """
+
+    cookies = {
+        name.strip(): value.strip()
+        for item in str(cookie_header or "").split(";")
+        if "=" in item
+        for name, value in (item.split("=", 1),)
+        if name.strip() and value.strip()
+    }
+    if not cookies:
+        raise OSError("browser session has no replayable cookies")
+    run_component = _safe_artifact_component(host_run_id, fallback="host-run")
+    session_component = _safe_artifact_component(session_id, fallback="session")
+    jar_path = (
+        Path.cwd()
+        / "artifacts"
+        / "runs"
+        / f"host-{run_component}"
+        / "browser-sessions"
+        / f"{session_component}.json"
+    )
+    jar_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = jar_path.with_suffix(f"{jar_path.suffix}.tmp")
+    temporary.write_text(
+        json.dumps({"map": cookies}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    try:
+        temporary.chmod(0o600)
+    except OSError:
+        pass
+    temporary.replace(jar_path)
+    try:
+        jar_path.chmod(0o600)
+    except OSError:
+        pass
+    return jar_path
+
+
 def _auth_context_with_sessions(
     current: Mapping[str, Any],
     sessions: Sequence[Mapping[str, Any]],
@@ -1146,12 +1237,12 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Bound Host history without resetting the provider cache every few turns."""
 
     budget = _non_negative_int(context_budget)
-    # A large provider window must not become an unbounded transcript budget.
-    # r53 extended to roughly 400K prompt characters because the 1M-token model
-    # ceiling produced a 700K-token transcript ceiling.  Keep a cacheable
-    # working window instead; durable hypotheses, evidence, failures and
-    # decisions are folded by compact_host_target_transcript when this fills.
-    return max(8_000, min(32_000, int(budget * 0.05))) if budget else 18_000
+    # A large provider window must not become an unbounded transcript budget,
+    # but a 32K ceiling compacted r55 seven times in 74 turns and reset the
+    # provider prefix each time (63.8% cache).  A 7% working window with hard
+    # compaction to one quarter keeps durable state authoritative while spacing
+    # rewrites far enough apart for prompt caching to pay off.
+    return max(8_000, min(64_000, int(budget * 0.07))) if budget else 18_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
@@ -1410,6 +1501,7 @@ def _judge_messages(
         state,
         read_bytes=read_bytes,
     )
+    coverage_missing, coverage_snapshot = _coverage_claim_gate(state)
     return [
         {
             "role": "system",
@@ -1457,6 +1549,7 @@ def _judge_messages(
                         state,
                     ),
                     "evidence": evidence,
+                    "live_coverage": coverage_snapshot,
                     "recent_results": [
                         {
                             "tool_id": item.get("tool_id"),
@@ -1473,6 +1566,96 @@ def _judge_messages(
             ),
         },
     ]
+
+
+def _coverage_claim_gate(
+    state: HostTargetLoopState,
+) -> tuple[tuple[str, ...], dict[str, Any]]:
+    reading = coverage_resolution_reading(state)
+    unresolved_count = int(reading.get("unresolved_count") or 0)
+    unreviewed = unreviewed_applicability_units(state, limit=None)
+    unvisited = unvisited_surface_endpoints(state, limit=None)
+    missing: list[str] = []
+    if unresolved_count:
+        missing.append(f"unresolved_coverage_requirements:{unresolved_count}")
+    if unreviewed:
+        missing.append(f"unreviewed_input_units:{len(unreviewed)}")
+    if unvisited:
+        missing.append(f"unvisited_endpoints:{len(unvisited)}")
+    snapshot = {
+        "resolved": not missing,
+        "missing": missing,
+        "coverage_resolution": reading,
+        "unreviewed_units": unreviewed[:48],
+        "unvisited_endpoints": unvisited[:48],
+    }
+    return tuple(missing), snapshot
+
+
+def _enforce_coverage_claim_truth(
+    verdicts: tuple[dict[str, Any], ...],
+    claims: tuple[dict[str, Any], ...],
+    state: HostTargetLoopState,
+) -> tuple[dict[str, Any], ...]:
+    """Keep a coverage claim and the finish gate on the same live ledger.
+
+    r55 accepted a target-review claim while 21 input/class requirements were
+    still open.  The model then treated coverage as closed, consumed its repair
+    window on an unrelated XSS obligation, and the finish gate produced
+    ``partial_after_settlement_budget``.  A coverage acceptance is a state fact,
+    so it may only stand when the same canonical reading used by finish is
+    clean.
+    """
+
+    claims_by_id = {
+        str(
+            claim.get("obligation_id")
+            or claim.get("obligation_ref")
+            or claim.get("claim_id")
+            or ""
+        ).strip(): claim
+        for claim in claims
+        if isinstance(claim, Mapping)
+    }
+    missing, snapshot = _coverage_claim_gate(state)
+    if not missing:
+        return verdicts
+    enforced: list[dict[str, Any]] = []
+    for raw in verdicts:
+        row = dict(raw)
+        claim_id = str(
+            row.get("obligation_id")
+            or row.get("obligation_ref")
+            or row.get("claim_id")
+            or ""
+        ).strip()
+        claim = claims_by_id.get(claim_id, {})
+        is_coverage_claim = (
+            str(row.get("claim_kind") or claim.get("claim_kind") or "").strip().lower()
+            == "coverage"
+            or str(
+                row.get("claim_class")
+                or claim.get("claim_class")
+                or row.get("class")
+                or claim.get("class")
+                or ""
+            ).strip().lower()
+            == "target_review"
+        )
+        status = str(row.get("status") or row.get("verdict") or "").strip().lower()
+        if is_coverage_claim and status in {"accepted", "confirmed", "validated"}:
+            row["status"] = "needs_evidence"
+            row["missing"] = list(missing)
+            row["coverage_reading"] = snapshot
+            reason = str(row.get("reason") or "").strip()
+            row["reason"] = (
+                "The live coverage ledger is not resolved. "
+                + "Review the named input units and requirements or persist an "
+                + "evidence-backed disposition before claiming coverage. "
+                + reason
+            ).strip()
+        enforced.append(row)
+    return tuple(enforced)
 
 
 def _judge_contract_issues(

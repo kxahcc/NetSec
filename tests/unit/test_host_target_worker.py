@@ -396,8 +396,8 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 
 def test_host_transcript_budget_is_bounded_independently_of_the_model_window() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 8_000
-    assert host_target_worker._host_transcript_token_limit(900_000) == 32_000
+    assert host_target_worker._host_transcript_token_limit(117_964) == 8_257
+    assert host_target_worker._host_transcript_token_limit(900_000) == 63_000
     assert host_target_worker._host_transcript_token_limit(24_000) == 8_000
     assert host_target_worker._host_transcript_token_limit(None) == 18_000
 
@@ -1386,6 +1386,328 @@ def test_target_session_tool_batch_receives_the_newly_recorded_cookie(
     _tool_id, arguments = created_gateways[0].calls[0]
     assert arguments["cookie"] == "PHPSESSID=fresh-session; security=low"
     assert result.state.target_state["auth_context"]["sessions"][0]["usable"] is True
+
+
+def test_browser_verify_receives_recorded_session_as_an_agent_owned_cookie_jar(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    state = HostTargetLoopState(
+        engagement_id="eng-browser-session",
+        host_run_id="run-browser-session",
+        target="http://target.test/",
+    )
+
+    class SessionClient(_Client):
+        def get_json(self, path: str) -> dict:
+            if path.endswith("/browser-sessions"):
+                return {
+                    "sessions": [
+                        {
+                            "session_id": "browser-session",
+                            "target": "http://target.test/",
+                            "created_at": "2026-01-01T00:00:00Z",
+                            "challenge_kind": "none",
+                            "challenge_solved": False,
+                            "cookies": {
+                                "PHPSESSID": "fresh-session",
+                                "security": "low",
+                            },
+                        }
+                    ]
+                }
+            if path.endswith("/test-identities"):
+                return {"identities": []}
+            return super().get_json(path)
+
+    class BrowserProvider:
+        calls = 0
+
+        def chat(self, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return LLMResult(
+                    raw={},
+                    message={"role": "assistant", "content": "Verify the rendered page."},
+                    tool_calls=(
+                        {
+                            "id": "call-browser",
+                            "function": {
+                                "name": "browser_verify",
+                                "arguments": json.dumps(
+                                    {
+                                        "url": "http://target.test/xss.php",
+                                        "script": {"evaluations": ["document.title"]},
+                                    }
+                                ),
+                            },
+                        },
+                    ),
+                    usage={"prompt_tokens": 100, "cached_prompt_tokens": 80},
+                )
+            return LLMResult(
+                raw={},
+                message={"role": "assistant", "content": json.dumps({"decision": "finish"})},
+                tool_calls=(),
+                usage={"prompt_tokens": 40, "cached_prompt_tokens": 35},
+            )
+
+    class BrowserRegistry:
+        def resolve(self, value: str) -> str:
+            return value
+
+        def has(self, value: str) -> bool:
+            return True
+
+        def get(self, value: str):
+            return SimpleNamespace(repeatable=True, mutates_target_state=False)
+
+        def parameters_schema(self, value: str) -> dict:
+            return {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "load_cookie_jar_path": {"type": "string"},
+                },
+            }
+
+    artifact = tmp_path / "browser-evidence.json"
+    artifact.write_text('{"title":"DVWA"}', encoding="utf-8")
+    artifact_hash = "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest()
+    captured: list[_Gateway] = []
+
+    def gateway_factory(*args, **kwargs):
+        gateway = _Gateway(
+            *args,
+            artifact_uri=str(artifact),
+            artifact_hash=artifact_hash,
+            **kwargs,
+        )
+        captured.append(gateway)
+        return gateway
+
+    monkeypatch.setattr(
+        host_target_worker,
+        "ToolRuntimeCallableGateway",
+        gateway_factory,
+    )
+    result = host_target_worker.run_host_target_session(
+        client=SessionClient(state),
+        config=SimpleNamespace(
+            engagement_id="eng-browser-session",
+            actor_id="unit-test",
+        ),
+        task={
+            "engagement_id": "eng-browser-session",
+            "host_run_id": "run-browser-session",
+        },
+        envelope={},
+        runtime=SimpleNamespace(
+            registry=BrowserRegistry(),
+            _call_tool_runtime=lambda _tool_id, _arguments: None,
+            _native_tool_cancellation=None,
+        ),
+        provider=BrowserProvider(),
+        provider_meta={"temperature": 0.2},
+        tools=(
+            {
+                "type": "function",
+                "function": {
+                    "name": "browser_verify",
+                    "description": "Verify rendered browser behavior.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "url": {"type": "string"},
+                            "load_cookie_jar_path": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        ),
+        max_turns=4,
+    )
+
+    assert result.status == "finished", result.reason
+    assert captured and captured[0].calls
+    _tool_id, arguments = captured[0].calls[0]
+    jar_path = Path(arguments["load_cookie_jar_path"])
+    assert jar_path.is_absolute()
+    assert "artifacts" in jar_path.parts
+    assert json.loads(jar_path.read_text(encoding="utf-8"))["map"] == {
+        "PHPSESSID": "fresh-session",
+        "security": "low",
+    }
+    assert "fresh-session" not in json.dumps(result.state.model_dump(mode="json"))
+
+
+def test_browser_tool_does_not_replace_an_explicit_cookie_jar(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-browser-explicit",
+        host_run_id="run-browser-explicit",
+        target="http://target.test/",
+    )
+
+    class SessionClient(_Client):
+        def get_json(self, path: str) -> dict:
+            if path.endswith("/browser-sessions"):
+                return {
+                    "sessions": [
+                        {
+                            "session_id": "browser-session",
+                            "target": "http://target.test/",
+                            "created_at": "2026-01-01T00:00:00Z",
+                            "cookies": {"PHPSESSID": "recorded"},
+                        }
+                    ]
+                }
+            if path.endswith("/test-identities"):
+                return {"identities": []}
+            return super().get_json(path)
+
+    explicit_jar = "artifacts/operator-selected.json"
+
+    class BrowserProvider:
+        calls = 0
+
+        def chat(self, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return LLMResult(
+                    raw={},
+                    message={"role": "assistant", "content": "Use the selected session."},
+                    tool_calls=(
+                        {
+                            "id": "call-browser-explicit",
+                            "function": {
+                                "name": "browser_verify",
+                                "arguments": json.dumps(
+                                    {
+                                        "url": "http://target.test/",
+                                        "load_cookie_jar_path": explicit_jar,
+                                    }
+                                ),
+                            },
+                        },
+                    ),
+                    usage={"prompt_tokens": 100, "cached_prompt_tokens": 80},
+                )
+            return LLMResult(
+                raw={},
+                message={"role": "assistant", "content": json.dumps({"decision": "finish"})},
+                tool_calls=(),
+                usage={"prompt_tokens": 40, "cached_prompt_tokens": 35},
+            )
+
+    artifact = tmp_path / "browser-evidence.json"
+    artifact.write_text('{"title":"DVWA"}', encoding="utf-8")
+    artifact_hash = "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest()
+    captured: list[_Gateway] = []
+
+    def gateway_factory(*args, **kwargs):
+        gateway = _Gateway(
+            *args,
+            artifact_uri=str(artifact),
+            artifact_hash=artifact_hash,
+            **kwargs,
+        )
+        captured.append(gateway)
+        return gateway
+
+    monkeypatch.setattr(
+        host_target_worker,
+        "ToolRuntimeCallableGateway",
+        gateway_factory,
+    )
+    result = host_target_worker.run_host_target_session(
+        client=SessionClient(state),
+        config=SimpleNamespace(
+            engagement_id="eng-browser-explicit",
+            actor_id="unit-test",
+        ),
+        task={
+            "engagement_id": "eng-browser-explicit",
+            "host_run_id": "run-browser-explicit",
+        },
+        envelope={},
+        runtime=SimpleNamespace(
+            registry=_Registry(),
+            _call_tool_runtime=lambda _tool_id, _arguments: None,
+            _native_tool_cancellation=None,
+        ),
+        provider=BrowserProvider(),
+        provider_meta={"temperature": 0.2},
+        tools=(
+            {
+                "type": "function",
+                "function": {
+                    "name": "browser_verify",
+                    "description": "Verify rendered browser behavior.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "url": {"type": "string"},
+                            "load_cookie_jar_path": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        ),
+        max_turns=4,
+    )
+
+    assert result.status == "finished", result.reason
+    assert captured and captured[0].calls
+    _tool_id, arguments = captured[0].calls[0]
+    assert arguments["load_cookie_jar_path"] == explicit_jar
+
+
+def test_coverage_claim_cannot_be_accepted_while_the_live_ledger_is_dirty() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-coverage-truth",
+        host_run_id="run-coverage-truth",
+        target="http://target.test/",
+        input_points=[
+            {
+                "endpoint": "http://target.test/upload",
+                "method": "POST",
+                "location": "upload",
+                "name": "file",
+            }
+        ],
+        discovered_endpoints=[{"endpoint": "http://target.test/upload"}],
+        visited_endpoints=["http://target.test/upload"],
+    )
+    claims = (
+        {
+            "obligation_id": "obligation:objective:target_review",
+            "claim_kind": "coverage",
+            "claim_class": "target_review",
+        },
+    )
+    verdicts = (
+        {
+            "obligation_id": "obligation:objective:target_review",
+            "status": "accepted",
+            "claim_kind": "coverage",
+            "claim_class": "target_review",
+            "reason": "All visible surfaces were reviewed.",
+        },
+    )
+
+    enforced = host_target_worker._enforce_coverage_claim_truth(
+        verdicts,
+        claims,
+        state,
+    )
+
+    assert enforced[0]["status"] == "needs_evidence"
+    assert "unreviewed_input_units:1" in enforced[0]["missing"]
+    assert enforced[0]["coverage_reading"]["resolved"] is False
 
 
 def test_multiple_claims_are_judged_in_separate_bounded_calls(
