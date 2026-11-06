@@ -41,6 +41,10 @@ from netsec_agent_framework.tool_gateway import (
 from .host_target_adapters import build_control_plane_claim_judge
 from .coverage_guidance import coverage_gap_guidance
 from .costing import estimate_llm_cost
+from .judgement_ledger import (
+    accepted_evidence_shapes_for_class,
+    canonicalize_judgement_item,
+)
 from .runner_helpers import _prompt_prefix_diagnostics, prompt_segment_names
 from .shape_vocabulary import (
     CUSTOM_SHAPE_PLACEHOLDER,
@@ -514,15 +518,6 @@ def run_host_target_session(
         or (envelope.get("target") or {}).get("asset_id")
         or ""
     )
-    known_tool_ids = {
-        internal_tool_id_from_function_name(
-            str((item.get("function") or {}).get("name") or "")
-        )
-        for item in tools
-        if isinstance(item, Mapping)
-        and isinstance(item.get("function"), Mapping)
-    }
-    known_tool_ids.discard("")
     gateway = ToolRuntimeCallableGateway(
         lambda tool_id, arguments: runtime._call_tool_runtime(tool_id, arguments),
         engagement_id=state.engagement_id,
@@ -532,7 +527,12 @@ def run_host_target_session(
         namespace=state.host_run_id,
         asset_id=asset_id,
         registry=runtime.registry,
-        known_tool_ids=known_tool_ids,
+        # tool_search/tool_detail deliberately expose registered capabilities
+        # that are not resident function schemas.  Limiting execution to the
+        # resident payload made an advertised tool fail as ``unknown_tool`` in
+        # r54.  The gateway still resolves every id through the registry and
+        # validates its schema and scope before execution.
+        known_tool_ids=None,
     )
     session_cache: tuple[dict[str, Any], ...] = ()
     session_cache_at = 0.0
@@ -1440,7 +1440,9 @@ def _judge_messages(
                 "the obligation's stated scope. An accepted verdict must use one exact "
                 "token from the evidence_shape vocabulary (or other:<mechanism>), not a "
                 "sentence. Never infer a "
-                "vulnerability from reachability, a version string, or a platform opinion."
+                "vulnerability from reachability, a version string, or a platform opinion. "
+                "When claim_obligations supplies accepted_evidence_shapes for an "
+                "obligation, choose the mechanism that actually occurred from that list."
             ),
         },
         {
@@ -1528,6 +1530,43 @@ def _judge_contract_issues(
                 or row.get("category")
                 or ""
             ).strip().lower().replace("-", "_")
+            claim = next(
+                (
+                    item
+                    for item in claims
+                    if str(
+                        item.get("obligation_id")
+                        or item.get("obligation_ref")
+                        or ""
+                    ).strip()
+                    == obligation_id
+                ),
+                {},
+            )
+            canonical = canonicalize_judgement_item(
+                {
+                    **dict(row),
+                    "category": claim_class or row.get("category") or "",
+                    "class": claim_class or row.get("class") or "",
+                    "target": str(row.get("target") or claim.get("target") or ""),
+                    "method": str(row.get("method") or claim.get("method") or ""),
+                    "parameter": str(
+                        row.get("parameter")
+                        or claim.get("parameter")
+                        or ""
+                    ),
+                },
+                declared_class=claim_class,
+                declared_target=str(claim.get("target") or ""),
+            )
+            if str(canonical.get("status") or "") != "accepted":
+                canonical_missing = list(
+                    canonical.get("missing") or ("evidence_standard",)
+                )
+                issues.append(
+                    f"judge_row_evidence_standard:{obligation_id}:"
+                    + ",".join(str(value) for value in canonical_missing)
+                )
             if claim_class in {
                 "info_disclosure",
                 "access_control",
@@ -1578,14 +1617,18 @@ def _judge_obligations(
         obligation = state.obligations.get(obligation_id)
         if not isinstance(obligation, Mapping):
             continue
+        claim_class = str(
+            obligation.get("claim_class")
+            or obligation.get("class")
+            or obligation.get("category")
+            or ""
+        )
         rows.append(
             {
                 "obligation_id": obligation_id,
-                "claim_class": (
-                    obligation.get("claim_class")
-                    or obligation.get("class")
-                    or obligation.get("category")
-                    or ""
+                "claim_class": claim_class,
+                "accepted_evidence_shapes": list(
+                    accepted_evidence_shapes_for_class(claim_class)
                 ),
                 "claim_kind": obligation.get("claim_kind") or "",
                 "claim": str(obligation.get("claim") or "")[:1200],

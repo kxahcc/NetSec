@@ -797,6 +797,36 @@ def test_target_judge_contract_names_canonical_shapes_and_corrects_prose() -> No
     )
 
 
+def test_host_judge_receives_the_class_specific_accepted_shapes() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-shapes",
+        host_run_id="run-shapes",
+        target="http://target.test/",
+        obligations={
+            "obligation:lfi": {
+                "id": "obligation:lfi",
+                "status": "testing",
+                "claim_class": "path_traversal",
+                "target": "http://target.test/fi/",
+                "method": "GET",
+                "parameter": "page",
+            }
+        },
+    )
+
+    rows = host_target_worker._judge_obligations(
+        (
+            {
+                "obligation_id": "obligation:lfi",
+                "evidence_refs": ["ev-1"],
+            },
+        ),
+        state,
+    )
+
+    assert rows[0]["accepted_evidence_shapes"] == ["readback"]
+
+
 def test_provider_tool_call_without_an_id_gets_a_local_pairing_id() -> None:
     call = host_target_worker._tool_call_from_provider(
         {

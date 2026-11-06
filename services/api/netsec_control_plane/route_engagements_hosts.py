@@ -27,6 +27,7 @@ from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     _synchronize_coverage_guidance,
     open_obligation_ids,
+    uncovered_candidate_inputs,
     unresolved_coverage_requirements,
     unreviewed_applicability_units,
     unvisited_surface_endpoints,
@@ -64,6 +65,7 @@ _PARTIAL_COVERAGE_DISPOSITIONS = frozenset(
     {
         "partial_after_settlement_contract_repairs",
         "partial_after_settlement_budget",
+        "partial_after_coverage_contract_repairs",
         "partial_at_terminal_guard",
     }
 )
@@ -527,7 +529,8 @@ def register_engagement_host_routes(
                 "report budget_exhausted instead"
             )
         if loop_status == "finished" and not partial_coverage and (
-            unresolved_coverage_requirements(state)
+            uncovered_candidate_inputs(state)
+            or unresolved_coverage_requirements(state)
             or unreviewed_applicability_units(state)
             or unvisited_surface_endpoints(state)
         ):

@@ -110,7 +110,6 @@ def test_judge_canonicalization_enforces_evidence_shapes_even_without_singular_s
     verdict = {
         "claim_id": "obligation:hypothesis:lfi",
         "status": "accepted",
-        "category": "path_traversal",
         "target": "http://target.test/fi/?page=../../etc/passwd",
         "evidence_refs": ["ev_tool_lfi:readback"],
         "evidence_shapes": ["differential"],
@@ -123,7 +122,17 @@ def test_judge_canonicalization_enforces_evidence_shapes_even_without_singular_s
         lambda *_args, **_kwargs: ([verdict], {}),
     )
 
-    rows, _report = ControlPlaneEvidenceVerifier()((), _state())
+    state = _state(
+        obligations={
+            "obligation:hypothesis:lfi": {
+                "id": "obligation:hypothesis:lfi",
+                "status": "pending",
+                "claim_class": "path_traversal",
+                "target": "http://target.test/fi/",
+            }
+        }
+    )
+    rows, _report = ControlPlaneEvidenceVerifier()((), state)
 
     assert rows[0]["status"] == "needs_evidence"
     assert "insufficient_evidence_shape" in rows[0]["missing"]
@@ -138,7 +147,7 @@ def test_judge_canonicalization_enforces_evidence_shapes_even_without_singular_s
         "verify_judgements",
         lambda *_args, **_kwargs: ([readback], {}),
     )
-    rows, _report = ControlPlaneEvidenceVerifier()((), _state())
+    rows, _report = ControlPlaneEvidenceVerifier()((), state)
     assert rows[0]["status"] == "accepted"
 
 
@@ -541,7 +550,19 @@ def test_claim_judge_runs_evidence_replay_and_self_review(tmp_path: Path) -> Non
         "artifact_hash": "sha256:" + hashlib.sha256(content).hexdigest(),
         "agent_read": True,
     }
-    state = _state(evidence_refs=[evidence_id], evidence_index={evidence_id: evidence_record})
+    state = _state(
+        evidence_refs=[evidence_id],
+        evidence_index={evidence_id: evidence_record},
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "pending",
+                "claim_class": "xss",
+                "target": "http://target.test/",
+                "claim_kind": "finding",
+            }
+        },
+    )
     judge = build_control_plane_claim_judge(
         lambda _claims, _state: (
             {
@@ -549,6 +570,7 @@ def test_claim_judge_runs_evidence_replay_and_self_review(tmp_path: Path) -> Non
                 "status": "accepted",
                 "evidence_refs": [evidence_id],
                 "claim_kind": "finding",
+                "evidence_shape": "readback",
                 "reason": "the candidate response differs from baseline",
                 "self_review": {
                     "counter_hypothesis": "a cached response explains the marker",
@@ -589,7 +611,16 @@ def test_claim_judge_downgrades_acceptance_without_counter_hypothesis(
                 "artifact_hash": "sha256:" + hashlib.sha256(content).hexdigest(),
                 "agent_read": True,
             }
-        }
+        },
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "pending",
+                "claim_class": "xss",
+                "target": "http://target.test/",
+                "claim_kind": "finding",
+            }
+        },
     )
     judge = build_control_plane_claim_judge(
         lambda _claims, _state: (
@@ -598,6 +629,7 @@ def test_claim_judge_downgrades_acceptance_without_counter_hypothesis(
                 "status": "accepted",
                 "evidence_refs": [evidence_id],
                 "claim_kind": "finding",
+                "evidence_shape": "readback",
             },
         ),
         read_bytes=lambda _uri: content,

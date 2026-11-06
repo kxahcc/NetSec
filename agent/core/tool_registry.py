@@ -146,9 +146,13 @@ _TOOL_SEMANTIC_OVERRIDES: dict[str, dict[str, Any]] = {
         "auth_requirement": "optional",
     },
     "browser_challenge_solve": {
-        "capabilities": ("browser.execute", "browser.challenge"),
+        # A challenge page is executed, but this adapter does not evaluate a
+        # caller-supplied script.  Claiming browser.execute/browser_execution
+        # made it rank as an XSS verifier and led r54 to send an unsupported
+        # ``script`` argument.  browser_verify owns script execution evidence.
+        "capabilities": ("browser.challenge", "browser.navigate"),
         "preconditions": ("browser_runtime",),
-        "evidence_shapes": ("browser_execution",),
+        "evidence_shapes": (),
     },
     "sqlmap_safe_probe": {
         "capabilities": ("http.request", "http.response_compare", "injection.probe"),

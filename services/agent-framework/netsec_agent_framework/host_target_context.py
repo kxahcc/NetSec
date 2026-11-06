@@ -28,8 +28,8 @@ from .host_target_loop import (
 _SYSTEM_POLICY = (
     "You are the persistent security Agent for one authorized Host target. "
     "Work one evidence-driven loop: observe, form a falsifiable hypothesis, choose the narrowest capable tool, inspect evidence, revise, and submit claims for independent verification. Scope and risk policy are hard boundaries. "
-    "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference context, and tool_search/tool_detail/tool_call for execution capabilities not already resident. Use loaded skills while active, unload stale procedures, and cite skill, knowledge, MCP or history only when that source materially shaped the work. Knowledge never replaces target evidence. "
-    "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. For state-changing proof, discover and use a bounded transactional workflow with change, readback and rollback when available. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. Do not repeat already-read evidence unless a different extraction is required. Platform-provided artifact URIs are exact; never prepend a workspace root. "
+    "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference context, and tool_search/tool_detail/tool_call for execution capabilities not already resident. Use loaded skills while active, unload stale procedures, and cite skill, knowledge, MCP or history only when that source materially shaped the work; a namespaced value such as skill:wstg-injection is accepted and preserves the exact source. Knowledge never replaces target evidence. "
+    "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If tool_search surfaced a callable tool whose capabilities match the named proof mechanism, call tool_detail on it and use it before treating curl or shell as the verifier. For state-changing proof, discover and use a bounded transactional workflow with change, readback and rollback when available. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. Do not repeat already-read evidence unless a different extraction is required. Platform-provided artifact URIs are exact; never prepend a workspace root. "
     "Candidate surfaces are observations, not findings. Emit hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,evidence_refs,evidence_criteria,falsification_criteria,status}. A claim must describe a concrete abusive effect and a control that could falsify it. Respect objective_scope.execution_categories and excluded_categories. "
     "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. "
     "The platform merges discovered endpoints/forms/inputs. Visit each endpoint or persist a surface_review_records disposition with observed basis and reason. Review each input; persist applicability_records with class-code lists. Coverage/applicability facts may be recorded while obligations remain open. context_only_input_units are controls, not vulnerabilities. Finding one issue never closes unrelated work, and finish remains forbidden until every obligation is terminal and the live coverage frontier (including unresolved_coverage_requirements) is resolved or explicitly narrowed. "
@@ -441,11 +441,6 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     derived_coverage_requirements = unresolved_coverage_requirements(state)
     unreviewed_units = unreviewed_applicability_units(state)
     unreviewed_count = len(unreviewed_applicability_units(state, limit=None))
-    guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
-    try:
-        recorded_unvisited_count = int(guidance.get("unvisited_endpoint_count") or 0)
-    except (TypeError, ValueError):
-        recorded_unvisited_count = 0
     # The live frontier below is the only copy of unreviewed units,
     # unvisited endpoints and context-only controls the model needs.  Keeping
     # Stage-1's copies of those lists duplicated several thousand characters on
@@ -527,10 +522,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "discovered_endpoint_count": len(state.discovered_endpoints),
         "visited_endpoint_count": len(set(state.visited_endpoints)),
-        "unvisited_endpoint_count": max(
-            unvisited_count,
-            recorded_unvisited_count,
-        ),
+        # The state ledger is the only authority.  Stage-1 guidance can retain
+        # a count from an earlier projection after the endpoint has since been
+        # visited; taking max(live, stale) made the model chase a gap that the
+        # finish gate no longer saw.
+        "unvisited_endpoint_count": unvisited_count,
         "surface_review_records": _bounded_json_value(
             state.surface_review_records[-limits["surface_reviews"]:],
             max_string=140,
@@ -587,10 +583,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "loaded_skills": _bounded_json_value(
             list(state.loaded_skills.values())[-limits["skills"]:],
-            # Skill guidance is durable equipment state, not disposable tool
-            # output. The loader already bounds it; applying a smaller bound
-            # here silently removed the procedure the model had selected.
-            max_string=6_000,
+            # Keep the operative excerpt in hot context; the exact skill file
+            # remains addressable through its path and resource_read.
+            max_string=1_800,
             # ``max_items`` applies to mapping keys as well as the outer list;
             # keep the loaded skill object complete rather than retaining only
             # its first key (usually ``name``).
@@ -695,20 +690,12 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
     the model to rediscover earlier hypotheses and evidence.
     """
 
-    budget = max(
-        0,
-        int(
-            state.budget.get("context_budget_tokens")
-            or state.budget.get("max_context_tokens")
-            or 0
-        ),
-    )
     # Model window size is a safety ceiling, not a working-set target.  Scaling
     # the prompt to 6x merely because the provider advertises a 1M window made
     # r53's ordinary context tail grow to ~50K characters and spend cache on
     # rows the model could retrieve on demand through resource_read.  Keep a
     # small active frontier; durable ledgers remain complete in state.
-    scale = 2 if budget >= 150_000 else 1
+    scale = 1
     return {
         "observations": 2 * scale,
         "candidate_surfaces": 3 * scale,

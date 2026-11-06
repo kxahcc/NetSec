@@ -88,7 +88,10 @@ _MAX_INPUT_POINTS = 256
 _MAX_DISCOVERED_ENDPOINTS = 256
 _MAX_TOOL_SHORTLIST = 32
 _MAX_LOADED_SKILLS = 4
-_MAX_LOADED_SKILL_GUIDANCE_CHARS = 6_000
+# Full procedure text remains addressable through the loaded skill path. The
+# prompt carries a useful excerpt so a long methodology file cannot sit in the
+# volatile tail for every remaining turn.
+_MAX_LOADED_SKILL_GUIDANCE_CHARS = 1_800
 _MAX_SOURCE_USAGE_ROWS = 64
 _MAX_MODEL_CONTRACT_REPAIRS = 3
 _MAX_TOTAL_MODEL_CONTRACT_REPAIRS = 12
@@ -1123,14 +1126,23 @@ class HostTargetLoopRunner:
             update.terminal_status = (
                 "budget_exhausted" if partially_settled else "finished"
             )
-            update.budget.setdefault(
-                "coverage_disposition",
-                (
-                    "partial_after_settlement_budget"
-                    if partially_settled
-                    else "complete_after_settlement_budget"
-                ),
-            )
+            # This is a derived reading, not a historical preference.  A stale
+            # partial disposition from an earlier projection must not survive a
+            # settlement turn whose canonical frontier is now clean.
+            if partially_settled:
+                # Preserve the more specific partial cause already recorded by
+                # contract repair or the terminal guard.  Only a clean frontier
+                # is allowed to replace a stale partial reading.
+                if not str(
+                    update.budget.get("coverage_disposition") or ""
+                ).startswith("partial_"):
+                    update.budget["coverage_disposition"] = (
+                        "partial_after_settlement_budget"
+                    )
+            else:
+                update.budget["coverage_disposition"] = (
+                    "complete_after_settlement_budget"
+                )
             update.budget["settlement_unresolved_obligation_ids"] = list(
                 unresolved_obligation_ids
             )
@@ -1150,6 +1162,8 @@ class HostTargetLoopRunner:
                 update.budget["settlement_unvisited_endpoints"] = list(
                     unvisited_endpoints
                 )
+            else:
+                update.budget.pop("exhausted_reason", None)
         else:
             update.terminal_status = "budget_exhausted"
             if not str(update.budget.get("exhausted_reason") or "").strip():
@@ -2005,6 +2019,32 @@ def _normalize_hypothesis_update(
     return merged
 
 
+def _hypothesis_semantic_identity(
+    hypothesis: Mapping[str, Any],
+) -> tuple[str, str, str, str] | None:
+    """One proof unit is a target surface plus a falsifiable class.
+
+    Different prose or model-generated ids do not create new proof work when
+    they describe the same input and class.  Refinements add evidence to that
+    ledger row; this prevents duplicate obligations from being judged and
+    reported twice.
+    """
+
+    target, method, parameter = _surface_key(
+        hypothesis.get("target"),
+        hypothesis.get("method"),
+        hypothesis.get("parameter"),
+    )
+    claim_class = canonical_class_name(
+        hypothesis.get("claim_class")
+        or hypothesis.get("class")
+        or hypothesis.get("category")
+    )
+    if not target or not claim_class:
+        return None
+    return target, method, parameter, claim_class
+
+
 def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
     """Materialize live, testable hypotheses as durable Judge work items.
 
@@ -2027,6 +2067,10 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
         ):
             continue
         base_id = f"obligation:hypothesis:{hypothesis_id}"
+        source_aliases = _string_values(
+            hypothesis.get("source_hypothesis_aliases")
+            or hypothesis.get("aliases")
+        )
         signature_source = "|".join(
             (
                 claim.lower(),
@@ -2095,6 +2139,7 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
             **dict(existing),
             "id": existing_id,
             "source_hypothesis_id": hypothesis_id,
+            "source_hypothesis_aliases": source_aliases,
             "claim_signature": claim_signature,
             "claim_class": (
                 hypothesis.get("claim_class")
@@ -3630,6 +3675,11 @@ def _resolve_obligation_reference(
         obligation_id
         for obligation_id, row in state.obligations.items()
         if str(row.get("source_hypothesis_id") or "").strip() in aliases
+        or bool(
+            aliases.intersection(
+                _string_values(row.get("source_hypothesis_aliases"))
+            )
+        )
         or any(
             obligation_id == f"obligation:hypothesis:{alias}"
             for alias in aliases
@@ -3853,6 +3903,8 @@ def _typed_work_ledger_signature(state: HostTargetLoopState) -> str:
 
 def _remaining_coverage_gap_count(state: HostTargetLoopState) -> int:
     return (
+        len(uncovered_candidate_inputs(state))
+        +
         len(unresolved_coverage_requirements(state))
         + len(unreviewed_applicability_units(state, limit=None))
         + len(unvisited_surface_endpoints(state, limit=None))
@@ -4010,6 +4062,7 @@ def uncovered_candidate_inputs(
     non_claim_classes.update(
         {
             "authentication",
+            "auth",
             "coverage",
             "endpoint",
             "info",
@@ -4084,6 +4137,7 @@ def uncovered_candidate_inputs(
             "accepted",
             "refuted",
             "inconclusive",
+            "not_attempted",
         }:
             continue
         tested.add(
@@ -4852,6 +4906,52 @@ def validate_agent_decision_turn(
             index=index,
             objective_scope=update.objective_scope,
         )
+        proposed_id = str(normalized.get("id") or "").strip()
+        if existing_index is None:
+            identity = _hypothesis_semantic_identity(normalized)
+            if identity is not None:
+                existing_index = next(
+                    (
+                        item_index
+                        for item_index, item in enumerate(update.hypotheses)
+                        if _hypothesis_semantic_identity(item) == identity
+                    ),
+                    None,
+                )
+            if existing_index is not None:
+                primary = update.hypotheses[existing_index]
+                primary_id = str(primary.get("id") or "").strip()
+                normalized = _normalize_hypothesis_update(
+                    primary,
+                    row,
+                    index=index,
+                    objective_scope=update.objective_scope,
+                )
+                normalized["id"] = primary_id
+                aliases = list(
+                    dict.fromkeys(
+                        (
+                            *_string_values(
+                                primary.get("source_hypothesis_aliases")
+                                or primary.get("aliases")
+                            ),
+                            *(
+                                [proposed_id]
+                                if proposed_id and proposed_id != primary_id
+                                else []
+                            ),
+                        )
+                    )
+                )
+                if aliases:
+                    normalized["source_hypothesis_aliases"] = aliases
+                update.memory.append(
+                    {
+                        "kind": "hypothesis_alias_merged",
+                        "source_id": proposed_id,
+                        "canonical_id": primary_id,
+                    }
+                )
         if existing_index is None:
             update.hypotheses.append(normalized)
         else:
@@ -5154,6 +5254,15 @@ def validate_agent_decision_turn(
             if not isinstance(row, dict):
                 continue
             call = dict(row)
+            # A provider may attach the evidence objective once to the model
+            # decision instead of repeating it in every function argument.
+            # Every registered tool requires ``reason``; carry the model's
+            # decision reason into calls that omitted their own.  This is the
+            # same fact, not a fabricated rationale, and prevents valid batches
+            # from being rejected four times merely for schema placement.
+            decision_reason = str(turn.get("reason") or "").strip()
+            if decision_reason and not str(call.get("reason") or "").strip():
+                call["reason"] = decision_reason
             call["call_id"] = (
                 str(call.get("call_id") or call.get("id") or "").strip()
                 or f"host-call-{update.turn_index}-{index + 1}"

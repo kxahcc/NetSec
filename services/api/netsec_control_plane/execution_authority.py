@@ -58,7 +58,18 @@ class TaskBoardExecutionAuthority:
             if force_refresh
             else self.snapshot_provider(engagement_id)
         )
-        leases = self.store.list_runtime_leases(engagement_id)
+        # The event projection is authoritative for lifecycle transitions that
+        # deliberately clear a lease (for example superseding a source task on
+        # retry).  The durable lease table is an audit/history store and may
+        # still contain the released row; only an active lease is a repair for a
+        # live task that the projection missed.
+        leases = {
+            task_id: lease
+            for task_id, lease in self.store.list_runtime_leases(
+                engagement_id
+            ).items()
+            if lease.status == "active"
+        }
         if not leases:
             return snapshot
         tasks = tuple(

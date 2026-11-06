@@ -256,13 +256,14 @@ def test_loaded_skill_guidance_is_durable_until_explicitly_unloaded() -> None:
     assert state.loaded_skills == {}
 
 
-def test_loaded_skill_guidance_is_not_cut_back_to_a_short_preview() -> None:
+def test_loaded_skill_keeps_a_bounded_hot_excerpt_with_the_exact_path() -> None:
     guidance = "1. inspect the upload sink\n" * 240
     prompt = HostTargetPromptAssembler()(
         _state(
             loaded_skills={
                 "upload-procedure": {
                     "name": "upload-procedure",
+                    "path": "/skills/upload-procedure/SKILL.md",
                     "guidance": guidance[:5_500],
                 }
             }
@@ -270,7 +271,8 @@ def test_loaded_skill_guidance_is_not_cut_back_to_a_short_preview() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert context["loaded_skills"][0]["guidance"] == guidance[:5_500]
+    assert context["loaded_skills"][0]["path"] == "/skills/upload-procedure/SKILL.md"
+    assert len(context["loaded_skills"][0]["guidance"]) == 1_800
 
 
 def test_skill_load_audit_reports_the_body_that_reached_the_agent() -> None:
@@ -800,10 +802,10 @@ def test_one_million_token_window_keeps_a_small_live_frontier() -> None:
     context = json.loads(prompt.context_message["content"])
 
     assert context["input_point_count"] == 30
-    assert len(context["unreviewed_input_units"]) == 12
-    assert len(context["hypotheses"]) == 6
-    assert len(context["applicability_records"]) == 4
-    assert len(context["target_state"]["observations"]) == 4
+    assert len(context["unreviewed_input_units"]) == 6
+    assert len(context["hypotheses"]) == 3
+    assert len(context["applicability_records"]) == 2
+    assert len(context["target_state"]["observations"]) == 2
     assert len(prompt.context_message["content"]) < 20_000
 
 
@@ -825,6 +827,21 @@ def test_unvisited_endpoint_context_is_bounded_to_one_update_batch() -> None:
     assert {
         row["endpoint"] for row in context["discovered_endpoints"]
     } == {row["endpoint"] for row in endpoints[:8]}
+
+
+def test_unvisited_endpoint_context_ignores_a_stale_guidance_count() -> None:
+    endpoint = "http://target.test/visited"
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            discovered_endpoints=[{"endpoint": endpoint, "method": "GET"}],
+            visited_endpoints=[endpoint],
+            coverage_gaps={"unvisited_endpoint_count": 12},
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["unvisited_endpoint_count"] == 0
+    assert context["discovered_endpoints"] == []
 
 
 def test_unvisited_endpoint_context_exposes_one_full_update_batch() -> None:

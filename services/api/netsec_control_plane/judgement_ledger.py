@@ -65,7 +65,9 @@ from .shape_vocabulary import custom_shape_name
 #: fails the build if any other product module imports it.
 from .evidence_standards import (
     DEFAULT_SHAPE as DEFAULT_EVIDENCE_SHAPE,
+    EvidenceStandardsError,
     evaluate as evaluate_evidence_standard,
+    standard_for,
 )
 
 
@@ -1468,6 +1470,27 @@ def canonicalize_judgement_item(
         }
     )
     return canonical
+
+
+def accepted_evidence_shapes_for_class(claim_class: Any) -> tuple[str, ...]:
+    """Return the class floor for the independent Judge, never for the prover.
+
+    The Host Judge already owns the verdict.  Withholding the class's accepted
+    shape names made it choose from the global vocabulary without knowing that,
+    for example, path traversal requires a file-content readback rather than a
+    generic differential.  This read-only projection is injected only into the
+    Judge envelope; the proving Agent still receives the generic evidence
+    skeleton and must derive its own mechanism.
+    """
+
+    normalized = normalize_class_name(claim_class)
+    if not normalized:
+        return ()
+    try:
+        standard = standard_for(normalized)
+    except EvidenceStandardsError:
+        return ()
+    return tuple(standard.required_shapes) if standard is not None else ()
 
 
 def _class_from_claim_text(text: str) -> str:

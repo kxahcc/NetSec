@@ -7277,7 +7277,17 @@ def current_engagement_agent_runtime(
                 watermark=str(getattr(rebuild_events[-1], "event_id", "") or ""),
                 current_phase=result.current_phase,
             )
-    leases = active_store.list_runtime_leases(engagement_id)
+    # Released/expired rows are durable audit history.  They are not the
+    # task's current lease, and re-attaching them here recreated a lease after
+    # retry had explicitly superseded the source task.  Only an active lease can
+    # repair a projection that missed the corresponding lease event.
+    leases = {
+        task_id: lease
+        for task_id, lease in active_store.list_runtime_leases(
+            engagement_id
+        ).items()
+        if lease.status == "active"
+    }
     if leases:
         result = result.model_copy(
             update={

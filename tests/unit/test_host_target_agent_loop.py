@@ -25,6 +25,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reopen_failed_host_target_after_resume,
     reopen_host_settlement_after_budget_raise,
     unresolved_coverage_requirements,
+    uncovered_candidate_inputs,
     unreviewed_applicability_units,
     unvisited_surface_endpoints,
     validate_agent_decision_turn,
@@ -37,6 +38,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _contract_repair_correction,
     _canonical_endpoint,
     _tool_transcript_messages,
+    _resolve_obligation_reference,
 )
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 
@@ -2307,6 +2309,56 @@ def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() ->
     }
 
 
+def test_same_surface_and_class_merge_across_model_generated_hypothesis_ids() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(
+            hypotheses=[
+                {
+                    "id": "hyp-sqli-first",
+                    "claim": "The id parameter is injectable.",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item?id=1",
+                    "method": "GET",
+                    "parameter": "id",
+                    "status": "testing",
+                }
+            ],
+            obligations={},
+        ),
+        {
+            "decision": "execute_tools",
+            "reason": "Refine the same proof unit with fresh evidence.",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item?id=1"},
+                }
+            ],
+            "hypothesis_updates": [
+                {
+                    "id": "hyp-sqli-second",
+                    "claim": "UNION extraction proves the same id injection.",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item?id=1",
+                    "method": "GET",
+                    "parameter": "id",
+                    "status": "testing",
+                }
+            ],
+        },
+    )
+
+    assert len(state.hypotheses) == 1
+    assert state.hypotheses[0]["id"] == "hyp-sqli-first"
+    assert state.hypotheses[0]["source_hypothesis_aliases"] == [
+        "hyp-sqli-second"
+    ]
+    assert _resolve_obligation_reference(
+        state,
+        "obligation:hypothesis:hyp-sqli-second",
+    ) == "obligation:hypothesis:hyp-sqli-first"
+
+
 def test_open_obligation_follows_hypothesis_refinement_without_status_change() -> None:
     state, _condition = validate_agent_decision_turn(
         _state(
@@ -4246,6 +4298,7 @@ def test_settlement_budget_finishes_when_every_obligation_is_terminal() -> None:
                 "proof_budget_handoff_done": True,
                 "proof_budget_handoff_turn": 2,
                 "max_settlement_turns": 2,
+                "coverage_disposition": "partial_after_settlement_budget",
             },
         )
     )
@@ -4254,6 +4307,72 @@ def test_settlement_budget_finishes_when_every_obligation_is_terminal() -> None:
     assert result.state.budget["coverage_disposition"] == (
         "complete_after_settlement_budget"
     )
+
+
+def test_auth_candidate_is_context_not_unfinished_vulnerability_work() -> None:
+    state = _state(
+        target_state={
+            "candidate_surfaces": [
+                {
+                    "surface_id": "candidate:login",
+                    "target": "http://target.test/login.php",
+                    "method": "POST",
+                    "parameter": "username,password",
+                    "claim_class": "auth",
+                }
+            ]
+        }
+    )
+
+    assert uncovered_candidate_inputs(state) == []
+
+
+def test_not_attempted_obligation_closes_its_candidate_input() -> None:
+    target = "http://target.test/item"
+    state = _state(
+        target_state={
+            "candidate_surfaces": [
+                {
+                    "surface_id": "candidate:item-id",
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "id",
+                    "claim_class": "sqli",
+                }
+            ]
+        },
+        obligations={
+            "obligation:item-id": {
+                "id": "obligation:item-id",
+                "claim_class": "sqli",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "status": "not_attempted",
+            }
+        },
+    )
+
+    assert uncovered_candidate_inputs(state) == []
+
+
+def test_decision_reason_is_attached_to_tool_calls_without_duplicate_reason() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "reason": "Collect a fresh response for the active hypothesis.",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item"},
+                }
+            ],
+        },
+    )
+
+    call = state.pending_tool_calls[0]
+    assert call["reason"] == "Collect a fresh response for the active hypothesis."
 
 
 def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:

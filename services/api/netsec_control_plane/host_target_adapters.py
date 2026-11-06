@@ -194,21 +194,43 @@ class ControlPlaneEvidenceVerifier:
                 or ""
             ).strip()
         }
-        canonical = tuple(
-            (
+        canonical_rows: list[dict[str, Any]] = []
+        for item in verified:
+            if not isinstance(item, Mapping):
+                continue
+            row = dict(item)
+            obligation_id = str(
+                row.get("obligation_id")
+                or row.get("obligation_ref")
+                or row.get("claim_id")
+                or ""
+            ).strip()
+            obligation = state.obligations.get(obligation_id)
+            obligation = obligation if isinstance(obligation, Mapping) else {}
+            for target_key, source_key in (
+                ("claim_kind", "claim_kind"),
+                ("category", "claim_class"),
+                ("class", "claim_class"),
+                ("target", "target"),
+                ("method", "method"),
+                ("parameter", "parameter"),
+            ):
+                if str(row.get(target_key) or "").strip():
+                    continue
+                value = str(obligation.get(source_key) or "").strip()
+                if value:
+                    row[target_key] = value
+            # Always run the canonical gate.  Conditional canonicalization was
+            # the r54 double-truth: a Judge row that omitted its class reached
+            # the Host loop as accepted, then the report ledger evaluated the
+            # same row with the obligation class and downgraded it.
+            canonical_rows.append(
                 canonicalize_judgement_item(
-                    item,
+                    row,
                     evidence_targets=evidence_targets,
                 )
-                if any(
-                    str(item.get(key) or "").strip()
-                    for key in ("category", "vulnerability_class", "class", "cwe")
-                )
-                else dict(item)
             )
-            for item in verified
-            if isinstance(item, Mapping)
-        )
+        canonical = tuple(canonical_rows)
         return canonical, report
 
 

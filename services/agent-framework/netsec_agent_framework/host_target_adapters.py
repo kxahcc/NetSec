@@ -524,13 +524,50 @@ class HostClaimJudgeAdapter:
         else:
             raw_rows = raw_output
             self.last_model_usage = {}
-        raw_verdicts = tuple(
-            dict(item)
-            for item in raw_rows
-            if isinstance(item, Mapping)
-        )
+        claims_by_id = {
+            str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or ""
+            ).strip(): claim
+            for claim in claims
+            if str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or ""
+            ).strip()
+        }
+        raw_verdicts: list[dict[str, Any]] = []
+        for item in raw_rows:
+            if not isinstance(item, Mapping):
+                continue
+            verdict = dict(item)
+            obligation_id = str(
+                verdict.get("obligation_id")
+                or verdict.get("obligation_ref")
+                or ""
+            ).strip()
+            claim = claims_by_id.get(obligation_id, {})
+            # Identity comes from the submitted obligation; the verdict itself
+            # remains model-authored.  A Judge commonly omits repeated class and
+            # target fields, and those omissions must not bypass the class
+            # evidence standard before the Host loop updates its ledger.
+            for target_key, source_key in (
+                ("claim_kind", "claim_kind"),
+                ("category", "claim_class"),
+                ("class", "claim_class"),
+                ("target", "target"),
+                ("method", "method"),
+                ("parameter", "parameter"),
+            ):
+                if str(verdict.get(target_key) or "").strip():
+                    continue
+                value = str(claim.get(source_key) or "").strip()
+                if value:
+                    verdict[target_key] = value
+            raw_verdicts.append(verdict)
         self.cancellation.raise_if_cancelled()
-        verdicts: tuple[dict[str, Any], ...] = raw_verdicts
+        verdicts: tuple[dict[str, Any], ...] = tuple(raw_verdicts)
         if self.evidence_verifier is not None:
             verified, report = self.evidence_verifier(verdicts, state)
             verdicts = tuple(

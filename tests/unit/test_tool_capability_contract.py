@@ -131,6 +131,16 @@ def test_search_index_and_builtin_contracts_expose_equipment_semantics() -> None
     assert _builtin_capability_contract("interaction_poll")[2] == ("callback",)
 
 
+def test_challenge_solver_does_not_advertise_script_execution_evidence() -> None:
+    challenge = REGISTRY.get("browser_challenge_solve")
+    verifier = REGISTRY.get("browser_verify")
+
+    assert "browser.execute" not in challenge.capabilities
+    assert "browser_execution" not in challenge.evidence_shapes
+    assert "browser.execute" in verifier.capabilities
+    assert "browser_execution" in verifier.evidence_shapes
+
+
 def test_registry_mutation_contract_controls_tool_reuse() -> None:
     executions: list[str] = []
 
