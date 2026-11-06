@@ -961,6 +961,10 @@ def register_engagement_misc_routes(
                     host_runs=host_runs,
                     model_provider=model_provider,
                     events=active_store.list_recent_events(record.engagement_id, limit=200),  # summary-only window
+                    evidence_events=active_store.list_events_by_types(
+                        record.engagement_id,
+                        ("host.evidence.judged",),
+                    ),
                     lifecycle_events=active_store.list_recent_events(
                         record.engagement_id, limit=40, event_type_prefix="engagement."
                     ),

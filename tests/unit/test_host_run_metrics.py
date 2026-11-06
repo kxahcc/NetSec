@@ -79,6 +79,35 @@ def test_host_judgement_plural_refs_count_as_accepted_evidence() -> None:
     assert counts["accepted"] == 2
 
 
+def test_summary_lifecycle_events_are_not_limited_to_recent_window() -> None:
+    event = AgentEvent(
+        event_id="evt-host-judged-summary",
+        engagement_id="eng-evidence-summary",
+        event_type="host.evidence.judged",
+        actor="host_target_agent",
+        payload={
+            "evidence_judgements": [
+                {
+                    "information_source": "observation",
+                    "status": "accepted",
+                    "evidence_refs": ["ev-summary-one", "ev-summary-two"],
+                }
+            ]
+        },
+    )
+
+    state = _build_flow_state(
+        "eng-evidence-summary",
+        assets=(),
+        assessment=None,
+        host_runs=(),
+        model_provider=None,
+        evidence_events=(event,),
+    )
+
+    assert state.metrics["evidence_accepted_count"] == 2
+
+
 def test_host_target_tool_calls_come_from_durable_run_budget() -> None:
     class Store:
         @staticmethod

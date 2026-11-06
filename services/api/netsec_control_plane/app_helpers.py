@@ -5786,6 +5786,7 @@ def _engagement_summary(
     host_runs: tuple[HostRunRecord, ...],
     model_provider: ModelProviderStatus | None,
     events: tuple[AgentEvent, ...] = (),
+    evidence_events: tuple[AgentEvent, ...] = (),
     usage_ledger: tuple[ModelUsageRecord, ...] = (),
     lifecycle_events: tuple[AgentEvent, ...] | None = None,
     worker_pool: Any = None,
@@ -5798,6 +5799,7 @@ def _engagement_summary(
         host_runs=host_runs,
         model_provider=model_provider,
         events=events,
+        evidence_events=evidence_events,
         usage_ledger=usage_ledger,
     )
     renamed_title = ""
@@ -14403,6 +14405,7 @@ def _build_flow_state(
     host_runs: tuple[HostRunRecord, ...],
     model_provider: ModelProviderStatus | None,
     events: tuple[AgentEvent, ...] = (),
+    evidence_events: tuple[AgentEvent, ...] = (),
     usage_ledger: tuple[ModelUsageRecord, ...] = (),
 ) -> FlowStateResponse:
     # The model provider is an input to the flow metrics: background/probe
@@ -14412,7 +14415,10 @@ def _build_flow_state(
     provider = getattr(model_provider, "provider", "") or ""
     model = getattr(model_provider, "model", "") or ""
     model_signature = f"{provider}/{model}" if provider or model else "none"
-    signature = f"{_stateful_event_signature(events)}:{model_signature}"
+    signature = (
+        f"{_stateful_event_signature(events)}:"
+        f"{_stateful_event_signature(evidence_events)}:{model_signature}"
+    )
     cached = _cached_flow_state(engagement_id, signature, time.monotonic())
     if cached is not None:
         return cached
@@ -14545,7 +14551,13 @@ def _build_flow_state(
         total_llm_tokens, uncached_llm_tokens = _llm_token_usage_from_events(events)
         estimated_cost_usd = _llm_cost_usd_from_events(events)
     _usage_breakdown = _llm_usage_breakdown(events, usage_ledger)
-    _evidence_lifecycle = _evidence_lifecycle_counts(events, evidence_refs)
+    lifecycle_event_index = {
+        event.event_id: event for event in (*events, *evidence_events)
+    }
+    _evidence_lifecycle = _evidence_lifecycle_counts(
+        tuple(lifecycle_event_index.values()),
+        evidence_refs,
+    )
     result = FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,
