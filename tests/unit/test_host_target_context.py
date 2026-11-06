@@ -674,14 +674,14 @@ def test_coverage_context_exposes_one_bounded_settlement_batch() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["unreviewed_input_units"]) == 10
-    assert len(context["coverage_gaps"]["unreviewed_units"]) == 10
+    assert len(context["unreviewed_input_units"]) == 8
+    assert len(context["coverage_gaps"]["unreviewed_units"]) == 6
     assert {
         (row["endpoint"], row["name"])
         for row in context["coverage_gaps"]["unreviewed_units"]
     } == {
         (f"http://target.test/item/{index}.php", f"p{index}")
-        for index in range(10)
+        for index in range(6)
     }
 
 

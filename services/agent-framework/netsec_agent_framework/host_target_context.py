@@ -535,7 +535,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     obligations = _obligation_context(
         state,
         open_window=limits["obligations"],
-        terminal_window=limits["terminal_obligations"],
+        # Accepted/refuted obligations are durable audit facts, but repeating
+        # their full rows in every volatile tail defeats cache and crowds out
+        # current work. The compact completed-hypothesis list below preserves
+        # identity without duplicating the ledger.
+        terminal_window=0,
     )
     read_evidence_ids = {
         evidence_id
@@ -552,6 +556,25 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     )[-limits["evidence"]:]
     unvisited_endpoints = unvisited_surface_endpoints(state)
     context_only_inputs = context_only_input_units(state)
+    active_hypotheses = [
+        dict(row)
+        for row in state.hypotheses
+        if str(row.get("status") or "hypothesis").strip().lower()
+        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    ]
+    completed_hypotheses = [
+        {
+            "id": str(row.get("id") or ""),
+            "claim_class": str(row.get("claim_class") or row.get("class") or ""),
+            "target": str(row.get("target") or ""),
+            "method": str(row.get("method") or ""),
+            "parameter": str(row.get("parameter") or ""),
+            "status": str(row.get("status") or ""),
+        }
+        for row in state.hypotheses
+        if str(row.get("status") or "").strip().lower()
+        in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    ][-limits["hypotheses"]:]
     derived_coverage_requirements = unresolved_coverage_requirements(state)
     unreviewed_units = unreviewed_applicability_units(state)
     guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
@@ -616,10 +639,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         # Newest work products first.  Older hypotheses remain in durable state,
         # but repeating sixteen detailed rows every turn is not useful context.
         "hypotheses": _bounded_json_value(
-            list(reversed(state.hypotheses[-limits["hypotheses"]:])),
+            list(reversed(active_hypotheses[-limits["hypotheses"]:])),
             max_string=220,
             max_items=limits["hypotheses"],
         ),
+        "completed_hypotheses": completed_hypotheses,
         "obligations": obligations["rows"],
         "open_obligation_ids": obligations["open_ids"],
         "open_obligation_count": obligations["open_count"],
@@ -809,23 +833,23 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         "prerequisite_context": min(12, scale),
         "service_findings": min(12, scale),
         "attack_paths": min(12, scale),
-        "obligations": min(48, 4 * scale),
-        "terminal_obligations": min(24, 2 * scale),
-        "evidence": min(64, 8 * scale),
+        "obligations": min(32, 4 * scale),
+        "terminal_obligations": 0,
+        "evidence": min(32, 4 * scale),
         "hypotheses": min(40, 3 * scale),
         "candidate_inputs": min(32, 4 * scale),
         "endpoints": min(48, 10 * scale),
         "surface_reviews": min(32, 3 * scale),
-        "unreviewed": min(64, 10 * scale),
-        "coverage": min(48, 10 * scale),
+        "unreviewed": min(40, 8 * scale),
+        "coverage": min(24, 6 * scale),
         "applicability": min(32, 2 * scale),
         "memory": min(24, 2 * scale),
         "project_memory": min(24, 2 * scale),
         "skills": min(8, scale),
-        "capabilities": min(24, 4 * scale),
+        "capabilities": min(16, 3 * scale),
         "source_usage": min(24, 2 * scale),
-        "recent_results": min(12, 2 * scale),
-        "judge_feedback": min(12, 2 * scale),
+        "recent_results": min(6, scale),
+        "judge_feedback": min(8, 2 * scale),
         "subagents": min(16, 4 * scale),
         "subagent_messages": min(24, 3 * scale),
     }
@@ -1101,10 +1125,11 @@ def _obligation_context(
         _compact_obligation(obligation_id, row)
         for obligation_id, row in page
     ]
-    rows.extend(
-        _compact_obligation(obligation_id, row)
-            for obligation_id, row in terminal_rows[-max(1, terminal_window):]
-    )
+    if terminal_window > 0:
+        rows.extend(
+            _compact_obligation(obligation_id, row)
+            for obligation_id, row in terminal_rows[-terminal_window:]
+        )
     return {
         "rows": rows,
         "open_ids": [
