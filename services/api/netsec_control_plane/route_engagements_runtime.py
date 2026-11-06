@@ -33,6 +33,7 @@ from .agent_runtime import (
     AgentRuntimeTaskClaimResponse,
     AgentRuntimeTaskHeartbeatRequest,
     AgentRuntimeTaskLeaseRequest,
+    AgentRuntimeTaskLease,
     AgentRuntimeTaskReleaseRequest,
     AgentRuntimeTaskRetryRequest,
     AgentRuntimeTaskUpdateRequest,
@@ -949,6 +950,25 @@ def register_engagement_agent_runtime_routes(
                 run_id=event.run_id,
                 payload=event.payload,
             )
+            lease_payload = (
+                event.payload.get("lease")
+                if isinstance(event.payload, Mapping)
+                else None
+            )
+            task_id = (
+                str(event.payload.get("task_id") or "").strip()
+                if isinstance(event.payload, Mapping)
+                else ""
+            )
+            if task_id and isinstance(lease_payload, Mapping):
+                # The runtime snapshot overlays the durable lease table.  Writing
+                # only the release event leaves the old active row in that table,
+                # so the next read resurrects the lease and the reaper loops.
+                active_store.persist_runtime_lease(
+                    engagement_id,
+                    task_id,
+                    AgentRuntimeTaskLease.model_validate(lease_payload),
+                )
         return AgentRuntimeLeaseSweepResponse(
             engagement_id=engagement_id,
             expired_task_ids=expired_task_ids,

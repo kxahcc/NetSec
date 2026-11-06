@@ -5670,6 +5670,70 @@ def test_control_plane_api_supports_runtime_task_lease_heartbeat_release_and_ret
     assert any(event["event_type"] == "agent_runtime.task_released" for event in client.get("/engagements/eng-agent-runtime-lease-1/events").json()["events"])
 
 
+def test_reap_route_persists_released_lease_in_durable_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent_runtime_module = importlib.import_module("netsec_control_plane.agent_runtime")
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
+    engagement_id = "eng-lease-sweep-durable-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"], "risk_mode": "open_mode"},
+    )
+    ingested = client.post(
+        f"/engagements/{engagement_id}/assets:ingest",
+        json={
+            "discoveries": [
+                {
+                    "asset_type": "subdomain",
+                    "value": "www.example.test",
+                    "source_id": "manual-1",
+                    "source_type": "operator_manual",
+                }
+            ]
+        },
+    ).json()
+    asset_id = ingested["assets"][0]["asset_id"]
+    client.post(f"/engagements/{engagement_id}/assets:approve", json={"asset_ids": [asset_id], "actor_id": "operator"})
+    client.post(f"/engagements/{engagement_id}/web-surface:probe", json={"asset_ids": [asset_id], "actor_id": "operator", "profile": {"dry_run": True}})
+    task_id = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Lease sweep durability",
+            "objective": "Verify a released lease is never resurrected from the durable table.",
+            "target_asset_ids": [asset_id],
+            "priority": 50,
+            "actor_id": "operator",
+        },
+    ).json()["task"]["task_id"]
+    leased = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:lease",
+        json={"holder_id": "worker-a", "ttl_seconds": 120, "actor_id": "operator"},
+    ).json()["task"]
+    assert leased["lease"]["status"] == "active"
+    monkeypatch.setattr(agent_runtime_module, "_PROCESS_STARTED_AT", datetime.now(timezone.utc) + timedelta(hours=1))
+    monkeypatch.setattr(agent_runtime_module, "_WORKER_BOOT_GRACE_SECONDS", 0.0)
+
+    reaped = client.post(
+        f"/engagements/{engagement_id}/agent-runtime:reap-expired-leases",
+        json={"actor_id": "operator", "task_ids": [task_id]},
+    )
+
+    assert reaped.status_code == 200
+    assert task_id in reaped.json()["expired_task_ids"]
+    durable = store.load_runtime_lease(engagement_id, task_id)
+    assert durable is not None
+    assert durable.status == "released"
+    runtime_task = next(
+        task
+        for task in client.get(f"/engagements/{engagement_id}/agent-runtime").json()["tasks"]
+        if task["task_id"] == task_id
+    )
+    assert runtime_task["lease"]["status"] == "released"
+
+
 def test_control_plane_api_cancels_runtime_task_and_releases_lease() -> None:
     client = TestClient(create_app())
     client.post(
