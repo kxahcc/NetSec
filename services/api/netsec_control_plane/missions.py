@@ -711,7 +711,11 @@ def build_mission_control_projection(
                 mission_type=MissionType.WEB_ASSET,
                 title=renamed_missions.get(stage1_id, stage1_title),
                 objective=_engagement_goal(engagement, events),
-                status=_mission_status_from_sessions(stage1_conversations),
+                status=(
+                    MissionStatus.COMPLETED
+                    if host_runs
+                    else _mission_status_from_sessions(stage1_conversations)
+                ),
                 scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
                 primary_conversation_id=primary_conversation_id,
                 active_graph_run_id=primary_conversation.graph_run_id or graph_run_id_for(primary_conversation_id),
