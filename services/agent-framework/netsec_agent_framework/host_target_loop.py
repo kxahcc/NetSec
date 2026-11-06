@@ -4830,7 +4830,7 @@ def validate_agent_decision_turn(
     for index, row in enumerate(source_usage_updates):
         if not isinstance(row, Mapping):
             raise ValueError(f"source_usage_entry_must_be_object:{index}")
-        sources = [
+        raw_sources = [
             str(item).strip().lower()
             for item in (
                 row.get("sources")
@@ -4839,7 +4839,23 @@ def validate_agent_decision_turn(
             )
             if str(item).strip()
         ]
-        unknown = [item for item in sources if item not in _SOURCE_KINDS]
+        sources: list[str] = []
+        source_refs: list[str] = []
+        for item in raw_sources:
+            source_kind = item if item in _SOURCE_KINDS else item.split(":", 1)[0]
+            if source_kind in _SOURCE_KINDS:
+                if source_kind not in sources:
+                    sources.append(source_kind)
+                if item != source_kind and item not in source_refs:
+                    source_refs.append(item)
+        unknown = [
+            item
+            for item in raw_sources
+            if (
+                item if item in _SOURCE_KINDS else item.split(":", 1)[0]
+            )
+            not in _SOURCE_KINDS
+        ]
         known_sources = [item for item in sources if item in _SOURCE_KINDS]
         observed_sources = set(update.source_tools_used)
         unobserved = [
@@ -4877,6 +4893,7 @@ def validate_agent_decision_turn(
                 limit=80,
             ),
             "sources": list(dict.fromkeys(known_sources)),
+            "source_refs": list(dict.fromkeys(source_refs)),
             "query": _bounded_text(
                 str(row.get("query") or row.get("lookup") or ""),
                 limit=240,

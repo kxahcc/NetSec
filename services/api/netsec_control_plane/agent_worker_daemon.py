@@ -1814,6 +1814,14 @@ class AgentWorkerDaemon:
             # the coverage readings and the report/recovery state, so closing the task
             # loses nothing.
             closure_task = _is_closure_task(task)
+            worker_kind = str(task.get("worker_kind") or "")
+            # The report writer is the one post-terminal task that still has
+            # productive work. A terminal-run sweep raced its dedicated
+            # enqueue and cancelled the task before execution on r54, leaving
+            # only a live_summary snapshot. Let the report writer reach its
+            # dedicated dispatcher; all other stale closure rows still close.
+            if worker_kind == "report_writer":
+                continue
             if lease_status == "active":
                 continue
             task_id = str(task.get("task_id") or "")

@@ -76,6 +76,16 @@ def test_an_invented_source_kind_is_dropped_and_reported() -> None:
     assert unknown == ["my_private_db"]
 
 
+def test_namespaced_skill_source_keeps_the_kind_and_the_concrete_name() -> None:
+    rows, unknown = normalize_source_usage(
+        [{"claim_id": "c1", "sources": ["skill:wstg-injection"], "outcome": "SQLi payload"}]
+    )
+
+    assert rows[0]["sources"] == ["skill"]
+    assert rows[0]["source_refs"] == ["skill:wstg-injection"]
+    assert unknown == []
+
+
 def test_a_claim_without_a_source_must_say_why() -> None:
     rows, _unknown = normalize_source_usage(
         [

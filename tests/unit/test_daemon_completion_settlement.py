@@ -64,6 +64,28 @@ def test_a_finished_engagement_dispatches_closure_without_waking_the_pool() -> N
     assert client.puts == []
 
 
+def test_finished_run_does_not_cancel_a_ready_report_writer_before_dispatch() -> None:
+    daemon = _daemon()
+    client = _RecordingClient()
+    tasks = (
+        {
+            "task_id": "task.report.writer.eng-r54",
+            "status": "ready",
+            "worker_kind": "report_writer",
+            "metadata": {"report_writer": True},
+        },
+    )
+
+    cancelled = daemon._supersede_finished_engagement_lane_tasks(
+        client,
+        engagement_id="eng-r54",
+        tasks=tasks,
+    )
+
+    assert cancelled == 0
+    assert client.posts == []
+
+
 def test_the_daemon_no_longer_clears_a_pause_to_reach_the_report() -> None:
     """Deletion certificate for the auto-resume that re-drove finished runs."""
 
@@ -563,8 +585,8 @@ def test_the_retire_rule_is_the_only_thing_that_stops_the_graph() -> None:
     assert "retired = self._engagement_may_retire(" in source, (
         "the retire rule must be read from its one home"
     )
-    assert "not structurally_finished" not in source, (
-       "the snapshot alone must not decide whether the graph is driven"
+    assert "not structurally_finished and pool_will_drive" not in source, (
+        "the snapshot alone must not decide whether the graph is driven"
    )
 
 

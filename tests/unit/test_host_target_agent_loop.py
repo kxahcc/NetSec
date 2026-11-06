@@ -254,6 +254,7 @@ def test_agent_turn_records_capability_source_attribution() -> None:
             "claim_id": "obligation:custom",
             "class": "target_specific_abuse",
             "sources": ["skill", "knowledge"],
+            "source_refs": [],
             "query": "custom parser confusion",
             "outcome": "provided a differential test strategy",
             "no_source_reason": "",
@@ -2954,6 +2955,38 @@ def test_claim_can_resolve_one_stale_hypothesis_alias_to_its_typed_obligation() 
         row.get("kind") == "claim_obligation_alias_resolved"
         for row in updated.memory
     )
+
+
+def test_namespaced_skill_source_is_attributed_to_an_observed_skill_call() -> None:
+    state = _state(
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        },
+        source_tools_used=["skill"],
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "finish",
+            "source_usage": [
+                {
+                    "claim_id": "obligation:custom",
+                    "sources": ["skill:wstg-injection"],
+                    "query": "SQL injection methodology",
+                    "outcome": "selected a UNION/readback proof.",
+                }
+            ],
+        },
+    )
+
+    assert condition == "finish"
+    assert updated.source_usage[0]["sources"] == ["skill"]
+    assert updated.source_usage[0]["source_refs"] == ["skill:wstg-injection"]
+    assert updated.source_usage[0]["no_source_reason"] == ""
 
 
 def test_shadow_runner_completes_tool_claim_verify_loop() -> None:

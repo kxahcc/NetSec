@@ -90,22 +90,29 @@ def _text(value: Any, *, limit: int = MAX_SOURCE_TEXT_CHARS) -> str:
     return str(value or "").strip()[:limit]
 
 
-def _source_list(value: Any) -> tuple[list[str], list[str]]:
-    """(known kinds, unknown tokens) from whatever the model wrote."""
+def _source_list(value: Any) -> tuple[list[str], list[str], list[str]]:
+    """(known kinds, unknown tokens, concrete source refs) from model output."""
 
     raw = value if isinstance(value, (list, tuple, set, frozenset)) else ([value] if value else [])
     known: list[str] = []
     unknown: list[str] = []
+    refs: list[str] = []
     for item in raw:
-        token = _text(item, limit=40).lower().replace("-", "_").replace(" ", "_")
+        raw_token = _text(item, limit=40).lower()
+        token = raw_token.replace("-", "_").replace(" ", "_")
         if not token:
             continue
-        if token not in SOURCE_KINDS:
+        source_kind = token
+        if token not in SOURCE_KINDS and ":" in token:
+            source_kind = token.split(":", 1)[0]
+        if source_kind not in SOURCE_KINDS:
             unknown.append(token)
             continue
-        if token not in known:
-            known.append(token)
-    return known, unknown
+        if source_kind not in known:
+            known.append(source_kind)
+        if raw_token != source_kind and raw_token not in refs:
+            refs.append(raw_token)
+    return known, unknown, refs
 
 
 def normalize_source_usage(entries: Any) -> tuple[list[dict[str, Any]], list[str]]:
@@ -124,12 +131,15 @@ def normalize_source_usage(entries: Any) -> tuple[list[dict[str, Any]], list[str
         if not isinstance(entry, Mapping):
             continue
         claim_id = _text(entry.get("claim_id") or entry.get("channel_id") or entry.get("finding_id"))
-        sources, unknown = _source_list(entry.get("sources") or entry.get("source"))
+        sources, unknown, source_refs = _source_list(
+            entry.get("sources") or entry.get("source")
+        )
         unknown_tokens.extend(token for token in unknown if token not in unknown_tokens)
         row = {
             "claim_id": claim_id,
             "claim_class": _text(entry.get("class") or entry.get("category"), limit=80),
             "sources": sources,
+            "source_refs": source_refs,
             "query": _text(entry.get("query") or entry.get("lookup")),
             "outcome": _text(entry.get("outcome") or entry.get("result") or entry.get("finding")),
             "no_source_reason": _text(entry.get("no_source_reason")),
