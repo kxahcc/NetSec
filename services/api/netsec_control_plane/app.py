@@ -8096,7 +8096,48 @@ def _fork_host_target_session(
         update={
             "host_run_id": new_run_id,
             "metadata": {
-                **forked_task.metadata,
+                **{
+                    key: value
+                    for key, value in forked_task.metadata.items()
+                    if key
+                    not in {
+                        "agent_execution_id",
+                        "failure_attribution",
+                        "failure_attribution_refs",
+                        "failure_category",
+                        "host_target_checkpoint_event_id",
+                        "host_target_loop_reason",
+                        "host_target_loop_status",
+                        "host_target_model_usage",
+                        "host_target_open_obligation_ids",
+                        "host_target_phase_label",
+                        "host_target_turn_index",
+                        "independent_evidence_verification",
+                        "judge_required",
+                        "last_heartbeat_at",
+                        "last_heartbeat_message",
+                        "last_summary",
+                        "last_worker_report_artifact_refs",
+                        "last_worker_report_at",
+                        "last_worker_report_id",
+                        "last_worker_report_metrics",
+                        "last_worker_report_summary",
+                        "lease_holder_id",
+                        "lease_id",
+                        "lease_note",
+                        "lease_release_reason",
+                        "lease_released_at",
+                        "lease_status",
+                        "lease_worker_id",
+                        "repair_actions",
+                        "reflection_required",
+                        "tool_loop_execution_id",
+                        "tool_loop_turn_id",
+                        "worker_report_id",
+                        "worker_reported_release",
+                        "worker_runner",
+                    }
+                },
                 "execution_owner": "agent_worker",
                 "host_stage_run_agent": True,
                 "host_target_loop": True,
@@ -8106,6 +8147,8 @@ def _fork_host_target_session(
                 "source_host_run_id": source_run.run_id,
                 "source_task_id": source.task_id,
                 "branch_id": branch_id,
+                "host_target_turn_index": 0,
+                "host_target_phase_label": source_state.phase_label,
             },
         }
     )

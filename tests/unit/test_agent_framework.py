@@ -4986,6 +4986,10 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert forked_task["status"] == "ready"
     assert forked_task["metadata"]["branch_mode"] == "fork"
     assert forked_task["metadata"]["source_host_run_id"] == source_run_id
+    assert "host_target_loop_status" not in forked_task["metadata"]
+    assert "failure_category" not in forked_task["metadata"]
+    assert "last_worker_report_id" not in forked_task["metadata"]
+    assert "lease_id" not in forked_task["metadata"]
     assert store.get_host_run(engagement_id, forked_run_id).status is HostRunStatus.RUNNING
     assert forked_state is not None
     assert forked_state["host_run_id"] == forked_run_id
