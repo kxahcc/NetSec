@@ -600,6 +600,16 @@ def build_lightweight_mission_list(
         missions.append(mission)
         emitted_ids.add(mission.mission_id)
 
+    if host_runs and not direct_host_entry:
+        stage1_id = stage1_mission_id(engagement_id)
+        missions = [
+            mission.model_copy(update={"status": MissionStatus.COMPLETED})
+            if mission.mission_id == stage1_id
+            and mission.mission_type is MissionType.WEB_ASSET
+            else mission
+            for mission in missions
+        ]
+
     return tuple(
         sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True)
     )
@@ -1042,6 +1052,15 @@ def build_mission_control_projection(
         else item
         for item in missions
     ]
+    if host_runs and not direct_host_entry:
+        stage1_id = stage1_mission_id(engagement.engagement_id)
+        missions = [
+            item.model_copy(update={"status": MissionStatus.COMPLETED})
+            if item.mission_id == stage1_id
+            and item.mission_type is MissionType.WEB_ASSET
+            else item
+            for item in missions
+        ]
     # A Mission is an aggregate objective. A gate on one branch is surfaced
     # as Mission attention only when no sibling branch is still executing.
     # Conversation status remains the authoritative per-branch state.
