@@ -4995,10 +4995,10 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert "contract_repair_without_tools" not in forked_state["budget"]
     assert "model_contract_failure_signature" not in forked_state["budget"]
     assert "claim_repair_active" not in forked_state["budget"]
-    assert all(
-        "host_target_contract_repair" not in str(message.get("content") or "")
-        for message in forked_state["transcript"]
-    )
+    assert forked_state["transcript"] == []
+    assert [
+        metric["kind"] for metric in forked_state["context_metrics"]
+    ] == ["host_target_fork"]
     assert set(forked_state["obligations"]) == set(source_state["obligations"])
 
 
