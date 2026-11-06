@@ -8036,6 +8036,23 @@ def _fork_host_target_session(
     source_state = HostTargetLoopState.model_validate(
         source_state_document
     )
+    def _fork_transcript_message(message: Any) -> bool:
+        if not isinstance(message, Mapping) or str(message.get("role") or "") != "user":
+            return True
+        try:
+            content = json.loads(str(message.get("content") or "{}"))
+        except (TypeError, ValueError):
+            return True
+        return not (
+            isinstance(content, Mapping)
+            and str(content.get("kind") or "") == "host_target_contract_repair"
+        )
+
+    fork_transcript = [
+        dict(message)
+        for message in source_state.transcript
+        if _fork_transcript_message(message)
+    ]
     forked_task = task_from_retry_request(
         source,
         AgentRuntimeTaskRetryRequest(
@@ -8138,6 +8155,10 @@ def _fork_host_target_session(
             "pending_tool_calls": [],
             "pending_gate": {},
             "claim_submissions": [],
+            # A forked branch must not replay the source branch's failed
+            # contract-repair instructions.  Durable observations/evidence are
+            # preserved; stale repair prose is execution history, not context.
+            "transcript": fork_transcript,
             "last_judge_feedback": [],
             "subagents": {},
             "subagent_messages": [],

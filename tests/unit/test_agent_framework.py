@@ -4917,6 +4917,20 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
         "completion_tokens": 300,
         "cost_usd": 0.01,
     }
+    source_state["transcript"] = [
+        {
+            "role": "tool",
+            "tool_call_id": "call-source",
+            "content": '{"kind":"tool_result","status":"success"}',
+        },
+        {
+            "role": "user",
+            "content": (
+                '{"kind":"host_target_contract_repair",'
+                '"error":"record_state_no_progress"}'
+            ),
+        },
+    ]
     assert client.post(
         f"/engagements/{engagement_id}/host-runs/{source_run_id}/target-loop:checkpoint",
         json={"node_id": "agent_turn", "state": source_state},
@@ -4970,6 +4984,10 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert forked_state["turn_index"] == 0
     assert forked_state["phase_label"] == "validate"
     assert forked_state["model_usage"] == {}
+    assert all(
+        "host_target_contract_repair" not in str(message.get("content") or "")
+        for message in forked_state["transcript"]
+    )
     assert set(forked_state["obligations"]) == set(source_state["obligations"])
 
 
