@@ -1701,6 +1701,26 @@ def reopen_failed_host_target_after_resume(state: HostTargetLoopState) -> bool:
         or "host_target_loop_failed"
     )
     transcript = list(state.transcript)
+
+    def _is_contract_repair(message: Mapping[str, Any]) -> bool:
+        if str(message.get("role") or "") != "user":
+            return False
+        try:
+            content = json.loads(str(message.get("content") or "{}"))
+        except (TypeError, ValueError):
+            return False
+        return (
+            isinstance(content, Mapping)
+            and str(content.get("kind") or "") == "host_target_contract_repair"
+        )
+
+    # Compaction can remove the failed assistant decision while retaining the
+    # repair instructions that followed it.  Keeping those instructions made an
+    # explicit resume replay the same dead loop with no new model call.  Strip
+    # the complete repair tail first, then remove the failed decision if it is
+    # still present.
+    while transcript and _is_contract_repair(transcript[-1]):
+        transcript.pop()
     failed_turn_index: int | None = None
     for index in range(len(transcript) - 1, -1, -1):
         message = transcript[index]
@@ -1713,8 +1733,11 @@ def reopen_failed_host_target_after_resume(state: HostTargetLoopState) -> bool:
         if isinstance(content, Mapping) and str(content.get("decision") or "") == "record_state":
             failed_turn_index = index
             break
-    if failed_turn_index is not None:
-        state.transcript = transcript[:failed_turn_index]
+    state.transcript = (
+        transcript[:failed_turn_index]
+        if failed_turn_index is not None
+        else transcript
+    )
     state.terminal_status = ""
     state.loop_condition = ""
     state.pending_tool_calls = []

@@ -1825,6 +1825,49 @@ def test_failed_contract_repair_is_reopened_for_an_explicit_resume() -> None:
     )
 
 
+def test_resume_strips_repair_tail_even_when_compaction_removed_failed_decision() -> None:
+    state = _state(
+        terminal_status="failed",
+        loop_condition="",
+        transcript=[
+            {
+                "role": "tool",
+                "tool_call_id": "call-1",
+                "content": '{"kind":"tool_result","status":"success"}',
+            },
+            {
+                "role": "user",
+                "content": (
+                    '{"kind":"host_target_contract_repair",'
+                    '"error":"record_state_no_progress"}'
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    '{"kind":"host_target_contract_repair",'
+                    '"error":"record_state_no_progress"}'
+                ),
+            },
+        ],
+        budget={
+            "failure_reason": "model_contract_repair_exhausted",
+            "contract_repair_without_tools": True,
+            "model_contract_failures": 3,
+            "consecutive_model_contract_failures": 3,
+            "model_contract_failure_signature": "record_state_no_progress",
+        },
+    )
+
+    assert reopen_failed_host_target_after_resume(state) is True
+    assert [message["role"] for message in state.transcript] == ["tool", "user"]
+    assert json.loads(state.transcript[-1]["content"])["kind"] == (
+        "host_target_resumed_after_contract_failure"
+    )
+    assert state.budget["model_contract_failures"] == 0
+    assert state.budget["consecutive_model_contract_failures"] == 0
+
+
 def test_settlement_cannot_retain_unproven_applicability_classes() -> None:
     unit = {
         "endpoint": "http://target.test/search",
