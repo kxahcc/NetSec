@@ -171,8 +171,12 @@ _MODEL_SUMMARY_TOOL_LIMITS = {
     "nmap_scan": 1_200,
     "whatweb_fingerprint": 1_000,
 }
-_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 4_000
-_MIN_TOOL_OUTPUT_CHARS = 400
+# The transcript is cached input, not an evidence store.  Keep enough bounded
+# preview for the next decision while exact bytes remain addressable through
+# evidence/artifact refs.  A 4K batch budget over 117 calls in r53 accumulated
+# more than 200K characters of duplicated tool output.
+_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 2_000
+_MIN_TOOL_OUTPUT_CHARS = 200
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
 )
@@ -731,6 +735,62 @@ class HostTargetLoopRunner:
             consecutive > _MAX_MODEL_CONTRACT_REPAIRS
             or failures > _MAX_TOTAL_MODEL_CONTRACT_REPAIRS
         ):
+            # Coverage bookkeeping must not turn an otherwise terminal proof
+            # session into a runtime failure. Once every obligation has a
+            # Judge-owned terminal state, exhaustion of a repair loop is a
+            # settlement outcome: finish only when every frontier is clean,
+            # otherwise preserve the unresolved coverage debt as a partial
+            # budget-exhausted result.
+            if not open_obligation_ids(update):
+                unresolved_coverage = unresolved_coverage_requirements(update)
+                unreviewed_units = unreviewed_applicability_units(update)
+                unvisited_endpoints = unvisited_surface_endpoints(update)
+                coverage_debt = bool(
+                    unresolved_coverage
+                    or unreviewed_units
+                    or unvisited_endpoints
+                )
+                update.terminal_status = (
+                    "budget_exhausted" if coverage_debt else "finished"
+                )
+                update.loop_condition = FINISH if not coverage_debt else ""
+                update.budget["coverage_disposition"] = (
+                    "partial_after_coverage_contract_repairs"
+                    if coverage_debt
+                    else "terminal_after_coverage_contract_repairs"
+                )
+                update.budget["settlement_forced_finish_reason"] = (
+                    f"{type(error).__name__}:{error}"
+                )
+                update.budget["settlement_unresolved_coverage_requirements"] = list(
+                    unresolved_coverage
+                )
+                update.budget["settlement_unreviewed_units"] = list(
+                    unreviewed_units
+                )
+                update.budget["settlement_unvisited_endpoints"] = list(
+                    unvisited_endpoints
+                )
+                if coverage_debt:
+                    update.budget["exhausted_reason"] = (
+                        "coverage_contract_repair_exhausted"
+                    )
+                update.memory.append(
+                    {
+                        "kind": "coverage_contract_repair_forced_settlement",
+                        "reason": "obligations_terminal_but_coverage_contract_failed",
+                        "detail": _bounded_text(str(error), limit=600),
+                        "unresolved_coverage_count": len(unresolved_coverage),
+                        "unreviewed_unit_count": len(unreviewed_units),
+                        "unvisited_endpoint_count": len(unvisited_endpoints),
+                    }
+                )
+                self._remember(update)
+                self._save_checkpoint(
+                    update,
+                    "budget_exhausted" if coverage_debt else FINISH,
+                )
+                return update
             if bool(update.budget.get("settlement_mode")):
                 unresolved_obligation_ids = _terminalize_unresolved_obligations(
                     update,
@@ -1032,9 +1092,10 @@ class HostTargetLoopRunner:
                 )
         else:
             update.terminal_status = "budget_exhausted"
-            update.budget["exhausted_reason"] = (
-                self._budget_stop_reason(update) or "max_turns_exhausted"
-            )
+            if not str(update.budget.get("exhausted_reason") or "").strip():
+                update.budget["exhausted_reason"] = (
+                    self._budget_stop_reason(update) or "max_turns_exhausted"
+                )
         self._remember(update)
         self._save_checkpoint(update, "budget_exhausted")
         return update.model_dump(mode="json")
@@ -3951,10 +4012,15 @@ def uncovered_candidate_inputs(
     ]
 
 
-def unresolved_coverage_requirements(
-    state: HostTargetLoopState,
-) -> list[dict[str, Any]]:
-    """Floor class/unit work that has neither a verdict nor a justified narrowing."""
+def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
+    """Return the canonical model-declared coverage resolution reading.
+
+    The Host finish gate and the acceptance scorecard must consume the same
+    identities. Keeping a second implementation in the scorecard made it
+    possible for H07 to report an unresolved class after the Host had already
+    closed it through evidence aliases, or to double-count a class that appeared
+    in both ``classes`` and ``narrowed``.
+    """
 
     guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
     requirements = guidance.get("coverage_requirements")
@@ -4000,8 +4066,10 @@ def unresolved_coverage_requirements(
         if all(key):
             applicability[key] = row
 
-    unresolved: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str, str, str]] = set()
+    # identity -> candidate metadata. Dict insertion order preserves the
+    # operator-facing order while deduplicating requirements and applicability
+    # rows that describe the same unit/class.
+    candidates: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
     for raw in requirements[:256]:
         if not isinstance(raw, Mapping):
             continue
@@ -4020,48 +4088,13 @@ def unresolved_coverage_requirements(
         if not all(key):
             continue
         identity = (*key, class_name)
-        if identity in seen:
-            continue
-        seen.add(identity)
-        surface_key = _surface_key(key[0], key[1], key[3])
-        if (*surface_key, class_name) in judged_surfaces:
-            continue
-        record = applicability.get(key)
-        if record is not None:
-            accepted_refs = accepted_surface_evidence.get(
-                (key[0], key[1], class_name),
-                set(),
-            )
-            if _evidence_reference_aliases(accepted_refs).intersection(
-                _evidence_reference_aliases(record.get("basis"))
-            ):
-                # The model reviewed this unit and tied its disposition to the
-                # same target-bound evidence that proved the class elsewhere on
-                # this exact endpoint.  This is not a parameter-name guess; the
-                # evidence identity is the bridge.
-                continue
-            narrowed = {
-                canonical_class_name(value)
-                for value in _string_values(
-                    record.get("narrowed") or record.get("narrowed_classes")
-                )
-            }
-            if (
-                class_name in narrowed
-                and str(record.get("reason") or "").strip()
-                and _string_values(record.get("basis"))
-            ):
-                continue
-        unresolved.append(
+        candidates.setdefault(
+            identity,
             {
                 "class": class_name,
-                "unit": {
-                    "endpoint": key[0],
-                    "method": key[1],
-                    "location": key[2],
-                    "name": key[3],
-                },
-            }
+                "key": key,
+                "origin": "coverage_requirement",
+            },
         )
     # Applicability is a model-authored statement about what may be worth
     # testing, not a verdict.  If the model keeps a class applicable on a unit,
@@ -4083,18 +4116,31 @@ def unresolved_coverage_requirements(
                 record.get("narrowed") or record.get("narrowed_classes")
             )
         }
-        has_narrowing_basis = bool(_string_values(record.get("basis"))) and bool(
-            str(record.get("reason") or "").strip()
-        )
         surface_key = _surface_key(key[0], key[1], key[3])
         for class_name in sorted(classes):
             if class_name in _NON_CLAIM_COVERAGE_CLASSES:
                 continue
             identity = (*key, class_name)
-            if identity in seen:
-                continue
-            if (*surface_key, class_name) in judged_surfaces:
-                continue
+            candidates.setdefault(
+                identity,
+                {
+                    "class": class_name,
+                    "key": key,
+                    "origin": "model_applicability",
+                },
+            )
+
+    unresolved: list[dict[str, Any]] = []
+    resolved_count = 0
+    for candidate in candidates.values():
+        key = candidate["key"]
+        class_name = candidate["class"]
+        surface_key = _surface_key(key[0], key[1], key[3])
+        if (*surface_key, class_name) in judged_surfaces:
+            resolved_count += 1
+            continue
+        record = applicability.get(key)
+        if record is not None:
             accepted_refs = accepted_surface_evidence.get(
                 (key[0], key[1], class_name),
                 set(),
@@ -4102,23 +4148,54 @@ def unresolved_coverage_requirements(
             if _evidence_reference_aliases(accepted_refs).intersection(
                 _evidence_reference_aliases(record.get("basis"))
             ):
+                # The model reviewed this unit and tied its disposition to the
+                # same target-bound evidence that proved the class elsewhere on
+                # this exact endpoint. This is not a parameter-name guess; the
+                # evidence identity is the bridge.
+                resolved_count += 1
                 continue
-            if class_name in narrowed and has_narrowing_basis:
+            narrowed = {
+                canonical_class_name(value)
+                for value in _string_values(
+                    record.get("narrowed") or record.get("narrowed_classes")
+                )
+            }
+            if (
+                class_name in narrowed
+                and str(record.get("reason") or "").strip()
+                and _string_values(record.get("basis"))
+            ):
+                resolved_count += 1
                 continue
-            seen.add(identity)
-            unresolved.append(
-                {
-                    "class": class_name,
-                    "unit": {
-                        "endpoint": key[0],
-                        "method": key[1],
-                        "location": key[2],
-                        "name": key[3],
-                    },
-                    "basis": "model_applicability_requires_verdict_or_narrowing",
-                }
-            )
-    return unresolved
+        row: dict[str, Any] = {
+            "class": class_name,
+            "unit": {
+                "endpoint": key[0],
+                "method": key[1],
+                "location": key[2],
+                "name": key[3],
+            },
+        }
+        if candidate.get("origin") == "model_applicability":
+            row["basis"] = "model_applicability_requires_verdict_or_narrowing"
+        unresolved.append(row)
+
+    total_count = len(candidates)
+    return {
+        "total_count": total_count,
+        "resolved_count": resolved_count,
+        "unresolved_count": len(unresolved),
+        "ratio": round(resolved_count / total_count, 4) if total_count else 1.0,
+        "unresolved": unresolved,
+    }
+
+
+def unresolved_coverage_requirements(
+    state: HostTargetLoopState,
+) -> list[dict[str, Any]]:
+    """Floor class/unit work that has neither a verdict nor a justified narrowing."""
+
+    return list(coverage_resolution_reading(state)["unresolved"])
 
 
 def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:

@@ -17666,6 +17666,22 @@ def _analytics_llm_usage(
     }
 
 
+_NON_EXECUTABLE_ANALYTICS_TOOL_IDS = frozenset(
+    {
+        "applicability_records",
+        "claim_dummy",
+        "finish",
+        "hypothesis_updates",
+        "input_unit_updates",
+        "record_state",
+        "request_gate",
+        "submit_claims",
+        "surface_endpoint_updates",
+        "surface_review_records",
+    }
+)
+
+
 def _analytics_tool_costs(events: tuple[AgentEvent, ...], tasks: dict[str, dict[str, Any]], stage: str) -> list[dict[str, Any]]:
     tool_costs: dict[str, dict[str, Any]] = {}
     host_task_by_run: dict[str, str] = {}
@@ -17696,6 +17712,8 @@ def _analytics_tool_costs(events: tuple[AgentEvent, ...], tasks: dict[str, dict[
                 if call_id:
                     seen_calls.add(call_id)
                 tool_id = str(result.get("tool_id") or result.get("tool") or "unknown")
+                if tool_id in _NON_EXECUTABLE_ANALYTICS_TOOL_IDS:
+                    continue
                 raw_status = str(result.get("status") or "completed").lower()
                 status = (
                     "completed"
@@ -17736,6 +17754,8 @@ def _analytics_tool_costs(events: tuple[AgentEvent, ...], tasks: dict[str, dict[
         ):
             continue
         tool_id = str(payload.get("tool_id") or payload.get("tool") or "unknown")
+        if tool_id in _NON_EXECUTABLE_ANALYTICS_TOOL_IDS:
+            continue
         status = str(payload.get("status") or "completed")
         if status not in {"completed", "failed", "waiting_user"}:
             # ``started`` is a lifecycle half-event, not another call. Counting
@@ -17840,6 +17860,8 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
                     continue
                 seen_host_tool_calls.add(call_id)
                 tool_id = str(result.get("tool_id") or "unknown")
+                if tool_id in _NON_EXECUTABLE_ANALYTICS_TOOL_IDS:
+                    continue
                 tools = host_tools_by_run.setdefault(host_run_id, {})
                 tools[tool_id] = int(tools.get(tool_id) or 0) + 1
                 host_tool_duration_by_run[host_run_id] = (

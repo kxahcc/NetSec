@@ -77,11 +77,6 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
         "agent_wait",
         "agent_send_message",
         "agent_stop",
-        "curl_http_probe",
-        "web_login_form",
-        "http_state_change_workflow",
-        "browser_verify",
-        "kali_bash_exec",
     }
 )
 _HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT = 2
@@ -1151,17 +1146,12 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Bound Host history without resetting the provider cache every few turns."""
 
     budget = _non_negative_int(context_budget)
-    # Leave the typed context and stable tool schema their own headroom, but do
-    # not rewrite the append-only transcript while it still comfortably fits in
-    # the model window.  r46 compacted twice at ~64K transcript tokens and lost
-    # the cached middle on both turns; the live context plus tools remained far
-    # below the 117,964-token budget at that point.
-    # Compact before the context is nearly full, but leave enough room for the
-    # typed state, tool schemas and the next tool result.  With a 1M model this
-    # is ~648K; after compaction the loop retains ~324K of recent transcript
-    # plus a bounded process-history summary, rather than re-compacting every
-    # few turns at 90%.
-    return max(8_000, min(700_000, int(budget * 0.72))) if budget else 36_000
+    # A large provider window must not become an unbounded transcript budget.
+    # r53 extended to roughly 400K prompt characters because the 1M-token model
+    # ceiling produced a 700K-token transcript ceiling.  Keep a cacheable
+    # working window instead; durable hypotheses, evidence, failures and
+    # decisions are folded by compact_host_target_transcript when this fills.
+    return max(8_000, min(32_000, int(budget * 0.05))) if budget else 18_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
@@ -1170,6 +1160,78 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
     if tool_calls:
         control_names = {"submit_claims", "record_state", "finish", "request_gate"}
+        typed_updates: dict[str, list[Any]] = {}
+        action_calls: list[Any] = []
+        control_calls: list[tuple[str, Any]] = []
+        for raw_call in tool_calls:
+            call = dict(raw_call)
+            function_name = tool_call_function_name(call).strip()
+            arguments = tool_call_arguments(call)
+            # Some providers wrap a typed state field in the generic
+            # ``tool_call`` function. Classify the nested capability before
+            # deciding whether this is a target action or a state write.
+            if function_name == "tool_call":
+                try:
+                    nested_name, nested_arguments, _reason = (
+                        normalize_dynamic_tool_call_arguments(
+                            dict(arguments)
+                            if isinstance(arguments, Mapping)
+                            else {}
+                        )
+                    )
+                except (TypeError, ValueError):
+                    nested_name = ""
+                    nested_arguments = {}
+                if nested_name:
+                    function_name = nested_name
+                    arguments = nested_arguments
+            if function_name in _HOST_TARGET_PROVIDER_STATE_FIELDS:
+                value = (
+                    arguments.get(function_name)
+                    or arguments.get("records")
+                    or arguments.get("items")
+                    or arguments
+                ) if isinstance(arguments, Mapping) else arguments
+                if not isinstance(value, list):
+                    value = [value]
+                typed_updates[function_name] = value
+            elif function_name in control_names:
+                control_calls.append((function_name, arguments))
+            else:
+                action_calls.append(raw_call)
+        if typed_updates or control_calls:
+            if len(control_calls) > 1:
+                raise ValueError("multiple_control_calls_in_one_turn")
+            if control_calls and action_calls:
+                raise ValueError("control_and_target_tools_must_not_be_mixed")
+            decision: dict[str, Any] = {
+                **typed_updates,
+                "reason": str(content or "provider typed-state update"),
+            }
+            if "hypothesis_updates" in typed_updates:
+                decision["_provider_control_hypothesis_updates"] = True
+            if control_calls:
+                control_name, control_arguments = control_calls[0]
+                if not isinstance(control_arguments, Mapping):
+                    raise ValueError(
+                        f"provider_control_arguments_must_be_object:{control_name}"
+                    )
+                decision.update(dict(control_arguments))
+                decision.update(typed_updates)
+                decision["decision"] = control_name
+            elif action_calls:
+                # Typed state and target actions may be selected in the same
+                # provider turn. Apply the typed update through the normal
+                # decision contract and execute only the remaining real tools;
+                # never send control fields to the tool gateway.
+                decision["decision"] = "execute_tools"
+                decision["tool_calls"] = [
+                    _tool_call_from_provider(row) for row in action_calls
+                ]
+            else:
+                decision["decision"] = "record_state"
+            decision["usage"] = dict(getattr(result, "usage", {}) or {})
+            return decision
         if len(tool_calls) == 1:
             call = dict(tool_calls[0])
             control_name = tool_call_function_name(call).strip()
@@ -1199,27 +1261,6 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
                     decision["decision"] = control_name
                     decision["usage"] = dict(getattr(result, "usage", {}) or {})
                     return decision
-            if control_name in _HOST_TARGET_PROVIDER_STATE_FIELDS:
-                if isinstance(control_arguments, Mapping):
-                    value = (
-                        control_arguments.get(control_name)
-                        or control_arguments.get("records")
-                        or control_arguments.get("items")
-                        or control_arguments
-                    )
-                else:
-                    value = control_arguments
-                if not isinstance(value, list):
-                    value = [value]
-                decision: dict[str, Any] = {
-                    "decision": "record_state",
-                    "reason": str(content or "provider typed-state update"),
-                    control_name: value,
-                    "usage": dict(getattr(result, "usage", {}) or {}),
-                }
-                if control_name == "hypothesis_updates":
-                    decision["_provider_control_hypothesis_updates"] = True
-                return decision
         parsed = _parse_json_value(str(content or ""))
         decision = dict(parsed) if isinstance(parsed, Mapping) else {}
         if not decision:

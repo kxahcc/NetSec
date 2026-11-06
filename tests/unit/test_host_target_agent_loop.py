@@ -2971,6 +2971,120 @@ def test_shadow_runner_completes_tool_claim_verify_loop() -> None:
     assert result.state.obligations["obligation:custom"]["status"] == "accepted"
 
 
+def test_host_loop_executes_and_attributes_skill_knowledge_and_mcp_sources() -> None:
+    turns = iter(
+        (
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "skill_search",
+                        "arguments": {"query": "transactional CSRF proof"},
+                    },
+                    {
+                        "tool_id": "knowledge_search",
+                        "arguments": {"query": "CSRF state change verification"},
+                    },
+                    {
+                        "tool_id": "external_mcp:knowledge:lookup",
+                        "arguments": {"query": "CSRF evidence"},
+                    },
+                ],
+            },
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "skill_load",
+                        "arguments": {"name": "csrf-proof"},
+                    }
+                ],
+            },
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:custom",
+                        "evidence_ref": "ev-capability",
+                        "report_fields": {
+                            "title": "Bounded CSRF proof",
+                            "risk_level": "medium",
+                            "impact": "An authorized test observed a reversible target state change.",
+                            "poc": "POST with a marker and read back the changed state.",
+                            "remediation": "Require an anti-CSRF token.",
+                            "description": "The request changed state and was rolled back.",
+                        },
+                    }
+                ],
+                "source_usage": [
+                    {
+                        "claim_id": "obligation:custom",
+                        "sources": ["skill", "knowledge", "external_mcp"],
+                        "query": "CSRF state-change proof",
+                        "outcome": "Selected the transactional verification method.",
+                    }
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+
+    def execute_tools(calls, _state):
+        results = []
+        for call in calls:
+            tool_id = str(call.get("tool_id") or "")
+            if tool_id == "skill_load":
+                payload = {
+                    "skill": {
+                        "name": "csrf-proof",
+                        "body": "Use a state-change/readback/rollback workflow.",
+                    }
+                }
+            elif tool_id.startswith("external_mcp:"):
+                payload = {"result": {"reference": "CSRF token required"}}
+            else:
+                payload = {"results": [{"tool_id": "http_state_change_workflow"}]}
+            results.append(
+                {
+                    "tool_id": tool_id,
+                    "status": "completed",
+                    "payload": payload,
+                    "evidence_refs": ["ev-capability"] if tool_id!="skill_search" else [],
+                }
+            )
+        return tuple(results)
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=execute_tools,
+        verify_claims=lambda claims, _state: (
+            {
+                "obligation_id": claims[0]["obligation_id"],
+                "status": "accepted",
+                "evidence_ref": claims[0]["evidence_ref"],
+                "reason": "The bounded state change was observed and rolled back.",
+            },
+        ),
+        max_turns=10,
+    )
+
+    result = runner.run(_state())
+
+    assert result.status == "finished"
+    assert set(result.state.source_tools_used) >= {
+        "skill",
+        "knowledge",
+        "external_mcp",
+    }
+    assert result.state.source_usage[0]["sources"] == [
+        "skill",
+        "knowledge",
+        "external_mcp",
+    ]
+    assert result.state.loaded_skills["csrf-proof"]["summary"] == ""
+    assert "state-change/readback/rollback" in result.state.loaded_skills["csrf-proof"]["guidance"]
+
+
 def test_shadow_runner_returns_waiting_gate_without_losing_state() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {
@@ -3821,6 +3935,81 @@ def test_model_contract_repair_is_bounded() -> None:
     assert "model_contract_repair_exhausted" in result.reason
     assert result.state.terminal_status == "failed"
     assert calls == 4
+
+
+def test_coverage_repair_exhaustion_after_terminal_obligations_is_partial_not_runtime_failure() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "still_invalid"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=20,
+    )
+
+    result = runner.run(
+        _state(
+            obligations={
+                "obligation:kept": {
+                    "id": "obligation:kept",
+                    "status": "accepted",
+                    "target": "http://target.test/item",
+                    "method": "POST",
+                    "parameter": "search",
+                    "claim_class": "sqli",
+                }
+            },
+            applicability_records=[
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "search",
+                    "classes": ["xss"],
+                    "narrowed": [],
+                    "basis": ["response is rendered without the input"],
+                    "reason": "",
+                    "decided_by": "model",
+                }
+            ],
+        )
+    )
+
+    assert result.status == "budget_exhausted"
+    assert result.state.terminal_status == "budget_exhausted"
+    assert result.state.budget["coverage_disposition"] == (
+        "partial_after_coverage_contract_repairs"
+    )
+    assert result.state.budget["exhausted_reason"] == (
+        "coverage_contract_repair_exhausted"
+    )
+    assert result.state.budget["settlement_unresolved_coverage_requirements"][0][
+        "class"
+    ] == "xss"
+
+
+def test_contract_repair_exhaustion_with_clean_terminal_ledger_finishes() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "still_invalid"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=20,
+    )
+
+    result = runner.run(
+        _state(
+            obligations={
+                "obligation:done": {
+                    "id": "obligation:done",
+                    "status": "accepted",
+                }
+            }
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["coverage_disposition"] == (
+        "terminal_after_coverage_contract_repairs"
+    )
 
 
 def test_different_recoverable_contract_errors_do_not_exhaust_the_session() -> None:

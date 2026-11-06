@@ -12,6 +12,10 @@ from netsec_control_plane.runner_helpers import _synthetic_finding  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _TaskToolRuntime,
 )
+from netsec_control_plane.resource_reader import (  # noqa: E402
+    ResourceReferenceIndex,
+    _resolve_resource_path,
+)
 
 
 def test_resource_read_observation_exposes_the_read_text_not_a_wrapper() -> None:
@@ -104,3 +108,24 @@ def test_worker_resource_read_sends_plain_and_netsec_artifact_paths_to_control_p
         path.endswith("/resources:read")
         for path, _payload in client.calls
     )
+
+
+def test_unique_indexed_evidence_basename_repairs_worker_run_id_separator(tmp_path: Path) -> None:
+    canonical_uri = (
+        "artifacts/runs/aw-host_pentest-fe067/evidence/"
+        "000022.20261106T141232100350Z.curl_http_probe.stdout.txt"
+    )
+    canonical = tmp_path / canonical_uri
+    canonical.parent.mkdir(parents=True)
+    canonical.write_text("upload form evidence", encoding="utf-8")
+    requested = canonical_uri.replace("aw-host_pentest", "aw-host-pentest")
+
+    path, resolved_uri, warnings = _resolve_resource_path(
+        requested,
+        index=ResourceReferenceIndex(referenced_uris={canonical_uri}),
+        workspace_root=tmp_path,
+    )
+
+    assert path == canonical.resolve()
+    assert resolved_uri == str(canonical.resolve())
+    assert warnings == []

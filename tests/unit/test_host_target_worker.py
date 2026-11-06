@@ -69,18 +69,14 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
 
     assert [row["function"]["name"] for row in selected] == [
         "tool_search",
-        "curl_http_probe",
         "skill_search",
         "external_mcp:cve:get_cve",
     ]
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 20
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 15
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
     assert {
-        "browser_verify",
-        "http_state_change_workflow",
-        "kali_bash_exec",
         "skill_search",
         "skill_load",
         "skill_unload",
@@ -88,6 +84,12 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "agent_spawn",
         "agent_wait",
     } <= host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
+    assert not {
+        "curl_http_probe",
+        "browser_verify",
+        "http_state_change_workflow",
+        "kali_bash_exec",
+    } & host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
 
 
 def test_host_proof_turn_budget_keeps_the_acceptance_floor() -> None:
@@ -188,6 +190,50 @@ def test_provider_hypothesis_tool_call_is_a_state_update_not_a_tool() -> None:
     assert decision["hypothesis_updates"] == [{"id": "hyp-1", "status": "testing"}]
     assert decision["_provider_control_hypothesis_updates"] is True
     assert "tool_calls" not in decision
+
+
+def test_provider_hypothesis_and_real_tool_in_one_batch_keeps_only_real_tool() -> None:
+    result = SimpleNamespace(
+        message={"role": "assistant", "content": "Open a proof obligation and test it."},
+        tool_calls=(
+            {
+                "id": "call-hypothesis",
+                "function": {
+                    "name": "hypothesis_updates",
+                    "arguments": json.dumps(
+                        {
+                            "items": [
+                                {
+                                    "id": "hyp-blind-sqli",
+                                    "claim": "Boolean SQL injection is reproducible.",
+                                    "claim_class": "sqli_blind",
+                                    "target": "http://target.test/item?id=1",
+                                }
+                            ]
+                        }
+                    ),
+                },
+            },
+            {
+                "id": "call-probe",
+                "function": {
+                    "name": "curl_http_probe",
+                    "arguments": json.dumps({"url": "http://target.test/item?id=1"})
+                },
+            },
+        ),
+        usage={"prompt_tokens": 10},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert decision["hypothesis_updates"][0]["id"] == "hyp-blind-sqli"
+    assert [row["tool_id"] for row in decision["tool_calls"]] == ["curl_http_probe"]
+    assert all(
+        row["tool_id"] not in host_target_worker._HOST_TARGET_PROVIDER_STATE_FIELDS
+        for row in decision["tool_calls"]
+    )
 
 
 class _Client:
@@ -349,11 +395,11 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
     assert host_target_worker._session_turn_limit(state, fallback=8) == 32
 
 
-def test_host_transcript_budget_avoids_frequent_cache_invalidating_compaction() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 84_934
-    assert host_target_worker._host_transcript_token_limit(900_000) == 648_000
-    assert host_target_worker._host_transcript_token_limit(24_000) == 17_280
-    assert host_target_worker._host_transcript_token_limit(None) == 36_000
+def test_host_transcript_budget_is_bounded_independently_of_the_model_window() -> None:
+    assert host_target_worker._host_transcript_token_limit(117_964) == 8_000
+    assert host_target_worker._host_transcript_token_limit(900_000) == 32_000
+    assert host_target_worker._host_transcript_token_limit(24_000) == 8_000
+    assert host_target_worker._host_transcript_token_limit(None) == 18_000
 
 
 def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
@@ -977,6 +1023,14 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
         provider=provider,
         provider_meta={"temperature": 0.2},
         tools=(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "tool_search",
+                        "description": "Discover a target capability.",
+                        "parameters": {"type": "object", "properties": {}},
+                    },
+                },
             {
                 "type": "function",
                 "function": {

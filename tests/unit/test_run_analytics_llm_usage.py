@@ -448,6 +448,12 @@ def test_target_session_analytics_count_batched_host_tools_once() -> None:
                         "tool_id": "resource_read",
                         "status": "success",
                     },
+                    {
+                        "call_id": "call-hypothesis-state",
+                        "tool_id": "hypothesis_updates",
+                        "status": "failed",
+                        "duration_ms": 900,
+                    },
                 ],
             },
             event_id="ev-target-tools",
@@ -486,6 +492,7 @@ def test_target_session_analytics_count_batched_host_tools_once() -> None:
     ]
     assert tools["curl_http_probe"]["call_count"] == 1
     assert tools["resource_read"]["call_count"] == 1
+    assert "hypothesis_updates" not in tools
 
 
 def test_run_analytics_aggregates_llm_usage_from_model_call_events() -> None:

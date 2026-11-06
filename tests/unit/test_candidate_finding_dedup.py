@@ -335,6 +335,11 @@ def test_a_non_class_category_is_not_printed_as_a_class() -> None:
     assert _zh_category_label("cwe_284") == "未分类"
     assert _zh_category_label("sqli") == "SQL 注入"
     assert _zh_category_label("sensitive_data_exposure") == "敏感信息泄露"
+    assert _zh_category_label("exposure_of_sensitive_information") == "敏感信息泄露"
+    assert _zh_category_label("exposed_config") == "敏感信息泄露"
+    assert _zh_category_label("insecure_file_storage_directory_listing") == (
+        "不安全文件目录列举"
+    )
     assert _zh_category_label("exposure_of_administrative_interface") == "管理界面暴露"
     # A known class is *labelled*, not echoed as a token: r21's report printed
     # "类别/CWE: upload" / "dom_xss" and the user could not tell what they meant.

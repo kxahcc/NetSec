@@ -351,6 +351,47 @@ def test_scorecard_and_finish_gate_treat_class_aliases_as_one_identity() -> None
     assert unresolved_coverage_requirements(state) == []
 
 
+def test_scorecard_and_finish_gate_deduplicate_requirement_and_applicability_rows() -> None:
+    unit = {
+        "endpoint": "http://target.test/search",
+        "method": "GET",
+        "location": "query",
+        "name": "q",
+    }
+    state = HostTargetLoopState(
+        engagement_id="eng-dedupe",
+        host_run_id="host-dedupe",
+        target="http://target.test/",
+        coverage_gaps={
+            "coverage_requirements": [
+                {
+                    "class": "xss",
+                    "class_basis": "model",
+                    "unit": unit,
+                }
+            ]
+        },
+        applicability_records=[
+            {
+                **unit,
+                "classes": ["xss"],
+                "narrowed": [],
+                "basis": ["response reflects the q parameter"],
+                "reason": "The reflected sink requires browser execution proof.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    resolution = _risk_relevant_input_resolution(state.model_dump(mode="json"))
+    finish_gate_unresolved = unresolved_coverage_requirements(state)
+
+    assert resolution["total_count"] == 1
+    assert resolution["unresolved_count"] == 1
+    assert len(finish_gate_unresolved) == 1
+    assert resolution["unresolved"][0]["class"] == finish_gate_unresolved[0]["class"]
+
+
 def test_scorecard_rejects_succeeded_host_with_incomplete_workspace() -> None:
     report = _report()
     report["metrics"].update(

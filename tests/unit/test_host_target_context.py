@@ -51,15 +51,15 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "Never return decision=execute_tools" in policy
     assert "finish remains forbidden until every obligation is terminal" in policy
     assert "budget.settlement_mode is true" in policy
-    assert "http_state_change_workflow" in policy
+    assert "bounded transactional workflow" in policy
     assert "session identifiers" in policy
     assert "reflection alone is not browser execution" in policy
     assert "decision=record_state" in policy
     assert "long finish payloads can be truncated" in policy
     assert "record_state|finish" in policy
     assert "Batch 3-8 independent, safe tool calls" in policy
-    assert "curl is the fallback" in policy
-    assert "do not call web_login_form again" in policy
+    assert "low-level HTTP or shell is the fallback" in policy
+    assert "do not repeat form login" in policy
     assert "agent_spawn" in policy
     assert "independent obligation" in policy
 
@@ -761,7 +761,7 @@ def test_coverage_context_exposes_derived_unresolved_unit_class_work() -> None:
     assert "unresolved_coverage_requirements" in str(prompt.messages[0]["content"])
 
 
-def test_context_capacity_scales_with_one_million_token_host_budget() -> None:
+def test_one_million_token_window_keeps_a_small_live_frontier() -> None:
     units = [
         {
             "endpoint": f"http://target.test/item/{index}.php",
@@ -800,10 +800,11 @@ def test_context_capacity_scales_with_one_million_token_host_budget() -> None:
     context = json.loads(prompt.context_message["content"])
 
     assert context["input_point_count"] == 30
-    assert len(context["unreviewed_input_units"]) == 18
-    assert len(context["hypotheses"]) == 15
-    assert len(context["applicability_records"]) == 6
-    assert len(context["target_state"]["observations"]) == 10
+    assert len(context["unreviewed_input_units"]) == 12
+    assert len(context["hypotheses"]) == 6
+    assert len(context["applicability_records"]) == 4
+    assert len(context["target_state"]["observations"]) == 4
+    assert len(prompt.context_message["content"]) < 20_000
 
 
 def test_unvisited_endpoint_context_is_bounded_to_one_update_batch() -> None:

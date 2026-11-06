@@ -1261,6 +1261,24 @@ def _resolve_resource_path(
             matches = sorted((workspace_root / "artifacts" / "runs").glob(f"*/artifacts/{run_artifact_rest}"))
             if len(matches) == 1:
                 path = matches[0]
+    # Model-authored paths occasionally normalize an underscore in the worker
+    # run id to a hyphen (``aw-host_pentest`` -> ``aw-host-pentest``).  The
+    # evidence basename is a strong, engagement-indexed identity.  Resolve it
+    # only when exactly one referenced artifact has that basename; never guess
+    # by prefix and never cross-name an evidence file.
+    if not path.exists() and "/evidence/" in raw_uri.replace("\\", "/"):
+        requested_name = Path(urlparse(raw_uri).path).name
+        matches = sorted(
+            {
+                candidate
+                for candidate in index.referenced_uris
+                if Path(urlparse(candidate).path).name == requested_name
+            }
+        )
+        if len(matches) == 1:
+            canonical = _path_from_uri(matches[0], workspace_root=workspace_root)
+            if canonical is not None and canonical.is_file():
+                path = canonical
     resolved = path.resolve()
     allowed_roots = _allowed_roots(index=index, workspace_root=workspace_root)
     referenced = uri in index.referenced_uris or str(path) in index.referenced_uris or path.as_posix() in index.referenced_uris

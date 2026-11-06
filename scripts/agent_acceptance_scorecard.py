@@ -28,10 +28,16 @@ from typing import Any, Mapping
 
 _ROOT = Path(__file__).resolve().parents[1]
 _CONTRACTS = _ROOT / "packages" / "contracts"
+_AGENT_FRAMEWORK = _ROOT / "services" / "agent-framework"
 if str(_CONTRACTS) not in sys.path:
     sys.path.insert(0, str(_CONTRACTS))
+if str(_AGENT_FRAMEWORK) not in sys.path:
+    sys.path.insert(0, str(_AGENT_FRAMEWORK))
 
-from netsec_v2_contracts.class_names import canonical_class_name  # noqa: E402
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopState,
+    coverage_resolution_reading,
+)
 
 
 SCORECARD_SCHEMA = "netsec.agent_acceptance_scorecard/1"
@@ -314,79 +320,33 @@ def _risk_relevant_input_resolution(state: Mapping[str, Any]) -> dict[str, Any]:
     separate non-blocking reading so untested inputs are still visible.
     """
 
-    records = state.get("applicability_records") or ()
-    obligations = state.get("obligations") or {}
-    if isinstance(obligations, Mapping):
-        obligation_rows = [row for row in obligations.values() if isinstance(row, Mapping)]
-    elif isinstance(obligations, list):
-        obligation_rows = [row for row in obligations if isinstance(row, Mapping)]
-    else:
-        obligation_rows = []
-
-    judged_surfaces: set[tuple[str, str, str, str]] = set()
-    for row in obligation_rows:
-        status = str(row.get("status") or "").strip().lower()
-        if status not in _TERMINAL_OBLIGATION_STATUSES:
-            continue
-        claim_class = canonical_class_name(row.get("claim_class"))
-        if not claim_class:
-            continue
-        judged_surfaces.add(
-            (
-                _canonical_endpoint(row.get("target")),
-                str(row.get("method") or "GET").strip().upper(),
-                str(row.get("parameter") or "").strip().casefold(),
-                claim_class,
-            )
-        )
-
-    total = 0
-    resolved = 0
-    unresolved: list[dict[str, Any]] = []
-    for raw in records:
-        if not isinstance(raw, Mapping):
-            continue
-        if str(raw.get("decided_by") or "").strip().lower() != "model":
-            continue
-        endpoint = _canonical_endpoint(raw.get("endpoint"))
-        name = str(raw.get("name") or "").strip()
-        method = str(raw.get("method") or "GET").strip().upper()
-        if not endpoint or not name:
-            continue
-        classes = {
-            canonical_class_name(value)
-            for value in (raw.get("classes") or ())
-            if str(value).strip()
-        } - _NON_CLAIM_APPLICABILITY_CLASSES
-        narrowed = {
-            canonical_class_name(value)
-            for value in (raw.get("narrowed") or raw.get("narrowed_classes") or ())
-            if str(value).strip()
-        } - _NON_CLAIM_APPLICABILITY_CLASSES
-        has_narrowing_basis = bool(raw.get("basis")) and bool(
-            str(raw.get("reason") or "").strip()
-        )
-        for class_name in sorted(classes | narrowed):
-            total += 1
-            surface = (endpoint, method, name.casefold(), class_name)
-            judged_class = surface in judged_surfaces
-            narrowed_away = class_name not in classes and class_name in narrowed and has_narrowing_basis
-            if judged_class or narrowed_away:
-                resolved += 1
-                continue
-            unresolved.append(
-                {
-                    "endpoint": endpoint,
-                    "method": method,
-                    "name": name,
-                    "class": class_name,
-                }
-            )
+    # API projections may omit identity fields when a caller is testing a
+    # partial state.  They are irrelevant to coverage resolution; supply
+    # stable placeholders rather than reimplementing the canonical algorithm.
+    loop_state = HostTargetLoopState.model_validate(
+        {
+            **dict(state),
+            "engagement_id": str(state.get("engagement_id") or "scorecard"),
+            "host_run_id": str(state.get("host_run_id") or "scorecard-host"),
+            "target": str(state.get("target") or "http://scorecard.invalid/"),
+        }
+    )
+    reading = coverage_resolution_reading(loop_state)
+    unresolved = [
+        {
+            "endpoint": str((row.get("unit") or {}).get("endpoint") or ""),
+            "method": str((row.get("unit") or {}).get("method") or ""),
+            "name": str((row.get("unit") or {}).get("name") or ""),
+            "class": str(row.get("class") or ""),
+        }
+        for row in reading["unresolved"]
+        if isinstance(row, Mapping)
+    ]
     return {
-        "total_count": total,
-        "resolved_count": resolved,
-        "unresolved_count": len(unresolved),
-        "ratio": round(resolved / total, 4) if total else 1.0,
+        "total_count": int(reading["total_count"]),
+        "resolved_count": int(reading["resolved_count"]),
+        "unresolved_count": int(reading["unresolved_count"]),
+        "ratio": float(reading["ratio"]),
         "unresolved": unresolved[:16],
     }
 
