@@ -90,6 +90,7 @@ from .app_helpers import (
     _engagement_worker_pool_switch,
     _evaluate_agent_proposal,
     _find_reusable_action_request,
+    _host_target_tool_call_count,
     _langgraph_checkpoint_uri,
     _operator_intake_history_response,
     _passive_discovery_bootstrap_lock,
@@ -952,20 +953,28 @@ def register_engagement_misc_routes(
             records = active_store.list_engagements(owner_user_id=owner)
 
             def _build_engagement_summary(record: Any) -> EngagementSummary:
+                host_runs = active_store.list_host_runs(record.engagement_id)
                 return _engagement_summary(
                     record,
                     assets=active_store.list_assets(record.engagement_id),
                     assessment=active_store.get_web_assessment(record.engagement_id),
-                    host_runs=active_store.list_host_runs(record.engagement_id),
+                    host_runs=host_runs,
                     model_provider=model_provider,
                     events=active_store.list_recent_events(record.engagement_id, limit=200),  # summary-only window
                     lifecycle_events=active_store.list_recent_events(
                         record.engagement_id, limit=40, event_type_prefix="engagement."
                     ),
                     usage_ledger=active_store.list_model_usage(record.engagement_id),
-                    tool_call_count=active_store.count_events(
-                        record.engagement_id,
-                        "agent_runtime.tool_call_started",
+                    tool_call_count=(
+                        active_store.count_events(
+                            record.engagement_id,
+                            "agent_runtime.tool_call_started",
+                        )
+                        + _host_target_tool_call_count(
+                            active_store,
+                            engagement_id=record.engagement_id,
+                            host_runs=host_runs,
+                        )
                     ),
                     # The scheduler's switch travels with the row it already reads, so one poll
                     # costs one list call instead of one list call plus one projection per project.

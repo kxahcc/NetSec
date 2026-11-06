@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.app_helpers import _build_flow_state
+from netsec_control_plane.app_helpers import (
+    _build_flow_state,
+    _host_target_tool_call_count,
+    _judgement_is_observation_evidence,
+)
 from netsec_v2_contracts import HostRunRecord, HostRunStatus  # noqa: E402
 
 
@@ -42,3 +47,26 @@ def test_host_run_terminal_counts_do_not_leak_into_completed() -> None:
     assert m["terminal_host_run_count"] == 4
     assert m["running_host_run_count"] == 1
     assert m["host_run_count"] == 5
+
+
+def test_legacy_host_target_evidence_source_is_observation() -> None:
+    assert _judgement_is_observation_evidence(
+        {"information_source": "target_evidence", "status": "accepted"}
+    )
+
+
+def test_host_target_tool_calls_come_from_durable_run_budget() -> None:
+    class Store:
+        @staticmethod
+        def get_host_target_state(engagement_id: str, run_id: str) -> dict:
+            assert engagement_id == "eng-calls"
+            return {
+                "host_run_id": run_id,
+                "budget": {"tool_calls_used": 166},
+            }
+
+    assert _host_target_tool_call_count(
+        Store(),
+        engagement_id="eng-calls",
+        host_runs=(SimpleNamespace(run_id="host-calls"),),
+    ) == 166

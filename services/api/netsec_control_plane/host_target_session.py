@@ -661,7 +661,10 @@ def _host_judgement_rows(
                 or "finding"
             ),
             "decided_by": "host_evidence_judge",
-            "information_source": "target_evidence",
+            # Host Judge claims are target observations.  A private
+            # ``target_evidence`` token here bypassed the canonical evidence
+            # lifecycle gate and made accepted Host evidence read as zero.
+            "information_source": "observation",
         }
         if sensitivity_basis:
             row["sensitivity_basis"] = sensitivity_basis

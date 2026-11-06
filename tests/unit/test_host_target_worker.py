@@ -21,6 +21,38 @@ from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa:
 from netsec_agent_framework.tool_gateway import ToolGatewayResult  # noqa: E402
 from netsec_control_plane import host_target_worker  # noqa: E402
 from netsec_control_plane import agent_worker_runner  # noqa: E402
+from netsec_control_plane.host_target_session import _host_judgement_rows  # noqa: E402
+
+
+def test_host_judgement_rows_use_canonical_observation_source() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-source",
+        host_run_id="host-source",
+        target="http://target.test/",
+        obligations={
+            "obligation:source": {
+                "id": "obligation:source",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "target": "http://target.test/item?id=1",
+                "method": "GET",
+                "parameter": "id",
+                "status": "pending",
+            }
+        },
+        last_judge_feedback=[
+            {
+                "obligation_id": "obligation:source",
+                "status": "accepted",
+                "evidence_refs": ["ev_source"],
+                "reason": "Target-bound differential readback.",
+            }
+        ],
+    )
+
+    rows = _host_judgement_rows(state)
+
+    assert rows[0]["information_source"] == "observation"
 
 
 def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:

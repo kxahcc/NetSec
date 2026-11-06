@@ -11303,7 +11303,10 @@ def _judgement_is_observation_evidence(judgement: Mapping[str, Any]) -> bool:
     """
 
     source = str(judgement.get("information_source") or "").strip().lower()
-    return source in {"", "observation"}
+    # `target_evidence` was written by the r52 Host adapter before it was
+    # aligned to the canonical vocabulary.  Treat it as an observation alias so
+    # historical accepted evidence is not silently erased from metrics.
+    return source in {"", "observation", "target_evidence"}
 
 
 def _host_stage_accepted_evidence_judgement_refs(
@@ -14341,6 +14344,41 @@ def _tool_call_count_from_events(events: tuple[AgentEvent, ...]) -> int:
             seen.add(identity)
             count += 1
     return count
+
+
+def _host_target_tool_call_count(
+    active_store: Any,
+    *,
+    engagement_id: str,
+    host_runs: tuple[Any, ...],
+) -> int:
+    """Count logical Host target calls from durable per-run budgets.
+
+    Host target tools are emitted as ``host.tool_batch.completed`` results, not
+    generic ``agent_runtime.tool_call_started`` events.  r52 therefore executed
+    166 calls while the task-center summary reported only the 8 Stage-1 calls.
+    """
+
+    total = 0
+    reader = getattr(active_store, "get_host_target_state", None)
+    if not callable(reader):
+        return 0
+    for run in host_runs:
+        run_id = str(getattr(run, "run_id", "") or "").strip()
+        if not run_id:
+            continue
+        try:
+            state = reader(engagement_id, run_id)
+        except Exception:  # noqa: BLE001 - a missing checkpoint means no call count
+            continue
+        if not isinstance(state, Mapping):
+            continue
+        budget = state.get("budget") if isinstance(state.get("budget"), Mapping) else {}
+        try:
+            total += max(0, int(budget.get("tool_calls_used") or 0))
+        except (TypeError, ValueError):
+            continue
+    return total
 
 
 def _build_flow_state(
