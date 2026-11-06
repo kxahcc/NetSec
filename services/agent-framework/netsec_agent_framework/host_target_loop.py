@@ -2193,7 +2193,7 @@ def compact_host_target_transcript(
     state: HostTargetLoopState,
     *,
     max_tokens: int | None = None,
-    compact_to_ratio: float = 0.9,
+    compact_to_ratio: float = 0.5,
 ) -> tuple[HostTargetLoopState, dict[str, Any]]:
     """Compact a long target transcript with LangChain's message trimmer.
 

@@ -316,9 +316,9 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 
 def test_host_transcript_budget_avoids_frequent_cache_invalidating_compaction() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 92_011
-    assert host_target_worker._host_transcript_token_limit(900_000) == 702_000
-    assert host_target_worker._host_transcript_token_limit(24_000) == 18_720
+    assert host_target_worker._host_transcript_token_limit(117_964) == 84_934
+    assert host_target_worker._host_transcript_token_limit(900_000) == 648_000
+    assert host_target_worker._host_transcript_token_limit(24_000) == 17_280
     assert host_target_worker._host_transcript_token_limit(None) == 36_000
 
 
