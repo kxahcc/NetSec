@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from scripts.agent_acceptance_scorecard import (  # noqa: E402
     _keyed_int_metric,
     _risk_relevant_input_resolution,
+    _runtime_model_usage,
     evaluate_scorecard,
     render_markdown,
 )
@@ -170,6 +171,29 @@ def test_complete_scorecard_passes_every_blocking_check() -> None:
     assert scorecard["overall"] == "PASS", scorecard["blocking_failures"]
     assert scorecard["score"] == 1.0
     assert all(row["status"] == "PASS" for row in scorecard["checks"])
+
+
+def test_runtime_cache_reading_excludes_post_run_report_generation() -> None:
+    events = [
+        {
+            "event_type": "agent_runtime.model_call_completed",
+            "payload": {
+                "worker_kind": "host_pentest",
+                "route": "primary",
+                "usage": {"prompt_tokens": 1_000, "cached_prompt_tokens": 800},
+            },
+        },
+        {
+            "event_type": "agent_runtime.model_call_completed",
+            "payload": {
+                "worker_kind": "report_writer",
+                "route": "control_plane_hook",
+                "usage": {"prompt_tokens": 2_000, "cached_prompt_tokens": 0},
+            },
+        },
+    ]
+
+    assert _runtime_model_usage(events) == (1_000, 800)
 
 
 def test_scorecard_names_the_business_failures_instead_of_only_counting_tokens() -> None:

@@ -32,6 +32,24 @@ def _usage_of(event: Any) -> Mapping[str, Any]:
     return usage if isinstance(usage, Mapping) else {}
 
 
+def _is_reporting_hook(event: Any) -> bool:
+    """Return whether a model call belongs to report generation, not the run.
+
+    Report regeneration happens after the mission and is itself recorded as
+    model calls.  Counting those calls made a historical run's prompt median,
+    cache ratio and context curve change every time its report was rewritten.
+    """
+
+    payload = event.get("payload") if isinstance(event, Mapping) else getattr(event, "payload", None)
+    if not isinstance(payload, Mapping):
+        return False
+    return (
+        str(payload.get("route") or "").strip().lower() == "control_plane_hook"
+        or str(payload.get("worker_kind") or "").strip().lower() == "report_writer"
+        or str(payload.get("agent_role") or "").strip().lower() == "report_writer"
+    )
+
+
 def _event_type_of(event: Any) -> str:
     if isinstance(event, Mapping):
         return str(event.get("event_type") or "")
@@ -44,6 +62,8 @@ def summarize_context_growth(events: Iterable[Any]) -> dict[str, Any]:
     prompts: list[int] = []
     for event in events or ():
         if _event_type_of(event) not in MODEL_CALL_EVENTS:
+            continue
+        if _is_reporting_hook(event):
             continue
         usage = _usage_of(event)
         prompt_tokens = int(usage.get("prompt_tokens") or 0)

@@ -12,7 +12,6 @@ properties matter more than the wording:
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -154,4 +153,15 @@ def test_the_context_growth_reading_reports_the_shape_of_the_curve() -> None:
     assert flat["context_last_over_first"] < 1.5
     assert growing["context_last_over_first"] == 4.0
     assert growing["context_prompt_tokens_median"] == 1800
+    report_hook = _Event(
+        "agent_runtime.model_call_completed",
+        {
+            "route": "control_plane_hook",
+            "worker_kind": "report_writer",
+            "usage": {"prompt_tokens": 50},
+        },
+    )
+    assert summarize_context_growth((report_hook, _call(900), _call(1800), _call(3600)))[
+        "context_prompt_tokens_median"
+    ] == 1800
     assert summarize_context_growth(())["context_growth_readable"] == "no model calls recorded"

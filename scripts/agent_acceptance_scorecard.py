@@ -263,6 +263,35 @@ def _event_tool_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _runtime_model_usage(events: list[dict[str, Any]]) -> tuple[int, int]:
+    """Prompt and cached prompt tokens for run model calls.
+
+    Report generation is a post-run hook.  Its calls are recorded in the same
+    engagement stream and must not change the historical run's cache reading
+    whenever the report is regenerated.
+    """
+
+    prompt_total = 0
+    cached_total = 0
+    for event in events:
+        if str(event.get("event_type") or "") != "agent_runtime.model_call_completed":
+            continue
+        payload = _as_mapping(event.get("payload"))
+        if (
+            str(payload.get("route") or "").strip().lower() == "control_plane_hook"
+            or str(payload.get("worker_kind") or "").strip().lower() == "report_writer"
+            or str(payload.get("agent_role") or "").strip().lower() == "report_writer"
+        ):
+            continue
+        usage = _as_mapping(payload.get("usage"))
+        prompt_total += _as_int(usage.get("prompt_tokens"))
+        cached_total += _as_int(
+            usage.get("cached_prompt_tokens")
+            or usage.get("prompt_cache_hit_tokens")
+        )
+    return prompt_total, cached_total
+
+
 def _compaction_count(state: Mapping[str, Any]) -> int:
     return sum(
         1
@@ -398,7 +427,12 @@ def evaluate_scorecard(
     input_ratio = _ratio(metrics.get("input_tested_count"), metrics.get("input_discovered_count"))
     endpoint_ratio = _ratio(metrics.get("endpoint_probed_count"), metrics.get("endpoint_discovered_count"))
     risk_resolution = _risk_relevant_input_resolution(state)
-    cache_hit = _ratio(metrics.get("cached_prompt_tokens"), metrics.get("prompt_tokens"))
+    runtime_prompt_tokens, runtime_cached_prompt_tokens = _runtime_model_usage(events)
+    cache_hit = (
+        _ratio(runtime_cached_prompt_tokens, runtime_prompt_tokens)
+        if runtime_prompt_tokens
+        else _ratio(metrics.get("cached_prompt_tokens"), metrics.get("prompt_tokens"))
+    )
     uncached_tokens = _as_int(metrics.get("uncached_llm_tokens"))
     if not uncached_tokens:
         uncached_tokens = (

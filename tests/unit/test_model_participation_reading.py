@@ -262,3 +262,31 @@ def test_host_decisions_are_attributed_to_their_model_author() -> None:
     assert by_role["decide"]["model"] == 1
     assert by_role["prove"]["model"] == 1
     assert by_role["verify"]["model"] == 1
+
+
+def test_host_handoff_supersession_is_not_a_platform_verdict() -> None:
+    events = (
+        _event(
+            "agent_runtime.evidence_judgement_recorded",
+            {
+                "evidence_judgements": [
+                    {
+                        "claim_id": "obligation:web:input:sqli_blind",
+                        "decided_by": "platform",
+                        "status": "not_attempted",
+                        "reason": "superseded_by_host_target_loop",
+                    }
+                ]
+            },
+        ),
+        _verdict("obligation:host:1", "host_evidence_judge"),
+    )
+
+    summary = summarize_model_participation(events)
+
+    assert summary["model_participation_by_role"]["verify"] == {
+        "model": 1,
+        "platform": 0,
+        "unattributed": 0,
+    }
+    assert summary["model_route_alarms"] == []

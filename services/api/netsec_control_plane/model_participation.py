@@ -104,6 +104,21 @@ def _hypothesis_failure(reason: Any) -> bool:
     return text.startswith("model_hook_failed")
 
 
+def _is_lifecycle_supersession(row: Mapping[str, Any]) -> bool:
+    """A retired pre-Host obligation is not a platform verdict.
+
+    Stage-1 can leave input/class rows open until the Host loop owns the target.
+    Marking those rows ``not_attempted`` with ``superseded_by_host_target_loop``
+    is lifecycle bookkeeping, not an evidence decision by either the model or
+    the platform. Counting it as a platform decision made D01 fail after a
+    correct two-stage handoff.
+    """
+
+    status = str(row.get("status") or row.get("verdict") or "").strip().lower()
+    reason = str(row.get("reason") or "").strip().lower()
+    return status == "not_attempted" and reason.startswith("superseded_by_")
+
+
 def collect_role_decisions(events: Iterable[Any]) -> dict[str, dict[str, int]]:
     """Per role: how many decisions the model made and how many the platform took."""
 
@@ -173,7 +188,7 @@ def collect_role_decisions(events: Iterable[Any]) -> dict[str, dict[str, int]]:
                 for row in rows:
                     if isinstance(row, Mapping) and str(row.get("claim_id") or "").startswith(
                         "obligation:"
-                    ):
+                    ) and not _is_lifecycle_supersession(row):
                         counts["verify"][
                             _actor(
                                 row.get("decided_by"),
@@ -228,7 +243,7 @@ def summarize_model_participation(events: Iterable[Any]) -> dict[str, Any]:
             if not isinstance(row, Mapping):
                 continue
             claim_id = str(row.get("claim_id") or "")
-            if not claim_id.startswith("obligation:"):
+            if not claim_id.startswith("obligation:") or _is_lifecycle_supersession(row):
                 continue
             authors_by_obligation.setdefault(claim_id, []).append(
                 _actor(
