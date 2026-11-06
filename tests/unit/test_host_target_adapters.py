@@ -151,6 +151,52 @@ def test_judge_canonicalization_enforces_evidence_shapes_even_without_singular_s
     assert rows[0]["status"] == "accepted"
 
 
+def test_coverage_review_is_not_forced_to_reread_frozen_stage1_artifacts(
+    tmp_path: Path,
+) -> None:
+    artifact = tmp_path / "stage1-httpx.json"
+    content = b'{"url":"http://target.test/","status":200}\n'
+    artifact.write_bytes(content)
+    evidence_id = "evidence_stage1_httpx"
+    record = {
+        "evidence_id": evidence_id,
+        "artifact_uri": str(artifact),
+        "artifact_hash": "sha256:" + hashlib.sha256(content).hexdigest(),
+        "agent_read": False,
+    }
+    state = _state(
+        evidence_index={evidence_id: record},
+        obligations={
+            "obligation:target_review": {
+                "id": "obligation:target_review",
+                "status": "pending",
+                "claim_kind": "coverage",
+                "claim_class": "target_review",
+                "target": "http://target.test/",
+            }
+        },
+    )
+    verdict = {
+        "obligation_id": "obligation:target_review",
+        "status": "accepted",
+        "claim_kind": "coverage",
+        "target": "http://target.test/",
+        "evidence_refs": [evidence_id],
+        "evidence_shape": "other:coverage_inventory",
+        "reason": "The supplied reconnaissance facts review the target surface.",
+        "self_review": {
+            "counter_hypothesis": "The reconnaissance snapshot is stale.",
+            "ruled_out": True,
+        },
+    }
+
+    rows, _report = ControlPlaneEvidenceVerifier(
+        read_bytes=lambda _uri: content
+    )((verdict,), state)
+
+    assert rows[0]["status"] == "accepted"
+
+
 def test_tool_gateway_adapter_fails_closed_when_evidence_has_no_record() -> None:
     class BrokenGateway:
         def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:

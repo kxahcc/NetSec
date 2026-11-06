@@ -179,6 +179,68 @@ class ControlPlaneEvidenceVerifier:
                 if bool(record.get("agent_read"))
             ),
         )
+        # Coverage/objective claims summarize the supplied reconnaissance ledger;
+        # they do not assert a new target-side effect.  Stage-1 evidence was read
+        # by the recon session and is frozen by the handoff, so requiring the Host
+        # session to re-open every attached artifact produced endless
+        # ``artifact_not_read`` repairs for target_review.  Finding claims keep the
+        # read gate in full.  Record integrity and target binding still apply.
+        coverage_ids = {
+            str(
+                item.get("obligation_id")
+                or item.get("obligation_ref")
+                or item.get("claim_id")
+                or ""
+            ).strip()
+            for item in verdicts
+            if isinstance(item, Mapping)
+            and str(item.get("claim_kind") or "").strip().lower() == "coverage"
+            and str(item.get("status") or item.get("verdict") or "").strip().lower()
+            in {"accepted", "confirmed", "validated"}
+        }
+        coverage_ids.discard("")
+        if coverage_ids:
+            coverage_input = tuple(
+                item
+                for item in verdicts
+                if isinstance(item, Mapping)
+                and str(
+                    item.get("obligation_id")
+                    or item.get("obligation_ref")
+                    or item.get("claim_id")
+                    or ""
+                ).strip()
+                in coverage_ids
+            )
+            coverage_verified, _coverage_report = verify_judgements(
+                coverage_input,
+                index,
+                read_bytes=self.read_bytes,
+                read_evidence_ids=None,
+            )
+            replacement = {
+                str(
+                    item.get("obligation_id")
+                    or item.get("obligation_ref")
+                    or item.get("claim_id")
+                    or ""
+                ).strip(): dict(item)
+                for item in coverage_verified
+                if isinstance(item, Mapping)
+            }
+            verified = tuple(
+                replacement.get(
+                    str(
+                        item.get("obligation_id")
+                        or item.get("obligation_ref")
+                        or item.get("claim_id")
+                        or ""
+                    ).strip(),
+                    item,
+                )
+                for item in verified
+                if isinstance(item, Mapping)
+            )
         evidence_targets = {
             evidence_id: str(
                 record.get("target")
