@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from netsec_v2_contracts.class_names import canonical_class_name
+from netsec_v2_contracts.input_semantics import context_only_input_reason
 
 from .claim_sources import SOURCE_KINDS as _CLAIM_SOURCE_KINDS
 from .claim_sources import source_kinds_used_by_tools
@@ -143,6 +144,7 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
     except Exception:  # noqa: BLE001 - guidance must never block a node
         return {}
     input_points: list[dict[str, Any]] = []
+    context_only_inputs: list[dict[str, Any]] = []
     seen_inputs: set[tuple[str, str, str, str]] = set()
     discovered_endpoints: dict[str, dict[str, Any]] = {}
     visited_endpoints: set[str] = set()
@@ -165,15 +167,26 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         if key in seen_inputs:
             return
         seen_inputs.add(key)
-        input_points.append(
-            {
-                **dict(item),
-                "endpoint": key[0],
-                "method": key[1],
-                "location": key[2],
-                "name": key[3],
-            }
-        )
+        normalized = {
+            **dict(item),
+            "endpoint": key[0],
+            "method": key[1],
+            "location": key[2],
+            "name": key[3],
+        }
+        reason = context_only_input_reason(normalized)
+        if reason:
+            context_only_inputs.append(
+                {
+                    "endpoint": key[0],
+                    "method": key[1],
+                    "location": key[2],
+                    "name": key[3],
+                    "basis": reason,
+                }
+            )
+            return
+        input_points.append(normalized)
 
     for event in events:
         event_type = str(getattr(event, "event_type", "") or "")
@@ -418,6 +431,8 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             "收窄必须写出观察事实（如无回显/无 sink/认证态一致），否则视为未判读。"
         ),
         "input_point_count": len(input_points),
+        "context_only_input_units": context_only_inputs[:40],
+        "context_only_input_count": len(context_only_inputs),
         "discovered_endpoint_count": len(discovered_endpoints),
         "visited_endpoint_count": len(visited_endpoints),
         "reviewed_endpoint_count": len(reviewed_endpoint_keys),

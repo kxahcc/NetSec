@@ -23,6 +23,8 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import parse_qsl, urlparse
 
+from netsec_v2_contracts.input_semantics import context_only_input_reason
+
 INPUT_COVERAGE_SCHEMA_VERSION = "netsec.input_coverage/1"
 
 MAX_LISTED = 60
@@ -62,15 +64,15 @@ def _endpoint_of(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
 
 
-def _pairs(url: str) -> list[tuple[str, str]]:
-    """(endpoint, param) pairs of one URL, with the observed value."""
+def _pairs(url: str) -> list[tuple[str, str, str]]:
+    """(endpoint, param, observed value) triples of one URL."""
 
     endpoint = _endpoint_of(url)
     if not endpoint:
         return []
     return [
-        (endpoint, name)
-        for name, _value in parse_qsl(urlparse(url).query, keep_blank_values=True)
+        (endpoint, name, value)
+        for name, value in parse_qsl(urlparse(url).query, keep_blank_values=True)
         if name and name.casefold() not in _PASSIVE_INPUT_NAMES
     ]
 
@@ -96,6 +98,7 @@ def build_input_coverage(
     discovered: dict[tuple[str, str, str, str], str] = {}
     tested: dict[tuple[str, str, str, str], str] = {}
     tested_evidence: dict[tuple[str, str, str, str], tuple[str, ...]] = {}
+    context_only: dict[tuple[str, str, str, str], dict[str, str]] = {}
     for event in events:
         event_type = str(
             getattr(event, "event_type", None)
@@ -117,8 +120,20 @@ def build_input_coverage(
             "agent_runtime.capability_probe_executed",
         }
         for url in _iter_urls(body):
-            for endpoint, param in _pairs(url):
+            for endpoint, param, sample in _pairs(url):
                 key = (endpoint, "GET", "query", param)
+                reason = context_only_input_reason(
+                    {"endpoint": endpoint, "location": "query", "name": param, "sample": sample}
+                )
+                if reason:
+                    context_only[key] = {
+                        "endpoint": endpoint,
+                        "method": "GET",
+                        "location": "query",
+                        "param": param,
+                        "basis": reason,
+                    }
+                    continue
                 discovered.setdefault(key, url)
                 if is_request:
                     tested[key] = url
@@ -145,8 +160,25 @@ def build_input_coverage(
                 }:
                     continue
                 for url in _iter_urls(result.get("request_arguments") or {}):
-                    for endpoint, param in _pairs(url):
+                    for endpoint, param, sample in _pairs(url):
                         key = (endpoint, "GET", "query", param)
+                        reason = context_only_input_reason(
+                            {
+                                "endpoint": endpoint,
+                                "location": "query",
+                                "name": param,
+                                "sample": sample,
+                            }
+                        )
+                        if reason:
+                            context_only[key] = {
+                                "endpoint": endpoint,
+                                "method": "GET",
+                                "location": "query",
+                                "param": param,
+                                "basis": reason,
+                            }
+                            continue
                         discovered.setdefault(key, url)
                         tested[key] = url
                         tested_evidence[key] = tuple(
@@ -245,8 +277,21 @@ def build_input_coverage(
                             tested[candidate] = discovered[candidate]
                             tested_evidence[candidate] = evidence_refs
     for url in extra_urls:
-        for endpoint, param in _pairs(str(url)):
-            discovered.setdefault((endpoint, "GET", "query", param), str(url))
+        for endpoint, param, sample in _pairs(str(url)):
+            key = (endpoint, "GET", "query", param)
+            reason = context_only_input_reason(
+                {"endpoint": endpoint, "location": "query", "name": param, "sample": sample}
+            )
+            if reason:
+                context_only[key] = {
+                    "endpoint": endpoint,
+                    "method": "GET",
+                    "location": "query",
+                    "param": param,
+                    "basis": reason,
+                }
+                continue
+            discovered.setdefault(key, str(url))
     for item in extra_inputs:
         endpoint = str(item.get("endpoint") or "")
         name = str(item.get("name") or "")
@@ -258,6 +303,16 @@ def build_input_coverage(
             str(item.get("location") or "query"),
             name,
         )
+        reason = context_only_input_reason(item)
+        if reason:
+            context_only[key] = {
+                "endpoint": endpoint,
+                "method": key[1],
+                "location": key[2],
+                "param": name,
+                "basis": reason,
+            }
+            continue
         discovered.setdefault(key, str(item.get("source_ref") or ""))
         if key in tested:
             continue
@@ -318,6 +373,9 @@ def build_input_coverage(
         "discovered_count": len(discovered),
         "tested_count": len(discovered.keys() & tested.keys()),
         "untested_count": len(untested),
+        "context_only_input_count": len(context_only),
+        "context_only": list(context_only.values())[:MAX_LISTED],
+        "context_only_truncated": max(0, len(context_only) - MAX_LISTED),
         "discovered": discovered_rows,
         "discovered_truncated": max(0, len(discovered) - MAX_LISTED),
         "untested": rows,

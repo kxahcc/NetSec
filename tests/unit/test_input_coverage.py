@@ -103,6 +103,53 @@ def test_form_inputs_join_the_same_inventory() -> None:
     assert untested["body"]["method"] == "POST"
 
 
+def test_structural_form_controls_do_not_become_untested_vulnerability_inputs() -> None:
+    coverage = build_input_coverage(
+        (),
+        extra_inputs=[
+            {
+                "endpoint": "http://h/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "user_token",
+                "declared_type": "hidden",
+            },
+            {
+                "endpoint": "http://h/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "submit",
+                "declared_type": "submit",
+            },
+            {
+                "endpoint": "http://h/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "username",
+                "declared_type": "text",
+            },
+        ],
+    )
+
+    assert coverage["discovered_count"] == 1
+    assert coverage["untested_count"] == 1
+    assert coverage["untested"][0]["param"] == "username"
+    assert coverage["context_only_input_count"] == 2
+    assert {row["param"] for row in coverage["context_only"]} == {"user_token", "submit"}
+
+
+def test_query_controls_are_reported_as_context_instead_of_proof_debt() -> None:
+    coverage = build_input_coverage(
+        (),
+        extra_urls=["http://h/admin/?c=D%3BO%3DA&security=low&id=1"],
+    )
+
+    assert coverage["discovered_count"] == 1
+    assert coverage["untested"][0]["param"] == "id"
+    assert coverage["context_only_input_count"] == 2
+    assert {row["param"] for row in coverage["context_only"]} == {"c", "security"}
+
+
 def test_recorded_input_points_are_read_from_events() -> None:
     """What Stage 1 recorded as ``input_points`` must flow into the read model
     without a second wiring step (design review 03 §4.2)."""

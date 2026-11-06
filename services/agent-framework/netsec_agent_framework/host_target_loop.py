@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
 from netsec_v2_contracts.class_names import canonical_class_name
+from netsec_v2_contracts.input_semantics import context_only_input_reason
 from pydantic import BaseModel, Field
 
 from .graph_consistency import ensure_graph_spec_valid
@@ -2544,6 +2545,147 @@ def _merge_capability_result(
         )
 
 
+_MEMORY_KIND_ALIASES = {
+    "instruction": "operator_instruction",
+    "user_instruction": "operator_instruction",
+    "fact": "durable_fact",
+    "target_fact": "durable_fact",
+    "failure": "failed_attempt",
+}
+
+
+def _memory_identity(row: Mapping[str, Any]) -> str:
+    explicit = str(
+        row.get("memory_id") or row.get("id") or row.get("key") or ""
+    ).strip()
+    if explicit:
+        return explicit
+    kind = str(row.get("kind") or "").strip().casefold()
+    kind = _MEMORY_KIND_ALIASES.get(kind, kind)
+    material = "\0".join(
+        (
+            kind,
+            str(
+                row.get("summary")
+                or row.get("fact")
+                or row.get("value")
+                or row.get("text")
+                or row.get("instruction")
+                or ""
+            ).strip().casefold(),
+        )
+    )
+    return f"memory:{hashlib.sha256(material.encode('utf-8')).hexdigest()[:16]}"
+
+
+def _normalize_memory_update(
+    row: Mapping[str, Any],
+    *,
+    turn_index: int,
+) -> dict[str, Any] | None:
+    kind = str(row.get("kind") or row.get("memory_type") or "note").strip().lower()
+    kind = _MEMORY_KIND_ALIASES.get(kind, kind or "note")
+    summary = str(
+        row.get("summary")
+        or row.get("fact")
+        or row.get("value")
+        or row.get("text")
+        or row.get("instruction")
+        or ""
+    ).strip()
+    if not summary:
+        return None
+    normalized: dict[str, Any] = {
+        "memory_id": _memory_identity({**dict(row), "kind": kind, "summary": summary}),
+        "kind": kind[:80],
+        "summary": _bounded_text(redact_secrets(summary), limit=1_200),
+        "evidence_refs": _string_values(
+            row.get("evidence_refs") or row.get("evidence_ref")
+        )[:12],
+        "obligation_id": _bounded_text(
+            str(row.get("obligation_id") or row.get("claim_id") or ""),
+            limit=240,
+        ),
+        "target": _bounded_text(str(row.get("target") or ""), limit=500),
+        "class": _bounded_text(
+            str(row.get("class") or row.get("claim_class") or ""), limit=100
+        ),
+        "reason": _bounded_text(str(row.get("reason") or ""), limit=600),
+        "first_seen_turn": _non_negative_int(
+            row.get("first_seen_turn") or turn_index
+        ),
+        "last_seen_turn": _non_negative_int(turn_index),
+        "reinforcement_count": max(1, _non_negative_int(row.get("reinforcement_count") or 1)),
+    }
+    return normalized
+
+
+def _merge_memory_update(
+    state: HostTargetLoopState,
+    row: Mapping[str, Any],
+) -> None:
+    normalized = _normalize_memory_update(row, turn_index=state.turn_index)
+    if normalized is None:
+        return
+    memory_id = str(normalized["memory_id"])
+    for index, existing in enumerate(state.memory):
+        if not isinstance(existing, Mapping) or _memory_identity(existing) != memory_id:
+            continue
+        prior = dict(existing)
+        state.memory[index] = {
+            **prior,
+            **normalized,
+            "first_seen_turn": _non_negative_int(
+                prior.get("first_seen_turn") or normalized["first_seen_turn"]
+            ),
+            "reinforcement_count": _non_negative_int(
+                prior.get("reinforcement_count")
+            )
+            + 1,
+        }
+        return
+    state.memory.append(normalized)
+
+
+def _trim_memory_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep durable instructions/facts before ephemeral bookkeeping."""
+
+    if len(rows) <= _MAX_MEMORY_ITEMS:
+        return rows
+    priority = {
+        "operator_instruction": 0,
+        "durable_fact": 1,
+        "failed_attempt": 2,
+    }
+    indexed = list(enumerate(rows))
+    protected = [
+        item
+        for item in indexed
+        if priority.get(str(item[1].get("kind") or "").strip().lower()) is not None
+    ]
+    # Instructions are smallest and most important; if the protected tier
+    # itself exceeds the cap, retain the newest rows in each tier.
+    protected.sort(
+        key=lambda item: (
+            priority[str(item[1].get("kind") or "").strip().lower()],
+            -_non_negative_int(item[1].get("last_seen_turn")),
+            -item[0],
+        )
+    )
+    selected = protected[:_MAX_MEMORY_ITEMS]
+    selected_ids = {item[0] for item in selected}
+    remaining = _MAX_MEMORY_ITEMS - len(selected)
+    if remaining:
+        selected.extend(
+            item
+            for item in reversed(indexed)
+            if item[0] not in selected_ids
+        )
+        selected = selected[:_MAX_MEMORY_ITEMS]
+    selected.sort(key=lambda item: item[0])
+    return [dict(row) for _index, row in selected]
+
+
 def _result_payload_mapping(result: Mapping[str, Any]) -> dict[str, Any]:
     payload = result.get("payload")
     if isinstance(payload, str):
@@ -2596,6 +2738,13 @@ def _merge_tool_shortlist(
                 "tool_id": discovered_id,
                 "purpose": _bounded_text(raw.get("purpose") or raw.get("title") or "", limit=240),
                 "tool_group": _bounded_text(raw.get("tool_group") or "", limit=100),
+                "source": _bounded_text(
+                    raw.get("source")
+                    or raw.get("tool_source")
+                    or raw.get("tool_group")
+                    or "",
+                    limit=100,
+                ),
                 "risk_level": _bounded_text(raw.get("risk_level") or "", limit=60),
                 "capabilities": _string_values(raw.get("capabilities"))[:12],
                 "preconditions": _string_values(raw.get("preconditions"))[:8],
@@ -2671,6 +2820,7 @@ def _merge_subagent_result(
             "status": str(payload.get("status") or "running"),
             "result": {},
             "evidence_refs": [],
+            "result_consumed": False,
         }
         return
     if tool_id == "agent_send_message":
@@ -2692,7 +2842,15 @@ def _merge_subagent_result(
     if tool_id == "agent_wait":
         for message in payload.get("messages") or ():
             if isinstance(message, Mapping):
-                state.subagent_messages.append(dict(message))
+                row = dict(message)
+                state.subagent_messages.append(row)
+                agent_id = str(
+                    row.get("agent_id") or row.get("from_agent_id") or ""
+                ).strip()
+                child = state.subagents.get(agent_id)
+                if child is not None:
+                    child["result_consumed"] = True
+                    child["result_consumed_turn"] = state.turn_index
         return
     if tool_id in {"agent_finish", "agent_stop"}:
         target = str(
@@ -3633,6 +3791,7 @@ def uncovered_candidate_inputs(
             or not target
             or parameter.casefold() in passive_parameters
             or claim_class in non_claim_classes
+            or context_only_input_reason(raw)
         ):
             continue
         key = _surface_key(target, method, parameter)
@@ -3890,6 +4049,9 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         for row in state.input_points
         if str(row.get("tool_id") or "").strip()
     )
+    context_only = context_only_input_units(state)
+    guidance["context_only_input_count"] = len(context_only)
+    guidance["context_only_units"] = context_only[:40]
 
     discovered = {
         _canonical_endpoint(row.get("endpoint")): dict(row)
@@ -3961,6 +4123,33 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
     }
 
 
+def context_only_input_units(
+    state: HostTargetLoopState,
+) -> list[dict[str, Any]]:
+    """Observed controls that are context, not vulnerability sinks."""
+
+    rows: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for raw in state.input_points:
+        if not isinstance(raw, Mapping):
+            continue
+        normalized = _normalize_input_point(raw)
+        if normalized is None:
+            continue
+        reason = context_only_input_reason(normalized)
+        if not reason:
+            continue
+        key = _input_unit_key(normalized)
+        rows[key] = {
+            "endpoint": key[0],
+            "method": key[1],
+            "location": key[2],
+            "name": key[3],
+            "declared_type": str(normalized.get("declared_type") or ""),
+            "basis": reason,
+        }
+    return list(rows.values())
+
+
 def unreviewed_applicability_units(
     state: HostTargetLoopState,
 ) -> list[dict[str, Any]]:
@@ -3979,6 +4168,8 @@ def unreviewed_applicability_units(
     reviewed = _reviewed_applicability_keys(state.applicability_records)
     unresolved: list[dict[str, Any]] = []
     for key, row in inventory.items():
+        if context_only_input_reason(row):
+            continue
         if key not in reviewed:
             unresolved.append(
                 {
@@ -4359,8 +4550,8 @@ def validate_agent_decision_turn(
                 ),
             }
     for row in memory_updates:
-        if isinstance(row, dict):
-            update.memory.append(dict(row))
+        if isinstance(row, Mapping):
+            _merge_memory_update(update, row)
     # Discovery is bookkeeping, not a vulnerability verdict.  A tool result can
     # already carry this inventory deterministically; the model may add
     # structured surfaces it inferred from JS, API schemas or prose that the
@@ -4509,7 +4700,7 @@ def validate_agent_decision_turn(
             }
         )
     update.hypotheses = update.hypotheses[-_MAX_HYPOTHESES:]
-    update.memory = update.memory[-_MAX_MEMORY_ITEMS:]
+    update.memory = _trim_memory_rows(update.memory)
     update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
 
     if decision == "execute_tools":

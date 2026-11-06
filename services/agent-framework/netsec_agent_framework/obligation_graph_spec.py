@@ -173,7 +173,10 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             title="Prove: work one obligation to a conclusion",
             kind="host_pentest_worker",
             agent_role="host_pentest",
-            netsec_service="agent.core.orchestrator",
+            # The active implementation is the persistent Host target loop
+            # composed by the control-plane worker, not the retired legacy
+            # CLI/workbench path.
+            netsec_service="netsec_control_plane.host_target_worker",
             owns_tools=True,
             owns_attack_tools=True,
             state_reads=("current_obligation_id", "obligation_ledger", "budget"),

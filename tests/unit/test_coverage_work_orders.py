@@ -155,6 +155,35 @@ def test_context_classes_never_become_proof_requirements() -> None:
     assert guidance["coverage_requirements"] == []
 
 
+def test_structural_controls_are_not_counted_as_unreviewed_input_work() -> None:
+    guidance = coverage_gap_guidance(
+        [
+            _surface_event(
+                {
+                    "endpoint": "http://h/login.php",
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "user_token",
+                    "declared_type": "hidden",
+                },
+                {
+                    "endpoint": "http://h/login.php",
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "username",
+                    "declared_type": "text",
+                },
+            )
+        ]
+    )
+
+    assert guidance["input_point_count"] == 1
+    assert guidance["unreviewed_unit_count"] == 1
+    assert guidance["unreviewed_units"][0]["name"] == "username"
+    assert guidance["context_only_input_count"] == 1
+    assert guidance["context_only_input_units"][0]["name"] == "user_token"
+
+
 def test_the_sources_say_which_ones_this_run_actually_used() -> None:
     events = [
         _surface_event(*INPUT_POINTS),

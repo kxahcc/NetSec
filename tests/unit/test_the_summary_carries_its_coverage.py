@@ -32,16 +32,22 @@ def test_the_summary_names_the_endpoints_and_classes_it_did_not_reach() -> None:
     }
 
     zh = _summary(language="zh-CN", coverage=coverage)
-    assert "覆盖读数" in zh and "5 个未被请求" in zh and "12 个漏洞类别中有 5 个" in zh
+    assert "覆盖读数" in zh
+    assert "5 个既未请求也未完成带依据的 surface review" in zh
+    assert "12 个结构建议类别中有 5 个" in zh
+    assert "不是强制类别矩阵" in zh
 
     en = _summary(language="en-US", coverage=coverage)
-    assert "Coverage:" in en and "5 discovered endpoint(s) were never requested" in en
-    assert "5 of 12 vulnerability class(es)" in en
+    assert "Coverage:" in en
+    assert "5 discovered endpoint(s) were neither requested" in en
+    assert "5 of 12 structural class suggestion(s)" in en
+    assert "not a mandatory class matrix" in en
 
 
 def test_a_complete_run_says_zero_instead_of_staying_silent() -> None:
     text = _summary(language="zh-CN", coverage={})
-    assert "覆盖读数" in text and "0 个未被请求" in text
+    assert "覆盖读数" in text
+    assert "0 个既未请求也未完成带依据的 surface review" in text
 
 
 def test_the_report_really_passes_its_coverage_to_the_summary() -> None:

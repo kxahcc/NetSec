@@ -20,6 +20,11 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
+from netsec_v2_contracts.input_semantics import (
+    context_only_input_reason,
+    is_context_only_input,
+)
+
 from .class_vocabulary import class_alias
 
 CLASS_COVERAGE_SCHEMA_VERSION = "netsec.class_coverage/1"
@@ -79,6 +84,7 @@ def build_class_coverage(
     """
 
     units: dict[str, set[tuple[str, str, str, str]]] = {}
+    context_only: set[tuple[str, str, str, str]] = set()
     for row in inputs:
         location = str(row.get("location") or "").strip().lower()
         unit = (
@@ -88,6 +94,9 @@ def build_class_coverage(
             str(row.get("name") or ""),
         )
         if not unit[0] or not unit[3]:
+            continue
+        if is_context_only_input(row):
+            context_only.add(unit)
             continue
         for class_name in classes_for_input(location):
             units.setdefault(class_name, set()).add(unit)
@@ -111,9 +120,11 @@ def build_class_coverage(
         },
         "unit_count": sum(len(members) for members in units.values()),
         "class_count": len(units),
+        "context_only_input_count": len(context_only),
         "note": (
             "floor only: model hypotheses may add further class/unit pairs; "
-            "the numerator comes from the judgement ledger"
+            "the numerator comes from the judgement ledger; structural controls "
+            "remain context, not class/input obligations"
         ),
     }
 
@@ -134,6 +145,7 @@ def class_unit_map(
 
     rows: dict[str, list[dict[str, str]]] = {}
     seen: dict[str, set[tuple[str, str, str, str]]] = {}
+    context_only: set[tuple[str, str, str, str]] = set()
     for row in inputs:
         location = str(row.get("location") or "").strip().lower()
         endpoint = str(row.get("endpoint") or "").strip()
@@ -141,6 +153,9 @@ def class_unit_map(
         if not endpoint or not name:
             continue
         unit = (endpoint, str(row.get("method") or "GET").upper(), location, name)
+        if context_only_input_reason(row):
+            context_only.add(unit)
+            continue
         for class_name in classes_for_input(location):
             members = seen.setdefault(class_name, set())
             if unit in members or len(rows.get(class_name, ())) >= max(1, per_class_limit):
@@ -167,6 +182,9 @@ def class_unit_map(
             rows.setdefault(class_name, []).append(
                 {"endpoint": unit[0][:200], "method": unit[1], "location": unit[2], "name": unit[3][:80]}
             )
+    # This map feeds work orders, so it follows the same boundary as the
+    # coverage count. Controls remain available through the context-only
+    # reading instead of becoming proof work.
     return rows
 
 

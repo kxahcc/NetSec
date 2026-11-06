@@ -60,6 +60,10 @@ def test_product_services_do_not_import_the_legacy_orchestrator() -> None:
                 break
 
     assert offenders == []
+    graph_spec = _source(
+        "services/agent-framework/netsec_agent_framework/obligation_graph_spec.py"
+    )
+    assert "agent.core.orchestrator" not in graph_spec
 
 
 
@@ -139,3 +143,13 @@ def test_legacy_agent_cli_runtime_is_fail_closed() -> None:
     assert "NETSEC_ALLOW_LEGACY_AGENT_RUNTIME" in cli
     assert "_legacy_runtime_execution_requested" in cli
     assert "return 2" in cli
+
+
+def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
+    daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
+    app = _source("services/api/netsec_control_plane/app.py")
+
+    assert "if not _is_retired_host_stage_task(row)" in daemon
+    assert "completed_host_graph" not in daemon
+    assert "_continue_idle_host_graph(advance_client" not in daemon
+    assert "legacy_host_stage_graph_retired" in app

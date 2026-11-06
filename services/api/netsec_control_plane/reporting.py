@@ -1316,12 +1316,23 @@ def build_engagement_report(
     # complete.
     metrics["endpoint_discovered_count"] = endpoint_coverage["discovered_count"]
     metrics["endpoint_probed_count"] = endpoint_coverage["probed_count"]
+    metrics["endpoint_surface_reviewed_count"] = endpoint_coverage[
+        "surface_reviewed_count"
+    ]
+    metrics["endpoint_resolved_count"] = endpoint_coverage["resolved_count"]
     metrics["endpoint_unprobed_count"] = endpoint_coverage["unprobed_count"]
+    metrics["endpoint_unresolved_count"] = endpoint_coverage["unresolved_count"]
     metrics["input_discovered_count"] = _input_coverage["discovered_count"]
     metrics["input_tested_count"] = _input_coverage["tested_count"]
     metrics["input_untested_count"] = _input_coverage["untested_count"]
+    metrics["input_context_only_count"] = _input_coverage[
+        "context_only_input_count"
+    ]
     metrics["class_coverage_class_count"] = _class_coverage["class_count"]
     metrics["class_coverage_unit_count"] = _class_coverage["unit_count"]
+    metrics["class_context_only_input_count"] = _class_coverage[
+        "context_only_input_count"
+    ]
     metrics["class_coverage_without_any_claim"] = _class_coverage["classes_without_any_claim"]
     metrics["class_coverage_with_accepted_claim"] = _class_coverage["classes_with_accepted_claim"]
     # whether a login-walled surface was entered at all.  This is not
@@ -2074,16 +2085,24 @@ def _executive_summary(
     # never-requested endpoints opened with "0 open agent action(s)" and read as clean
     # (measured on the fourth acceptance run, 2026-09-21).  These are readings, not prose --
     # the narrative itself is the report writer's job.
-    unprobed = int((coverage or {}).get("endpoint_unprobed_count") or 0)
+    unprobed = int(
+        (coverage or {}).get(
+            "endpoint_unresolved_count",
+            (coverage or {}).get("endpoint_unprobed_count") or 0,
+        )
+        or 0
+    )
     classes = int((coverage or {}).get("class_coverage_class_count") or 0)
     classes_without_claim = int((coverage or {}).get("class_coverage_without_any_claim") or 0)
     coverage_zh = (
-        f"覆盖读数：已发现端点中有 {unprobed} 个未被请求；"
-        f"{classes} 个漏洞类别中有 {classes_without_claim} 个没有任何声明。"
+        f"覆盖读数：已发现端点中有 {unprobed} 个既未请求也未完成带依据的 surface review；"
+        f"{classes} 个结构建议类别中有 {classes_without_claim} 个没有声明"
+        "（这是探索提示，不是强制类别矩阵）。"
     )
     coverage_en = (
-        f"Coverage: {unprobed} discovered endpoint(s) were never requested; "
-        f"{classes_without_claim} of {classes} vulnerability class(es) carry no claim at all."
+        f"Coverage: {unprobed} discovered endpoint(s) were neither requested nor closed by an evidence-backed surface review; "
+        f"{classes_without_claim} of {classes} structural class suggestion(s) carry no claim "
+        "(advisory exploration, not a mandatory class matrix)."
     )
     if response_language == "zh-CN":
         phase_label = _zh_flow_phase(str(flow.get("current_phase") or "unknown"))

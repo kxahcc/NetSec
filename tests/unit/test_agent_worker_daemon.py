@@ -1326,7 +1326,7 @@ def test_projection_daemon_polls_without_execution_side_effects() -> None:
     assert state["has_ready"] is False
 
 
-def test_embedded_worker_defaults_to_single_released_task_and_consumes_then_releases_one_host_node() -> None:
+def test_embedded_worker_does_not_continue_a_retired_host_stage_graph() -> None:
     config_path = _runtime_config_path(1, 1)
     daemon = AgentWorkerDaemon(
         AgentWorkerDaemonConfig(
@@ -1366,11 +1366,10 @@ def test_embedded_worker_defaults_to_single_released_task_and_consumes_then_rele
         tasks=(SimpleNamespace(task_id="host-task", host_run_id="host-run", mission_id="", conversation_id="", graph_run_id=""),),
     )
 
-    assert len(calls) == 1
-    assert calls[0][1]["max_nodes"] == 2
+    assert calls == []
 
 
-def test_embedded_worker_continues_global_graph_after_host_graph_completes() -> None:
+def test_embedded_worker_continues_the_global_graph_but_not_a_retired_host_graph() -> None:
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
     calls: list[tuple[str, dict[str, object]]] = []
 
@@ -1383,7 +1382,10 @@ def test_embedded_worker_continues_global_graph_after_host_graph_completes() -> 
                         "task_id": "host-terminal-task",
                         "host_run_id": "host-run",
                         "status": "completed",
-                        "metadata": {"host_stage_node": "host_report_recovery"},
+                        "metadata": {
+                            "source": "agent_framework_service_handler",
+                            "graph_node_id": "decide",
+                        },
                     }
                 ]
             }
@@ -1400,12 +1402,11 @@ def test_embedded_worker_continues_global_graph_after_host_graph_completes() -> 
         tasks=(SimpleNamespace(task_id="host-terminal-task", host_run_id="host-run"),),
     )
 
-    assert len(calls) == 2
-    assert calls[0][0].endswith("/host-runs/host-run/agent-framework:run")
-    assert calls[1][0].endswith("/agent-framework/graph:run")
+    assert len(calls) == 1
+    assert calls[0][0].endswith("/agent-framework/graph:run")
 
 
-def test_host_graph_continuation_uses_budgeted_http_without_retry() -> None:
+def test_retired_host_graph_continuation_makes_no_http_call() -> None:
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
     calls: list[tuple[str, dict[str, object], int, int]] = []
 
@@ -1440,11 +1441,7 @@ def test_host_graph_continuation_uses_budgeted_http_without_retry() -> None:
         tasks=(SimpleNamespace(task_id="host-task", host_run_id="host-run"),),
     )
 
-    assert len(calls) == 1
-    path, _payload, timeout_seconds, max_retries = calls[0]
-    assert path.endswith("/host-runs/host-run/agent-framework:run")
-    assert timeout_seconds == daemon.config.graph_advance_timeout_seconds
-    assert max_retries == 0
+    assert calls == []
 
 
 def test_host_graph_continuation_timeout_does_not_abort_engagement_poll() -> None:

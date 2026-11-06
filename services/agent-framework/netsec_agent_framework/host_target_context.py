@@ -13,7 +13,9 @@ from pydantic import BaseModel, Field
 from .host_target_loop import (
     HostTargetLoopState,
     _compact_verdicts,
+    _memory_identity,
     _string_values,
+    context_only_input_units,
     provider_tool_calls,
     tool_result_summary,
     uncovered_candidate_inputs,
@@ -41,11 +43,21 @@ _SYSTEM_POLICY = (
     "instead of continuing open-ended reconnaissance. Do not re-read an artifact or "
     "repeat an equivalent probe when its evidence is already present in state; a second "
     "read needs a specific missing field and a different extraction mode. "
-    "Before designing an unfamiliar or specialized test, use tool_search to locate the "
-    "Skill and Knowledge capabilities, inspect their schemas with tool_detail, and call "
-    "the chosen resource through tool_call. Knowledge is methodology or vulnerability "
-    "context, never target proof. Loaded skill guidance remains in context.loaded_skills; "
+    "Before designing an unfamiliar or specialized test, use the resident skill_search/"
+    "skill_suggest/skill_chain tools to find methodology and knowledge_search for reference "
+    "context; use tool_search for target execution capabilities, tool_detail for the chosen "
+    "schema, and tool_call to invoke it. Knowledge is methodology or vulnerability context, "
+    "never target proof. Loaded skill guidance remains in context.loaded_skills; "
     "use it while active and unload procedures that no longer apply. "
+    "If a generic probe is insufficient or a second attempt would reuse the same mechanism, "
+    "query skill_search and knowledge_search before repeating it; cite the material source kinds "
+    "in source_usage only when the loaded guidance actually shaped the hypothesis or test. "
+    "Delegate with agent_spawn only when an independent obligation needs separate "
+    "attention, different capabilities, or a context budget that this parent session "
+    "cannot reasonably carry; bind the child to an obligation and consume its result "
+    "through the parent ledger. Use agent_send_message for a concrete correction or missing "
+    "evidence request, agent_wait to collect a child result, and agent_stop when the child "
+    "can no longer contribute. Do not delegate trivial or purely sequential work. "
     "Candidate surfaces are inventory and context, not proof obligations; create a "
     "falsifiable vulnerability hypothesis before opening proof work. To do that, emit "
     "hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,"
@@ -113,13 +125,17 @@ _SYSTEM_POLICY = (
     "cwe, cvss, and repro when supported by the evidence. Do not invent severity or impact: "
     "state them exactly at the depth the cited bytes prove. "
     "Treat coverage_gaps as the target's current structural coverage ledger. Before finish, "
-    "every input unit in coverage_gaps.unreviewed_units needs one applicability record, every "
+    "every proof-relevant input unit in coverage_gaps.unreviewed_units needs one applicability record; "
+    "context_only_input_units are already classified as structural context and do not need a vulnerability obligation. Every "
     "unvisited discovered endpoint needs a visit or surface review, and every entry in "
     "coverage_gaps.unresolved_coverage_requirements (or, when that derived field is absent, "
     "coverage_gaps.coverage_requirements) must either reach a Judge-owned verdict or be "
     "narrowed with an observed basis and reason. The untried_classes, "
     "samples, and work_orders arrays are optional reconnaissance suggestions, not a mandatory "
     "class/input Cartesian product. Do not re-record a unit that is already reviewed. In each applicability record, "
+    "context_only_input_units are structural controls observed in the page (tokens, submit "
+    "controls, sort keys, session preferences), not vulnerability obligations by themselves; "
+    "do not create a class obligation for one unless a concrete observed sink makes it relevant. "
     "`classes` is the list of applicable class codes; `narrowed` is a list of the exact class "
     "codes being removed (for example [\"ssti\",\"open_redirect\"]), never a boolean or prose. "
     "Coverage/applicability facts may be recorded while obligations remain open; those records "
@@ -151,6 +167,9 @@ _SYSTEM_POLICY = (
     '"surface_endpoint_updates":[],"surface_review_records":[],'
     '"applicability_records":[],'
     '"source_usage":[],"pending_gate":{}}. '
+    "Use memory_updates only for durable target facts, operator constraints, and failed attempts that should survive "
+    "transcript compaction. Item shape is {memory_id,kind,summary,evidence_refs,obligation_id,target,class,reason}; "
+    "reuse a memory_id to refine a fact instead of appending a duplicate, and do not store raw tool output or unverified guesses as facts. "
     "Use submit_claims only when every claim names an obligation and target-bound "
     "evidence. Finish only after every required obligation is terminal or when the "
     "platform has forced a budget stop. Finding claim item shape: "
@@ -512,7 +531,12 @@ def _provider_calls_from_decision_content(content: Any) -> list[dict[str, Any]]:
 
 
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
-    obligations = _obligation_context(state)
+    limits = _context_limits(state)
+    obligations = _obligation_context(
+        state,
+        open_window=limits["obligations"],
+        terminal_window=limits["terminal_obligations"],
+    )
     read_evidence_ids = {
         evidence_id
         for evidence_id, record in state.evidence_index.items()
@@ -521,13 +545,15 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     evidence_access_ids = list(
         dict.fromkeys(
             (
-                *[item for item in state.evidence_refs if item in read_evidence_ids][-4:],
-                *list(dict.fromkeys(state.evidence_refs))[-8:],
+                *[item for item in state.evidence_refs if item in read_evidence_ids][-max(2, limits["evidence"] // 2):],
+                *list(dict.fromkeys(state.evidence_refs))[-limits["evidence"]:],
             )
         )
-    )[-8:]
+    )[-limits["evidence"]:]
     unvisited_endpoints = unvisited_surface_endpoints(state)
+    context_only_inputs = context_only_input_units(state)
     derived_coverage_requirements = unresolved_coverage_requirements(state)
+    unreviewed_units = unreviewed_applicability_units(state)
     guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
     try:
         recorded_unvisited_count = int(guidance.get("unvisited_endpoint_count") or 0)
@@ -544,7 +570,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "open_hypotheses",
     ):
         if isinstance(coverage_context.get(key), list):
-            coverage_context[key] = coverage_context[key][:10]
+            coverage_context[key] = coverage_context[key][:limits["coverage"]]
     # The finish gate derives unresolved obligations from the latest
     # applicability records and Judge verdicts.  Keep that derived frontier in
     # the same model-visible ledger; showing only Stage-1's original
@@ -556,12 +582,28 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             "class": str(row.get("class") or ""),
             "basis": row.get("basis") or "",
         }
-        for row in derived_coverage_requirements[:10]
+        for row in derived_coverage_requirements[:limits["coverage"]]
         if isinstance(row, Mapping)
     ]
     coverage_context["unresolved_coverage_requirement_count"] = len(
         derived_coverage_requirements
     )
+    # Stage-1 guidance can predate the structural input classifier. Replace its
+    # stale "unreviewed" projection with the same live frontier used by finish.
+    # Otherwise the prompt says controls are context and still lists them as
+    # unfinished vulnerability obligations.
+    coverage_context["unreviewed_units"] = _bounded_json_value(
+        unreviewed_units[:limits["unreviewed"]],
+        max_string=200,
+        max_items=limits["unreviewed"],
+    )
+    coverage_context["unreviewed_unit_count"] = len(unreviewed_units)
+    coverage_context["context_only_input_units"] = _bounded_json_value(
+        context_only_inputs[:limits["unreviewed"]],
+        max_string=180,
+        max_items=limits["unreviewed"],
+    )
+    coverage_context["context_only_input_count"] = len(context_only_inputs)
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -569,23 +611,24 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "target_state": _target_state_context(
             state.target_state,
             turn_index=state.turn_index,
+            limits=limits,
         ),
         # Newest work products first.  Older hypotheses remain in durable state,
         # but repeating sixteen detailed rows every turn is not useful context.
         "hypotheses": _bounded_json_value(
-            list(reversed(state.hypotheses[-3:])),
-            max_string=180,
-            max_items=3,
+            list(reversed(state.hypotheses[-limits["hypotheses"]:])),
+            max_string=220,
+            max_items=limits["hypotheses"],
         ),
         "obligations": obligations["rows"],
         "open_obligation_ids": obligations["open_ids"],
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
-        "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:4],
+        "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:limits["candidate_inputs"]],
         "discovered_endpoints": _bounded_json_value(
-            unvisited_endpoints[:10],
+            unvisited_endpoints[:limits["endpoints"]],
             max_string=220,
-            max_items=10,
+            max_items=limits["endpoints"],
         ),
         "discovered_endpoint_count": len(state.discovered_endpoints),
         "visited_endpoint_count": len(set(state.visited_endpoints)),
@@ -594,39 +637,68 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             recorded_unvisited_count,
         ),
         "surface_review_records": _bounded_json_value(
-            state.surface_review_records[-3:],
+            state.surface_review_records[-limits["surface_reviews"]:],
             max_string=140,
-            max_items=3,
+            max_items=limits["surface_reviews"],
         ),
         "unreviewed_input_units": _bounded_json_value(
-            unreviewed_applicability_units(state)[:10],
+            unreviewed_units[:limits["unreviewed"]],
             max_string=200,
-            max_items=10,
+            max_items=limits["unreviewed"],
         ),
+        "context_only_input_units": _bounded_json_value(
+            context_only_inputs[:limits["unreviewed"]],
+            max_string=180,
+            max_items=limits["unreviewed"],
+        ),
+        "context_only_input_count": len(context_only_inputs),
         "input_point_count": len(state.input_points),
+        "proof_relevant_input_count": max(
+            0, len(state.input_points) - len(context_only_inputs)
+        ),
         "coverage_gaps": _bounded_json_value(
             coverage_context,
             # Settlement is explicitly batched. The model receives the next ten
             # exact keys; larger frontier sets continue on later record_state turns.
             max_string=200,
-            max_items=10,
+            max_items=limits["coverage"],
         ),
         "applicability_records": _bounded_json_value(
-            state.applicability_records[-2:],
-            max_string=140,
-            max_items=2,
+            state.applicability_records[-limits["applicability"]:],
+            max_string=160,
+            max_items=limits["applicability"],
         ),
         "obligation_window": obligations["window"],
-        "memory": _bounded_json_value(state.memory[-2:], max_string=130, max_items=2),
+        "memory": _bounded_json_value(
+            _memory_context_rows(state.memory, limit=limits["memory"]),
+            max_string=600,
+            max_items=limits["memory"],
+        ),
         "project_memory": _bounded_json_value(
-            state.project_memory[:2],
-            max_string=130,
-            max_items=2,
+            _recent_unique_rows(
+                state.project_memory,
+                limit=limits["project_memory"],
+                identity=lambda row: str(
+                    row.get("memory_id")
+                    or row.get("id")
+                    or row.get("section")
+                    or row.get("summary")
+                    or ""
+                ),
+            ),
+            max_string=600,
+            max_items=limits["project_memory"],
         ),
         "loaded_skills": _bounded_json_value(
-            list(state.loaded_skills.values())[-1:],
-            max_string=1_600,
-            max_items=8,
+            list(state.loaded_skills.values())[-limits["skills"]:],
+            # Skill guidance is durable equipment state, not disposable tool
+            # output. The loader already bounds it; applying a smaller bound
+            # here silently removed the procedure the model had selected.
+            max_string=6_000,
+            # ``max_items`` applies to mapping keys as well as the outer list;
+            # keep the loaded skill object complete rather than retaining only
+            # its first key (usually ``name``).
+            max_items=max(8, limits["skills"]),
         ),
         "capability_shortlist": _bounded_json_value(
             sorted(
@@ -636,21 +708,23 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                     -int(row.get("discovered_turn") or 0),
                     str(row.get("tool_id") or ""),
                 ),
-            )[:4],
+            )[:limits["capabilities"]],
             max_string=160,
-            max_items=6,
+            max_items=limits["capabilities"],
         ),
         "source_usage": _bounded_json_value(
-            state.source_usage[-2:],
-            max_string=140,
-            max_items=2,
+            state.source_usage[-limits["source_usage"]:],
+            max_string=160,
+            max_items=limits["source_usage"],
         ),
         "source_kinds": ["skill", "knowledge", "online_search", "external_mcp", "experience"],
+        "capability_attribution": _capability_attribution(state),
         "evidence_ref_count": len(set(state.evidence_refs)),
         "evidence_access": [
             {
                 "id": evidence_id,
                 "read": evidence_id in read_evidence_ids,
+                **_evidence_summary(state.evidence_index.get(evidence_id) or {}),
             }
             for evidence_id in evidence_access_ids
         ],
@@ -660,10 +734,10 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                 max_string=300,
                 max_items=12,
             )
-            for item in state.recent_results[-1:]
+            for item in state.recent_results[-limits["recent_results"]:]
         ],
         "judge_feedback": _bounded_json_value(
-            _compact_verdicts(tuple(state.judge_feedback[-2:])),
+            _compact_verdicts(tuple(state.judge_feedback[-limits["judge_feedback"]:])),
             max_string=300,
             max_items=8,
         ),
@@ -689,12 +763,12 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             ),
         },
         "subagents": _bounded_json_value(
-            list(state.subagents.values())[:4]
+            list(state.subagents.values())[:limits["subagents"]]
         ),
         "subagent_messages": _bounded_json_value(
-            state.subagent_messages[-3:],
+            state.subagent_messages[-limits["subagent_messages"]:],
             max_string=140,
-            max_items=3,
+            max_items=limits["subagent_messages"],
         ),
         "model_usage": state.model_usage,
         "budget": state.budget,
@@ -710,7 +784,278 @@ def _obligation_is_open(row: Mapping[str, Any]) -> bool:
     )
 
 
-def _obligation_context(state: HostTargetLoopState) -> dict[str, Any]:
+def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
+    """Scale the model-visible work set with the active context budget.
+
+    The old 128K contract kept only a few rows of each tier even after the
+    provider window grew to 1M.  These are still bounded slices, but they now
+    expose enough durable state for a long target session instead of forcing
+    the model to rediscover earlier hypotheses and evidence.
+    """
+
+    budget = max(
+        0,
+        int(
+            state.budget.get("context_budget_tokens")
+            or state.budget.get("max_context_tokens")
+            or 0
+        ),
+    )
+    scale = 6 if budget >= 700_000 else 3 if budget >= 300_000 else 2 if budget >= 150_000 else 1
+    return {
+        "observations": min(24, 2 * scale),
+        "candidate_surfaces": min(24, 2 * scale),
+        "excluded_surface_candidates": min(12, scale),
+        "prerequisite_context": min(12, scale),
+        "service_findings": min(12, scale),
+        "attack_paths": min(12, scale),
+        "obligations": min(48, 4 * scale),
+        "terminal_obligations": min(24, 2 * scale),
+        "evidence": min(64, 8 * scale),
+        "hypotheses": min(40, 3 * scale),
+        "candidate_inputs": min(32, 4 * scale),
+        "endpoints": min(48, 10 * scale),
+        "surface_reviews": min(32, 3 * scale),
+        "unreviewed": min(64, 10 * scale),
+        "coverage": min(48, 10 * scale),
+        "applicability": min(32, 2 * scale),
+        "memory": min(24, 2 * scale),
+        "project_memory": min(24, 2 * scale),
+        "skills": min(8, scale),
+        "capabilities": min(24, 4 * scale),
+        "source_usage": min(24, 2 * scale),
+        "recent_results": min(12, 2 * scale),
+        "judge_feedback": min(12, 2 * scale),
+        "subagents": min(16, 4 * scale),
+        "subagent_messages": min(24, 3 * scale),
+    }
+
+
+def _memory_context_rows(
+    rows: list[dict[str, Any]],
+    *,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Select durable memory by semantic value, then recency."""
+
+    if limit <= 0:
+        return []
+    priority = {
+        "operator_instruction": 0,
+        "durable_fact": 1,
+        "fact": 1,
+        "target_fact": 1,
+        "failed_attempt": 2,
+        "failure": 2,
+        "coverage_requirement": 3,
+    }
+    deduplicated: list[tuple[int, dict[str, Any]]] = []
+    positions: dict[str, int] = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            continue
+        identity = _memory_identity(row)
+        normalized = dict(row)
+        prior_position = positions.get(identity)
+        if prior_position is None:
+            positions[identity] = len(deduplicated)
+            deduplicated.append((index, normalized))
+        else:
+            _prior_index, prior = deduplicated[prior_position]
+            deduplicated[prior_position] = (
+                index,
+                {
+                    **prior,
+                    **normalized,
+                    "first_seen_turn": min(
+                        int(prior.get("first_seen_turn") or index),
+                        int(normalized.get("first_seen_turn") or index),
+                    ),
+                    "reinforcement_count": int(prior.get("reinforcement_count") or 0)
+                    + int(normalized.get("reinforcement_count") or 1),
+                },
+            )
+    indexed = deduplicated
+    indexed.sort(
+        key=lambda item: (
+            priority.get(str(item[1].get("kind") or "").lower(), 4),
+            -int(
+                item[1].get("last_seen_turn")
+                or item[1].get("first_seen_turn")
+                or item[0]
+            ),
+            -item[0],
+        )
+    )
+    selected = indexed[:limit]
+    selected.sort(key=lambda item: item[0])
+    return [dict(row) for _index, row in selected]
+
+
+def _capability_attribution(state: HostTargetLoopState) -> dict[str, Any]:
+    """Explain capability usage without treating zero calls as a healthy signal."""
+
+    claim_sources = {
+        str(source).strip().lower()
+        for row in state.source_usage
+        if isinstance(row, Mapping)
+        for source in (row.get("sources") or ())
+        if str(source).strip()
+    }
+    explicit_not_needed = sum(
+        1
+        for row in state.source_usage
+        if isinstance(row, Mapping) and str(row.get("no_source_reason") or "").strip()
+    )
+    searched_sources = set(state.source_tools_used)
+    shortlist = [row for row in state.tool_shortlist if isinstance(row, Mapping)]
+    mcp_candidates = [
+        row
+        for row in shortlist
+        if str(row.get("source") or "").lower() == "external_mcp"
+        or str(row.get("tool_id") or "").startswith("external_mcp:")
+    ]
+    mcp_used = [
+        row for row in mcp_candidates if int(row.get("used_count") or 0) > 0
+    ]
+    subagents = [
+        dict(row) for row in state.subagents.values() if isinstance(row, Mapping)
+    ]
+    subagent_terminal = sum(
+        1
+        for row in subagents
+        if str(row.get("status") or "").lower() in {"completed", "failed", "stopped"}
+    )
+    subagent_unconsumed = sum(
+        1
+        for row in subagents
+        if str(row.get("status") or "").lower() in {"completed", "failed", "stopped"}
+        and not bool(row.get("result_consumed"))
+    )
+
+    def _source_status(source: str, *, selected_count: int) -> str:
+        if source in claim_sources:
+            return "executed_and_consumed"
+        if selected_count and explicit_not_needed:
+            return "evaluated_not_needed"
+        if selected_count:
+            return "selected_but_not_consumed"
+        if source in searched_sources:
+            return "found_but_not_selected"
+        return "not_requested"
+
+    return {
+        "skill": {
+            "status": _source_status(
+                "skill", selected_count=len(state.loaded_skills)
+            ),
+            "searched": "skill" in searched_sources,
+            "selected_count": len(state.loaded_skills),
+            "claimed_source_count": sum(
+                1
+                for row in state.source_usage
+                if "skill" in [str(item).lower() for item in row.get("sources") or ()]
+            ),
+        },
+        "knowledge": {
+            "status": (
+                "executed_and_consumed"
+                if "knowledge" in claim_sources
+                else "executed_but_not_consumed"
+                if "knowledge" in searched_sources
+                else "not_requested"
+            ),
+            "searched": "knowledge" in searched_sources,
+            "claimed_source_count": sum(
+                1
+                for row in state.source_usage
+                if "knowledge"
+                in [str(item).lower() for item in row.get("sources") or ()]
+            ),
+        },
+        "external_mcp": {
+            "status": (
+                "executed_and_consumed"
+                if mcp_used and "external_mcp" in claim_sources
+                else "executed_but_not_consumed"
+                if mcp_used
+                else "found_but_not_selected"
+                if mcp_candidates
+                else "not_requested"
+            ),
+            "candidate_count": len(mcp_candidates),
+            "used_count": len(mcp_used),
+        },
+        "subagents": {
+            "status": (
+                "not_requested"
+                if not subagents
+                else "executed"
+                if subagent_terminal
+                else "selected_but_not_terminal"
+            ),
+            "spawned_count": len(subagents),
+            "terminal_count": subagent_terminal,
+            "unconsumed_result_count": subagent_unconsumed,
+            "message_count": len(state.subagent_messages),
+        },
+        "explicit_not_needed_claim_count": explicit_not_needed,
+    }
+
+
+def _evidence_summary(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Expose an evidence index row without copying its raw artifact."""
+
+    return {
+        "kind": _bounded_text_value(record.get("kind"), 80),
+        "tool_id": _bounded_text_value(record.get("tool_id"), 120),
+        "status": _bounded_text_value(record.get("status"), 80),
+        "summary": _bounded_text_value(
+            record.get("summary")
+            or record.get("description")
+            or record.get("title"),
+            500,
+        ),
+        "artifact_uri": _bounded_text_value(record.get("artifact_uri"), 400),
+        "artifact_hash": _bounded_text_value(record.get("artifact_hash"), 160),
+        "source_refs": _strings(record.get("source_refs"))[:4],
+    }
+
+
+def _recent_unique_rows(
+    rows: list[dict[str, Any]],
+    *,
+    limit: int,
+    identity: Any,
+) -> list[dict[str, Any]]:
+    """Return the newest unique rows in their original chronological order."""
+
+    if limit <= 0:
+        return []
+    seen: set[str] = set()
+    selected: list[tuple[int, dict[str, Any]]] = []
+    for index in range(len(rows) - 1, -1, -1):
+        row = rows[index]
+        if not isinstance(row, Mapping):
+            continue
+        key = str(identity(row) or "").strip()
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        selected.append((index, dict(row)))
+        if len(selected) >= limit:
+            break
+    selected.reverse()
+    return [row for _index, row in selected]
+
+
+def _obligation_context(
+    state: HostTargetLoopState,
+    *,
+    open_window: int = _OPEN_OBLIGATION_WINDOW,
+    terminal_window: int = _RECENT_TERMINAL_OBLIGATIONS,
+) -> dict[str, Any]:
     """Expose durable work without letting old terminal rows hide open work."""
 
     indexed = [
@@ -742,12 +1087,12 @@ def _obligation_context(state: HostTargetLoopState) -> dict[str, Any]:
     if open_rows:
         page_start = (
             max(0, int(state.turn_index))
-            * _OPEN_OBLIGATION_WINDOW
+            * max(1, open_window)
         ) % len(open_rows)
         page = (
             open_rows[page_start:]
             + open_rows[:page_start]
-        )[:_OPEN_OBLIGATION_WINDOW]
+        )[: max(1, open_window)]
     else:
         page_start = 0
         page = []
@@ -758,7 +1103,7 @@ def _obligation_context(state: HostTargetLoopState) -> dict[str, Any]:
     ]
     rows.extend(
         _compact_obligation(obligation_id, row)
-        for obligation_id, row in terminal_rows[-_RECENT_TERMINAL_OBLIGATIONS:]
+            for obligation_id, row in terminal_rows[-max(1, terminal_window):]
     )
     return {
         "rows": rows,
@@ -811,17 +1156,21 @@ def _target_state_context(
     target_state: Mapping[str, Any],
     *,
     turn_index: int,
+    limits: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """Compact inventories without silently dropping their later entries."""
 
     compact = dict(target_state)
+    limits = limits or {}
     list_limits = {
-        "observations": 2,
-        "candidate_surfaces": 2,
-        "excluded_surface_candidates": 1,
-        "prerequisite_context": 1,
-        "service_findings": 1,
-        "attack_paths": 1,
+        "observations": max(2, int(limits.get("observations") or 2)),
+        "candidate_surfaces": max(2, int(limits.get("candidate_surfaces") or 2)),
+        "excluded_surface_candidates": max(
+            1, int(limits.get("excluded_surface_candidates") or 1)
+        ),
+        "prerequisite_context": max(1, int(limits.get("prerequisite_context") or 1)),
+        "service_findings": max(1, int(limits.get("service_findings") or 1)),
+        "attack_paths": max(1, int(limits.get("attack_paths") or 1)),
     }
     inventory_counts: dict[str, int] = {}
     inventory_windows: dict[str, dict[str, int | bool]] = {}
@@ -858,7 +1207,11 @@ def _target_state_context(
     if inventory_counts:
         compact["inventory_counts"] = inventory_counts
         compact["inventory_windows"] = inventory_windows
-    return _bounded_json_value(compact, max_string=160, max_items=10)
+    return _bounded_json_value(
+        compact,
+        max_string=180,
+        max_items=max(10, max(list_limits.values())),
+    )
 
 
 def _compact_inventory_row(value: Any, key: str) -> Any:
@@ -945,7 +1298,11 @@ def _bounded_json_value(
                 max_string=max_string,
                 max_items=max_items,
             )
-            for key, item in list(value.items())[:max_items]
+            # ``max_items`` bounds collections. Applying the same small number
+            # to object keys silently removed identity/evidence fields from a
+            # single row (for example memory_id consumed the two-key budget and
+            # dropped summary). Keep a separate structural floor for mappings.
+            for key, item in list(value.items())[: max(24, max_items)]
         }
     if isinstance(value, (list, tuple)):
         return [

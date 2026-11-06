@@ -1170,6 +1170,14 @@ class AgentWorkerDaemon:
             engagement_id=engagement_id,
             tasks=tasks,
         )
+        # The persistent Host target loop is the sole Host execution path. Old
+        # stage-graph rows remain readable history, but the live poller must
+        # never claim or continue them.
+        tasks = tuple(
+            row
+            for row in _rows_of(tasks)
+            if not _is_retired_host_stage_task(row)
+        )
         if terminal_host_run_ids:
             tasks = tuple(
                 row
@@ -2117,7 +2125,6 @@ class AgentWorkerDaemon:
                     advance_client = client
                     for summary in summaries:
                         self._continue_authoritative_graphs(advance_client, engagement_id=engagement_id, tasks=summary.tasks)
-                    self._continue_idle_host_graph(advance_client, engagement_id=engagement_id)
                     # ``poll_tasks`` was read before continuation.  A
                     # continuation can create the Host run-agent (and terminal
                     # report recovery), so running the idle-global driver from
@@ -2622,55 +2629,6 @@ class AgentWorkerDaemon:
             task_rows.get(str(getattr(task, "task_id", "") or ""), {})
             for task in tasks
         )
-        host_run_ids = {
-            str(row.get("host_run_id") or "")
-            for row in completed_rows
-            if _is_host_graph_runtime_task(row) and str(row.get("host_run_id") or "")
-        }
-        completed_host_graph = False
-        for run_id in sorted(host_run_ids):
-            # A single graph continuation can consume the just-reported node
-            # without releasing its successor (e.g. a human-gate node that
-            # resolves to open_mode). Keep advancing until the coordinator
-            # stops releasing new nodes so one worker report cannot leave the
-            # run parked at a ready successor that nobody materialized.
-            for _ in range(3):
-                try:
-                    host_graph = _post_graph_run(
-                        client,
-                        f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
-                        {
-                            "actor_id": "embedded_agent_worker",
-                            # Consume the just-reported node and let LangGraph release
-                            # exactly one successor for the next worker tick.
-                            "max_nodes": 2,
-                            "require_langgraph": True,
-                            "start_node": "auto",
-                            "include_completed": False,
-                            "include_terminal_nodes": True,
-                            "approved_gate_ids": [],
-                            "reason": "continue Host LangGraph after production LLM tool-loop result",
-                        },
-                        timeout_seconds=self.config.graph_advance_timeout_seconds,
-                    )
-                except Exception as exc:  # noqa: BLE001 - one Host advance must not abort the whole poll.
-                    self._note_advance_failure(engagement_id, exc)
-                    print(
-                        f"[daemon] continue-host {engagement_id}/{run_id}: "
-                        f"{type(exc).__name__}: {exc}",
-                        flush=True,
-                    )
-                    break
-                completed_host_graph = completed_host_graph or str(host_graph.get("status") or "") == "completed"
-                executed_count = int((host_graph.get("metrics") or {}).get("executed_node_count") or 0)
-                # A node that dispatched work to a run agent has nothing more to
-                # consume on this pass: advancing again re-enters the same node,
-                # re-dispatches the same work, and burns three graph advances per
-                # worker report (measured on eng_phase1b_turn12_20261025:
-                # web_attack_channel_review entered 3x in 17 seconds).
-                if executed_count <= 0 or str(host_graph.get("status") or "") == "waiting_worker":
-                    break
-
         completed_global_task = any(_is_global_graph_runtime_task(row) for row in completed_rows)
         # One graph continuation represents a completed worker generation,
         # not an individual worker report.  Wait until every global task in
@@ -2687,7 +2645,7 @@ class AgentWorkerDaemon:
             not in {"completed", "failed", "cancelled", "blocked"}
             for row in task_rows.values()
         )
-        if (completed_global_task and not global_generation_pending) or completed_host_graph:
+        if completed_global_task and not global_generation_pending:
             if self._advance_circuit_is_open(engagement_id):
                 return
             if self._graph_advance_in_flight(engagement_id):
@@ -4325,6 +4283,17 @@ def _is_host_graph_runtime_task(task: dict[str, Any]) -> bool:
     # current node, but recognize the task kind itself so graph continuation
     # survives even if a report lost the node mirror.
     return bool(metadata.get("host_stage_run_agent") and str(task.get("host_run_id") or "").strip())
+
+
+def _is_retired_host_stage_task(task: dict[str, Any]) -> bool:
+    """True only for legacy Host-stage work; target-loop tasks remain active."""
+
+    metadata = _runtime_task_metadata(task)
+    if metadata.get("host_target_loop"):
+        return False
+    if metadata.get("host_stage_node") or metadata.get("host_stage_run_agent"):
+        return True
+    return str(task.get("task_id") or "").lower().startswith("host_stage.")
 
 
 def _is_global_graph_runtime_task(task: dict[str, Any]) -> bool:

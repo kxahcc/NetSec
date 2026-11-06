@@ -109,6 +109,41 @@ def test_probed_endpoints_come_from_structured_targets_and_shell_commands() -> N
     assert coverage["unprobed_truncated"] == 0
 
 
+def test_evidence_backed_surface_review_resolves_an_unprobed_endpoint() -> None:
+    assessment = _assessment(observed_paths=("/a/", "/b/"))
+    events = (
+        _tool_call("curl_http_probe", {"url": "http://app.test:8080/a/"}),
+        SimpleNamespace(
+            event_type="host.tool_batch.completed",
+            payload={
+                "metadata": {
+                    "surface_review_records": [
+                        {
+                            "endpoint": "http://app.test:8080/b/",
+                            "method": "GET",
+                            "disposition": "not_applicable",
+                            "basis": ["ev-b"],
+                            "reason": "control route with no user-controlled sink",
+                        }
+                    ]
+                }
+            },
+        ),
+    )
+
+    coverage = build_endpoint_coverage(assessment, events=events)
+
+    assert coverage["discovered_count"] == 3
+    assert coverage["probed_count"] == 1
+    assert coverage["surface_reviewed_count"] == 1
+    assert coverage["resolved_count"] == 2
+    assert coverage["unprobed_count"] == 2
+    assert coverage["unresolved_count"] == 1
+    assert [canonical_endpoint(item) for item in coverage["unresolved"]] == [
+        "http://app.test:8080/"
+    ]
+
+
 def test_tool_output_links_are_discovered_endpoints() -> None:
     event = SimpleNamespace(
         event_type="agent_runtime.tool_call_completed",

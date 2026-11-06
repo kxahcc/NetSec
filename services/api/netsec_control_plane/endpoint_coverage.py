@@ -365,6 +365,41 @@ def probed_endpoints(events: Iterable[Any]) -> dict[str, set[str]]:
     return probed
 
 
+def surface_reviewed_endpoints(events: Iterable[Any]) -> set[str]:
+    """Endpoints closed by a model-authored, evidence-backed surface review."""
+
+    reviewed: set[str] = set()
+    dispositions = {"tested", "not_applicable", "blocked", "out_of_scope", "duplicate"}
+    for event in events or ():
+        if isinstance(event, Mapping):
+            payload = event.get("payload")
+        else:
+            payload = getattr(event, "payload", None)
+        if not isinstance(payload, Mapping):
+            continue
+        body = payload.get("payload") if isinstance(payload.get("payload"), Mapping) else payload
+        for container in (
+            body,
+            body.get("state") if isinstance(body.get("state"), Mapping) else None,
+            body.get("metadata") if isinstance(body.get("metadata"), Mapping) else None,
+        ):
+            if not isinstance(container, Mapping):
+                continue
+            for row in container.get("surface_review_records") or ():
+                if not isinstance(row, Mapping):
+                    continue
+                disposition = str(row.get("disposition") or "").strip().lower()
+                endpoint = canonical_endpoint(str(row.get("endpoint") or ""))
+                if (
+                    endpoint
+                    and disposition in dispositions
+                    and row.get("basis")
+                    and str(row.get("reason") or "").strip()
+                ):
+                    reviewed.add(endpoint)
+    return reviewed
+
+
 def _evidence_refs_of(source: Any) -> tuple[str, ...]:
     """The recorded artifacts that back one observation, in citation order."""
 
@@ -419,6 +454,7 @@ def build_endpoint_coverage(assessment: Any, events: Iterable[Any] = ()) -> dict
 
     discovered = discovered_endpoints(assessment, events=events)
     probed = probed_endpoints(events)
+    surface_reviewed = surface_reviewed_endpoints(events)
     origins = {_origin_of(value) for value in discovered_endpoints(assessment).values()}
     origins.discard("")
     in_scope_discovered = {
@@ -442,16 +478,31 @@ def build_endpoint_coverage(assessment: Any, events: Iterable[Any] = ()) -> dict
     }
     target_probed = {endpoint for endpoint in in_scope_probed if endpoint in discovered}
     unprobed = sorted(endpoint for endpoint in in_scope_discovered if endpoint not in probed)
+    reviewed = {endpoint for endpoint in in_scope_discovered if endpoint in surface_reviewed}
+    unresolved = [
+        endpoint
+        for endpoint in in_scope_discovered
+        if endpoint not in probed and endpoint not in surface_reviewed
+    ]
     unprobed_display = [discovered[endpoint] for endpoint in unprobed]
+    unresolved_display = [discovered[endpoint] for endpoint in sorted(unresolved)]
     return {
         "schema_version": ENDPOINT_COVERAGE_SCHEMA_VERSION,
         "discovered_count": len(in_scope_discovered),
         "probed_count": len(target_probed),
+        "surface_reviewed_count": len(reviewed),
+        "resolved_count": len(target_probed | reviewed),
         "unprobed_count": len(unprobed_display),
+        "unresolved_count": len(unresolved_display),
         "probed_off_target_count": len(off_target_probed),
         "unprobed": unprobed_display,
         "unprobed_limited": unprobed_display[:MAX_UNPROBED_LISTED],
         "unprobed_truncated": max(0, len(unprobed_display) - MAX_UNPROBED_LISTED),
+        "unresolved": unresolved_display,
+        "unresolved_limited": unresolved_display[:MAX_UNPROBED_LISTED],
+        "unresolved_truncated": max(
+            0, len(unresolved_display) - MAX_UNPROBED_LISTED
+        ),
         "probe_tools": sorted(
             {tool for endpoint in target_probed for tool in probed.get(endpoint, ())}
         ),

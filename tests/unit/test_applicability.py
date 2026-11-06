@@ -44,6 +44,44 @@ def test_unreviewed_units_stay_visible_as_not_attempted() -> None:
     assert all(MISSING_APPLICABILITY_UNREVIEWED in record.missing for record in records)
 
 
+def test_non_data_controls_do_not_become_proof_applicability_units() -> None:
+    units = [
+        {
+            "endpoint": "http://h/login.php",
+            "method": "POST",
+            "location": "body_form",
+            "name": "user_token",
+            "declared_type": "hidden",
+            "sample": "csrf-token",
+        },
+        {
+            "endpoint": "http://h/vulnerabilities/upload",
+            "method": "POST",
+            "location": "body_form",
+            "name": "MAX_FILE_SIZE",
+            "declared_type": "hidden",
+            "sample": "100000",
+        },
+        {
+            "endpoint": "http://h/config",
+            "method": "GET",
+            "location": "query",
+            "name": "C",
+            "sample": "N;O=D",
+        },
+        {
+            "endpoint": "http://h/search",
+            "method": "GET",
+            "location": "query",
+            "name": "q",
+        },
+    ]
+
+    records = build_applicability(units=units, floor_classes_for=lambda _location: ("sqli",))
+
+    assert [record.unit_key[3] for record in records] == ["q"]
+
+
 def test_completed_coverage_turn_gets_one_applicability_repair_ask() -> None:
     task = {
         "metadata": {

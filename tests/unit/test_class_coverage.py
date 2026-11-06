@@ -43,6 +43,45 @@ def test_operations_add_state_change_classes() -> None:
     assert {"csrf", "business_logic"} <= set(coverage["classes"])
 
 
+def test_structural_controls_are_context_not_class_obligations() -> None:
+    coverage = build_class_coverage(
+        inputs=[
+            {
+                "endpoint": "http://h/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "user_token",
+                "declared_type": "hidden",
+            },
+            {
+                "endpoint": "http://h/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "submit",
+                "declared_type": "submit",
+            },
+            {
+                "endpoint": "http://h/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "username",
+                "declared_type": "text",
+            },
+            {
+                "endpoint": "http://h/security.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "security",
+                "declared_type": "select",
+            },
+        ]
+    )
+
+    assert coverage["context_only_input_count"] == 3
+    assert coverage["classes"]["sqli"]["units"] == 1
+    assert coverage["classes"]["xss"]["units"] == 1
+
+
 def test_ledger_verdicts_attach_and_model_classes_beyond_the_floor_survive() -> None:
     coverage = build_class_coverage(
         inputs=[{"endpoint": "http://h/item", "method": "GET", "location": "query", "name": "id"}]

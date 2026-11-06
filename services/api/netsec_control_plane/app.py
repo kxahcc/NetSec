@@ -13092,6 +13092,15 @@ def _sync_host_stage_run_agent_after_graph(
         # A terminal Host run owns the task lifecycle.  A lightweight pre-claim
         # sync arriving after cancellation must not re-arm its run agent.
         return None
+    if host_record is not None and host_record.graph_entrypoint == "host_target_loop":
+        # The persistent target-loop task owns its own status and checkpoint.
+        # Rebuilding the legacy stage projection here duplicated scans on the
+        # daemon's hot pre-claim path.
+        return None
+    raise ContractViolation(
+        "legacy_host_stage_graph_retired: legacy Host run-agent synchronization "
+        "is read-only history"
+    )
     # Direct, cache-independent run-agent sync after a graph execution:
     # computes status/current node from the freshly built framework state
     # and writes the task update itself.  The materializer path is
@@ -17804,9 +17813,7 @@ def _materialize_host_stage_runtime_tasks(
     runtime,
     start_node: str = "",
 ) -> HostStageMaterializeResponse:
-    state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
     snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
-    existing = _existing_host_stage_runtime_tasks(snapshot, run_id)
     root_task = _host_stage_root_runtime_task(snapshot, run_id)
     host_run = runtime.active_store.get_host_run(engagement_id, run_id)
     host_target_loop = bool(
@@ -17816,6 +17823,18 @@ def _materialize_host_stage_runtime_tasks(
             and root_task.metadata.get("host_target_loop")
         )
     )
+    if not host_target_loop:
+        raise ContractViolation(
+            "legacy_host_stage_graph_retired: Host task materialization is "
+            "available only for the persistent host_target_loop"
+        )
+    state = _build_host_stage_framework_state(
+        engagement_id,
+        run_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+    )
+    existing = _existing_host_stage_runtime_tasks(snapshot, run_id)
     terminal_status = str(getattr(host_run.status, "value", host_run.status) or "")
     explicit_terminal_reentry = str(start_node or "").strip() in {
         "host_checkpoint_resume",
@@ -23458,6 +23477,13 @@ def _run_host_stage_framework(
             "host_target_loop_active_path: the legacy Host stage graph cannot run "
             "for a persistent target session"
         )
+    # Host execution now has one authority: the persistent target loop. Keep
+    # historical stage-graph state readable, but never reactivate it through an
+    # API, recovery action, or continuation request.
+    raise ContractViolation(
+        "legacy_host_stage_graph_retired: Host execution must use the "
+        "persistent host_target_loop entrypoint"
+    )
     if recover_exhausted_run:
         recovery_started_at = datetime.now(timezone.utc)
         host_record = runtime.active_store.update_host_run(

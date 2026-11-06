@@ -29,6 +29,9 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     unvisited_surface_endpoints,
     validate_agent_decision_turn,
     _merge_tool_shortlist,
+    _merge_memory_update,
+    _merge_subagent_result,
+    _trim_memory_rows,
     _contract_repair_correction,
     _canonical_endpoint,
     _tool_transcript_messages,
@@ -2566,6 +2569,77 @@ def test_one_turn_cannot_inflate_the_tool_batch_or_state_update_sets() -> None:
         assert "too_many_state_updates" in str(exc)
     else:  # pragma: no cover - assertion guard
         raise AssertionError("unbounded state updates must be rejected")
+
+
+def test_durable_memory_reinforces_in_place_and_survives_bookkeeping_pressure() -> None:
+    state = _state(memory=[])
+    state.turn_index = 1
+    _merge_memory_update(
+        state,
+        {
+            "kind": "instruction",
+            "summary": "Never test outside approved scope.",
+            "memory_id": "scope-rule",
+        },
+    )
+    state.turn_index = 2
+    _merge_memory_update(
+        state,
+        {
+            "kind": "instruction",
+            "summary": "Never test outside approved scope.",
+            "memory_id": "scope-rule",
+            "reason": "operator constraint",
+        },
+    )
+
+    assert len(state.memory) == 1
+    assert state.memory[0]["kind"] == "operator_instruction"
+    assert state.memory[0]["reinforcement_count"] == 2
+
+    state.memory.extend(
+        {"kind": "bookkeeping", "summary": f"event {index}"}
+        for index in range(200)
+    )
+    retained = _trim_memory_rows(state.memory)
+
+    assert len(retained) <= 128
+    assert any(row.get("memory_id") == "scope-rule" for row in retained)
+    assert retained[-1]["summary"] == "event 199"
+
+
+def test_parent_marks_a_subagent_result_consumed_when_it_waits_for_it() -> None:
+    state = _state()
+    _merge_subagent_result(
+        state,
+        {
+            "tool_id": "agent_spawn",
+            "request_arguments": {
+                "obligation_id": "obligation:custom",
+                "profile": "validator",
+            },
+            "payload": {"agent_id": "child-1", "status": "running"},
+        },
+    )
+    assert state.subagents["child-1"]["result_consumed"] is False
+
+    _merge_subagent_result(
+        state,
+        {
+            "tool_id": "agent_wait",
+            "payload": {
+                "messages": [
+                    {
+                        "agent_id": "child-1",
+                        "status": "completed",
+                        "result": {"summary": "counterexample produced"},
+                    }
+                ]
+            },
+        },
+    )
+
+    assert state.subagents["child-1"]["result_consumed"] is True
 
 
 def test_claim_submission_goes_to_independent_judge() -> None:

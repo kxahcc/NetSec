@@ -60,6 +60,8 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "Batch 3-8 independent, safe tool calls" in policy
     assert "curl is the fallback" in policy
     assert "do not call web_login_form again" in policy
+    assert "agent_spawn" in policy
+    assert "independent obligation" in policy
 
 
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
@@ -252,6 +254,23 @@ def test_loaded_skill_guidance_is_durable_until_explicitly_unloaded() -> None:
         },
     )
     assert state.loaded_skills == {}
+
+
+def test_loaded_skill_guidance_is_not_cut_back_to_a_short_preview() -> None:
+    guidance = "1. inspect the upload sink\n" * 240
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            loaded_skills={
+                "upload-procedure": {
+                    "name": "upload-procedure",
+                    "guidance": guidance[:5_500],
+                }
+            }
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["loaded_skills"][0]["guidance"] == guidance[:5_500]
 
 
 def test_skill_load_audit_reports_the_body_that_reached_the_agent() -> None:
@@ -491,9 +510,144 @@ def test_current_turn_context_is_bounded_without_losing_identity_fields() -> Non
     assert context["target_state"]["observations"][0]["observation_id"] == "obs-78"
     assert context["target_state"]["observations"][-1]["observation_id"] == "obs-79"
     assert len(context["target_state"]["observations"][0]["summary"]) <= 180
-    assert len(context["memory"]) == 2
-    assert len(context["memory"][0]["summary"]) <= 130
+    assert len(context["memory"]) == 1
+    assert len(context["memory"][0]["summary"]) <= 600
     assert len(prompt.context_message["content"]) < 25_000
+
+
+def test_memory_context_keeps_operator_instructions_before_bookkeeping() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            budget={"context_budget_tokens": 24_000},
+            memory=[
+                {"kind": "operator_instruction", "summary": "Never test outside approved scope."},
+                *[
+                    {"kind": "bookkeeping", "summary": f"event {index}"}
+                    for index in range(20)
+                ],
+                {"kind": "durable_fact", "summary": "DVWA is the selected target."},
+            ],
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    kinds = {row["kind"] for row in context["memory"]}
+    assert "operator_instruction" in kinds
+    assert "durable_fact" in kinds
+
+
+def test_memory_context_deduplicates_refinements_and_keeps_the_latest_text() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            budget={"context_budget_tokens": 24_000},
+            memory=[
+                {
+                    "memory_id": "session-fact",
+                    "kind": "durable_fact",
+                    "summary": "old wording",
+                    "reinforcement_count": 1,
+                },
+                {
+                    "memory_id": "session-fact",
+                    "kind": "durable_fact",
+                    "summary": "authenticated as gordonb",
+                    "reinforcement_count": 2,
+                },
+            ],
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert len(context["memory"]) == 1
+    assert context["memory"][0]["summary"] == "authenticated as gordonb"
+
+
+def test_capability_attribution_distinguishes_selection_execution_and_consumption() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            source_tools_used=["skill", "knowledge"],
+            loaded_skills={
+                "upload-review": {
+                    "name": "upload-review",
+                    "guidance": "Check upload execution and clean up.",
+                }
+            },
+            tool_shortlist=[
+                {
+                    "tool_id": "external_mcp:browser:capture",
+                    "source": "external_mcp",
+                    "used_count": 0,
+                }
+            ],
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    attribution = context["capability_attribution"]
+    assert attribution["skill"]["status"] == "selected_but_not_consumed"
+    assert attribution["knowledge"]["status"] == "executed_but_not_consumed"
+    assert attribution["external_mcp"]["status"] == "found_but_not_selected"
+
+
+def test_evidence_access_carries_an_index_summary_not_only_an_id() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            evidence_refs=["ev-1"],
+            evidence_index={
+                "ev-1": {
+                    "kind": "http_exchange",
+                    "tool_id": "curl_http_probe",
+                    "status": "success",
+                    "summary": "POST returned a distinct authenticated body",
+                    "artifact_uri": "artifacts/runs/host-1/ev-1.txt",
+                    "artifact_hash": "sha256:abc",
+                    "agent_read": True,
+                }
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    row = context["evidence_access"][0]
+    assert row["id"] == "ev-1"
+    assert row["read"] is True
+    assert row["tool_id"] == "curl_http_probe"
+    assert row["summary"] == "POST returned a distinct authenticated body"
+    assert row["artifact_uri"] == "artifacts/runs/host-1/ev-1.txt"
+
+
+def test_stale_coverage_guidance_is_reprojected_after_input_classification() -> None:
+    token = {
+        "endpoint": "http://target.test/login.php",
+        "method": "POST",
+        "location": "body_form",
+        "name": "user_token",
+        "declared_type": "hidden",
+    }
+    username = {
+        "endpoint": "http://target.test/login.php",
+        "method": "POST",
+        "location": "body_form",
+        "name": "username",
+        "declared_type": "text",
+    }
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            input_points=[token, username],
+            coverage_gaps={
+                "unreviewed_units": [token, username],
+                "unreviewed_unit_count": 2,
+                "coverage_requirements": [],
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    gaps = context["coverage_gaps"]
+    assert gaps["unreviewed_unit_count"] == 1
+    assert [row["name"] for row in gaps["unreviewed_units"]] == ["username"]
+    assert gaps["context_only_input_count"] == 1
+    assert context["proof_relevant_input_count"] == 1
 
 
 def test_coverage_context_exposes_one_bounded_settlement_batch() -> None:
@@ -529,6 +683,34 @@ def test_coverage_context_exposes_one_bounded_settlement_batch() -> None:
         (f"http://target.test/item/{index}.php", f"p{index}")
         for index in range(10)
     }
+
+
+def test_context_separates_control_fields_from_unreviewed_proof_inputs() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            input_points=[
+                {
+                    "endpoint": "http://target.test/login.php",
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": "user_token",
+                    "declared_type": "hidden",
+                },
+                {
+                    "endpoint": "http://target.test/search",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "q",
+                },
+            ],
+            coverage_gaps={"unreviewed_units": [], "coverage_requirements": []},
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["context_only_input_count"] == 1
+    assert context["context_only_input_units"][0]["name"] == "user_token"
+    assert [row["name"] for row in context["unreviewed_input_units"]] == ["q"]
 
 
 def test_coverage_context_exposes_derived_unresolved_unit_class_work() -> None:
@@ -574,6 +756,51 @@ def test_coverage_context_exposes_derived_unresolved_unit_class_work() -> None:
         }
     ]
     assert "unresolved_coverage_requirements" in str(prompt.messages[0]["content"])
+
+
+def test_context_capacity_scales_with_one_million_token_host_budget() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/item/{index}.php",
+            "method": "GET",
+            "location": "query",
+            "name": f"p{index}",
+        }
+        for index in range(30)
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            budget={"context_budget_tokens": 900_000},
+            input_points=units,
+            hypotheses=[
+                {"id": f"hyp-{index}", "claim": f"candidate {index}"}
+                for index in range(15)
+            ],
+            applicability_records=[
+                {
+                    **units[index % len(units)],
+                    "classes": [],
+                    "narrowed": ["sqli"],
+                    "basis": ["ev-1"],
+                    "reason": "not applicable",
+                }
+                for index in range(12)
+            ],
+            target_state={
+                "observations": [
+                    {"observation_id": f"obs-{index}", "summary": "x" * 100}
+                    for index in range(10)
+                ]
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["input_point_count"] == 30
+    assert len(context["unreviewed_input_units"]) == 18
+    assert len(context["hypotheses"]) == 15
+    assert len(context["applicability_records"]) == 12
+    assert len(context["target_state"]["observations"]) == 10
 
 
 def test_unvisited_endpoint_context_is_bounded_to_one_update_batch() -> None:

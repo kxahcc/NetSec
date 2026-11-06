@@ -115,6 +115,11 @@ def test_cancelling_host_run_interrupts_and_releases_active_lease(monkeypatch) -
         def __init__(self) -> None:
             self.calls: list[dict[str, object]] = []
 
+        def persist_runtime_lease(self, *args: object, **kwargs: object) -> object:
+            # Durable lease persistence is covered by the runtime-authority
+            # suite; this test isolates cancellation event/lease ordering.
+            return kwargs.get("lease") or (args[2] if len(args) > 2 else None)
+
         def append_event(self, *args: object, **kwargs: object) -> AgentEvent:
             self.calls.append({"args": args, **kwargs})
             return AgentEvent(

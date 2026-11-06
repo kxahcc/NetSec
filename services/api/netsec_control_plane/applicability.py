@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
 from netsec_v2_contracts.class_names import canonical_class_name
+from netsec_v2_contracts.input_semantics import context_only_input_reason
 
 APPLICABILITY_SCHEMA_VERSION = "netsec.applicability/1"
 
@@ -190,6 +191,8 @@ def build_applicability(
     for unit in units:
         key = unit_key_of(unit)
         if not all((key[0], key[3])):
+            continue
+        if context_only_input_reason(unit):
             continue
         record = reviewed.get(key)
         if record is not None:

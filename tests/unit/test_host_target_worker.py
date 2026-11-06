@@ -41,7 +41,7 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "skill_search",
         "external_mcp:cve:get_cve",
     ]
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 17
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 20
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
@@ -53,6 +53,8 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "skill_load",
         "skill_unload",
         "knowledge_search",
+        "agent_spawn",
+        "agent_wait",
     } <= host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
 
 

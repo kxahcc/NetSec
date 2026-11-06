@@ -4972,7 +4972,7 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert set(forked_state["obligations"]) == set(source_state["obligations"])
 
 
-def test_host_l4_action_request_approval_releases_worker_owned_l4_node(
+def test_legacy_host_l4_graph_cannot_be_reactivated(
     tmp_path: Path,
 ) -> None:
     store = InMemoryControlPlaneStore()
@@ -5095,7 +5095,9 @@ def test_host_l4_action_request_approval_releases_worker_owned_l4_node(
             "reason": "unit test create durable Host L4 interrupt",
         },
     )
-    assert interrupted.status_code == 200, interrupted.text
+    assert interrupted.status_code == 400, interrupted.text
+    assert "legacy_host_stage_graph_retired" in interrupted.json()["detail"]
+    return
     assert interrupted.json()["status"] == "interrupted"
     assert interrupted.json()["node_executions"][0]["node_id"] == "l4_control_validation"
     assert interrupted.json()["node_executions"][0]["status"] == "waiting_user"
@@ -5411,7 +5413,7 @@ def test_agent_tool_loop_long_summary_releases_lease_without_response_failure() 
     assert history["latest_turn"]["status"] == "completed"
 
 
-def test_host_l2_tool_loop_progress_binds_structured_hypotheses() -> None:
+def test_legacy_host_l2_tasks_cannot_be_materialized() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -5428,7 +5430,9 @@ def test_host_l2_tool_loop_progress_binds_structured_hypotheses() -> None:
         f"/engagements/eng-host-l2-progress-1/host-runs/{run_id}/agent-framework:materialize",
         json={"actor_id": "operator", "reason": "unit test Host L2 tool-loop progress materialize"},
     )
-    assert materialized.status_code == 200
+    assert materialized.status_code == 400
+    assert "legacy_host_stage_graph_retired" in materialized.json()["detail"]
+    return
     l2_task = next(
         task
         for task in materialized.json()["snapshot"]["tasks"]
@@ -6432,7 +6436,7 @@ def test_host_evidence_judge_needs_evidence_feedback_defers_task() -> None:
     assert progress_events[-1]["payload"]["failure_attribution_refs"]
 
 
-def test_host_stage_checkpoint_resume_node_prepares_local_resume_when_approved(tmp_path: Path) -> None:
+def test_legacy_checkpoint_resume_graph_cannot_execute(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -6498,7 +6502,9 @@ def test_host_stage_checkpoint_resume_node_prepares_local_resume_when_approved(t
         },
     )
 
-    assert run.status_code == 200
+    assert run.status_code == 400
+    assert "legacy_host_stage_graph_retired" in run.json()["detail"]
+    return
     payload = run.json()
     if not detect_agent_framework_stack().ready:
         assert payload["backend"] == "dependency_missing"
