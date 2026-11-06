@@ -42,7 +42,7 @@ def _finding(index: int, **updates) -> dict:
 
 
 def _report(findings: list[dict] | None = None) -> dict:
-    rows = findings if findings is not None else [_finding(index) for index in range(6)]
+    rows = findings if findings is not None else [_finding(index) for index in range(21)]
     return {
         "engagement_id": "eng-scorecard",
         "report_id": "report:r1",
@@ -80,6 +80,7 @@ def _report(findings: list[dict] | None = None) -> dict:
             ),
             "cached_prompt_tokens": 900,
             "prompt_tokens": 1000,
+            "uncached_llm_tokens": 2_100_000,
             "context_prompt_tokens_median": 12_000,
             "context_last_over_first": 2.0,
             "host_target_turn_count": 30,
@@ -264,6 +265,18 @@ def test_tool_search_is_graded_by_executed_search_yield_not_every_returned_row()
     assert checks["E01"]["status"] == "PASS"
     assert checks["E06"]["status"] == "WARN"
     assert checks["E06"]["blocking"] is False
+
+
+def test_uncached_tokens_are_graded_per_confirmed_finding() -> None:
+    report = _report()
+    report["metrics"]["uncached_llm_tokens"] = 5_460_000
+
+    scorecard = _evaluate(report)
+    checks = {row["id"]: row for row in scorecard["checks"]}
+
+    assert checks["J08"]["status"] == "FAIL"
+    assert checks["J08"]["actual"] == 260_000
+    assert "J08" in scorecard["blocking_failures"]
 
 
 def test_scorecard_h07_and_host_finish_gate_name_the_same_unresolved_units() -> None:

@@ -843,6 +843,32 @@ def test_unvisited_endpoint_context_exposes_one_full_update_batch() -> None:
     assert context["unvisited_endpoint_count"] == 70
 
 
+def test_coverage_counts_are_not_truncated_to_prompt_batch_size() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/item/{index}.php",
+            "method": "GET",
+            "location": "query",
+            "name": f"p{index}",
+        }
+        for index in range(50)
+    ]
+    endpoints = [
+        {"endpoint": f"http://target.test/route/{index}", "method": "GET"}
+        for index in range(70)
+    ]
+    context = json.loads(
+        HostTargetPromptAssembler()(
+            _state(input_points=units, discovered_endpoints=endpoints)
+        ).context_message["content"]
+    )
+
+    assert len(context["unreviewed_input_units"]) < 50
+    assert context["coverage_gaps"]["unreviewed_unit_count"] == 50
+    assert len(context["discovered_endpoints"]) < 70
+    assert context["unvisited_endpoint_count"] == 70
+
+
 def test_default_transcript_budget_compacts_before_the_provider_prompt_bloats() -> None:
     transcript = [
         {

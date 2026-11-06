@@ -2705,9 +2705,10 @@ def _direct_model_tools(
             "skill_chain",
         )
     }
-    # agent_finish/agent_stop are child-only lifecycle tools; exposing them to
-    # a root Agent made it call agent_finish repeatedly (wasted turns, confusing
-    # report traces). They are dropped from rows above for root agents.
+    # agent_finish is a child-only completion tool; exposing it to a root Agent
+    # made the root repeatedly finish its child lifecycle (wasted turns and
+    # confusing traces). agent_stop is different: the parent uses it to stop a
+    # child, so hiding it made the Host policy name a tool the payload lacked.
     is_subagent = bool(envelope.get("is_subagent"))
     for key in ("callable_tools", "gated_tools", "external_mcp_tools"):
         for item in catalog.get(key) or ():
@@ -2716,7 +2717,7 @@ def _direct_model_tools(
             tool_id = str(item.get("tool_id") or "").strip()
             if not tool_id or tool_id in BOOTSTRAP_TOOL_IDS or tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
                 continue
-            if not is_subagent and tool_id in {"agent_finish", "agent_stop"}:
+            if not is_subagent and tool_id == "agent_finish":
                 continue
             if not bool(item.get("callable", True)) and key != "gated_tools":
                 continue

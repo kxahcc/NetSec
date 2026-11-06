@@ -57,7 +57,8 @@ PROFILES: dict[str, dict[str, float | int]] = {
         "min_input_coverage": 0.80,
         "min_risk_relevant_input_resolution": 0.95,
         "min_endpoint_coverage": 0.80,
-        "min_cache_hit": 0.85,
+        "min_cache_hit": 0.90,
+        "max_uncached_tokens_per_confirmed_finding": 250_000,
         "max_prompt_tokens_median": 16_000,
         "max_context_growth": 2.5,
         "max_compactions": 2,
@@ -66,12 +67,16 @@ PROFILES: dict[str, dict[str, float | int]] = {
         "max_duplicate_call_ratio": 0.10,
     },
     "dvwa": {
-        "min_confirmed_findings": 6,
-        "min_confirmed_classes": 5,
+        # Historical DVWA acceptance reached 21+ evidence-backed findings.
+        # Keep the benchmark at that baseline instead of lowering it to the
+        # current implementation's output.
+        "min_confirmed_findings": 21,
+        "min_confirmed_classes": 8,
         "min_input_coverage": 0.85,
         "min_risk_relevant_input_resolution": 0.95,
         "min_endpoint_coverage": 0.85,
-        "min_cache_hit": 0.85,
+        "min_cache_hit": 0.90,
+        "max_uncached_tokens_per_confirmed_finding": 250_000,
         "max_prompt_tokens_median": 16_000,
         "max_context_growth": 2.5,
         "max_compactions": 2,
@@ -434,6 +439,15 @@ def evaluate_scorecard(
     endpoint_ratio = _ratio(metrics.get("endpoint_probed_count"), metrics.get("endpoint_discovered_count"))
     risk_resolution = _risk_relevant_input_resolution(state)
     cache_hit = _ratio(metrics.get("cached_prompt_tokens"), metrics.get("prompt_tokens"))
+    uncached_tokens = _as_int(metrics.get("uncached_llm_tokens"))
+    if not uncached_tokens:
+        uncached_tokens = (
+            _as_int(metrics.get("uncached_prompt_tokens"))
+            + _as_int(metrics.get("completion_tokens"))
+        )
+    uncached_per_finding = (
+        round(uncached_tokens / len(findings), 1) if findings else float(uncached_tokens)
+    )
     model_decisions, platform_decisions = _model_decision_counts(metrics)
     summary = (_section_items(report, "summary") or [{}])[0]
     stage1_complete = bool(summary.get("stage1_asm_completed"))
@@ -887,6 +901,15 @@ def evaluate_scorecard(
         diagnosis="上下文前缀仍不经济或 provider 未有效缓存",
     )
     maximum(
+        "J08",
+        "J",
+        "每个 confirmed finding 的未缓存 token",
+        uncached_per_finding,
+        _as_float(thresholds["max_uncached_tokens_per_confirmed_finding"]),
+        diagnosis="单位业务结果的模型成本过高，存在重复上下文或无效探索",
+        precision=0,
+    )
+    maximum(
         "J02",
         "J",
         "prompt token 中位数",
@@ -1001,6 +1024,8 @@ def evaluate_scorecard(
             "input_coverage": round(input_ratio, 4),
             "endpoint_coverage": round(endpoint_ratio, 4),
             "cache_hit": round(cache_hit, 4),
+            "uncached_tokens": uncached_tokens,
+            "uncached_tokens_per_confirmed_finding": uncached_per_finding,
             "prompt_tokens_median": _as_int(metrics.get("context_prompt_tokens_median")),
             "compactions": _compaction_count(state),
             "host_turns": _as_int(metrics.get("host_target_turn_count")),

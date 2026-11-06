@@ -554,7 +554,7 @@ def test_the_obligation_roles_are_served_before_the_plain_dispatch(
         graph_node_id="prove",
         title="Prove",
         agent_role="host_pentest",
-        netsec_service="agent.core.orchestrator",
+        netsec_service="netsec_control_plane.host_target_worker",
     )
     selected = result.state_patch["selected_obligation_ids"]
     state = NetSecAgentGlobalState(

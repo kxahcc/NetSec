@@ -112,7 +112,7 @@ import {
  * whatever genuinely still needs a person keeps its place.
  */
 export function isRunFinished(status: string): boolean {
-  return ["completed", "succeeded", "cancelled", "canceled", "failed"].includes(
+  return ["completed", "succeeded", "budget_exhausted", "cancelled", "canceled", "failed"].includes(
     String(status || "").trim().toLowerCase(),
   );
 }

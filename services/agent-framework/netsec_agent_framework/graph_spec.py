@@ -65,7 +65,7 @@ def build_netsec_v2_migration_plan() -> AgentFrameworkMigrationPlan:
             "Compile the canonical V2 graph when dependencies are installed.",
             "Wrap native Tool Runtime bootstrap calls as LangChain tools.",
             "Wrap Knowledge Gateway search as a LangChain retriever/Runnable with citation metadata.",
-            "Move Host stage planning from monolithic RunOrchestrator branches into LangGraph nodes incrementally.",
+            "Move Host planning into the persistent LangGraph Host target loop.",
         ),
         risks=(
             "Directly exposing framework internals to API/UI would make later upgrades brittle.",

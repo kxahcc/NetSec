@@ -69,18 +69,18 @@ export function getSessionDisplayStatus({
   // sibling Host run of the same project is paused, and the shared supervisor
   // session carries that pause. Mission terminal state therefore wins before
   // any session/task pause projection.
-  if (["completed", "failed", "cancelled", "canceled"].includes(missionStatus)) {
+  if (["completed", "budget_exhausted", "failed", "cancelled", "canceled"].includes(missionStatus)) {
     return missionStatus;
   }
   if (waitingForUser) return "waiting_user";
 
   const sessionStatus = session?.status || "";
-  if (["paused", "failed", "cancelled", "canceled"].includes(sessionStatus)) {
+  if (["paused", "budget_exhausted", "failed", "cancelled", "canceled"].includes(sessionStatus)) {
     return sessionStatus;
   }
 
   const taskStatus = task?.status || "";
-  if (["waiting_user", "awaiting_user", "blocked", "deferred", "completed", "failed", "cancelled", "canceled"].includes(taskStatus)) {
+  if (["waiting_user", "awaiting_user", "blocked", "deferred", "completed", "budget_exhausted", "failed", "cancelled", "canceled"].includes(taskStatus)) {
     return taskStatus;
   }
   if (hasLiveTaskExecution(task, cockpitHasActiveLease)) return "running";

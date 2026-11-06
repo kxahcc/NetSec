@@ -25,6 +25,7 @@ from .agent_runtime_config import load_agent_runtime_limits
 from .agent_interrupts import signal_agent_task_interrupt
 from .agent_runtime import _current_utc_time
 from .runner_helpers import is_persistent_run_agent
+from .runtime_status import release_process_memory
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
@@ -3775,6 +3776,14 @@ class AgentWorkerDaemon:
             )
         except Exception:  # noqa: BLE001 - retry the settle on a later poll.
             self._completed_pool_settled.discard(engagement_id)
+        else:
+            memory = release_process_memory()
+            print(
+                f"[daemon] memory after settle {engagement_id}: "
+                f"rss={memory.get('rss_bytes')} peak={memory.get('peak_rss_bytes')} "
+                f"malloc_trimmed={memory.get('malloc_trimmed')}",
+                flush=True,
+            )
 
     def _reopen_settled_engagement_for_new_work(
         self,

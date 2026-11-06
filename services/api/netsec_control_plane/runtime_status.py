@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ctypes
+import gc
 import os
 from typing import Any, Literal
 
@@ -26,6 +28,82 @@ CONTROL_PLANE_CAPABILITIES = (
     "websocket_events",
     "sse_events",
 )
+
+
+def process_memory_snapshot() -> dict[str, int | bool | str]:
+    """Return process RSS/peak memory without adding a third-party dependency."""
+
+    rss_bytes = 0
+    peak_bytes = 0
+    try:
+        with open("/proc/self/status", encoding="utf-8") as handle:
+            fields = {
+                line.split(":", 1)[0]: line.split(":", 1)[1].strip()
+                for line in handle
+                if ":" in line
+            }
+        rss_bytes = int(fields.get("VmRSS", "0 kB").split()[0]) * 1024
+        peak_kib = fields.get("VmHWM")
+        peak_bytes = int(peak_kib.split()[0]) * 1024 if peak_kib else rss_bytes
+    except (OSError, ValueError, IndexError):
+        peak_bytes = rss_bytes
+    if not rss_bytes and os.name == "nt":
+        class _ProcessMemoryCounters(ctypes.Structure):
+            _fields_ = [
+                ("cb", ctypes.c_ulong),
+                ("PageFaultCount", ctypes.c_ulong),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        try:
+            counters = _ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(counters)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            psapi.GetProcessMemoryInfo.argtypes = (
+                ctypes.c_void_p,
+                ctypes.POINTER(_ProcessMemoryCounters),
+                ctypes.c_ulong,
+            )
+            psapi.GetProcessMemoryInfo.restype = ctypes.c_bool
+            process = kernel32.GetCurrentProcess()
+            if psapi.GetProcessMemoryInfo(
+                process,
+                ctypes.byref(counters),
+                counters.cb,
+            ):
+                rss_bytes = int(counters.WorkingSetSize)
+                peak_bytes = int(counters.PeakWorkingSetSize)
+        except (AttributeError, OSError, ValueError):
+            peak_bytes = rss_bytes
+    return {
+        "platform": os.name,
+        "rss_bytes": rss_bytes,
+        "peak_rss_bytes": peak_bytes,
+        "sample_available": rss_bytes > 0,
+    }
+
+
+def release_process_memory() -> dict[str, int | bool | str]:
+    """Collect Python cycles and return freed allocator pages on glibc Linux."""
+
+    gc.collect()
+    trimmed = False
+    if os.name == "posix":
+        try:
+            libc = ctypes.CDLL("libc.so.6")
+            trimmed = bool(libc.malloc_trim(0))
+        except (OSError, AttributeError):
+            trimmed = False
+    return {**process_memory_snapshot(), "malloc_trimmed": trimmed}
 
 
 class ControlPlaneContract(BaseModel):

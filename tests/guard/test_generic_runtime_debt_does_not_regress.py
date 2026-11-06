@@ -137,12 +137,14 @@ def test_worker_pool_http_retry_uses_tenacity() -> None:
     assert "tenacity" in requirements
 
 
-def test_legacy_agent_cli_runtime_is_fail_closed() -> None:
+def test_legacy_agent_runtime_source_is_retired() -> None:
     cli = _source("agent/cli.py")
 
-    assert "NETSEC_ALLOW_LEGACY_AGENT_RUNTIME" in cli
-    assert "_legacy_runtime_execution_requested" in cli
-    assert "return 2" in cli
+    assert "from netsec_control_plane.cli import main" in cli
+    assert "RunOrchestrator" not in cli
+    assert "NETSEC_ALLOW_LEGACY_AGENT_RUNTIME" not in cli
+    assert not (ROOT / "agent" / "core" / "orchestrator.py").exists()
+    assert not (ROOT / "agent" / "ui" / "workbench.py").exists()
 
 
 def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:

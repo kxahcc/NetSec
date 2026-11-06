@@ -564,6 +564,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         )
     )[-limits["evidence"]:]
     unvisited_endpoints = unvisited_surface_endpoints(state)
+    unvisited_count = len(unvisited_surface_endpoints(state, limit=None))
     context_only_inputs = context_only_input_units(state)
     active_hypotheses = [
         dict(row)
@@ -586,6 +587,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     ][-limits["hypotheses"]:]
     derived_coverage_requirements = unresolved_coverage_requirements(state)
     unreviewed_units = unreviewed_applicability_units(state)
+    unreviewed_count = len(unreviewed_applicability_units(state, limit=None))
     guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
     try:
         recorded_unvisited_count = int(guidance.get("unvisited_endpoint_count") or 0)
@@ -639,10 +641,10 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as
     # unfinished vulnerability obligations.
-    coverage_context["unreviewed_unit_count"] = len(unreviewed_units)
+    coverage_context["unreviewed_unit_count"] = unreviewed_count
     coverage_context["open_hypothesis_count"] = len(active_hypotheses)
     coverage_context["context_only_input_count"] = len(context_only_inputs)
-    coverage_context["unvisited_endpoint_count"] = len(unvisited_endpoints)
+    coverage_context["unvisited_endpoint_count"] = unvisited_count
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -673,7 +675,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "discovered_endpoint_count": len(state.discovered_endpoints),
         "visited_endpoint_count": len(set(state.visited_endpoints)),
         "unvisited_endpoint_count": max(
-            len(unvisited_endpoints),
+            unvisited_count,
             recorded_unvisited_count,
         ),
         "surface_review_records": _bounded_json_value(

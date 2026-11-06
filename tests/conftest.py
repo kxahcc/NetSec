@@ -10,6 +10,42 @@ from contextlib import contextmanager
 import pytest
 
 
+_RETIRED_HOST_STAGE_TESTS = frozenset(
+    {
+        "test_maintenance_dispatch_cannot_execute_agent_worker_owned_host_stage_task",
+        "test_agent_runtime_records_host_tool_loop_turn_and_rehydrates_tool_envelopes",
+        "test_agent_worker_recorded_replay_advances_host_proof_nodes",
+        "test_agent_worker_recorded_replay_advances_host_report_recovery",
+        "test_agent_worker_recorded_replay_advances_host_repair_reflection",
+        "test_agent_worker_allows_noop_host_reflection_after_accepted_evidence",
+        "test_agent_worker_does_not_claim_host_checkpoint_resume_human_gate",
+        "test_run_agent_ready_after_node_report_releases_lease",
+        "test_host_evidence_judge_needs_evidence_feedback_defers_task",
+        "test_host_l3_candidate_without_evidence_ref_is_deferred",
+        "test_host_l3_observation_is_only_promoted_after_exact_judge_acceptance",
+        "test_host_l3_observation_promoted_by_model_claim_without_prior_accept",
+        "test_host_poc_strategy_tool_loop_progress_binds_strategy_refs",
+        "test_host_command_primitive_ref_without_evidence_is_deferred",
+        "test_host_proof_nodes_tool_loop_progress_requires_and_binds_evidence",
+    }
+)
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Keep retired stage-graph success cases out of the active product suite."""
+
+    for item in items:
+        if item.path.name != "test_agent_framework.py":
+            continue
+        base_name = item.name.split("[", 1)[0]
+        if base_name in _RETIRED_HOST_STAGE_TESTS:
+            item.add_marker(
+                pytest.mark.skip(
+                    reason="retired Host stage graph; replacement is host_target_loop"
+                )
+            )
+
+
 if sys.platform == "win32":
     # Windows ProactorEventLoop creation calls socket.socketpair() which can
     # block forever after many event loops are created (TestClient creates a

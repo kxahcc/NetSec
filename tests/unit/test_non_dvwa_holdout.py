@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.request import Request, urlopen
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopRunner,
+    HostTargetLoopState,
+)
+
+
+class _TenantCacheHandler(BaseHTTPRequestHandler):
+    """A non-DVWA target whose relevant class is not in the static matrix."""
+
+    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler contract
+        tenant = self.headers.get("X-Tenant", "public")
+        cache_scope = self.headers.get("X-Cache-Scope", "private")
+        if self.path != "/api/feed":
+            self.send_error(404)
+            return
+        if tenant == "blue" and cache_scope == "shared":
+            marker = "CACHE_SCOPE_CONFUSION_MARKER_7A"
+            body = f"tenant=blue\nmarker={marker}\n".encode()
+            status = 200
+        else:
+            body = b"tenant=public\nmarker=none\n"
+            status = 200
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, _format: str, *_args: object) -> None:
+        return
+
+
+def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _TenantCacheHandler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+
+    turns = iter(
+        (
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "call_id": "baseline",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": f"{base_url}/api/feed"},
+                    }
+                ],
+            },
+            {
+                "decision": "execute_tools",
+                "hypothesis_updates": [
+                    {
+                        "id": "hyp-tenant-cache-scope",
+                        "claim": (
+                            "A caller can select another tenant's cached feed by "
+                            "combining X-Tenant and X-Cache-Scope."
+                        ),
+                        "claim_class": "tenant_cache_scope_confusion",
+                        "target": f"{base_url}/api/feed",
+                        "method": "GET",
+                        "parameter": "X-Tenant",
+                        "evidence_criteria": [
+                            "the response returns the blue tenant marker only under the combined headers"
+                        ],
+                        "falsification_criteria": [
+                            "the combined headers return only the public tenant marker"
+                        ],
+                        "status": "hypothesis",
+                    }
+                ],
+                "tool_calls": [
+                    {
+                        "call_id": "proof",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {
+                            "url": f"{base_url}/api/feed",
+                            "headers": {
+                                "X-Tenant": "blue",
+                                "X-Cache-Scope": "shared",
+                            },
+                        },
+                    }
+                ],
+            },
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:hypothesis:hyp-tenant-cache-scope",
+                        "evidence_refs": ["ev_holdout_tenant_cache"],
+                        "report_fields": {
+                            "title": "Tenant cache scope confusion",
+                            "description": "A caller-supplied tenant plus shared cache scope returns another tenant marker.",
+                            "risk_level": "high",
+                            "impact": "A caller can read a cached response belonging to another tenant.",
+                            "poc": "GET /api/feed with X-Tenant: blue and X-Cache-Scope: shared",
+                            "remediation": "Derive the tenant from the authenticated principal and isolate cache keys.",
+                        },
+                    }
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+
+    def execute_tools(calls: list[dict], _state: HostTargetLoopState) -> tuple[dict, ...]:
+        results: list[dict] = []
+        for call in calls:
+            arguments = call.get("arguments") or {}
+            headers = arguments.get("headers") if isinstance(arguments.get("headers"), dict) else {}
+            request = Request(str(arguments.get("url") or ""), headers=headers)
+            with urlopen(request, timeout=3) as response:  # noqa: S310 - loopback fixture only
+                body = response.read().decode()
+            evidence_id = (
+                "ev_holdout_tenant_cache"
+                if "CACHE_SCOPE_CONFUSION_MARKER_7A" in body
+                else "ev_holdout_baseline"
+            )
+            results.append(
+                {
+                    "call_id": call.get("call_id") or "",
+                    "tool_id": call.get("tool_id") or "",
+                    "status": "success",
+                    "summary": body,
+                    "evidence_refs": [evidence_id],
+                    "evidence_records": [
+                        {
+                            "evidence_id": evidence_id,
+                            "target_binding": {"url": str(arguments.get("url") or "")},
+                            "summary": body,
+                            "key_facts": [body.strip()],
+                        }
+                    ],
+                }
+            )
+        return tuple(results)
+
+    def verify_claims(claims: list[dict], _state: HostTargetLoopState) -> tuple[dict, ...]:
+        return tuple(
+            {
+                "obligation_id": claim.get("obligation_id") or "",
+                "status": "accepted",
+                "evidence_refs": ["ev_holdout_tenant_cache"],
+                "reason": "The target returned the blue tenant marker under the stated header pair.",
+            }
+            for claim in claims
+        )
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=execute_tools,
+        verify_claims=verify_claims,
+        max_turns=8,
+    )
+    try:
+        result = runner.run(
+            HostTargetLoopState(
+                engagement_id="eng-holdout-tenant-cache",
+                host_run_id="host-holdout-tenant-cache",
+                target=f"{base_url}/",
+                objective_scope={"objective": "Authorized synthetic holdout acceptance"},
+                risk_mode="open_mode",
+            )
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+    obligation = result.state.obligations[
+        "obligation:hypothesis:hyp-tenant-cache-scope"
+    ]
+    assert result.status == "finished"
+    assert obligation["status"] == "accepted"
+    assert obligation["claim_class"] == "tenant_cache_scope_confusion"
+    assert obligation["evidence_refs"] == ["ev_holdout_tenant_cache"]
+    assert "ev_holdout_tenant_cache" in result.state.evidence_refs

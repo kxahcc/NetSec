@@ -4,6 +4,7 @@ import asyncio
 import functools
 import threading
 import time
+from collections.abc import Iterable
 from typing import Any, Literal
 import anyio
 from fastapi import Query
@@ -489,6 +490,31 @@ def register_engagement_report_routes(
         if cache_key is not None:
             _cache_report_read(cache_key, resolved)
         return resolved
+
+
+    def _warm_report_views(records: Iterable[Any]) -> None:
+        """Warm the report view operators open first, after the port is live."""
+
+        ordered = sorted(
+            records,
+            key=lambda record: getattr(record, "created_at", None),
+            reverse=True,
+        )[:8]
+        for record in ordered:
+            engagement_id = str(getattr(record, "engagement_id", "") or "")
+            if not engagement_id:
+                continue
+            try:
+                get_engagement_report(
+                    engagement_id,
+                    language="zh-CN",
+                    kind="results",
+                    view="latest",
+                )
+            except Exception:  # noqa: BLE001 - warm-up must never be fatal
+                continue
+
+    app.state.warm_report_views = _warm_report_views
     @app.get("/engagements/{engagement_id}/report.md", response_class=PlainTextResponse)
     def download_engagement_report_markdown(
         engagement_id: str,

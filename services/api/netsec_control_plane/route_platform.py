@@ -51,7 +51,7 @@ from .probe_spec_registry import (
     probe_spec_execution_mode,
 )
 from .probe_specs import CLASS_PROBE_SPECS
-from .runtime_status import control_plane_contract
+from .runtime_status import control_plane_contract, process_memory_snapshot
 from .tool_capabilities import (
     AgentToolCapabilityCatalog,
     AgentToolCatalogRequest,
@@ -270,6 +270,7 @@ def register_platform_routes(
                 "last_error": str(daemon_snapshot.get("last_error") or ""),
                 "last_poll_at": str(daemon_snapshot.get("last_poll_at") or ""),
             },
+            "process_memory": process_memory_snapshot(),
         }
     @app.post("/flow-evals:run", response_model=FlowEvalResponse)
     def run_flow_eval(request: FlowEvalRequest) -> FlowEvalResponse:

@@ -329,6 +329,7 @@ _NAMED_HARNESS_TOOL_IDS: tuple[str, ...] = (
     "agent_send_message",
     "agent_wait",
     "agent_finish",
+    "agent_stop",
     "skill_suggest",
     "skill_chain",
     "skill_unload",

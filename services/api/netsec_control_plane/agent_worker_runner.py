@@ -17,6 +17,8 @@ from typing import Any, Protocol
 from urllib.error import HTTPError
 from urllib.parse import quote, urljoin, urlparse
 
+from tenacity import Retrying, retry_if_exception, stop_after_attempt
+
 from agent.core.common import safe_int
 
 from .gate_policy import BudgetPolicy
@@ -845,25 +847,37 @@ def _run_claimed_task_with_context_retry(
     retried here because they may already have external side effects.
     """
 
-    retries = 0
-    while True:
-        try:
-            return _run_claimed_task(
-                client,
-                config,
-                runner_id=runner_id,
-                task=task,
-                stop_requested=stop_requested,
-            )
-        except AgentWorkerExecutionError as exc:
-            if (
-                exc.stage != "context_assembly"
-                or not exc.retryable
-                or retries >= config.max_context_assembly_retries
-            ):
-                exc.context_retry_count = retries
-                raise
-            retries += 1
+    retry_count = 0
+
+    def retryable_context_error(exc: BaseException) -> bool:
+        nonlocal retry_count
+        if not isinstance(exc, AgentWorkerExecutionError):
+            return False
+        should_retry = exc.stage == "context_assembly" and exc.retryable
+        if should_retry:
+            retry_count += 1
+        return should_retry
+
+    retryer = Retrying(
+        retry=retry_if_exception(retryable_context_error),
+        stop=stop_after_attempt(config.max_context_assembly_retries + 1),
+        reraise=True,
+    )
+    try:
+        return retryer(
+            _run_claimed_task,
+            client,
+            config,
+            runner_id=runner_id,
+            task=task,
+            stop_requested=stop_requested,
+        )
+    except AgentWorkerExecutionError as exc:
+        exc.context_retry_count = min(
+            retry_count,
+            config.max_context_assembly_retries,
+        )
+        raise
 
 
 def _fetch_channel_journal_summary(

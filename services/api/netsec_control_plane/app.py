@@ -28034,6 +28034,15 @@ def create_app(
             # build on its first request.
             try:
                 records = active_store.list_engagements()
+                # Report and evidence are the operator's first result views.
+                # Warm them before the historical mission-list fan-out, which
+                # can take tens of seconds on large deployments.
+                report_warmer = getattr(app.state, "warm_report_views", None)
+                if callable(report_warmer):
+                    try:
+                        report_warmer(records)
+                    except Exception:  # noqa: BLE001 - a warm-up must never be fatal
+                        pass
 
                 def _build_mission_view() -> MissionListResponse:
                     events_by_engagement: dict[str, tuple[Any, ...]] = {}

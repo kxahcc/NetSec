@@ -361,7 +361,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--agent-worker-role",
         action="append",
         default=[],
-        choices=("supervisor", "web_asset_intelligence", "host_pentest", "knowledge", "skill_distiller", "skill_reviewer", "evidence_judge"),
+        choices=(
+            "supervisor",
+            "web_asset_intelligence",
+            "host_pentest",
+            "knowledge",
+            "skill_distiller",
+            "skill_reviewer",
+            "evidence_judge",
+            "report_writer",
+        ),
         help="Restrict the Agent worker to one or more runtime roles. May be passed multiple times.",
     )
     parser.add_argument(

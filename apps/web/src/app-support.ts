@@ -42,7 +42,12 @@ export const RUNTIME_TASK_STATUSES = [
   "cancelled",
 ];
 
-export const TERMINAL_HOST_RUN_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
+export const TERMINAL_HOST_RUN_STATUSES = new Set([
+  "succeeded",
+  "budget_exhausted",
+  "failed",
+  "cancelled",
+]);
 
 export const WORKSPACE_META = Object.fromEntries(PRODUCT_WORKSPACES.map((workspace) => [workspace.id, workspace])) as Record<WorkspaceId, (typeof PRODUCT_WORKSPACES)[number]>;
 

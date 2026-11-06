@@ -93,7 +93,9 @@ Journey 不应继续自研的是通用 Agent 基础设施：
 - 锁文件按 engagement id 哈希隔离；
 - API 和租约状态机不变。
 
-任务 lease owner 的持久状态仍是事件投影；advisory lock 只保证同一时刻只有一个 claim 临界区，后续仍应把 lease owner 落成可查询表以支持更强的审计与故障恢复。
+任务 lease owner 已落到 `control_plane_runtime_leases`，API 读写、heartbeat、release 和
+snapshot overlay 共用这一张表；advisory lock 仍负责跨进程 claim 临界区。事件投影只保留
+历史展示，不再是 owner 权威。早期“owner 仍主要从事件投影读取”的文字已失效。
 
 ### 3.4 前端同步等待报告生成
 
@@ -105,11 +107,7 @@ Web 已改用异步 enqueue；同步 `report-writer:run` 仅保留给 CLI/维护
 
 | 优先级 | 债务 | 当前风险 | 目标 |
 | --- | --- | --- | --- |
-| P0 | 任务租约 owner 仍主要从事件投影读取 | claim 临界区已由数据库 advisory lock 串行化；owner 本身仍不是独立表 | 引入 runtime lease/owner 表，`FOR UPDATE SKIP LOCKED` 或等价原子 claim |
-| P1 | 通用 tool-loop 完全手写 | provider 协议、并行、重试、限流和取消各自维护 | 用 LangChain `ToolNode` / tool-call middleware 承接通用循环，Journey 只实现 Gateway 与安全策略 |
-| P1 | 通用工具 schema 手写转换 | 不同 provider 的 function schema、严格模式可能漂移 | 统一生成 LangChain `StructuredTool` / JSON Schema，再适配 provider |
-| P1 | 旧 `agent.core.orchestrator` 仍服务 CLI/Workbench | 两套 Agent 主循环长期并存，修复不会自动共享 | 将 CLI/Workbench 迁到 V2 worker 或明确隔离并停止扩展 |
-| P2 | worker pool 的 HTTP retry 手写 | backoff、Retry-After、连接重试规则独立维护 | 使用成熟重试组件或 provider SDK，仅保留取消语义包装 |
+| P1 | 旧 `agent.core.orchestrator` / Workbench | ✅ 源码已物理删除；`agent.cli` 仅转入 V2 control-plane；guard 禁止恢复 | 已完成，不再有第二执行源 |
 | P2 | subagent 生命周期和 fanout 部分手写 | 任务身份与 Host 会话绑定复杂 | 评估 LangGraph `Send` / Command primitive，保留安全域分派策略 |
 | P2 | 多个领域-specific compaction/fold helper | 可读性差，但不属于通用窗口管理 | 合并为领域 memory projector，避免继续扩散到 provider/history 层 |
 

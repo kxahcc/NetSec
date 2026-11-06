@@ -194,10 +194,12 @@ def test_materializing_a_terminal_host_run_cannot_rearm_its_work() -> None:
         json={"actor_id": "operator", "reason": "verify terminal run cannot be re-armed"},
     )
 
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["created_task_ids"] == []
-    assert body["metrics"]["terminal_host_run"] is True
+    # Legacy Host-stage materialization is retired for every run, including a
+    # terminal one.  The path must fail closed rather than create a second task
+    # identity just so this old compatibility test can exercise a no-op.
+    assert response.status_code == 400, response.text
+    assert "legacy_host_stage_graph_retired" in response.text
+    assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.BUDGET_EXHAUSTED
     assert (
         open_tasks_for_run(
             engagement_id=engagement_id,

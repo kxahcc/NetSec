@@ -12,6 +12,9 @@ from netsec_control_plane.missions import (  # noqa: E402
     _host_mission_status,
     _product_conversation_status,
 )
+from netsec_control_plane.agent_conversations import (  # noqa: E402
+    _conversation_status_for_host_run,
+)
 from netsec_v2_contracts import HostRunStatus, MissionStatus  # noqa: E402
 
 
@@ -29,3 +32,8 @@ def test_terminal_host_mission_status_overrides_a_sticky_paused_conversation() -
         )
         is MissionStatus.CANCELLED
     )
+
+
+def test_budget_exhausted_conversation_is_not_labeled_runtime_failure() -> None:
+    assert _conversation_status_for_host_run("budget_exhausted") == "budget_exhausted"
+    assert _conversation_status_for_host_run("failed") == "failed"

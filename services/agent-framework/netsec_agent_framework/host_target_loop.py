@@ -1377,6 +1377,44 @@ def _string_values(value: Any) -> list[str]:
     return [str(item).strip() for item in values if str(item).strip()]
 
 
+_EVIDENCE_REFERENCE_PATTERN = re.compile(
+    r"(?:netsec://evidence/)?(?:ev|evidence)_[A-Za-z0-9_./:-]+",
+    re.IGNORECASE,
+)
+_EVIDENCE_SUFFIX_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_]):([A-Fa-f0-9]{8,}|[A-Za-z0-9_-]{16,})\b"
+)
+
+
+def _evidence_reference_aliases(value: Any) -> set[str]:
+    """Return the evidence-reference spellings a model may cite.
+
+    Models commonly cite one full id followed by abbreviated suffixes, for
+    example ``ev_tool_run:abc..., :def...``. The suffix is still a concrete
+    evidence citation, not prose. Keep the full id and the stable suffix so a
+    coverage bridge can match accepted obligation evidence without treating
+    arbitrary text as evidence.
+    """
+
+    aliases: set[str] = set()
+    for text in _string_values(value):
+        aliases.add(text)
+        for raw in _EVIDENCE_REFERENCE_PATTERN.findall(text):
+            ref = str(raw).strip().strip(".,;()[]{}<>`'\"")
+            if not ref:
+                continue
+            aliases.add(ref)
+            if ref.startswith(_EVIDENCE_RESOURCE_PREFIX):
+                aliases.add(ref[len(_EVIDENCE_RESOURCE_PREFIX) :].strip("/"))
+            if ":" in ref:
+                suffix = ref.rsplit(":", 1)[-1].strip()
+                if len(suffix) >= 8:
+                    aliases.add(suffix)
+        for suffix in _EVIDENCE_SUFFIX_PATTERN.findall(text):
+            aliases.add(str(suffix))
+    return aliases
+
+
 def _non_negative_int(value: Any) -> int:
     try:
         return max(0, int(value or 0))
@@ -3181,7 +3219,7 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                     title="Agent plans, observes, hypothesizes and chooses capabilities",
                     kind="host_pentest_worker",
                     agent_role="host_pentest",
-                    netsec_service="agent.core.orchestrator",
+                    netsec_service="netsec_control_plane.host_target_worker",
                     owns_tools=True,
                     owns_attack_tools=True,
                     state_reads=(
@@ -3630,8 +3668,8 @@ def _coverage_ledger_signature(state: HostTargetLoopState) -> str:
 def _remaining_coverage_gap_count(state: HostTargetLoopState) -> int:
     return (
         len(unresolved_coverage_requirements(state))
-        + len(unreviewed_applicability_units(state))
-        + len(unvisited_surface_endpoints(state))
+        + len(unreviewed_applicability_units(state, limit=None))
+        + len(unvisited_surface_endpoints(state, limit=None))
     )
 
 
@@ -3912,6 +3950,7 @@ def unresolved_coverage_requirements(
         "not_attempted",
     }
     judged_surfaces: set[tuple[str, str, str, str]] = set()
+    accepted_surface_evidence: dict[tuple[str, str, str], set[str]] = {}
     for obligation in state.obligations.values():
         if not isinstance(obligation, Mapping):
             continue
@@ -3925,6 +3964,11 @@ def unresolved_coverage_requirements(
         claim_class = canonical_class_name(obligation.get("claim_class"))
         if claim_class:
             judged_surfaces.add((*key, claim_class))
+            if str(obligation.get("status") or "").strip().lower() == "accepted":
+                accepted_surface_evidence.setdefault(
+                    (key[0], key[1], claim_class),
+                    set(),
+                ).update(_string_values(obligation.get("evidence_refs")))
 
     applicability: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
     for row in state.applicability_records:
@@ -3967,6 +4011,18 @@ def unresolved_coverage_requirements(
             continue
         record = applicability.get(key)
         if record is not None:
+            accepted_refs = accepted_surface_evidence.get(
+                (key[0], key[1], class_name),
+                set(),
+            )
+            if _evidence_reference_aliases(accepted_refs).intersection(
+                _evidence_reference_aliases(record.get("basis"))
+            ):
+                # The model reviewed this unit and tied its disposition to the
+                # same target-bound evidence that proved the class elsewhere on
+                # this exact endpoint.  This is not a parameter-name guess; the
+                # evidence identity is the bridge.
+                continue
             narrowed = {
                 canonical_class_name(value)
                 for value in _string_values(
@@ -4021,6 +4077,14 @@ def unresolved_coverage_requirements(
             if identity in seen:
                 continue
             if (*surface_key, class_name) in judged_surfaces:
+                continue
+            accepted_refs = accepted_surface_evidence.get(
+                (key[0], key[1], class_name),
+                set(),
+            )
+            if _evidence_reference_aliases(accepted_refs).intersection(
+                _evidence_reference_aliases(record.get("basis"))
+            ):
                 continue
             if class_name in narrowed and has_narrowing_basis:
                 continue
@@ -4233,6 +4297,8 @@ def context_only_input_units(
 
 def unreviewed_applicability_units(
     state: HostTargetLoopState,
+    *,
+    limit: int | None = 40,
 ) -> list[dict[str, Any]]:
     """Input units for which the model never recorded its applicability judgement."""
 
@@ -4261,11 +4327,13 @@ def unreviewed_applicability_units(
                     "source_ref": str(row.get("source_ref") or ""),
                 }
             )
-    return unresolved[:40]
+    return unresolved if limit is None else unresolved[: max(0, limit)]
 
 
 def unvisited_surface_endpoints(
     state: HostTargetLoopState,
+    *,
+    limit: int | None = 64,
 ) -> list[dict[str, Any]]:
     """Same-origin endpoints discovered from tool bytes but never requested."""
 
@@ -4308,7 +4376,7 @@ def unvisited_surface_endpoints(
                 "source_ref": str(row.get("source_ref") or ""),
             }
         )
-    return unvisited[:64]
+    return unvisited if limit is None else unvisited[: max(0, limit)]
 
 
 def validate_agent_decision_turn(

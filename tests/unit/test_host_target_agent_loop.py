@@ -957,6 +957,85 @@ def test_an_unknown_class_enters_proof_work_only_when_the_model_hypothesises_it(
     )
 
 
+def test_same_surface_class_evidence_can_close_an_equivalent_reviewed_unit() -> None:
+    endpoint = "http://target.test/xss_s"
+    accepted = {
+        "endpoint": endpoint,
+        "method": "POST",
+        "location": "body_form",
+        "name": "message",
+    }
+    equivalent = {**accepted, "name": "name"}
+    state = _state(
+        obligations={
+            "obligation:xss": {
+                "id": "obligation:xss",
+                "claim_class": "xss",
+                "target": endpoint,
+                "method": "POST",
+                "parameter": "message",
+                "status": "accepted",
+                "evidence_refs": ["ev-browser-xss"],
+            }
+        },
+        input_points=[accepted, equivalent],
+        applicability_records=[
+            {
+                **equivalent,
+                "classes": ["xss"],
+                "basis": ["ev-browser-xss"],
+                "narrowed": [],
+                "reason": "The same browser proof covers this form field.",
+            }
+        ],
+    )
+
+    assert unresolved_coverage_requirements(state) == []
+
+    state.applicability_records[0]["basis"] = ["ev-unrelated"]
+    assert len(unresolved_coverage_requirements(state)) == 1
+
+
+def test_abbreviated_evidence_suffixes_in_prose_close_a_covered_unit() -> None:
+    endpoint = "http://target.test/vulnerabilities/xss_s"
+    accepted = {
+        "endpoint": endpoint,
+        "method": "POST",
+        "location": "body_form",
+        "name": "message",
+    }
+    equivalent = {**accepted, "name": "name"}
+    full_ref = "ev_tool_run_namespace:c58dc1d19c97827b9eba7b06"
+    shorthand_ref = "79de51b7e30b10fca0e04bf0"
+    state = _state(
+        obligations={
+            "obligation:xss": {
+                "id": "obligation:xss",
+                "claim_class": "xss",
+                "target": endpoint,
+                "method": "POST",
+                "parameter": "message",
+                "status": "accepted",
+                "evidence_refs": [full_ref],
+            }
+        },
+        input_points=[accepted, equivalent],
+        applicability_records=[
+            {
+                **equivalent,
+                "classes": ["xss"],
+                "basis": [
+                    f"A browser proof executed the stored value ({full_ref}, :{shorthand_ref})"
+                ],
+                "narrowed": [],
+                "reason": "The same browser proof covers this form field.",
+            }
+        ],
+    )
+
+    assert unresolved_coverage_requirements(state) == []
+
+
 def test_empty_applicability_shell_does_not_count_as_review() -> None:
     unit = {
         "endpoint": "http://target.test/item",
@@ -3101,6 +3180,83 @@ def test_needs_evidence_allows_one_bounded_repair_tool_turn() -> None:
     assert model_states[2].budget["claim_repair_tool_turns_remaining"] == 3
     assert model_states[2].budget["claim_repair_tool_calls_remaining"] == 15
     assert result.state.turn_index == 4
+
+
+def test_last_proof_claim_still_reaches_settlement_and_finish() -> None:
+    unit = {
+        "endpoint": "http://target.test/item",
+        "method": "GET",
+        "location": "query",
+        "name": "id",
+    }
+    model_states: list[HostTargetLoopState] = []
+    turns = iter(
+        (
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:r52-style-final-claim",
+                        "evidence_refs": ["ev-proof"],
+                    }
+                ],
+            },
+            {
+                "decision": "record_state",
+                "applicability_records": [
+                    {
+                        **unit,
+                        "classes": [],
+                        "narrowed": ["sqli"],
+                        "basis": ["ev-coverage"],
+                        "reason": "Observed query has no SQL sink.",
+                    }
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+
+    def model_turn(state: HostTargetLoopState) -> dict:
+        model_states.append(state.model_copy(deep=True))
+        return next(turns)
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (
+            {
+                "obligation_id": "obligation:r52-style-final-claim",
+                "status": "accepted",
+                "evidence_refs": ["ev-proof"],
+                "reason": "Accepted final proof.",
+            },
+        ),
+        max_turns=1,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(
+        _state(
+            obligations={
+                "obligation:r52-style-final-claim": {
+                    "id": "obligation:r52-style-final-claim",
+                    "claim_class": "sqli",
+                    "target": unit["endpoint"],
+                    "method": unit["method"],
+                    "parameter": unit["name"],
+                    "status": "pending",
+                }
+            },
+            input_points=[unit],
+            budget={"max_turns": 1, "max_settlement_turns": 2},
+        )
+    )
+
+    assert result.status == "finished"
+    assert model_states[1].budget["settlement_mode"] is True
+    assert model_states[1].budget["proof_budget_handoff_done"] is True
+    assert result.state.applicability_records[0]["narrowed"] == ["sqli"]
 
 
 def test_tool_work_at_proof_budget_automatically_enters_settlement() -> None:

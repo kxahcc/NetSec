@@ -12,6 +12,16 @@ from .mission_identity import mission_id_for
 from .stage_labels import stage_title as _stage_title
 
 
+def _conversation_status_for_host_run(run_status: str) -> str:
+    settled = str(run_status or "").strip().lower()
+    return {
+        "succeeded": "completed",
+        "budget_exhausted": "budget_exhausted",
+        "cancelled": "cancelled",
+        "failed": "failed",
+    }.get(settled, settled)
+
+
 class AgentConversationSummary(BaseModel):
     """User-facing projection of a long-running Agent conversation.
 
@@ -169,13 +179,7 @@ def build_agent_conversation_summaries(
             )
             settled = str(run_status).strip().lower()
             if settled in {"succeeded", "budget_exhausted", "cancelled", "failed"}:
-                conversation_status = (
-                    "completed"
-                    if settled == "succeeded"
-                    else "failed"
-                    if settled == "budget_exhausted"
-                    else settled
-                )
+                conversation_status = _conversation_status_for_host_run(settled)
         conversations.append(
             AgentConversationSummary(
                 conversation_id=session.session_id,

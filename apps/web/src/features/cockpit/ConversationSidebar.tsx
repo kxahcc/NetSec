@@ -356,13 +356,14 @@ function conversationPhaseLabel(
   executionReady: boolean,
 ): string {
   if (conversation.status === "completed") return L("generated.completed");
+  if (conversation.status === "budget_exhausted") return L("generated.budgetExhausted");
   if (conversation.status === "failed") return L("generated.failed");
   if (conversation.status === "cancelled" || conversation.status === "canceled") {
     return L("generated.cancelled");
   }
   if (conversation.status === "waiting_user") return L("generated.needsReview");
   if (conversation.status === "paused") return L("generated.paused");
-  if (!executionReady && !["completed", "failed", "cancelled"].includes(conversation.status)) {
+  if (!executionReady && !["completed", "budget_exhausted", "failed", "cancelled"].includes(conversation.status)) {
     return L("cockpit.waitingForModel");
   }
   const normalized = String(conversation.current_phase || "").toLowerCase();
@@ -376,6 +377,7 @@ function conversationPhaseLabel(
     if (conversation.status === "waiting_user") return L("generated.needsReview");
     if (conversation.status === "paused") return L("generated.paused.55c26b97");
     if (conversation.status === "failed") return L("generated.failed");
+    if (conversation.status === "budget_exhausted") return L("generated.budgetExhausted");
     return L("generated.running");
   }
   return L("generated.planning.69c112f8");
