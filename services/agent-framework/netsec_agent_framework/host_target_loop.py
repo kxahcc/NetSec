@@ -982,6 +982,31 @@ class HostTargetLoopRunner:
             row["missing"] = _string_values(verdict.get("missing"))
             row["reason"] = str(verdict.get("reason") or "")
             row["retry_open"] = status == "needs_evidence"
+            # Preserve the canonical evidence contract with the verdict. The
+            # final ledger rebuilds records from the latest Host obligations,
+            # so dropping evidence_shape here made an accepted live verdict
+            # reappear as needs_evidence at report time.
+            for key in (
+                "claim_kind",
+                "evidence_shape",
+                "evidence_shapes",
+                "depth",
+                "decided_by",
+                "information_source",
+                "sensitivity_basis",
+                "self_review",
+            ):
+                if key not in verdict:
+                    continue
+                value = verdict.get(key)
+                if value not in (None, "", [], {}):
+                    row[key] = (
+                        dict(value)
+                        if isinstance(value, Mapping)
+                        else list(value)
+                        if isinstance(value, (list, tuple))
+                        else value
+                    )
             source_hypothesis_id = str(
                 row.get("source_hypothesis_id") or ""
             ).strip()
@@ -1078,7 +1103,11 @@ class HostTargetLoopRunner:
             )
             update.budget.setdefault(
                 "coverage_disposition",
-                "partial_after_settlement_budget",
+                (
+                    "partial_after_settlement_budget"
+                    if partially_settled
+                    else "complete_after_settlement_budget"
+                ),
             )
             update.budget["settlement_unresolved_obligation_ids"] = list(
                 unresolved_obligation_ids
@@ -3530,6 +3559,39 @@ def _surface_key(target: Any, method: Any, parameter: Any) -> tuple[str, str, st
     )
 
 
+def _resolve_obligation_reference(
+    state: HostTargetLoopState,
+    reference: str,
+    claim: Mapping[str, Any] | None = None,
+) -> str:
+    """Resolve a stale hypothesis id to one already-created typed obligation."""
+
+    ref = str(reference or "").strip()
+    if not ref:
+        return ""
+    if ref in state.obligations:
+        return ref
+    aliases = {ref}
+    for prefix in ("obligation:hypothesis:", "hypothesis:"):
+        if ref.startswith(prefix):
+            aliases.add(ref[len(prefix) :])
+    if isinstance(claim, Mapping):
+        for key in ("source_hypothesis_id", "hypothesis_id"):
+            value = str(claim.get(key) or "").strip()
+            if value:
+                aliases.add(value)
+    matches = [
+        obligation_id
+        for obligation_id, row in state.obligations.items()
+        if str(row.get("source_hypothesis_id") or "").strip() in aliases
+        or any(
+            obligation_id == f"obligation:hypothesis:{alias}"
+            for alias in aliases
+        )
+    ]
+    return matches[0] if len(matches) == 1 else ""
+
+
 def _canonical_endpoint(value: Any) -> str:
     """Stable endpoint identity for discovery, visitation and prompt paging."""
 
@@ -5061,14 +5123,28 @@ def validate_agent_decision_turn(
             raise ValueError("submit_claims requires at least one claim")
         claim_obligations: set[str] = set()
         for claim in claims:
-            obligation_id = str(
+            requested_obligation_id = str(
                 claim.get("obligation_id")
                 or claim.get("obligation_ref")
                 or ""
             ).strip()
+            obligation_id = _resolve_obligation_reference(
+                update,
+                requested_obligation_id,
+                claim,
+            )
             if not obligation_id or obligation_id not in update.obligations:
                 raise ValueError(
-                    f"claim_requires_known_obligation:{obligation_id or '<empty>'}"
+                    f"claim_requires_known_obligation:{requested_obligation_id or '<empty>'}"
+                )
+            if obligation_id != requested_obligation_id:
+                claim["obligation_id"] = obligation_id
+                update.memory.append(
+                    {
+                        "kind": "claim_obligation_alias_resolved",
+                        "requested": requested_obligation_id,
+                        "resolved": obligation_id,
+                    }
                 )
             if obligation_id in claim_obligations:
                 raise ValueError(

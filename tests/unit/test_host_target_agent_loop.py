@@ -2919,6 +2919,43 @@ def test_finish_is_allowed_after_terminal_obligations() -> None:
     assert finished.turn_index == 1
 
 
+def test_claim_can_resolve_one_stale_hypothesis_alias_to_its_typed_obligation() -> None:
+    state = _state(
+        obligations={
+            "obligation:hypothesis:hyp-sqli-union-error": {
+                "id": "obligation:hypothesis:hyp-sqli-union-error",
+                "source_hypothesis_id": "hyp-sqli-union-error",
+                "status": "ready_for_claim",
+                "claim_class": "sqli",
+                "evidence_refs": ["ev-sqli"],
+            }
+        }
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:hypothesis:hyp-sqli-union",
+                    "source_hypothesis_id": "hyp-sqli-union-error",
+                    "evidence_refs": ["ev-sqli"],
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.claim_submissions[0]["obligation_id"] == (
+        "obligation:hypothesis:hyp-sqli-union-error"
+    )
+    assert any(
+        row.get("kind") == "claim_obligation_alias_resolved"
+        for row in updated.memory
+    )
+
+
 def test_shadow_runner_completes_tool_claim_verify_loop() -> None:
     turns = iter(
         (
@@ -3083,6 +3120,50 @@ def test_host_loop_executes_and_attributes_skill_knowledge_and_mcp_sources() -> 
     ]
     assert result.state.loaded_skills["csrf-proof"]["summary"] == ""
     assert "state-change/readback/rollback" in result.state.loaded_skills["csrf-proof"]["guidance"]
+
+
+def test_judge_evidence_shape_is_preserved_on_the_obligation_ledger() -> None:
+    turns = iter(
+        (
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:custom",
+                        "evidence_refs": ["ev-readback"],
+                    }
+                ],
+            },
+            {"decision": "finish"},
+        )
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: next(turns),
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda claims, _state: (
+            {
+                "obligation_id": claims[0]["obligation_id"],
+                "status": "accepted",
+                "evidence_refs": ["ev-readback"],
+                "evidence_shape": "readback",
+                "evidence_shapes": ["readback"],
+                "claim_kind": "finding",
+                "decided_by": "host_evidence_judge",
+                "depth": "l4",
+                "reason": "The caller read back the exact file marker.",
+            },
+        ),
+        max_turns=6,
+    )
+
+    result = runner.run(_state())
+    obligation = result.state.obligations["obligation:custom"]
+
+    assert result.status == "finished"
+    assert obligation["evidence_shape"] == "readback"
+    assert obligation["evidence_shapes"] == ["readback"]
+    assert obligation["claim_kind"] == "finding"
+    assert obligation["decided_by"] == "host_evidence_judge"
 
 
 def test_shadow_runner_returns_waiting_gate_without_losing_state() -> None:
@@ -4129,7 +4210,9 @@ def test_settlement_budget_finishes_when_every_obligation_is_terminal() -> None:
     )
 
     assert result.status == "finished"
-    assert result.state.budget["coverage_disposition"] == "partial_after_settlement_budget"
+    assert result.state.budget["coverage_disposition"] == (
+        "complete_after_settlement_budget"
+    )
 
 
 def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:

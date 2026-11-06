@@ -204,7 +204,6 @@ class ControlPlaneEvidenceVerifier:
                     str(item.get(key) or "").strip()
                     for key in ("category", "vulnerability_class", "class", "cwe")
                 )
-                and str(item.get("evidence_shape") or "").strip()
                 else dict(item)
             )
             for item in verified

@@ -33,9 +33,11 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolRuntimeCallableGateway,
 )
 from netsec_control_plane.host_target_adapters import (  # noqa: E402
+    ControlPlaneEvidenceVerifier,
     build_host_target_event_emitter,
     build_control_plane_claim_judge,
 )
+import netsec_control_plane.host_target_adapters as host_target_adapters_module  # noqa: E402
 from netsec_control_plane.event_taxonomy import classify_event_type  # noqa: E402
 
 
@@ -100,6 +102,44 @@ def test_tool_gateway_adapter_preserves_canonical_evidence_identity(tmp_path: Pa
     assert results[0]["evidence_records"][0]["evidence_id"] == results[0]["evidence_refs"][0]
     assert results[0]["evidence_records"][0]["target_binding"]["asset_id"] == "asset-target"
     assert adapter.calls[0]["evidence_refs"] == results[0]["evidence_refs"]
+
+
+def test_judge_canonicalization_enforces_evidence_shapes_even_without_singular_shape(
+    monkeypatch,
+) -> None:
+    verdict = {
+        "claim_id": "obligation:hypothesis:lfi",
+        "status": "accepted",
+        "category": "path_traversal",
+        "target": "http://target.test/fi/?page=../../etc/passwd",
+        "evidence_refs": ["ev_tool_lfi:readback"],
+        "evidence_shapes": ["differential"],
+        "reason": "The traversal changed the response and exposed file content.",
+        "decided_by": "host_evidence_judge",
+    }
+    monkeypatch.setattr(
+        host_target_adapters_module,
+        "verify_judgements",
+        lambda *_args, **_kwargs: ([verdict], {}),
+    )
+
+    rows, _report = ControlPlaneEvidenceVerifier()((), _state())
+
+    assert rows[0]["status"] == "needs_evidence"
+    assert "insufficient_evidence_shape" in rows[0]["missing"]
+
+    readback = {
+        **verdict,
+        "evidence_shapes": ["readback"],
+        "reason": "The response read back /etc/passwd with root:x:0:0:root:/root:/bin/bash.",
+    }
+    monkeypatch.setattr(
+        host_target_adapters_module,
+        "verify_judgements",
+        lambda *_args, **_kwargs: ([readback], {}),
+    )
+    rows, _report = ControlPlaneEvidenceVerifier()((), _state())
+    assert rows[0]["status"] == "accepted"
 
 
 def test_tool_gateway_adapter_fails_closed_when_evidence_has_no_record() -> None:
