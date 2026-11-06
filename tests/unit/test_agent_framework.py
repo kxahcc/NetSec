@@ -4946,6 +4946,7 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     )
 
     assert forked.status_code == 200, forked.text
+    assert forked.json()["worker_pool_status"]["desired_state"] == "running"
     forked_task_id = forked.json()["affected_task_ids"][0]
     forked_snapshot = forked.json()["snapshot"]
     forked_task = next(

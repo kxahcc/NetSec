@@ -1548,3 +1548,72 @@ def test_multiple_claims_are_judged_in_separate_bounded_calls(
         result.state.obligations["obligation:one"]["report_fields"]["remediation"]
         == "Constrain the first operation."
     )
+
+
+def test_explicit_host_resume_reopens_a_failed_target_state_before_the_model_turn() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-resume",
+        host_run_id="run-resume",
+        target="http://target.test/",
+        obligations={},
+        terminal_status="failed",
+        transcript=[
+            {
+                "role": "user",
+                "content": (
+                    '{"kind":"host_target_contract_repair",'
+                    '"error":"record_state_no_progress"}'
+                ),
+            }
+        ],
+        budget={
+            "failure_reason": "model_contract_repair_exhausted",
+            "contract_repair_without_tools": True,
+            "model_contract_failure_signature": "record_state_no_progress",
+        },
+    )
+    calls = 0
+
+    class Provider:
+        def chat(self, **_kwargs):
+            nonlocal calls
+            calls += 1
+            return LLMResult(
+                raw={},
+                message={
+                    "role": "assistant",
+                    "content": json.dumps({"decision": "finish"}),
+                },
+                tool_calls=(),
+                usage={
+                    "prompt_tokens": 10,
+                    "cached_prompt_tokens": 0,
+                    "completion_tokens": 2,
+                },
+            )
+
+    result = host_target_worker.run_host_target_session(
+        client=_Client(state),
+        config=SimpleNamespace(
+            engagement_id="eng-resume",
+            actor_id="unit-test",
+        ),
+        task={
+            "engagement_id": "eng-resume",
+            "host_run_id": "run-resume",
+        },
+        envelope={},
+        runtime=SimpleNamespace(
+            registry=_Registry(),
+            _call_tool_runtime=lambda _tool_id, _arguments: None,
+            _native_tool_cancellation=None,
+        ),
+        provider=Provider(),
+        provider_meta={"temperature": 0.2},
+        tools=(),
+        max_turns=4,
+    )
+
+    assert calls == 1
+    assert result.status == "finished"
+    assert result.state.budget["resume_count"] == 1

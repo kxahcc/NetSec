@@ -8229,16 +8229,26 @@ def _fork_host_target_session(
             },
         ),
     ]
+    # Forking into a running Host branch is itself an execution request.  The
+    # source session commonly ended because the worker pool auto-paused after a
+    # failed/terminal run; leaving the default "unchanged" then cancelled the
+    # brand-new ready fork as ``pool_disabled`` before it could execute.  An
+    # explicit pause remains respected; unchanged now means "ensure a driver".
+    pool_control = (
+        "resume"
+        if request.worker_pool_control == "unchanged"
+        else request.worker_pool_control
+    )
     worker_pool_status = _apply_session_worker_pool_control(
         engagement_id,
-        control=request.worker_pool_control,
+        control=pool_control,
         actor_id=request.actor_id,
         reason=request.reason or f"operator forked session {session.session_id}",
         events=events,
         active_model_config_store=runtime.active_model_config_store,
         active_store=runtime.active_store,
     )
-    if request.worker_pool_control != "pause":
+    if pool_control != "pause":
         # Projection mode does not have a separate daemon tick that notices a
         # brand-new forked task. Schedule the authoritative single-task driver
         # explicitly, or the HostRunRecord says "running" while its real task
