@@ -2242,8 +2242,8 @@ def test_record_state_records_coverage_while_obligations_stay_open() -> None:
     assert state.surface_review_records[0]["disposition"] == "not_applicable"
 
 
-def test_record_state_must_change_the_coverage_ledger() -> None:
-    with pytest.raises(ValueError, match="record_state_no_progress"):
+def test_record_state_rejects_an_incomplete_surface_review_specifically() -> None:
+    with pytest.raises(ValueError, match="surface_review_record_incomplete"):
         validate_agent_decision_turn(
             _state(
                 turn_index=36,
@@ -2258,6 +2258,58 @@ def test_record_state_must_change_the_coverage_ledger() -> None:
                         "method": "GET",
                         "disposition": "not_applicable",
                         "reason": "No basis means this row must be rejected.",
+                    }
+                ],
+            },
+        )
+
+
+def test_surface_review_semantic_disposition_is_normalized_and_closes_endpoint() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(
+            obligations={},
+            discovered_endpoints=[
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "GET",
+                }
+            ],
+        ),
+        {
+            "decision": "record_state",
+            "reason": "Persist the live review of an already-tested endpoint.",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "GET",
+                    "disposition": "testable_surface",
+                    "basis": ["ev_tool_1"],
+                    "reason": "The endpoint was requested and its response was inspected.",
+                }
+            ],
+        },
+    )
+
+    assert state.surface_review_records[0]["disposition"] == "tested"
+    assert unvisited_surface_endpoints(state, limit=None) == []
+
+
+def test_unknown_surface_review_disposition_has_a_specific_contract_error() -> None:
+    with pytest.raises(
+        ValueError,
+        match="surface_review_disposition_invalid:0:invented",
+    ):
+        validate_agent_decision_turn(
+            _state(obligations={}),
+            {
+                "decision": "record_state",
+                "surface_review_records": [
+                    {
+                        "endpoint": "http://target.test/item",
+                        "method": "GET",
+                        "disposition": "invented",
+                        "basis": ["ev_tool_1"],
+                        "reason": "This must fail with the exact bad disposition.",
                     }
                 ],
             },

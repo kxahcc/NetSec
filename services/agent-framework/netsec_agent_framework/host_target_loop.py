@@ -111,6 +111,20 @@ _PHASE_LABELS = frozenset(
 _SURFACE_REVIEW_DISPOSITIONS = frozenset(
     {"tested", "not_applicable", "blocked", "out_of_scope", "duplicate"}
 )
+_SURFACE_REVIEW_DISPOSITION_ALIASES = {
+    "testable": "tested",
+    "testable_surface": "tested",
+    "visited": "tested",
+    "reviewed": "tested",
+    "verified": "tested",
+    "not_applicable_surface": "not_applicable",
+    "not_tested": "blocked",
+    "deferred": "blocked",
+    "defer": "blocked",
+    "skipped": "blocked",
+    "out_of_scope_surface": "out_of_scope",
+    "duplicated": "duplicate",
+}
 _NON_CLAIM_COVERAGE_CLASSES = frozenset(
     {
         "authentication",
@@ -2292,6 +2306,13 @@ def _contract_repair_correction(error: str) -> str:
             "unreviewed_units is empty but discovered endpoints remain, copy up to 10 exact "
             "endpoint/method objects from context.discovered_endpoints into "
             "surface_review_records, with disposition, an observed basis list, and a reason."
+        )
+    if error.startswith("surface_review_disposition_invalid:"):
+        return (
+            "surface_review_records.disposition must be one of tested|not_applicable|"
+            "blocked|out_of_scope|duplicate. Common model spellings such as "
+            "testable_surface are normalized automatically; any other value is rejected "
+            "because it cannot close the coverage frontier."
         )
     if error.startswith("terminal_obligation_cannot_be_resubmitted"):
         return (
@@ -5106,23 +5127,23 @@ def validate_agent_decision_turn(
             endpoint = _canonical_endpoint(raw.get("endpoint"))
             method = str(raw.get("method") or "GET").strip().upper()
             disposition = str(raw.get("disposition") or "").strip().lower()
+            disposition = _SURFACE_REVIEW_DISPOSITION_ALIASES.get(
+                disposition,
+                disposition,
+            )
             basis = _string_values(raw.get("basis"))
             reason = str(raw.get("reason") or "").strip()
-            if not endpoint or disposition not in _SURFACE_REVIEW_DISPOSITIONS or not basis or not reason:
-                # Keep invalid rows out of the durable review ledger, but make
-                # the omission visible to the next model turn instead of
-                # silently turning a malformed batch into "no progress".
-                update.memory.append(
-                    {
-                        "kind": "surface_review_record_ignored",
-                        "index": index,
-                        "endpoint": str(raw.get("endpoint") or ""),
-                        "disposition": disposition,
-                        "basis_count": len(basis),
-                        "reason_present": bool(reason),
-                    }
+            if disposition not in _SURFACE_REVIEW_DISPOSITIONS:
+                raise ValueError(
+                    "surface_review_disposition_invalid:"
+                    f"{index}:{disposition or '<empty>'}"
                 )
-                continue
+            if not endpoint or not basis or not reason:
+                raise ValueError(
+                    "surface_review_record_incomplete:"
+                    f"{index}:endpoint={bool(endpoint)}:"
+                    f"basis={bool(basis)}:reason={bool(reason)}"
+                )
             reviews[(endpoint, method)] = {
                 "endpoint": endpoint,
                 "method": method,
