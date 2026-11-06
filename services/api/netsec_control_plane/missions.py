@@ -1002,6 +1002,35 @@ def build_mission_control_projection(
         else item
         for item in missions
     ]
+    terminal_graph_by_mission = {
+        mission_id: aggregate
+        for mission_id, aggregate in (
+            (
+                mission_id,
+                _aggregate_mission_graph_status(tuple(mission_graph_runs)),
+            )
+            for mission_id, mission_graph_runs in graph_runs_by_mission.items()
+        )
+        if aggregate
+        in {
+            MissionStatus.BUDGET_EXHAUSTED,
+            MissionStatus.COMPLETED,
+            MissionStatus.FAILED,
+            MissionStatus.CANCELLED,
+        }
+    }
+    # Task cleanup is bookkeeping; a graph that reached a terminal state is
+    # the mission's product authority. Without this final guard, late
+    # ``task_updated=cancelled`` events rewrote a completed Recon mission to
+    # "planned" even though its supervisor session and graph were complete.
+    missions = [
+        item.model_copy(update={"status": terminal_graph_by_mission[item.mission_id]})
+        if item.mission_type is not MissionType.HOST_PENTEST
+        and item.mission_id in terminal_graph_by_mission
+        and item.status != MissionStatus.WAITING_USER
+        else item
+        for item in missions
+    ]
     # A Mission is an aggregate objective. A gate on one branch is surfaced
     # as Mission attention only when no sibling branch is still executing.
     # Conversation status remains the authoritative per-branch state.
