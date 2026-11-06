@@ -182,6 +182,7 @@ _SOURCE_TOOL_KINDS = {
     "skill_suggest": "skill",
     "skill_chain": "skill",
     "skill_load": "skill",
+    "run_history_search": "experience",
     "online_search": "online_search",
 }
 _URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>(){}\[\],;|\\]+", re.IGNORECASE)
@@ -4547,11 +4548,26 @@ def validate_agent_decision_turn(
         ]
         unknown = [item for item in sources if item not in _SOURCE_KINDS]
         known_sources = [item for item in sources if item in _SOURCE_KINDS]
+        observed_sources = set(update.source_tools_used)
+        unobserved = [
+            item for item in known_sources if item not in observed_sources
+        ]
+        # A source is a provenance claim, not a synonym for model intuition.
+        # Keep only kinds backed by an actual skill/knowledge/history/MCP call;
+        # otherwise the dashboard reports equipment use that never happened.
+        known_sources = [
+            item for item in known_sources if item in observed_sources
+        ]
         no_source_reason = str(row.get("no_source_reason") or "").strip()
         if unknown and not no_source_reason:
             no_source_reason = (
                 "ignored_unknown_source_kinds:"
                 + ",".join(sorted(set(unknown)))
+            )
+        if unobserved and not no_source_reason:
+            no_source_reason = (
+                "ignored_unobserved_source_kinds:"
+                + ",".join(sorted(set(unobserved)))
             )
         normalized = {
             "claim_id": _bounded_text(

@@ -228,7 +228,7 @@ def test_agent_turn_can_batch_independent_tools() -> None:
 
 def test_agent_turn_records_capability_source_attribution() -> None:
     state, _condition = validate_agent_decision_turn(
-        _state(),
+        _state(source_tools_used=["skill", "knowledge"]),
         {
             "decision": "execute_tools",
             "source_usage": [
@@ -325,6 +325,30 @@ def test_unknown_capability_source_kind_degrades_to_attribution_warning() -> Non
 
     assert state.source_usage[0]["sources"] == []
     assert "made_up_source" in state.source_usage[0]["no_source_reason"]
+
+
+def test_unobserved_source_kind_cannot_claim_actual_equipment_use() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "source_usage": [
+                {
+                    "claim_id": "obligation:custom",
+                    "sources": ["experience"],
+                }
+            ],
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item"},
+                }
+            ],
+        },
+    )
+
+    assert state.source_usage[0]["sources"] == []
+    assert "experience" in state.source_usage[0]["no_source_reason"]
 
 
 def test_finding_claim_requires_model_authored_report_fields() -> None:
