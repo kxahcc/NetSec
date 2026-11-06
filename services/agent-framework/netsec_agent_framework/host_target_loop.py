@@ -1133,13 +1133,15 @@ class HostTargetLoopRunner:
             )
             state.budget["settlement_token_reserve"] = max(
                 _settlement_budget_reserve(
-                    _non_negative_int(state.budget.get("per_run_token_budget"))
+                    _non_negative_int(state.budget.get("per_run_token_budget")),
+                    self.max_settlement_turns,
                 ),
                 _settlement_budget_reserve(
                     _non_negative_int(
                         state.budget.get("engagement_uncached_remaining")
                         or state.budget.get("claim_uncached_remaining")
-                    )
+                    ),
+                    self.max_settlement_turns,
                 ),
             )
         if bool(state.budget.get("proof_budget_handoff_done")):
@@ -1209,7 +1211,10 @@ class HostTargetLoopRunner:
             _non_negative_int(state.model_usage.get("completion_tokens"))
         )
         if token_limit:
-            reserve = _settlement_budget_reserve(token_limit)
+            reserve = _settlement_budget_reserve(
+                token_limit,
+                self.max_settlement_turns,
+            )
             if tokens_used >= max(0, token_limit - reserve):
                 return "token_budget_reserve"
         remaining_key = next(
@@ -1222,7 +1227,10 @@ class HostTargetLoopRunner:
         )
         if remaining_key:
             remaining = _non_negative_int(budget.get(remaining_key))
-            reserve = _settlement_budget_reserve(remaining)
+            reserve = _settlement_budget_reserve(
+                remaining,
+                self.max_settlement_turns,
+            )
             baseline = _non_negative_int(budget.get("claim_uncached_baseline"))
             uncached_used = _non_negative_int(
                 state.model_usage.get("uncached_prompt_tokens")
@@ -1375,16 +1383,26 @@ def _non_negative_int(value: Any) -> int:
         return 0
 
 
-def _settlement_budget_reserve(token_budget: int) -> int:
-    """Keep a bounded tail for one final structured Host settlement turn."""
+def _settlement_budget_reserve(
+    token_budget: int,
+    settlement_turns: int = 1,
+) -> int:
+    """Reserve enough budget for bounded coverage batches plus finish.
+
+    A single 64K tail was exhausted before even one settlement model turn on
+    r52: proof used the reserve down to zero, then the loop immediately stopped
+    with 13 proof-relevant inputs still unreviewed. Reserve up to six closure
+    turns at a measured per-turn ceiling, while never taking more than half of
+    a small budget.
+    """
 
     if token_budget <= 0:
         return 0
-    return min(
-        64_000,
-        max(512, int(token_budget * 0.10)),
-        max(1, token_budget // 3),
-    )
+    turns = min(6, max(1, int(settlement_turns)))
+    per_turn = min(128_000, max(32_000, int(token_budget * 0.08)))
+    half = token_budget // 2
+    floor = min(64_000, max(512, half))
+    return min(token_budget, max(floor, min(turns * per_turn, half)))
 
 
 def reopen_host_settlement_after_budget_raise(

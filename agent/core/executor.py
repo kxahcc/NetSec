@@ -2120,7 +2120,14 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     args = apply_credential_candidate(args, service=str(args.get("service") or "http"))
     method = str(args.get("method", "GET")).upper()
     connect_timeout = _bounded_timeout_arg(args.get("connect_timeout_seconds") or args.get("connect_timeout"), default=5, minimum=1, maximum=20)
-    max_time = _bounded_timeout_arg(args.get("http_timeout_seconds") or args.get("max_time"), default=15, minimum=3, maximum=45)
+    max_time = _bounded_timeout_arg(
+        args.get("http_timeout_seconds")
+        or args.get("timeout_seconds")
+        or args.get("max_time"),
+        default=15,
+        minimum=3,
+        maximum=45,
+    )
     command = ["curl", "-i", "-sS", "-L", "--connect-timeout", str(connect_timeout), "--max-time", str(max_time), "-X", method]
     display_command = list(command)
     headers = args.get("headers") or {}
@@ -2639,7 +2646,15 @@ def _rewrite_current_run_artifact_paths(command: str, *, run_dir: Path) -> str:
     run_prefix = f"artifacts/runs/{run_dir.name}/"
     if run_prefix not in command:
         return command
-    return command.replace(run_prefix, f"{run_dir.resolve()}/")
+    # Rewrite only repository-relative occurrences. An absolute path already
+    # contains this substring; replacing it produced
+    # ``/repo//home/.../repo/artifacts/...`` and forced the Agent to recover
+    # from a locally manufactured path error during r52.
+    return re.sub(
+        rf"(?<![\w./-]){re.escape(run_prefix)}",
+        lambda _match: f"{run_dir.resolve()}/",
+        command,
+    )
 
 
 def _materialize_multiline_interpreter_command(arguments: dict[str, Any], *, run_dir: Path, tool_id: str) -> dict[str, Any]:

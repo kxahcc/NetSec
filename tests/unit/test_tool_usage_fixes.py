@@ -9,8 +9,10 @@ import pytest
 
 from agent.core.executor import ToolExecutionError
 from agent.core.executor import _build_local_file_read
+from agent.core.executor import _build_curl_http_probe
 from agent.core.executor import _build_nuclei_safe_templates
 from agent.core.executor import _run_created_tmp_file_allowed
+from agent.core.executor import _rewrite_current_run_artifact_paths
 from agent.core.executor import _safe_template_value
 from agent.core.models import ToolSpec
 from agent.core.tool_registry import ToolRegistry
@@ -23,6 +25,35 @@ def _tool_spec(tool_id: str) -> ToolSpec:
     tool = registry.get(tool_id)
     assert tool is not None
     return tool
+
+
+def test_current_run_artifact_rewrite_does_not_prefix_an_absolute_path(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "artifacts" / "runs" / "run-a"
+    run_dir.mkdir(parents=True)
+    relative = "cat artifacts/runs/run-a/evidence/ev.txt"
+    absolute = f"cat {run_dir.resolve()}/evidence/ev.txt"
+
+    rewritten = _rewrite_current_run_artifact_paths(relative, run_dir=run_dir)
+
+    assert rewritten == absolute
+    assert (
+        _rewrite_current_run_artifact_paths(absolute, run_dir=run_dir)
+        == absolute
+    )
+
+
+def test_curl_http_probe_honors_the_shared_timeout_field() -> None:
+    plan = _build_curl_http_probe(
+        _tool_spec("curl_http_probe"),
+        {
+            "url": "http://example.test/",
+            "timeout_seconds": 30,
+        },
+    )
+
+    assert plan.argv[plan.argv.index("--max-time") + 1] == "30"
 
 
 def test_safe_template_value_allows_query_string_urls() -> None:

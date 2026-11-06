@@ -31,6 +31,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _merge_tool_shortlist,
     _merge_memory_update,
     _merge_subagent_result,
+    _settlement_budget_reserve,
     _trim_memory_rows,
     _contract_repair_correction,
     _canonical_endpoint,
@@ -2591,6 +2592,13 @@ def test_scalar_model_array_fields_are_repairable_contract_errors(
                 field: value,
             },
         )
+
+
+def test_settlement_reserve_covers_bounded_closure_turns() -> None:
+    assert _settlement_budget_reserve(2_000_000, 10) == 768_000
+    assert _settlement_budget_reserve(300_000, 10) == 150_000
+    assert _settlement_budget_reserve(50_000, 10) == 25_000
+    assert _settlement_budget_reserve(0, 10) == 0
 
 
 def test_durable_memory_reinforces_in_place_and_survives_bookkeeping_pressure() -> None:

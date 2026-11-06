@@ -8,6 +8,7 @@ from netsec_v2_contracts import (
     ContractViolation,
     HostRunStatus,
     TargetBinding,
+    endpoint_origin,
 )
 from .host_evidence import (
     HostRunEvidenceSyncResponse,
@@ -65,6 +66,75 @@ _PARTIAL_COVERAGE_DISPOSITIONS = frozenset(
         "partial_at_terminal_guard",
     }
 )
+
+
+def _supersede_stage1_obligations_for_terminal_host(
+    store: Any,
+    *,
+    engagement_id: str,
+    record: Any,
+) -> int:
+    """Close Stage-1 questions owned by a terminal Host target session.
+
+    Stage-1 and Host currently use different unit identities for the same URL
+    (endpoint-level channel versus method/parameter-level hypothesis).  Without
+    this handoff boundary the Host could prove command injection while the
+    Stage-1 endpoint/class row remained ``pending`` forever, and the console
+    reported both "accepted" and "still running".  Platform closure is
+    ``not_attempted`` with an explicit supersession reason; it never authors a
+    finding.
+    """
+
+    target = str(
+        getattr(getattr(getattr(record, "handoff", None), "target", None), "url", "")
+        or ""
+    )
+    target_origin = endpoint_origin(target)
+    if not target_origin:
+        return 0
+    events = tuple(store.list_recent_events(engagement_id, limit=5000))
+    from .agent_framework_bridge import (  # noqa: PLC0415
+        _experiments_for_obligation,
+        _record_obligation_verdict,
+    )
+    from .obligation_runtime import obligation_ledger_from_events  # noqa: PLC0415
+    from .obligations import (  # noqa: PLC0415
+        MISSING_SUPERSEDED_BY_HOST_TARGET_LOOP,
+        MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED,
+    )
+
+    ledger = obligation_ledger_from_events(events)
+    closed = 0
+    for obligation in ledger.records.values():
+        if obligation.terminal or obligation.status != "pending":
+            continue
+        if obligation.key.domain not in {"recon", "web"}:
+            continue
+        if endpoint_origin(obligation.key.unit_id) != target_origin:
+            continue
+        _record_obligation_verdict(
+            store=store,
+            engagement_id=engagement_id,
+            record=obligation,
+            experiments=_experiments_for_obligation(
+                events,
+                obligation.obligation_id,
+            ),
+            verdict={
+                "decided_by": "platform",
+                "status": "not_attempted",
+                "reason": MISSING_SUPERSEDED_BY_HOST_TARGET_LOOP,
+                "missing": [
+                    MISSING_SUPERSEDED_BY_HOST_TARGET_LOOP,
+                    MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED,
+                ],
+                "evidence_refs": [],
+                "evidence_shape": "",
+            },
+            actor="host_target_agent",
+        )
+        closed += 1
+    return closed
 
 
 
@@ -382,6 +452,18 @@ def register_engagement_host_routes(
             # enqueue never happened.  Both operations are content/idempotency
             # keyed, so repairing that partial terminal state is safe.
             try:
+                _supersede_stage1_obligations_for_terminal_host(
+                    active_store,
+                    engagement_id=engagement_id,
+                    record=record,
+                )
+            except Exception as exc:  # noqa: BLE001 - completion remains authoritative
+                print(
+                    f"[host-target-loop] Stage-1 obligation handoff failed for "
+                    f"{run_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+            try:
                 recovery = build_host_run_recovery_response(
                     engagement_id,
                     record,
@@ -473,6 +555,18 @@ def register_engagement_host_routes(
             },
             outcome=outcome,
         )
+        try:
+            _supersede_stage1_obligations_for_terminal_host(
+                active_store,
+                engagement_id=engagement_id,
+                record=updated,
+            )
+        except Exception as exc:  # noqa: BLE001 - terminal completion remains authoritative
+            print(
+                f"[host-target-loop] Stage-1 obligation handoff failed for "
+                f"{run_id}: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
         try:
             recovery = build_host_run_recovery_response(
                 engagement_id,

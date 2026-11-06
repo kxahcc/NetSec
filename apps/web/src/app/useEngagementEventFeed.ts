@@ -301,6 +301,7 @@ export function useEngagementEventFeed({
     }
     let closed = false;
     let reconnectTimer: number | null = null;
+    let reconnectAttempts = 0;
     const scheduleReconnect = (reason: string) => {
       if (closed) {
         return;
@@ -314,11 +315,13 @@ export function useEngagementEventFeed({
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
       }
+      const delay = Math.min(30_000, 1_500 * 2 ** reconnectAttempts);
+      reconnectAttempts += 1;
       reconnectTimer = window.setTimeout(() => {
         if (!closed && enabled && transport === "websocket") {
           setEventStreamReconnectTick((current) => current + 1);
         }
-      }, 1500);
+      }, delay);
     };
     const socket = new window.WebSocket(
       api.eventsWebSocketUrl(engagementId, {
@@ -332,6 +335,7 @@ export function useEngagementEventFeed({
       if (closed) {
         return;
       }
+      reconnectAttempts = 0;
       setEventStreamConnected(true);
       setEventFeedStatus((current) => ({
         ...current,
@@ -441,6 +445,7 @@ export function useEngagementEventFeed({
       return;
     }
     let closed = false;
+    let reconnectAttempts = 0;
     const source = new window.EventSource(
       api.eventsStreamUrl(engagementId, {
         afterEventId: eventCursorRef.current || null,
@@ -459,16 +464,19 @@ export function useEngagementEventFeed({
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
       }
+      const delay = Math.min(30_000, 1_500 * 2 ** reconnectAttempts);
+      reconnectAttempts += 1;
       reconnectTimer = window.setTimeout(() => {
         if (!closed) {
           setEventStreamReconnectTick((current) => current + 1);
         }
-      }, 1500);
+      }, delay);
     };
     source.onopen = () => {
       if (closed) {
         return;
       }
+      reconnectAttempts = 0;
       setEventStreamConnected(true);
       setEventFeedStatus((current) => ({
         ...current,

@@ -62,6 +62,10 @@ MISSING_VERDICT = "verdict"
 #: console words it -- a platform that wrote a sentence here would put English prose in a
 #: Chinese console, which is the leak this vocabulary exists to close.
 MISSING_NO_DRIVER_AT_RETIREMENT = "no_driver_at_retirement"
+#: A Stage-1 web/recon obligation for the same target was handed to the
+#: persistent Host session; when that run becomes terminal, the Stage-1 lane
+#: must stop presenting the same question as live work.
+MISSING_SUPERSEDED_BY_HOST_TARGET_LOOP = "superseded_by_host_target_loop"
 
 #: The only statuses.  Four are terminal; ``pending`` is not.
 OBLIGATION_STATUSES: tuple[str, ...] = (
