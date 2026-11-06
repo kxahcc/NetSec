@@ -434,6 +434,7 @@ export function TaskCenterPage({
               { value: "running", label: L("generated.running") },
               { value: "waiting_user", label: L("generated.needsReview.a45e4822") },
               { value: "paused", label: L("settings.status.paused") },
+              { value: "budget_exhausted", label: L("generated.budgetExhausted") },
               { value: "completed", label: L("generated.completed") },
               { value: "failed", label: L("generated.failed") },
               { value: "not_started", label: L("settings.status.not_started") },

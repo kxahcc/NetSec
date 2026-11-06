@@ -21,7 +21,17 @@ from netsec_v2_contracts import HostRunStatus, MissionStatus  # noqa: E402
 def test_budget_exhausted_host_run_is_not_projected_as_completed() -> None:
     host_run = SimpleNamespace(status=HostRunStatus.BUDGET_EXHAUSTED)
 
-    assert _host_mission_status(host_run, ()) is MissionStatus.FAILED
+    assert _host_mission_status(host_run, ()) is MissionStatus.BUDGET_EXHAUSTED
+
+
+def test_budget_exhausted_is_terminal_and_overrides_a_paused_conversation() -> None:
+    assert (
+        _product_conversation_status(
+            MissionStatus.PAUSED,
+            MissionStatus.BUDGET_EXHAUSTED,
+        )
+        is MissionStatus.BUDGET_EXHAUSTED
+    )
 
 
 def test_terminal_host_mission_status_overrides_a_sticky_paused_conversation() -> None:

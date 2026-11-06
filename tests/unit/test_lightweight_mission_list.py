@@ -108,3 +108,28 @@ def test_lightweight_list_derives_direct_host_mission_and_uses_run_status() -> N
     assert mission.host_run_ids == ("host-run",)
     assert mission.target is not None
     assert mission.target.ip == "127.0.0.1"
+
+
+def test_completed_graph_is_not_rewritten_by_late_task_cleanup() -> None:
+    late_cleanup = AgentEvent(
+        event_id="evt-task-cleanup",
+        engagement_id="eng-light",
+        event_type="agent_runtime.task_updated",
+        actor="runtime",
+        mission_id="mission.eng-light.recon",
+        conversation_id="session.eng-light.supervisor.main",
+        payload={"update": {"status": "cancelled"}},
+        created_at=datetime(2026, 10, 28, 2, tzinfo=timezone.utc),
+    )
+
+    missions = build_lightweight_mission_list(
+        engagement=_engagement(),
+        host_runs=(),
+        events=(
+            _intake_event("recon"),
+            _graph_run_completed_event(),
+            late_cleanup,
+        ),
+    )
+
+    assert missions[0].status is MissionStatus.COMPLETED

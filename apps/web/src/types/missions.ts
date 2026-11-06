@@ -40,7 +40,7 @@ export interface AgentConversationListResponse {
 }
 
 export type MissionType = "web_asset" | "host_pentest";
-export type MissionStatus = "planned" | "running" | "waiting_user" | "paused" | "completed" | "failed" | "cancelled";
+export type MissionStatus = "planned" | "running" | "waiting_user" | "paused" | "budget_exhausted" | "completed" | "failed" | "cancelled";
 export type ConversationType = "primary" | "branch";
 export type GraphRunStatus = "planned" | "running" | "interrupted" | "paused" | "completed" | "failed" | "cancelled";
 export type ActionRequestStatus =

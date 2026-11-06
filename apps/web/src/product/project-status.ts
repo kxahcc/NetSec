@@ -7,6 +7,7 @@ export type ProjectStatus =
   | "waiting_user"
   | "running"
   | "paused"
+  | "budget_exhausted"
   | "failed"
   | "completed"
   | "not_started";
@@ -35,6 +36,7 @@ export function projectStatus(
   if (missions.some((mission) => mission.status === "waiting_user")) return "waiting_user";
   if (missions.some((mission) => mission.status === "running")) return "running";
   if (missions.some((mission) => mission.status === "paused")) return "paused";
+  if (missions.some((mission) => mission.status === "budget_exhausted")) return "budget_exhausted";
   if (missions.some((mission) => mission.status === "failed")) return "failed";
   if (missions.some((mission) => mission.status === "cancelled")) return "cancelled";
   if (missions.length && missions.every((mission) => mission.status === "completed")) {
@@ -48,6 +50,7 @@ export function projectStatusLabel(status: ProjectStatus, L: Localizer): string 
   if (status === "waiting_user") return L("generated.needsReview.a45e4822");
   if (status === "running") return L("generated.running");
   if (status === "paused") return L("settings.status.paused");
+  if (status === "budget_exhausted") return L("generated.budgetExhausted");
   if (status === "failed") return L("generated.failed");
   if (status === "cancelled") return L("generated.cancelled");
   return L("settings.status.not_started");

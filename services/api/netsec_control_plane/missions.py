@@ -272,6 +272,9 @@ class _LightweightEventIndex:
         self.intake_event: AgentEvent | None = None
         self.activity_by_key: dict[str, datetime] = {}
         self.lifecycle_by_key: dict[str, tuple[tuple[datetime, str], MissionStatus]] = {}
+        self.graph_lifecycle_by_key: dict[
+            str, tuple[tuple[datetime, str], MissionStatus]
+        ] = {}
         for event in events:
             if event.event_type == "operator_intake.committed":
                 self.intake_event = event
@@ -299,6 +302,10 @@ class _LightweightEventIndex:
                         GraphRunStatus.FAILED: MissionStatus.FAILED,
                     }.get(graph_status, MissionStatus.PLANNED)
                 marker = (event.created_at, event.event_id)
+                if event.event_type == "agent_framework.graph_run":
+                    graph_current = self.graph_lifecycle_by_key.get(key)
+                    if graph_current is None or marker > graph_current[0]:
+                        self.graph_lifecycle_by_key[key] = (marker, status)
                 current_lifecycle = self.lifecycle_by_key.get(key)
                 if current_lifecycle is None or marker > current_lifecycle[0]:
                     self.lifecycle_by_key[key] = (marker, status)
@@ -321,6 +328,22 @@ class _LightweightEventIndex:
         return max(values) if values else None
 
     def lifecycle_status(self, *keys: str, fallback: MissionStatus) -> MissionStatus:
+        graph_rows = [
+            self.graph_lifecycle_by_key[key]
+            for key in keys
+            if key in self.graph_lifecycle_by_key
+        ]
+        if graph_rows:
+            _marker, graph_status = max(graph_rows, key=lambda row: row[0])
+            if graph_status in {
+                MissionStatus.BUDGET_EXHAUSTED,
+                MissionStatus.COMPLETED,
+                MissionStatus.FAILED,
+                MissionStatus.CANCELLED,
+            }:
+                # A completed graph run is product-terminal. Later cleanup of
+                # materialized-but-unused tasks must not rewrite it to planned.
+                return graph_status
         rows = [self.lifecycle_by_key[key] for key in keys if key in self.lifecycle_by_key]
         if not rows:
             return fallback
@@ -336,6 +359,7 @@ def _lightweight_task_status(status: str) -> MissionStatus:
         "blocked": MissionStatus.PAUSED,
         "deferred": MissionStatus.PAUSED,
         "paused": MissionStatus.PAUSED,
+        "budget_exhausted": MissionStatus.BUDGET_EXHAUSTED,
         "failed": MissionStatus.FAILED,
         "cancelled": MissionStatus.CANCELLED,
         "completed": MissionStatus.COMPLETED,
@@ -920,7 +944,12 @@ def build_mission_control_projection(
         mission.mission_id: mission.status
         for mission in missions
         if mission.mission_type is MissionType.HOST_PENTEST
-        and mission.status in {MissionStatus.COMPLETED, MissionStatus.FAILED, MissionStatus.CANCELLED}
+        and mission.status in {
+            MissionStatus.BUDGET_EXHAUSTED,
+            MissionStatus.COMPLETED,
+            MissionStatus.FAILED,
+            MissionStatus.CANCELLED,
+        }
     }
     graph_runs_by_mission: dict[str, list[AgentGraphRunRecord]] = {}
     for graph_run in graph_runs:
@@ -1334,6 +1363,7 @@ def _mission_status_from_sessions(sessions: tuple[AgentRuntimeSession, ...]) -> 
         MissionStatus.WAITING_USER,
         MissionStatus.RUNNING,
         MissionStatus.PAUSED,
+        MissionStatus.BUDGET_EXHAUSTED,
         MissionStatus.FAILED,
         MissionStatus.COMPLETED,
     ):
@@ -1365,6 +1395,7 @@ def _mission_status_from_runtime_tasks(
     statuses = {task.status for task in effective}
     terminal_fallback = fallback in {
         MissionStatus.COMPLETED,
+        MissionStatus.BUDGET_EXHAUSTED,
         MissionStatus.FAILED,
         MissionStatus.CANCELLED,
     }
@@ -1397,7 +1428,7 @@ def _host_mission_status(host_run: Any, sessions: tuple[AgentRuntimeSession, ...
     if run_status == "failed":
         return MissionStatus.FAILED
     if run_status == "budget_exhausted":
-        return MissionStatus.FAILED
+        return MissionStatus.BUDGET_EXHAUSTED
     if run_status == "cancelled":
         return MissionStatus.CANCELLED
     if run_status == "paused":
@@ -1446,6 +1477,7 @@ def _product_conversation_status(
 
     terminal = {
         MissionStatus.COMPLETED,
+        MissionStatus.BUDGET_EXHAUSTED,
         MissionStatus.FAILED,
         MissionStatus.CANCELLED,
     }

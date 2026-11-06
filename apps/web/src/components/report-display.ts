@@ -123,5 +123,9 @@ export function normalizeReportMarkdown(markdown: string, L: ReportLocalizer): s
     }
     return text;
   });
-  return out.join("\n");
+  // Report Writer appends this machine-readable assertion for acceptance.
+  // ReactMarkdown treats an HTML comment as visible text unless rehype-raw is
+  // enabled, so strip it from the rendered view while leaving the export and
+  // validation markdown untouched.
+  return out.join("\n").replace(/<!--\s*coverage:[\s\S]*?-->/gi, "").trimEnd();
 }

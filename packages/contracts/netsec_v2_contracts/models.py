@@ -139,6 +139,7 @@ class MissionStatus(StrEnum):
     RUNNING = "running"
     WAITING_USER = "waiting_user"
     PAUSED = "paused"
+    BUDGET_EXHAUSTED = "budget_exhausted"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
