@@ -3449,9 +3449,15 @@ def _canonical_endpoint(value: Any) -> str:
     # Those are evidence locations, not routes on the target.  Resolving them
     # against the target origin creates fake endpoints and poisons coverage.
     path = parsed.path or "/"
+    normalized_path = f"{path.rstrip('/')}/"
     if path.startswith(_LOCAL_FILESYSTEM_PREFIXES) or any(
-        marker in path for marker in _LOCAL_FILESYSTEM_MARKERS
+        marker in normalized_path for marker in _LOCAL_FILESYSTEM_MARKERS
     ):
+        return ""
+    # Autoindex links, strings and documentation snippets also contain route
+    # templates such as ``/*``.  A wildcard is not a concrete target endpoint
+    # and cannot be "visited" or reviewed as one.
+    if any(token in path for token in ("*", "{", "}")):
         return ""
     return (
         f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
@@ -4138,6 +4144,33 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         not in non_claim_classes
     }
     guidance["claimed_class_count"] = len(accepted_classes)
+    terminal_hypothesis_statuses = {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+        "closed",
+    }
+    active_hypotheses = [
+        {
+            "id": str(row.get("id") or ""),
+            "claim_class": str(row.get("claim_class") or row.get("class") or ""),
+            "claim": _bounded_text(row.get("claim") or "", limit=240),
+            "target": str(row.get("target") or ""),
+            "method": str(row.get("method") or ""),
+            "parameter": str(row.get("parameter") or ""),
+            "status": str(row.get("status") or "hypothesis"),
+        }
+        for row in state.hypotheses
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "hypothesis").strip().lower()
+        not in terminal_hypothesis_statuses
+    ][:32]
+    # Stage-1's open-hypothesis list is a historical handoff snapshot.  Keep it
+    # synchronized with the typed Host ledger; otherwise a run with every
+    # hypothesis accepted still shows phantom open work in the prompt.
+    guidance["open_hypotheses"] = active_hypotheses
+    guidance["open_hypothesis_count"] = len(active_hypotheses)
     state.coverage_gaps = guidance
     # The finish gate derives open unit/class work from the latest
     # applicability records and Judge verdicts.  Persist that derived frontier

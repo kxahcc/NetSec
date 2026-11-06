@@ -73,6 +73,22 @@ def _row_risk_mode(row: dict[str, Any]) -> str:
         return str(scope.get("risk_mode") or "")
     return str(getattr(scope, "risk_mode", "") or "")
 
+
+def _terminal_host_run_count(metrics: Mapping[str, Any]) -> int:
+    """Return terminal Host runs from the canonical metric or status counters."""
+
+    if "terminal_host_run_count" in metrics:
+        return safe_int(metrics.get("terminal_host_run_count"), default=0)
+    return sum(
+        safe_int(metrics.get(key), default=0)
+        for key in (
+            "completed_host_run_count",
+            "budget_exhausted_host_run_count",
+            "failed_host_run_count",
+            "cancelled_host_run_count",
+        )
+    )
+
 #: How many graph nodes one advance may execute.  The node handlers run in process, so an
 #: advance's duration is what its slowest model turn decides, and the driver's cadence is a
 #: minute.  Measured on eng_accept_20260919_dvwa_full_r23: advances asked for 24 nodes,
@@ -245,14 +261,7 @@ def _explicit_recovery_row_is_drivable(row: dict[str, Any]) -> bool:
     host_run_count = safe_int(metrics.get("host_run_count"), default=0)
     if host_run_count <= 0:
         return True
-    terminal_host_runs = sum(
-        safe_int(metrics.get(key), default=0)
-        for key in (
-            "completed_host_run_count",
-            "failed_host_run_count",
-            "cancelled_host_run_count",
-        )
-    )
+    terminal_host_runs = _terminal_host_run_count(metrics)
     return terminal_host_runs < host_run_count
 
 
@@ -4150,16 +4159,13 @@ def _row_structurally_finished(row: dict[str, Any]) -> bool:
     host_run_count = safe_int(metrics.get("host_run_count"), default=0)
     running = safe_int(metrics.get("running_host_run_count"), default=0)
     prepared = safe_int(metrics.get("prepared_host_run_count"), default=0)
-    completed = safe_int(metrics.get("completed_host_run_count"), default=0)
-    failed = safe_int(metrics.get("failed_host_run_count"), default=0)
-    cancelled = safe_int(metrics.get("cancelled_host_run_count"), default=0)
     if running:
         return False
     if prepared:
         # A prepared run is not terminal even when aggregate counters are
         # temporarily inconsistent during projection refresh.
         return False
-    terminal_host_runs = completed + failed + cancelled
+    terminal_host_runs = _terminal_host_run_count(metrics)
     if host_run_count > 0 and terminal_host_runs < host_run_count:
         # A persistent Host target run owns execution even when the completed
         # Stage-1/global graph remains the latest graph projection.  Treating
@@ -4173,7 +4179,11 @@ def _row_structurally_finished(row: dict[str, Any]) -> bool:
         return True
     if host_run_count <= 0:
         return False
-    return phase == "host_run_review" and prepared == 0 and completed == host_run_count
+    return (
+        phase == "host_run_review"
+        and prepared == 0
+        and terminal_host_runs >= host_run_count
+    )
 
 
 def _runtime_tasks_cleanly_terminal(tasks: Any) -> bool:

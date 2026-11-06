@@ -4629,7 +4629,13 @@ def _production_service_status(
         terminal_host_run_count = sum(
             1
             for run in host_runs
-            if run.status in {HostRunStatus.SUCCEEDED, HostRunStatus.FAILED, HostRunStatus.CANCELLED}
+            if run.status
+            in {
+                HostRunStatus.SUCCEEDED,
+                HostRunStatus.BUDGET_EXHAUSTED,
+                HostRunStatus.FAILED,
+                HostRunStatus.CANCELLED,
+            }
         )
         host_runs_terminal = bool(
             host_run_count > 0

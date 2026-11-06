@@ -645,7 +645,9 @@ def test_stale_coverage_guidance_is_reprojected_after_input_classification() -> 
 
     gaps = context["coverage_gaps"]
     assert gaps["unreviewed_unit_count"] == 1
-    assert [row["name"] for row in gaps["unreviewed_units"]] == ["username"]
+    assert [row["name"] for row in context["unreviewed_input_units"]] == [
+        "username"
+    ]
     assert gaps["context_only_input_count"] == 1
     assert context["proof_relevant_input_count"] == 1
 
@@ -674,11 +676,12 @@ def test_coverage_context_exposes_one_bounded_settlement_batch() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["unreviewed_input_units"]) == 8
-    assert len(context["coverage_gaps"]["unreviewed_units"]) == 6
+    assert len(context["unreviewed_input_units"]) == 6
+    assert context["coverage_gaps"]["unreviewed_unit_count"] == 12
+    assert "unreviewed_units" not in context["coverage_gaps"]
     assert {
         (row["endpoint"], row["name"])
-        for row in context["coverage_gaps"]["unreviewed_units"]
+        for row in context["unreviewed_input_units"]
     } == {
         (f"http://target.test/item/{index}.php", f"p{index}")
         for index in range(6)
@@ -799,7 +802,7 @@ def test_context_capacity_scales_with_one_million_token_host_budget() -> None:
     assert context["input_point_count"] == 30
     assert len(context["unreviewed_input_units"]) == 18
     assert len(context["hypotheses"]) == 15
-    assert len(context["applicability_records"]) == 12
+    assert len(context["applicability_records"]) == 6
     assert len(context["target_state"]["observations"]) == 10
 
 
@@ -816,11 +819,11 @@ def test_unvisited_endpoint_context_is_bounded_to_one_update_batch() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 10
+    assert len(context["discovered_endpoints"]) == 8
     assert context["unvisited_endpoint_count"] == 12
     assert {
         row["endpoint"] for row in context["discovered_endpoints"]
-    } == {row["endpoint"] for row in endpoints[:10]}
+    } == {row["endpoint"] for row in endpoints[:8]}
 
 
 def test_unvisited_endpoint_context_exposes_one_full_update_batch() -> None:
@@ -836,7 +839,7 @@ def test_unvisited_endpoint_context_exposes_one_full_update_batch() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 10
+    assert len(context["discovered_endpoints"]) == 8
     assert context["unvisited_endpoint_count"] == 70
 
 
@@ -943,13 +946,13 @@ def test_large_obligation_and_surface_workboards_page_instead_of_vanishing() -> 
         "candidate_surfaces"
     ]
     assert surface_window == {
-        "start": 2,
-        "returned": 2,
+        "start": 3,
+        "returned": 3,
         "total": 70,
         "has_more": True,
     }
     assert context["target_state"]["candidate_surfaces"][0]["surface_id"] == (
-        "surface-002"
+        "surface-003"
     )
 
 

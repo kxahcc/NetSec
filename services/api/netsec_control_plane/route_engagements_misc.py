@@ -826,11 +826,24 @@ def register_engagement_misc_routes(
                         "completed_host_run_count": sum(
                             status == "succeeded" for status in statuses
                         ),
+                        "budget_exhausted_host_run_count": sum(
+                            status == "budget_exhausted" for status in statuses
+                        ),
                         "failed_host_run_count": sum(
                             status == "failed" for status in statuses
                         ),
                         "cancelled_host_run_count": sum(
                             status == "cancelled" for status in statuses
+                        ),
+                        "terminal_host_run_count": sum(
+                            status
+                            in {
+                                "succeeded",
+                                "budget_exhausted",
+                                "failed",
+                                "cancelled",
+                            }
+                            for status in statuses
                         ),
                         "latest_graph_run_status": str(
                             graph_payload.get("status") or ""

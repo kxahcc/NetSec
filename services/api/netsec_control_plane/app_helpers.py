@@ -14382,6 +14382,9 @@ def _build_flow_state(
     running_runs = tuple(run for run in host_runs if run.status.value == "running")
     paused_runs = tuple(run for run in host_runs if run.status.value == "paused")
     succeeded_runs = tuple(run for run in host_runs if run.status.value == "succeeded")
+    budget_exhausted_runs = tuple(
+        run for run in host_runs if run.status.value == "budget_exhausted"
+    )
     failed_runs = tuple(run for run in host_runs if run.status.value == "failed")
     cancelled_runs = tuple(run for run in host_runs if run.status.value == "cancelled")
     candidate_findings = assessment.candidate_findings if assessment else ()
@@ -14539,8 +14542,15 @@ def _build_flow_state(
             "running_host_run_count": len(running_runs),
             "paused_host_run_count": len(paused_runs),
             "completed_host_run_count": len(succeeded_runs),
+            "budget_exhausted_host_run_count": len(budget_exhausted_runs),
             "failed_host_run_count": len(failed_runs),
             "cancelled_host_run_count": len(cancelled_runs),
+            "terminal_host_run_count": (
+                len(succeeded_runs)
+                + len(budget_exhausted_runs)
+                + len(failed_runs)
+                + len(cancelled_runs)
+            ),
             "total_llm_tokens": total_llm_tokens,
             "uncached_llm_tokens": uncached_llm_tokens,
             # Components + source for the two figures above, so a reader can

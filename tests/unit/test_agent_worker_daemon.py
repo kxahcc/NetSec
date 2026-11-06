@@ -237,6 +237,24 @@ def test_terminal_host_runs_finish_the_engagement_even_if_projection_phase_lags(
     assert _row_structurally_finished(row) is True
 
 
+def test_budget_exhausted_host_run_is_terminal_not_idle_running_work() -> None:
+    row = {
+        "current_phase": "host_run_review",
+        "metrics": {
+            "host_run_count": 1,
+            "running_host_run_count": 0,
+            "prepared_host_run_count": 0,
+            "completed_host_run_count": 0,
+            "budget_exhausted_host_run_count": 1,
+            "failed_host_run_count": 0,
+            "cancelled_host_run_count": 0,
+            "terminal_host_run_count": 1,
+        },
+    }
+
+    assert _row_structurally_finished(row) is True
+
+
 def test_completed_global_graph_does_not_hide_a_prepared_host_run() -> None:
     row = {
         "current_phase": "host_run_review",

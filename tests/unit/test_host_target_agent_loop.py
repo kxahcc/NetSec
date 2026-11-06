@@ -32,6 +32,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _merge_memory_update,
     _merge_subagent_result,
     _settlement_budget_reserve,
+    _synchronize_coverage_guidance,
     _trim_memory_rows,
     _contract_repair_correction,
     _canonical_endpoint,
@@ -65,12 +66,35 @@ def test_local_tool_paths_do_not_become_target_routes() -> None:
     assert _canonical_endpoint(
         "http://target.test/home/kali/netsec/skills/example/SKILL.md"
     ) == ""
+    assert _canonical_endpoint("http://target.test/home/kali/netsec") == ""
+    assert _canonical_endpoint("http://target.test/*") == ""
     assert _canonical_endpoint("http://target.test/home/dashboard") == (
         "http://target.test/home/dashboard"
     )
     assert _canonical_endpoint(
         "http://target.test/upload -> http://target.test/uploads/result.php"
     ) == "http://target.test/upload"
+
+
+def test_coverage_open_hypotheses_follow_typed_hypothesis_state() -> None:
+    state = _state(
+        hypotheses=[
+            {"id": "hyp-old", "status": "accepted", "claim_class": "sqli"},
+            {"id": "hyp-live", "status": "testing", "claim_class": "xss"},
+        ],
+        coverage_gaps={
+            "open_hypotheses": [
+                {"id": "hyp-old", "status": "accepted"},
+            ]
+        },
+    )
+
+    _synchronize_coverage_guidance(state)
+
+    assert state.coverage_gaps["open_hypothesis_count"] == 1
+    assert [row["id"] for row in state.coverage_gaps["open_hypotheses"]] == [
+        "hyp-live"
+    ]
 
 
 def test_accepted_landed_artifact_claim_closes_its_source_input_identity() -> None:

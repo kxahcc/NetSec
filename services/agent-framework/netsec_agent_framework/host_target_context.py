@@ -582,16 +582,31 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         recorded_unvisited_count = int(guidance.get("unvisited_endpoint_count") or 0)
     except (TypeError, ValueError):
         recorded_unvisited_count = 0
-    coverage_context = dict(state.coverage_gaps) if isinstance(state.coverage_gaps, Mapping) else {}
-    for key in (
-        "unreviewed_units",
-        "work_orders",
-        "coverage_requirements",
-        "unvisited_endpoints",
-        "untried_classes",
-        "samples",
-        "open_hypotheses",
-    ):
+    # The live frontier below is the only copy of unreviewed units,
+    # unvisited endpoints and context-only controls the model needs.  Keeping
+    # Stage-1's copies of those lists duplicated several thousand characters on
+    # every turn, while their counts and class suggestions remain useful.
+    raw_guidance = (
+        state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
+    )
+    coverage_context = {
+        key: raw_guidance[key]
+        for key in (
+            "untried_class_count",
+            "untried_classes",
+            "claimed_class_count",
+            "coverage_requirement_count",
+            "work_order_count",
+            "work_orders",
+            "samples",
+            "request",
+            "evidence_shape",
+            "sources_available",
+            "sources_used_in_this_run",
+        )
+        if key in raw_guidance
+    }
+    for key in ("work_orders", "untried_classes", "samples"):
         if isinstance(coverage_context.get(key), list):
             coverage_context[key] = coverage_context[key][:limits["coverage"]]
     # The finish gate derives unresolved obligations from the latest
@@ -615,18 +630,10 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as
     # unfinished vulnerability obligations.
-    coverage_context["unreviewed_units"] = _bounded_json_value(
-        unreviewed_units[:limits["unreviewed"]],
-        max_string=200,
-        max_items=limits["unreviewed"],
-    )
     coverage_context["unreviewed_unit_count"] = len(unreviewed_units)
-    coverage_context["context_only_input_units"] = _bounded_json_value(
-        context_only_inputs[:limits["unreviewed"]],
-        max_string=180,
-        max_items=limits["unreviewed"],
-    )
+    coverage_context["open_hypothesis_count"] = len(active_hypotheses)
     coverage_context["context_only_input_count"] = len(context_only_inputs)
+    coverage_context["unvisited_endpoint_count"] = len(unvisited_endpoints)
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -671,9 +678,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_items=limits["unreviewed"],
         ),
         "context_only_input_units": _bounded_json_value(
-            context_only_inputs[:limits["unreviewed"]],
+            context_only_inputs[:limits["context_only"]],
             max_string=180,
-            max_items=limits["unreviewed"],
+            max_items=limits["context_only"],
         ),
         "context_only_input_count": len(context_only_inputs),
         "input_point_count": len(state.input_points),
@@ -682,20 +689,21 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "coverage_gaps": _bounded_json_value(
             coverage_context,
-            # Settlement is explicitly batched. The model receives the next ten
-            # exact keys; larger frontier sets continue on later record_state turns.
-            max_string=200,
+            max_string=180,
             max_items=limits["coverage"],
         ),
         "applicability_records": _bounded_json_value(
-            state.applicability_records[-limits["applicability"]:],
-            max_string=160,
+            [
+                _compact_applicability(row)
+                for row in state.applicability_records[-limits["applicability"]:]
+            ],
+            max_string=140,
             max_items=limits["applicability"],
         ),
         "obligation_window": obligations["window"],
         "memory": _bounded_json_value(
             _memory_context_rows(state.memory, limit=limits["memory"]),
-            max_string=600,
+            max_string=420,
             max_items=limits["memory"],
         ),
         "project_memory": _bounded_json_value(
@@ -710,7 +718,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                     or ""
                 ),
             ),
-            max_string=600,
+            max_string=420,
             max_items=limits["project_memory"],
         ),
         "loaded_skills": _bounded_json_value(
@@ -725,20 +733,26 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_items=max(8, limits["skills"]),
         ),
         "capability_shortlist": _bounded_json_value(
-            sorted(
-                state.tool_shortlist,
-                key=lambda row: (
-                    int(row.get("used_count") or 0) > 0,
-                    -int(row.get("discovered_turn") or 0),
-                    str(row.get("tool_id") or ""),
-                ),
-            )[:limits["capabilities"]],
-            max_string=160,
+            [
+                _compact_capability(row)
+                for row in sorted(
+                    state.tool_shortlist,
+                    key=lambda row: (
+                        int(row.get("used_count") or 0) > 0,
+                        -int(row.get("discovered_turn") or 0),
+                        str(row.get("tool_id") or ""),
+                    ),
+                )[:limits["capabilities"]]
+            ],
+            max_string=140,
             max_items=limits["capabilities"],
         ),
         "source_usage": _bounded_json_value(
-            state.source_usage[-limits["source_usage"]:],
-            max_string=160,
+            [
+                _compact_source_usage(row)
+                for row in state.source_usage[-limits["source_usage"]:]
+            ],
+            max_string=140,
             max_items=limits["source_usage"],
         ),
         "source_kinds": ["skill", "knowledge", "online_search", "external_mcp", "experience"],
@@ -755,15 +769,15 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "recent_results": [
             _bounded_json_value(
                 _compact_result(item),
-                max_string=300,
-                max_items=12,
+                max_string=220,
+                max_items=8,
             )
             for item in state.recent_results[-limits["recent_results"]:]
         ],
         "judge_feedback": _bounded_json_value(
             _compact_verdicts(tuple(state.judge_feedback[-limits["judge_feedback"]:])),
-            max_string=300,
-            max_items=8,
+            max_string=220,
+            max_items=limits["judge_feedback"],
         ),
         "obligation_contract": {
             "model_statuses": [
@@ -827,31 +841,32 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
     )
     scale = 6 if budget >= 700_000 else 3 if budget >= 300_000 else 2 if budget >= 150_000 else 1
     return {
-        "observations": min(24, 2 * scale),
-        "candidate_surfaces": min(24, 2 * scale),
-        "excluded_surface_candidates": min(12, scale),
-        "prerequisite_context": min(12, scale),
-        "service_findings": min(12, scale),
-        "attack_paths": min(12, scale),
-        "obligations": min(32, 4 * scale),
+        "observations": min(10, 2 * scale),
+        "candidate_surfaces": min(16, 3 * scale),
+        "excluded_surface_candidates": min(6, scale),
+        "prerequisite_context": min(6, scale),
+        "service_findings": min(6, scale),
+        "attack_paths": min(6, scale),
+        "obligations": min(24, 4 * scale),
         "terminal_obligations": 0,
-        "evidence": min(32, 4 * scale),
-        "hypotheses": min(40, 3 * scale),
-        "candidate_inputs": min(32, 4 * scale),
-        "endpoints": min(48, 10 * scale),
-        "surface_reviews": min(32, 3 * scale),
-        "unreviewed": min(40, 8 * scale),
-        "coverage": min(24, 6 * scale),
-        "applicability": min(32, 2 * scale),
-        "memory": min(24, 2 * scale),
-        "project_memory": min(24, 2 * scale),
-        "skills": min(8, scale),
-        "capabilities": min(16, 3 * scale),
-        "source_usage": min(24, 2 * scale),
-        "recent_results": min(6, scale),
-        "judge_feedback": min(8, 2 * scale),
-        "subagents": min(16, 4 * scale),
-        "subagent_messages": min(24, 3 * scale),
+        "evidence": min(12, 2 * scale),
+        "hypotheses": min(24, 3 * scale),
+        "candidate_inputs": min(24, 4 * scale),
+        "endpoints": min(32, 8 * scale),
+        "surface_reviews": min(16, 3 * scale),
+        "unreviewed": min(24, 6 * scale),
+        "context_only": min(6, scale),
+        "coverage": min(8, 2 * scale),
+        "applicability": min(6, 2 * scale),
+        "memory": min(6, 2 * scale),
+        "project_memory": min(6, 2 * scale),
+        "skills": min(4, scale),
+        "capabilities": min(10, 2 * scale),
+        "source_usage": min(6, scale),
+        "recent_results": min(4, scale),
+        "judge_feedback": min(4, scale),
+        "subagents": min(8, 3 * scale),
+        "subagent_messages": min(12, 2 * scale),
     }
 
 
@@ -1038,11 +1053,11 @@ def _evidence_summary(record: Mapping[str, Any]) -> dict[str, Any]:
             record.get("summary")
             or record.get("description")
             or record.get("title"),
-            500,
+            320,
         ),
         "artifact_uri": _bounded_text_value(record.get("artifact_uri"), 400),
         "artifact_hash": _bounded_text_value(record.get("artifact_hash"), 160),
-        "source_refs": _strings(record.get("source_refs"))[:4],
+        "source_refs": _strings(record.get("source_refs"))[:2],
     }
 
 
@@ -1263,24 +1278,24 @@ def _compact_inventory_row(value: Any, key: str) -> Any:
             "turn_index",
             "target",
             "method",
-            "url",
             "summary",
             "key_facts",
             "artifact_uri",
-            "artifact_hash",
-            "observed_at",
         )
     else:
         keys = tuple(value.keys())
-    return {
+    compact_row = {
         str(name): _bounded_json_value(
             value.get(name),
-            max_string=240,
-            max_items=8,
+            max_string=200 if key == "observations" else 240,
+            max_items=4 if key == "observations" else 8,
         )
         for name in keys
-        if name in value
+        if name in value and value.get(name) not in ("", None, [], {})
     }
+    if key == "observations" and compact_row.get("method") == "GET":
+        compact_row.pop("method", None)
+    return compact_row
 
 
 def _strings(value: Any) -> list[str]:
@@ -1360,6 +1375,52 @@ def _compact_result(result: Mapping[str, Any]) -> dict[str, Any]:
         else {},
         "envelope_id": str(result.get("envelope_id") or ""),
         "error": str(result.get("error") or "")[:400],
+    }
+
+
+def _compact_capability(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep an executable capability handle without repeating discovery prose."""
+
+    return {
+        "tool_id": _bounded_text_value(row.get("tool_id"), 120),
+        "capabilities": _strings(row.get("capabilities"))[:5],
+        "purpose": _bounded_text_value(row.get("purpose"), 160),
+        "risk_level": _bounded_text_value(row.get("risk_level"), 40),
+        "source": _bounded_text_value(row.get("source"), 80),
+        "callable": bool(row.get("callable")),
+        "used_count": int(row.get("used_count") or 0),
+        "last_used_turn": int(row.get("last_used_turn") or 0),
+    }
+
+
+def _compact_source_usage(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Retain the causal source-use fact, not the full loaded procedure."""
+
+    return {
+        "claim_id": _bounded_text_value(row.get("claim_id"), 160),
+        "class": _bounded_text_value(row.get("class"), 80),
+        "sources": _strings(row.get("sources"))[:4],
+        "outcome": _bounded_text_value(row.get("outcome"), 180),
+        "no_source_reason": _bounded_text_value(row.get("no_source_reason"), 120),
+        "turn_index": int(row.get("turn_index") or 0),
+    }
+
+
+def _compact_applicability(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep a unit disposition while dropping repeated explanatory detail."""
+
+    return {
+        "endpoint": _bounded_text_value(row.get("endpoint"), 200),
+        "method": _bounded_text_value(row.get("method"), 20),
+        "location": _bounded_text_value(row.get("location"), 40),
+        "name": _bounded_text_value(row.get("name"), 100),
+        "classes": _strings(row.get("classes"))[:8],
+        "narrowed": _strings(
+            row.get("narrowed") or row.get("narrowed_classes")
+        )[:8],
+        "basis": _strings(row.get("basis"))[:3],
+        "reason": _bounded_text_value(row.get("reason"), 220),
+        "decided_by": _bounded_text_value(row.get("decided_by"), 40),
     }
 
 
