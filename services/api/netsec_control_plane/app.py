@@ -314,6 +314,7 @@ from .evidence_learning import (
     suggested_learning_summary,
 )
 from .report_self_check import revise_report
+from .report_currentness import with_report_currentness
 from .status_digest import build_status_digest
 from .reporting import (
     QUOTA_LABELS,
@@ -7315,7 +7316,10 @@ def _resolve_report_view(
             return live_report
         raise ContractViolation("no finalized report is available for this task")
     report = _report_snapshot_by_id(selected.report_id, active_store=active_store)
-    return report.model_copy(update={"is_source_current": report.source_sha256 == live_report.source_sha256})
+    # Report-writer task/lifecycle events are produced by the report itself and
+    # must not make the just-written snapshot look stale.  The dedicated reader
+    # anchors at the content snapshot and ignores only report-maintenance rows.
+    return with_report_currentness(active_store, report)
 
 def _transition_persisted_report(
     report_id: str,
