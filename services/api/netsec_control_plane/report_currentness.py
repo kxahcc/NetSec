@@ -47,6 +47,10 @@ def _is_report_maintenance_event(event: Any) -> bool:
     """Whether an event was written by the report writer rather than the run."""
 
     event_type = str(getattr(event, "event_type", "") or "")
+    if event_type == "agent_runtime.worker_pool_configured":
+        # The daemon settles the pool after the report writer finishes. This is
+        # operation of the report itself, not new target evidence.
+        return True
     if event_type.startswith(
         ("report.", "agent_runtime.report_", "agent_runtime.host_report_")
     ):

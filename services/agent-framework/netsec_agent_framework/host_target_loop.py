@@ -189,6 +189,20 @@ _SOURCE_TOOL_KINDS = {
     "run_history_search": "experience",
     "online_search": "online_search",
 }
+_NON_TARGET_OBSERVATION_TOOLS = frozenset(
+    {
+        "prompt_get",
+        "resource_read",
+        "run_history_search",
+        "skill_chain",
+        "skill_load",
+        "skill_search",
+        "skill_suggest",
+        "skill_unload",
+        "tool_detail",
+        "tool_search",
+    }
+)
 _URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>(){}\[\],;|\\]+", re.IGNORECASE)
 _LANDED_ARTIFACT_SEPARATOR = " -> "
 _LOCAL_FILESYSTEM_PREFIXES = (
@@ -584,8 +598,9 @@ class HostTargetLoopRunner:
             _merge_subagent_result(update, result)
             _merge_capability_result(update, result)
             _merge_tool_shortlist(update, result)
-            _merge_target_observations(update, result)
-            _merge_observed_surface(update, result)
+            if _is_target_observation_result(result):
+                _merge_target_observations(update, result)
+                _merge_observed_surface(update, result)
         update.recent_results = [
             _compact_durable_tool_result(result)
             for result in update.recent_results[-_MAX_RECENT_RESULTS:]
@@ -1830,6 +1845,21 @@ def _merge_target_observations(
             int(target_state.get("observation_count") or 0) + added
         )
     state.target_state = target_state
+
+
+def _is_target_observation_result(result: Mapping[str, Any]) -> bool:
+    """Whether a tool result observed the target rather than loaded guidance.
+
+    Skill/knowledge/tool catalogs and resource wrappers are methodology or
+    provenance.  URLs inside their prose are examples, not target endpoints.
+    """
+
+    tool_id = str(result.get("tool_id") or "").strip()
+    if not tool_id or tool_id in _NON_TARGET_OBSERVATION_TOOLS:
+        return False
+    if tool_id.startswith(("agent_", "external_mcp:")):
+        return False
+    return True
 
 
 def _artifact_uri_aliases(uri: str) -> set[str]:

@@ -177,6 +177,12 @@ def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:
             "update": {"status": "completed"},
         },
     )
+    store.append_event(
+        report.engagement_id,
+        event_type="agent_runtime.worker_pool_configured",
+        actor="embedded_agent_worker",
+        payload={"enabled": False, "paused": False},
+    )
 
     result = _with_report_currentness(store, report)
 

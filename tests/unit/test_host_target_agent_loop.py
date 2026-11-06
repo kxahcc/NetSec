@@ -3120,6 +3120,11 @@ def test_host_loop_executes_and_attributes_skill_knowledge_and_mcp_sources() -> 
                     "status": "completed",
                     "payload": payload,
                     "evidence_refs": ["ev-capability"] if tool_id!="skill_search" else [],
+                    "discovered_endpoints": (
+                        [{"endpoint": "http://target.test/from-skill-example", "method": "GET"}]
+                        if tool_id == "skill_load"
+                        else []
+                    ),
                 }
             )
         return tuple(results)
@@ -3153,6 +3158,9 @@ def test_host_loop_executes_and_attributes_skill_knowledge_and_mcp_sources() -> 
     ]
     assert result.state.loaded_skills["csrf-proof"]["summary"] == ""
     assert "state-change/readback/rollback" in result.state.loaded_skills["csrf-proof"]["guidance"]
+    assert "http://target.test/from-skill-example" not in {
+        row.get("endpoint") for row in result.state.discovered_endpoints
+    }
 
 
 def test_judge_evidence_shape_is_preserved_on_the_obligation_ledger() -> None:
