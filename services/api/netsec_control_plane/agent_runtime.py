@@ -2672,8 +2672,19 @@ def _apply_task_runtime_events(
             lease = _lease_from_payload(event.payload.get("lease"))
             if lease is None:
                 continue
+            heartbeat_status = current.status
+            if (
+                lease.status == "active"
+                and current.status not in _TERMINAL_TASK_STATUSES
+                and current.status in {"ready", "deferred"}
+            ):
+                # A restart sweep can mark a still-live worker's task ready just
+                # before its next heartbeat.  Keeping status=ready with an active
+                # lease made the task invisible to both execution and claiming.
+                heartbeat_status = "running"
             by_id[task_id] = current.model_copy(
                 update={
+                    "status": heartbeat_status,
                     "lease": lease,
                     "updated_at": event.created_at,
                     "metadata": {
