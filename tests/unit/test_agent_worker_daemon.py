@@ -157,7 +157,7 @@ def test_cancelled_project_is_never_polled_even_for_explicit_recovery() -> None:
     assert _engagement_row_needs_polling(row) is False
 
 
-def test_terminal_host_run_recovery_project_is_not_polled() -> None:
+def test_terminal_host_run_with_active_pool_polls_once_to_settle() -> None:
     row = {
         "current_phase": "host_run_review",
         "metrics": {
@@ -170,6 +170,9 @@ def test_terminal_host_run_recovery_project_is_not_polled() -> None:
         "worker_pool": {"enabled": True, "paused": False},
     }
 
+    assert _engagement_row_needs_polling(row) is True
+
+    row["worker_pool"] = {"enabled": False, "paused": False}
     assert _engagement_row_needs_polling(row) is False
 
 

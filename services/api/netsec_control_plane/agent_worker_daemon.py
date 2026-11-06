@@ -203,7 +203,11 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
     ):
         return False
     if _row_structurally_finished(row):
-        return False
+        # The row no longer needs graph advancement, but its pool may still be
+        # enabled.  It needs one poll so the settle path can turn that switch
+        # off; returning False here left r52 running/idle forever with a
+        # terminal budget-exhausted Host run and zero open tasks.
+        return True
     if phase in _ACTIVE_PHASES:
         return True
     if phase in _OPERATOR_REVIEW_PHASES:
