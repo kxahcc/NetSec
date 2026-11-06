@@ -9964,7 +9964,7 @@ def _evidence_lifecycle_counts(
             if _judgement_is_observation_evidence(judgement)
             and str(judgement.get("status") or judgement.get("decision") or "").strip().lower()
             in accepted_statuses
-            for ref in (_evidence_judgement_ref(judgement),)
+            for ref in _evidence_judgement_refs(judgement)
             if ref
         ]
     )
@@ -11292,6 +11292,20 @@ def _evidence_judgement_ref(judgement: Mapping[str, Any]) -> str:
     """The evidence id cited by a judgement, using the shared contract keys."""
 
     return evidence_judgement_ref(judgement)
+
+
+def _evidence_judgement_refs(judgement: Mapping[str, Any]) -> tuple[str, ...]:
+    """All target evidence ids cited by one judgement."""
+
+    refs = [
+        str(item or "").strip()
+        for item in (judgement.get("evidence_refs") or ())
+        if str(item or "").strip()
+    ]
+    singular = _evidence_judgement_ref(judgement)
+    if singular:
+        refs.append(singular)
+    return tuple(_dedupe_preserve_order(refs))
 
 
 def _judgement_is_observation_evidence(judgement: Mapping[str, Any]) -> bool:

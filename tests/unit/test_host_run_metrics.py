@@ -9,10 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.app_helpers import (
     _build_flow_state,
+    _evidence_lifecycle_counts,
     _host_target_tool_call_count,
     _judgement_is_observation_evidence,
 )
-from netsec_v2_contracts import HostRunRecord, HostRunStatus  # noqa: E402
+from netsec_v2_contracts import AgentEvent, HostRunRecord, HostRunStatus  # noqa: E402
 
 
 def _mk_host_run(run_id: str, status: HostRunStatus) -> HostRunRecord:
@@ -53,6 +54,29 @@ def test_legacy_host_target_evidence_source_is_observation() -> None:
     assert _judgement_is_observation_evidence(
         {"information_source": "target_evidence", "status": "accepted"}
     )
+
+
+def test_host_judgement_plural_refs_count_as_accepted_evidence() -> None:
+    event = AgentEvent(
+        event_id="evt-host-judged",
+        engagement_id="eng-evidence",
+        event_type="host.evidence.judged",
+        actor="host_target_agent",
+        payload={
+            "evidence_judgements": [
+                {
+                    "information_source": "target_evidence",
+                    "status": "accepted",
+                    "evidence_refs": ["ev-one", "ev-two"],
+                }
+            ]
+        },
+    )
+
+    counts = _evidence_lifecycle_counts((event,), ())
+
+    assert counts["judged"] == 1
+    assert counts["accepted"] == 2
 
 
 def test_host_target_tool_calls_come_from_durable_run_budget() -> None:
