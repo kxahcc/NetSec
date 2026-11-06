@@ -1664,10 +1664,10 @@ def _host_runs_all_terminal(host_runs: tuple[Any, ...]) -> bool:
     return True
 
 
-def _latest_host_run_status(host_runs: tuple[Any, ...]) -> str:
+def _latest_host_run(host_runs: tuple[Any, ...]) -> Any | None:
     if not host_runs:
-        return ""
-    latest = max(
+        return None
+    return max(
         host_runs,
         key=lambda run: (
             str(getattr(run, "created_at", "") or ""),
@@ -1675,8 +1675,27 @@ def _latest_host_run_status(host_runs: tuple[Any, ...]) -> str:
             str(getattr(run, "run_id", "") or ""),
         ),
     )
+
+
+def _latest_host_run_status(host_runs: tuple[Any, ...]) -> str:
+    latest = _latest_host_run(host_runs)
+    if latest is None:
+        return ""
     status = getattr(latest, "status", None)
     return str(getattr(status, "value", status) or "").lower()
+
+
+def _superseded_active_host_run_ids(host_runs: tuple[Any, ...]) -> frozenset[str]:
+    latest = _latest_host_run(host_runs)
+    latest_id = str(getattr(latest, "run_id", "") or "") if latest is not None else ""
+    superseded: set[str] = set()
+    for run in host_runs:
+        run_id = str(getattr(run, "run_id", "") or "")
+        status = getattr(run, "status", None)
+        value = str(getattr(status, "value", status) or "").lower()
+        if run_id and run_id != latest_id and value in {"prepared", "queued", "running"}:
+            superseded.add(run_id)
+    return frozenset(superseded)
 
 
 def _reconcile_projection_lanes(
@@ -2257,6 +2276,7 @@ def _default_workers(
     web_missing_ids = tuple(asset_id for asset_id in web_candidate_ids if asset_id not in assessed_set)
     web_ready = bool(web_missing_ids)
     host_ready_ids = tuple(dict.fromkeys((*direct_host_ids, *(asset_id for asset_id in web_candidate_ids if asset_id in assessed_set))))
+    superseded_host_run_ids = _superseded_active_host_run_ids(host_runs)
     return (
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "supervisor", "root", engagement_id),
@@ -2346,7 +2366,10 @@ def _default_workers(
                 worker_id=_task_id("worker", "host", _field(run, "run_id"), engagement_id),
                 worker_kind="host_pentest",
                 agent_role="host_pentest",
-                status=_host_worker_status(run),
+                status=_host_worker_status(
+                    run,
+                    superseded=str(_field(run, "run_id") or "") in superseded_host_run_ids,
+                ),
                 owns_tools=True,
                 owns_attack_tools=True,
                 target_asset_ids=tuple(_handoff_asset_ids(run)),
@@ -2404,19 +2427,13 @@ def _derive_supervisor_root_status(host_runs: tuple[Any, ...]) -> str:
     """
     if not host_runs:
         return "running"
-    terminal_statuses = {"succeeded", "budget_exhausted", "failed", "cancelled"}
-    statuses: set[str] = set()
-    for run in host_runs:
-        status = getattr(run, "status", None)
-        if isinstance(status, str):
-            statuses.add(status)
-        else:
-            statuses.add(str(getattr(status, "value", None) or ""))
-    if not statuses <= terminal_statuses:
+    status = _latest_host_run_status(host_runs)
+    terminal_statuses = {"succeeded", "completed", "budget_exhausted", "failed", "cancelled"}
+    if status not in terminal_statuses:
         return "running"
-    if statuses.intersection({"failed", "budget_exhausted"}):
+    if status in {"failed", "budget_exhausted"}:
         return "failed"
-    if "cancelled" in statuses:
+    if status == "cancelled":
         return "cancelled"
     return "completed"
 
@@ -3704,7 +3721,13 @@ def _handoff_asset_ids(run: Any) -> tuple[str, ...]:
     return (asset_id,) if asset_id else ()
 
 
-def _host_worker_status(run: Any) -> AgentRuntimeTaskStatus:
+def _host_worker_status(
+    run: Any,
+    *,
+    superseded: bool = False,
+) -> AgentRuntimeTaskStatus:
+    if superseded:
+        return "cancelled"
     status = str(getattr(_field(run, "status"), "value", _field(run, "status", "")) or "")
     if status == "prepared":
         return "ready"

@@ -8,11 +8,14 @@ ROOT = Path(__file__).resolve().parents[2]
 for sub in ("packages/contracts", "services/agent-framework", "services/web-intel-agent", "services/skill-service", "services/knowledge-service", "services/api"):
     sys.path.insert(0, str(ROOT / sub))
 
-from netsec_control_plane.agent_runtime import _derive_supervisor_root_status  # noqa: E402
+from netsec_control_plane.agent_runtime import (  # noqa: E402
+    _derive_supervisor_root_status,
+    _superseded_active_host_run_ids,
+)
 
 
-def _run(status: str | None):
-    return SimpleNamespace(status=status)
+def _run(status: str | None, *, run_id: str = "", created_at: str = ""):
+    return SimpleNamespace(status=status, run_id=run_id, created_at=created_at)
 
 
 def test_supervisor_root_running_without_host_runs():
@@ -20,8 +23,28 @@ def test_supervisor_root_running_without_host_runs():
 
 
 def test_supervisor_root_running_while_host_runs_active():
-    assert _derive_supervisor_root_status((_run("running"), _run("succeeded"))) == "running"
+    assert _derive_supervisor_root_status(
+        (
+            _run("succeeded", run_id="old", created_at="2026-01-01T00:00:00Z"),
+            _run("running", run_id="latest", created_at="2026-01-01T00:10:00Z"),
+        )
+    ) == "running"
     assert _derive_supervisor_root_status((_run("prepared"),)) == "running"
+
+
+def test_supervisor_root_ignores_an_older_abandoned_running_run():
+    assert _derive_supervisor_root_status(
+        (
+            _run("running", run_id="old", created_at="2026-01-01T00:00:00Z"),
+            _run("succeeded", run_id="latest", created_at="2026-01-01T00:10:00Z"),
+        )
+    ) == "completed"
+    assert _superseded_active_host_run_ids(
+        (
+            _run("running", run_id="old", created_at="2026-01-01T00:00:00Z"),
+            _run("succeeded", run_id="latest", created_at="2026-01-01T00:10:00Z"),
+        )
+    ) == frozenset({"old"})
 
 
 def test_supervisor_root_completed_when_all_host_runs_terminal():
