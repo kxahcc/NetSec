@@ -2571,6 +2571,28 @@ def test_one_turn_cannot_inflate_the_tool_batch_or_state_update_sets() -> None:
         raise AssertionError("unbounded state updates must be rejected")
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("memory_updates", 7),
+        ("applicability_records", 2),
+        ("surface_review_records", "one"),
+    ),
+)
+def test_scalar_model_array_fields_are_repairable_contract_errors(
+    field: str,
+    value: object,
+) -> None:
+    with pytest.raises(ValueError, match=f"model_field_must_be_array:{field}"):
+        validate_agent_decision_turn(
+            _state(),
+            {
+                "decision": "record_state",
+                field: value,
+            },
+        )
+
+
 def test_durable_memory_reinforces_in_place_and_survives_bookkeeping_pressure() -> None:
     state = _state(memory=[])
     state.turn_index = 1

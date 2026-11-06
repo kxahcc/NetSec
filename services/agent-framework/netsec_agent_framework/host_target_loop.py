@@ -504,8 +504,19 @@ class HostTargetLoopRunner:
             self.cancellation.raise_if_cancelled()
         try:
             update, _condition = validate_agent_decision_turn(state, turn)
-        except ValueError as exc:
-            update = self._model_contract_repair_state(state, turn, exc)
+        except (TypeError, ValueError) as exc:
+            contract_error = (
+                ValueError(
+                    f"model_output_type_error:{type(exc).__name__}:{exc}"
+                )
+                if isinstance(exc, TypeError)
+                else exc
+            )
+            update = self._model_contract_repair_state(
+                state,
+                turn,
+                contract_error,
+            )
         # The proof budget can end on a no-tool turn (typically submit_claims
         # or record_state).  Previously the settlement handoff was only
         # evaluated after TOOL_ACTIONS, so those final turns fell straight
@@ -4235,6 +4246,29 @@ def validate_agent_decision_turn(
     turn: dict[str, Any],
 ) -> tuple[HostTargetLoopState, str]:
     """Apply one model-authored turn and return the next loop condition."""
+
+    array_fields = (
+        "tool_calls",
+        "claim_submissions",
+        "hypothesis_updates",
+        "obligation_updates",
+        "memory_updates",
+        "source_usage",
+        "input_unit_updates",
+        "surface_endpoint_updates",
+        "surface_review_records",
+        "applicability_records",
+    )
+    for field in array_fields:
+        value = turn.get(field)
+        if value is not None and not isinstance(value, (list, tuple)):
+            # Model output is an untrusted provider payload. A scalar here is a
+            # repairable contract error, not a Host loop crash: list(7)
+            # previously escaped validation as TypeError and killed the whole
+            # r52 run after all six obligations had already been accepted.
+            raise ValueError(
+                f"model_field_must_be_array:{field}:{type(value).__name__}"
+            )
 
     decision = str(turn.get("decision") or "").strip()
     if decision not in {
