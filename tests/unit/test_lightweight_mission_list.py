@@ -133,3 +133,49 @@ def test_completed_graph_is_not_rewritten_by_late_task_cleanup() -> None:
     )
 
     assert missions[0].status is MissionStatus.COMPLETED
+
+
+def test_recon_is_completed_once_a_host_handoff_exists() -> None:
+    host_run = SimpleNamespace(
+        run_id="host-run",
+        mission_id="mission-host",
+        conversation_id="session.eng-light.host",
+        graph_run_id="graph-host",
+        created_at=datetime(2026, 10, 28, 1, tzinfo=timezone.utc),
+        updated_at=datetime(2026, 10, 28, 2, tzinfo=timezone.utc),
+        status="budget_exhausted",
+        handoff=SimpleNamespace(
+            handoff_id="handoff",
+            target=SimpleNamespace(
+                asset_id="asset",
+                domain=None,
+                host=None,
+                ip="127.0.0.1",
+                url=None,
+                service=None,
+                port=9100,
+            ),
+        ),
+    )
+    waiting_graph = AgentEvent(
+        event_id="evt-graph-waiting",
+        engagement_id="eng-light",
+        event_type="agent_framework.graph_run",
+        actor="runtime",
+        mission_id="mission.eng-light.recon",
+        conversation_id="session.eng-light.supervisor.main",
+        graph_run_id="graph.eng-light.supervisor.main",
+        payload={"status": "waiting_worker"},
+        created_at=datetime(2026, 10, 28, 2, tzinfo=timezone.utc),
+    )
+
+    missions = build_lightweight_mission_list(
+        engagement=_engagement(),
+        host_runs=(host_run,),
+        events=(_intake_event("recon"), waiting_graph),
+    )
+
+    recon = next(item for item in missions if item.mission_type is MissionType.WEB_ASSET)
+    host = next(item for item in missions if item.mission_type is MissionType.HOST_PENTEST)
+    assert recon.status is MissionStatus.COMPLETED
+    assert host.status is MissionStatus.BUDGET_EXHAUSTED

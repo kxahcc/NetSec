@@ -480,6 +480,16 @@ def build_lightweight_mission_list(
             f"graph:{graph_run_id}",
         )
         activity = index.activity(*primary_keys)
+        primary_status = index.lifecycle_status(
+            *primary_keys,
+            fallback=primary.status,
+        )
+        # Stage 1 is complete once a Host handoff exists. Its supervisor graph
+        # may remain at waiting_worker while Stage 2 runs; projecting that
+        # handoff cursor as the Recon mission state made a completed first
+        # session look "planned" for the entire Host phase.
+        if host_runs:
+            primary_status = MissionStatus.COMPLETED
         if not _conversation_archived(
             events,
             conversation_id,
@@ -489,10 +499,7 @@ def build_lightweight_mission_list(
                 primary.model_copy(
                     update={
                         "title": title,
-                        "status": index.lifecycle_status(
-                            *primary_keys,
-                            fallback=primary.status,
-                        ),
+                        "status": primary_status,
                         "updated_at": max(
                             (
                                 primary.updated_at,
