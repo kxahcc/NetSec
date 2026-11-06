@@ -4917,6 +4917,14 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
         "completion_tokens": 300,
         "cost_usd": 0.01,
     }
+    source_state["budget"].update(
+        {
+            "contract_repair_without_tools": True,
+            "model_contract_failure_signature": "record_state_no_progress",
+            "consecutive_model_contract_failures": 3,
+            "claim_repair_active": True,
+        }
+    )
     source_state["transcript"] = [
         {
             "role": "tool",
@@ -4984,6 +4992,9 @@ def test_host_target_session_fork_clones_state_into_an_independent_run(
     assert forked_state["turn_index"] == 0
     assert forked_state["phase_label"] == "validate"
     assert forked_state["model_usage"] == {}
+    assert "contract_repair_without_tools" not in forked_state["budget"]
+    assert "model_contract_failure_signature" not in forked_state["budget"]
+    assert "claim_repair_active" not in forked_state["budget"]
     assert all(
         "host_target_contract_repair" not in str(message.get("content") or "")
         for message in forked_state["transcript"]
