@@ -4327,6 +4327,21 @@ def test_auth_candidate_is_context_not_unfinished_vulnerability_work() -> None:
     assert uncovered_candidate_inputs(state) == []
 
 
+def test_synchronized_unvisited_reading_uses_the_finish_gate_identity() -> None:
+    state = _state(
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/", "method": "GET"}
+        ],
+        visited_endpoints=["http://target.test/"],
+        coverage_gaps={"unvisited_endpoint_count": 1},
+    )
+
+    _synchronize_coverage_guidance(state)
+
+    assert state.coverage_gaps["unvisited_endpoints"] == []
+    assert state.coverage_gaps["unvisited_endpoint_count"] == 0
+
+
 def test_not_attempted_obligation_closes_its_candidate_input() -> None:
     target = "http://target.test/item"
     state = _state(

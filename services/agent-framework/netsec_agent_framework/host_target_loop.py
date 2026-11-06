@@ -4450,20 +4450,12 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         and _string_values(row.get("basis"))
         and (str(row.get("reason") or "").strip() or str(row.get("disposition") or "").strip())
     )
-    guidance["unvisited_endpoint_count"] = sum(
-        1
-        for endpoint in discovered
-        if endpoint not in visited
-        and not any(
-            _canonical_endpoint(row.get("endpoint")) == endpoint
-            and str(row.get("method") or "GET").strip().upper()
-            == str(discovered[endpoint].get("method") or "GET").strip().upper()
-            for row in state.surface_review_records
-            if isinstance(row, Mapping)
-            and _string_values(row.get("basis"))
-            and (str(row.get("reason") or "").strip() or str(row.get("disposition") or "").strip())
-        )
-    )
+    # Store the canonical finish-gate frontier, never a second endpoint
+    # calculation.  The previous inline count omitted the root-endpoint rule and
+    # left r54 at ``unvisited=1`` after the actual frontier was empty.
+    unvisited_live = unvisited_surface_endpoints(state, limit=None)
+    guidance["unvisited_endpoints"] = unvisited_live[:64]
+    guidance["unvisited_endpoint_count"] = len(unvisited_live)
 
     objective = state.objective_scope if isinstance(state.objective_scope, Mapping) else {}
     non_claim_classes = {
