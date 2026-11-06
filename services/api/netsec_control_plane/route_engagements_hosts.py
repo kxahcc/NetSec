@@ -25,6 +25,7 @@ from .host_target_session import (
 )
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
+    _synchronize_coverage_guidance,
     open_obligation_ids,
     unresolved_coverage_requirements,
     unreviewed_applicability_units,
@@ -212,6 +213,11 @@ def register_engagement_host_routes(
         if state is None:
             state = build_initial_host_target_state(record, task=None)
             source = "handoff"
+        # Read APIs return a normalized projection without mutating the stored
+        # checkpoint: old context controls/tool paths and stale hypothesis
+        # snapshots must not reappear in the cockpit.
+        state = state.model_copy(deep=True)
+        _synchronize_coverage_guidance(state)
         return {
             "schema_version": "netsec.host_target_loop_state/1",
             "engagement_id": engagement_id,
