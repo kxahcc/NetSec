@@ -133,6 +133,32 @@ export function ScopePage({
   const [projectSort, setProjectSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
   const [projectVisibleLimit, setProjectVisibleLimit] = useState(40);
   const { responseLanguage } = useI18n();
+  const activeQuotaSignature = quotaState?.active_quotas
+    ? quotaKeys
+        .map((key) => {
+          const quotaKey = key as keyof LayeredQuotas;
+          return `${quotaKey}:${String(quotaState.active_quotas[quotaKey] ?? "")}`;
+        })
+        .join("|")
+    : "";
+
+  // The quota form starts from local defaults while the project query is still
+  // loading. Sync it when the authoritative quota snapshot arrives (or changes
+  // after an adjustment), but do not overwrite an in-progress edit on every
+  // render: the signature only changes when the server values change.
+  useEffect(() => {
+    if (!quotaState?.active_quotas) return;
+    setQuotaForm((current) => ({
+      ...current,
+      quotas: Object.fromEntries(
+        quotaKeys.map((key) => {
+          const quotaKey = key as keyof LayeredQuotas;
+          return [quotaKey, String(quotaState.active_quotas[quotaKey] ?? "")];
+        }),
+      ) as Record<keyof LayeredQuotas, string>,
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeQuotaSignature, currentEngagementId]);
 
   /**
    * Load an existing project's authorization as the starting point for a new one.
