@@ -100,6 +100,49 @@ def test_report_lifecycle_reads_only_report_events() -> None:
     assert store.event_type_reads == 1
 
 
+def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
+    store = CountingStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-report-read-cache",
+            root_domains=("example.test",),
+        )
+    )
+    client = TestClient(
+        create_app(store=store, enable_background_services=False)
+    )
+    draft = client.post(
+        "/engagements/eng-report-read-cache/reports:draft",
+        json={"actor_id": "operator", "response_language": "zh-CN"},
+    )
+    assert draft.status_code == 200, draft.text
+
+    first = client.get(
+        "/engagements/eng-report-read-cache/report?language=zh-CN&view=latest"
+    )
+    reads_after_first = store.event_type_reads
+    second = client.get(
+        "/engagements/eng-report-read-cache/report?language=zh-CN&view=latest"
+    )
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert second.json()["report_id"] == first.json()["report_id"]
+    assert store.event_type_reads == reads_after_first
+
+    store.append_event(
+        "eng-report-read-cache",
+        event_type="host.tool_batch.completed",
+        actor="host_target_agent",
+        payload={"recent_results": []},
+    )
+    third = client.get(
+        "/engagements/eng-report-read-cache/report?language=zh-CN&view=latest"
+    )
+    assert third.status_code == 200, third.text
+    assert store.event_type_reads > reads_after_first
+
+
 def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:
     store = CountingStore()
     store.create_engagement(

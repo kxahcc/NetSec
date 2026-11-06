@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import threading
 import time
 from typing import Any, Literal
 import anyio
@@ -52,6 +53,46 @@ from .app_models import (
     FlowStateResponse,
     WebAssessmentResponse,
 )
+
+
+_REPORT_READ_CACHE_LOCK = threading.Lock()
+_REPORT_READ_CACHE: dict[
+    tuple[str, str, str, str, tuple[int, int] | None],
+    EngagementReportResponse,
+] = {}
+
+
+def _report_ledger_signature(active_store: Any, engagement_id: str) -> tuple[int, int] | None:
+    """A cheap cache generation for an immutable persisted-report read."""
+
+    reader = getattr(active_store, "event_ledger_signature", None)
+    if not callable(reader):
+        return None
+    try:
+        value = reader(engagement_id)
+    except Exception:  # noqa: BLE001 - cache is optional, never a read blocker
+        return None
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    return int(value[0]), int(value[1])
+
+
+def _cached_report_read(
+    key: tuple[str, str, str, str, tuple[int, int] | None],
+) -> EngagementReportResponse | None:
+    with _REPORT_READ_CACHE_LOCK:
+        return _REPORT_READ_CACHE.get(key)
+
+
+def _cache_report_read(
+    key: tuple[str, str, str, str, tuple[int, int] | None],
+    report: EngagementReportResponse,
+) -> None:
+    with _REPORT_READ_CACHE_LOCK:
+        _REPORT_READ_CACHE[key] = report
+        if len(_REPORT_READ_CACHE) > 256:
+            for stale_key in list(_REPORT_READ_CACHE)[:128]:
+                _REPORT_READ_CACHE.pop(stale_key, None)
 
 
 
@@ -399,6 +440,18 @@ def register_engagement_report_routes(
     ) -> EngagementReportResponse:
         response_language = normalize_response_language(language)
         document_id = report_document_id(engagement_id, response_language=response_language, report_kind=kind)
+        cache_key: tuple[str, str, str, str, tuple[int, int] | None] | None = None
+        if view != "live":
+            cache_key = (
+                engagement_id,
+                response_language,
+                kind,
+                view,
+                _report_ledger_signature(active_store, engagement_id),
+            )
+            cached = _cached_report_read(cache_key)
+            if cached is not None:
+                return cached
         if view != "live":
             read_by_types = getattr(active_store, "list_events_by_types", None)
             events = (
@@ -419,17 +472,23 @@ def register_engagement_report_routes(
                 payload = lifecycle_report_payload(events, selected.report_id)
                 if payload is not None:
                     report = EngagementReportResponse.model_validate(readable_report_payload(payload))
-                    return with_report_currentness(
+                    resolved = with_report_currentness(
                         active_store,
                         report,
                         lifecycle_events=events,
                     )
+                    if cache_key is not None:
+                        _cache_report_read(cache_key, resolved)
+                    return resolved
         live = current_engagement_report(
             engagement_id,
             response_language=response_language,
             report_kind=kind,
         )
-        return _resolve_report_view(live, view=view)
+        resolved = _resolve_report_view(live, view=view)
+        if cache_key is not None:
+            _cache_report_read(cache_key, resolved)
+        return resolved
     @app.get("/engagements/{engagement_id}/report.md", response_class=PlainTextResponse)
     def download_engagement_report_markdown(
         engagement_id: str,
