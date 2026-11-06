@@ -38,6 +38,7 @@ from netsec_control_plane.judgement_ledger import (  # noqa: E402
     MISSING_SENSITIVITY_RATIONALE,
     STATUS_ACCEPTED,
     STATUS_NEEDS_EVIDENCE,
+    infer_evidence_shapes,
     ledger_from_events,
 )
 
@@ -426,6 +427,21 @@ def test_impact_readback_satisfies_a_readback_requirement() -> None:
     assert verdict.satisfied is True
     assert verdict.standard is not None
     assert verdict.standard.claim_class == "command_injection"
+
+
+def test_command_output_is_inferred_as_readback_from_a_differential() -> None:
+    shapes = infer_evidence_shapes(
+        {
+            "claim_class": "command_injection",
+            "evidence_shape": "differential",
+            "reason": (
+                "The baseline returns ping output; the injected request adds "
+                "uid=33(www-data) from the command it executed."
+            ),
+        }
+    )
+
+    assert "readback" in shapes
 
 
 def test_the_verdict_contract_offers_the_vocabulary_the_judge_checks() -> None:

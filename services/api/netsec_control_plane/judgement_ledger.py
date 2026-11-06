@@ -454,6 +454,27 @@ def infer_evidence_shapes(item: Mapping[str, Any]) -> tuple[str, ...]:
                     break
         if candidate and candidate not in found:
             found.append(candidate)
+    claim_class = class_alias(
+        item.get("claim_class")
+        or item.get("category")
+        or item.get("class")
+        or ""
+    )
+    semantic_text = " ".join(
+        str(item.get(key) or "")
+        for key in ("reason", "claim", "summary", "proof")
+    ).casefold()
+    if claim_class == "command_injection" and any(
+        marker in semantic_text
+        for marker in ("uid=", "www-data", "command output", "ping output")
+    ):
+        # A command-injection differential is only meaningful because the
+        # injected response contains a command-output readback.  r52's Host
+        # Judge accepted exactly that pair, but declared only "differential";
+        # the canonical ledger then downgraded the accepted finding to
+        # needs_evidence even though uid=33(www-data) was quoted in its reason.
+        if "readback" not in found:
+            found.append("readback")
     if not found:
         fallback = _legacy_infer_evidence_shape(item)
         declared = _declared_shape_tokens(item)
