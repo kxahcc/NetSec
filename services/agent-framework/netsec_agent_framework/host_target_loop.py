@@ -2102,8 +2102,11 @@ def _contract_repair_correction(error: str) -> str:
             "Emit at most 10 actual records in one turn; never emit count-only summary fields. "
             "Inspect coverage_gaps.unresolved_coverage_requirements: each row is a live "
             "model-declared unit/class that still needs a Judge verdict or evidence-backed "
-            "narrowing. Move those classes to narrowed with an observed basis and reason, or "
-            "submit the corresponding claim when the evidence is ready. "
+            "narrowing. If the evidence already supports the retained class, include a new "
+            "hypothesis_updates item that opens the corresponding obligation; the repair "
+            "turn may create typed work without tools, then submit the claim on the next "
+            "turn. Otherwise move the class to narrowed with an observed basis and reason. "
+            "Never leave the class retained without opening verifiable work. "
             "If more work remains, record another batch on a later record_state turn. If "
             "unreviewed_units is empty but discovered endpoints remain, copy up to 10 exact "
             "endpoint/method objects from context.discovered_endpoints into "
@@ -3665,6 +3668,20 @@ def _coverage_ledger_signature(state: HostTargetLoopState) -> str:
     )
 
 
+def _typed_work_ledger_signature(state: HostTargetLoopState) -> str:
+    """Hypotheses and obligations are typed work, even when coverage is unchanged."""
+
+    return json.dumps(
+        {
+            "hypotheses": state.hypotheses,
+            "obligations": state.obligations,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    )
+
+
 def _remaining_coverage_gap_count(state: HostTargetLoopState) -> int:
     return (
         len(unresolved_coverage_requirements(state))
@@ -4420,6 +4437,7 @@ def validate_agent_decision_turn(
 
     update = state.model_copy(deep=True)
     coverage_ledger_before = _coverage_ledger_signature(update)
+    typed_work_ledger_before = _typed_work_ledger_signature(update)
     coverage_gap_count_before = _remaining_coverage_gap_count(update)
     # The typed state tail is supplied fresh by the prompt assembler on every
     # model call.  Persisting a second copy in conversation history made state
@@ -4491,9 +4509,40 @@ def validate_agent_decision_turn(
     ):
         raise ValueError("record_state_summary_without_records")
     if decision == "record_state":
-        allow_provider_hypothesis_update = bool(
-            turn.get("_provider_control_hypothesis_updates")
+        no_tool_contract_repair = bool(
+            update.budget.get("contract_repair_without_tools")
+        )
+        allow_provider_hypothesis_update = (
+            bool(turn.get("_provider_control_hypothesis_updates"))
+            or no_tool_contract_repair
         ) and not bool(update.budget.get("settlement_mode"))
+        if no_tool_contract_repair and hypothesis_updates:
+            valid_hypotheses: list[Any] = []
+            ignored_hypotheses: list[int] = []
+            for index, row in enumerate(hypothesis_updates):
+                if not isinstance(row, Mapping):
+                    ignored_hypotheses.append(index)
+                    continue
+                has_identity = all(
+                    str(
+                        row.get(key)
+                        or row.get("class" if key == "claim_class" else key)
+                        or ""
+                    ).strip()
+                    for key in ("id", "claim", "claim_class", "target")
+                )
+                if has_identity:
+                    valid_hypotheses.append(row)
+                else:
+                    ignored_hypotheses.append(index)
+            hypothesis_updates = valid_hypotheses
+            if ignored_hypotheses:
+                update.memory.append(
+                    {
+                        "kind": "record_state_invalid_hypotheses_ignored",
+                        "indices": ignored_hypotheses,
+                    }
+                )
         non_coverage_fields = tuple(
             key
             for key, value in (
@@ -4530,6 +4579,11 @@ def validate_agent_decision_turn(
             # actions alongside valid typed coverage.  None of those fields can
             # execute in record_state; persist the legitimate coverage and make
             # the ignored intent auditable instead of failing the whole session.
+            # A hypothesis is different: it changes typed state and opens proof
+            # work, so the repair path must keep it. Dropping it made r53 loop on
+            # record_state_no_progress even after the model had found concrete
+            # blind-SQLi and token-less CSRF evidence and was trying to register
+            # those mechanisms for independent Judge verification.
             turn = {
                 key: value
                 for key, value in turn.items()
@@ -4537,11 +4591,9 @@ def validate_agent_decision_turn(
                 not in {
                     "tool_calls",
                     "claim_submissions",
-                    "hypothesis_updates",
                     "obligation_updates",
                 }
             }
-            hypothesis_updates = []
             obligation_updates = []
             update.memory.append(
                 {
@@ -4862,6 +4914,7 @@ def validate_agent_decision_turn(
             _coverage_ledger_signature(update) == coverage_ledger_before
             or _remaining_coverage_gap_count(update) >= coverage_gap_count_before
         )
+        and _typed_work_ledger_signature(update) == typed_work_ledger_before
     ):
         raise ValueError("record_state_no_progress")
     ready_obligations = [

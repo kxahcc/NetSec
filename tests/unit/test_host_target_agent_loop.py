@@ -2721,6 +2721,55 @@ def test_scalar_model_array_fields_are_repairable_contract_errors(
         )
 
 
+def test_no_tool_repair_can_open_a_hypothesis_from_observed_coverage() -> None:
+    unit = {
+        "endpoint": "http://target.test/item",
+        "method": "GET",
+        "location": "query",
+        "name": "id",
+    }
+    state = _state(
+        obligations={},
+        input_points=[unit],
+        budget={"contract_repair_without_tools": True},
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "validate",
+            "applicability_records": [
+                {
+                    **unit,
+                    "classes": ["sqli"],
+                    "basis": ["ev-blind-differential"],
+                    "narrowed": [],
+                    "reason": "TRUE and FALSE controls produced different bodies.",
+                }
+            ],
+            "hypothesis_updates": [
+                {
+                    "id": "H-BLIND-SQLI",
+                    "claim": "The id parameter carries a boolean SQL-injection oracle.",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item",
+                    "method": "GET",
+                    "parameter": "id",
+                    "evidence_refs": ["ev-blind-differential"],
+                    "evidence_criteria": ["TRUE and FALSE produce distinct observations"],
+                    "falsification_criteria": ["both controls are byte-identical"],
+                    "status": "hypothesis",
+                }
+            ],
+        },
+    )
+
+    assert "obligation:hypothesis:H-BLIND-SQLI" in updated.obligations
+    assert updated.obligations["obligation:hypothesis:H-BLIND-SQLI"]["status"] == "hypothesis"
+    assert condition == ""
+
+
 def test_settlement_reserve_covers_bounded_closure_turns() -> None:
     assert _settlement_budget_reserve(2_000_000, 10) == 768_000
     assert _settlement_budget_reserve(300_000, 10) == 150_000

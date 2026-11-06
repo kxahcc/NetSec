@@ -164,6 +164,28 @@ class _BatchedSchemaProvider:
         )
 
 
+class _RepairingVectorProvider(_BatchedSchemaProvider):
+    """Return one malformed confirmed CVSS vector, then repair it on feedback."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.invalidated = False
+
+    def chat(self, messages, temperature=0.1):  # noqa: ANN001 - provider API
+        prompt = str(messages[-1].get("content") or "")
+        result = super().chat(messages, temperature=temperature)
+        content = str(result.message.get("content") or "")
+        if (
+            not self.invalidated
+            and "待写发现" in prompt
+            and "已确认漏洞" in prompt
+            and "CVSS:3.1/" in content
+        ):
+            result.message["content"] = content.replace("/S:U", "", 1)
+            self.invalidated = True
+        return result
+
+
 def test_section_body_stops_at_the_next_heading() -> None:
     markdown = "## 漏洞发现\nbody\n\n## 修复建议汇总\nother\n"
     assert _report_section_body(markdown, "## 漏洞发现").strip() == "body"
@@ -434,6 +456,28 @@ def test_confirmed_finding_rejects_risk_label_in_cvss_vector_slot() -> None:
 
     assert "括号内不能写风险等级" in str(excinfo.value)
     assert len(provider.calls) >= 3
+
+
+def test_invalid_confirmed_cvss_vector_is_repaired_only_in_that_finding_call() -> None:
+    provider = _RepairingVectorProvider()
+
+    markdown = _report_writer_full_markdown(
+        provider,
+        _dossier(confirmed=1, candidates=4, observations=1),
+        "results",
+        "zh-CN",
+        output_token_limit=16384,
+    )
+
+    assert "<!-- coverage: confirmed=1 candidate=4 -->" in markdown
+    assert "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" in markdown
+    finding_prompts = [
+        str(call[-1].get("content") or "")
+        for call in provider.calls
+        if "待写发现" in str(call[-1].get("content") or "")
+    ]
+    assert len(finding_prompts) >= 2
+    assert any("CVSS 3.1 向量必须包含完整基础指标序列" in prompt for prompt in finding_prompts)
 
 
 def test_exhausted_one_shot_switches_to_batches_without_repeating_the_prompt() -> None:

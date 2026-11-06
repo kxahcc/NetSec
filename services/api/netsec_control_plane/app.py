@@ -9681,6 +9681,16 @@ def _report_writer_full_markdown(
                             "`7.5 (CVSS:3.1/AV:N/...)`；括号内不能写风险等级"
                             f"（当前为：{cvss_value or '<empty>'}）"
                         )
+                    vector_match = re.search(
+                        r"CVSS:3\.1/[A-Za-z0-9:/._-]+", cvss_value
+                    )
+                    vector = vector_match.group(0) if vector_match is not None else ""
+                    if not _valid_cvss31_vector(vector):
+                        raise ValueError(
+                            "确认发现的 CVSS 3.1 向量必须包含完整基础指标序列 "
+                            "AV/AC/PR/UI/S/C/I/A，并且每项取值合法；"
+                            f"当前为：{vector or '<empty>'}"
+                        )
                 rendered.append(
                     f"#### {start_number + offset}. {title}\n{remainder.strip()}"
                 )
@@ -9701,7 +9711,9 @@ def _report_writer_full_markdown(
                 + (
                     f"必须与输入逐条对应且恰好 {len(rows)} 条；"
                     "这些是已确认发现，必须依据已记录影响给出数值 CVSS、CVSS 3.1 "
-                    "向量和匹配的风险等级；不得用“未声明”代替评分。"
+                    "向量和匹配的风险等级；向量必须完整包含 "
+                    "AV:N|A|L|P、AC:L|H、PR:N|L|H、UI:N|R、S:U|C、C/I/A:N|L|H，"
+                    "不得遗漏 S 等基础指标；不得用“未声明”代替评分。"
                     if verified
                     else
                     f"必须与输入逐条对应且恰好 {len(rows)} 条；"
