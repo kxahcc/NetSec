@@ -142,6 +142,31 @@ def test_exploration_frontier_switches_after_three_turns_on_one_surface() -> Non
     assert switched.budget["exploration_switch_completed_count"] == 1
 
 
+def test_resource_read_continues_the_previous_surface_focus() -> None:
+    state = _state(
+        surface_focus_streaks={"http://target.test/a": 2},
+        last_surface_targets=["http://target.test/a"],
+    )
+
+    _update_surface_focus(
+        state,
+        {
+            "tool_calls": [
+                {
+                    "function": {
+                        "name": "resource_read",
+                        "arguments": json.dumps(
+                            {"uri": "artifacts/runs/example/evidence/1.txt"}
+                        ),
+                    }
+                }
+            ]
+        },
+    )
+
+    assert state.surface_focus_streaks == {"http://target.test/a": 3}
+
+
 def test_coverage_open_hypotheses_follow_typed_hypothesis_state() -> None:
     state = _state(
         hypotheses=[

@@ -4052,6 +4052,11 @@ def _update_surface_focus(
             )
         state.budget.pop("exploration_switch_required_surfaces", None)
     previous = set(state.last_surface_targets)
+    if not current:
+        # Evidence inspection and capability lookup continue the last surface's
+        # focus.  Otherwise an alternating probe/resource_read repair sequence
+        # resets the streak to zero and can never trigger the fairness gate.
+        current = previous
     streaks: dict[str, int] = {}
     for surface in current:
         streaks[surface] = (
