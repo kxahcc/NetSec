@@ -5635,7 +5635,29 @@ def validate_agent_decision_turn(
                 # it did not shape the finding.  Leaving a post-hoc audit gap
                 # made r56 report four unattributed claims while still
                 # submitting them; repair the structured contract before Judge.
-                raise ValueError(f"claim_source_usage_missing:{obligation_id}")
+                if not settlement_mode:
+                    raise ValueError(f"claim_source_usage_missing:{obligation_id}")
+                # Settlement cannot gather new source evidence.  Preserve the
+                # target-bound claim for Judge, but record the missing
+                # provenance as an explicit quality gap instead of exhausting
+                # the entire run on a repair the model cannot satisfy.
+                update.source_usage.append(
+                    {
+                        "claim_id": obligation_id,
+                        "class": str(obligation.get("claim_class") or ""),
+                        "sources": [],
+                        "query": "",
+                        "outcome": "",
+                        "no_source_reason": (
+                            "settlement_source_attribution_missing:"
+                            + ",".join(sorted(used_source_kinds))
+                        ),
+                    }
+                )
+                update.budget["source_usage_gap_count"] = (
+                    _non_negative_int(update.budget.get("source_usage_gap_count"))
+                    + 1
+                )
             if (
                 str(obligation.get("status") or "")
                 in _JUDGE_ONLY_OBLIGATION_STATUSES

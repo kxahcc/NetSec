@@ -364,7 +364,7 @@ def run_host_target_session(
     if _non_negative_int(state.budget.get("transcript_max_tokens")) <= 0:
         # Prompt caching is prefix-based.  The old 12K transcript ceiling
         # compacted every 3-5 Host turns and reset that prefix ten times in a
-        # 96-turn run.  Keep a bounded 14% working transcript, capped at 128K,
+        # 96-turn run.  Keep a bounded 20% working transcript, capped at 180K,
         # and compact it to one quarter when full.  One application-sized
         # session should normally complete without a cache-breaking rewrite.
         state.budget["transcript_max_tokens"] = _host_transcript_token_limit(
@@ -1238,11 +1238,11 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
 
     budget = _non_negative_int(context_budget)
     # A large provider window must not become an unbounded transcript budget.
-    # r56 used a 63K ceiling, still compacted twice, and the two prefix resets
-    # held cache at ~67% across 86 calls.  Keep a 14% bounded window (128K max)
-    # so one application-sized 96-turn session normally avoids compaction; the
-    # durable typed state, not replaying old prose, remains the authority.
-    return max(8_000, min(128_000, int(budget * 0.14))) if budget else 18_000
+    # r56 used a 63K ceiling and compacted twice; r60 used 126K and still
+    # compacted once.  Keep a 20% bounded window (180K max) for one
+    # application-sized 96-turn session.  The durable typed state, not replaying
+    # old prose, remains the authority while prefix-cache continuity improves.
+    return max(8_000, min(180_000, int(budget * 0.20))) if budget else 18_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:

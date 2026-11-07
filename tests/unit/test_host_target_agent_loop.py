@@ -664,6 +664,17 @@ def test_claim_after_source_lookup_requires_source_attribution() -> None:
             {"decision": "submit_claims", "claim_submissions": [claim]},
         )
 
+    settlement = state.model_copy(deep=True)
+    settlement.budget["settlement_mode"] = True
+    fallback, _condition = validate_agent_decision_turn(
+        settlement,
+        {"decision": "submit_claims", "claim_submissions": [claim]},
+    )
+    assert fallback.source_usage[-1]["no_source_reason"].startswith(
+        "settlement_source_attribution_missing:"
+    )
+    assert fallback.budget["source_usage_gap_count"] == 1
+
     updated, _condition = validate_agent_decision_turn(
         state,
         {
