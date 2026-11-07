@@ -17,6 +17,7 @@ import { api } from "../../api";
 import type { ComponentProps } from "react";
 
 import { GraphRuntimeTraceCard } from "../../components/graph-runtime-trace-card";
+import { statusLabel } from "../../components/agent-conversation-labels";
 import { useAuth } from "../auth/auth-context";
 import { SessionCockpitCard } from "../../components/session-cockpit";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
@@ -89,7 +90,6 @@ interface TaskCenterPageProps {
     action: "cancel" | "restore",
   ) => Promise<unknown> | unknown;
   runAction: RunAction;
-  shortStatusLabel: (status?: string) => string;
   sessionCockpitProps: SessionCockpitCardProps;
   /** False until the project catalog has answered at least once; avoids
    *  rendering an authoritative-looking empty state during a control-plane
@@ -128,7 +128,6 @@ export function TaskCenterPage({
   onControlMissionSession,
   onControlProjectLifecycle,
   runAction,
-  shortStatusLabel,
   sessionCockpitProps,
   engagementCatalogLoaded = true,
   missionsLoaded = true,
@@ -613,7 +612,7 @@ export function TaskCenterPage({
                                       {compact(missionProductTitle(mission, L), 96)}
                                     </Title>
                                   </Tooltip>
-                                  <Badge tone={runtimeTaskTone(mission.status)}>{shortStatusLabel(mission.status)}</Badge>
+                                  <Badge tone={runtimeTaskTone(mission.status)}>{statusLabel(mission.status, L)}</Badge>
                                   <Badge tone={mission.mission_type === "host_pentest" ? "host" : "asm"}>
                                     {stagePrefixForMissionType(mission.mission_type)}
                                   </Badge>
@@ -719,11 +718,11 @@ export function TaskCenterPage({
                 <Text type="secondary">{missionProductObjective(selectedMission, L)}</Text>
                 <Space size={8} wrap className="mission-focus-statuses">
                   <Badge tone={runtimeTaskTone(selectedMission.status)}>
-                    {L("generated.mission")}: {shortStatusLabel(selectedMission.status)}
+                    {L("generated.mission")}: {statusLabel(selectedMission.status, L)}
                   </Badge>
                   {selectedConversation ? (
                     <Badge tone={runtimeTaskTone(selectedConversation.status)}>
-                      {L("generated.conversation")}: {shortStatusLabel(selectedConversation.status)}
+                      {L("generated.conversation")}: {statusLabel(selectedConversation.status, L)}
                     </Badge>
                   ) : null}
                 </Space>

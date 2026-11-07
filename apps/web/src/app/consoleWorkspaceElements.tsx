@@ -463,7 +463,6 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           )
         }
         runAction={runAction}
-        shortStatusLabel={ctx.shortStatusLabel}
         sessionCockpitProps={{
           cockpit: ctx.runtimeSessionCockpit,
           selectedRuntimeSession: ctx.selectedRuntimeSession,

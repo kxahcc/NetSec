@@ -88,13 +88,34 @@ if (!fs.existsSync(localStatePath)) {
   );
 }
 
+// Mission/session state belongs to the runtime status vocabulary, not the
+// settings connector vocabulary. Reusing the latter through a generic
+// `shortStatusLabel` prop is how `budget_exhausted` leaked raw onto the Host
+// task card while the sidebar correctly said "预算已耗尽".
+const taskCenterPath = path.join(srcRoot, "features", "tasks", "TaskCenterPage.tsx");
+if (!fs.existsSync(taskCenterPath)) {
+  failures.push("src/features/tasks/TaskCenterPage.tsx is missing");
+} else {
+  const source = fs.readFileSync(taskCenterPath, "utf8");
+  if (/shortStatusLabel/.test(source)) {
+    failures.push(
+      "src/features/tasks/TaskCenterPage.tsx: mission/session status must use statusLabel, not settings shortStatusLabel",
+    );
+  }
+  if (!source.includes("statusLabel(mission.status, L)")) {
+    failures.push(
+      "src/features/tasks/TaskCenterPage.tsx: mission cards must localize the runtime status with statusLabel",
+    );
+  }
+}
+
 if (failures.length) {
   console.error(`project status check failed (${failures.length})`);
   for (const failure of failures) console.error(`- ${failure}`);
   process.exit(1);
 }
 
-console.log("project status check passed: one definition, no host-run counter reading the project.");
+console.log("project status check passed: one project definition and runtime status labels.");
 
 function* walk(root) {
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
