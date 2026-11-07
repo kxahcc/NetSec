@@ -97,3 +97,27 @@ def test_persistent_target_tool_batches_are_counted() -> None:
     assert usage["loaded"] == ["file-upload-validation"]
     assert usage["skill_body_tokens_loaded"] == 30
     assert usage["reason"] == ""
+
+
+def test_context_planner_seeded_skills_are_loaded_without_faking_tool_calls() -> None:
+    usage = build_skill_usage(
+        (
+            _Event(
+                "host.agent_turn.completed",
+                {
+                    "metadata": {
+                        "seeded_skill_names": [
+                            "wstg-athn-01",
+                            "file-upload-validation",
+                        ]
+                    }
+                },
+            ),
+        )
+    )
+
+    assert usage["skill_tool_call_count"] == 0
+    assert usage["loaded"] == ["wstg-athn-01", "file-upload-validation"]
+    assert usage["loaded_count"] == 2
+    assert usage["context_seeded_skill_count"] == 2
+    assert usage["reason"] == ""

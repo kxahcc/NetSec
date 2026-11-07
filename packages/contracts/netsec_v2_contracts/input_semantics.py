@@ -30,6 +30,35 @@ _CONTEXT_ONLY_NAMES = frozenset(
 _NON_DATA_TYPES = frozenset({"submit", "button", "image", "reset"})
 _AUTOINDEX_SORT_VALUE_RE = re.compile(r"^[A-Za-z](?:;[A-Za-z]=[A-Za-z])+$")
 _SECURITY_LEVEL_VALUES = frozenset({"low", "medium", "high", "impossible"})
+MAX_INPUT_NAME_CHARS = 160
+_INPUT_NAME_POLLUTION_MARKERS = (
+    "...[truncated]",
+    "[truncated]",
+    "\nhttp/",
+    "\r\nhttp/",
+    "http/1.1 ",
+    "http/2 ",
+)
+
+
+def is_valid_input_name(value: object) -> bool:
+    """Whether an observed control name is safe to persist as an input unit.
+
+    Response previews and model repair text can leak into a malformed URL or a
+    typed-state update.  A string such as
+    ``"...[truncated]\\nHTTP/1.1 200 OK"`` is not a parameter and must never
+    create a permanently unreviewable coverage obligation.
+    """
+
+    name = str(value or "").strip()
+    if not name or len(name) > MAX_INPUT_NAME_CHARS:
+        return False
+    if any(ord(char) < 32 or ord(char) == 127 for char in name):
+        return False
+    if any(char.isspace() for char in name):
+        return False
+    lowered = name.casefold()
+    return not any(marker in lowered for marker in _INPUT_NAME_POLLUTION_MARKERS)
 
 
 def context_only_input_reason(row: Mapping[str, object]) -> str:

@@ -88,6 +88,48 @@ def test_host_login_tool_clears_the_block_once_per_call() -> None:
     assert state["auth_required_uncovered"] is False
 
 
+def test_accepted_host_auth_claim_clears_a_raw_curl_login_gap() -> None:
+    event = _event(
+        "host.agent_turn.completed",
+        {
+            "obligations": {
+                "obligation:hypothesis:H-02": {
+                    "claim_class": "auth_surface",
+                    "status": "accepted",
+                    "evidence_refs": ["ev-login"],
+                }
+            }
+        },
+    )
+
+    state = _auth_coverage_state((event,), _assessment())
+
+    assert state["auth_attempts"] == 1
+    assert state["auth_sessions_established"] == 1
+    assert state["auth_required_uncovered"] is False
+
+
+def test_accepted_host_auth_claim_list_shape_clears_the_block() -> None:
+    event = _event(
+        "host.agent_turn.completed",
+        {
+            "obligations": [
+                {
+                    "id": "obligation:hypothesis:H-02",
+                    "claim_class": "auth_surface",
+                    "status": "accepted",
+                    "evidence_refs": ["ev-login"],
+                }
+            ]
+        },
+    )
+
+    state = _auth_coverage_state((event,), _assessment())
+
+    assert state["auth_sessions_established"] == 1
+    assert state["auth_required_uncovered"] is False
+
+
 def test_a_target_without_a_login_surface_is_not_blocked() -> None:
     state = _auth_coverage_state((), _assessment(login=()))
 

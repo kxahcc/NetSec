@@ -22,6 +22,7 @@ from netsec_control_plane.host_phase import (  # noqa: E402
 )
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
+    _flow_steps,
     _host_stage_blockers,
     _host_stage_repair_actions,
 )
@@ -54,6 +55,33 @@ def test_budget_exhausted_run_is_terminal_for_phase_projection() -> None:
     )
 
     assert (phase, source) == ("host_report_recovery", "terminal_run")
+
+
+def test_budget_exhausted_host_run_is_blocked_not_pending_in_flow_state() -> None:
+    run = SimpleNamespace(status=SimpleNamespace(value="budget_exhausted"))
+    steps = _flow_steps(
+        assets=(),
+        candidate_assets=(),
+        approved_assets=(),
+        approved_assessed=(),
+        approved_unassessed=(),
+        approved_unmeasured=(),
+        assessment=None,
+        candidate_findings=(),
+        host_runs=(run,),
+        prepared_runs=(),
+        running_runs=(),
+        succeeded_runs=(),
+        budget_exhausted_runs=(run,),
+        failed_runs=(),
+        cancelled_runs=(),
+        current_phase="host_run_review",
+    )
+
+    host_step = next(step for step in steps if step.step_id == "host_runs")
+    assert host_step.status == "blocked"
+    assert "1 budget exhausted" in host_step.detail
+    assert host_step.action_label == "Inspect incomplete Host run"
 
 
 def test_terminal_run_falls_back_to_the_last_completed_node() -> None:

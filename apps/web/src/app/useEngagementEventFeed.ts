@@ -69,6 +69,7 @@ export function useEngagementEventFeed({
   const [eventStreamConnected, setEventStreamConnected] = useState(false);
   const [eventFeedHydrated, setEventFeedHydrated] = useState(Boolean(eventCursor));
   const [eventStreamReconnectTick, setEventStreamReconnectTick] = useState(0);
+  const [eventFeedUnavailable, setEventFeedUnavailable] = useState(false);
   const hydratedEngagementRef = useRef("");
 
   function mergeEventsIntoQueryCache(
@@ -111,12 +112,20 @@ export function useEngagementEventFeed({
   }, [eventCursor]);
 
   useEffect(() => {
+    setEventFeedUnavailable(false);
+  }, [engagementId]);
+
+  useEffect(() => {
     if (!engagementId || !enabled) {
       hydratedEngagementRef.current = "";
       setEventFeedHydrated(false);
       return;
     }
     if (hydratedEngagementRef.current === engagementId) return;
+    if (eventFeedUnavailable) {
+      setEventFeedHydrated(false);
+      return;
+    }
 
     // An engagement switch must always establish a fresh durable cursor
     // before opening SSE/WebSocket. Relying on a separate broad refresh here
@@ -127,25 +136,32 @@ export function useEngagementEventFeed({
     eventCursorRef.current = "";
     setEventCursor("");
     setEventFeedHydrated(false);
+    let unreadable = false;
     void pollEngagementEvents(engagementId, "", true)
       .catch((error) => {
         if (!cancelled) {
+          const message = error instanceof Error ? error.message : String(error);
+          const unavailable = /unknown engagement|not found|\b400\b|\b404\b/i.test(message);
+          if (unavailable) {
+            unreadable = true;
+            setEventFeedUnavailable(true);
+          }
           setEventFeedStatus((current) => ({
             ...current,
             lastPollAt: new Date().toISOString(),
-            error: error instanceof Error ? error.message : String(error),
+            error: message,
           }));
         }
       })
       .finally(() => {
-        if (!cancelled && hydratedEngagementRef.current === engagementId) {
+        if (!cancelled && !unreadable && hydratedEngagementRef.current === engagementId) {
           setEventFeedHydrated(true);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [enabled, engagementId]);
+  }, [enabled, engagementId, eventFeedUnavailable]);
 
   async function pollEngagementEvents(
     targetEngagementId = engagementId,
@@ -288,7 +304,7 @@ export function useEngagementEventFeed({
   }, [engagementId, eventCursor, enabled, transport]);
 
   useEffect(() => {
-    if (!engagementId || !enabled || !eventFeedHydrated || transport !== "websocket") {
+    if (!engagementId || !enabled || eventFeedUnavailable || !eventFeedHydrated || transport !== "websocket") {
       setEventStreamConnected(false);
       return;
     }
@@ -317,6 +333,15 @@ export function useEngagementEventFeed({
       }
       const delay = Math.min(30_000, 1_500 * 2 ** reconnectAttempts);
       reconnectAttempts += 1;
+      if (reconnectAttempts >= 5) {
+        closed = true;
+        setEventFeedUnavailable(true);
+        setEventFeedStatus((current) => ({
+          ...current,
+          error: "Live stream unavailable after repeated failures; use refresh or choose another engagement.",
+        }));
+        return;
+      }
       reconnectTimer = window.setTimeout(() => {
         if (!closed && enabled && transport === "websocket") {
           setEventStreamReconnectTick((current) => current + 1);
@@ -430,10 +455,10 @@ export function useEngagementEventFeed({
       socket.close();
       setEventStreamConnected(false);
     };
-  }, [engagementId, enabled, eventFeedHydrated, eventStreamReconnectTick, transport]);
+  }, [engagementId, enabled, eventFeedHydrated, eventFeedUnavailable, eventStreamReconnectTick, transport]);
 
   useEffect(() => {
-    if (!engagementId || !enabled || !eventFeedHydrated || transport !== "sse") {
+    if (!engagementId || !enabled || eventFeedUnavailable || !eventFeedHydrated || transport !== "sse") {
       setEventStreamConnected(false);
       return;
     }
@@ -466,6 +491,15 @@ export function useEngagementEventFeed({
       }
       const delay = Math.min(30_000, 1_500 * 2 ** reconnectAttempts);
       reconnectAttempts += 1;
+      if (reconnectAttempts >= 5) {
+        closed = true;
+        setEventFeedUnavailable(true);
+        setEventFeedStatus((current) => ({
+          ...current,
+          error: "Live stream unavailable after repeated failures; use refresh or choose another engagement.",
+        }));
+        return;
+      }
       reconnectTimer = window.setTimeout(() => {
         if (!closed) {
           setEventStreamReconnectTick((current) => current + 1);
@@ -574,7 +608,7 @@ export function useEngagementEventFeed({
       source.close();
       setEventStreamConnected(false);
     };
-  }, [engagementId, enabled, eventFeedHydrated, eventStreamReconnectTick, transport]);
+  }, [engagementId, enabled, eventFeedHydrated, eventFeedUnavailable, eventStreamReconnectTick, transport]);
 
   return {
     eventStreamConnected,

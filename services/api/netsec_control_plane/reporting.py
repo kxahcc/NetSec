@@ -2859,6 +2859,7 @@ def _auth_coverage_state(
     established = 0
     unavailable_reason = ""
     seen_host_login_calls: set[str] = set()
+    accepted_auth_claim_ids: set[str] = set()
     for event in events:
         event_type = str(getattr(event, "event_type", "") or "")
         if event_type == "web_surface.auth_attempt":
@@ -2894,6 +2895,41 @@ def _auth_coverage_state(
                     "ok",
                 }:
                     established += 1
+        if event_type.startswith("host."):
+            payload = getattr(event, "payload", None)
+            obligations = (
+                payload.get("obligations")
+                if isinstance(payload, dict)
+                else None
+            )
+            if isinstance(obligations, dict):
+                obligation_rows = obligations.items()
+            elif isinstance(obligations, list):
+                obligation_rows = enumerate(obligations)
+            else:
+                obligation_rows = ()
+            for obligation_index, row in obligation_rows:
+                if not isinstance(row, dict):
+                    continue
+                claim_class = str(
+                    row.get("claim_class")
+                    or row.get("class")
+                    or row.get("category")
+                    or ""
+                ).strip().lower()
+                status = str(row.get("status") or "").strip().lower()
+                evidence_refs = row.get("evidence_refs") or row.get("evidence_ref") or ()
+                if (
+                    claim_class in {"auth_surface", "authentication_surface", "authentication"}
+                    and status == "accepted"
+                    and evidence_refs
+                ):
+                    accepted_auth_claim_ids.add(
+                        str(row.get("id") or row.get("obligation_id") or obligation_index)
+                    )
+    if accepted_auth_claim_ids:
+        established = max(established, len(accepted_auth_claim_ids))
+        attempts = max(attempts, len(accepted_auth_claim_ids))
     login_surfaces: tuple[str, ...] = ()
     surface = getattr(assessment, "web_surface", None) if assessment is not None else None
     if surface is not None:

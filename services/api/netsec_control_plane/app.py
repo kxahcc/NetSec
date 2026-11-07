@@ -2770,20 +2770,38 @@ def _runtime_session_cockpit_warnings(
         warnings.append("Latest tool-loop turn requested reflection; inspect repair actions before continuing.")
     if latest_turn is not None and latest_turn.judge_required:
         warnings.append("Latest tool-loop turn requested Evidence Judge review before upgrading claims.")
-    if worker_pool_status.desired_state == "running" and not any(runner.online for runner in runners):
+    active_embedded_lease = bool(
+        focus_task.lease is not None
+        and str(getattr(focus_task.lease, "status", "") or "") == "active"
+    )
+    if (
+        worker_pool_status.desired_state == "running"
+        and not any(runner.online for runner in runners)
+        and not active_embedded_lease
+        and session.status not in {"completed", "failed", "cancelled", "budget_exhausted"}
+    ):
         warnings.append("Worker Pool is running but no online runner heartbeat is visible.")
     if any(action.status is AgentActionCandidateStatus.AWAITING_USER for action in action_candidates):
         warnings.append("Action Queue has user decisions pending for this session.")
     if snapshot.context_window.overflow_state != "ok":
         warnings.append(f"Runtime context window is {snapshot.context_window.overflow_state}; load deferred resources on demand.")
-    if graph_run is None:
+    task_metadata = getattr(focus_task, "metadata", {}) or {}
+    host_target_checkpoint_durable = bool(
+        isinstance(task_metadata, dict)
+        and task_metadata.get("host_target_loop")
+        and task_metadata.get("host_target_checkpoint_event_id")
+    )
+    if graph_run is None and not host_target_checkpoint_durable:
         warnings.append("No LangGraph run is attached to this Conversation; pause, resume and fork guarantees are unavailable.")
     elif graph_run.backend in {"dependency_missing", "failed"}:
         warnings.append(
             "The production LangGraph runtime is unavailable. Install and configure the SQLite or PostgreSQL "
             "LangGraph checkpointer before running or forking this Conversation."
         )
-    elif not graph_run.checkpoint_durable or not graph_run.checkpoint_id:
+    elif (
+        not host_target_checkpoint_durable
+        and (not graph_run.checkpoint_durable or not graph_run.checkpoint_id)
+    ):
         warnings.append(
             "This Conversation has no durable LangGraph checkpoint yet; Fork remains disabled until the Graph "
             "persists a checkpoint."
@@ -9219,6 +9237,67 @@ def _coverage_gaps(
     return "；".join(problems)
 
 
+def _report_semantic_gaps(
+    markdown: str,
+    *,
+    confirmed_total: int,
+    has_operator_objective: bool,
+    has_poc: bool,
+    has_timeline: bool,
+) -> tuple[str, ...]:
+    """Detect contradictions that section/count validation cannot see."""
+
+    lowered = str(markdown or "").casefold()
+    problems: list[str] = []
+    if confirmed_total > 0 and any(
+        phrase in lowered
+        for phrase in (
+            "未包含已确认结论",
+            "没有已确认结论",
+            "无已确认结论",
+            "确认结论数为 0",
+            "确认结论数为0",
+            "no confirmed finding",
+            "no confirmed conclusion",
+            "zero confirmed",
+        )
+    ):
+        problems.append(
+            f"事实上下文包含 {confirmed_total} 条已确认发现，但报告正文声称零确认或没有确认结论"
+        )
+    if has_operator_objective and any(
+        phrase in lowered
+        for phrase in (
+            "未提供单独的任务目标",
+            "未提供任务目标说明",
+            "no task objective was provided",
+            "task objective was not provided",
+        )
+    ):
+        problems.append("事实上下文已经包含 operator_objective，但报告声称任务目标缺失")
+    if has_poc and any(
+        phrase in lowered
+        for phrase in (
+            "未提供 poc",
+            "未提供poc",
+            "no poc was provided",
+            "poc was not provided",
+        )
+    ):
+        problems.append("事实上下文已经包含已确认发现的 PoC 资料，但报告声称未提供 PoC")
+    if has_timeline and any(
+        phrase in lowered
+        for phrase in (
+            "未提供时间线",
+            "未提供执行时间线",
+            "timeline was not provided",
+            "no timeline was provided",
+        )
+    ):
+        problems.append("事实上下文已经包含执行时间线，但报告声称时间线缺失")
+    return tuple(problems)
+
+
 _REPORT_WRITER_STABLE_RULES = (
     "Use only the supplied factual context. Do not invent findings, evidence, risk ratings, "
     "PoCs, timelines, or metrics.\n"
@@ -9319,6 +9398,9 @@ def _report_writer_full_markdown(
     confirmed_total = len(dossier.get("verified_findings") or [])
     candidate_total = len(dossier.get("candidate_findings") or [])
     observation_total = len(dossier.get("observations") or ())
+    has_operator_objective = bool(str(dossier.get("operator_objective") or "").strip())
+    has_poc = bool(dossier.get("poc_available"))
+    has_timeline = bool(dossier.get("timeline_available"))
     zh = response_language == "zh-CN"
     stable_system = (
         "You are a senior authorized security-testing report writer. Write in "
@@ -9337,7 +9419,9 @@ def _report_writer_full_markdown(
             "## 攻击面观测\n## 漏洞发现\n## 修复建议汇总\n\n"
             "### 范围与授权章节要求\n"
             "必须写明本报告的范围（“项目范围”还是“这一任务的单任务范围”），并说明确认级结论属于哪个范围；"
-            "若本报告已确认发现为 0，要明确写出“本范围内没有已确认结论”，不要让读者以为报告缺失。\n\n"
+            f"事实上下文已经给出 operator_objective 和 {confirmed_total} 条已确认发现。若 confirmed_total 大于 0，"
+            "必须明确写出这些确认结论属于本项目范围，绝不能写成“未提供任务目标”或“本范围没有已确认结论”；"
+            "只有 confirmed_total 为 0 时才可写“本范围内没有已确认结论”。\n\n"
             "### 攻击面观测章节要求\n"
             f"事实上下文中共有 {observation_total} 条攻击面观测（technology fingerprint、接口/目录存在性等）。"
             "这一节**必须逐条写入**（表格：观测 | 类别 | 目标 | 参数 | 说明 | 下一步），"
@@ -9400,8 +9484,10 @@ def _report_writer_full_markdown(
                 "## Judgement Feedback\n## Attack-Surface Observations\n## Vulnerability Findings\n## Remediation Summary\n\n"
                 "### Scope & Authorization requirements\n"
                 "State whether this report covers the project scope or a single mission scope, and where the "
-                "confirmed conclusions live; if this report has no confirmed finding, say so explicitly so the "
-                "reader does not read it as a missing report.\n\n"
+                f"confirmed conclusions live. The factual context supplies operator_objective and {confirmed_total} "
+                "confirmed finding(s). When confirmed_total is greater than zero, never say the objective or "
+                "confirmed conclusions were not provided; only a zero-confirmed report may state that this scope "
+                "has no confirmed conclusion.\n\n"
                 "### Attack-Surface Observations requirements\n"
                 f"The factual context contains {observation_total} attack-surface observation(s) "
                 "(technology fingerprints, interface/directory existence, and so on). "
@@ -9539,6 +9625,17 @@ def _report_writer_full_markdown(
             )
             if gaps:
                 raise ValueError(gaps + "。请补全后重新输出完整报告")
+            semantic_gaps = _report_semantic_gaps(
+                markdown,
+                confirmed_total=confirmed_total,
+                has_operator_objective=has_operator_objective,
+                has_poc=has_poc,
+                has_timeline=has_timeline,
+            )
+            if semantic_gaps:
+                raise ValueError(
+                    "；".join(semantic_gaps) + "。请按事实修正后重新输出完整报告"
+                )
         # CVSS 3.1 sanity check: every rendered score must be a number in
         # [0, 10]; reject out-of-range scores so the report stays coherent.
         for _score_text in _re.findall(r"CVSS[^:：]*[:：]\s*(\d+(?:\.\d+)?)\s*[（(]", markdown):
@@ -15955,11 +16052,19 @@ def _report_writer_dossier(
         {"section_id": section.section_id, "title": section.title, "item_count": len(section.items)}
         for section in audit.sections
     ]
+    operator_objective = ""
+    scope_roots: list[str] = []
     try:
-        live_title = str(runtime.active_store.get_engagement(engagement_id).scope_snapshot.title or "").strip()
+        engagement_record = runtime.active_store.get_engagement(engagement_id)
+        scope_snapshot = engagement_record.scope_snapshot
+        live_title = str(scope_snapshot.title or "").strip()
+        operator_objective = str(scope_snapshot.objectives or "").strip()
+        scope_roots = [str(item) for item in (scope_snapshot.allowed_roots or ()) if str(item)]
     except Exception:  # noqa: BLE001 - title fallback is best-effort
         live_title = ""
     project_name = live_title or (results.title or "").replace(" 测试报告", "").replace(" Test Report", "")
+    verified_finding_rows = [item for item in findings if item.get("verified")]
+    candidate_finding_rows = [item for item in findings if not item.get("verified")]
     return {
         "project_name": project_name,
         "executive_summary_draft": results.executive_summary,
@@ -15972,10 +16077,25 @@ def _report_writer_dossier(
             )
         ),
         "targets": list(dict.fromkeys(str(item.get("target") or "") for item in findings)),
-        "scope": scope_item,
+        "scope": {
+            **scope_item,
+            "report_scope": "project",
+            "operator_objective": operator_objective,
+            "authorized_roots": scope_roots,
+            "confirmed_finding_count": len(verified_finding_rows),
+            "candidate_finding_count": len(candidate_finding_rows),
+        },
+        "operator_objective": operator_objective,
+        "confirmed_finding_count": len(verified_finding_rows),
+        "candidate_finding_count": len(candidate_finding_rows),
+        "poc_available": any(
+            str(item.get("poc") or "").strip()
+            for item in verified_finding_rows
+        ),
+        "timeline_available": bool(timeline_rows),
         "findings": findings,
-        "verified_findings": [item for item in findings if item.get("verified")],
-        "candidate_findings": [item for item in findings if not item.get("verified")],
+        "verified_findings": verified_finding_rows,
+        "candidate_findings": candidate_finding_rows,
         "observations": observations,
         "observation_count": len(observations),
         "judgement_rows": judgement_rows,
@@ -19646,8 +19766,13 @@ def _runtime_session_cockpit_response(
         if child_host_missions:
             targeted_host_run_id = child_host_missions[0].host_run_ids[0]
     target_session = None
+    target_loop_state_for_projection = None
     if targeted_host_run_id:
         try:
+            target_loop_state_for_projection = runtime.active_store.get_host_target_state(
+                engagement_id,
+                targeted_host_run_id,
+            )
             target_session = build_host_target_session_projection(
                 engagement_id,
                 runtime.active_store.get_host_run(
@@ -19655,10 +19780,7 @@ def _runtime_session_cockpit_response(
                     targeted_host_run_id,
                 ),
                 events,
-                target_loop_state=runtime.active_store.get_host_target_state(
-                    engagement_id,
-                    targeted_host_run_id,
-                ),
+                target_loop_state=target_loop_state_for_projection,
             )
         except Exception:  # noqa: BLE001 - projection must not break the cockpit
             target_session = None
@@ -19693,6 +19815,24 @@ def _runtime_session_cockpit_response(
                     ),
                 }
             )
+        if isinstance(target_loop_state_for_projection, dict):
+            target_state_document = target_loop_state_for_projection.get("target_state")
+            knowledge_hint_count = (
+                len(target_state_document.get("knowledge_hints") or ())
+                if isinstance(target_state_document, dict)
+                else 0
+            )
+            if knowledge_hint_count > context_connectors.retrieved_knowledge_ref_count:
+                context_connectors = context_connectors.model_copy(
+                    update={
+                        "retrieved_knowledge_ref_count": knowledge_hint_count,
+                        "context_sections": tuple(
+                            dict.fromkeys(
+                                (*context_connectors.context_sections, "knowledge")
+                            )
+                        ),
+                    }
+                )
     navigation_targets = _runtime_session_navigation_targets(
         engagement_id,
         session=session,

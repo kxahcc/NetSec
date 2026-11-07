@@ -10,8 +10,11 @@ from typing import Any
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     ensure_hypothesis_obligations,
+    model_visible_budget_snapshot,
     settlement_reading,
+    tool_result_summary,
 )
+from agent.core.redaction import redact_secrets
 from netsec_v2_contracts import ContractViolation
 
 from .class_vocabulary import OBSERVATION_CATEGORIES, class_alias
@@ -472,6 +475,38 @@ def _field(event: Any, name: str) -> Any:
     return event.get(name) if isinstance(event, Mapping) else getattr(event, name, None)
 
 
+def _event_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    """A bounded audit row; raw output remains behind its artifact/evidence URI."""
+
+    arguments = result.get("request_arguments")
+    if isinstance(arguments, Mapping):
+        rendered_arguments = json.dumps(
+            redact_secrets(dict(arguments)),
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        )
+    else:
+        rendered_arguments = str(arguments or "")
+    if len(rendered_arguments) > 600:
+        rendered_arguments = rendered_arguments[:585] + " ...[truncated]"
+    return {
+        "call_id": str(result.get("call_id") or ""),
+        "tool_id": str(result.get("tool_id") or ""),
+        "status": str(result.get("status") or ""),
+        "summary": tool_result_summary(result, limit=600),
+        "request_arguments_preview": rendered_arguments,
+        "evidence_refs": list(result.get("evidence_refs") or ())[:8],
+        "artifact_refs": dict(list((result.get("artifact_refs") or {}).items())[:4])
+        if isinstance(result.get("artifact_refs"), Mapping)
+        else {},
+        "envelope_id": str(result.get("envelope_id") or ""),
+        "duration_ms": result.get("duration_ms"),
+        "turn_index": result.get("turn_index"),
+        "error": str(result.get("error") or "")[:400],
+    }
+
+
 def host_target_event_payload(
     state: HostTargetLoopState,
     *,
@@ -527,12 +562,18 @@ def host_target_event_payload(
         },
         "tool_shortlist": list(state.tool_shortlist)[:32],
         "last_decision": dict(state.last_decision),
-        "recent_results": recent_results,
+        "recent_results": [_event_tool_result(result) for result in recent_results],
         "context_metrics": state.context_metrics[-8:],
         "model_usage": dict(state.model_usage),
-        "budget": dict(state.budget),
+        "budget": model_visible_budget_snapshot(state.budget),
         "metadata": {
             "applicability_records": list(state.applicability_records),
+            # Context Planner material is part of the Host prompt even before
+            # the model chooses a skill_load/knowledge_search.  Publish the
+            # bounded seed set separately from measured tool usage so the UI
+            # can distinguish "provided" from "the model called the tool".
+            "seeded_skill_names": sorted(state.loaded_skills),
+            "knowledge_hits": list(state.target_state.get("knowledge_hints") or ())[:6],
             # A source declaration belongs to one decision turn. Repeating the
             # whole accumulated list on every tool/Judge/terminal checkpoint
             # made the attribution ledger count the same use many times.

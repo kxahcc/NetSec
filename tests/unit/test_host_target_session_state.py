@@ -457,3 +457,72 @@ def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
         include_state=False,
     )
     assert agent_payload["metadata"]["source_usage"][0]["sources"] == ["skill"]
+
+
+def test_host_event_publishes_seeded_skill_and_knowledge_context() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-seeded",
+        host_run_id="host-seeded",
+        target="http://target.test/",
+        loaded_skills={
+            "safe-upload": {
+                "name": "safe-upload",
+                "guidance": "Use a benign marker.",
+                "loaded_by": "context_planner",
+            }
+        },
+        target_state={
+            "knowledge_hints": [
+                {
+                    "source_id": "default.credentials",
+                    "chunk_id": "default.credentials:1:abc",
+                    "excerpt": "Try documented defaults first.",
+                }
+            ]
+        },
+    )
+
+    payload = host_target_event_payload(
+        state,
+        node_id="agent_turn",
+        include_state=False,
+    )
+
+    assert payload["metadata"]["seeded_skill_names"] == ["safe-upload"]
+    assert payload["metadata"]["knowledge_hits"][0]["source_id"] == "default.credentials"
+
+
+def test_host_event_payload_is_bounded_and_hides_internal_read_receipts() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-bounded-event",
+        host_run_id="host-bounded-event",
+        target="http://target.test/",
+        turn_index=1,
+        budget={
+            "max_turns": 96,
+            "tool_calls_used": 4,
+            "read_receipts": {"secret": {"summary": "large internal receipt"}},
+        },
+        recent_results=[
+            {
+                "call_id": "call-1",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "HTTP 200",
+                "request_arguments": {"url": "http://target.test/" + "x" * 2000},
+                "evidence_refs": ["ev-1"],
+                "turn_index": 1,
+                "payload": {"output": "raw body must stay behind the artifact"},
+            }
+        ],
+    )
+
+    payload = host_target_event_payload(
+        state,
+        node_id="tool_actions",
+        include_state=False,
+    )
+
+    assert "read_receipts" not in payload["budget"]
+    assert "payload" not in payload["recent_results"][0]
+    assert len(payload["recent_results"][0]["request_arguments_preview"]) <= 600

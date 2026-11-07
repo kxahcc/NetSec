@@ -129,6 +129,12 @@ def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
     assert second.status_code == 200, second.text
     assert second.json()["report_id"] == first.json()["report_id"]
     assert store.event_type_reads == reads_after_first
+    fallback = client.get(
+        "/engagements/eng-report-read-cache/report?language=en-US&view=latest"
+    )
+    assert fallback.status_code == 200, fallback.text
+    assert fallback.json()["response_language"] == "zh-CN"
+    assert fallback.json()["report_id"] == first.json()["report_id"]
 
     store.append_event(
         "eng-report-read-cache",

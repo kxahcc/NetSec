@@ -292,6 +292,28 @@ def test_complete_report_is_accepted_with_rewritten_titles() -> None:
     assert provider.calls == 1
 
 
+def test_confirmed_report_cannot_also_claim_there_are_no_confirmed_findings() -> None:
+    dossier = _dossier()
+    dossier.update(
+        {
+            "operator_objective": "Test the authorized application.",
+            "poc_available": True,
+            "timeline_available": True,
+        }
+    )
+    contradictory = _COMPLETE_REPORT_ZH.replace(
+        "范围。\n",
+        "范围。所提供事实中未包含已确认结论，也未提供单独的任务目标说明。\n",
+    ) + "<!-- coverage: confirmed=1 candidate=1 -->\n"
+    provider = _FakeProvider(contradictory)
+
+    with pytest.raises(ValueError) as excinfo:
+        _report_writer_full_markdown(provider, dossier, "results", "zh-CN")
+
+    assert "已确认发现" in str(excinfo.value)
+    assert provider.calls == 3
+
+
 def test_writer_model_usage_reaches_the_engagement_ledger() -> None:
     class _UsageProvider:
         def chat(self, messages, temperature=0.1):  # noqa: ANN001 - mirrors the provider API

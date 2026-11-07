@@ -87,6 +87,29 @@ def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
     assert first.segment_metrics["tool_schema_chars"] == 2
 
 
+def test_internal_execution_ledgers_are_not_model_context() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            budget={
+                "max_turns": 96,
+                "tool_calls_used": 12,
+                "read_receipts": {
+                    "secret-envelope": {
+                        "tool_id": "resource_read",
+                        "summary": "large internal receipt",
+                    }
+                },
+            }
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["budget"]["max_turns"] == 96
+    assert context["budget"]["tool_calls_used"] == 12
+    assert "read_receipts" not in context["budget"]
+    assert "secret-envelope" not in prompt.context_message["content"]
+
+
 def test_settlement_keeps_provider_prefix_byte_stable() -> None:
     tool = {
         "type": "function",

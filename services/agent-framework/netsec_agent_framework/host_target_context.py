@@ -17,7 +17,9 @@ from .host_target_loop import (
     _string_values,
     context_only_input_units,
     exploration_frontier,
+    model_visible_budget_snapshot,
     provider_tool_calls,
+    settlement_reading,
     tool_result_summary,
     uncovered_candidate_inputs,
     unreviewed_applicability_units,
@@ -405,6 +407,7 @@ def _provider_calls_from_decision_content(content: Any) -> list[dict[str, Any]]:
 
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     limits = _context_limits(state)
+    settlement = settlement_reading(state)
     obligations = _obligation_context(
         state,
         open_window=limits["obligations"],
@@ -497,6 +500,32 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["context_only_input_count"] = len(context_only_inputs)
     coverage_context["unvisited_endpoint_count"] = unvisited_count
     exploration = exploration_frontier(state)
+    ready_obligation_ids = [
+        obligation_id
+        for obligation_id, row in state.obligations.items()
+        if isinstance(row, Mapping)
+        and (
+            str(row.get("status") or "").strip().lower() == "ready_for_claim"
+            or (
+                str(row.get("status") or "").strip().lower() == "needs_evidence"
+                and bool(row.get("retry_open"))
+            )
+        )
+    ]
+    if bool(state.budget.get("settlement_mode")):
+        allowed_decisions = ["record_state"]
+        if ready_obligation_ids:
+            allowed_decisions.insert(0, "submit_claims")
+        if settlement.get("complete"):
+            allowed_decisions = ["finish"]
+    else:
+        allowed_decisions = [
+            "execute_tools",
+            "request_gate",
+            "submit_claims",
+            "record_state",
+            "finish",
+        ]
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -687,7 +716,19 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_items=limits["subagent_messages"],
         ),
         "model_usage": state.model_usage,
-        "budget": state.budget,
+        "allowed_decisions": allowed_decisions,
+        "ready_obligation_ids": ready_obligation_ids[:32],
+        "settlement_complete": bool(settlement.get("complete")),
+        "decision_guidance": (
+            "Choose only from allowed_decisions. If settlement_complete is true, "
+            "return finish. If coverage debt remains and no ready obligation exists, "
+            "return record_state with typed coverage rows; never submit an empty claim list."
+        ),
+        "budget": _bounded_json_value(
+            model_visible_budget_snapshot(state.budget),
+            max_string=400,
+            max_items=32,
+        ),
         "pending_gate": state.pending_gate,
     }
 

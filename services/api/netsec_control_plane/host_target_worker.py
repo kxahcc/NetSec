@@ -252,6 +252,67 @@ def _host_target_turn_budget(value: Any, *, fallback: Any) -> int:
     return max(_HOST_TARGET_PROOF_TURN_FLOOR, declared)
 
 
+def _seed_host_target_context(
+    state: HostTargetLoopState,
+    envelope: Mapping[str, Any],
+) -> None:
+    """Carry the planner's approved methodology into the Host-owned prompt.
+
+    The generic execution envelope already contains forced Skill bodies and
+    reviewed Knowledge hits, but the persistent Host loop assembled its own
+    prompt and silently dropped them.  That split made the UI report zero
+    loaded Skills and zero Knowledge hits even though the planner had supplied
+    both.  Copy only bounded excerpts; full bodies remain resource-addressable.
+    """
+
+    if bool(state.budget.get("context_guidance_seeded")):
+        return
+    for raw in envelope.get("forced_skill_contents") or ():
+        if not isinstance(raw, Mapping):
+            continue
+        name = str(raw.get("name") or "").strip()
+        if not name:
+            continue
+        body = str(raw.get("body") or raw.get("guidance") or "").strip()
+        state.loaded_skills[name] = {
+            "name": name,
+            "path": str(raw.get("path") or raw.get("resource_uri") or ""),
+            "summary": str(raw.get("description") or raw.get("summary") or "")[:500],
+            "guidance": body[:1_800],
+            "loaded_by": "context_planner",
+        }
+        if len(state.loaded_skills) >= 4:
+            break
+    knowledge_hints: list[dict[str, Any]] = []
+    for raw in envelope.get("knowledge_hits") or ():
+        if not isinstance(raw, Mapping):
+            continue
+        citation = raw.get("citation") if isinstance(raw.get("citation"), Mapping) else {}
+        text = str(raw.get("text") or raw.get("summary") or "").strip()
+        if not text:
+            continue
+        knowledge_hints.append(
+            {
+                "title": str(raw.get("title") or citation.get("title") or "")[:240],
+                "source_id": str(raw.get("source_id") or citation.get("source_id") or "")[:120],
+                "chunk_id": str(raw.get("chunk_id") or citation.get("chunk_id") or "")[:160],
+                "trust_level": str(raw.get("trust_level") or citation.get("trust_level") or "")[:80],
+                "uri": str(raw.get("uri") or citation.get("uri") or "")[:300],
+                "excerpt": text[:700],
+            }
+        )
+        if len(knowledge_hints) >= 6:
+            break
+    if knowledge_hints:
+        state.target_state = {
+            **state.target_state,
+            "knowledge_hints": knowledge_hints,
+        }
+    state.budget["context_guidance_seeded"] = True
+    state.budget["context_guidance_skill_count"] = len(state.loaded_skills)
+    state.budget["context_guidance_knowledge_count"] = len(knowledge_hints)
+
+
 def host_target_loop_paths(
     engagement_id: str,
     run_id: str,
@@ -337,6 +398,7 @@ def run_host_target_session(
             **state.target_state,
             "auth_context": auth_context,
         }
+    _seed_host_target_context(state, envelope)
     envelope_budget = (
         envelope.get("budget")
         if isinstance(envelope.get("budget"), Mapping)
@@ -869,7 +931,7 @@ def run_host_target_session(
         execute_tools=execute_tools,
         verify_claims=verify_claims,
         max_turns=_session_turn_limit(state, fallback=max_turns),
-        max_settlement_turns=10,
+        max_settlement_turns=16,
         checkpoint=checkpoint,
         cancellation=cancellation,
     )

@@ -481,6 +481,49 @@ def register_engagement_report_routes(
                     if cache_key is not None:
                         _cache_report_read(cache_key, resolved)
                     return resolved
+            # The writer may intentionally produce only one language.  Returning
+            # an empty live shell for the other UI locale made a completed report
+            # look unwritten and forced the page to fetch the document through a
+            # second path.  Fall back to the other persisted language only for a
+            # non-live view; the payload keeps its real response_language so the
+            # UI can label the fallback honestly.
+            for fallback_language in ("zh-CN", "en-US"):
+                if fallback_language == response_language:
+                    continue
+                fallback_document_id = report_document_id(
+                    engagement_id,
+                    response_language=fallback_language,
+                    report_kind=kind,
+                )
+                fallback_projection = project_report_lifecycle(
+                    events,
+                    engagement_id=engagement_id,
+                    document_id=fallback_document_id,
+                )
+                fallback_selected = (
+                    fallback_projection.latest_final
+                    if view == "final"
+                    else fallback_projection.latest
+                )
+                if fallback_selected is None:
+                    continue
+                fallback_payload = lifecycle_report_payload(
+                    events,
+                    fallback_selected.report_id,
+                )
+                if fallback_payload is None:
+                    continue
+                report = EngagementReportResponse.model_validate(
+                    readable_report_payload(fallback_payload)
+                )
+                resolved = with_report_currentness(
+                    active_store,
+                    report,
+                    lifecycle_events=events,
+                )
+                if cache_key is not None:
+                    _cache_report_read(cache_key, resolved)
+                return resolved
         live = current_engagement_report(
             engagement_id,
             response_language=response_language,

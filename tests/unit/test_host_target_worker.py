@@ -55,6 +55,44 @@ def test_host_judgement_rows_use_canonical_observation_source() -> None:
     assert rows[0]["information_source"] == "observation"
 
 
+def test_planner_skill_and_knowledge_context_reaches_the_host_state() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-context-seed",
+        host_run_id="host-context-seed",
+        target="http://target.test/",
+    )
+    envelope = {
+        "forced_skill_contents": [
+            {
+                "name": "file-upload-validation",
+                "resource_uri": "netsec://skills/file-upload-validation",
+                "description": "Validate upload handling.",
+                "body": "Use a benign marker and verify readback." * 100,
+            }
+        ],
+        "knowledge_hits": [
+            {
+                "title": "Default credentials",
+                "source_id": "default.credentials",
+                "chunk_id": "default.credentials:1:abc",
+                "trust_level": "builtin_reviewed",
+                "uri": "cas://raw/sha256/abc",
+                "text": "Try documented defaults before broad guessing." * 100,
+            }
+        ],
+    }
+
+    host_target_worker._seed_host_target_context(state, envelope)
+    host_target_worker._seed_host_target_context(state, envelope)
+
+    assert state.loaded_skills["file-upload-validation"]["loaded_by"] == "context_planner"
+    assert len(state.loaded_skills["file-upload-validation"]["guidance"]) == 1_800
+    assert state.target_state["knowledge_hints"][0]["source_id"] == "default.credentials"
+    assert len(state.target_state["knowledge_hints"][0]["excerpt"]) == 700
+    assert state.budget["context_guidance_skill_count"] == 1
+    assert state.budget["context_guidance_knowledge_count"] == 1
+
+
 def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
     tools = (
         {"function": {"name": "tool_search", "parameters": {}}},

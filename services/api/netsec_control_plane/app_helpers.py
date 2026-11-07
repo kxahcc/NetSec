@@ -14683,6 +14683,7 @@ def _build_flow_state(
                 prepared_runs=prepared_runs,
                 running_runs=running_runs,
                 succeeded_runs=succeeded_runs,
+                budget_exhausted_runs=budget_exhausted_runs,
                 failed_runs=failed_runs,
                 cancelled_runs=cancelled_runs,
                 current_phase=current_phase,
@@ -14923,6 +14924,7 @@ def _flow_steps(
     prepared_runs: tuple[HostRunRecord, ...],
     running_runs: tuple[HostRunRecord, ...],
     succeeded_runs: tuple[HostRunRecord, ...],
+    budget_exhausted_runs: tuple[HostRunRecord, ...],
     failed_runs: tuple[HostRunRecord, ...],
     cancelled_runs: tuple[HostRunRecord, ...],
     current_phase: str = "",
@@ -15042,21 +15044,27 @@ def _flow_steps(
                 "active"
                 if running_runs
                 else "blocked"
-                if failed_runs
+                if failed_runs or budget_exhausted_runs
                 else "ready"
                 if prepared_runs
                 else "done"
-                if succeeded_runs and len(succeeded_runs) == len(host_runs)
+                if host_runs
+                and not running_runs
+                and not prepared_runs
+                and len(succeeded_runs) + len(cancelled_runs) == len(host_runs)
                 else "pending"
             ),
             detail=(
                 f"{len(host_runs)} Host run(s): {len(prepared_runs)} prepared, "
                 f"{len(running_runs)} running, {len(succeeded_runs)} succeeded, "
+                f"{len(budget_exhausted_runs)} budget exhausted, "
                 f"{len(failed_runs)} failed, {len(cancelled_runs)} cancelled."
             ),
             action_label=(
                 "Inspect failed Host run"
                 if failed_runs
+                else "Inspect incomplete Host run"
+                if budget_exhausted_runs
                 else "Host runtime is scheduling"
                 if prepared_runs
                 else None

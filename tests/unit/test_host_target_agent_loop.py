@@ -1127,9 +1127,9 @@ def test_each_provider_request_keeps_one_volatile_state_tail() -> None:
     updated, _condition = validate_agent_decision_turn(state, first_turn)
     second_prompt = assembler(updated)
 
-    # System and scope are a byte-stable cache prefix.  The typed state snapshot
-    # is a volatile tail: carrying every previous snapshot inside the transcript
-    # made the r36 request grow to 198K chars and forced 20 compactions.
+    # System and scope are a byte-stable cache prefix.  The compact typed state
+    # snapshot is a volatile tail; persisting every historical snapshot would
+    # recreate quadratic transcript growth and frequent compactions.
     assert second_prompt.messages[:2] == first_prompt.messages[:2]
     assert sum(
         1
@@ -4830,7 +4830,6 @@ def test_different_recoverable_contract_errors_do_not_exhaust_the_session() -> N
     turns = iter(
         (
             {"decision": "execute_tools", "tool_calls": []},
-            {"decision": "submit_claims", "claim_submissions": []},
             {"decision": "record_state"},
             {"decision": "still_invalid"},
             {"decision": "finish"},
@@ -4846,11 +4845,49 @@ def test_different_recoverable_contract_errors_do_not_exhaust_the_session() -> N
     result = runner.run(_state(obligations={}))
 
     assert result.status == "finished"
-    assert result.state.budget["model_contract_failures"] == 4
+    assert result.state.budget["model_contract_failures"] == 3
     assert "consecutive_model_contract_failures" not in result.state.budget
     assert "model_contract_failure_signature" not in result.state.budget
 
 
+def test_empty_submit_claims_on_clean_frontier_finishes_without_repair_churn() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "submit_claims", "claim_submissions": []},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=8,
+    )
+
+    result = runner.run(_state(obligations={}))
+
+    assert result.status == "finished"
+    assert result.state.budget["empty_claim_auto_finish_reason"] == (
+        "no_ready_obligations_and_frontier_complete"
+    )
+    assert result.state.budget.get("model_contract_failures", 0) == 0
+
+
+def test_polluted_applicability_name_is_rejected_before_it_enters_the_ledger() -> None:
+    state = _state()
+    with pytest.raises(ValueError, match="applicability_record_invalid_name"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "record_state",
+                "applicability_records": [
+                    {
+                        "endpoint": "http://target.test/xss_d",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "...[truncated]\nHTTP/1.1 200 OK",
+                        "classes": [],
+                        "narrowed": ["xss"],
+                        "basis": ["ev-1"],
+                        "reason": "not applicable",
+                    }
+                ],
+            },
+        )
 def test_settlement_contract_repair_exhaustion_ends_budget_exhausted() -> None:
     calls = 0
 
@@ -4962,6 +4999,35 @@ def test_auth_candidate_is_context_not_unfinished_vulnerability_work() -> None:
                 }
             ]
         }
+    )
+
+    assert uncovered_candidate_inputs(state) == []
+
+
+def test_accepted_auth_surface_with_superset_parameters_covers_recon_candidate() -> None:
+    state = _state(
+        target_state={
+            "candidate_surfaces": [
+                {
+                    "surface_id": "candidate:login-form-auth-channel",
+                    "target": "http://target.test/login.php",
+                    "method": "POST",
+                    "parameter": "username,password",
+                    "claim_class": "auth_surface",
+                }
+            ]
+        },
+        hypotheses=[
+            {
+                "id": "H-02",
+                "claim": "default credentials establish a session",
+                "target": "http://target.test/login.php",
+                "method": "POST",
+                "parameter": "username,password,user_token",
+                "claim_class": "auth_surface",
+                "evidence_refs": ["ev-login"],
+            }
+        ],
     )
 
     assert uncovered_candidate_inputs(state) == []

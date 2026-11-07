@@ -23,7 +23,10 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import parse_qsl, urlparse
 
-from netsec_v2_contracts.input_semantics import context_only_input_reason
+from netsec_v2_contracts.input_semantics import (
+    context_only_input_reason,
+    is_valid_input_name,
+)
 
 INPUT_COVERAGE_SCHEMA_VERSION = "netsec.input_coverage/1"
 
@@ -73,7 +76,7 @@ def _pairs(url: str) -> list[tuple[str, str, str]]:
     return [
         (endpoint, name, value)
         for name, value in parse_qsl(urlparse(url).query, keep_blank_values=True)
-        if name and name.casefold() not in _PASSIVE_INPUT_NAMES
+        if is_valid_input_name(name) and name.casefold() not in _PASSIVE_INPUT_NAMES
     ]
 
 
@@ -194,7 +197,7 @@ def build_input_coverage(
                 continue
             endpoint = str(item.get("endpoint") or "")
             name = str(item.get("name") or "")
-            if not endpoint or not name:
+            if not endpoint or not is_valid_input_name(name):
                 continue
             if name.casefold() in _PASSIVE_INPUT_NAMES:
                 continue

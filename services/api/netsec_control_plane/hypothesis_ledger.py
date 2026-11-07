@@ -143,10 +143,26 @@ def ledger_from_events(
     """Project the hypothesis ledger from recorded facts (no new events)."""
 
     ledger = HypothesisLedger()
-    for item in _iter_hypotheses(events):
+    ordered_events = sorted(
+        events,
+        key=lambda event: (
+            str(
+                event.get("created_at")
+                if isinstance(event, Mapping)
+                else getattr(event, "created_at", "")
+                or ""
+            ),
+            str(
+                event.get("event_id")
+                if isinstance(event, Mapping)
+                else getattr(event, "event_id", "")
+                or ""
+            ),
+        ),
+    )
+    for item in _iter_hypotheses(ordered_events):
         hypothesis_id = hypothesis_id_for(item)
-        if hypothesis_id in ledger.records:
-            continue
+        prior = ledger.records.get(hypothesis_id)
         criteria = tuple(
             str(entry).strip()
             for entry in (
@@ -173,15 +189,19 @@ def ledger_from_events(
             if declared_status in {"proposed", "testing"}
             else "proposed"
         )
+        # Stage 1 and Host currently use local IDs such as ``H-03``.  The later
+        # producer is the current owner of that local ID; keeping the first
+        # occurrence made a Host finding permanently shadowed by a Stage-1 row
+        # with the same number and a different target.
         ledger.records[hypothesis_id] = HypothesisRecord(
             hypothesis_id=hypothesis_id,
             claim=_first_text(item, ("claim", "statement", "summary")),
             target_binding=_first_text(item, ("target_binding", "target", "url", "endpoint")),
             claim_class=_class_of(item),
-            evidence_criteria=criteria,
-            evidence_refs=refs,
+            evidence_criteria=criteria or (prior.evidence_criteria if prior else ()),
+            evidence_refs=refs or (prior.evidence_refs if prior else ()),
             status=status,
-            origin=str(item.get("origin") or ""),
+            origin=str(item.get("origin") or (prior.origin if prior else "")),
         )
     if judgement_ledger is None:
         return ledger
@@ -228,8 +248,11 @@ def ledger_from_events(
                 "testing": 1,
                 "inconclusive": 2,
                 "not_attempted": 2,
-                "confirmed": 2,
-                "refuted": 2,
+                # A successful Host judgement outranks a stage-local
+                # not_attempted row for the same class/target.  Equal rank let
+                # unrelated web obligations overwrite accepted Host findings.
+                "confirmed": 3,
+                "refuted": 3,
             }
             if rank.get(new_status, 0) < rank.get(hypothesis.status, 0):
                 continue

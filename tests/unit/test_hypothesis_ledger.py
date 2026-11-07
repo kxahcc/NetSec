@@ -87,6 +87,77 @@ def test_host_target_hypotheses_use_the_same_lifecycle_reader() -> None:
     assert summary["hypotheses_proposed_count"] == 1
 
 
+def test_later_host_hypothesis_owns_a_reused_stage_local_id() -> None:
+    stage_event = SimpleNamespace(
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        created_at="2026-01-01T00:00:00Z",
+        event_id="ev-stage",
+        payload={
+            "hypotheses": [
+                {
+                    "id": "H-03",
+                    "claim": "stage context",
+                    "target": "http://h/help.php",
+                    "claim_class": "path_traversal",
+                }
+            ]
+        },
+    )
+    host_event = SimpleNamespace(
+        event_type="host.agent_turn.completed",
+        created_at="2026-01-01T00:01:00Z",
+        event_id="ev-host",
+        payload={
+            "hypotheses": [
+                {
+                    "id": "H-03",
+                    "claim": "host file read",
+                    "target": "http://h/fi/",
+                    "claim_class": "path_traversal",
+                    "status": "testing",
+                }
+            ]
+        },
+    )
+
+    ledger = ledger_from_events((stage_event, host_event))
+
+    assert ledger.records["H-03"].target_binding == "http://h/fi/"
+    assert ledger.records["H-03"].status == "testing"
+
+
+def test_accepted_host_judgement_outranks_unrelated_not_attempted_web_rows() -> None:
+    hypothesis = {
+        "id": "H-02",
+        "claim": "default credentials establish a session",
+        "target": "http://h/login.php",
+        "claim_class": "auth_surface",
+    }
+    host_judgement = SimpleNamespace(
+        records={
+            "obligation:hypothesis:H-02": SimpleNamespace(
+                claim_id="obligation:hypothesis:H-02",
+                claim_class="auth_surface",
+                target="http://h/login.php",
+                status="accepted",
+                reason="authenticated response read back",
+            ),
+            "obligation:web:input:login:H-02": SimpleNamespace(
+                claim_id="obligation:web:input:login:H-02",
+                claim_class="auth_surface",
+                target="http://h/login.php",
+                status="not_attempted",
+                reason="handed to Host",
+            ),
+        }
+    )
+
+    ledger = ledger_from_events((_turn([hypothesis]),), judgement_ledger=host_judgement)
+
+    assert ledger.records["H-02"].status == "confirmed"
+    assert ledger.records["H-02"].matched_claim_id == "obligation:hypothesis:H-02"
+
+
 def test_agent_owned_testing_status_is_not_downgraded_to_proposed() -> None:
     event = SimpleNamespace(
         event_type="host.agent_turn.completed",

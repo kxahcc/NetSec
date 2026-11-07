@@ -86,6 +86,7 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
 
     searched: list[str] = []
     loaded: list[str] = []
+    seeded: list[str] = []
     chained: list[str] = []
     unloaded: list[str] = []
     calls = 0
@@ -131,6 +132,23 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
                         int(loaded_skill.get("body_tokens_estimate") or 0),
                     )
             continue
+        if event_type == "host.agent_turn.completed":
+            payload = (
+                getattr(event, "payload", None)
+                if not isinstance(event, Mapping)
+                else event.get("payload")
+            )
+            body = payload if isinstance(payload, Mapping) else {}
+            metadata = (
+                body.get("metadata")
+                if isinstance(body.get("metadata"), Mapping)
+                else {}
+            )
+            for raw_name in metadata.get("seeded_skill_names") or ():
+                name = str(raw_name or "").strip()
+                if name:
+                    loaded.append(name)
+                    seeded.append(name)
         if event_type not in {
             "agent_runtime.tool_call_completed",
             "agent_runtime.tool_loop_turn_recorded",
@@ -195,6 +213,7 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
         "unloaded": list(dict.fromkeys(unloaded)),
         "searched_count": len(set(searched)),
         "loaded_count": len(set(loaded)),
+        "context_seeded_skill_count": len(set(seeded)),
         # C14: a search that matched nothing is recorded *with* what the run was told
         # instead -- the closest names -- so "no match" is information rather than an
         # empty list the model has to interpret.
@@ -210,7 +229,7 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
         # volume is a reading, and the resident block stays an index.
         "skill_body_tokens_loaded": body_tokens_loaded,
         "skill_result_unreadable_count": unreadable_results,
-        "reason": "" if calls else "no_skill_tool_calls",
+        "reason": "" if calls or loaded else "no_skill_tool_calls",
     }
 
 

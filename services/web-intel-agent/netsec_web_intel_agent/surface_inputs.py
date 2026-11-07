@@ -27,6 +27,8 @@ from html.parser import HTMLParser
 from typing import Iterable, Sequence
 from urllib.parse import parse_qsl, urljoin, urlparse
 
+from netsec_v2_contracts.input_semantics import is_valid_input_name
+
 QUERY = "query"
 BODY_FORM = "body_form"
 BODY_JSON = "body_json"
@@ -47,8 +49,6 @@ _SUBMIT_TYPES = {"submit", "button", "image", "reset"}
 #: on markup that cannot contain more forms than this bound allows; the
 #: inventory is a surface map, not a full document archive.
 MAX_HTML_PARSE_CHARS = 1_500_000
-
-
 @dataclass(frozen=True)
 class SurfaceInput:
     """One place a value can be supplied, derived from an observed fact."""
@@ -136,7 +136,7 @@ def inputs_from_url(url: str, *, source_ref: str = "") -> tuple[SurfaceInput, ..
     endpoint = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
     found: list[SurfaceInput] = []
     for name, value in parse_qsl(parsed.query, keep_blank_values=True):
-        if not name:
+        if not is_valid_input_name(name):
             continue
         found.append(
             SurfaceInput(
@@ -189,7 +189,7 @@ def inputs_from_html(
                 if name:
                     submit_names.append(name)
                 continue
-            if not name:
+            if not is_valid_input_name(name):
                 continue
             location = (
                 UPLOAD
@@ -214,6 +214,8 @@ def inputs_from_html(
         # A submit control is itself part of the surface: it is what makes the
         # form an *operation* candidate rather than a page fragment.
         for name in submit_names:
+            if not is_valid_input_name(name):
+                continue
             found.append(
                 SurfaceInput(
                     endpoint=form_endpoint,
@@ -274,6 +276,8 @@ def inputs_from_json_body(
                 if isinstance(child, (dict, list)):
                     walk(child, name, depth + 1)
                     continue
+                if not is_valid_input_name(name):
+                    continue
                 found.append(
                     SurfaceInput(
                         endpoint=str(endpoint or ""),
@@ -322,6 +326,8 @@ def inputs_from_cookies(
     names = _SET_COOKIE_RE.findall(text)
     found: list[SurfaceInput] = []
     for name in dict.fromkeys(names):
+        if not is_valid_input_name(name):
+            continue
         found.append(
             SurfaceInput(
                 endpoint=str(endpoint or ""),

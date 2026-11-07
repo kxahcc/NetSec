@@ -18,7 +18,10 @@ from urllib.parse import urlparse
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
 from netsec_v2_contracts.class_names import canonical_class_name
-from netsec_v2_contracts.input_semantics import context_only_input_reason
+from netsec_v2_contracts.input_semantics import (
+    context_only_input_reason,
+    is_valid_input_name,
+)
 from pydantic import BaseModel, Field
 
 from .graph_consistency import ensure_graph_spec_valid
@@ -100,6 +103,37 @@ _MAX_MODEL_CONTRACT_REPAIRS = 3
 _MAX_TOTAL_MODEL_CONTRACT_REPAIRS = 12
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
+MODEL_VISIBLE_BUDGET_KEYS = (
+    "max_tool_calls",
+    "max_turns",
+    "context_budget_tokens",
+    "transcript_max_tokens",
+    "per_run_token_budget",
+    "engagement_uncached_remaining",
+    "claim_uncached_remaining",
+    "tool_calls_used",
+    "target_unreachable_streak",
+    "claim_repair_active",
+    "claim_repair_tool_turns_remaining",
+    "claim_repair_tool_calls_remaining",
+    "settlement_mode",
+    "max_settlement_turns",
+    "proof_budget_handoff_done",
+    "proof_budget_handoff_turn",
+    "proof_budget_handoff_reason",
+    "coverage_disposition",
+    "exhausted_reason",
+)
+
+
+def model_visible_budget_snapshot(budget: Mapping[str, Any]) -> dict[str, Any]:
+    """Return bounded execution budget fields without internal receipt ledgers."""
+
+    return {
+        key: budget.get(key)
+        for key in MODEL_VISIBLE_BUDGET_KEYS
+        if key in budget and budget.get(key) not in (None, "", [], {})
+    }
 
 #: Exact repeated reads inside one context generation are pointer lookups, not
 #: new observations. Keep a small typed receipt ledger outside the recently
@@ -4089,6 +4123,31 @@ def _surface_key(target: Any, method: Any, parameter: Any) -> tuple[str, str, st
     )
 
 
+def _surface_parameter_tokens(parameter: Any) -> frozenset[str]:
+    return frozenset(
+        token.casefold()
+        for token in re.split(r"[,\s]+", str(parameter or "").strip())
+        if token
+    )
+
+
+def _surface_is_covered(
+    key: tuple[str, str, str],
+    tested: set[tuple[str, str, str]],
+) -> bool:
+    if key in tested:
+        return True
+    wanted_tokens = _surface_parameter_tokens(key[2])
+    if not wanted_tokens:
+        return False
+    for target, method, parameter in tested:
+        if target != key[0] or method != key[1]:
+            continue
+        if wanted_tokens.issubset(_surface_parameter_tokens(parameter)):
+            return True
+    return False
+
+
 def _resolve_obligation_reference(
     state: HostTargetLoopState,
     reference: str,
@@ -4236,7 +4295,7 @@ def _input_unit_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
 
 def _normalize_input_point(row: Mapping[str, Any]) -> dict[str, Any] | None:
     key = _input_unit_key(row)
-    if not all(key):
+    if not all(key) or not is_valid_input_name(key[3]):
         return None
     return {
         "endpoint": key[0],
@@ -4258,11 +4317,13 @@ def _merge_input_points(
     *,
     target: str = "",
 ) -> int:
-    merged = {
-        _input_unit_key(row): dict(row)
-        for row in state.input_points
-        if isinstance(row, Mapping) and all(_input_unit_key(row))
-    }
+    merged: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for row in state.input_points:
+        if not isinstance(row, Mapping):
+            continue
+        normalized = _normalize_input_point(row)
+        if normalized is not None:
+            merged[_input_unit_key(normalized)] = normalized
     added = 0
     for raw in rows:
         if not isinstance(raw, Mapping):
@@ -5042,7 +5103,7 @@ def uncovered_candidate_inputs(
     return [
         candidate
         for key, candidate in sorted(candidates.items())
-        if key not in tested
+        if not _surface_is_covered(key, tested)
     ]
 
 
@@ -5654,10 +5715,9 @@ def validate_agent_decision_turn(
     coverage_ledger_before = _coverage_ledger_signature(update)
     typed_work_ledger_before = _typed_work_ledger_signature(update)
     coverage_gap_count_before = _remaining_coverage_gap_count(update)
-    # The typed state tail is supplied fresh by the prompt assembler on every
-    # model call.  Persisting a second copy in conversation history made state
-    # grow quadratically and caused 20 compactions in r36; it is intentionally
-    # not part of the append-only decision/tool transcript.
+    # The current typed state is a bounded volatile tail, not transcript
+    # history. Retaining every snapshot turns the append-only record into a
+    # quadratic state archive and forces repeated cache-breaking compactions.
     update.turn_index += 1
     settlement_mode = bool(state.budget.get("settlement_mode"))
     repair_active = bool(state.budget.get("claim_repair_active"))
@@ -5687,6 +5747,32 @@ def validate_agent_decision_turn(
     update.pending_tool_calls = []
     update.pending_gate = {}
     update.claim_submissions = []
+    if (
+        decision == "submit_claims"
+        and not list(turn.get("claim_submissions") or ())
+        and not any(
+            isinstance(row, Mapping)
+            and (
+                str(row.get("status") or "").strip().lower() == "ready_for_claim"
+                or (
+                    str(row.get("status") or "").strip().lower() == "needs_evidence"
+                    and bool(row.get("retry_open"))
+                )
+            )
+            for row in update.obligations.values()
+        )
+        and settlement_reading(update).get("complete")
+    ):
+        decision = "finish"
+        update.budget["empty_claim_auto_finish_reason"] = (
+            "no_ready_obligations_and_frontier_complete"
+        )
+        update.memory.append(
+            {
+                "kind": "empty_claim_auto_finish",
+                "turn_index": update.turn_index,
+            }
+        )
     update.loop_condition = decision
     coverage_gap_message: dict[str, Any] | None = None
     if decision == "submit_claims":
@@ -6163,8 +6249,11 @@ def validate_agent_decision_turn(
                 continue
             endpoint = str(raw.get("endpoint") or "").strip()
             name = str(raw.get("name") or "").strip()
-            if not endpoint or not name:
-                continue
+            if not endpoint or not is_valid_input_name(name):
+                raise ValueError(
+                    "applicability_record_invalid_name:"
+                    f"endpoint={endpoint!r}:name={name[:120]!r}"
+                )
             narrowed_values = _string_values(
                 raw.get("narrowed") or raw.get("narrowed_classes")
             )

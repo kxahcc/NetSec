@@ -246,6 +246,35 @@ def main() -> None:
             limitations = json.loads(metrics.get("platform_limitation_counts") or "{}")
         except json.JSONDecodeError:
             limitations = {}
+        contract_retry_count = int(limitations.get("contract_retry") or 0)
+        host_runs_payload = get(f"/engagements/{engagement}/host-runs")
+        host_runs = (
+            host_runs_payload.get("host_runs") or []
+            if isinstance(host_runs_payload, dict) and "__error__" not in host_runs_payload
+            else []
+        )
+        if host_runs:
+            run_id = str(host_runs[-1].get("run_id") or "")
+            if run_id:
+                target_state = get(
+                    f"/engagements/{engagement}/host-runs/{run_id}/target-loop/state"
+                )
+                state_doc = (
+                    target_state.get("state")
+                    if isinstance(target_state, dict)
+                    and "__error__" not in target_state
+                    and isinstance(target_state.get("state"), dict)
+                    else {}
+                )
+                contract_retry_count = max(
+                    contract_retry_count,
+                    sum(
+                        1
+                        for row in state_doc.get("context_metrics") or ()
+                        if isinstance(row, dict)
+                        and str(row.get("kind") or "") == "model_contract_repair"
+                    ),
+                )
         repeated = int(metrics.get("tool_failure_repeated_count") or 0)
         failures = int(metrics.get("tool_failure_count") or 0)
         markdown = str(report.get("markdown") or "")
@@ -328,8 +357,8 @@ def main() -> None:
             ),
             (
                 "contract retry churn",
-                int(limitations.get("contract_retry") or 0) <= 10,
-                f"contract_retry={limitations.get('contract_retry')}; threshold<=10",
+                contract_retry_count <= 10,
+                f"contract_retry={contract_retry_count}; threshold<=10",
             ),
             (
                 "applicability model coverage",

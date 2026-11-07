@@ -28,6 +28,27 @@ def test_query_parameters_become_input_points() -> None:
     assert all(item.source_ref == "ev1" for item in found)
 
 
+def test_polluted_response_preview_is_not_an_input_name() -> None:
+    found = inputs_from_url(
+        "http://host.example/item?...%5Btruncated%5D%0AHTTP/1.1%20200%20OK=value",
+        source_ref="ev-polluted",
+    )
+    assert found == ()
+
+    html = """
+    <form method="post">
+      <input name="...[truncated]
+HTTP/1.1 200 OK">
+      <input name="utc">
+    </form>
+    """
+    names = {
+        item.name
+        for item in inputs_from_html(html, endpoint="http://host.example/form")
+    }
+    assert names == {"utc"}
+
+
 def test_form_fields_method_action_and_upload() -> None:
     html = """
     <html><body>
