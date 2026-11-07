@@ -70,6 +70,7 @@ from netsec_agent_framework import (
     HostPentestStageState,
     NetSecAgentGlobalState,
     build_agent_context_assembly_chain,
+    canonical_context_fingerprint,
     canonical_graph_spec,
 )
 
@@ -7502,8 +7503,7 @@ def time_list_projection(stage: str, started_at: float, *, detail: str = "") -> 
 
 
 def _agent_context_fingerprint(payload: dict[str, Any]) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    return canonical_context_fingerprint(payload)
 
 def _write_host_agent_context_file(
     path: Path,

@@ -12,6 +12,9 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeContextWindow,
     _context_hash,
 )
+from netsec_agent_framework.context_chain import (  # noqa: E402
+    canonical_context_fingerprint,
+)
 
 
 def _window(**section_overrides) -> AgentRuntimeContextWindow:
@@ -64,3 +67,30 @@ def test_context_fingerprint_changes_only_for_identity_inputs() -> None:
         )
         != base
     )
+
+
+def test_agent_context_fingerprint_ignores_snapshot_timestamps_and_set_order() -> None:
+    base = {
+        "conversation_memory": {
+            "generated_at": "2026-11-08T00:00:00Z",
+            "items": [{"memory_id": "m-1", "text": "same content"}],
+        },
+        "semantic_tags": {"beta", "alpha"},
+    }
+    rebuilt = {
+        "conversation_memory": {
+            "generated_at": "2026-11-08T00:00:01Z",
+            "items": [{"memory_id": "m-1", "text": "same content"}],
+        },
+        "semantic_tags": {"alpha", "beta"},
+    }
+    changed = {
+        **rebuilt,
+        "conversation_memory": {
+            "generated_at": "2026-11-08T00:00:01Z",
+            "items": [{"memory_id": "m-1", "text": "different content"}],
+        },
+    }
+
+    assert canonical_context_fingerprint(base) == canonical_context_fingerprint(rebuilt)
+    assert canonical_context_fingerprint(base) != canonical_context_fingerprint(changed)

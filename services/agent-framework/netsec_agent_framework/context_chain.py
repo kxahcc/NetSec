@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from datetime import date, datetime
+from enum import Enum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -624,9 +627,74 @@ def _prompt_to_text(value: Any) -> str:
     return str(value)
 
 
-def _fingerprint(value: Any) -> str:
-    data = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
+_VOLATILE_CONTEXT_KEYS = frozenset(
+    {
+        "context_fingerprint",
+        "created_at",
+        "generated_at",
+        "last_error_at",
+        "last_poll_at",
+        "last_success_at",
+        "retrieved_at",
+        "started_at",
+        "updated_at",
+    }
+)
+
+
+def _canonical_context_value(value: Any) -> Any:
+    """Canonical JSON value for a cache identity, not for display.
+
+    Snapshot timestamps cannot participate in the cache key: rebuilding the same
+    context changes ``generated_at`` without changing one byte of model-facing
+    content.  Sets are ordered by their own canonical JSON so accidental Python
+    iteration order cannot invalidate a provider prefix.
+    """
+
+    if isinstance(value, BaseModel):
+        return _canonical_context_value(value.model_dump(mode="json"))
+    if isinstance(value, Mapping):
+        return {
+            str(key): _canonical_context_value(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+            if str(key) not in _VOLATILE_CONTEXT_KEYS
+        }
+    if isinstance(value, (list, tuple)):
+        return [_canonical_context_value(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        rows = [_canonical_context_value(item) for item in value]
+        return sorted(
+            rows,
+            key=lambda item: json.dumps(
+                item,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+        )
+    if isinstance(value, Enum):
+        return _canonical_context_value(value.value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def canonical_context_fingerprint(value: Any) -> str:
+    """Stable SHA-256 identity for model-facing context content."""
+
+    data = json.dumps(
+        _canonical_context_value(value),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
     return hashlib.sha256(data).hexdigest()
+
+
+def _fingerprint(value: Any) -> str:
+    return canonical_context_fingerprint(value)
 
 
 def _strings(value: Any, *, limit: int | None = None, chars: int | None = None) -> list[str]:

@@ -71,6 +71,7 @@ from .context_chain import (
     AgentContextAssemblyInput,
     AgentContextAssemblyOutput,
     build_agent_context_assembly_chain,
+    canonical_context_fingerprint,
     CONTEXT_SECTION_CONTRACT,
     validate_context_sections,
 )
@@ -200,6 +201,7 @@ __all__ = [
     "compact_runtime_service_call",
     "compact_runtime_service_result",
     "build_agent_context_assembly_chain",
+    "canonical_context_fingerprint",
     "build_host_node_execution_envelope",
     "build_host_node_observation_feedback",
     "build_runtime_task_execution_envelope",
