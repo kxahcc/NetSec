@@ -110,6 +110,10 @@ TRIAGED: dict[str, str] = {
     # HTML detection selects which parser receives a copy of the response.  The
     # parser extracts endpoints and controls; the literal is not a verdict.
     "services/api/netsec_control_plane/surface_discovery.py:<form": "parse",
+    # Cookie names are extracted from the HTTP response header vocabulary; the
+    # parser identifies a field and does not decide that the target is safe or
+    # vulnerable.
+    "services/api/netsec_control_plane/surface_discovery.py:set-cookie:": "parse",
     "services/api/netsec_control_plane/web_traffic.py:://": "parse",
     "services/api/netsec_control_plane/web_traffic.py:{payload}": "parse",
     "services/knowledge-service/netsec_knowledge_service/refresh.py:html": "parse",

@@ -69,10 +69,13 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
 
     assert [row["function"]["name"] for row in selected] == [
         "tool_search",
+        "curl_http_probe",
         "skill_search",
         "external_mcp:cve:get_cve",
     ]
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 16
+    # The direct curl capability is carried so the Host policy can name the
+    # session-aware HTTP fallback it expects without relying on dynamic dispatch.
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 17
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
@@ -85,8 +88,8 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "agent_wait",
         "http_state_change_workflow",
     } <= host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
+    assert "curl_http_probe" in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert not {
-        "curl_http_probe",
         "browser_verify",
         "kali_bash_exec",
     } & host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
@@ -1109,7 +1112,7 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     # message is appended, so a byte-prefix ratio is just below 1.0 even when
     # every prior provider message is identical.
     assert prefixes[1]["prefix_ratio"] > 0.999
-    assert all(row["head"]["tool_count"] == 1 for row in prefixes)
+    assert all(row["head"]["tool_count"] == 2 for row in prefixes)
     assert len({row["head"]["tools_sha"] for row in prefixes}) == 1
     assert prefixes[-1]["head"]["segments"]["stable_prefix"]["chars"] > 0
     assert prefixes[-1]["head"]["segments"]["durable_transcript"]["chars"] > 0

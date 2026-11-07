@@ -4776,40 +4776,19 @@ def _record_durable_mutation_outcome(
     if tool_id != "http_state_change_workflow" and not signal:
         return
     payload = _result_payload_mapping(result)
-    payload_text = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        default=str,
-    ).lower()
     rollback_verified = bool(
         payload.get("rollback_verified")
         or payload.get("restoration_verified")
         or payload.get("cleanup_verified")
-        or (
-            "verify rollback" in payload_text
-            and any(
-                marker in payload_text
-                for marker in (
-                    "post_rollback_code=404",
-                    "rollback_verified",
-                    "restored",
-                    "not found",
-                )
-            )
-        )
     )
     readback_present = bool(
         payload.get("readback")
         or payload.get("readback_verified")
         or payload.get("readback_status")
-        or "readback" in payload_text
     )
     transfer_verified = bool(
         payload.get("change_verified")
         or payload.get("change_status") in {"success", "verified", "matched"}
-        or "successfully uploaded" in payload_text
-        or "--- change" in payload_text
     )
     verified = bool(
         status in _TOOL_READ_COMPLETED_STATUSES

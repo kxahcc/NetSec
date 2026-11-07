@@ -261,7 +261,7 @@ def test_transactional_mutation_requires_change_readback_and_verified_rollback()
     )
 
 
-def test_local_shell_multipart_transaction_is_recorded_and_verified() -> None:
+def test_local_shell_multipart_is_recorded_but_requires_structured_verification() -> None:
     state = _state(obligations={})
     _record_durable_mutation_outcome(
         state,
@@ -287,8 +287,8 @@ def test_local_shell_multipart_transaction_is_recorded_and_verified() -> None:
 
     assert len(state.durable_mutations) == 1
     assert state.durable_mutations[0]["tool_id"] == "local_shell_command"
-    assert state.durable_mutations[0]["cleanup_status"] == "verified"
-    assert settlement_reading(state)["complete"] is True
+    assert state.durable_mutations[0]["cleanup_status"] == "unresolved"
+    assert settlement_reading(state)["complete"] is False
 
 
 def test_verified_cleanup_removes_disposable_endpoint_from_coverage_debt() -> None:
@@ -304,22 +304,17 @@ def test_verified_cleanup_removes_disposable_endpoint_from_coverage_debt() -> No
     _record_durable_mutation_outcome(
         state,
         {
-            "tool_id": "local_shell_command",
+            "tool_id": "http_state_change_workflow",
             "status": "success",
             "request_arguments": {
-                "command": (
-                    "curl -F uploaded=@probe.php http://target.test/upload.php; "
-                    "curl http://target.test/uploads/probe.php; "
-                    "rollback; curl http://target.test/uploads/probe.php"
-                )
+                "change": {"url": "http://target.test/upload.php"},
+                "readback": {"url": "http://target.test/uploads/probe.php"},
+                "rollback": {"url": "http://target.test/uploads/probe.php"},
             },
             "payload": {
-                "stdout": (
-                    "--- CHANGE\nsuccessfully uploaded\n"
-                    "--- READBACK\nmarker\n"
-                    "--- ROLLBACK\nremoved\n"
-                    "--- VERIFY ROLLBACK\npost_rollback_code=404\n"
-                )
+                "change_verified": True,
+                "readback_verified": True,
+                "rollback_verified": True,
             },
         },
     )

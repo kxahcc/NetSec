@@ -80,6 +80,7 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
         "skill_load",
         "skill_unload",
         "run_history_search",
+        "curl_http_probe",
         "http_state_change_workflow",
         "agent_spawn",
         "agent_wait",
