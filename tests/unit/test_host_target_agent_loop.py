@@ -4588,6 +4588,24 @@ def test_auth_candidate_is_context_not_unfinished_vulnerability_work() -> None:
     assert uncovered_candidate_inputs(state) == []
 
 
+def test_version_cve_hint_is_context_not_a_required_pseudo_input() -> None:
+    state = _state(
+        target_state={
+            "candidate_surfaces": [
+                {
+                    "surface_id": "candidate:apache-version",
+                    "target": "http://target.test/",
+                    "method": "GET",
+                    "parameter": "Server",
+                    "claim_class": "known_cve_candidates",
+                }
+            ]
+        }
+    )
+
+    assert uncovered_candidate_inputs(state) == []
+
+
 def test_synchronized_unvisited_reading_uses_the_finish_gate_identity() -> None:
     state = _state(
         discovered_endpoints=[
