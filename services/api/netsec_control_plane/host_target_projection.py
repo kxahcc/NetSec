@@ -271,14 +271,15 @@ def build_host_target_session_projection(
         )
     )[:24]
     coverage: Mapping[str, Any] = {}
+    effective_loop_state = loop_state
     if loop_state is not None and isinstance(loop_state.coverage_gaps, Mapping):
         # Recompute the read-only frontier from typed input/applicability state.
         # Older checkpoints persisted raw context controls as "unreviewed" and
         # retained tool-output paths as endpoints; the cockpit must not display
         # those stale debts after the canonical classifier has learned better.
-        live_loop_state = loop_state.model_copy(deep=True)
-        _synchronize_coverage_guidance(live_loop_state)
-        coverage = live_loop_state.coverage_gaps
+        effective_loop_state = loop_state.model_copy(deep=True)
+        _synchronize_coverage_guidance(effective_loop_state)
+        coverage = effective_loop_state.coverage_gaps
     input_point_count = int(
         coverage.get("input_point_count")
         or len(getattr(loop_state, "input_points", ()) or ())
@@ -292,8 +293,8 @@ def build_host_target_session_projection(
         or len(set(getattr(loop_state, "visited_endpoints", ()) or ()))
     )
     settlement = (
-        settlement_reading(loop_state)
-        if loop_state is not None
+        settlement_reading(effective_loop_state)
+        if effective_loop_state is not None
         else {"complete": False, "debt_count": 0, "counts": {}}
     )
     return HostTargetSessionProjection(

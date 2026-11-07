@@ -215,6 +215,7 @@ def test_target_session_projects_live_surface_coverage() -> None:
     assert projection.discovered_endpoint_count == 2
     assert projection.visited_endpoint_count == 1
     assert projection.unvisited_endpoint_count == 1
+    assert projection.settlement_debt_count == 2
     assert projection.settlement_complete is False
     assert projection.settlement_debt_count >= 2
 

@@ -44,6 +44,7 @@ from .app_helpers import (
     _host_run_capability_probe_pass,
     _host_stage_attack_channels,
     _require_configured_model_role,
+    run_endpoint_coverage_closure,
 )
 from .app_models import (
     HostRunCancelRequest,
@@ -557,6 +558,31 @@ def register_engagement_host_routes(
             run_id,
             state.model_dump(mode="json"),
         )
+        if loop_status in {"finished", "budget_exhausted"}:
+            # The legacy graph only ran its final endpoint sweep inside the
+            # report-recovery node. A budget stop bypasses that node, leaving
+            # late form/action URLs discovered by the last proof turns
+            # permanently "discovered but never requested". This is a bounded
+            # HTTP coverage step, not another model/tool proof loop, so it must
+            # still run before the target-loop outcome freezes the report.
+            try:
+                endpoint_closure = run_endpoint_coverage_closure(
+                    store=active_store,
+                    engagement_id=engagement_id,
+                    actor="host_target_agent",
+                )
+                if int(endpoint_closure.get("probed_endpoint_count") or 0):
+                    print(
+                        f"[host-target-loop] terminal endpoint closure probed "
+                        f"{endpoint_closure['probed_endpoint_count']} endpoint(s) for {run_id}",
+                        flush=True,
+                    )
+            except Exception as exc:  # noqa: BLE001 - completion remains authoritative
+                print(
+                    f"[host-target-loop] terminal endpoint coverage closure failed for "
+                    f"{run_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
         updated = active_host_scheduler.complete_host_run(
             engagement_id,
             run_id,

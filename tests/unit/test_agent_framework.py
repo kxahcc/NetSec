@@ -4853,7 +4853,17 @@ def test_host_start_gate_activates_one_persistent_target_session(
 
 def test_host_target_budget_completion_reconciles_finished_state(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
+    from netsec_control_plane import route_engagements_hosts
+
+    endpoint_closures: list[str] = []
+    monkeypatch.setattr(
+        route_engagements_hosts,
+        "run_endpoint_coverage_closure",
+        lambda **kwargs: endpoint_closures.append(kwargs["engagement_id"])
+        or {"probed_endpoint_count": 2},
+    )
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(
@@ -4914,6 +4924,7 @@ def test_host_target_budget_completion_reconciles_finished_state(
 
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "budget_exhausted"
+    assert endpoint_closures == [engagement_id]
     persisted = client.get(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
     ).json()["state"]
