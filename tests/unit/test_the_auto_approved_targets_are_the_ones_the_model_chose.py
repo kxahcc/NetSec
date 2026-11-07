@@ -104,8 +104,8 @@ def test_a_batch_about_no_eligible_target_changes_nothing(monkeypatch) -> None:
         "http://elsewhere.test/x",
         {"selected": selected, "decided_by": "model"},
     )
-    assert ids == ("asset-a", "asset-b"), ids
-    assert source == "stage2_ready", source
+    assert ids == (), ids
+    assert source == "model_batch_no_eligible_target", source
 
 
 def test_with_no_recorded_batch_the_readiness_reading_stands(monkeypatch) -> None:

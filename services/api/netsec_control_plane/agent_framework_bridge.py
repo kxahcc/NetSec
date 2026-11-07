@@ -975,6 +975,12 @@ def _stage2_eligible_selection(
     )
     if from_batch:
         return from_batch, batch_source
+    if batch_source:
+        # A recorded model batch is authoritative about what it chose. If it
+        # names no eligible target, handing over every ready asset converts a
+        # model gap into a platform decision and hides that failure on
+        # single-target labs such as DVWA.
+        return (), batch_source
     return declared, declared_source
 
 
@@ -1032,17 +1038,17 @@ def _stage2_batch_selection(
         return (), ""
     selected = tuple(_strings(batch.get("selected")))
     if not selected:
-        return (), ""
+        return (), "empty_model_batch"
     hosts = _obligation_hosts(store, engagement_id, selected)
     if not hosts:
-        return (), ""
+        return (), "model_batch_no_eligible_target"
     covered = tuple(
         asset_id
         for asset_id in declared
         if _asset_host(store, engagement_id, asset_id) in hosts
     )
     if not covered:
-        return (), ""
+        return (), "model_batch_no_eligible_target"
     decided_by = str(batch.get("decided_by") or "")
     source = "model_batch" if decided_by == "model" else "batch_fallback"
     return covered, source
@@ -2746,6 +2752,93 @@ def _with_obligation_roles(
                     },
                 }
                 return result.model_copy(update={"state_patch": state_patch})
+            risk_mode = str(
+                (global_state.metadata or {}).get("risk_mode") or ""
+            ).strip().lower()
+            if risk_mode == "open_mode":
+                try:
+                    before_assets = tuple(store.list_assets(engagement_id))
+                    before_candidate_ids = {
+                        asset.asset_id
+                        for asset in before_assets
+                        if asset.status is AssetStatus.CANDIDATE
+                    }
+                    _auto_resolve_candidate_assets(
+                        store,
+                        engagement_id,
+                        actor=actor,
+                    )
+                    fresh_assets = tuple(store.list_assets(engagement_id))
+                    approved_ids = tuple(
+                        asset.asset_id
+                        for asset in fresh_assets
+                        if asset.status is AssetStatus.APPROVED
+                    )
+                    candidate_ids = tuple(
+                        asset.asset_id
+                        for asset in fresh_assets
+                        if asset.status is AssetStatus.CANDIDATE
+                    )
+                    assessment = store.get_web_assessment(engagement_id)
+                    assessed_ids = set(
+                        assessment.asset_ids if assessment is not None else ()
+                    )
+                    unmeasured_web_ids = tuple(
+                        asset.asset_id
+                        for asset in fresh_assets
+                        if asset.asset_id in approved_ids
+                        and asset.asset_type
+                        in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
+                        and asset.asset_id not in assessed_ids
+                    )
+                    auto_resolved_ids = tuple(
+                        sorted(before_candidate_ids - set(candidate_ids))
+                    )
+                    state_patch = dict(result.state_patch or {})
+                    state_patch["approved_asset_ids"] = list(approved_ids)
+                    state_patch["candidate_asset_ids"] = list(candidate_ids)
+                    state_patch["metadata"] = {
+                        **(state_patch.get("metadata") or {}),
+                        "candidate_auto_resolution": {
+                            "resolved_ids": list(auto_resolved_ids),
+                            "unmeasured_web_ids": list(unmeasured_web_ids),
+                        },
+                        **(
+                            {
+                                "web_coverage_missing_asset_ids": list(
+                                    unmeasured_web_ids
+                                )
+                            }
+                            if unmeasured_web_ids
+                            else {}
+                        ),
+                    }
+                    state_patch["metrics"] = {
+                        **dict(result.metrics or {}),
+                        "auto_resolved_candidate_asset_count": len(
+                            auto_resolved_ids
+                        ),
+                        "post_auto_approval_unmeasured_web_asset_count": len(
+                            unmeasured_web_ids
+                        ),
+                    }
+                    result = result.model_copy(
+                        update={
+                            "state_patch": state_patch,
+                            "status": "deferred" if unmeasured_web_ids else result.status,
+                        }
+                    )
+                    if unmeasured_web_ids:
+                        return result
+                except Exception as exc:  # noqa: BLE001 - discovery may continue visibly
+                    state_patch = dict(result.state_patch or {})
+                    state_patch["metadata"] = {
+                        **(state_patch.get("metadata") or {}),
+                        "candidate_auto_resolution": {
+                            "error": type(exc).__name__,
+                        },
+                    }
+                    result = result.model_copy(update={"state_patch": state_patch})
             reading = _propose_hypotheses_once(
                 store=store,
                 engagement_id=engagement_id,
@@ -2862,6 +2955,32 @@ def _with_obligation_roles(
                                 handoff_patch.get("host_run_ids") or ()
                             ),
                         }
+                    else:
+                        handoff_patch["metadata"]["stage1_recon_complete"] = False
+                        handoff_patch["metadata"]["stage1_handoff"] = {
+                            **dict(
+                                handoff_patch["metadata"].get("stage1_handoff")
+                                or {}
+                            ),
+                            "status": "model_target_selection_unresolved",
+                            "requires_user_selection": True,
+                        }
+                        handoff_patch["metrics"] = {
+                            **dict(getattr(handoff_result, "metrics", None) or {}),
+                            **boundary_metrics,
+                            "stage1_model_target_selection_unresolved": True,
+                        }
+                        return AgentGraphServiceResult(
+                            node_id=str(getattr(call, "node_id", "") or "decide"),
+                            status="deferred",
+                            blockers=("stage1_model_target_selection_unresolved",),
+                            state_patch=handoff_patch,
+                            repair_actions=("review_stage1_coverage",),
+                            notes=(
+                                "The model batch named no eligible Stage-2 target; "
+                                "the operator may select from the eligible asset set.",
+                            ),
+                        )
                     handoff_patch["metrics"] = {
                         **dict(getattr(handoff_result, "metrics", None) or {}),
                         **boundary_metrics,
@@ -3415,19 +3534,26 @@ def _engagement_graph_production_service_caller(
                 # (preferring stage2_ready metadata, then approved assets) so the
                 # deterministic Host handoff is not skipped and Stage 2 does not
                 # collapse straight into report_recovery.
-                effective_selected = _stage2_eligible_asset_ids(store, engagement_id, global_state)
+                effective_selected, selection_source = _stage2_eligible_selection(
+                    store,
+                    engagement_id,
+                    effective_global_state,
+                )
                 if effective_selected:
                     try:
                         store.select_targets(
                             engagement_id,
                             effective_selected,
                             actor_id=actor,
-                            reason="open_mode autonomous Stage 2 target selection fallback",
+                            reason=(
+                                "open_mode Stage 2 target selection "
+                                f"({selection_source or 'unknown'})"
+                            ),
                             routes=_stage2_selection_routes(
                                 store,
                                 engagement_id,
                                 effective_selected,
-                                source="decide_autonomous_fallback",
+                                source=selection_source or "unknown_selection_source",
                             ),
                         )
                     except Exception:  # noqa: BLE001 - surface via handoff_failure below

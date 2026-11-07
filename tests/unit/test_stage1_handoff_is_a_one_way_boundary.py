@@ -114,6 +114,60 @@ def test_open_mode_chooses_once_then_hands_off(monkeypatch) -> None:
     assert called == {"handoff": 1, "model": 0}
 
 
+def test_open_mode_batch_with_no_eligible_target_does_not_fall_back_to_every_asset(
+    monkeypatch,
+) -> None:
+    from netsec_control_plane import obligation_runtime
+
+    caller, call, state, called = _decide_caller(monkeypatch, risk_mode="open_mode")
+
+    def _selection(_store, _engagement_id, candidate_state):
+        batch = (candidate_state.metadata or {}).get("obligation_batch")
+        if isinstance(batch, dict):
+            return (), "model_batch_no_eligible_target"
+        return ("asset-a",), "stage2_ready"
+
+    def _caller(_call, candidate_state):
+        called["handoff"] += 1
+        return AgentGraphServiceResult(
+            node_id="decide",
+            status="completed",
+            state_patch={
+                "selected_target_ids": [],
+                "host_run_ids": [],
+                "metadata": dict(candidate_state.metadata or {}),
+            },
+        )
+
+    monkeypatch.setattr(bridge, "_stage2_eligible_selection", _selection)
+    caller = bridge._with_obligation_roles(
+        _caller,
+        store=_Store(),
+        engagement_id="eng-stage1",
+        model_hook=lambda _query: {"selected": [], "decided_by": "model"},
+        actor="test",
+    )
+    monkeypatch.setattr(
+        obligation_runtime,
+        "decide_patch",
+        lambda *_args, **_kwargs: {
+            "metadata": {
+                "obligation_batch": {
+                    "selected": ["off-target-obligation"],
+                    "decided_by": "model",
+                }
+            }
+        },
+    )
+
+    result = caller(call, state)
+
+    assert result.status == "deferred"
+    assert result.blockers == ("stage1_model_target_selection_unresolved",)
+    assert result.state_patch.get("host_run_ids", []) == []
+    assert called["handoff"] == 1
+
+
 def test_graph_routes_stage1_completion_to_end_even_with_open_obligations() -> None:
     state = NetSecAgentGlobalState(
         metadata={
