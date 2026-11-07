@@ -139,6 +139,36 @@ def _supersede_stage1_obligations_for_terminal_host(
     return closed
 
 
+def _close_terminal_host_endpoint_coverage(
+    store: Any,
+    *,
+    engagement_id: str,
+    run_id: str,
+) -> dict[str, Any]:
+    """Run the bounded endpoint sweep for a terminal target-level Host run."""
+
+    try:
+        closure = run_endpoint_coverage_closure(
+            store=store,
+            engagement_id=engagement_id,
+            actor="host_target_agent",
+        )
+        if int(closure.get("probed_endpoint_count") or 0):
+            print(
+                f"[host-target-loop] terminal endpoint closure probed "
+                f"{closure['probed_endpoint_count']} endpoint(s) for {run_id}",
+                flush=True,
+            )
+        return dict(closure)
+    except Exception as exc:  # noqa: BLE001 - completion remains authoritative
+        print(
+            f"[host-target-loop] terminal endpoint coverage closure failed for "
+            f"{run_id}: {type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return {"probed_endpoint_count": 0, "error": type(exc).__name__}
+
+
 
 def _category_fanout_profile(category: str) -> str:
     """Map a workspace channel category to a registered subagent profile."""
@@ -470,6 +500,12 @@ def register_engagement_host_routes(
                     f"{run_id}: {type(exc).__name__}: {exc}",
                     flush=True,
                 )
+            if record.status.value in {"succeeded", "budget_exhausted"}:
+                _close_terminal_host_endpoint_coverage(
+                    active_store,
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                )
             try:
                 recovery = build_host_run_recovery_response(
                     engagement_id,
@@ -565,24 +601,11 @@ def register_engagement_host_routes(
             # permanently "discovered but never requested". This is a bounded
             # HTTP coverage step, not another model/tool proof loop, so it must
             # still run before the target-loop outcome freezes the report.
-            try:
-                endpoint_closure = run_endpoint_coverage_closure(
-                    store=active_store,
-                    engagement_id=engagement_id,
-                    actor="host_target_agent",
-                )
-                if int(endpoint_closure.get("probed_endpoint_count") or 0):
-                    print(
-                        f"[host-target-loop] terminal endpoint closure probed "
-                        f"{endpoint_closure['probed_endpoint_count']} endpoint(s) for {run_id}",
-                        flush=True,
-                    )
-            except Exception as exc:  # noqa: BLE001 - completion remains authoritative
-                print(
-                    f"[host-target-loop] terminal endpoint coverage closure failed for "
-                    f"{run_id}: {type(exc).__name__}: {exc}",
-                    flush=True,
-                )
+            _close_terminal_host_endpoint_coverage(
+                active_store,
+                engagement_id=engagement_id,
+                run_id=run_id,
+            )
         updated = active_host_scheduler.complete_host_run(
             engagement_id,
             run_id,
