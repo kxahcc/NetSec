@@ -9909,6 +9909,18 @@ def _report_writer_full_markdown(
                 if not title:
                     raise ValueError("发现标题不能为空")
                 if verified:
+                    semantic_gaps = _report_semantic_gaps(
+                        entry,
+                        confirmed_total=confirmed_total,
+                        has_operator_objective=False,
+                        has_poc=False,
+                        has_timeline=False,
+                    )
+                    if semantic_gaps:
+                        raise ValueError(
+                            "；".join(semantic_gaps)
+                            + "。该条目已经输出风险/CVSS，不能同时声称报告不自行评级"
+                        )
                     cvss_line = re.search(
                         r"^- \*\*CVSS 3\.1\*\*[：:]\s*(.+)$",
                         entry,

@@ -632,6 +632,36 @@ def test_confirmed_finding_rejects_risk_label_in_cvss_vector_slot() -> None:
     assert len(provider.calls) >= 3
 
 
+def test_confirmed_finding_cannot_deny_its_own_risk_assessment() -> None:
+    class _DenyingRiskProvider(_BatchedSchemaProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.injected = False
+
+        def chat(self, messages, temperature=0.1):  # noqa: ANN001
+            result = super().chat(messages, temperature=temperature)
+            content = str(result.message.get("content") or "")
+            if not self.injected and "待写发现" in str(messages[-1].get("content") or "") and "CVSS:3.1/" in content:
+                self.injected = True
+                result.message["content"] = content.replace(
+                    "- **影响/描述**：",
+                    "- **影响/描述**：事实未给出评级，报告不自行赋值。\n",
+                    1,
+                )
+            return result
+
+    provider = _DenyingRiskProvider()
+    markdown = _report_writer_full_markdown(
+        provider,
+        _dossier(confirmed=1, candidates=1, observations=3),
+        "results",
+        "zh-CN",
+    )
+
+    assert provider.injected is True
+    assert "报告不自行赋值" not in markdown
+
+
 def test_invalid_confirmed_cvss_vector_is_repaired_only_in_that_finding_call() -> None:
     provider = _RepairingVectorProvider()
 
