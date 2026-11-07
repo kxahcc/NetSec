@@ -361,6 +361,18 @@ def test_missing_single_mission_scope_does_not_deny_project_objective() -> None:
     assert not any("任务目标缺失" in gap for gap in gaps)
 
 
+def test_any_section_denying_self_assessment_is_retried_when_confirmations_exist() -> None:
+    gaps = app_module._report_semantic_gaps(
+        "事实未给出评级，报告不自行评级。\n",
+        confirmed_total=1,
+        has_operator_objective=False,
+        has_poc=False,
+        has_timeline=False,
+    )
+
+    assert any("不自行评级" in gap for gap in gaps)
+
+
 def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
     dossier = _dossier(confirmed=1, candidates=1, observations=3)
     dossier["verified_findings"][0].update(

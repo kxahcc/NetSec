@@ -9310,10 +9310,10 @@ def _report_semantic_gaps(
         r"no timeline was provided",
     ):
         problems.append("事实上下文已经包含执行时间线，但报告声称时间线缺失")
-    if _matches(
+    if confirmed_total > 0 and _matches(
         r"(?:本报告|报告|本文|报告正文)[^。；\n]{0,24}"
         r"(?:不|未)[^。；\n]{0,12}(?:自行)?(?:赋值|评分|评级|评定)"
-    ) and _matches(r"cvss\s*3\.1", r"风险等级"):
+    ):
         problems.append("报告自行给出了风险/CVSS 字段，却又声称报告不自行评级")
     return tuple(problems)
 
