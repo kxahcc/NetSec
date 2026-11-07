@@ -548,6 +548,40 @@ def test_large_report_is_composed_from_bounded_section_and_row_calls() -> None:
     assert len(provider.calls) == 10
 
 
+def test_exhausted_section_is_retried_instead_of_aborting_the_report() -> None:
+    class _ExhaustConfirmedOnceProvider(_BatchedSchemaProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.exhausted = False
+
+        def chat(self, messages, temperature=0.1):  # noqa: ANN001
+            prompt = str(messages[-1].get("content") or "")
+            result = super().chat(messages, temperature=temperature)
+            if not self.exhausted and "待写发现" in prompt and "已确认" in prompt:
+                self.exhausted = True
+                result.message["content"] = "#### 1. truncated"
+                result.usage = {"completion_tokens": 3000}
+            return result
+
+    provider = _ExhaustConfirmedOnceProvider()
+    markdown = _report_writer_full_markdown(
+        provider,
+        _dossier(confirmed=1, candidates=1, observations=3),
+        "results",
+        "zh-CN",
+        output_token_limit=2000,
+    )
+
+    assert provider.exhausted is True
+    assert "<!-- coverage: confirmed=1 candidate=1 -->" in markdown
+    retry_prompts = [
+        str(call[-1].get("content") or "")
+        for call in provider.calls
+        if "上一轮达到输出上限" in str(call[-1].get("content") or "")
+    ]
+    assert len(retry_prompts) == 1
+
+
 def test_confirmed_finding_rejects_risk_label_in_cvss_vector_slot() -> None:
     class _RiskLabelAsVectorProvider(_BatchedSchemaProvider):
         def chat(self, messages, temperature=0.1):  # noqa: ANN001

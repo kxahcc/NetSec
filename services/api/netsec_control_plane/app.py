@@ -9793,8 +9793,15 @@ def _report_writer_full_markdown(
                     ]
                 )
                 return validator(raw)
-            except _ReportWriterOutputExhausted:
-                raise
+            except _ReportWriterOutputExhausted as exc:
+                # A completion cap is a format failure, not a reason to throw
+                # away the other bounded calls already in flight. Retry the
+                # same component with an explicit compression instruction.
+                last_error = f"{type(exc).__name__}: {exc}"
+                feedback = (
+                    "上一轮达到输出上限。压缩为最终内容：删除重复解释、长引文和"
+                    "分析过程，但保留全部必需字段与事实。"
+                )
             except Exception as exc:  # noqa: BLE001 - bounded schema feedback
                 last_error = f"{type(exc).__name__}: {exc}"
                 feedback = last_error
@@ -9927,7 +9934,8 @@ def _report_writer_full_markdown(
                 "- **PoC**、- **复现步骤**、- **测试方式**、"
                 "- **证据引用**、- **修复建议**。"
                 "只能使用给定事实；证据引用保留可读编号；不写内部 id，"
-                "不把候选写成已确认。"
+                "不把候选写成已确认。每个发现条目控制在 900 个中文字符以内；"
+                "各字段只保留读者需要的事实，PoC 与复现步骤不得重复粘贴同一长输出。"
                 + (
                     f"必须与输入逐条对应且恰好 {len(rows)} 条；"
                     "这些是已确认发现，必须依据已记录影响给出数值 CVSS、CVSS 3.1 "
