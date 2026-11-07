@@ -13,7 +13,8 @@ Pure function over recorded events; no target knowledge.
 from __future__ import annotations
 
 import json
-from typing import Any, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 SKILL_USAGE_SCHEMA_VERSION = "netsec.skill_usage/1"
 

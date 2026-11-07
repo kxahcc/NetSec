@@ -22,9 +22,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from typing import Iterable, Sequence
 from urllib.parse import parse_qsl, urljoin, urlparse
 
 from netsec_v2_contracts.input_semantics import is_valid_input_name
