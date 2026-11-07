@@ -16465,6 +16465,11 @@ def _run_report_writer(
             str(event.event_type or "") == "agent_runtime.report_writer_completed"
             for event in existing
         ):
+            _complete_report_writer_visibility_tasks(
+                engagement_id,
+                actor_id=actor_id,
+                runtime=runtime,
+            )
             return {"status": "already_completed", "engagement_id": engagement_id}
     # Deterministic class probes before report generation so spec-driven
     # capabilities (weak_session / dom_xss / setup_unauth) are confirmed
@@ -16878,6 +16883,11 @@ def _run_report_writer(
         event_type="agent_runtime.report_writer_completed",
         actor=actor_id,
         payload=event_payload,
+    )
+    _complete_report_writer_visibility_tasks(
+        engagement_id,
+        actor_id=actor_id,
+        runtime=runtime,
     )
     return {
         "status": "completed",

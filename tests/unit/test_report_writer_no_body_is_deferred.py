@@ -65,6 +65,45 @@ def test_successful_report_writer_closes_all_stale_visibility_tasks(monkeypatch)
     assert all(event["payload"]["update"]["status"] == "completed" for event in emitted)
 
 
+def test_direct_completed_writer_closes_its_visibility_task(monkeypatch) -> None:
+    closed: list[str] = []
+    monkeypatch.setattr(
+        app_module,
+        "emit_control_plane_event",
+        lambda _store, _engagement_id, **payload: (
+            closed.append(payload["payload"]["task_id"])
+            if payload.get("event_type") == "agent_runtime.task_updated"
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "current_engagement_agent_runtime",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            tasks=(
+                SimpleNamespace(
+                    task_id="task.report.writer.direct",
+                    worker_kind="report_writer",
+                    status="deferred",
+                ),
+            )
+        ),
+    )
+    runtime = SimpleNamespace(
+        active_model_config_store=object(),
+        active_store=_Store(),
+    )
+
+    count = app_module._complete_report_writer_visibility_tasks(
+        "eng-direct-report",
+        actor_id="system",
+        runtime=runtime,
+    )
+
+    assert count == 1
+    assert closed == ["task.report.writer.direct"]
+
+
 def test_newer_completed_report_writer_closes_older_retry_projection() -> None:
     from datetime import datetime, timedelta, timezone
 
