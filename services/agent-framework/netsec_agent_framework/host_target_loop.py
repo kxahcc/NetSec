@@ -1173,6 +1173,13 @@ class HostTargetLoopRunner:
             ):
                 if key not in verdict:
                     continue
+                if key == "claim_kind" and obligation_id.startswith(
+                    "obligation:objective:"
+                ):
+                    # Objective obligations are coverage containers.  A Judge
+                    # verdict settles their status; it must not reclassify the
+                    # object itself as a vulnerability finding.
+                    continue
                 value = verdict.get(key)
                 if value not in (None, "", [], {}):
                     row[key] = (
