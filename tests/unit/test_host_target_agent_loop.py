@@ -167,6 +167,21 @@ def test_resource_read_continues_the_previous_surface_focus() -> None:
     assert state.surface_focus_streaks == {"http://target.test/a": 3}
 
 
+def test_normalized_tool_call_uses_tool_id_for_surface_focus() -> None:
+    turn = {
+        "tool_calls": [
+            {
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/normalized"},
+            }
+        ]
+    }
+
+    assert _surface_focus_from_turn(turn) == (
+        "http://target.test/normalized",
+    )
+
+
 def test_coverage_open_hypotheses_follow_typed_hypothesis_state() -> None:
     state = _state(
         hypotheses=[

@@ -4001,7 +4001,9 @@ def _surface_focus_from_turn(turn: Mapping[str, Any]) -> tuple[str, ...]:
         if not isinstance(arguments, Mapping):
             continue
         function_name = str(
-            function.get("name") if isinstance(function, Mapping) else raw.get("name")
+            function.get("name")
+            if isinstance(function, Mapping)
+            else (raw.get("name") or raw.get("tool_id") or "")
         ).strip()
         if function_name == "tool_call":
             nested = arguments.get("arguments")
