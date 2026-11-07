@@ -2349,6 +2349,9 @@ def _contract_repair_correction(error: str) -> str:
             "unreviewed_units is empty but discovered endpoints remain, copy up to 10 exact "
             "endpoint/method objects from context.discovered_endpoints into "
             "surface_review_records, with disposition, an observed basis list, and a reason."
+            " If there is no open obligation and unresolved_coverage_requirements, "
+            "unreviewed_units and discovered_endpoints are all empty, return "
+            "decision=finish now; repeating the same record_state cannot make progress."
         )
     if error.startswith("surface_review_disposition_invalid:"):
         return (
@@ -3997,6 +4000,10 @@ def _enforce_finished_state_consistency(
         update,
         reason="terminal_coverage_incomplete",
     )
+    # Terminalising an obligation can close the candidate input it owned.
+    # Persist the post-terminalisation reading so the final guard cannot report
+    # one residual gap that no longer exists anywhere in the live ledger.
+    remaining_coverage = _remaining_coverage_gap_count(update)
     update.terminal_status = "budget_exhausted"
     update.loop_condition = ""
     update.budget.setdefault(
@@ -5413,28 +5420,12 @@ def validate_agent_decision_turn(
                 )
             }
             if used_source_kinds and obligation_id not in declared_source_claims:
-                # Provenance omission is a quality gap, not grounds to destroy
-                # an otherwise complete target-bound claim.  Preserve an
-                # explicit platform audit row so scoring/reporting can still
-                # distinguish "model said the source was immaterial" from
-                # "model failed to attribute".
-                update.source_usage.append(
-                    {
-                        "claim_id": obligation_id,
-                        "class": str(obligation.get("claim_class") or ""),
-                        "sources": [],
-                        "query": "",
-                        "outcome": "",
-                        "no_source_reason": (
-                            "platform_observed_unattributed_source_tools:"
-                            + ",".join(sorted(used_source_kinds))
-                        ),
-                    }
-                )
-                update.budget["source_usage_gap_count"] = (
-                    _non_negative_int(update.budget.get("source_usage_gap_count"))
-                    + 1
-                )
+                # A source tool that materially ran in this target session must
+                # have either an attributed claim row or an explicit reason why
+                # it did not shape the finding.  Leaving a post-hoc audit gap
+                # made r56 report four unattributed claims while still
+                # submitting them; repair the structured contract before Judge.
+                raise ValueError(f"claim_source_usage_missing:{obligation_id}")
             if (
                 str(obligation.get("status") or "")
                 in _JUDGE_ONLY_OBLIGATION_STATUSES

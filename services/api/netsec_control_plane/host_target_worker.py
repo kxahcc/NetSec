@@ -364,9 +364,9 @@ def run_host_target_session(
     if _non_negative_int(state.budget.get("transcript_max_tokens")) <= 0:
         # Prompt caching is prefix-based.  The old 12K transcript ceiling
         # compacted every 3-5 Host turns and reset that prefix ten times in a
-        # 48-turn run.  Keep a bounded 7% working transcript, capped at 64K,
-        # and compact it to one quarter when full so normal sessions avoid
-        # repeated history rewrites.
+        # 96-turn run.  Keep a bounded 14% working transcript, capped at 128K,
+        # and compact it to one quarter when full.  One application-sized
+        # session should normally complete without a cache-breaking rewrite.
         state.budget["transcript_max_tokens"] = _host_transcript_token_limit(
             state.budget.get("context_budget_tokens")
         )
@@ -1237,12 +1237,12 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Bound Host history without resetting the provider cache every few turns."""
 
     budget = _non_negative_int(context_budget)
-    # A large provider window must not become an unbounded transcript budget,
-    # but a 32K ceiling compacted r55 seven times in 74 turns and reset the
-    # provider prefix each time (63.8% cache).  A 7% working window with hard
-    # compaction to one quarter keeps durable state authoritative while spacing
-    # rewrites far enough apart for prompt caching to pay off.
-    return max(8_000, min(64_000, int(budget * 0.07))) if budget else 18_000
+    # A large provider window must not become an unbounded transcript budget.
+    # r56 used a 63K ceiling, still compacted twice, and the two prefix resets
+    # held cache at ~67% across 86 calls.  Keep a 14% bounded window (128K max)
+    # so one application-sized 96-turn session normally avoids compaction; the
+    # durable typed state, not replaying old prose, remains the authority.
+    return max(8_000, min(128_000, int(budget * 0.14))) if budget else 18_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:

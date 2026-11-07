@@ -516,7 +516,7 @@ def test_ready_for_claim_requires_bound_evidence() -> None:
         )
 
 
-def test_claim_after_source_lookup_records_unattributed_gap_without_failing() -> None:
+def test_claim_after_source_lookup_requires_source_attribution() -> None:
     state = _state(
         obligations={
             "obligation:finding": {
@@ -551,15 +551,14 @@ def test_claim_after_source_lookup_records_unattributed_gap_without_failing() ->
         },
     }
 
-    audit_only, _condition = validate_agent_decision_turn(
-        state,
-        {"decision": "submit_claims", "claim_submissions": [claim]},
-    )
-    assert audit_only.source_usage[-1]["claim_id"] == "obligation:finding"
-    assert audit_only.source_usage[-1]["no_source_reason"].startswith(
-        "platform_observed_unattributed_source_tools:"
-    )
-    assert audit_only.budget["source_usage_gap_count"] == 1
+    with pytest.raises(
+        ValueError,
+        match="claim_source_usage_missing:obligation:finding",
+    ):
+        validate_agent_decision_turn(
+            state,
+            {"decision": "submit_claims", "claim_submissions": [claim]},
+        )
 
     updated, _condition = validate_agent_decision_turn(
         state,
@@ -1748,6 +1747,7 @@ def test_record_state_repair_names_the_next_surface_review_batch() -> None:
     assert "surface_review_records" in correction
     assert "at most 10 actual records" in correction
     assert "up to 10 exact endpoint/method" in correction
+    assert "return decision=finish now" in correction
 
 
 def test_record_state_rejects_count_only_summary_without_typed_records() -> None:
@@ -4619,6 +4619,30 @@ def test_finished_state_cannot_bypass_open_coverage() -> None:
     assert result.state.terminal_status == "budget_exhausted"
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.budget["terminal_guard_remaining_coverage_gap_count"] > 0
+
+
+def test_terminal_guard_reads_coverage_after_closing_open_obligations() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner.run(
+        _state(
+            terminal_status="finished",
+            obligations={
+                "obligation:open": {
+                    "id": "obligation:open",
+                    "status": "needs_evidence",
+                    "retry_open": True,
+                }
+            },
+        )
+    )
+
+    assert result.status == "budget_exhausted"
+    assert result.state.budget["terminal_guard_remaining_coverage_gap_count"] == 0
 
 
 def test_proof_loop_injects_periodic_claim_checkpoint() -> None:
