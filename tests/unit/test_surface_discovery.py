@@ -295,3 +295,28 @@ def test_aggregate_transaction_artifacts_do_not_bind_forms_to_one_stage_url() ->
     )
 
     assert found["discovered_input_points"] == []
+
+
+def test_response_cookies_and_object_path_ids_enter_the_same_inventory() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {"url": "http://target.test/orders/1042"},
+            "summary": (
+                "HTTP/1.1 200 OK\r\n"
+                "Set-Cookie: SESSIONID=abc; Path=/\r\n\r\n"
+                "<a href='/orders/2048'>next order</a>"
+            ),
+            "evidence_refs": ["ev-path-cookie"],
+        },
+        target="http://target.test/",
+    )
+
+    units = {
+        (row["endpoint"], row["name"], row["location"], row.get("sample"))
+        for row in found["discovered_input_points"]
+    }
+    assert ("http://target.test/orders/1042", "path_id", "path", "1042") in units
+    assert ("http://target.test/orders/2048", "path_id", "path", "2048") in units
+    assert ("http://target.test/orders/1042", "SESSIONID", "cookie", "") in units

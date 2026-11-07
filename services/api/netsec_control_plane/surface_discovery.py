@@ -349,6 +349,7 @@ def discover_surface_observations(
     accepts_relative = _accepts_relative_routes(tool_id)
     endpoints_by_url: dict[str, dict[str, Any]] = {}
     absolute_input_urls: list[str] = []
+    absolute_inventory_urls: list[str] = [request_url] if request_url else []
     for raw in raw_links:
         text_value = str(raw or "").strip().strip("\"'").rstrip(".,:;")
         if not accepts_relative and not _ABSOLUTE_HTTP_RE.match(text_value):
@@ -369,6 +370,7 @@ def discover_surface_observations(
         ):
             continue
         absolute = urljoin(base_url, text_value)
+        absolute_inventory_urls.append(absolute)
         if urlparse(absolute).query:
             absolute_input_urls.append(absolute)
         endpoints_by_url.setdefault(
@@ -406,9 +408,12 @@ def discover_surface_observations(
         # first request was how r61 invented ``/vulnerabilities/csrf/login.php``.
         document_url = ""
     inventory = build_input_inventory(
-        urls=absolute_input_urls,
+        urls=tuple(dict.fromkeys((*absolute_input_urls, *absolute_inventory_urls))),
         documents=((document_url, text),)
         if document_url and "<form" in text.lower()
+        else (),
+        raw_responses=((document_url or base_url, text),)
+        if "set-cookie:" in text.lower()
         else (),
         source_ref=source_ref,
     )
