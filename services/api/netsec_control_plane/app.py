@@ -9278,7 +9278,8 @@ def _report_semantic_gaps(
             f"事实上下文包含 {confirmed_total} 条已确认发现，但报告正文声称零确认或没有确认结论"
         )
     if has_operator_objective and _matches(
-        r"(?:未|没有|无)[^。；\n]{0,24}(?:任务目标|测试目标|operator objective)",
+        r"(?:未|没有|无)[^。；\n]{0,24}"
+        r"(?:项目任务目标|项目目标|operator objective)",
         r"(?<!单)(?:任务目标|测试目标)[^。；\n]{0,20}(?:为空|缺失|未提供|不存在)",
         r"(?:项目目标|项目任务目标|operator objective)[^。；\n]{0,24}"
         r"(?:为空|缺失|未提供|不存在|没有)",

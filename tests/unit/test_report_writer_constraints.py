@@ -349,6 +349,18 @@ def test_remediation_can_name_a_candidate_without_poc() -> None:
     assert not any("PoC" in gap for gap in gaps)
 
 
+def test_missing_single_mission_scope_does_not_deny_project_objective() -> None:
+    gaps = app_module._report_semantic_gaps(
+        "本项目任务目标已执行；单任务目标与补充说明为空。\n",
+        confirmed_total=1,
+        has_operator_objective=True,
+        has_poc=False,
+        has_timeline=False,
+    )
+
+    assert not any("任务目标缺失" in gap for gap in gaps)
+
+
 def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
     dossier = _dossier(confirmed=1, candidates=1, observations=3)
     dossier["verified_findings"][0].update(
