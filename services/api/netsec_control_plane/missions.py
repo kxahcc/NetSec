@@ -1765,9 +1765,24 @@ def _runtime_mission_evidence_refs(
             or (event.run_id and event.run_id in run_ids)
         ):
             continue
-        for ref in event.evidence_refs:
-            if ref:
-                refs[str(ref)] = None
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        candidates: list[Any] = [*event.evidence_refs, *(payload.get("evidence_refs") or ())]
+        for result in (
+            payload.get("recent_results")
+            or payload.get("tool_actions")
+            or ()
+        ):
+            if isinstance(result, dict):
+                candidates.extend(result.get("evidence_refs") or ())
+        for ref in candidates:
+            if hasattr(ref, "evidence_id"):
+                ref_id = str(getattr(ref, "evidence_id", "") or "")
+            elif isinstance(ref, dict):
+                ref_id = str(ref.get("evidence_id") or ref.get("id") or "")
+            else:
+                ref_id = str(ref or "")
+            if ref_id:
+                refs[ref_id] = None
     return tuple(refs)
 
 

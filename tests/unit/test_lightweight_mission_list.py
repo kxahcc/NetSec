@@ -197,9 +197,10 @@ def test_mission_runtime_counts_include_host_turn_projection() -> None:
                     "tool_id": "skill_load",
                     "request_arguments": {"name": "wstg-injection"},
                 }
-            ]
+            ],
+            "evidence_refs": ["ev-1"],
         },
-        evidence_refs=["ev-1", "ev-2"],
+        evidence_refs=["ev-2"],
     )
 
     asm_skills, host_skills = _runtime_loaded_skill_refs((event,))
@@ -212,4 +213,5 @@ def test_mission_runtime_counts_include_host_turn_projection() -> None:
 
     assert asm_skills == ()
     assert host_skills == ("wstg-injection",)
-    assert evidence == ("ev-1", "ev-2")
+    assert set(evidence) == {"ev-1", "ev-2"}
+    assert len(evidence) == 2

@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from netsec_control_plane.agent_runtime import (
     _agent_activity_reading,
     _latest_host_run_status,
+    _terminal_activity_for_status,
 )
 
 
@@ -66,3 +67,19 @@ def test_activity_uses_the_latest_run_instead_of_an_abandoned_running_row() -> N
     )
 
     assert _latest_host_run_status(rows) == "budget_exhausted"
+
+
+def test_terminal_activity_distinguishes_blocked_completed_and_cancelled() -> None:
+    assert _terminal_activity_for_status("budget_exhausted") == (
+        "blocked",
+        "terminal_run_without_active_work",
+    )
+    assert _terminal_activity_for_status("completed") == (
+        "completed",
+        "all_runs_terminal",
+    )
+    assert _terminal_activity_for_status("cancelled") == (
+        "cancelled",
+        "terminal_run_without_active_work",
+    )
+    assert _terminal_activity_for_status("running") is None

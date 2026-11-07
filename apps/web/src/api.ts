@@ -131,6 +131,7 @@ const MAX_CONCURRENT_READ_REQUESTS = 4;
 
 let activeReadRequests = 0;
 const readRequestWaiters: Array<() => void> = [];
+const inFlightReads = new Map<string, Promise<Response>>();
 
 function releaseReadRequestSlot(): void {
   activeReadRequests = Math.max(0, activeReadRequests - 1);
@@ -207,6 +208,28 @@ async function fetchReadWithRetry(
   throw lastError instanceof Error ? lastError : new Error("Read request failed");
 }
 
+async function fetchSharedRead(
+  url: string,
+  options: RequestInit,
+): Promise<Response> {
+  if (options.signal) {
+    return fetchReadWithRetry(url, options);
+  }
+  const headers = new Headers(options.headers || {});
+  const cacheKey = `${url}\n${headers.get("Authorization") || ""}\n${headers.get("Accept-Language") || ""}`;
+  let shared = inFlightReads.get(cacheKey);
+  if (!shared) {
+    shared = fetchReadWithRetry(url, options).finally(() => {
+      if (inFlightReads.get(cacheKey) === shared) inFlightReads.delete(cacheKey);
+    });
+    inFlightReads.set(cacheKey, shared);
+  }
+  // Every caller owns a response body. Cloning at the boundary lets several
+  // independently-mounted views share one identical GET without one of them
+  // consuming the other's body stream.
+  return (await shared).clone();
+}
+
 export async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
@@ -215,7 +238,7 @@ export async function requestJson<T>(path: string, options: RequestInit = {}): P
   const idempotentRead = isReadMethod(options.method);
   const url = apiUrl(path);
   const response = idempotentRead
-    ? await fetchReadWithRetry(url, { ...options, headers })
+    ? await fetchSharedRead(url, { ...options, headers })
     : await fetch(url, { ...options, headers });
   if (response.status === 401 && !path.startsWith("/auth/")) {
     // Session expired: try a refresh once, then surface an auth-required error.
@@ -225,7 +248,7 @@ export async function requestJson<T>(path: string, options: RequestInit = {}): P
       if (retryToken) retryHeaders.set("Authorization", `Bearer ${retryToken}`);
       const retryOptions = { ...options, headers: retryHeaders };
       const retry = idempotentRead
-        ? await fetchReadWithRetry(url, retryOptions)
+        ? await fetchSharedRead(url, retryOptions)
         : await fetch(url, retryOptions);
       if (retry.ok) return (await retry.json()) as T;
       throw new Error("Session expired. Please sign in again.");

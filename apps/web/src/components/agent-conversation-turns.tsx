@@ -1549,8 +1549,8 @@ export function toolTurnToView(
     command,
     time: turn.created_at,
     tags: [
-      `${turn.tool_calls.length} ${L("generated.tools")}`,
-      `${turn.evidence_ref_ids.length} ${L("generated.evidence")}`,
+      turn.tool_calls.length ? `${turn.tool_calls.length} ${L("generated.tools")}` : "",
+      turn.evidence_ref_ids.length ? `${turn.evidence_ref_ids.length} ${L("generated.evidence")}` : "",
       envelopeRefs.length ? `${envelopeRefs.length} ${L("generated.toolResults")}` : "",
       evidenceJudgements.length ? `${evidenceJudgements.length} ${L("generated.judge")}` : "",
       repairActions.length ? `${repairActions.length} ${L("generated.repair")}` : "",

@@ -577,6 +577,17 @@ def _agent_activity_reading(events: tuple[AgentEvent, ...]) -> tuple[str, str]:
     return "waiting", "no_activity_recorded"
 
 
+def _terminal_activity_for_status(status: str) -> tuple[str, str] | None:
+    return {
+        "succeeded": ("completed", "all_runs_terminal"),
+        "completed": ("completed", "all_runs_terminal"),
+        "paused": ("paused", "latest_run_paused_without_active_work"),
+        "budget_exhausted": ("blocked", "terminal_run_without_active_work"),
+        "cancelled": ("cancelled", "terminal_run_without_active_work"),
+        "failed": ("failed", "terminal_run_without_active_work"),
+    }.get(str(status or "").strip().lower())
+
+
 def _event_epoch(event: Any) -> float:
     created = getattr(event, "created_at", None)
     if isinstance(created, datetime):
@@ -708,22 +719,9 @@ def build_agent_runtime_snapshot(
         # five-minute activity window made a finished or failed run continue to
         # display "running" beside "0 active tasks".
         latest_run_status = _latest_host_run_status(host_runs)
-        if latest_run_status == "paused":
-            activity = "paused"
-            activity_reason = "latest_run_paused_without_active_work"
-        elif latest_run_status and latest_run_status in {
-            "completed",
-            "succeeded",
-            "failed",
-            "cancelled",
-            "budget_exhausted",
-        }:
-            if latest_run_status in {"failed", "cancelled", "budget_exhausted"}:
-                activity = "failed"
-                activity_reason = "terminal_run_without_active_work"
-            else:
-                activity = "completed"
-                activity_reason = "all_runs_terminal"
+        terminal_activity = _terminal_activity_for_status(str(latest_run_status or ""))
+        if terminal_activity is not None:
+            activity, activity_reason = terminal_activity
         elif not host_runs:
             activity = "idle"
             activity_reason = "no_active_work"

@@ -19662,6 +19662,7 @@ def _runtime_session_cockpit_response(
             )
         except Exception:  # noqa: BLE001 - projection must not break the cockpit
             target_session = None
+    aggregate_evidence_count = len(evidence_ids)
     if target_session is not None:
         evidence_ids = tuple(
             dict.fromkeys(
@@ -19676,6 +19677,11 @@ def _runtime_session_cockpit_response(
             )
         )
         loaded_target_skill_count = len(target_session.loaded_skills)
+        aggregate_evidence_count = max(
+            aggregate_evidence_count,
+            int(getattr(target_session, "evidence_count", 0) or 0),
+            len(target_session.evidence),
+        )
         if loaded_target_skill_count > context_connectors.loaded_skill_ref_count:
             context_connectors = context_connectors.model_copy(
                 update={
@@ -19692,7 +19698,7 @@ def _runtime_session_cockpit_response(
         session=session,
         focus_task=focus_task,
         actions=action_candidates,
-        evidence_count=len(evidence_ids),
+        evidence_count=aggregate_evidence_count,
         report_id=report_id,
     )
     host_phase, phase_source = _cockpit_host_phase(
@@ -19746,7 +19752,7 @@ def _runtime_session_cockpit_response(
             action_candidates=action_candidates,
         ),
         warnings=warnings,
-        evidence_count=len(evidence_ids),
+        evidence_count=aggregate_evidence_count,
         report_id=report_id,
         event_cursor=events[-1].event_id if events else "",
         event_count=len(events),
