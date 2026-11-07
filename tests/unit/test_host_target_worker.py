@@ -72,7 +72,7 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "skill_search",
         "external_mcp:cve:get_cve",
     ]
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 15
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 16
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
@@ -83,11 +83,11 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "knowledge_search",
         "agent_spawn",
         "agent_wait",
+        "http_state_change_workflow",
     } <= host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert not {
         "curl_http_probe",
         "browser_verify",
-        "http_state_change_workflow",
         "kali_bash_exec",
     } & host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
 
