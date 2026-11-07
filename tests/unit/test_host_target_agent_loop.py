@@ -620,7 +620,7 @@ def test_ready_for_claim_requires_bound_evidence() -> None:
         )
 
 
-def test_claim_after_source_lookup_requires_source_attribution() -> None:
+def test_claim_after_source_lookup_records_non_blocking_attribution_gap() -> None:
     state = _state(
         obligations={
             "obligation:finding": {
@@ -655,14 +655,14 @@ def test_claim_after_source_lookup_requires_source_attribution() -> None:
         },
     }
 
-    with pytest.raises(
-        ValueError,
-        match="claim_source_usage_missing:obligation:finding",
-    ):
-        validate_agent_decision_turn(
-            state,
-            {"decision": "submit_claims", "claim_submissions": [claim]},
-        )
+    fallback, _condition = validate_agent_decision_turn(
+        state,
+        {"decision": "submit_claims", "claim_submissions": [claim]},
+    )
+    assert fallback.source_usage[-1]["no_source_reason"].startswith(
+        "platform_observed_unattributed_source_tools:"
+    )
+    assert fallback.budget["source_usage_gap_count"] == 1
 
     settlement = state.model_copy(deep=True)
     settlement.budget["settlement_mode"] = True

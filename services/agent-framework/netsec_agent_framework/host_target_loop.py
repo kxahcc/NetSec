@@ -5630,17 +5630,13 @@ def validate_agent_decision_turn(
                 )
             }
             if used_source_kinds and obligation_id not in declared_source_claims:
-                # A source tool that materially ran in this target session must
-                # have either an attributed claim row or an explicit reason why
-                # it did not shape the finding.  Leaving a post-hoc audit gap
-                # made r56 report four unattributed claims while still
-                # submitting them; repair the structured contract before Judge.
-                if not settlement_mode:
-                    raise ValueError(f"claim_source_usage_missing:{obligation_id}")
-                # Settlement cannot gather new source evidence.  Preserve the
-                # target-bound claim for Judge, but record the missing
-                # provenance as an explicit quality gap instead of exhausting
-                # the entire run on a repair the model cannot satisfy.
+                # Source tools are session-scoped while claims are obligation-
+                # scoped.  r60 showed that making this a hard error after one
+                # Skill lookup rejected later unrelated but fully evidenced
+                # claims and exhausted the whole run.  Preserve the claim for
+                # Judge and record a named provenance gap; the source-usage gate
+                # remains visible in scoring and the model can attribute future
+                # claims explicitly.
                 update.source_usage.append(
                     {
                         "claim_id": obligation_id,
@@ -5649,7 +5645,11 @@ def validate_agent_decision_turn(
                         "query": "",
                         "outcome": "",
                         "no_source_reason": (
-                            "settlement_source_attribution_missing:"
+                            (
+                                "settlement_source_attribution_missing:"
+                                if settlement_mode
+                                else "platform_observed_unattributed_source_tools:"
+                            )
                             + ",".join(sorted(used_source_kinds))
                         ),
                     }
