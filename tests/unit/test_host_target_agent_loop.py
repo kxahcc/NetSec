@@ -36,6 +36,10 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _synchronize_coverage_guidance,
     _trim_memory_rows,
     _contract_repair_correction,
+    _append_exploration_switch_checkpoint,
+    _surface_focus_from_turn,
+    _update_surface_focus,
+    exploration_frontier,
     _canonical_endpoint,
     _tool_transcript_messages,
     _resolve_obligation_reference,
@@ -76,6 +80,66 @@ def test_local_tool_paths_do_not_become_target_routes() -> None:
     assert _canonical_endpoint(
         "http://target.test/upload -> http://target.test/uploads/result.php"
     ) == "http://target.test/upload"
+
+
+def test_exploration_frontier_switches_after_three_turns_on_one_surface() -> None:
+    state = _state(
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/a", "method": "GET"},
+            {"endpoint": "http://target.test/b", "method": "POST"},
+        ],
+        visited_endpoints=["http://target.test/a"],
+    )
+    turn = {
+        "tool_calls": [
+            {
+                "function": {
+                    "name": "tool_call",
+                    "arguments": json.dumps(
+                        {
+                            "tool_id": "curl_http_probe",
+                            "arguments": {"url": "http://target.test/a"},
+                        }
+                    ),
+                }
+            }
+        ]
+    }
+
+    assert _surface_focus_from_turn(turn) == ("http://target.test/a",)
+    for _ in range(3):
+        _update_surface_focus(state, turn)
+
+    frontier = exploration_frontier(state)
+
+    assert frontier["switch_recommended"] is True
+    assert frontier["recommended_surfaces"][0]["endpoint"] == "http://target.test/b"
+    before = len(state.transcript)
+    _append_exploration_switch_checkpoint(state)
+    _append_exploration_switch_checkpoint(state)
+    assert len(state.transcript) == before + 1
+    assert json.loads(state.transcript[-1]["content"])["kind"] == (
+        "exploration_switch_checkpoint"
+    )
+    _update_surface_focus(state, turn)
+    assert state.budget["exploration_fairness_violation_count"] == 1
+
+    switched = state.model_copy(deep=True)
+    switched.budget["exploration_switch_required_surfaces"] = ["http://target.test/a"]
+    _update_surface_focus(
+        switched,
+        {
+            "tool_calls": [
+                {
+                    "function": {
+                        "name": "curl_http_probe",
+                        "arguments": json.dumps({"url": "http://target.test/b"}),
+                    }
+                }
+            ]
+        },
+    )
+    assert switched.budget["exploration_switch_completed_count"] == 1
 
 
 def test_coverage_open_hypotheses_follow_typed_hypothesis_state() -> None:

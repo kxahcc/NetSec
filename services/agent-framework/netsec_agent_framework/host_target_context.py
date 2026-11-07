@@ -16,6 +16,7 @@ from .host_target_loop import (
     _memory_identity,
     _string_values,
     context_only_input_units,
+    exploration_frontier,
     provider_tool_calls,
     tool_result_summary,
     uncovered_candidate_inputs,
@@ -32,7 +33,7 @@ _SYSTEM_POLICY = (
     "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If tool_search surfaced a callable tool whose capabilities match the named proof mechanism, call tool_detail on it and use it before treating curl or shell as the verifier. For state-changing proof, discover and use a bounded transactional workflow with change, readback and rollback when available. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. Do not repeat already-read evidence unless a different extraction is required. Platform-provided artifact URIs are exact; never prepend a workspace root. "
     "Candidate surfaces are observations, not findings. Emit hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,evidence_refs,evidence_criteria,falsification_criteria,status}. A claim must describe a concrete abusive effect and a control that could falsify it. Respect objective_scope.execution_categories and excluded_categories. "
     "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. If a refutation proves a narrower condition than the exact claim (for example authenticated file read instead of unauthenticated read), keep the narrower evidence and open a new, precisely scoped hypothesis with a new id; never rewrite or resubmit the terminal verdict. "
-    "The platform merges discovered endpoints/forms/inputs. Visit each endpoint or persist a surface_review_records disposition from tested|not_applicable|blocked|out_of_scope|duplicate with observed basis and reason. Review each input; persist applicability_records with class-code lists. Coverage/applicability facts may be recorded while obligations remain open. context_only_input_units are controls, not vulnerabilities. Finding one issue never closes unrelated work, and finish remains forbidden until every obligation is terminal and the live coverage frontier (including unresolved_coverage_requirements) is resolved or explicitly narrowed. "
+    "The platform merges discovered endpoints/forms/inputs. Visit each endpoint or persist a surface_review_records disposition from tested|not_applicable|blocked|out_of_scope|duplicate with observed basis and reason. Review each input; persist applicability_records with class-code lists. Coverage/applicability facts may be recorded while obligations remain open. context_only_input_units are controls, not vulnerabilities. Finding one issue never closes unrelated work. Maintain breadth: when exploration.switch_recommended is true and no active claim repair requires the same surface, change to a recommended exploration surface before spending more turns on the saturated one. The platform ranks surfaces by unexplored evidence, not by a fixed vulnerability-class checklist. finish remains forbidden until every obligation is terminal and the live coverage frontier (including unresolved_coverage_requirements) is resolved or explicitly narrowed. "
     "Never return decision=execute_tools without at least one concrete provider-native tool call. Batch 3-8 independent, safe tool calls in one turn. After authentication, enumerate authenticated navigation and forms. When budget.settlement_mode is true, stop probing, use decision=record_state for bounded coverage batches (record_state|finish are the terminal paths), and finish on a later turn. Do not repeat a long dislocation list inside finish; long finish payloads can be truncated. "
     "Delegate with agent_spawn only for an independent obligation that needs separate context or capability; bind it to that obligation, collect it with agent_wait, correct it with agent_send_message, and stop non-contributing children. Consume only evidence-backed results in the parent ledger. "
     "When no tool is needed, return exactly one JSON object with no prose: "
@@ -493,6 +494,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["open_hypothesis_count"] = len(active_hypotheses)
     coverage_context["context_only_input_count"] = len(context_only_inputs)
     coverage_context["unvisited_endpoint_count"] = unvisited_count
+    exploration = exploration_frontier(state)
     return {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -514,6 +516,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "open_obligation_ids": obligations["open_ids"],
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
+        "exploration": _bounded_json_value(
+            exploration,
+            max_string=600,
+            max_items=8,
+        ),
         "uncovered_candidate_inputs": uncovered_candidate_inputs(state)[:limits["candidate_inputs"]],
         "discovered_endpoints": _bounded_json_value(
             unvisited_endpoints[:limits["endpoints"]],

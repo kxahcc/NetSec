@@ -687,8 +687,28 @@ def test_coverage_context_exposes_the_application_sized_frontier() -> None:
         for row in context["unreviewed_input_units"]
     } == {
         (f"http://target.test/item/{index}.php", f"p{index}")
-            for index in range(12)
+        for index in range(12)
     }
+
+
+def test_context_exposes_a_model_owned_breadth_queue() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            discovered_endpoints=[
+                {"endpoint": "http://target.test/next", "method": "POST"}
+            ],
+            visited_endpoints=["http://target.test/busy"],
+            surface_focus_streaks={"http://target.test/busy": 3},
+            last_surface_targets=["http://target.test/busy"],
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["exploration"]["switch_recommended"] is True
+    assert context["exploration"]["recommended_surfaces"][0]["endpoint"] == (
+        "http://target.test/next"
+    )
+    assert "fixed vulnerability-class checklist" in context["exploration"]["policy"]
 
 
 def test_context_separates_control_fields_from_unreviewed_proof_inputs() -> None:

@@ -265,6 +265,8 @@ class HostTargetLoopState(BaseModel):
     input_points: list[dict[str, Any]] = Field(default_factory=list)
     discovered_endpoints: list[dict[str, Any]] = Field(default_factory=list)
     visited_endpoints: list[str] = Field(default_factory=list)
+    surface_focus_streaks: dict[str, int] = Field(default_factory=dict)
+    last_surface_targets: list[str] = Field(default_factory=list)
     surface_review_records: list[dict[str, Any]] = Field(default_factory=list)
     #: Tools surfaced by tool_search and not yet exercised.  This is a durable
     #: cache of the discovery result, so transcript compaction cannot turn a
@@ -515,6 +517,8 @@ class HostTargetLoopRunner:
             state,
             compact_to_ratio=0.25,
         )
+        state = state.model_copy(deep=True)
+        _append_exploration_switch_checkpoint(state)
         self._remember(state)
         try:
             turn = dict(self.model_turn(state) or {})
@@ -3978,6 +3982,204 @@ def _remaining_coverage_gap_count(state: HostTargetLoopState) -> int:
     )
 
 
+def _surface_focus_from_turn(turn: Mapping[str, Any]) -> tuple[str, ...]:
+    """Extract normalized HTTP surfaces targeted by this tool batch."""
+
+    surfaces: list[str] = []
+    for raw in turn.get("tool_calls") or ():
+        if not isinstance(raw, Mapping):
+            continue
+        arguments = raw.get("arguments")
+        function = raw.get("function")
+        if arguments is None and isinstance(function, Mapping):
+            arguments = function.get("arguments")
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except (TypeError, ValueError):
+                arguments = {}
+        if not isinstance(arguments, Mapping):
+            continue
+        function_name = str(
+            function.get("name") if isinstance(function, Mapping) else raw.get("name")
+        ).strip()
+        if function_name == "tool_call":
+            nested = arguments.get("arguments")
+            if isinstance(nested, str):
+                try:
+                    nested = json.loads(nested)
+                except (TypeError, ValueError):
+                    nested = {}
+            if isinstance(nested, Mapping):
+                arguments = nested
+        for key in ("url", "target", "url_template", "csrf_url"):
+            endpoint = _canonical_endpoint(arguments.get(key))
+            if endpoint:
+                surfaces.append(endpoint)
+        urls = arguments.get("urls_or_hosts")
+        if isinstance(urls, (list, tuple)):
+            for value in urls:
+                endpoint = _canonical_endpoint(value)
+                if endpoint:
+                    surfaces.append(endpoint)
+    return tuple(dict.fromkeys(surfaces))
+
+
+def _update_surface_focus(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> None:
+    current = set(_surface_focus_from_turn(turn))
+    required_switch = {
+        str(item)
+        for item in state.budget.get("exploration_switch_required_surfaces") or ()
+        if str(item)
+    }
+    if required_switch:
+        if current and current <= required_switch:
+            state.budget["exploration_fairness_violation_count"] = (
+                _non_negative_int(
+                    state.budget.get("exploration_fairness_violation_count")
+                )
+                + 1
+            )
+        elif current - required_switch:
+            state.budget["exploration_switch_completed_count"] = (
+                _non_negative_int(
+                    state.budget.get("exploration_switch_completed_count")
+                )
+                + 1
+            )
+        state.budget.pop("exploration_switch_required_surfaces", None)
+    previous = set(state.last_surface_targets)
+    streaks: dict[str, int] = {}
+    for surface in current:
+        streaks[surface] = (
+            int(state.surface_focus_streaks.get(surface) or 0) + 1
+            if surface in previous
+            else 1
+        )
+    state.surface_focus_streaks = streaks
+    state.last_surface_targets = sorted(current)
+
+
+def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
+    """Model-facing breadth read model; it never selects a vulnerability class."""
+
+    unreviewed = unreviewed_applicability_units(state, limit=None)
+    unvisited = unvisited_surface_endpoints(state, limit=None)
+    unresolved = unresolved_coverage_requirements(state)
+    by_surface: dict[str, dict[str, Any]] = {}
+    for row in unvisited:
+        endpoint = _canonical_endpoint(row.get("endpoint") if isinstance(row, Mapping) else row)
+        if endpoint:
+            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry["reasons"].append("unvisited_endpoint")
+    for row in unreviewed:
+        endpoint = _canonical_endpoint(row.get("endpoint") if isinstance(row, Mapping) else "")
+        if endpoint:
+            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry["reasons"].append("unreviewed_input")
+    for row in unresolved:
+        unit = row.get("unit") if isinstance(row, Mapping) else {}
+        endpoint = _canonical_endpoint(
+            unit.get("endpoint") if isinstance(unit, Mapping) else ""
+        )
+        if endpoint:
+            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry["reasons"].append("unresolved_model_requirement")
+    saturated = {
+        endpoint: count
+        for endpoint, count in state.surface_focus_streaks.items()
+        if int(count) >= 3
+    }
+    open_hypothesis_surfaces = {
+        _canonical_endpoint(row.get("target"))
+        for row in state.hypotheses
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").strip().lower()
+        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    }
+    debt_rows = []
+    for endpoint, row in by_surface.items():
+        debt_rows.append(
+            {
+                "endpoint": endpoint,
+                "reasons": list(dict.fromkeys(row["reasons"])),
+                "currently_proving": endpoint in open_hypothesis_surfaces,
+                "focus_saturated": endpoint in saturated,
+            }
+        )
+    debt_rows.sort(
+        key=lambda row: (
+            row["focus_saturated"],
+            row["currently_proving"],
+            row["endpoint"],
+        )
+    )
+    recommended = [
+        row
+        for row in debt_rows
+        if not row["focus_saturated"] and not row["currently_proving"]
+    ][:8]
+    return {
+        "debt_count": len(unreviewed) + len(unvisited) + len(unresolved),
+        "unreviewed_input_count": len(unreviewed),
+        "unvisited_endpoint_count": len(unvisited),
+        "unresolved_requirement_count": len(unresolved),
+        "focus_streaks": dict(sorted(saturated.items())),
+        "focus_saturation_limit": 3,
+        "switch_recommended": bool(debt_rows) and bool(saturated),
+        "switch_completed_count": _non_negative_int(
+            state.budget.get("exploration_switch_completed_count")
+        ),
+        "fairness_violation_count": _non_negative_int(
+            state.budget.get("exploration_fairness_violation_count")
+        ),
+        "recommended_surfaces": recommended,
+        "policy": (
+            "When switch_recommended is true, do not spend another non-repair turn "
+            "on a saturated surface. Select from recommended_surfaces or persist a "
+            "target-bound disposition/narrowing. This is breadth scheduling, not a "
+            "fixed vulnerability-class checklist."
+        ),
+    }
+
+
+def _append_exploration_switch_checkpoint(state: HostTargetLoopState) -> None:
+    frontier = exploration_frontier(state)
+    if not frontier["switch_recommended"] or not frontier["recommended_surfaces"]:
+        return
+    signature = json.dumps(
+        [frontier["focus_streaks"], frontier["recommended_surfaces"]],
+        sort_keys=True,
+    )
+    if state.budget.get("exploration_checkpoint_signature") == signature:
+        return
+    state.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "exploration_switch_checkpoint",
+                    "reason": "one surface has consumed three consecutive tool turns",
+                    "frontier": frontier,
+                    "instruction": (
+                        "Choose at least one recommended surface for the next evidence step "
+                        "unless an active claim repair has a target-bound reason to continue."
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
+    state.budget["exploration_checkpoint_signature"] = signature
+    state.budget["exploration_switch_required_surfaces"] = list(
+        frontier["focus_streaks"]
+    )
+
+
 def _enforce_finished_state_consistency(
     state: HostTargetLoopState,
 ) -> HostTargetLoopState:
@@ -5340,6 +5542,7 @@ def validate_agent_decision_turn(
         if any(not call_id for call_id in call_ids) or len(set(call_ids)) != len(call_ids):
             raise ValueError("tool_call_ids_must_be_unique_and_non_empty")
         update.pending_tool_calls = tool_calls
+        _update_surface_focus(update, turn)
     elif decision == "request_gate":
         gate = turn.get("pending_gate")
         if not isinstance(gate, dict) or not gate:
