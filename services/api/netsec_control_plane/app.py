@@ -9374,7 +9374,7 @@ class _ReportWriterOutputExhausted(RuntimeError):
 
 
 REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 12288
-REPORT_WRITER_CONFIRMED_FINDING_BATCH = 3
+REPORT_WRITER_CONFIRMED_FINDING_BATCH = 2
 REPORT_WRITER_CANDIDATE_FINDING_BATCH = 4
 
 
@@ -9803,7 +9803,21 @@ def _report_writer_full_markdown(
     def _narrative_body(label: str, instructions: str, facts: dict[str, Any]) -> str:
         def _validate_narrative(raw: str) -> str:
             payload = _json_body(raw)
-            return _check_fragment(str(payload.get("body") or ""), label=label)
+            body = _check_fragment(str(payload.get("body") or ""), label=label)
+            semantic_gaps = _report_semantic_gaps(
+                body,
+                confirmed_total=confirmed_total,
+                has_operator_objective=has_operator_objective,
+                has_poc=has_poc,
+                has_timeline=has_timeline,
+            )
+            if semantic_gaps:
+                # The whole-report guard runs after assembly. Validating each
+                # fragment here makes the component retry only the section that
+                # made a false statement, with the exact contradiction as
+                # feedback, instead of discarding five otherwise valid calls.
+                raise ValueError("；".join(semantic_gaps))
+            return body
 
         return _component(
             label=label,
@@ -9814,6 +9828,7 @@ def _report_writer_full_markdown(
             ),
             facts=facts,
             validator=_validate_narrative,
+            attempts=3,
         )
 
     def _parallel_ordered(

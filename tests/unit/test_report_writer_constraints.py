@@ -365,6 +365,49 @@ def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
         assert "执行时间线" in prompt
 
 
+def test_only_the_contradictory_report_section_is_retried() -> None:
+    class _BadScopeOnceProvider(_BatchedSchemaProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.bad_scope_responses = 0
+
+        def chat(self, messages, temperature=0.1):  # noqa: ANN001
+            prompt = str(messages[-1].get("content") or "")
+            result = super().chat(messages, temperature=temperature)
+            if "只完成报告的“范围与授权”部分" in prompt and self.bad_scope_responses == 0:
+                self.bad_scope_responses += 1
+                result.message["content"] = json.dumps(
+                    {
+                        "body": (
+                            "项目任务目标未提供。所提供背景信息中未包含已确认的漏洞结论。"
+                        )
+                    },
+                    ensure_ascii=False,
+                )
+            return result
+
+    dossier = _dossier(confirmed=1, candidates=1, observations=3)
+    dossier["scope"] = {
+        "title": "Section retry test",
+        "allowed_roots": ["http://app.test/"],
+        "objectives": "Test the authorized application.",
+    }
+    dossier["verified_findings"][0]["poc"] = "GET /search?id=1%27"
+    provider = _BadScopeOnceProvider()
+
+    markdown = _report_writer_full_markdown(provider, dossier, "results", "zh-CN")
+
+    assert "这是由模型撰写的章节正文" in markdown
+    assert provider.bad_scope_responses == 1
+    scope_prompts = [
+        str(call[-1].get("content") or "")
+        for call in provider.calls
+        if "只完成报告的“范围与授权”部分" in str(call[-1].get("content") or "")
+    ]
+    assert len(scope_prompts) == 2
+    assert "上一轮输出不合格" in scope_prompts[1]
+
+
 def test_writer_model_usage_reaches_the_engagement_ledger() -> None:
     class _UsageProvider:
         def chat(self, messages, temperature=0.1):  # noqa: ANN001 - mirrors the provider API
@@ -498,11 +541,11 @@ def test_large_report_is_composed_from_bounded_section_and_row_calls() -> None:
 
     assert "<!-- coverage: confirmed=3 candidate=12 -->" in markdown
     assert markdown.count("#### ") == 15
-    # five narrative sections, one three-finding confirmed batch, and three
-    # candidate batches.
+    # five narrative sections, two confirmed batches, and three candidate
+    # batches.
     # Structured observations are projected from recorded facts without a
     # model round trip.
-    assert len(provider.calls) == 9
+    assert len(provider.calls) == 10
 
 
 def test_confirmed_finding_rejects_risk_label_in_cvss_vector_slot() -> None:
