@@ -10060,6 +10060,30 @@ def _report_writer_full_markdown(
                 }
                 for index, row in enumerate(confirmed_rows)
             ]
+            # Every narrative producer is validated against the *whole* report,
+            # so a section that is allowed to mention confirmation scope must
+            # receive the confirmation facts it is asked not to deny. The
+            # previous scope/method prompts got only target and proof-channel
+            # fields; the model then correctly said it had no confirmed facts,
+            # and the global guard (also correctly) rejected the assembly.
+            results_truth_brief = {
+                "任务目标": str(
+                    (readable.get("授权范围") or {}).get("任务目标") or ""
+                ),
+                "确认发现数": confirmed_total,
+                "候选发现数": candidate_total,
+                "已确认漏洞概要": [
+                    {
+                        key: row.get(key)
+                        for key in ("标题", "类别", "目标", "参数", "方法")
+                    }
+                    for row in summary_confirmed
+                ],
+                "PoC可用": any(str(row.get("PoC") or "").strip() for row in confirmed_rows),
+                "执行时间线可用": bool(
+                    (readable.get("工作台状态") or {}).get("执行时间线可用")
+                ),
+            }
             sections: list[tuple[str, str, dict[str, Any]]] = [
                 (
                     "执行摘要",
@@ -10097,14 +10121,23 @@ def _report_writer_full_markdown(
                 (
                     "范围与授权",
                     "准确说明项目范围或单任务范围、授权边界和确认结论所属范围。",
-                    {key: readable.get(key) for key in ("项目名", "目标", "授权范围", "证明通道")},
+                    {
+                        **results_truth_brief,
+                        **{
+                            key: readable.get(key)
+                            for key in ("项目名", "目标", "授权范围", "证明通道")
+                        },
+                    },
                 ),
                 (
                     "测试方法与限制",
                     "概括侦察、交接、Host 验证、证据判定与报告流程；如实保留未结、跳过、失败和未测试范围。",
                     {
-                        key: readable.get(key)
-                        for key in ("项目名", "目标", "证明通道", "工作台状态")
+                        **results_truth_brief,
+                        **{
+                            key: readable.get(key)
+                            for key in ("项目名", "目标", "证明通道", "工作台状态")
+                        },
                     },
                 ),
                 (

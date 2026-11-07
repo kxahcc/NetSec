@@ -337,6 +337,33 @@ def test_report_semantic_guard_rejects_paraphrased_scope_denials() -> None:
     assert any("不自行评级" in gap for gap in gaps)
 
 
+def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
+    dossier = _dossier(confirmed=1, candidates=1, observations=3)
+    dossier["verified_findings"][0].update(
+        {
+            "risk_level": "high",
+            "impact": "An attacker reads application data.",
+            "poc": "GET /search?id=1%27",
+            "remediation": "Use parameterized queries.",
+        }
+    )
+    dossier["scope"] = {
+        "title": "Truth-context test",
+        "allowed_roots": ["http://app.test/"],
+        "objectives": "Test the authorized application.",
+    }
+    provider = _BatchedSchemaProvider()
+
+    _report_writer_full_markdown(provider, dossier, "results", "zh-CN")
+
+    prompts = [str(call[-1].get("content") or "") for call in provider.calls]
+    for section in ("范围与授权", "测试方法与限制"):
+        prompt = next(prompt for prompt in prompts if f"只完成报告的“{section}”部分" in prompt)
+        assert "任务目标" in prompt
+        assert "确认发现数" in prompt
+        assert "PoC可用" in prompt
+
+
 def test_writer_model_usage_reaches_the_engagement_ledger() -> None:
     class _UsageProvider:
         def chat(self, messages, temperature=0.1):  # noqa: ANN001 - mirrors the provider API
