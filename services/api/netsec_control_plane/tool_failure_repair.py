@@ -45,7 +45,9 @@ SUPPRESSED_STATUSES = frozenset(
 #: Statuses that mean "this call produced no observation".  A live run only
 #: writes ``failed``; the others are accepted so a future producer cannot make
 #: failures vanish from the reading.
-FAILED_STATUSES = frozenset({"failed", "error", "timeout"})
+FAILED_STATUSES = frozenset(
+    {"failed", "error", "timeout", "invalid_arguments", "blocked"}
+)
 #: ``failure_category`` values that carry no information (they are the producer's
 #: own "we could not tell" fills, not a class).
 _EMPTY_CATEGORIES = frozenset({"", "unknown", "execution_error", "none"})
@@ -101,8 +103,69 @@ def summarize_tool_failures(events: Iterable[Any]) -> dict[str, Any]:
 
     rows: list[tuple[str, str, str, str, bool]] = []
     suppressed = 0
+    seen_host_calls: set[str] = set()
     for event in events or ():
         event_type = str(getattr(event, "event_type", "") or "")
+        # Host target-loop calls are persisted in the turn projection instead
+        # of emitting one agent_runtime tool event per call. Reading only the
+        # masked runtime events reported zero failures on r62b even though the
+        # durable Host turn rows contained 27 failed/timeout/invalid calls.
+        if event_type in {"host.agent_turn.completed", "host.tool_batch.completed"}:
+            payload = getattr(event, "payload", None)
+            payload = payload if isinstance(payload, Mapping) else {}
+            nested = (
+                payload.get("recent_results")
+                or payload.get("tool_actions")
+                or payload.get("results")
+                or ()
+            )
+            for result in nested if isinstance(nested, (list, tuple)) else ():
+                if not isinstance(result, Mapping):
+                    continue
+                call_id = str(result.get("call_id") or "")
+                if call_id and call_id in seen_host_calls:
+                    continue
+                if call_id:
+                    seen_host_calls.add(call_id)
+                status = str(result.get("status") or "").strip().lower()
+                metadata = (
+                    result.get("metadata")
+                    if isinstance(result.get("metadata"), Mapping)
+                    else {}
+                )
+                is_suppressed = (
+                    status in SUPPRESSED_STATUSES
+                    or str(metadata.get("executor_status") or "").strip()
+                    in SUPPRESSED_STATUSES
+                )
+                if is_suppressed:
+                    suppressed += 1
+                raw_failure_class = str(
+                    result.get("error")
+                    or result.get("error_message")
+                    or metadata.get("failure_class")
+                    or status
+                ).strip()
+                failure_class = (
+                    status
+                    if status in FAILED_STATUSES
+                    else raw_failure_class
+                )
+                envelope_category = str(
+                    metadata.get("failure_category")
+                    or metadata.get("failure_class")
+                    or ""
+                ).strip()
+                rows.append(
+                    (
+                        str(result.get("tool_id") or "").strip() or "unknown_tool",
+                        status,
+                        failure_class or "unclassified",
+                        envelope_category,
+                        is_suppressed,
+                    )
+                )
+            continue
         if not event_type.startswith(_EVENT_PREFIX):
             continue
         body = _body(event)

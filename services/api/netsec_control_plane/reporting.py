@@ -1165,6 +1165,59 @@ def build_engagement_report(
         }.get(run_status)
         if terminal_status:
             _host_coverage_readings["host_target_terminal_status"] = terminal_status
+    # The legacy graph projection remains useful as an audit reading, but it is
+    # not the terminal truth once a Host run exists. Mixing the two produced a
+    # report that simultaneously said "Host settlement complete" and "workspace
+    # phase: recon". Select one canonical completion projection for the metrics
+    # the UI consumes, and retain the legacy values under explicit names.
+    canonical_workspace_completion = workspace_completion
+    if host_runs:
+        host_terminal_status = str(
+            _host_coverage_readings.get("host_target_terminal_status") or ""
+        )
+        host_settlement_complete = bool(
+            _host_coverage_readings.get("host_settlement_complete")
+        )
+        host_open_obligations = int(
+            _host_coverage_readings.get("obligation_open_count") or 0
+        )
+        host_ready = bool(
+            host_terminal_status == "finished"
+            and host_settlement_complete
+            and host_open_obligations == 0
+        )
+        host_phase = {
+            "finished": "reporting",
+            "budget_exhausted": "blocked",
+            "failed": "failed",
+            "cancelled": "cancelled",
+        }.get(host_terminal_status, "validation")
+        host_blockers = (
+            []
+            if host_ready
+            else [
+                {
+                    "reason": (
+                        "host_runtime_budget_exhausted"
+                        if host_terminal_status == "budget_exhausted"
+                        else "host_settlement_incomplete"
+                    ),
+                    "settlement_debt_count": int(
+                        _host_coverage_readings.get(
+                            "host_settlement_debt_count"
+                        )
+                        or 0
+                    ),
+                    "open_obligation_count": host_open_obligations,
+                }
+            ]
+        )
+        canonical_workspace_completion = {
+            "ready": host_ready,
+            "phase": host_phase,
+            "blockers": host_blockers,
+            "source": "host_settlement",
+        }
     metrics = {
         **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
         "event_count": len(events),
@@ -1174,9 +1227,19 @@ def build_engagement_report(
             if entry.get("source") == "evidence_judgement_projection"
         ),
         "workspace_channel_count": len(workspace_state.channels),
-        "workspace_completion_ready": workspace_completion["ready"],
-        "workspace_completion_blocker_count": len(workspace_completion["blockers"]),
+        "workspace_completion_ready": canonical_workspace_completion["ready"],
+        "workspace_completion_blocker_count": len(canonical_workspace_completion["blockers"]),
         "workspace_completion_phase": str(
+            canonical_workspace_completion.get("phase") or ""
+        ),
+        "workspace_completion_source": str(
+            canonical_workspace_completion.get("source") or "legacy_workspace"
+        ),
+        "legacy_workspace_completion_ready": workspace_completion["ready"],
+        "legacy_workspace_completion_blocker_count": len(
+            workspace_completion["blockers"]
+        ),
+        "legacy_workspace_completion_phase": str(
             workspace_completion.get("phase") or ""
         ),
         "host_target_terminal_status": str(

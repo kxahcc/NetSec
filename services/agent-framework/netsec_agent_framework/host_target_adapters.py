@@ -20,6 +20,8 @@ from .execution_core import LangGraphExecutionCore
 from .host_target_loop import (
     _MAX_TOOL_CALLS_PER_TURN,
     HostTargetLoopState,
+    host_read_receipt_for,
+    host_tool_reuse_key,
     open_obligation_ids,
     tool_result_summary,
 )
@@ -172,8 +174,9 @@ class HostToolGatewayAdapter:
             and self.parallel_safe is not None
             and all(self.parallel_safe(call) for _index, call in normalized_calls)
         ):
+            executable_calls, duplicate_of = self._dedupe_batch_reads(normalized_calls)
             with ThreadPoolExecutor(
-                max_workers=min(self.max_workers, len(normalized_calls)),
+                max_workers=min(self.max_workers, max(1, len(executable_calls))),
                 thread_name_prefix="host-target-tools",
             ) as pool:
                 futures = [
@@ -183,22 +186,52 @@ class HostToolGatewayAdapter:
                         index,
                         state,
                     )
-                    for index, call in normalized_calls
+                    for index, call in executable_calls
                 ]
                 collected: list[tuple[int, dict[str, Any]]] = []
-                for (index, _call), future in zip(normalized_calls, futures):
+                for (index, _call), future in zip(executable_calls, futures):
                     try:
                         collected.append((index, future.result()))
                     except ExecutionCancelledError:
                         break
+                by_index = {index: result for index, result in collected}
+                for duplicate_index, primary_index in duplicate_of.items():
+                    primary = by_index.get(primary_index)
+                    if primary is None:
+                        continue
+                    call = next(
+                        item
+                        for idx, item in normalized_calls
+                        if idx == duplicate_index
+                    )
+                    collected.append(
+                        (
+                            duplicate_index,
+                            self._reuse_batch_result(primary, call, duplicate_index),
+                        )
+                    )
                 results = collected
         else:
             collected: list[tuple[int, dict[str, Any]]] = []
+            batch_seen: dict[str, tuple[int, dict[str, Any]]] = {}
             for index, call in normalized_calls:
                 try:
+                    key = self._batch_reuse_key(call)
+                    prior = batch_seen.get(key) if key else None
+                    if prior is not None:
+                        collected.append(
+                            (
+                                index,
+                                self._reuse_batch_result(prior[1], call, index),
+                            )
+                        )
+                        continue
+                    result = self._execute_or_reuse(call, index, state)
                     collected.append(
-                        (index, self._execute_or_reuse(call, index, state))
+                        (index, result)
                     )
+                    if key:
+                        batch_seen[key] = (index, result)
                 except ExecutionCancelledError:
                     break
             results = collected
@@ -210,18 +243,70 @@ class HostToolGatewayAdapter:
             )
         )
 
+    def _batch_reuse_key(self, call: Mapping[str, Any]) -> str:
+        if not self._can_reuse_call(call):
+            return ""
+        return host_tool_reuse_key(
+            str(call.get("tool_id") or ""),
+            call.get("arguments"),
+        )
+
+    def _dedupe_batch_reads(
+        self,
+        calls: list[tuple[int, dict[str, Any]]],
+    ) -> tuple[list[tuple[int, dict[str, Any]]], dict[int, int]]:
+        executable: list[tuple[int, dict[str, Any]]] = []
+        duplicate_of: dict[int, int] = {}
+        seen: dict[str, int] = {}
+        for index, call in calls:
+            key = self._batch_reuse_key(call)
+            if key and key in seen:
+                duplicate_of[index] = seen[key]
+                continue
+            if key:
+                seen[key] = index
+            executable.append((index, call))
+        return executable, duplicate_of
+
+    def _reuse_batch_result(
+        self,
+        prior: Mapping[str, Any],
+        call: Mapping[str, Any],
+        index: int,
+    ) -> dict[str, Any]:
+        prior_status = str(prior.get("status") or "").strip().lower()
+        status = (
+            "reused_prior_result"
+            if prior_status in {"success", "completed", "ok", "reused_prior_result"}
+            else "duplicate_call_after_failure"
+        )
+        reused = {
+            **dict(prior),
+            "call_id": str(
+                call.get("call_id") or call.get("id") or f"call-{index + 1}"
+            ),
+            "status": status,
+            "reused_from_call_id": str(prior.get("call_id") or ""),
+            "duration_ms": 0,
+        }
+        with self._lock:
+            self.calls.append(
+                {
+                    "tool_id": call["tool_id"],
+                    "status": status,
+                    "reused_from_call_id": reused["reused_from_call_id"],
+                    "evidence_count": len(reused.get("evidence_refs") or ()),
+                }
+            )
+        return reused
+
     def _execute_or_reuse(
         self,
         call: dict[str, Any],
         index: int,
         state: HostTargetLoopState,
     ) -> dict[str, Any]:
-        can_reuse = bool(
-            self.parallel_safe is not None
-            and self.parallel_safe(call)
-            and str(call.get("reuse_policy") or "reuse_read_only") != "refresh"
-            and not bool(call.get("fresh_observation"))
-        )
+        can_reuse = self._can_reuse_call(call)
         prior = self._prior_successful_result(state, call) if can_reuse else None
         if prior is None:
             return self._execute_one(call, index)
@@ -245,6 +330,14 @@ class HostToolGatewayAdapter:
             )
         return reused
 
+    def _can_reuse_call(self, call: Mapping[str, Any]) -> bool:
+        return bool(
+            self.parallel_safe is not None
+            and self.parallel_safe(call)
+            and str(call.get("reuse_policy") or "reuse_read_only") != "refresh"
+            and not bool(call.get("fresh_observation"))
+        )
+
     @staticmethod
     def _prior_successful_result(
         state: HostTargetLoopState,
@@ -252,6 +345,9 @@ class HostToolGatewayAdapter:
     ) -> dict[str, Any] | None:
         tool_id = str(call.get("tool_id") or "")
         arguments = _canonical_reuse_arguments(call.get("arguments"))
+        receipt = host_read_receipt_for(state, tool_id, arguments)
+        if receipt is not None:
+            return receipt
         for prior in reversed(state.recent_results):
             if str(prior.get("tool_id") or "") != tool_id:
                 continue

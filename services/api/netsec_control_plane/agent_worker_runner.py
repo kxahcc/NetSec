@@ -5203,7 +5203,7 @@ class _TaskToolRuntime(
         ):
             return False
         effective_tool_id, effective_arguments = _effective_tool_call(tool_id, arguments)
-        if effective_tool_id == "kali_bash_exec":
+        if effective_tool_id in {"kali_bash_exec", "local_shell_command"}:
             return not shell_uses_multipart_upload(effective_arguments)
         if effective_tool_id != "web_login_form":
             return False
@@ -5246,7 +5246,7 @@ class _TaskToolRuntime(
         ):
             return ""
         effective_tool_id, effective_arguments = _effective_tool_call(tool_id, arguments)
-        if effective_tool_id != "kali_bash_exec":
+        if effective_tool_id not in {"kali_bash_exec", "local_shell_command"}:
             return ""
         replacement = shell_specialized_tool_replacement(effective_arguments)
         if not replacement:
@@ -5254,7 +5254,10 @@ class _TaskToolRuntime(
         if replacement == "http_state_change_workflow" and shell_uses_multipart_upload(
             effective_arguments
         ):
-            return ""
+            # The registered HTTP capability now expresses multipart uploads and
+            # keeps the target-bound request/session/evidence chain. Prefer it
+            # over a one-shot shell exception whenever the tool is available.
+            replacement = "curl_http_probe"
         try:
             self.registry.get(replacement)
         except (KeyError, ValueError):
@@ -5278,7 +5281,15 @@ class _TaskToolRuntime(
         effective_tool_id, effective_arguments = _effective_tool_call(tool_id, arguments)
         if effective_tool_id == "http_state_change_workflow":
             return False
-        if effective_tool_id == "kali_bash_exec" and shell_uses_multipart_upload(
+        if effective_tool_id == "curl_http_probe" and (
+            isinstance(effective_arguments.get("multipart_file"), Mapping)
+            or isinstance(effective_arguments.get("multipart_fields"), Mapping)
+        ):
+            # A bounded multipart POST is a supported first-class transport.
+            # It still becomes durable mutation debt until readback and
+            # verified rollback are recorded.
+            return False
+        if effective_tool_id in {"kali_bash_exec", "local_shell_command"} and shell_uses_multipart_upload(
             effective_arguments
         ):
             # No registered multipart workflow exists yet. This narrow path is

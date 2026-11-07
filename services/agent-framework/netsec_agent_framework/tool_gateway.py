@@ -213,12 +213,12 @@ def durable_mutation_signal(
             method not in {"", "GET", "HEAD", "OPTIONS"}
             or arguments.get("body") not in (None, "")
             or arguments.get("query_params")
-            or any(marker in text for marker in _HTTP_WRITE_MARKERS)
+            or any(marker.lower() in text for marker in _HTTP_WRITE_MARKERS)
         )
         if high_confidence_state_term or (has_state_term and write_payload):
             return "durable_state_term"
         if method in {"PUT", "PATCH", "DELETE"} and any(
-            marker in text for marker in _HTTP_WRITE_MARKERS
+            marker.lower() in text for marker in _HTTP_WRITE_MARKERS
         ):
             return f"http_{method.lower()}_mutation"
     if tool == "browser_verify":
@@ -229,7 +229,7 @@ def durable_mutation_signal(
         )
         if high_confidence_state_term or (has_state_term and write_action):
             return "browser_durable_state_term"
-    if tool == "kali_bash_exec":
+    if tool in {"kali_bash_exec", "local_shell_command"}:
         command = str(
             arguments.get("command")
             or arguments.get("cmd")
@@ -241,7 +241,9 @@ def durable_mutation_signal(
             or _contains_path_state_term(command)
             or any(term in command for term in _STATE_CHANGE_FIELD_TERMS)
         )
-        if command_state_term and any(marker in command for marker in _HTTP_WRITE_MARKERS):
+        if command_state_term and any(
+            marker.lower() in command for marker in _HTTP_WRITE_MARKERS
+        ):
             return "shell_http_mutation"
         if re.search(
             r"\b(update|insert|delete|drop|alter)\b[\s\S]{0,120}\b(set|into|from|table)\b",

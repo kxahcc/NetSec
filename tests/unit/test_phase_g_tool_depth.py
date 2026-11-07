@@ -73,6 +73,10 @@ def test_host_target_runtime_enforces_registered_tool_replacement() -> None:
         "kali_bash_exec",
         {"command": "curl -s http://target.test/login.php"},
     ) == "curl_http_probe"
+    assert runtime._host_target_shell_replacement(
+        "local_shell_command",
+        {"command": "curl -s http://target.test/login.php"},
+    ) == "curl_http_probe"
     assert runtime._state_change_tool_forbidden(
         "curl_http_probe",
         {
@@ -97,6 +101,33 @@ def test_host_target_runtime_enforces_registered_tool_replacement() -> None:
             )
         },
     ) is False
+    assert runtime._state_change_tool_forbidden(
+        "local_shell_command",
+        {
+            "command": (
+                "curl -b $COOKIE -F uploaded=@probe.php "
+                "http://target.test/vulnerabilities/upload/"
+            )
+        },
+    ) is False
+    assert runtime._state_change_tool_forbidden(
+        "curl_http_probe",
+        {
+            "url": "http://target.test/vulnerabilities/upload/",
+            "method": "POST",
+            "multipart_file": {"field": "uploaded", "path": "/tmp/probe.php"},
+            "multipart_fields": {"Upload": "Upload"},
+        },
+    ) is False
+    assert runtime._host_target_shell_replacement(
+        "local_shell_command",
+        {
+            "command": (
+                "curl -F uploaded=@probe.php "
+                "http://target.test/vulnerabilities/upload/"
+            )
+        },
+    ) == "curl_http_probe"
 
 
 def _write_minimal_config(tmp_path: Path) -> Path:

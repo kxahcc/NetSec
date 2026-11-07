@@ -81,6 +81,7 @@ _JUDGE_ONLY_OBLIGATION_STATUSES = frozenset(
     }
 )
 _MAX_RECENT_RESULTS = 64
+_MAX_READ_RECEIPTS = 128
 _MAX_TARGET_OBSERVATIONS = 64
 _MAX_HYPOTHESES = 128
 _MAX_MEMORY_ITEMS = 128
@@ -99,6 +100,71 @@ _MAX_MODEL_CONTRACT_REPAIRS = 3
 _MAX_TOTAL_MODEL_CONTRACT_REPAIRS = 12
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
+
+#: Exact repeated reads inside one context generation are pointer lookups, not
+#: new observations. Keep a small typed receipt ledger outside the recently
+#: compacted tool tail so evidence reads do not silently become the dominant
+#: token and tool-call source in long Host sessions.
+_READ_RECEIPT_TOOL_IDS = frozenset(
+    {
+        "resource_read",
+        "tool_search",
+        "tool_detail",
+        "prompt_get",
+        "online_search",
+        "run_history_search",
+        "knowledge_search",
+        "skill_search",
+        "skill_suggest",
+        "skill_chain",
+        "skill_load",
+    }
+)
+
+#: Provider outputs occasionally put a control verb in the tool-call field.
+#: These names are decisions, never callable target tools.
+_CONTROL_TOOL_IDS = frozenset(
+    {
+        "decision",
+        "execute_tools",
+        "request_gate",
+        "submit_claims",
+        "claim_submission",
+        "claim_submission_dummy",
+        "record_state",
+        "finish",
+    }
+)
+
+_TARGET_TRANSPORT_ERROR_MARKERS = (
+    "timed out",
+    "timeout",
+    "could not connect",
+    "connection refused",
+    "network is unreachable",
+    "no route to host",
+    "temporary failure in name resolution",
+    "name or service not known",
+    "context deadline exceeded",
+    "curl: (7)",
+    "curl: (28)",
+    "status 000",
+    "http=000",
+)
+_TARGET_TRANSPORT_TOOL_IDS = frozenset(
+    {
+        "curl_http_probe",
+        "http_replay",
+        "http_intruder",
+        "http_state_change_workflow",
+        "browser_verify",
+        "httpx_probe",
+        "nuclei_safe_templates",
+        "sqlmap_safe_probe",
+        "web_login_form",
+    }
+)
+_TARGET_UNREACHABLE_SETTLEMENT_THRESHOLD = 2
 # Coverage settlement is intentionally smaller than the general update cap.
 # One live run asked for 25 applicability rows plus 16 surface reviews in one
 # response; the provider returned only summary counts, no typed arrays, and the
@@ -599,6 +665,7 @@ class HostTargetLoopRunner:
         )
         update = state.model_copy(deep=True)
         update.recent_results.extend(results)
+        _record_read_receipts(update, results)
         update.budget["tool_calls_used"] = (
             int(update.budget.get("tool_calls_used") or 0) + len(results)
         )
@@ -628,6 +695,7 @@ class HostTargetLoopRunner:
                 > 0
             )
         update.transcript.extend(_tool_transcript_messages(results))
+        target_unreachable = _record_target_reachability_outcomes(update, results)
         for result in results:
             _merge_subagent_result(update, result)
             _merge_capability_result(update, result)
@@ -641,6 +709,12 @@ class HostTargetLoopRunner:
             for result in update.recent_results[-_MAX_RECENT_RESULTS:]
         ]
         update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
+        if target_unreachable:
+            self._enter_settlement_after_proof_budget(
+                update,
+                force=True,
+                reason="target_unreachable",
+            )
         # The proof budget and settlement budget are separate by design.  If
         # the final proving turn ends with tool work (the common path when a
         # large validation batch was launched), transition here before routing
@@ -1212,7 +1286,9 @@ class HostTargetLoopRunner:
             )
             if partially_settled:
                 update.budget["exhausted_reason"] = (
-                    "settlement_coverage_incomplete"
+                    "target_unreachable"
+                    if bool(update.budget.get("target_unreachable"))
+                    else "settlement_coverage_incomplete"
                 )
                 update.budget["settlement_unresolved_coverage_gap_count"] = (
                     remaining_coverage_gap_count
@@ -1576,6 +1652,247 @@ def _string_values(value: Any) -> list[str]:
     else:
         values = (value,)
     return [str(item).strip() for item in values if str(item).strip()]
+
+
+_REUSE_METADATA_ARGUMENTS = frozenset({"asset_id", "evidence_goal", "reason"})
+
+
+def canonical_tool_reuse_arguments(arguments: Any) -> dict[str, Any]:
+    """Remove narration fields that do not change a read-only call's identity."""
+
+    if not isinstance(arguments, Mapping):
+        return {}
+    return {
+        str(key): value
+        for key, value in arguments.items()
+        if str(key) not in _REUSE_METADATA_ARGUMENTS
+    }
+
+
+def host_tool_reuse_key(tool_id: str, arguments: Any) -> str:
+    payload = json.dumps(
+        {
+            "tool_id": str(tool_id or ""),
+            "arguments": canonical_tool_reuse_arguments(arguments),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _read_receipt_epoch(state: HostTargetLoopState) -> int:
+    return _non_negative_int(state.budget.get("transcript_compaction_epoch"))
+
+
+def host_read_receipt_for(
+    state: HostTargetLoopState,
+    tool_id: str,
+    arguments: Any,
+) -> dict[str, Any] | None:
+    """Return a prior exact read in the current context generation.
+
+    The receipt stores pointers and a bounded summary, not a second copy of the
+    artifact. ``fresh_observation=true`` or ``reuse_policy=refresh`` remains the
+    explicit way to re-read bytes after compaction or target state change.
+    """
+
+    normalized_tool = str(tool_id or "").strip()
+    if normalized_tool not in _READ_RECEIPT_TOOL_IDS:
+        return None
+    ledger = state.budget.get("read_receipts")
+    if not isinstance(ledger, Mapping):
+        return None
+    if _non_negative_int(ledger.get("epoch")) != _read_receipt_epoch(state):
+        return None
+    items = ledger.get("items")
+    if not isinstance(items, Mapping):
+        return None
+    receipt = items.get(host_tool_reuse_key(normalized_tool, arguments))
+    return dict(receipt) if isinstance(receipt, Mapping) else None
+
+
+def _record_read_receipts(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+) -> None:
+    """Persist compact exact-read receipts beyond the bounded result tail."""
+
+    epoch = _read_receipt_epoch(state)
+    previous = state.budget.get("read_receipts")
+    items: dict[str, Any] = {}
+    if (
+        isinstance(previous, Mapping)
+        and _non_negative_int(previous.get("epoch")) == epoch
+        and isinstance(previous.get("items"), Mapping)
+    ):
+        items = dict(previous["items"])
+    for result in results:
+        tool_id = str(result.get("tool_id") or "").strip()
+        if tool_id not in _READ_RECEIPT_TOOL_IDS:
+            continue
+        if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES | {
+            "reused_prior_result"
+        }:
+            continue
+        arguments = result.get("request_arguments")
+        key = host_tool_reuse_key(tool_id, arguments)
+        artifact_refs = result.get("artifact_refs")
+        items[key] = {
+            "tool_id": tool_id,
+            "status": "success",
+            "call_id": str(result.get("call_id") or ""),
+            "request_arguments": canonical_tool_reuse_arguments(arguments),
+            "summary": tool_result_summary(result, limit=320),
+            "artifact_refs": (
+                {
+                    str(name): str(uri)
+                    for name, uri in list(artifact_refs.items())[:2]
+                }
+                if isinstance(artifact_refs, Mapping)
+                else {}
+            ),
+            "evidence_refs": _string_values(result.get("evidence_refs"))[:4],
+            "envelope_id": str(result.get("envelope_id") or ""),
+            "turn_index": _non_negative_int(result.get("turn_index")),
+            "receipt_epoch": epoch,
+        }
+    state.budget["read_receipts"] = {
+        "schema_version": "netsec.host_read_receipts/1",
+        "epoch": epoch,
+        "items": dict(list(items.items())[-_MAX_READ_RECEIPTS:]),
+    }
+
+
+def _result_is_target_facing(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> bool:
+    tool_id = str(result.get("tool_id") or "").strip()
+    if tool_id in _TARGET_TRANSPORT_TOOL_IDS:
+        return True
+    arguments = result.get("request_arguments")
+    if not isinstance(arguments, Mapping):
+        return False
+    target = urlparse(state.target)
+    origin = (
+        f"{target.scheme}://{target.netloc}".lower()
+        if target.scheme and target.netloc
+        else state.target.lower().rstrip("/")
+    )
+    rendered = json.dumps(arguments, ensure_ascii=False, sort_keys=True, default=str).lower()
+    if origin and origin in rendered:
+        return True
+    if target.netloc and target.netloc.lower() in rendered:
+        return True
+    return False
+
+
+def _result_transport_failure(result: Mapping[str, Any]) -> bool:
+    status = str(result.get("status") or "").strip().lower()
+    if status not in {"failed", "error", "timeout"}:
+        return False
+    text = " ".join(
+        str(result.get(key) or "")
+        for key in ("error", "summary", "stdout", "stderr")
+    ).lower()
+    return any(marker in text for marker in _TARGET_TRANSPORT_ERROR_MARKERS)
+
+
+def _record_target_reachability_outcomes(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+) -> bool:
+    """Stop target probing after consecutive transport-level dead ends.
+
+    One slow payload is not an outage. Two consecutive target batches with at
+    least one transport failure and no successful target response are enough to
+    close target tools and move into model-owned blocked/coverage settlement.
+    This prevents a repair claim from turning an infrastructure outage into an
+    unbounded retry loop.
+    """
+
+    target_results = [
+        result
+        for result in results
+        if isinstance(result, Mapping) and _result_is_target_facing(state, result)
+    ]
+    if not target_results:
+        return False
+    attempted = [
+        result
+        for result in target_results
+        if str(result.get("status") or "").strip().lower()
+        not in {"blocked", "invalid_arguments", "reused_prior_result"}
+    ]
+    if not attempted:
+        return False
+    successful = [
+        result
+        for result in attempted
+        if str(result.get("status") or "").strip().lower()
+        in _TOOL_READ_COMPLETED_STATUSES
+    ]
+    unreachable = [
+        result for result in attempted if _result_transport_failure(result)
+    ]
+    if successful:
+        state.budget["target_unreachable_streak"] = 0
+        state.budget.pop("last_target_success_turn", None)
+        state.budget["last_target_success_turn"] = state.turn_index
+        return False
+    if not unreachable or len(unreachable) != len(attempted):
+        return False
+    streak = _non_negative_int(state.budget.get("target_unreachable_streak")) + 1
+    state.budget["target_unreachable_streak"] = streak
+    state.budget["target_unreachable_last_call_ids"] = [
+        str(result.get("call_id") or "")
+        for result in unreachable[-12:]
+        if str(result.get("call_id") or "")
+    ]
+    state.budget["target_unreachable_last_evidence_refs"] = list(
+        dict.fromkeys(
+            ref
+            for result in unreachable[-12:]
+            for ref in _string_values(result.get("evidence_refs"))
+        )
+    )[:24]
+    if streak < _TARGET_UNREACHABLE_SETTLEMENT_THRESHOLD:
+        return False
+    if bool(state.budget.get("target_unreachable")):
+        return False
+    blocked_ids = _terminalize_unresolved_obligations(
+        state,
+        reason="target_unreachable",
+    )
+    state.budget["target_unreachable"] = {
+        "schema_version": "netsec.target_unreachable/1",
+        "detected_turn": state.turn_index,
+        "consecutive_failed_batches": streak,
+        "call_ids": list(state.budget.get("target_unreachable_last_call_ids") or ()),
+        "evidence_refs": list(
+            state.budget.get("target_unreachable_last_evidence_refs") or ()
+        ),
+        "blocked_obligation_ids": list(blocked_ids),
+        "policy": "target_tools_closed_until_runtime_restart_or_budget_raise",
+    }
+    state.budget.pop("claim_repair_active", None)
+    state.budget.pop("claim_repair_tool_turns_remaining", None)
+    state.budget.pop("claim_repair_tool_calls_remaining", None)
+    state.memory.append(
+        {
+            "kind": "target_unreachable_settlement",
+            "reason": "consecutive_transport_failures",
+            "turn_index": state.turn_index,
+            "blocked_obligation_ids": list(blocked_ids),
+            "evidence_refs": list(
+                state.budget["target_unreachable"]["evidence_refs"]
+            ),
+        }
+    )
+    return True
 
 
 _EVIDENCE_REFERENCE_PATTERN = re.compile(
@@ -2601,6 +2918,9 @@ def compact_host_target_transcript(
     }
     update = state.model_copy(deep=True)
     update.transcript = [summary, *keep]
+    update.budget["transcript_compaction_epoch"] = (
+        _non_negative_int(update.budget.get("transcript_compaction_epoch")) + 1
+    )
     report = {
         "compacted": True,
         "transcript_tokens_before": tokens_before,
@@ -4423,11 +4743,16 @@ def _durable_mutation_endpoints(value: Any, *, depth: int = 0) -> list[str]:
                 endpoint = _canonical_endpoint(nested)
                 if endpoint:
                     found.append(endpoint)
-            elif isinstance(nested, (Mapping, list, tuple)):
+            elif isinstance(nested, (Mapping, list, tuple, str)):
                 found.extend(_durable_mutation_endpoints(nested, depth=depth + 1))
     elif isinstance(value, (list, tuple)):
         for nested in value:
             found.extend(_durable_mutation_endpoints(nested, depth=depth + 1))
+    elif isinstance(value, str):
+        for match in _URL_IN_TEXT_RE.findall(value):
+            endpoint = _canonical_endpoint(match.rstrip(".,:;"))
+            if endpoint:
+                found.append(endpoint)
     return list(dict.fromkeys(found))
 
 
@@ -4451,26 +4776,55 @@ def _record_durable_mutation_outcome(
     if tool_id != "http_state_change_workflow" and not signal:
         return
     payload = _result_payload_mapping(result)
+    payload_text = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    ).lower()
     rollback_verified = bool(
         payload.get("rollback_verified")
         or payload.get("restoration_verified")
         or payload.get("cleanup_verified")
+        or (
+            "verify rollback" in payload_text
+            and any(
+                marker in payload_text
+                for marker in (
+                    "post_rollback_code=404",
+                    "rollback_verified",
+                    "restored",
+                    "not found",
+                )
+            )
+        )
     )
     readback_present = bool(
         payload.get("readback")
         or payload.get("readback_verified")
         or payload.get("readback_status")
+        or "readback" in payload_text
     )
     transfer_verified = bool(
         payload.get("change_verified")
         or payload.get("change_status") in {"success", "verified", "matched"}
+        or "successfully uploaded" in payload_text
+        or "--- change" in payload_text
     )
     verified = bool(
         status in _TOOL_READ_COMPLETED_STATUSES
-        and tool_id == "http_state_change_workflow"
+        and (tool_id == "http_state_change_workflow" or signal)
         and rollback_verified
         and readback_present
         and transfer_verified
+    )
+    endpoints = list(
+        dict.fromkeys(
+            (
+                *_durable_mutation_endpoints(arguments),
+                *_durable_mutation_endpoints(payload),
+            )
+        )
     )
     record = {
         "mutation_id": hashlib.sha256(
@@ -4489,7 +4843,7 @@ def _record_durable_mutation_outcome(
         "rollback_verified": rollback_verified,
         "readback_present": readback_present,
         "change_verified": transfer_verified,
-        "endpoints": _durable_mutation_endpoints(arguments),
+        "endpoints": endpoints,
     }
     if verified:
         endpoints = set(record["endpoints"])
@@ -5136,6 +5490,14 @@ def unvisited_surface_endpoints(
         )
         if endpoint
     }
+    cleaned_mutation_endpoints = {
+        _canonical_endpoint(endpoint)
+        for row in state.durable_mutations
+        if isinstance(row, Mapping)
+        and str(row.get("cleanup_status") or "").lower() == "verified"
+        for endpoint in (row.get("endpoints") or ())
+        if _canonical_endpoint(endpoint)
+    }
     reviewed = {
         (
             _canonical_endpoint(row.get("endpoint")),
@@ -5155,7 +5517,13 @@ def unvisited_surface_endpoints(
             continue
         endpoint = _canonical_endpoint(row.get("endpoint"))
         method = str(row.get("method") or "GET").upper()
-        if not endpoint or endpoint == root or endpoint in visited or endpoint in seen:
+        if (
+            not endpoint
+            or endpoint == root
+            or endpoint in visited
+            or endpoint in cleaned_mutation_endpoints
+            or endpoint in seen
+        ):
             continue
         if (endpoint, method) in reviewed:
             continue
@@ -5251,7 +5619,12 @@ def reconcile_host_terminal_outcome(
     update.budget["completion_state_reconciliation"] = (
         "worker_terminal_outcome_overrides_host_state"
     )
-    update.budget["exhausted_reason"] = str(reason or requested)
+    update.budget["exhausted_reason"] = (
+        "target_unreachable"
+        if requested == "budget_exhausted"
+        and bool(update.budget.get("target_unreachable"))
+        else str(reason or requested)
+    )
     if requested == "budget_exhausted":
         disposition = str(update.budget.get("coverage_disposition") or "")
         if not disposition.startswith("partial_"):
@@ -5917,6 +6290,14 @@ def validate_agent_decision_turn(
             if not isinstance(row, dict):
                 continue
             call = dict(row)
+            control_name = str(
+                call.get("tool_id") or call.get("name") or ""
+            ).strip().lower()
+            if control_name in _CONTROL_TOOL_IDS:
+                raise ValueError(
+                    f"control_name_is_not_a_tool:{control_name}; "
+                    "put it in decision and call a registered tool"
+                )
             # A provider may attach the evidence objective once to the model
             # decision instead of repeating it in every function argument.
             # Every registered tool requires ``reason``; carry the model's

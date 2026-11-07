@@ -169,3 +169,71 @@ def test_classes_are_counted_apart() -> None:
         "no_retry": 0,
     }
     assert summary["tool_failure_by_class"]["policy_blocked"]["repeated"] == 1
+
+
+def test_host_turn_projection_failures_are_counted_once_and_repaired() -> None:
+    failed_turn = _Event(
+        "host.agent_turn.completed",
+        {
+            "recent_results": [
+                {
+                    "call_id": "host-call-1",
+                    "tool_id": "curl_http_probe",
+                    "status": "timeout",
+                    "error": "Timed out after 12s",
+                }
+            ]
+        },
+    )
+    repaired_turn = _Event(
+        "host.agent_turn.completed",
+        {
+            "recent_results": [
+                {
+                    "call_id": "host-call-1",
+                    "tool_id": "curl_http_probe",
+                    "status": "timeout",
+                    "error": "Timed out after 12s",
+                },
+                {
+                    "call_id": "host-call-2",
+                    "tool_id": "curl_http_probe",
+                    "status": "completed",
+                    "error": "",
+                },
+            ]
+        },
+    )
+
+    summary = summarize_tool_failures([failed_turn, repaired_turn])
+
+    assert summary["tool_failure_count"] == 1
+    assert summary["tool_failure_repaired_count"] == 1
+    assert summary["tool_failure_repeated_count"] == 0
+    assert summary["tool_failure_by_class"]["timeout"]["repaired"] == 1
+
+
+def test_host_invalid_arguments_are_real_tool_failures() -> None:
+    summary = summarize_tool_failures(
+        [
+            _Event(
+                "host.agent_turn.completed",
+                {
+                    "recent_results": [
+                        {
+                            "call_id": "host-call-decision",
+                            "tool_id": "decision",
+                            "status": "invalid_arguments",
+                            "error": "Unknown tool_id: decision",
+                        }
+                    ]
+                },
+            )
+        ]
+    )
+
+    assert summary["tool_failure_count"] == 1
+    assert summary["tool_failure_no_retry_count"] == 1
+    assert summary["tool_failure_by_class"]["invalid_arguments"][
+        "no_retry"
+    ] == 1

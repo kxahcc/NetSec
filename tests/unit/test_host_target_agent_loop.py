@@ -44,6 +44,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _input_unit_key,
     _update_surface_focus,
     _record_durable_mutation_outcome,
+    _record_target_reachability_outcomes,
     exploration_frontier,
     _canonical_endpoint,
     _tool_transcript_messages,
@@ -258,6 +259,181 @@ def test_transactional_mutation_requires_change_readback_and_verified_rollback()
     assert state.durable_mutations[0]["resolved_by_mutation_id"] == (
         state.durable_mutations[1]["mutation_id"]
     )
+
+
+def test_local_shell_multipart_transaction_is_recorded_and_verified() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "local_shell_command",
+            "status": "success",
+            "request_arguments": {
+                "command": (
+                    "curl -F uploaded=@probe.php "
+                    "http://target.test/upload.php"
+                )
+            },
+            "payload": {
+                "stdout": (
+                    "--- CHANGE\nuploaded successfully uploaded!\n"
+                    "--- READBACK\nGET /uploads/probe.php => 200 marker\n"
+                    "--- ROLLBACK\nrollback complete\n"
+                    "--- VERIFY ROLLBACK\npost_rollback_code=404\n"
+                )
+            },
+        },
+    )
+
+    assert len(state.durable_mutations) == 1
+    assert state.durable_mutations[0]["tool_id"] == "local_shell_command"
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
+    assert settlement_reading(state)["complete"] is True
+
+
+def test_verified_cleanup_removes_disposable_endpoint_from_coverage_debt() -> None:
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {
+                "endpoint": "http://target.test/uploads/probe.php",
+                "method": "GET",
+            }
+        ],
+    )
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "local_shell_command",
+            "status": "success",
+            "request_arguments": {
+                "command": (
+                    "curl -F uploaded=@probe.php http://target.test/upload.php; "
+                    "curl http://target.test/uploads/probe.php; "
+                    "rollback; curl http://target.test/uploads/probe.php"
+                )
+            },
+            "payload": {
+                "stdout": (
+                    "--- CHANGE\nsuccessfully uploaded\n"
+                    "--- READBACK\nmarker\n"
+                    "--- ROLLBACK\nremoved\n"
+                    "--- VERIFY ROLLBACK\npost_rollback_code=404\n"
+                )
+            },
+        },
+    )
+
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
+    assert "http://target.test/uploads/probe.php" in state.durable_mutations[0][
+        "endpoints"
+    ]
+    assert unvisited_surface_endpoints(state) == []
+
+
+def test_two_transport_failure_batches_close_target_obligations() -> None:
+    state = _state(
+        target="http://target.test:19100/",
+        obligations={
+            "obligation:blind": {
+                "id": "obligation:blind",
+                "status": "needs_evidence",
+                "target": "http://target.test:19100/blind",
+                "claim_class": "sqli",
+            }
+        },
+    )
+    failure = {
+        "tool_id": "curl_http_probe",
+        "status": "failed",
+        "request_arguments": {"url": "http://target.test:19100/blind?id=1"},
+        "error": "curl: (28) Operation timed out with 0 bytes received",
+        "call_id": "call-1",
+    }
+
+    assert _record_target_reachability_outcomes(state, (failure,)) is False
+    assert state.budget["target_unreachable_streak"] == 1
+
+    assert _record_target_reachability_outcomes(
+        state,
+        ({**failure, "call_id": "call-2"},),
+    )
+    assert state.budget["target_unreachable"]["consecutive_failed_batches"] == 2
+    assert state.obligations["obligation:blind"]["status"] == "not_attempted"
+    assert "target_unreachable" in state.obligations["obligation:blind"]["missing"]
+    assert state.budget["target_unreachable"]["blocked_obligation_ids"] == [
+        "obligation:blind"
+    ]
+
+
+def test_unreachable_target_forces_settlement_without_a_third_probe() -> None:
+    model_turns = {"count": 0}
+    executed_calls = {"count": 0}
+
+    def model_turn(state: HostTargetLoopState):
+        model_turns["count"] += 1
+        if state.budget.get("target_unreachable"):
+            return {
+                "decision": "record_state",
+                "reason": "Target transport is unavailable; preserve the blocked disposition.",
+            }
+        return {
+            "decision": "execute_tools",
+            "reason": "Check whether the target is alive.",
+            "tool_calls": [
+                {
+                    "call_id": f"probe-{model_turns['count']}",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/login.php"},
+                }
+            ],
+        }
+
+    def execute_tools(calls, _state):
+        executed_calls["count"] += len(calls)
+        return tuple(
+            {
+                "call_id": str(call.get("call_id") or ""),
+                "tool_id": "curl_http_probe",
+                "status": "failed",
+                "request_arguments": dict(call.get("arguments") or {}),
+                "error": "curl: (28) Operation timed out with 0 bytes received",
+            }
+            for call in calls
+        )
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=execute_tools,
+        verify_claims=lambda _claims, _state: (),
+        max_turns=10,
+    )
+    result = runner.run(_state(obligations={}, target="http://target.test/"))
+
+    assert result.status == "finished"
+    assert executed_calls["count"] == 2
+    assert result.state.budget["target_unreachable_streak"] == 2
+    assert result.state.budget["proof_budget_handoff_reason"] == "target_unreachable"
+    assert result.state.phase_label == "close"
+
+
+def test_control_verb_is_rejected_as_a_tool_before_execution() -> None:
+    state = _state()
+    with pytest.raises(ValueError, match="control_name_is_not_a_tool:decision"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "reason": "model selected tools",
+                "tool_calls": [
+                    {
+                        "call_id": "call-control",
+                        "tool_id": "decision",
+                        "arguments": {"reason": "model selected tools"},
+                    }
+                ],
+            },
+        )
 
 
 def test_worker_budget_exhaustion_cannot_leave_host_state_finished() -> None:

@@ -25,6 +25,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
     HostTargetLoopState,
     apply_host_subagent_message,
+    _record_read_receipts,
 )
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ExecutionCancellation,
@@ -102,6 +103,105 @@ def test_tool_gateway_adapter_preserves_canonical_evidence_identity(tmp_path: Pa
     assert results[0]["evidence_records"][0]["evidence_id"] == results[0]["evidence_refs"][0]
     assert results[0]["evidence_records"][0]["target_binding"]["asset_id"] == "asset-target"
     assert adapter.calls[0]["evidence_refs"] == results[0]["evidence_refs"]
+
+
+def test_identical_resource_reads_in_one_batch_execute_once() -> None:
+    class CountingGateway:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict]] = []
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls.append((tool_id, dict(arguments)))
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"text": "same artifact bytes"},
+                request_arguments=dict(arguments),
+                envelope={"envelope_id": "toolenv-read-1"},
+            )
+
+    gateway = CountingGateway()
+    adapter = HostToolGatewayAdapter(gateway, parallel_safe=lambda _call: True)
+    call = {
+        "tool_id": "resource_read",
+        "arguments": {
+            "uri": "artifacts/runs/example/evidence/1.txt",
+            "mode": "range",
+            "start_line": 1,
+            "line_count": 20,
+        },
+    }
+
+    results = adapter(
+        (
+            {**call, "call_id": "read-1"},
+            {
+                **call,
+                "call_id": "read-2",
+                "arguments": {**call["arguments"], "reason": "second wording"},
+            },
+        ),
+        _state(),
+    )
+
+    assert len(gateway.calls) == 1
+    assert results[0]["status"] == "success"
+    assert results[1]["status"] == "reused_prior_result"
+    assert results[1]["reused_from_call_id"] == "read-1"
+
+
+def test_exact_resource_read_receipt_survives_result_window_compaction() -> None:
+    class CountingGateway:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls += 1
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"text": "artifact body"},
+                request_arguments=dict(arguments),
+                envelope={"envelope_id": "toolenv-read-receipt"},
+            )
+
+    gateway = CountingGateway()
+    adapter = HostToolGatewayAdapter(gateway, parallel_safe=lambda _call: True)
+    state = _state()
+    call = {
+        "call_id": "read-first",
+        "tool_id": "resource_read",
+        "arguments": {
+            "uri": "artifacts/runs/example/evidence/1.txt",
+            "mode": "full",
+        },
+    }
+    first = adapter((call,), state)[0]
+    _record_read_receipts(state, (first,))
+    state.recent_results = []
+
+    second = adapter(
+        (
+            {
+                **call,
+                "call_id": "read-repeat",
+                "arguments": {**call["arguments"], "reason": "new wording"},
+            },
+        ),
+        state,
+    )[0]
+
+    assert gateway.calls == 1
+    assert second["status"] == "reused_prior_result"
+    assert second["reused_from_call_id"] == "read-first"
+
+    state.budget["transcript_compaction_epoch"] = 1
+    refreshed = adapter(
+        ({**call, "call_id": "read-after-compaction"},),
+        state,
+    )[0]
+    assert gateway.calls == 2
+    assert refreshed["call_id"] == "read-after-compaction"
 
 
 def test_judge_canonicalization_enforces_evidence_shapes_even_without_singular_shape(
