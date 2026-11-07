@@ -361,6 +361,18 @@ def test_missing_single_mission_scope_does_not_deny_project_objective() -> None:
     assert not any("任务目标缺失" in gap for gap in gaps)
 
 
+def test_supplying_project_objective_after_missing_mission_scope_is_not_a_denial() -> None:
+    gaps = app_module._report_semantic_gaps(
+        "未提供单独的任务目标，项目任务目标是测试授权应用。\n",
+        confirmed_total=1,
+        has_operator_objective=True,
+        has_poc=False,
+        has_timeline=False,
+    )
+
+    assert not any("任务目标缺失" in gap for gap in gaps)
+
+
 def test_any_section_denying_self_assessment_is_retried_when_confirmations_exist() -> None:
     gaps = app_module._report_semantic_gaps(
         "事实未给出评级，报告不自行评级。\n",
