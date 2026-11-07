@@ -9963,6 +9963,38 @@ def _report_writer_full_markdown(
                         r"^\d+(?:\.\d+)?\s*[（(]\s*`?CVSS:3\.1/",
                         cvss_value,
                     ):
+                        score_match = re.match(
+                            r"^\s*(\d+(?:\.\d+)?)\s*[;；,，]?\s*",
+                            cvss_value,
+                        )
+                        vector_only_match = re.search(
+                            r"(?:CVSS:3\.1/)?"
+                            r"(AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/"
+                            r"C:[NLH]/I:[NLH]/A:[NLH])",
+                            cvss_value,
+                        )
+                        if score_match is not None and vector_only_match is not None:
+                            normalized_vector = (
+                                "CVSS:3.1/" + vector_only_match.group(1)
+                            )
+                            if _valid_cvss31_vector(normalized_vector):
+                                cvss_value = (
+                                    f"{score_match.group(1)}（{normalized_vector}）"
+                                )
+                                entry = re.sub(
+                                    r"^- \*\*CVSS 3\.1\*\*[：:]\s*.+$",
+                                    f"- **CVSS 3.1**：{cvss_value}",
+                                    entry,
+                                    count=1,
+                                    flags=re.MULTILINE,
+                                )
+                                _normalized_first_line, _, remainder = (
+                                    entry.partition("\n")
+                                )
+                    if not re.search(
+                        r"^\d+(?:\.\d+)?\s*[（(]\s*`?CVSS:3\.1/",
+                        cvss_value,
+                    ):
                         raise ValueError(
                             "确认发现的 **CVSS 3.1** 字段必须写成 "
                             "`7.5 (CVSS:3.1/AV:N/...)`；括号内不能写风险等级"

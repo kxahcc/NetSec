@@ -687,6 +687,28 @@ def test_confirmed_finding_cannot_deny_its_own_risk_assessment() -> None:
     assert "报告不自行赋值" not in markdown
 
 
+def test_confirmed_cvss_score_and_vector_are_normalized_without_inventing_content() -> None:
+    class _LooseCvssProvider(_BatchedSchemaProvider):
+        def chat(self, messages, temperature=0.1):  # noqa: ANN001
+            result = super().chat(messages, temperature=temperature)
+            content = str(result.message.get("content") or "")
+            if "CVSS:3.1/" in content:
+                result.message["content"] = content.replace(
+                    "7.5（CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H）",
+                    "7.5；向量：AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                )
+            return result
+
+    markdown = _report_writer_full_markdown(
+        _LooseCvssProvider(),
+        _dossier(confirmed=1, candidates=1, observations=3),
+        "results",
+        "zh-CN",
+    )
+
+    assert "7.5（CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H）" in markdown
+
+
 def test_invalid_confirmed_cvss_vector_is_repaired_only_in_that_finding_call() -> None:
     provider = _RepairingVectorProvider()
 
