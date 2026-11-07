@@ -1142,6 +1142,29 @@ def build_engagement_report(
             for event in events
         ),
     )
+    if host_runs:
+        latest_host_run = max(
+            host_runs,
+            key=lambda row: (
+                str(getattr(row, "completed_at", "") or ""),
+                str(getattr(row, "updated_at", "") or ""),
+                str(getattr(row, "run_id", "") or ""),
+            ),
+        )
+        run_status = str(
+            getattr(getattr(latest_host_run, "status", ""), "value", getattr(latest_host_run, "status", ""))
+            or ""
+        ).strip().lower()
+        terminal_status = {
+            "succeeded": "finished",
+            "completed": "finished",
+            "budget_exhausted": "budget_exhausted",
+            "failed": "failed",
+            "cancelled": "cancelled",
+            "canceled": "cancelled",
+        }.get(run_status)
+        if terminal_status:
+            _host_coverage_readings["host_target_terminal_status"] = terminal_status
     metrics = {
         **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
         "event_count": len(events),
