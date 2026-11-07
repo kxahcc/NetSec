@@ -61,6 +61,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   continue_from_l1_service_recheck: "conversation.runtime.continueHostL1",
   platform_auto_retry: "task.next.platformAutoRetry",
   retry_after_transient_model_error: "task.next.retryAfterTransientModelError",
+  resume_after_provider_recovery: "task.next.resumeAfterProviderRecovery",
   retry_after_tool_registry_repair: "task.next.retryAfterToolRegistryRepair",
   repair_model_provider_configuration: "task.next.repairModelProviderConfiguration",
   repair_worker_contract_or_target_binding: "task.next.repairWorkerContractOrTargetBinding",
