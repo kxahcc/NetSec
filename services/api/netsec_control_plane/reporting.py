@@ -17,6 +17,7 @@ from netsec_v2_contracts import (
     ScopePolicySnapshot,
     endpoint_origin,
 )
+from netsec_v2_contracts.input_semantics import is_valid_input_name
 
 from agent.core.common import dedupe_strings
 
@@ -5523,7 +5524,9 @@ def _recorded_input_points(events: Sequence[Any]) -> list[dict[str, Any]]:
         if not isinstance(item, Mapping):
             return
         endpoint = str(item.get("endpoint") or "")
-        name = str(item.get("name") or item.get("param") or "")
+        name = str(item.get("name") or item.get("param") or "").strip()
+        if not is_valid_input_name(name):
+            return
         if not endpoint or not name:
             return
         key = (

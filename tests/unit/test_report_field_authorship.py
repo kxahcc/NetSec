@@ -25,11 +25,38 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane import reporting  # noqa: E402
 from netsec_control_plane.reporting import (  # noqa: E402
     ReportSection,
+    _recorded_input_points,
     _host_finding_row,
     _enrich_host_validation_with_model_report_fields,
     _markdown_findings_blocks,
     summarize_report_field_authorship,
 )
+
+
+def test_recorded_input_points_filter_polluted_names() -> None:
+    event = SimpleNamespace(
+        event_type="web_surface.assessed",
+        payload={
+            "input_points": [
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                },
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "...[truncated]\nHTTP/1.1 200 OK",
+                },
+            ]
+        },
+    )
+
+    rows = _recorded_input_points((event,))
+
+    assert [row["name"] for row in rows] == ["id"]
 
 
 def _host_row(**overrides: object) -> dict:
