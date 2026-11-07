@@ -362,6 +362,7 @@ def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
         assert "任务目标" in prompt
         assert "确认发现数" in prompt
         assert "PoC可用" in prompt
+        assert "执行时间线" in prompt
 
 
 def test_writer_model_usage_reaches_the_engagement_ledger() -> None:

@@ -7888,6 +7888,7 @@ def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             "候选": _risk_counts(candidates),
         },
         "判定反馈": judgements,
+        "执行时间线": list(dossier.get("timeline_rows") or [])[:30],
         "工作台状态": _workspace_state_readable(dossier.get("workspace_state") or {}),
     }
 
@@ -9462,6 +9463,8 @@ def _report_writer_full_markdown(
             "事实上下文里没给出名字的东西，就写“未提供/未记录”，不要打印字段名；\n"
             "- 执行摘要需包含风险统计（严重/高/中/低/信息）与最重要的结论；"
             "风险等级一律用中文写（严重/高/中/低/信息），不要写 critical/high/medium/low/info；\n"
+            "- 事实未给出 CVSS 时，必须依据已确认影响给出你的评分，并明确这是报告中的评估值；"
+            "不得写成“报告不自行评级”或“报告不赋值”；\n"
             "- 覆盖读数（工作台状态里的「未结义务数」「主机运行跳过节点数」等）是事实，必须如实"
             "写进执行摘要与「测试方法与限制」：有未结义务或有被跳过的节点时，**不得**写成"
             "「本次评估已全部完成」「不存在仍在排队或中断的评估任务」，而应写明哪些范围没有测、"
@@ -10080,9 +10083,7 @@ def _report_writer_full_markdown(
                     for row in summary_confirmed
                 ],
                 "PoC可用": any(str(row.get("PoC") or "").strip() for row in confirmed_rows),
-                "执行时间线可用": bool(
-                    (readable.get("工作台状态") or {}).get("执行时间线可用")
-                ),
+                "执行时间线": readable.get("执行时间线") or [],
             }
             sections: list[tuple[str, str, dict[str, Any]]] = [
                 (
@@ -10136,7 +10137,9 @@ def _report_writer_full_markdown(
                         **results_truth_brief,
                         **{
                             key: readable.get(key)
-                            for key in ("项目名", "目标", "证明通道", "工作台状态")
+                            for key in (
+                                "项目名", "目标", "证明通道", "工作台状态", "执行时间线"
+                            )
                         },
                     },
                 ),
