@@ -16381,13 +16381,26 @@ def _run_report_writer(
         response_language=response_language,
         report_kind="audit", runtime=runtime
     )
-    reused_results = _current_open_report_at_source(
-        results_report,
-        active_store=runtime.active_store,
+    # `regenerate` is an explicit request to author a fresh body. Reusing an
+    # open draft merely because its factual source has not moved would make
+    # the operation a no-op and leave a known-bad narrative permanently on
+    # screen. Automatic retries still reuse an existing kind to avoid paying
+    # twice when only the other kind failed.
+    reused_results = (
+        None
+        if regenerate
+        else _current_open_report_at_source(
+            results_report,
+            active_store=runtime.active_store,
+        )
     )
-    reused_audit = _current_open_report_at_source(
-        audit_report,
-        active_store=runtime.active_store,
+    reused_audit = (
+        None
+        if regenerate
+        else _current_open_report_at_source(
+            audit_report,
+            active_store=runtime.active_store,
+        )
     )
 
     results_markdown = (

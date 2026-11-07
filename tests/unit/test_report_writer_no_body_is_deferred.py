@@ -360,3 +360,93 @@ def test_results_cannot_be_called_complete_when_audit_is_missing(
         "revision; minting a new revision on every writer pass caused r45's "
         "single project report to accumulate six revisions"
     )
+
+
+def test_explicit_regeneration_does_not_reuse_the_bad_open_body(monkeypatch) -> None:
+    generated_kinds: list[str] = []
+    report = SimpleNamespace(
+        engagement_id="eng-report-regenerate",
+        mission_id="",
+        conversation_id="",
+        document_id="reportdoc-regenerate",
+        source_sha256="same-source",
+        report_id="reportdoc-regenerate:r1",
+        markdown="stale body",
+    )
+
+    monkeypatch.setattr(app_module, "_load_report_language", lambda: "zh-CN")
+    monkeypatch.setattr(app_module, "_benchmark_proof_submission", lambda *_a, **_k: None)
+    monkeypatch.setattr(app_module, "_report_writer_dossier", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        app_module,
+        "current_engagement_report",
+        lambda *_a, **_k: report,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_current_open_report_at_source",
+        lambda *_a, **_k: pytest.fail(
+            "explicit regeneration must not carry forward the known-bad body"
+        ),
+    )
+
+    def _generate(_provider, _dossier, kind, **_kwargs):
+        generated_kinds.append(kind)
+        return f"# {kind}\n\nfresh model-authored body"
+
+    monkeypatch.setattr(app_module, "_report_writer_full_markdown", _generate)
+    monkeypatch.setattr(
+        app_module,
+        "_report_with_full_markdown",
+        lambda result, markdown: SimpleNamespace(**{**vars(result), "markdown": markdown}),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_create_persisted_report_draft",
+        lambda item, **_kwargs: SimpleNamespace(
+            report_id=f"{item.document_id}:r1",
+            document_id=item.document_id,
+        ),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_supersede_legacy_template_revisions",
+        lambda **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "current_mission_projection",
+        lambda *_a, **_k: SimpleNamespace(missions=()),
+    )
+    monkeypatch.setattr(app_module, "emit_control_plane_event", lambda *_a, **_k: None)
+    monkeypatch.setattr(app_module, "build_provider", lambda _config: SimpleNamespace())
+
+    runtime = SimpleNamespace(
+        active_store=_Store(),
+        active_model_config_store=SimpleNamespace(
+            get_role_status=lambda _role: SimpleNamespace(
+                configured=True,
+                provider="test",
+                base_url="",
+                api_path="/chat/completions",
+                model="test-model",
+                auth_env="",
+                backend="litellm",
+            ),
+            secret_environment=lambda: {},
+        ),
+        active_channel_journal_store=SimpleNamespace(),
+        active_settings=SimpleNamespace(),
+        active_subagent_fanout_policy=None,
+        report_writer_single_flight_guard=SimpleNamespace(),
+    )
+
+    result = app_module._run_report_writer(
+        "eng-report-regenerate",
+        runtime=runtime,
+        regenerate=True,
+        include_missions=False,
+    )
+
+    assert generated_kinds == ["results", "audit"]
+    assert result["status"] == "completed"
