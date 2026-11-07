@@ -489,9 +489,16 @@ def register_platform_routes(
         graph_start_error = ""
         direct_host_graph_not_required = bool(direct_target_asset_ids)
         if request.run_initial_discovery and not direct_host_graph_not_required:
+            # Intake accepts a long natural-language plan, while the graph
+            # contract intentionally bounds its explicit goal.  A 8000-char
+            # intake message previously reached this constructor unchanged and
+            # returned HTTP 500 after the engagement had already been created.
+            graph_goal = str(request.objectives or plan.normalized_goal).strip()
+            if len(graph_goal) > 1200:
+                graph_goal = graph_goal[:1197].rstrip() + "..."
             graph_request = EngagementAgentGraphRunRequest(
                 actor_id=request.actor_id,
-                explicit_goal=plan.normalized_goal,
+                explicit_goal=graph_goal,
                 max_nodes=24,
                 require_langgraph=True,
                 mission_id=stage1_mission_id(record.engagement_id),

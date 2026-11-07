@@ -897,6 +897,27 @@ def test_control_plane_api_commit_replans_when_confirmed_targets_changed(
     assert planner_calls == [(), ("changed.example.test",)]
 
 
+def test_long_intake_message_is_bounded_before_graph_start(tmp_path: Path) -> None:
+    model_store = _isolated_model_store(tmp_path)
+    client = TestClient(create_app(model_config_store=model_store))
+
+    committed = client.post(
+        "/operator-intake:commit",
+        json={
+            "message": "Authorized Web review for https://example.test/app. " * 120,
+            "engagement_id": "eng-long-intake-goal",
+            "objectives": "Assess the authorized example application without a fixed checklist.",
+            "explicit_targets": ["https://example.test/app"],
+            "risk_mode": "open_mode",
+            "run_initial_discovery": True,
+            "wait_for_graph": False,
+        },
+    )
+
+    assert committed.status_code == 200, committed.text
+    assert committed.json()["engagement"]["engagement_id"] == "eng-long-intake-goal"
+
+
 def test_control_plane_api_operator_intake_clears_router_target_blocker_after_deterministic_parse(
     tmp_path: Path,
 ) -> None:
