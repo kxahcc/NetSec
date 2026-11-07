@@ -4474,6 +4474,11 @@ def _worker_error_is_retryable(exc: Exception, *, stage: str) -> bool:
         "connection refused",
         "remote end closed",
         "service unavailable",
+        "internal server error",
+        "internalservererror",
+        "bad gateway",
+        "gateway timeout",
+        "http 500",
         "http 429",
         "http 502",
         "http 503",
@@ -4511,11 +4516,25 @@ def _classify_model_call_failure(exc: Exception) -> dict[str, Any]:
         }
     retryable = _worker_error_is_retryable(exc, stage="model_call")
     if retryable:
+        provider_outage = any(
+            marker in lowered
+            for marker in (
+                "internal server error",
+                "internalservererror",
+                "bad gateway",
+                "gateway timeout",
+                "http 500",
+                "http 502",
+                "http 503",
+                "http 504",
+            )
+        )
         return {
             "category": "llm_provider_transient_error",
             "blocker": "",
             "repair_actions": ("retry_agent_worker_task",),
             "retryable": True,
+            "auto_retry": not provider_outage,
         }
     return {
         "category": "llm_provider_error",

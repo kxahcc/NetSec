@@ -1973,6 +1973,31 @@ def _host_target_loop_task_status(loop_status: str) -> str:
     }.get(str(loop_status or ""), "failed")
 
 
+def _host_target_provider_recovery(
+    loop_status: str,
+    reason: str,
+    retry_count: int,
+) -> dict[str, Any]:
+    """Classify a provider failure without turning a recoverable Host run into failed."""
+
+    if str(loop_status or "") != "failed":
+        return {
+            "failure": {},
+            "transient_retry": False,
+            "provider_paused": False,
+        }
+    failure = _classify_model_call_failure(
+        RuntimeError(str(reason or "host_target_loop_failed"))
+    )
+    retryable = bool(failure.get("retryable"))
+    auto_retry = retryable and bool(failure.get("auto_retry", True))
+    return {
+        "failure": failure,
+        "transient_retry": auto_retry and max(0, int(retry_count)) < 5,
+        "provider_paused": retryable and not auto_retry,
+    }
+
+
 def _run_claimed_task_impl(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -2162,7 +2187,26 @@ def _run_claimed_task_impl(
                 conversation_id=str(task.get("conversation_id") or ""),
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
-        status = _host_target_loop_task_status(loop_result.status)
+        host_recovery = _host_target_provider_recovery(
+            loop_result.status,
+            loop_result.reason,
+            safe_int(
+                (task.get("metadata") or {}).get(
+                    "model_call_transient_retry_count"
+                ),
+                default=0,
+            ),
+        )
+        host_provider_failure = dict(host_recovery["failure"])
+        host_transient_retry = bool(host_recovery["transient_retry"])
+        host_provider_paused = bool(host_recovery["provider_paused"])
+        status = (
+            "ready"
+            if host_transient_retry
+            else "deferred"
+            if host_provider_paused
+            else _host_target_loop_task_status(loop_result.status)
+        )
         next_action = {
             "finished": "host_target_loop_finished",
             "waiting_gate": "review_host_target_gate",
@@ -2171,6 +2215,10 @@ def _run_claimed_task_impl(
             "cancelled": "host_run_cancelled",
             "failed": "inspect_host_target_loop_failure",
         }.get(loop_result.status, "inspect_host_target_loop_failure")
+        if host_transient_retry:
+            next_action = "retry_after_transient_model_error"
+        elif host_provider_paused:
+            next_action = "resume_after_provider_recovery"
         summary = (
             f"Persistent Host target loop {loop_result.status}: "
             f"{loop_result.reason or 'terminal state reached'}. "
@@ -2178,6 +2226,12 @@ def _run_claimed_task_impl(
             f"obligations={len(loop_result.state.obligations)}, "
             f"evidence={len(loop_result.state.evidence_refs)}."
         )
+        if host_transient_retry or host_provider_paused:
+            summary = (
+                "Host target Agent paused after a transient model-provider failure; "
+                f"retryable={bool(host_provider_failure.get('retryable'))}, "
+                f"provider_retry_count={safe_int((task.get('metadata') or {}).get('model_call_transient_retry_count'), default=0) + 1}."
+            )
         # Persist the final audit turn while the lease/task are still writable.
         # The target-loop completion endpoint terminal-closes this task; doing
         # this in the opposite order made the final turn arrive against a
@@ -2199,12 +2253,24 @@ def _run_claimed_task_impl(
                 summary=summary,
                 next_action=next_action,
                 failure_attribution=(
-                    {"category": loop_result.reason or "host_target_loop_failed"}
+                    {
+                        "category": host_provider_failure.get(
+                            "category",
+                            "llm_provider_transient_error",
+                        ),
+                        "retryable": True,
+                        "failure_stage": "model_call",
+                        "blockers": (),
+                    }
+                    if host_transient_retry or host_provider_paused
+                    else {"category": loop_result.reason or "host_target_loop_failed"}
                     if status == "failed"
                     else {}
                 ),
                 repair_actions=(
-                    ("inspect_host_target_checkpoint",)
+                    ("retry_agent_worker_task",)
+                    if host_transient_retry or host_provider_paused
+                    else ("inspect_host_target_checkpoint",)
                     if status == "failed"
                     else ()
                 ),
@@ -2226,15 +2292,25 @@ def _run_claimed_task_impl(
                         open_obligation_ids(loop_result.state)
                     )[:64],
                     "host_target_model_usage": dict(loop_result.state.model_usage),
+                    "model_call_auto_retry": host_transient_retry,
+                    "model_call_provider_pause": host_provider_paused,
+                    "model_call_transient_retry_count": safe_int(
+                        (task.get("metadata") or {}).get(
+                            "model_call_transient_retry_count"
+                        ),
+                        default=0,
+                    )
+                    + (1 if host_transient_retry else 0),
                 },
             )
         except Exception as exc:  # noqa: BLE001 - completion remains authoritative.
             final_turn_error = exc
-        complete_host_target_session(
-            client=client,
-            task=task,
-            result=loop_result,
-        )
+        if not (host_transient_retry or host_provider_paused):
+            complete_host_target_session(
+                client=client,
+                task=task,
+                result=loop_result,
+            )
         if final_turn_error is not None:
             print(
                 "[worker] final host-target audit turn could not be recorded: "
@@ -3410,7 +3486,15 @@ def _run_claimed_task_impl(
                 (task.get("metadata") or {}).get("model_call_transient_retry_count"),
                 default=0,
             )
-            retryable_model_error = bool(model_failure["retryable"]) and transient_retry_count < 5
+            retryable_model_error = (
+                bool(model_failure["retryable"])
+                and bool(model_failure.get("auto_retry", True))
+                and transient_retry_count < 5
+            )
+            paused_model_error = (
+                bool(model_failure["retryable"])
+                and not bool(model_failure.get("auto_retry", True))
+            )
             _post_model_call_event(
                 client,
                 config,
@@ -3448,6 +3532,7 @@ def _run_claimed_task_impl(
                 "Check role model provider configuration, API key, base URL and fallback chain, then retry the task.",
             )
             retry_next_action = "retry_after_transient_model_error"
+            paused_next_action = "resume_after_provider_recovery"
             if model_failure["category"] == "tool_schema_invalid":
                 provider_repair = (
                     "The tool JSON Schema sent to the provider is invalid "
@@ -3469,11 +3554,19 @@ def _run_claimed_task_impl(
                     "role": "assistant",
                     "content": f"{provider_failure} {type(exc).__name__}: {safe_error}",
                 },
-                status="ready" if retryable_model_error else "failed",
+                status=(
+                    "ready"
+                    if retryable_model_error
+                    else "deferred"
+                    if paused_model_error
+                    else "failed"
+                ),
                 summary=provider_failure,
                 next_action=(
                     retry_next_action
                     if retryable_model_error
+                    else paused_next_action
+                    if paused_model_error
                     else "repair_model_provider_configuration"
                 ),
                 failure_attribution={
@@ -3485,7 +3578,11 @@ def _run_claimed_task_impl(
                     # A transient model failure requeues the task as ready;
                     # the claim boundary rejects tasks carrying blockers, so
                     # the audit category stays but the task must stay clear.
-                    "blockers": () if retryable_model_error else (model_failure["blocker"],),
+                    "blockers": (
+                        ()
+                        if retryable_model_error or paused_model_error
+                        else (model_failure["blocker"],)
+                    ),
                 },
                 repair_actions=model_failure["repair_actions"],
                 update_task=True,
@@ -3494,6 +3591,7 @@ def _run_claimed_task_impl(
                     "provider": provider_meta,
                     "runner_id": runner_id,
                     "model_call_auto_retry": retryable_model_error,
+                    "model_call_provider_pause": paused_model_error,
                     "model_call_transient_retry_count": transient_retry_count + 1,
                     "model_call_duration_ms": duration_ms,
                 },

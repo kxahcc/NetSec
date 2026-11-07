@@ -4928,10 +4928,11 @@ def _graph_worker_generation_wait_reason(
     """Whether Runtime still has claimable/running graph-materialized work.
 
     The task event stream is the shared projection used by both graph entry and
-    worker dispatch.  Terminal failures are excluded here on purpose: the next
-    graph advance must be allowed to read them and surface the failure instead
-    of parking forever.  Active and retryable states keep the graph out until
-    the worker reports a terminal boundary.
+    worker dispatch.  Only completed/cancelled release the graph generation.  A
+    failed, blocked or deferred worker is a pause, not authorization to advance:
+    r62 showed a failed Stage 1 provider call being followed by Stage 2 handoff.
+    A retry/resume successor supersedes the failed source and releases the graph
+    only after that successor completes.
     """
 
     statuses: dict[str, str] = {}
@@ -4960,7 +4961,17 @@ def _graph_worker_generation_wait_reason(
                 statuses[task_id] = str(update.get("status") or "").strip().lower()
         elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
             statuses[task_id] = str(payload.get("status") or "").strip().lower()
-    active = {"ready", "running", "leased", "claimed", "queued", "started", "deferred"}
+    active = {
+        "ready",
+        "running",
+        "leased",
+        "claimed",
+        "queued",
+        "started",
+        "deferred",
+        "blocked",
+        "failed",
+    }
     superseded: set[str] = set()
     for successor_id, status in statuses.items():
         if status != "completed":

@@ -249,6 +249,50 @@ def test_completed_resume_closes_the_entire_graph_generation_chain() -> None:
     assert _graph_worker_generation_wait_reason(store, "eng-1") == ""
 
 
+def test_failed_graph_worker_pauses_until_retry_successor_completes() -> None:
+    failed = SimpleNamespace(
+        event_type="agent_runtime.task_created",
+        payload={
+            "task": {
+                "task_id": "stage1",
+                "status": "failed",
+                "metadata": {"source": "agent_framework_service_handler"},
+            }
+        },
+    )
+    paused_store = SimpleNamespace(list_events=lambda _engagement_id: (failed,))
+    assert _graph_worker_generation_wait_reason(paused_store, "eng-1") == (
+        "runtime_worker_generation_active"
+    )
+
+    retry_success = (
+        failed,
+        SimpleNamespace(
+            event_type="agent_runtime.task_created",
+            payload={
+                "task": {
+                    "task_id": "stage1-retry",
+                    "status": "ready",
+                    "source_task_id": "stage1",
+                    "metadata": {
+                        "source": "agent_framework_service_handler",
+                        "branch_mode": "retry",
+                    },
+                }
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.task_updated",
+            payload={
+                "task_id": "stage1-retry",
+                "update": {"status": "completed"},
+            },
+        ),
+    )
+    recovered_store = SimpleNamespace(list_events=lambda _engagement_id: retry_success)
+    assert _graph_worker_generation_wait_reason(recovered_store, "eng-1") == ""
+
+
 def test_real_lanes_are_never_rewritten() -> None:
     tasks = (_task("task.knowledge.retriever.eng-1", status="ready", worker_kind="knowledge_retriever", agent_role="knowledge"),)
     (row,) = _reconcile_projection_lanes(tasks, engagement_terminal=True)

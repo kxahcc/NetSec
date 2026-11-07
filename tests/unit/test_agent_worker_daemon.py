@@ -1267,6 +1267,45 @@ def test_model_call_failure_classification_transient_and_provider() -> None:
     assert provider["blocker"] == "llm_provider_unavailable"
     assert provider["retryable"] is False
 
+    provider_5xx = _classify_model_call_failure(
+        RuntimeError(
+            "litellm.InternalServerError: InternalServerError: "
+            "DeepseekException - Internal Server Error"
+        )
+    )
+    assert provider_5xx["category"] == "llm_provider_transient_error"
+    assert provider_5xx["retryable"] is True
+    assert provider_5xx["auto_retry"] is False
+    assert transient["auto_retry"] is True
+
+
+def test_host_provider_5xx_pauses_run_instead_of_failing_it() -> None:
+    from netsec_control_plane.agent_worker_runner import _host_target_provider_recovery
+
+    outage = _host_target_provider_recovery(
+        "failed",
+        "host_target_loop_failed:InternalServerError: Internal Server Error",
+        0,
+    )
+    assert outage["provider_paused"] is True
+    assert outage["transient_retry"] is False
+
+    timeout = _host_target_provider_recovery(
+        "failed",
+        "host_target_loop_failed:TimeoutError: connection timed out",
+        0,
+    )
+    assert timeout["transient_retry"] is True
+    assert timeout["provider_paused"] is False
+
+    auth = _host_target_provider_recovery(
+        "failed",
+        "host_target_loop_failed:RuntimeError: LLM API HTTP 401 unauthorized",
+        0,
+    )
+    assert auth["transient_retry"] is False
+    assert auth["provider_paused"] is False
+
 
 def _runtime_config_path(max_tasks: int, max_parallel: int) -> str:
     handle = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8")
