@@ -175,6 +175,8 @@ class HostTargetSessionProjection(BaseModel):
     unresolved_durable_mutation_count: int = 0
     settlement_complete: bool = False
     settlement_debt_count: int = 0
+    evidence_count: int = 0
+    loaded_skill_count: int = 0
     hypotheses: tuple[HostTargetHypothesisProjection, ...] = Field(default_factory=tuple)
     obligations: tuple[HostTargetObligationProjection, ...] = Field(default_factory=tuple)
     evidence: tuple[HostTargetEvidenceProjection, ...] = Field(default_factory=tuple)
@@ -246,6 +248,7 @@ def build_host_target_session_projection(
         _evidence_timeline(event_rows, run_id=run_id),
         loop_state,
     )
+    loaded_skills = _loaded_skills(loop_state)
     experiments = _experiments(event_rows, run_id=run_id)
     subagents = _subagents(event_rows, run_id=run_id)
     budget = _budget(
@@ -319,6 +322,12 @@ def build_host_target_session_projection(
         ),
         settlement_complete=bool(settlement["complete"]),
         settlement_debt_count=int(settlement["debt_count"]),
+        evidence_count=len(
+            set(getattr(loop_state, "evidence_refs", ()) or ())
+        )
+        if loop_state is not None
+        else len(evidence),
+        loaded_skill_count=len(loaded_skills),
         hypotheses=_merge_hypotheses(
             _hypotheses(event_rows, run_id=run_id),
             loop_state,
@@ -327,7 +336,7 @@ def build_host_target_session_projection(
         evidence=evidence,
         experiments=experiments,
         subagents=subagents,
-        loaded_skills=_loaded_skills(loop_state),
+        loaded_skills=loaded_skills,
         budget=budget,
         gaps=gaps,
     )

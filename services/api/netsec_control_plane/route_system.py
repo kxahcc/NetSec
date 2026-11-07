@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
 import logging
 import sys
 import tracemalloc
@@ -184,6 +185,61 @@ def register_system_routes(
     # payload runs, so a burst of reconnecting tabs cannot start several.
     system_status_refresh_lock = threading.Lock()
     _cached_stage = _make_stage_cache()
+    system_status_cache_path = (
+        Path(active_settings.system_config_path).parent.parent
+        / "state"
+        / "system-status-cache.json"
+    )
+
+    def _load_persisted_system_status() -> dict[str, Any] | None:
+        try:
+            payload = json.loads(system_status_cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return None
+        if (
+            not isinstance(payload, dict)
+            or payload.get("schema_version") != "netsec.system_status/2"
+        ):
+            return None
+        return payload
+
+    def _persist_system_status(payload: dict[str, Any]) -> None:
+        if not model_cache_matches_settings:
+            return
+        try:
+            system_status_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = system_status_cache_path.with_suffix(".tmp")
+            temporary.write_text(
+                json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                encoding="utf-8",
+            )
+            temporary.chmod(0o600)
+            temporary.replace(system_status_cache_path)
+        except OSError:
+            _LOGGER.warning("system/status disk cache write failed", exc_info=True)
+
+    try:
+        model_cache_matches_settings = (
+            Path(active_model_config_store.config_path).resolve()
+            == Path(active_settings.model_config_path).resolve()
+        )
+    except (AttributeError, OSError, TypeError):
+        model_cache_matches_settings = False
+    persisted_status = (
+        _load_persisted_system_status()
+        if model_cache_matches_settings
+        else None
+    )
+    if persisted_status is not None:
+        # A status card may tolerate one refresh cycle of staleness; it must not
+        # make the first request after a control-plane restart scan the full
+        # knowledge/tool/MCP corpus. Serve the last durable reading immediately
+        # and let the existing stale-while-revalidate path refresh it.
+        with system_status_cache_lock:
+            system_status_cache["system-status"] = (
+                time.monotonic() - system_status_cache_max_age_seconds - 1.0,
+                persisted_status,
+            )
 
     def _refresh_system_status() -> None:
         try:
@@ -191,6 +247,7 @@ def register_system_routes(
         except Exception:  # noqa: BLE001 - a background refresh must never be fatal
             _LOGGER.warning("system/status background refresh failed", exc_info=True)
         else:
+            _persist_system_status(payload)
             with system_status_cache_lock:
                 system_status_cache["system-status"] = (time.monotonic(), payload)
         finally:
@@ -469,6 +526,7 @@ def register_system_routes(
                 return hit
             payload = await anyio.to_thread.run_sync(_build_system_status)
         with system_status_cache_lock:
+            _persist_system_status(payload)
             system_status_cache[cache_key] = (time.monotonic(), payload)
         return payload
 

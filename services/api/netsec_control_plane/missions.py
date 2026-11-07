@@ -640,6 +640,25 @@ def _runtime_loaded_skill_refs(events: tuple[AgentEvent, ...]) -> tuple[tuple[st
     asm: list[str] = []
     host: list[str] = []
     for event in events:
+        if event.event_type in {
+            "host.agent_turn.completed",
+            "host.tool_batch.completed",
+        }:
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            results = payload.get("recent_results") or payload.get("tool_actions") or ()
+            if isinstance(results, (list, tuple)):
+                for result in results:
+                    if not isinstance(result, dict) or str(result.get("tool_id") or "") != "skill_load":
+                        continue
+                    arguments = (
+                        result.get("request_arguments")
+                        if isinstance(result.get("request_arguments"), dict)
+                        else {}
+                    )
+                    name = str(arguments.get("name") or "").strip()
+                    if name and name not in host:
+                        host.append(name)
+            continue
         if event.event_type != "agent_runtime.tool_call_started":
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
@@ -832,7 +851,19 @@ def build_mission_control_projection(
                         )
                     )
                 ),
-                evidence_refs=_session_evidence_refs(run_sessions),
+                evidence_refs=tuple(
+                    dict.fromkeys(
+                        (
+                            *_session_evidence_refs(run_sessions),
+                            *_runtime_mission_evidence_refs(
+                                events,
+                                mission_id=mission_id,
+                                conversation_id=primary_conversation_id,
+                                run_ids={run_id},
+                            ),
+                        )
+                    )
+                ),
                 **_mission_report_projection_fields(
                     events,
                     engagement_id=engagement.engagement_id,
@@ -1709,6 +1740,35 @@ def _conversation_archived(events: tuple[AgentEvent, ...], conversation_id: str,
 
 def _session_evidence_refs(sessions: tuple[AgentRuntimeSession, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(ref for session in sessions for ref in session.evidence_refs))
+
+
+def _runtime_mission_evidence_refs(
+    events: tuple[AgentEvent, ...],
+    *,
+    mission_id: str,
+    conversation_id: str,
+    run_ids: set[str],
+) -> tuple[str, ...]:
+    """Union every target-session evidence reference for one Mission.
+
+    ``AgentRuntimeSession.evidence_refs`` is deliberately capped for lightweight
+    session rows. A completed Host mission with 232 evidence refs therefore
+    appeared as 64 in Mission detail. The full mission projection already holds
+    the event stream, so it can derive the exact set without another store read.
+    """
+
+    refs: dict[str, None] = {}
+    for event in events:
+        if not (
+            event.mission_id == mission_id
+            or event.conversation_id == conversation_id
+            or (event.run_id and event.run_id in run_ids)
+        ):
+            continue
+        for ref in event.evidence_refs:
+            if ref:
+                refs[str(ref)] = None
+    return tuple(refs)
 
 
 def _mission_report_projection_fields(

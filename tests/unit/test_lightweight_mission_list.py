@@ -9,7 +9,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.missions import build_lightweight_mission_list  # noqa: E402
+from netsec_control_plane.missions import (  # noqa: E402
+    _runtime_loaded_skill_refs,
+    _runtime_mission_evidence_refs,
+    build_lightweight_mission_list,
+)
 from netsec_v2_contracts import AgentEvent, MissionStatus, MissionType  # noqa: E402
 
 
@@ -179,3 +183,33 @@ def test_recon_is_completed_once_a_host_handoff_exists() -> None:
     host = next(item for item in missions if item.mission_type is MissionType.HOST_PENTEST)
     assert recon.status is MissionStatus.COMPLETED
     assert host.status is MissionStatus.BUDGET_EXHAUSTED
+
+
+def test_mission_runtime_counts_include_host_turn_projection() -> None:
+    event = SimpleNamespace(
+        event_type="host.agent_turn.completed",
+        mission_id="mission-host",
+        conversation_id="session.eng-light.host",
+        run_id="host-run",
+        payload={
+            "recent_results": [
+                {
+                    "tool_id": "skill_load",
+                    "request_arguments": {"name": "wstg-injection"},
+                }
+            ]
+        },
+        evidence_refs=["ev-1", "ev-2"],
+    )
+
+    asm_skills, host_skills = _runtime_loaded_skill_refs((event,))
+    evidence = _runtime_mission_evidence_refs(
+        (event,),
+        mission_id="mission-host",
+        conversation_id="session.eng-light.host",
+        run_ids={"host-run"},
+    )
+
+    assert asm_skills == ()
+    assert host_skills == ("wstg-injection",)
+    assert evidence == ("ev-1", "ev-2")

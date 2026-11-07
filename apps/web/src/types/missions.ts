@@ -274,6 +274,8 @@ export interface AgentRuntimeTargetSessionProjection {
   unresolved_durable_mutation_count: number;
   settlement_complete: boolean;
   settlement_debt_count: number;
+  evidence_count?: number;
+  loaded_skill_count?: number;
   hypotheses: AgentRuntimeTargetHypothesis[];
   obligations: AgentRuntimeTargetObligation[];
   evidence: AgentRuntimeTargetEvidence[];

@@ -438,13 +438,13 @@ function TargetSessionPanel({
       ) : null}
       <div className="summary-strip">
         <span>
-          {targetSession.evidence.length} {L("ui.targetEvidence")}
+          {targetSession.evidence_count || targetSession.evidence.length} {L("ui.targetEvidence")}
         </span>
         <span>
           {targetSession.subagents.length} {L("ui.activeSubagents")}
         </span>
         <span>
-          {targetSession.loaded_skills.length} {L("ui.loadedSkills")}
+          {targetSession.loaded_skill_count || targetSession.loaded_skills.length} {L("ui.loadedSkills")}
         </span>
         {targetSession.gaps.slice(0, 4).map((gap) => (
           <Badge key={gap} tone="warn">

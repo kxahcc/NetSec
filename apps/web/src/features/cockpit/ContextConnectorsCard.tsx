@@ -12,9 +12,19 @@ export function ContextConnectorsCard({ cockpit, modelConfigured, onOpenWorkspac
 }) {
   const { t } = useI18n();
   const knowledgeCount = cockpit?.context_connectors?.active_knowledge_source_count || 0;
-  const skillCount = cockpit?.context_connectors?.approved_skill_count || 0;
+  const targetLoadedSkillCount =
+    cockpit?.target_session?.loaded_skill_count ||
+    cockpit?.target_session?.loaded_skills?.length ||
+    0;
+  const skillCount = Math.max(
+    cockpit?.context_connectors?.approved_skill_count || 0,
+    targetLoadedSkillCount,
+  );
   const referenceCount = cockpit?.context_connectors?.retrieved_knowledge_ref_count || 0;
-  const loadedSkillCount = cockpit?.context_connectors?.loaded_skill_ref_count || 0;
+  const loadedSkillCount = Math.max(
+    cockpit?.context_connectors?.loaded_skill_ref_count || 0,
+    targetLoadedSkillCount,
+  );
   const sections = new Set(cockpit?.context_connectors?.context_sections || []);
   const modelRoute = modelConfigured
     ? modelRouteLabel(cockpit?.context_connectors?.model_route) || cockpit?.context_connectors?.model_route || "-"

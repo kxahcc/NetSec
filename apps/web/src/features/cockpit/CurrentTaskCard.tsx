@@ -122,8 +122,13 @@ export function CurrentTaskCard({
         L,
       )
     : L("settings.action.providerRouteMissing");
-  const evidenceCount = cockpit?.evidence_count || focusTask?.evidence_refs?.length || 0;
   const targetSession = cockpit?.target_session;
+  const evidenceCount =
+    targetSession?.evidence_count ||
+    targetSession?.evidence?.length ||
+    cockpit?.evidence_count ||
+    focusTask?.evidence_refs?.length ||
+    0;
   const activeStageIndex = journeyStageIndex(phase, true, true);
   const stages = [
     { label: L("generated.plan"), workspace: "cockpit" },
@@ -160,7 +165,7 @@ export function CurrentTaskCard({
                 <Badge tone={runtimeTaskTone(targetSession.status)}>{statusLabel(targetSession.status, L)}</Badge>
                 <span>{targetSession.open_obligation_count} {L("ui.openObligations")}</span>
                 <span>{targetSession.accepted_finding_count} {L("ui.acceptedFindings")}</span>
-                <span>{targetSession.evidence.length} {L("ui.targetEvidence")}</span>
+                <span>{targetSession.evidence_count || targetSession.evidence.length} {L("ui.targetEvidence")}</span>
                 <span>{targetSession.input_point_count} {L("ui.inputUnits")} · {targetSession.unreviewed_input_unit_count} {L("ui.unreviewedInputUnits")}</span>
                 <span>{targetSession.discovered_endpoint_count} {L("ui.surfaceEndpoints")} · {targetSession.unvisited_endpoint_count} {L("ui.unvisitedEndpoints")}</span>
                 {targetSession.unresolved_durable_mutation_count > 0 ? (

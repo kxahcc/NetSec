@@ -585,6 +585,9 @@ export function TaskCenterPage({
                   {activeProjectMissions.length ? (
                     activeProjectMissions.map((mission) => {
                       const selected = mission.mission_id === selectedMissionId;
+                      const displayMission = selected && missionDetail?.mission
+                        ? missionDetail.mission
+                        : mission;
                       const missionPending = selected
                         ? selectedMissionPendingRequests.length
                         : mission.status === "waiting_user"
@@ -618,9 +621,9 @@ export function TaskCenterPage({
                                 <Text type="secondary">{compact(missionProductObjective(mission, L), 180)}</Text>
                                 <Space size={14} wrap className="mission-card-meta">
                                   <Text type="secondary">{formatTime(mission.updated_at)}</Text>
-                                  <Text type="secondary">{L("generated.evidence.04705257", { value1: mission.evidence_refs.length })}</Text>
+                                  <Text type="secondary">{L("generated.evidence.04705257", { value1: displayMission.evidence_refs.length })}</Text>
                                   <Tooltip title={L("generated.loadedSkillsHint")}>
-                                    <Text type="secondary">{L("generated.loadedSkills", { value1: mission.skill_refs.length })}</Text>
+                                    <Text type="secondary">{L("generated.loadedSkills", { value1: displayMission.skill_refs.length })}</Text>
                                   </Tooltip>
                                   {missionPending ? <Text type="warning">{L("generated.awaitingReview", { value1: missionPending })}</Text> : null}
                                 </Space>

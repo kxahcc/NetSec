@@ -19623,14 +19623,6 @@ def _runtime_session_cockpit_response(
         active_knowledge_registry=runtime.active_knowledge_registry,
         active_skill_registry=runtime.active_skill_registry,
     )
-    navigation_targets = _runtime_session_navigation_targets(
-        engagement_id,
-        session=session,
-        focus_task=focus_task,
-        actions=action_candidates,
-        evidence_count=len(evidence_ids),
-        report_id=report_id,
-    )
     warnings = _runtime_session_cockpit_warnings(
         snapshot=snapshot,
         session=session,
@@ -19641,23 +19633,68 @@ def _runtime_session_cockpit_response(
         action_candidates=action_candidates,
         graph_run=graph_run,
     )
+    targeted_host_run_id = session.host_run_id
+    if not targeted_host_run_id:
+        child_host_missions = [
+            mission
+            for mission in projection.missions
+            if mission.mission_type == "host_pentest"
+            and mission.parent_mission_id == session.mission_id
+            and mission.host_run_ids
+        ]
+        child_host_missions.sort(key=lambda item: item.updated_at, reverse=True)
+        if child_host_missions:
+            targeted_host_run_id = child_host_missions[0].host_run_ids[0]
     target_session = None
-    if session.host_run_id:
+    if targeted_host_run_id:
         try:
             target_session = build_host_target_session_projection(
                 engagement_id,
                 runtime.active_store.get_host_run(
                     engagement_id,
-                    session.host_run_id,
+                    targeted_host_run_id,
                 ),
                 events,
                 target_loop_state=runtime.active_store.get_host_target_state(
                     engagement_id,
-                    session.host_run_id,
+                    targeted_host_run_id,
                 ),
             )
         except Exception:  # noqa: BLE001 - projection must not break the cockpit
             target_session = None
+    if target_session is not None:
+        evidence_ids = tuple(
+            dict.fromkeys(
+                (
+                    *evidence_ids,
+                    *(
+                        item.evidence_id
+                        for item in target_session.evidence
+                        if item.evidence_id
+                    ),
+                )
+            )
+        )
+        loaded_target_skill_count = len(target_session.loaded_skills)
+        if loaded_target_skill_count > context_connectors.loaded_skill_ref_count:
+            context_connectors = context_connectors.model_copy(
+                update={
+                    "loaded_skill_ref_count": loaded_target_skill_count,
+                    "context_sections": tuple(
+                        dict.fromkeys(
+                            (*context_connectors.context_sections, "skills", "evidence")
+                        )
+                    ),
+                }
+            )
+    navigation_targets = _runtime_session_navigation_targets(
+        engagement_id,
+        session=session,
+        focus_task=focus_task,
+        actions=action_candidates,
+        evidence_count=len(evidence_ids),
+        report_id=report_id,
+    )
     host_phase, phase_source = _cockpit_host_phase(
         engagement_id,
         session=session,

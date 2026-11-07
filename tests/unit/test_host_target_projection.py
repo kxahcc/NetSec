@@ -136,6 +136,7 @@ def test_target_session_uses_one_bounded_projection() -> None:
     assert projection.accepted_finding_count == 1
     assert projection.hypotheses[0].hypothesis_id == "hyp-sqli"
     assert projection.evidence[0].evidence_id == "ev_sqli"
+    assert projection.evidence_count == 1
     assert projection.evidence[0].artifact_uri == "artifacts/ev_sqli.json"
     assert projection.experiments[0].tool_call_count == 1
     assert projection.subagents[0].agent_id == "subagent_1"
@@ -169,6 +170,7 @@ def test_target_session_projects_loaded_equipment_without_transcript() -> None:
     )
 
     assert len(projection.loaded_skills) == 1
+    assert projection.loaded_skill_count == 1
     assert projection.loaded_skills[0].name == "file-upload-validation"
     assert projection.loaded_skills[0].loaded_at_turn == 3
     assert "long guidance" not in projection.model_dump_json()
