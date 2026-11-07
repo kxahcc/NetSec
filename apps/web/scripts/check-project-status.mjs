@@ -109,6 +109,28 @@ if (!fs.existsSync(taskCenterPath)) {
   }
 }
 
+const statusVocabularyPath = path.join(srcRoot, "components", "agent-conversation-labels.ts");
+if (!fs.existsSync(statusVocabularyPath)) {
+  failures.push("src/components/agent-conversation-labels.ts is missing");
+} else {
+  const source = fs.readFileSync(statusVocabularyPath, "utf8");
+  const start = source.indexOf("export function statusLabel(");
+  const end = start >= 0 ? source.indexOf("\nexport function ", start + 1) : -1;
+  const statusBody = start >= 0 ? source.slice(start, end >= 0 ? end : undefined) : "";
+  for (const status of [
+    "budget_exhausted",
+    "token_budget_exhausted",
+    "tool_budget_exhausted",
+    "engagement_uncached_budget_exhausted",
+  ]) {
+    if (!statusBody.includes(`${status}: L("generated.budgetExhausted")`)) {
+      failures.push(
+        `src/components/agent-conversation-labels.ts: statusLabel is missing localized ${status}`,
+      );
+    }
+  }
+}
+
 if (failures.length) {
   console.error(`project status check failed (${failures.length})`);
   for (const failure of failures) console.error(`- ${failure}`);
