@@ -337,6 +337,18 @@ def test_report_semantic_guard_rejects_paraphrased_scope_denials() -> None:
     assert any("不自行评级" in gap for gap in gaps)
 
 
+def test_remediation_can_name_a_candidate_without_poc() -> None:
+    gaps = app_module._report_semantic_gaps(
+        "## 修复建议汇总\n候选发现未提供 PoC，先补充证据再修复。\n",
+        confirmed_total=1,
+        has_operator_objective=False,
+        has_poc=True,
+        has_timeline=False,
+    )
+
+    assert not any("PoC" in gap for gap in gaps)
+
+
 def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
     dossier = _dossier(confirmed=1, candidates=1, observations=3)
     dossier["verified_findings"][0].update(

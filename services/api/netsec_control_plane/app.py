@@ -9249,6 +9249,14 @@ def _report_semantic_gaps(
     """Detect contradictions that section/count validation cannot see."""
 
     lowered = str(markdown or "").casefold()
+    # A remediation table may legitimately say that a *candidate* has no PoC;
+    # that is a section-local fact, not a denial of the confirmed findings'
+    # PoCs. Whole-report denials elsewhere still fail the guard.
+    lowered_for_poc = re.sub(
+        r"(?ms)^##\s*(?:修复建议汇总|Remediation Summary)\s*$.*?(?=^##\s+|\Z)",
+        "",
+        lowered,
+    )
     problems: list[str] = []
 
     def _matches(*patterns: str) -> bool:
@@ -9278,16 +9286,19 @@ def _report_semantic_gaps(
         r"task objective was (?:not provided|missing|empty)",
     ):
         problems.append("事实上下文已经包含 operator_objective，但报告声称任务目标缺失")
-    if has_poc and _matches(
-        r"(?:本报告|全文|报告正文|事实上下文)[^。；\n]{0,24}"
-        r"(?:未提供|没有|不包含|缺少)[^。；\n]{0,20}(?:poc|概念验证)",
-        r"(?:未提供|没有|无)[^。；\n]{0,24}(?:外部)?证明通道"
-        r"[^。；\n]{0,35}(?:不展示|不推断|没有|不含)[^。；\n]{0,16}"
-        r"(?:poc|概念验证|利用链)",
-        r"no poc was provided",
-        r"poc was (?:not provided|omitted|missing)",
-        r"(?:this report|the report|the factual context) (?:does not|did not) "
-        r"(?:provide|include|contain) (?:any )?poc",
+    if has_poc and any(
+        re.search(pattern, lowered_for_poc) is not None
+        for pattern in (
+            r"(?:本报告|全文|报告正文|事实上下文)[^。；\n]{0,24}"
+            r"(?:未提供|没有|不包含|缺少)[^。；\n]{0,20}(?:poc|概念验证)",
+            r"(?:未提供|没有|无)[^。；\n]{0,24}(?:外部)?证明通道"
+            r"[^。；\n]{0,35}(?:不展示|不推断|没有|不含)[^。；\n]{0,16}"
+            r"(?:poc|概念验证|利用链)",
+            r"no poc was provided",
+            r"poc was (?:not provided|omitted|missing)",
+            r"(?:this report|the report|the factual context) (?:does not|did not) "
+            r"(?:provide|include|contain) (?:any )?poc",
+        )
     ):
         problems.append("事实上下文已经包含已确认发现的 PoC 资料，但报告声称未提供 PoC")
     if has_timeline and _matches(
@@ -9814,9 +9825,17 @@ def _report_writer_full_markdown(
             semantic_gaps = _report_semantic_gaps(
                 body,
                 confirmed_total=confirmed_total,
-                has_operator_objective=has_operator_objective,
-                has_poc=has_poc,
-                has_timeline=has_timeline,
+                has_operator_objective=(
+                    has_operator_objective
+                    and label in {"执行摘要", "范围与授权", "测试方法与限制"}
+                ),
+                has_poc=(
+                    has_poc
+                    and label in {"执行摘要", "测试方法与限制"}
+                ),
+                has_timeline=(
+                    has_timeline and label == "测试方法与限制"
+                ),
             )
             if semantic_gaps:
                 # The whole-report guard runs after assembly. Validating each
