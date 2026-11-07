@@ -125,6 +125,34 @@ def test_planner_skill_and_knowledge_context_reaches_the_host_state() -> None:
     assert state.budget["context_guidance_skill_count"] == 1
     assert state.budget["context_guidance_knowledge_count"] == 1
 
+    host_target_worker._seed_host_target_context(
+        state,
+        {
+            "forced_skill_contents": [
+                {
+                    "name": "sql-injection-validation",
+                    "resource_uri": "netsec://skills/sql-injection-validation",
+                    "description": "Validate SQL injection.",
+                    "body": "Use paired requests and response differentials.",
+                }
+            ],
+            "knowledge_hits": [
+                {
+                    "title": "Boolean SQLi",
+                    "source_id": "knowledge.sqli",
+                    "chunk_id": "knowledge.sqli:1:def",
+                    "trust_level": "reviewed",
+                    "uri": "cas://raw/sha256/def",
+                    "text": "Compare true and false predicates in one session.",
+                }
+            ],
+        },
+    )
+
+    assert "sql-injection-validation" in state.loaded_skills
+    assert state.target_state["knowledge_hints"][0]["source_id"] == "knowledge.sqli"
+    assert state.budget["context_guidance_seed_fingerprint"].startswith("sha256:")
+
 
 def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
     tools = (

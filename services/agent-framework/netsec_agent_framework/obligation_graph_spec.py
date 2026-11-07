@@ -232,6 +232,15 @@ def _edges() -> tuple[AgentGraphEdge, ...]:
             condition="stage2_handoff_started",
             framework_target="langgraph_conditional_edge",
         ),
+        # The global graph is the Stage-1 session. Once recon has produced a
+        # handoff decision (or honestly found no handoff target), it must end;
+        # proving belongs to the separate Host target session.
+        AgentGraphEdge(
+            source=DECIDE,
+            target="END",
+            condition="stage1_recon_complete",
+            framework_target="langgraph_conditional_edge",
+        ),
         # Fan-out: one proof per selected obligation (LangGraph ``Send``).
         AgentGraphEdge(
             source=DECIDE,
@@ -391,10 +400,17 @@ def _stage2_handoff_started(state: Any) -> bool:
     )
 
 
+def _stage1_recon_complete(state: Any) -> bool:
+    """Whether the Stage-1 session has reached its handoff/no-handoff boundary."""
+
+    return bool(_state_metadata(state).get("stage1_recon_complete"))
+
+
 #: Condition name -> evaluation.  The spec declares the names; this table says what
 #: they mean, and both the compiled graph and the deterministic walk read it.
 OBLIGATION_CONDITIONS: dict[str, Any] = {
     "stage2_handoff_started": _stage2_handoff_started,
+    "stage1_recon_complete": _stage1_recon_complete,
     "obligations_remain_open": _obligations_remain_open,
     "verdict_incomplete_or_new_observations": _obligations_remain_open,
     "all_obligations_terminal": _all_obligations_terminal,

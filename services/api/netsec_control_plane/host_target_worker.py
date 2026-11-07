@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import threading
 import time
 import uuid
@@ -265,13 +266,56 @@ def _seed_host_target_context(
     both.  Copy only bounded excerpts; full bodies remain resource-addressable.
     """
 
-    if bool(state.budget.get("context_guidance_seeded")):
+    forced_skills = [
+        dict(item)
+        for item in (envelope.get("forced_skill_contents") or ())
+        if isinstance(item, Mapping) and str(item.get("name") or "").strip()
+    ]
+    knowledge_rows = [
+        dict(item)
+        for item in (envelope.get("knowledge_hits") or ())
+        if isinstance(item, Mapping)
+        and str(item.get("text") or item.get("summary") or "").strip()
+    ]
+    seed_material = {
+        "skills": [
+            {
+                "name": str(item.get("name") or "").strip(),
+                "path": str(item.get("path") or item.get("resource_uri") or ""),
+                "body": str(
+                    item.get("body") or item.get("guidance") or ""
+                )[:1800],
+            }
+            for item in forced_skills
+        ],
+        "knowledge": [
+            {
+                "source_id": str(item.get("source_id") or ""),
+                "chunk_id": str(item.get("chunk_id") or ""),
+                "text": str(item.get("text") or item.get("summary") or "")[:700],
+            }
+            for item in knowledge_rows
+        ],
+    }
+    seed_fingerprint = (
+        "sha256:"
+        + hashlib.sha256(
+            json.dumps(
+                seed_material,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+    )
+    if str(state.budget.get("context_guidance_seed_fingerprint") or "") == seed_fingerprint:
         return
-    for raw in envelope.get("forced_skill_contents") or ():
-        if not isinstance(raw, Mapping):
-            continue
+    for raw in forced_skills:
         name = str(raw.get("name") or "").strip()
-        if not name:
+        if not name or (
+            len(state.loaded_skills) >= 4
+            and name not in state.loaded_skills
+        ):
             continue
         body = str(raw.get("body") or raw.get("guidance") or "").strip()
         state.loaded_skills[name] = {
@@ -281,12 +325,8 @@ def _seed_host_target_context(
             "guidance": body[:1_800],
             "loaded_by": "context_planner",
         }
-        if len(state.loaded_skills) >= 4:
-            break
     knowledge_hints: list[dict[str, Any]] = []
-    for raw in envelope.get("knowledge_hits") or ():
-        if not isinstance(raw, Mapping):
-            continue
+    for raw in knowledge_rows:
         citation = raw.get("citation") if isinstance(raw.get("citation"), Mapping) else {}
         text = str(raw.get("text") or raw.get("summary") or "").strip()
         if not text:
@@ -309,6 +349,7 @@ def _seed_host_target_context(
             "knowledge_hints": knowledge_hints,
         }
     state.budget["context_guidance_seeded"] = True
+    state.budget["context_guidance_seed_fingerprint"] = seed_fingerprint
     state.budget["context_guidance_skill_count"] = len(state.loaded_skills)
     state.budget["context_guidance_knowledge_count"] = len(knowledge_hints)
 

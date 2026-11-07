@@ -2759,6 +2759,152 @@ def _with_obligation_roles(
             }
             return result.model_copy(update={"state_patch": state_patch})
         if role == "decide":
+            risk_mode = str((global_state.metadata or {}).get("risk_mode") or "").strip().lower()
+            list_host_runs = getattr(store, "list_host_runs", None)
+            host_runs = (
+                tuple(list_host_runs(engagement_id))
+                if callable(list_host_runs)
+                else ()
+            )
+            eligible_ids, selection_source = _stage2_eligible_selection(
+                store,
+                engagement_id,
+                global_state,
+            )
+            stage1_status, stage1_next_action = _stage1_completion(global_state)
+            at_stage1_boundary = bool(
+                not host_runs
+                and (
+                    global_state.candidate_asset_ids
+                    or global_state.approved_asset_ids
+                    or global_state.web_assessment_id
+                )
+                and stage1_status
+                in {"waiting_user", "blocked", "handoff_ready", "completed_without_handoff"}
+            )
+            if at_stage1_boundary:
+                # The global graph is the Stage-1 session. Its decide role selects
+                # and hands off targets; it does not prove vulnerability
+                # obligations. Host owns all proof/verify work in a separate
+                # persistent session. This also keeps manual_review from silently
+                # falling through to prove while the operator has not selected a
+                # target.
+                _append_stage1_summary_event(
+                    store,
+                    engagement_id,
+                    global_state=global_state,
+                    status=stage1_status,
+                    next_action=stage1_next_action,
+                    actor=actor,
+                )
+                boundary_metadata = {
+                    "stage1_handoff": {
+                        "status": stage1_status,
+                        "next_action": stage1_next_action,
+                        "requires_user_selection": (
+                            stage1_status == "handoff_ready"
+                            and risk_mode != "open_mode"
+                        ),
+                        "eligible_asset_ids": list(eligible_ids),
+                        "selection_source": selection_source,
+                    },
+                    "stage1_recon_complete": stage1_status
+                    in {"handoff_ready", "completed_without_handoff"},
+                }
+                boundary_metrics = {
+                    "stage1_completion_status": stage1_status,
+                    "stage1_handoff_ready": stage1_status == "handoff_ready",
+                    "stage1_eligible_target_count": len(eligible_ids),
+                }
+                if stage1_status == "handoff_ready" and risk_mode == "open_mode" and eligible_ids:
+                    # In open mode the model's obligation batch is the target
+                    # preference. Ask once at the boundary, then hand off; never
+                    # prove Stage-1 obligations in the global graph.
+                    previous_batch = (global_state.metadata or {}).get("obligation_batch")
+                    patch = decide_patch(
+                        ledger,
+                        model_hook=model_hook,
+                        previous_batch=(
+                            previous_batch
+                            if isinstance(previous_batch, Mapping)
+                            else None
+                        ),
+                    )
+                    batch_metadata = (
+                        patch.get("metadata")
+                        if isinstance(patch.get("metadata"), dict)
+                        else {}
+                    )
+                    handoff_state = global_state.model_copy(
+                        update={
+                            "metadata": {
+                                **(global_state.metadata or {}),
+                                **batch_metadata,
+                            }
+                        }
+                    )
+                    handoff_result = caller(call, handoff_state)
+                    handoff_patch = dict(
+                        getattr(handoff_result, "state_patch", None) or {}
+                    )
+                    handoff_patch["metadata"] = {
+                        **(handoff_patch.get("metadata") or {}),
+                        **batch_metadata,
+                        **boundary_metadata,
+                    }
+                    if handoff_patch.get("host_run_ids"):
+                        handoff_patch["metadata"]["stage2_handoff"] = {
+                            "started": True,
+                            "selected_target_ids": list(
+                                handoff_patch.get("selected_target_ids") or ()
+                            ),
+                            "host_run_ids": list(
+                                handoff_patch.get("host_run_ids") or ()
+                            ),
+                        }
+                    handoff_patch["metrics"] = {
+                        **dict(getattr(handoff_result, "metrics", None) or {}),
+                        **boundary_metrics,
+                    }
+                    return handoff_result.model_copy(update={"state_patch": handoff_patch})
+                if stage1_status == "completed_without_handoff":
+                    return AgentGraphServiceResult(
+                        node_id=str(getattr(call, "node_id", "") or "decide"),
+                        status="completed",
+                        state_patch={
+                            "metadata": boundary_metadata,
+                            "metrics": boundary_metrics,
+                            "next_action": stage1_next_action,
+                        },
+                        notes=("Stage 1 completed without a Stage-2 handoff target.",),
+                    )
+                if stage1_status == "handoff_ready":
+                    return AgentGraphServiceResult(
+                        node_id=str(getattr(call, "node_id", "") or "decide"),
+                        status="deferred",
+                        blockers=("stage1_target_selection_required",),
+                        state_patch={
+                            "metadata": boundary_metadata,
+                            "metrics": boundary_metrics,
+                            "next_action": stage1_next_action,
+                        },
+                        repair_actions=("review_stage1_coverage",),
+                        notes=(
+                            "Stage 1 is ready for handoff; manual_review mode waits for "
+                            "an explicit operator target selection.",
+                        ),
+                    )
+                return AgentGraphServiceResult(
+                    node_id=str(getattr(call, "node_id", "") or "decide"),
+                    status="deferred" if stage1_status == "waiting_user" else "blocked",
+                    blockers=(f"stage1_{stage1_status}",),
+                    state_patch={
+                        "metadata": boundary_metadata,
+                        "metrics": boundary_metrics,
+                        "next_action": stage1_next_action,
+                    },
+                    notes=(stage1_next_action,),
+                )
             # The batch this run already recorded, so an unchanged open set does not buy
             # another model call: the model owns the order, and the same question asked
             # again is not a second opinion.  Measured on the sixth acceptance run: after
@@ -2779,10 +2925,9 @@ def _with_obligation_roles(
                     }
                 }
             )
-            risk_mode = str((global_state.metadata or {}).get("risk_mode") or "").strip().lower()
             if (
                 risk_mode == "open_mode"
-                and not store.list_host_runs(engagement_id)
+                and not host_runs
                 and _stage2_eligible_selection(store, engagement_id, handoff_state)[0]
             ):
                 # Stage 1's decide is the two-stage boundary.  Letting the
