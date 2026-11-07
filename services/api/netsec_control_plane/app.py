@@ -9249,52 +9249,53 @@ def _report_semantic_gaps(
 
     lowered = str(markdown or "").casefold()
     problems: list[str] = []
-    if confirmed_total > 0 and any(
-        phrase in lowered
-        for phrase in (
-            "未包含已确认结论",
-            "没有已确认结论",
-            "无已确认结论",
-            "确认结论数为 0",
-            "确认结论数为0",
-            "no confirmed finding",
-            "no confirmed conclusion",
-            "zero confirmed",
-        )
-    ):
+
+    def _matches(*patterns: str) -> bool:
+        return any(re.search(pattern, lowered) is not None for pattern in patterns)
+
+    confirmed_negated = _matches(
+        r"(?:未|没有|无|不包含|未包含|不声明|不存在)[^。；\n]{0,32}"
+        r"(?:已确认|确认的)[^。；\n]{0,20}(?:漏洞|结论|发现|结果|finding|conclusion)",
+        r"(?:已确认|确认的)[^。；\n]{0,20}(?:漏洞|结论|发现|结果)"
+        r"[^。；\n]{0,20}(?:为0|为零|不存在|没有|无)",
+        r"(?:本节|本范围|本报告)[^。；\n]{0,32}"
+        r"(?:不声明|不包含|没有|未提供|不存在)[^。；\n]{0,24}"
+        r"(?:确认结果|确认结论|已确认|漏洞发现)",
+        r"no confirmed (?:finding|conclusion|vulnerabilit)",
+        r"zero confirmed (?:finding|conclusion|vulnerabilit)",
+    )
+    if confirmed_total > 0 and confirmed_negated:
         problems.append(
             f"事实上下文包含 {confirmed_total} 条已确认发现，但报告正文声称零确认或没有确认结论"
         )
-    if has_operator_objective and any(
-        phrase in lowered
-        for phrase in (
-            "未提供单独的任务目标",
-            "未提供任务目标说明",
-            "no task objective was provided",
-            "task objective was not provided",
-        )
+    if has_operator_objective and _matches(
+        r"(?:未|没有|无)[^。；\n]{0,24}(?:任务目标|测试目标|operator objective)",
+        r"(?:任务目标|测试目标)[^。；\n]{0,20}(?:为空|缺失|未提供|不存在)",
+        r"no task objective was provided",
+        r"task objective was (?:not provided|missing|empty)",
     ):
         problems.append("事实上下文已经包含 operator_objective，但报告声称任务目标缺失")
-    if has_poc and any(
-        phrase in lowered
-        for phrase in (
-            "未提供 poc",
-            "未提供poc",
-            "no poc was provided",
-            "poc was not provided",
-        )
+    if has_poc and _matches(
+        r"(?:未|没有|无)[^。；\n]{0,20}(?:poc|概念验证)",
+        r"(?:本报告|本文|本次|报告正文|事实上下文)[^。；\n]{0,50}"
+        r"(?:不|未|没有|无)[^。；\n]{0,16}(?:展示|提供|包含|记录)"
+        r"[^。；\n]{0,20}(?:poc|概念验证|利用链)",
+        r"no poc was provided",
+        r"poc was (?:not provided|omitted|missing)",
+        r"(?:do not|does not|no longer) (?:show|provide|include) (?:the )?poc",
     ):
         problems.append("事实上下文已经包含已确认发现的 PoC 资料，但报告声称未提供 PoC")
-    if has_timeline and any(
-        phrase in lowered
-        for phrase in (
-            "未提供时间线",
-            "未提供执行时间线",
-            "timeline was not provided",
-            "no timeline was provided",
-        )
+    if has_timeline and _matches(
+        r"(?:未|没有|无)[^。；\n]{0,20}(?:执行)?时间线",
+        r"timeline was not provided",
+        r"no timeline was provided",
     ):
         problems.append("事实上下文已经包含执行时间线，但报告声称时间线缺失")
+    if _matches(
+        r"(?:本报告|报告|本文|报告正文)[^。；\n]{0,24}"
+        r"(?:不|未)[^。；\n]{0,12}(?:自行)?(?:赋值|评分|评级|评定)"
+    ) and _matches(r"cvss\s*3\.1", r"风险等级"):
+        problems.append("报告自行给出了风险/CVSS 字段，却又声称报告不自行评级")
     return tuple(problems)
 
 
@@ -9421,7 +9422,9 @@ def _report_writer_full_markdown(
             "必须写明本报告的范围（“项目范围”还是“这一任务的单任务范围”），并说明确认级结论属于哪个范围；"
             f"事实上下文已经给出 operator_objective 和 {confirmed_total} 条已确认发现。若 confirmed_total 大于 0，"
             "必须明确写出这些确认结论属于本项目范围，绝不能写成“未提供任务目标”或“本范围没有已确认结论”；"
-            "只有 confirmed_total 为 0 时才可写“本范围内没有已确认结论”。\n\n"
+            "也不得用“背景信息未包含确认结论”“本节不声明确认结果”“未展示 PoC”等同义改写否认"
+            "事实上下文已经给出的目标、确认发现或 PoC；只有 confirmed_total 为 0 时才可写"
+            "“本范围内没有已确认结论”。\n\n"
             "### 攻击面观测章节要求\n"
             f"事实上下文中共有 {observation_total} 条攻击面观测（technology fingerprint、接口/目录存在性等）。"
             "这一节**必须逐条写入**（表格：观测 | 类别 | 目标 | 参数 | 说明 | 下一步），"
@@ -9486,8 +9489,10 @@ def _report_writer_full_markdown(
                 "State whether this report covers the project scope or a single mission scope, and where the "
                 f"confirmed conclusions live. The factual context supplies operator_objective and {confirmed_total} "
                 "confirmed finding(s). When confirmed_total is greater than zero, never say the objective or "
-                "confirmed conclusions were not provided; only a zero-confirmed report may state that this scope "
-                "has no confirmed conclusion.\n\n"
+                "confirmed conclusions were not provided. Do not use paraphrases such as 'the background "
+                "contains no confirmed conclusions', 'this section declares no confirmations', or 'the PoC is "
+                "not shown' to deny supplied facts. Only a zero-confirmed report may state that this scope has "
+                "no confirmed conclusion.\n\n"
                 "### Attack-Surface Observations requirements\n"
                 f"The factual context contains {observation_total} attack-surface observation(s) "
                 "(technology fingerprints, interface/directory existence, and so on). "

@@ -514,12 +514,19 @@ def _model_report_fields(value: Any) -> dict[str, Any]:
         "poc",
         "repro",
         "remediation",
+        "target",
+        "method",
+        "param",
+        "parameter",
     )
-    return {
+    fields = {
         key: value.get(key)
         for key in allowed
         if value.get(key) not in (None, "", [], {})
     }
+    if "param" not in fields and "parameter" in fields:
+        fields["param"] = fields["parameter"]
+    return fields
 
 
 def _host_obligation_report_fields(
@@ -531,6 +538,17 @@ def _host_obligation_report_fields(
     indexed: dict[str, dict[str, Any]] = {}
     for row in obligations:
         fields = _model_report_fields(row.get("report_fields"))
+        # The accepted obligation itself carries the target-bound identity the
+        # Host model used. ``report_fields`` historically did not repeat those
+        # columns, which made verified findings render with an empty method and
+        # parameter even though the obligation row had both. Keep identity
+        # separate from authored prose and fill it from the producer's row.
+        for key in ("target", "method", "param", "category"):
+            value = row.get(key)
+            if key == "param" and not str(value or "").strip():
+                value = row.get("parameter")
+            if str(value or "").strip():
+                fields.setdefault(key, value)
         if not fields:
             continue
         for identity in (

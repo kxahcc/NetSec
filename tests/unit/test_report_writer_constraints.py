@@ -314,6 +314,29 @@ def test_confirmed_report_cannot_also_claim_there_are_no_confirmed_findings() ->
     assert provider.calls == 3
 
 
+def test_report_semantic_guard_rejects_paraphrased_scope_denials() -> None:
+    gaps = app_module._report_semantic_gaps(
+        (
+            "## 范围与授权\n"
+            "单任务目标与补充说明均为空，未提供更细粒度的任务级范围描述。\n"
+            "所提供的背景信息中未包含已确认的漏洞结论，因此本节不声明任何确认结果。\n"
+            "## 测试方法与限制\n"
+            "本次未提供证明通道，故不展示或推断 PoC、利用链及超出记录的影响。\n"
+            "事实中亦未提供风险评级或 CVSS 依据，报告不自行赋值。\n"
+            "CVSS 3.1：8.8；风险等级：高。\n"
+        ),
+        confirmed_total=9,
+        has_operator_objective=True,
+        has_poc=True,
+        has_timeline=True,
+    )
+
+    assert any("零确认" in gap for gap in gaps)
+    assert any("任务目标" in gap for gap in gaps)
+    assert any("PoC" in gap for gap in gaps)
+    assert any("不自行评级" in gap for gap in gaps)
+
+
 def test_writer_model_usage_reaches_the_engagement_ledger() -> None:
     class _UsageProvider:
         def chat(self, messages, temperature=0.1):  # noqa: ANN001 - mirrors the provider API

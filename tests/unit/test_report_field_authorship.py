@@ -97,6 +97,9 @@ def test_host_obligation_report_fields_survive_into_the_finding_row() -> None:
                     "id": "obligation:hyp-1",
                     "source_hypothesis_id": "hyp-1",
                     "status": "accepted",
+                    "target": "http://target/item",
+                    "method": "POST",
+                    "parameter": "item",
                     "report_fields": {
                         "title": "SQL injection in id",
                         "description": "A boolean differential proves the input reaches SQL.",
@@ -135,6 +138,8 @@ def test_host_obligation_report_fields_survive_into_the_finding_row() -> None:
     assert published["impact"].startswith("Authenticated users")
     assert published["poc"] == "GET /item?id=1%27 HTTP/1.1"
     assert published["remediation"] == "Use parameterized queries."
+    assert published["method"] == "POST"
+    assert published["param"] == "item"
 
 
 def test_protocol_detail_does_not_erase_the_models_description() -> None:
