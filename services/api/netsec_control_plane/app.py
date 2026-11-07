@@ -9271,23 +9271,29 @@ def _report_semantic_gaps(
         )
     if has_operator_objective and _matches(
         r"(?:未|没有|无)[^。；\n]{0,24}(?:任务目标|测试目标|operator objective)",
-        r"(?:任务目标|测试目标)[^。；\n]{0,20}(?:为空|缺失|未提供|不存在)",
+        r"(?<!单)(?:任务目标|测试目标)[^。；\n]{0,20}(?:为空|缺失|未提供|不存在)",
+        r"(?:项目目标|项目任务目标|operator objective)[^。；\n]{0,24}"
+        r"(?:为空|缺失|未提供|不存在|没有)",
         r"no task objective was provided",
         r"task objective was (?:not provided|missing|empty)",
     ):
         problems.append("事实上下文已经包含 operator_objective，但报告声称任务目标缺失")
     if has_poc and _matches(
-        r"(?:未|没有|无)[^。；\n]{0,20}(?:poc|概念验证)",
-        r"(?:本报告|本文|本次|报告正文|事实上下文)[^。；\n]{0,50}"
-        r"(?:不|未|没有|无)[^。；\n]{0,16}(?:展示|提供|包含|记录)"
-        r"[^。；\n]{0,20}(?:poc|概念验证|利用链)",
+        r"(?:本报告|全文|报告正文|事实上下文)[^。；\n]{0,24}"
+        r"(?:未提供|没有|不包含|缺少)[^。；\n]{0,20}(?:poc|概念验证)",
+        r"(?:未提供|没有|无)[^。；\n]{0,24}(?:外部)?证明通道"
+        r"[^。；\n]{0,35}(?:不展示|不推断|没有|不含)[^。；\n]{0,16}"
+        r"(?:poc|概念验证|利用链)",
         r"no poc was provided",
         r"poc was (?:not provided|omitted|missing)",
-        r"(?:do not|does not|no longer) (?:show|provide|include) (?:the )?poc",
+        r"(?:this report|the report|the factual context) (?:does not|did not) "
+        r"(?:provide|include|contain) (?:any )?poc",
     ):
         problems.append("事实上下文已经包含已确认发现的 PoC 资料，但报告声称未提供 PoC")
     if has_timeline and _matches(
-        r"(?:未|没有|无)[^。；\n]{0,20}(?:执行)?时间线",
+        r"(?:项目|全局|本报告|报告正文|本次评估)[^。；\n]{0,24}"
+        r"(?:未提供|没有|缺少|不包含)[^。；\n]{0,20}(?:执行)?时间线",
+        r"未提供(?:执行)?时间线",
         r"timeline was not provided",
         r"no timeline was provided",
     ):
@@ -9368,7 +9374,7 @@ class _ReportWriterOutputExhausted(RuntimeError):
 
 
 REPORT_WRITER_COMPONENT_OUTPUT_TOKENS = 12288
-REPORT_WRITER_CONFIRMED_FINDING_BATCH = 1
+REPORT_WRITER_CONFIRMED_FINDING_BATCH = 3
 REPORT_WRITER_CANDIDATE_FINDING_BATCH = 4
 
 
@@ -10070,7 +10076,7 @@ def _report_writer_full_markdown(
             # fields; the model then correctly said it had no confirmed facts,
             # and the global guard (also correctly) rejected the assembly.
             results_truth_brief = {
-                "任务目标": str(
+                "项目任务目标": str(
                     (readable.get("授权范围") or {}).get("任务目标") or ""
                 ),
                 "确认发现数": confirmed_total,
@@ -10082,7 +10088,11 @@ def _report_writer_full_markdown(
                     }
                     for row in summary_confirmed
                 ],
-                "PoC可用": any(str(row.get("PoC") or "").strip() for row in confirmed_rows),
+                "PoC状态": (
+                    "已提供已确认发现的 PoC 资料"
+                    if any(str(row.get("PoC") or "").strip() for row in confirmed_rows)
+                    else "未提供已确认发现的 PoC 资料"
+                ),
                 "执行时间线": readable.get("执行时间线") or [],
             }
             sections: list[tuple[str, str, dict[str, Any]]] = [
@@ -10122,25 +10132,14 @@ def _report_writer_full_markdown(
                 (
                     "范围与授权",
                     "准确说明项目范围或单任务范围、授权边界和确认结论所属范围。",
-                    {
-                        **results_truth_brief,
-                        **{
-                            key: readable.get(key)
-                            for key in ("项目名", "目标", "授权范围", "证明通道")
-                        },
-                    },
+                    {key: readable.get(key) for key in ("项目名", "目标", "授权范围", "证明通道")},
                 ),
                 (
                     "测试方法与限制",
                     "概括侦察、交接、Host 验证、证据判定与报告流程；如实保留未结、跳过、失败和未测试范围。",
                     {
-                        **results_truth_brief,
-                        **{
-                            key: readable.get(key)
-                            for key in (
-                                "项目名", "目标", "证明通道", "工作台状态", "执行时间线"
-                            )
-                        },
+                        key: readable.get(key)
+                        for key in ("项目名", "目标", "证明通道", "工作台状态")
                     },
                 ),
                 (
@@ -10162,6 +10161,19 @@ def _report_writer_full_markdown(
                         ],
                     },
                 ),
+            ]
+            # Every narrative producer is checked against the whole document,
+            # so every producer receives the same project-level truth brief.
+            # Giving those facts only to two sections let another section make
+            # a globally contradictory statement that the whole-report guard
+            # correctly rejected.
+            sections = [
+                (
+                    name,
+                    instructions,
+                    {**results_truth_brief, **facts},
+                )
+                for name, instructions, facts in sections
             ]
             bodies = dict(
                 _parallel_ordered(

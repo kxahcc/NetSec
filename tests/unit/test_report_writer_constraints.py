@@ -318,7 +318,7 @@ def test_report_semantic_guard_rejects_paraphrased_scope_denials() -> None:
     gaps = app_module._report_semantic_gaps(
         (
             "## 范围与授权\n"
-            "单任务目标与补充说明均为空，未提供更细粒度的任务级范围描述。\n"
+            "项目任务目标未提供；单任务补充说明为空，未提供更细粒度的任务级范围描述。\n"
             "所提供的背景信息中未包含已确认的漏洞结论，因此本节不声明任何确认结果。\n"
             "## 测试方法与限制\n"
             "本次未提供证明通道，故不展示或推断 PoC、利用链及超出记录的影响。\n"
@@ -357,11 +357,11 @@ def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
     _report_writer_full_markdown(provider, dossier, "results", "zh-CN")
 
     prompts = [str(call[-1].get("content") or "") for call in provider.calls]
-    for section in ("范围与授权", "测试方法与限制"):
+    for section in ("执行摘要", "范围与授权", "测试方法与限制", "判定反馈", "修复建议汇总"):
         prompt = next(prompt for prompt in prompts if f"只完成报告的“{section}”部分" in prompt)
-        assert "任务目标" in prompt
+        assert "项目任务目标" in prompt
         assert "确认发现数" in prompt
-        assert "PoC可用" in prompt
+        assert "PoC状态" in prompt
         assert "执行时间线" in prompt
 
 
@@ -498,11 +498,11 @@ def test_large_report_is_composed_from_bounded_section_and_row_calls() -> None:
 
     assert "<!-- coverage: confirmed=3 candidate=12 -->" in markdown
     assert markdown.count("#### ") == 15
-    # five narrative sections, three one-finding confirmed batches, and three
+    # five narrative sections, one three-finding confirmed batch, and three
     # candidate batches.
     # Structured observations are projected from recorded facts without a
     # model round trip.
-    assert len(provider.calls) == 11
+    assert len(provider.calls) == 9
 
 
 def test_confirmed_finding_rejects_risk_label_in_cvss_vector_slot() -> None:
