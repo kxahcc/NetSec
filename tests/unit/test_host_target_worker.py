@@ -55,6 +55,39 @@ def test_host_judgement_rows_use_canonical_observation_source() -> None:
     assert rows[0]["information_source"] == "observation"
 
 
+def test_objective_coverage_obligation_cannot_be_relabelled_as_a_finding() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-objective-kind",
+        host_run_id="host-objective-kind",
+        target="http://target.test/",
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_class": "target_review",
+                "claim_kind": "coverage",
+                "claim": "Review the target context.",
+                "target": "http://target.test/",
+                "status": "accepted",
+            }
+        },
+        last_judge_feedback=[
+            {
+                "obligation_id": "obligation:objective:target_review",
+                "status": "accepted",
+                "claim_class": "info_disclosure",
+                "claim_kind": "finding",
+                "evidence_refs": ["ev-review"],
+                "reason": "review complete",
+            }
+        ],
+    )
+
+    row = _host_judgement_rows(state)[0]
+
+    assert row["class"] == "target_review"
+    assert row["claim_kind"] == "coverage"
+
+
 def test_planner_skill_and_knowledge_context_reaches_the_host_state() -> None:
     state = HostTargetLoopState(
         engagement_id="eng-context-seed",

@@ -618,11 +618,21 @@ def _host_judgement_rows(
         ).strip()
         if not status:
             continue
+        objective_coverage = obligation_id.startswith("obligation:objective:")
         claim_class = str(
-            verdict.get("class")
-            or verdict.get("category")
-            or obligation.get("claim_class")
-            or obligation.get("class")
+            (
+                obligation.get("claim_class")
+                or obligation.get("class")
+                or verdict.get("class")
+                or verdict.get("category")
+            )
+            if objective_coverage
+            else (
+                verdict.get("class")
+                or verdict.get("category")
+                or obligation.get("claim_class")
+                or obligation.get("class")
+            )
             or ""
         ).strip()
         evidence_refs = _string_values(
@@ -705,10 +715,14 @@ def _host_judgement_rows(
             "evidence_shapes": evidence_shapes,
             "missing": missing,
             "reason": str(verdict.get("reason") or ""),
-            "claim_kind": str(
-                verdict.get("claim_kind")
-                or obligation.get("claim_kind")
-                or "finding"
+            "claim_kind": (
+                "coverage"
+                if objective_coverage
+                else str(
+                    verdict.get("claim_kind")
+                    or obligation.get("claim_kind")
+                    or "finding"
+                )
             ),
             "decided_by": "host_evidence_judge",
             # Host Judge claims are target observations.  A private

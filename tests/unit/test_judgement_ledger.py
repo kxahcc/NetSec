@@ -30,6 +30,7 @@ from netsec_control_plane.judgement_ledger import (
     STATUS_NEEDS_EVIDENCE,
     STATUS_NOT_ATTEMPTED,
     STATUS_REFUTED,
+    infer_claim_kind,
     ledger_from_events,
     summarize,
 )
@@ -42,6 +43,16 @@ class _Event:
         self.event_type = event_type
         self.payload = payload
         self.created_at = created_at
+
+
+def test_target_review_identity_remains_coverage_even_if_verdict_says_finding() -> None:
+    assert infer_claim_kind(
+        {
+            "claim_id": "obligation:objective:target_review",
+            "claim_kind": "finding",
+            "class": "info_disclosure",
+        }
+    ) == "coverage"
 
 
 def test_persistent_host_target_judgements_enter_the_single_ledger() -> None:

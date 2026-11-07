@@ -562,6 +562,17 @@ def infer_claim_kind(
     and the class travels with it.
     """
 
+    claim_identity = str(
+        item.get("claim_id")
+        or item.get("channel_id")
+        or item.get("id")
+        or ""
+    ).strip().lower()
+    if claim_identity.endswith(":target_review"):
+        # ``target_review`` is the coverage container that proves the Agent
+        # reviewed the target.  It may cite a concrete disclosure as its reason,
+        # but it is not itself a second finding and must not be counted as one.
+        return CLAIM_KIND_COVERAGE
     explicit = str(item.get("claim_kind") or item.get("kind") or "").strip().lower()
     if explicit in {"hypothesis", "vulnerability", "finding_claim"}:
         explicit = CLAIM_KIND_FINDING
