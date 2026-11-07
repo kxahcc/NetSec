@@ -9820,6 +9820,24 @@ def _report_writer_full_markdown(
         raise ValueError(f"{label}连续 {attempts} 次未通过：{last_error}")
 
     def _narrative_body(label: str, instructions: str, facts: dict[str, Any]) -> str:
+        truth_lock: list[str] = []
+        if confirmed_total > 0:
+            truth_lock.append(
+                f"已确认发现共 {confirmed_total} 条，任何章节都不得改写成 0 条或“没有确认结论”。"
+            )
+        if has_operator_objective:
+            truth_lock.append(
+                "项目 operator objective 已提供；可以把单任务范围描述为未细化，"
+                "但不得改写成项目任务目标缺失。"
+            )
+        if has_poc:
+            truth_lock.append(
+                "已确认发现包含 PoC 资料；不得写成全报告没有 PoC 或未提供 PoC。"
+            )
+        if has_timeline:
+            truth_lock.append(
+                "执行时间线事实已提供；不得写成时间线缺失。"
+            )
         def _validate_narrative(raw: str) -> str:
             payload = _json_body(raw)
             body = _check_fragment(str(payload.get("body") or ""), label=label)
@@ -9850,6 +9868,11 @@ def _report_writer_full_markdown(
             label=label,
             instructions=(
                 instructions
+                + (
+                    "\n\n硬性事实锁定：\n- " + "\n- ".join(truth_lock)
+                    if truth_lock
+                    else ""
+                )
                 + ' 正文控制在 1600 个中文字符以内。返回 JSON：'
                 '{"body":"该章节的 Markdown 正文，不包含章节标题"}。'
             ),

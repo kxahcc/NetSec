@@ -411,6 +411,7 @@ def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
         assert "确认发现数" in prompt
         assert "PoC状态" in prompt
         assert "执行时间线" in prompt
+        assert "硬性事实锁定" in prompt
 
 
 def test_only_the_contradictory_report_section_is_retried() -> None:
