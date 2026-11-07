@@ -163,6 +163,10 @@ export function CurrentTaskCard({
                 <span>{targetSession.evidence.length} {L("ui.targetEvidence")}</span>
                 <span>{targetSession.input_point_count} {L("ui.inputUnits")} · {targetSession.unreviewed_input_unit_count} {L("ui.unreviewedInputUnits")}</span>
                 <span>{targetSession.discovered_endpoint_count} {L("ui.surfaceEndpoints")} · {targetSession.unvisited_endpoint_count} {L("ui.unvisitedEndpoints")}</span>
+                {targetSession.unresolved_durable_mutation_count > 0 ? (
+                  <span>{targetSession.unresolved_durable_mutation_count} {L("ui.unresolvedCleanup")}</span>
+                ) : null}
+                <span>{targetSession.settlement_complete ? L("ui.settlementComplete") : `${targetSession.settlement_debt_count} ${L("ui.settlementDebt")}`}</span>
                 <span>{targetSession.subagents.length} {L("ui.activeSubagents")}</span>
               </div>
               {targetSession.obligations.length ? (

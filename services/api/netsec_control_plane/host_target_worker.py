@@ -1239,11 +1239,13 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
 
     budget = _non_negative_int(context_budget)
     # A large provider window must not become an unbounded transcript budget.
-    # r56 used a 63K ceiling and compacted twice; r60 used 126K and still
-    # compacted once.  Keep a 20% bounded window (180K max) for one
-    # application-sized 96-turn session.  The durable typed state, not replaying
-    # old prose, remains the authority while prefix-cache continuity improves.
-    return max(8_000, min(180_000, int(budget * 0.20))) if budget else 18_000
+    # r60 at 126K compacted once; r61 at 180K still compacted once and rewrote
+    # a large cached prefix.  Keep a 32% bounded append-only window (300K max)
+    # for one application-sized session.  When compaction is finally needed,
+    # the Host loop keeps only the recent quarter and the durable typed state
+    # remains the authority, so this raises the threshold without replaying
+    # thousands of stale prose turns.
+    return max(8_000, min(300_000, int(budget * 0.32))) if budget else 18_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:

@@ -267,3 +267,31 @@ def test_redirected_form_is_bound_to_the_final_url_not_the_protected_route() -> 
         row["endpoint"] == "http://target.test/vulnerabilities/sqli/login.php"
         for row in found["discovered_input_points"]
     )
+
+
+def test_aggregate_transaction_artifacts_do_not_bind_forms_to_one_stage_url() -> None:
+    html = b"""
+    <html><body>
+      <form action="login.php" method="post">
+        <input name="username">
+        <input type="password" name="password">
+      </form>
+    </body></html>
+    """
+    found = discover_surface_observations(
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "request_arguments": {
+                "change": {"url": "http://target.test/vulnerabilities/csrf/"},
+                "rollback": {"url": "http://target.test/vulnerabilities/csrf/"},
+                "readback": {"url": "http://target.test/vulnerabilities/csrf/"},
+            },
+            "evidence_refs": ["ev-workflow"],
+            "artifact_refs": {"workflow_stdout": "artifacts/workflow.txt"},
+        },
+        target="http://target.test/",
+        read_bytes=lambda uri: html if uri == "artifacts/workflow.txt" else None,
+    )
+
+    assert found["discovered_input_points"] == []

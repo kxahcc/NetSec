@@ -29,9 +29,10 @@ from .host_target_loop import (
 _SYSTEM_POLICY = (
     "You are the persistent security Agent for one authorized Host target. "
     "Work one evidence-driven loop: observe, form a falsifiable hypothesis, choose the narrowest capable tool, inspect evidence, revise, and submit claims for independent verification. Scope and risk policy are hard boundaries. "
-    "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference context, and tool_search/tool_detail/tool_call for execution capabilities not already resident. Use loaded skills while active, unload stale procedures, and cite skill, knowledge, MCP or history only when that source materially shaped the work; a namespaced value such as skill:wstg-injection is accepted and preserves the exact source. Knowledge never replaces target evidence. "
-    "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If tool_search surfaced a callable tool whose capabilities match the named proof mechanism, call tool_detail on it and use it before treating curl or shell as the verifier. For state-changing proof, discover and use a bounded transactional workflow with change, readback and rollback when available; preserve rollback/restoration evidence and do not claim readiness while cleanup is unresolved. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. Do not repeat already-read evidence unless a different extraction is required. Platform-provided artifact URIs are exact; never prepend a workspace root. "
+    "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference context, and tool_search/tool_detail/tool_call for execution capabilities not already resident. Use loaded skills while active, unload stale procedures, and cite skill, knowledge, MCP or history only when that source materially shaped the work; a namespaced value such as skill:wstg-injection is accepted and preserves the exact source. Record source_usage with claim_id=session when a source shaped the overall verification strategy; use a concrete claim id only when that claim materially depended on it. Knowledge never replaces target evidence. "
+    "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If tool_search surfaced a callable tool whose capabilities match the named proof mechanism, call tool_detail on it and use it before treating curl or shell as the verifier. Treat uploads, profile/password changes, created records, deletes and other durable writes as transactions: use a bounded transactional workflow that performs change, readback and verified rollback in the same call. A shell command that can mutate target state is not a valid shortcut; when no registered tool can express a required multipart upload, one scope-bound upload command is permitted, but its mutation still enters cleanup debt and cannot finish until restoration is verified. preserve rollback/restoration evidence and do not claim readiness or finish while cleanup is unresolved. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. Do not repeat already-read evidence unless a different extraction is required. Platform-provided artifact URIs are exact; never prepend a workspace root. "
     "Candidate surfaces are observations, not findings. Emit hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,evidence_refs,evidence_criteria,falsification_criteria,status}. A claim must describe a concrete abusive effect and a control that could falsify it. Respect objective_scope.execution_categories and excluded_categories. "
+    "Explore by trust boundary and observed data flow, not by a fixed vulnerability list. For every distinct surface ask what user-controlled data can alter: control flow, response interpretation, identity/authorization scope, resource selection, or durable server-side state. Compare a control request with the smallest safe perturbation, and require an independent readback/execution/callback signal for the claimed effect. Finding one issue must increase scrutiny of sibling inputs, alternate methods, authenticated versus unauthenticated views and stateful follow-up pages rather than ending exploration. "
     "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. If a refutation proves a narrower condition than the exact claim (for example authenticated file read instead of unauthenticated read), keep the narrower evidence and open a new, precisely scoped hypothesis with a new id; never rewrite or resubmit the terminal verdict. "
     "The platform merges discovered endpoints/forms/inputs. Visit each endpoint or persist a surface_review_records disposition from tested|not_applicable|blocked|out_of_scope|duplicate with observed basis and reason. Review each input; persist applicability_records with class-code lists. Put a class in applicability.classes only when the observed target bytes/behavior provide a concrete reason to test that class; do not enumerate theoretical classes for every field. A speculative direction belongs in an explicit hypothesis, while an unsupported class should stay empty or move to narrowed with observed basis and reason. Coverage/applicability facts may be recorded while obligations remain open. context_only_input_units are controls, not vulnerabilities. Finding one issue never closes unrelated work. Maintain breadth: when exploration.switch_recommended is true and no active claim repair requires the same surface, change to a recommended exploration surface before spending more turns on the saturated one. The platform ranks surfaces by unexplored evidence, not by a fixed vulnerability-class checklist. finish remains forbidden until every obligation is terminal and the live coverage frontier (including unresolved_coverage_requirements) is resolved or explicitly narrowed. "
     "Never return decision=execute_tools without at least one concrete provider-native tool call. Batch 3-8 independent, safe tool calls in one turn. After authentication, enumerate authenticated navigation and forms. When budget.settlement_mode is true, stop probing, use decision=record_state for bounded coverage batches (record_state|finish are the terminal paths), and finish on a later turn. Do not repeat a long dislocation list inside finish; long finish payloads can be truncated. "
@@ -53,7 +54,7 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "include target-bound evidence_refs and model-authored report_fields with title, "
     "risk_level, impact, poc and remediation; add description, cwe, cvss and repro when "
     "supported by the evidence. If skill or knowledge tools were used in this target session, "
-    "include source_usage for each claim with claim_id, sources, query and outcome, or a short "
+    "include source_usage with claim_id=session for source guidance that shaped the overall strategy, or a concrete claim id, plus sources, query and outcome, or a short "
     "no_source_reason when those sources did not materially shape the claim. Use record_state to persist bounded batches of "
     "applicability_records and surface_review_records, without claims, hypotheses, "
     "obligations or tools. After the ledgers are current, use finish. Do not invent target "
@@ -451,24 +452,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     )
     coverage_context = {
         key: raw_guidance[key]
-        for key in (
-            "untried_class_count",
-            "untried_classes",
-            "claimed_class_count",
-            "coverage_requirement_count",
-            "work_order_count",
-            "work_orders",
-            "samples",
-            "request",
-            "evidence_shape",
-            "sources_available",
-            "sources_used_in_this_run",
-        )
+        for key in ("sources_available", "sources_used_in_this_run")
         if key in raw_guidance
     }
-    for key in ("work_orders", "untried_classes", "samples"):
-        if isinstance(coverage_context.get(key), list):
-            coverage_context[key] = coverage_context[key][:limits["coverage"]]
+    # Stage-1 class floors are advisory UI/audit readings.  Putting the
+    # ``sqli/xss/...`` work orders in the Host decision context biases the
+    # autonomous agent toward a fixed checklist.  Host covers only live inputs,
+    # model-authored applicability/hypotheses and derived obligations.
+    coverage_context["class_floor_policy"] = (
+        "excluded_from_host_decisions; derive hypotheses from observed target behavior"
+    )
     # The finish gate derives unresolved obligations from the latest
     # applicability records and Judge verdicts.  Keep that derived frontier in
     # the same model-visible ledger; showing only Stage-1's original
@@ -516,6 +509,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "open_obligation_ids": obligations["open_ids"],
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
+        "durable_mutations": _bounded_json_value(
+            list(state.durable_mutations[-16:]),
+            max_string=300,
+            max_items=16,
+        ),
+        "unresolved_durable_mutation_count": sum(
+            1
+            for row in state.durable_mutations
+            if str(row.get("cleanup_status") or "").lower() != "verified"
+        ),
         "exploration": _bounded_json_value(
             exploration,
             max_string=600,
@@ -808,7 +811,9 @@ def _capability_attribution(state: HostTargetLoopState) -> dict[str, Any]:
     explicit_not_needed = sum(
         1
         for row in state.source_usage
-        if isinstance(row, Mapping) and str(row.get("no_source_reason") or "").strip()
+        if isinstance(row, Mapping)
+        and str(row.get("decided_by") or "model").strip().lower() == "model"
+        and str(row.get("no_source_reason") or "").strip()
     )
     searched_sources = set(state.source_tools_used)
     shortlist = [row for row in state.tool_shortlist if isinstance(row, Mapping)]
@@ -1262,10 +1267,12 @@ def _compact_source_usage(row: Mapping[str, Any]) -> dict[str, Any]:
 
     return {
         "claim_id": _bounded_text_value(row.get("claim_id"), 160),
+        "scope": _bounded_text_value(row.get("scope"), 20) or "claim",
         "class": _bounded_text_value(row.get("class"), 80),
         "sources": _strings(row.get("sources"))[:4],
         "outcome": _bounded_text_value(row.get("outcome"), 180),
         "no_source_reason": _bounded_text_value(row.get("no_source_reason"), 120),
+        "decided_by": _bounded_text_value(row.get("decided_by"), 20) or "model",
         "turn_index": int(row.get("turn_index") or 0),
     }
 

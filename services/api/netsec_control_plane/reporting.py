@@ -620,6 +620,17 @@ def _writer_coverage_readings(
             status: statuses.count(status)
             for status in sorted(set(statuses))
         }
+        settlement = (
+            host_payload.get("settlement")
+            if isinstance(host_payload.get("settlement"), Mapping)
+            else {}
+        )
+        readings["host_settlement_complete"] = bool(
+            settlement.get("complete")
+        )
+        readings["host_settlement_debt_count"] = int(
+            settlement.get("debt_count") or 0
+        )
         readings["host_target_terminal_status"] = str(
             host_payload.get("terminal_status") or ""
         )
@@ -1147,6 +1158,12 @@ def build_engagement_report(
         ),
         "host_target_terminal_status": str(
             _host_coverage_readings.get("host_target_terminal_status") or ""
+        ),
+        "host_settlement_complete": bool(
+            _host_coverage_readings.get("host_settlement_complete")
+        ),
+        "host_settlement_debt_count": int(
+            _host_coverage_readings.get("host_settlement_debt_count") or 0
         ),
         "host_target_obligation_count": int(
             _host_coverage_readings.get("obligation_total") or 0

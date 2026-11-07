@@ -348,7 +348,25 @@ def test_http_probe_transcript_keeps_body_preview_past_the_headers() -> None:
     content = json.loads(message["content"])
 
     assert "BODY_MARKER" in content["summary"]
-    assert len(content["summary"]) <= 1_800
+    assert len(content["summary"]) <= 1_200
+
+
+def test_body_bearing_output_is_not_repeated_in_summary() -> None:
+    message = _tool_transcript_message(
+        {
+            "tool_id": "knowledge_search",
+            "status": "success",
+            "summary": "Knowledge search returned one cited hit.",
+            "payload": {"result": {"guidance": "BODY_MARKER"}},
+            "request_arguments": {"url": "http://target.test/"},
+            "evidence_refs": ["ev-http"],
+        }
+    )
+
+    content = json.loads(message["content"])
+
+    assert len(content["summary"]) <= 600
+    assert message["content"].count("BODY_MARKER") == 1
 
 
 def test_model_turn_preserves_the_stable_prefix_and_replaces_the_state_tail() -> None:
@@ -771,7 +789,8 @@ def test_coverage_context_exposes_derived_unresolved_unit_class_work() -> None:
     context = json.loads(prompt.context_message["content"])
     gaps = context["coverage_gaps"]
 
-    assert gaps["coverage_requirement_count"] == 0
+    assert "coverage_requirement_count" not in gaps
+    assert "excluded_from_host_decisions" in gaps["class_floor_policy"]
     assert gaps["unresolved_coverage_requirement_count"] == 1
     assert gaps["unresolved_coverage_requirements"] == [
         {
@@ -784,6 +803,22 @@ def test_coverage_context_exposes_derived_unresolved_unit_class_work() -> None:
         }
     ]
     assert "unresolved_coverage_requirements" in str(prompt.messages[0]["content"])
+
+
+def test_stage1_class_floor_is_not_injected_into_host_decisions() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            coverage_gaps={
+                "untried_classes": [{"class": "sqli", "units": 3}],
+                "work_orders": [{"class": "xss", "unit": {"endpoint": "http://target.test/"}}],
+            }
+        )
+    )
+    gaps = json.loads(prompt.context_message["content"])["coverage_gaps"]
+
+    assert "untried_classes" not in gaps
+    assert "work_orders" not in gaps
+    assert "excluded_from_host_decisions" in gaps["class_floor_policy"]
 
 
 def test_one_million_token_window_keeps_durable_narrative_small_but_inventory_complete() -> None:

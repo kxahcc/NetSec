@@ -30,6 +30,7 @@ from .state import (
     default_state_lanes,
 )
 from .tool_gateway import ExecutionCancellation, ExecutionCancelledError
+from .tool_gateway import durable_mutation_signal
 
 
 INITIALIZE = "initialize"
@@ -43,6 +44,7 @@ HostLoopDecision = Literal[
     "execute_tools",
     "request_gate",
     "submit_claims",
+    "record_state",
     "finish",
 ]
 
@@ -179,8 +181,8 @@ _MODEL_OUTPUT_TOOL_LIMITS = {
     "skill_chain": 3_000,
 }
 _MODEL_SUMMARY_TOOL_LIMITS = {
-    "curl_http_probe": 1_800,
-    "sqlmap_safe_probe": 1_800,
+    "curl_http_probe": 1_200,
+    "sqlmap_safe_probe": 1_200,
     "browser_verify": 1_200,
     "ffuf_content_discovery": 1_200,
     "httpx_probe": 1_200,
@@ -288,6 +290,7 @@ class HostTargetLoopState(BaseModel):
     pending_gate: dict[str, Any] = Field(default_factory=dict)
     claim_submissions: list[dict[str, Any]] = Field(default_factory=list)
     applicability_records: list[dict[str, Any]] = Field(default_factory=list)
+    durable_mutations: list[dict[str, Any]] = Field(default_factory=list)
     judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
     last_judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
     last_decision: dict[str, Any] = Field(default_factory=dict)
@@ -488,6 +491,7 @@ class HostTargetLoopRunner:
             self._route_to_next_turn,
             {
                 AGENT_TURN: AGENT_TURN,
+                FINISH: FINISH,
                 "budget_exhausted": "budget_exhausted",
                 "waiting_subagent": END,
             },
@@ -496,7 +500,11 @@ class HostTargetLoopRunner:
         graph.add_conditional_edges(
             VERIFY_CLAIMS,
             self._route_to_next_turn,
-            {AGENT_TURN: AGENT_TURN, "budget_exhausted": "budget_exhausted"},
+            {
+                AGENT_TURN: AGENT_TURN,
+                FINISH: FINISH,
+                "budget_exhausted": "budget_exhausted",
+            },
         )
         graph.add_edge(FINISH, END)
         graph.add_edge("budget_exhausted", END)
@@ -624,6 +632,7 @@ class HostTargetLoopRunner:
             _merge_subagent_result(update, result)
             _merge_capability_result(update, result)
             _merge_tool_shortlist(update, result)
+            _record_durable_mutation_outcome(update, result)
             if _is_target_observation_result(result):
                 _merge_target_observations(update, result)
                 _merge_observed_surface(update, result)
@@ -1113,6 +1122,21 @@ class HostTargetLoopRunner:
         # dedicated proof-budget handoff below enters settlement exactly once.
         self._enter_settlement_after_proof_budget(update)
         _synchronize_coverage_guidance(update)
+        if (
+            bool(update.budget.get("settlement_mode"))
+            and settlement_ready_for_finish(update)
+        ):
+            update.loop_condition = FINISH
+            update.budget["settlement_auto_finish_reason"] = (
+                "judge_verdict_closed_canonical_frontier"
+            )
+            update.memory.append(
+                {
+                    "kind": "settlement_auto_finish",
+                    "reason": "all_obligations_and_coverage_frontiers_terminal",
+                    "turn_index": update.turn_index,
+                }
+            )
         self._remember(update)
         self.cancellation.raise_if_cancelled()
         self._save_checkpoint(update, VERIFY_CLAIMS)
@@ -1230,6 +1254,8 @@ class HostTargetLoopRunner:
     def _route_from_agent_turn(self, state: HostTargetLoopState) -> str:
         if state.terminal_status == "budget_exhausted":
             return "budget_exhausted"
+        if state.loop_condition == FINISH:
+            return FINISH
         if self._budget_stop_reason(state):
             return "budget_exhausted"
         handoff_reason = self._budget_handoff_reason(state)
@@ -1248,8 +1274,6 @@ class HostTargetLoopRunner:
             return HUMAN_GATE
         if state.loop_condition == VERIFY_CLAIMS:
             return VERIFY_CLAIMS
-        if state.loop_condition == FINISH:
-            return FINISH
         if state.turn_index >= self._effective_turn_limit(state):
             return "budget_exhausted"
         if not state.loop_condition:
@@ -1261,6 +1285,8 @@ class HostTargetLoopRunner:
     def _route_to_next_turn(self, state: HostTargetLoopState) -> str:
         if state.terminal_status == "budget_exhausted":
             return "budget_exhausted"
+        if state.loop_condition == FINISH:
+            return FINISH
         handoff_reason = self._budget_handoff_reason(state)
         if handoff_reason and not bool(state.budget.get("settlement_mode")):
             self._enter_settlement_after_proof_budget(
@@ -2352,11 +2378,11 @@ def _contract_repair_correction(error: str) -> str:
             "turn. Otherwise move the class to narrowed with an observed basis and reason. "
             "Never leave the class retained without opening verifiable work. "
             "If more work remains, record another batch on a later record_state turn. If "
-            "unreviewed_units is empty but discovered endpoints remain, copy up to 10 exact "
+            "unreviewed_units is empty but unvisited endpoints remain, copy up to 10 exact "
             "endpoint/method objects from context.discovered_endpoints into "
             "surface_review_records, with disposition, an observed basis list, and a reason."
             " If there is no open obligation and unresolved_coverage_requirements, "
-            "unreviewed_units and discovered_endpoints are all empty, return "
+            "unreviewed_units, uncovered_candidate_inputs and unvisited_endpoints are all empty, return "
             "decision=finish now; repeating the same record_state cannot make progress."
         )
     if error.startswith("surface_review_disposition_invalid:"):
@@ -2726,6 +2752,26 @@ def _tool_transcript_message(
         limit_override=output_limit,
     )
     summary_limit = _MODEL_SUMMARY_TOOL_LIMITS.get(tool_id, 500)
+    if model_output:
+        # HTTP summaries traditionally duplicated headers/body previews in
+        # both ``summary`` and ``output``.  r61 grew to 539K transcript chars
+        # and compacted at 180K.  Keep the status/header digest small once the
+        # body-bearing output is present; full bytes remain artifact-addressable.
+        summary_limit = min(summary_limit, 600)
+    summary_source: Mapping[str, Any] = result
+    if model_output:
+        # Do not let the generic summary fall back to the same payload that is
+        # already emitted as ``output``.  This was the second half of r61's
+        # transcript growth: headers/body were stored once in summary and again
+        # in the body-bearing preview.
+        summary_source = {
+            key: value
+            for key, value in result.items()
+            if key not in {"payload", "output", "stdout"}
+        }
+    summary = tool_result_summary(summary_source, limit=summary_limit)
+    if model_output and summary and model_output in summary:
+        summary = summary.split(model_output, 1)[0].rstrip()
     content = json.dumps(
         redact_secrets({
             "kind": "tool_result",
@@ -2736,7 +2782,7 @@ def _tool_transcript_message(
             # extra resource_read turn for the same bytes.  Network tools get a
             # bounded body-bearing preview; non-network tools keep the compact
             # default.  Their full artifacts remain available for focused reads.
-            "summary": tool_result_summary(result, limit=summary_limit),
+            "summary": summary,
             **({"output": model_output} if model_output else {}),
             **(
                 {"output_truncated": True}
@@ -3853,10 +3899,17 @@ def _normalize_report_fields(value: Any) -> dict[str, Any]:
 
 
 def _input_unit_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
+    method = str(row.get("method") or "GET").strip().upper()
+    location = _normalize_input_location(row.get("location"))
+    if method == "GET" and location == "body_form":
+        # A GET form serializes fields in the query string.  Treating the same
+        # field as both ``body_form`` and ``query`` doubled r61's review and
+        # coverage identities.
+        location = "query"
     return (
         _canonical_endpoint(row.get("endpoint")),
-        str(row.get("method") or "GET").strip().upper(),
-        _normalize_input_location(row.get("location")),
+        method,
+        location,
         str(row.get("name") or "").strip(),
     )
 
@@ -3975,13 +4028,14 @@ def _typed_work_ledger_signature(state: HostTargetLoopState) -> str:
 
 
 def _remaining_coverage_gap_count(state: HostTargetLoopState) -> int:
-    return (
-        len(uncovered_candidate_inputs(state))
-        +
-        len(unresolved_coverage_requirements(state))
-        + len(unreviewed_applicability_units(state, limit=None))
-        + len(unvisited_surface_endpoints(state, limit=None))
-    )
+    """Return the canonical settlement debt count.
+
+    Finish routing, budget settlement, terminal consistency and the acceptance
+    scorecard must not each re-assemble a slightly different frontier.  The
+    single reading below owns that definition.
+    """
+
+    return int(settlement_reading(state)["debt_count"])
 
 
 def _surface_focus_from_turn(turn: Mapping[str, Any]) -> tuple[str, ...]:
@@ -4033,28 +4087,46 @@ def _update_surface_focus(
     state: HostTargetLoopState,
     turn: Mapping[str, Any],
 ) -> None:
-    current = set(_surface_focus_from_turn(turn))
+    explicit_current = set(_surface_focus_from_turn(turn))
+    current = set(explicit_current)
     required_switch = {
         str(item)
         for item in state.budget.get("exploration_switch_required_surfaces") or ()
         if str(item)
     }
     if required_switch:
-        if current and current <= required_switch:
+        repair_active = bool(state.budget.get("claim_repair_active"))
+        if repair_active or not explicit_current:
+            # Evidence reads, artifact inspection and claim-repair work do not
+            # choose a new target surface.  They must not be counted as a
+            # fairness violation merely because the last explicit request was
+            # the saturated surface.  Keep the switch obligation pending until
+            # the next explicit target action.
+            state.budget["exploration_fairness_exempt_count"] = (
+                _non_negative_int(
+                    state.budget.get("exploration_fairness_exempt_count")
+                )
+                + 1
+            )
+            state.budget["exploration_fairness_last_exemption"] = (
+                "claim_repair" if repair_active else "non_target_evidence_step"
+            )
+        elif explicit_current <= required_switch:
             state.budget["exploration_fairness_violation_count"] = (
                 _non_negative_int(
                     state.budget.get("exploration_fairness_violation_count")
                 )
                 + 1
             )
-        elif current - required_switch:
+            state.budget.pop("exploration_switch_required_surfaces", None)
+        elif explicit_current - required_switch:
             state.budget["exploration_switch_completed_count"] = (
                 _non_negative_int(
                     state.budget.get("exploration_switch_completed_count")
                 )
                 + 1
             )
-        state.budget.pop("exploration_switch_required_surfaces", None)
+            state.budget.pop("exploration_switch_required_surfaces", None)
     previous = set(state.last_surface_targets)
     if not current:
         # Evidence inspection and capability lookup continue the last surface's
@@ -4078,6 +4150,14 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
     unreviewed = unreviewed_applicability_units(state, limit=None)
     unvisited = unvisited_surface_endpoints(state, limit=None)
     unresolved = unresolved_coverage_requirements(state)
+    uncovered = uncovered_candidate_inputs(state)
+    open_ids = set(open_obligation_ids(state))
+    unresolved_mutations = [
+        row
+        for row in state.durable_mutations
+        if isinstance(row, Mapping)
+        and str(row.get("cleanup_status") or "").lower() != "verified"
+    ]
     by_surface: dict[str, dict[str, Any]] = {}
     for row in unvisited:
         endpoint = _canonical_endpoint(row.get("endpoint") if isinstance(row, Mapping) else row)
@@ -4097,6 +4177,22 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         if endpoint:
             entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
             entry["reasons"].append("unresolved_model_requirement")
+    for row in uncovered:
+        endpoint = _canonical_endpoint(row.get("target") if isinstance(row, Mapping) else "")
+        if endpoint:
+            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry["reasons"].append("unproven_candidate_input")
+    for obligation_id, obligation in state.obligations.items():
+        if obligation_id not in open_ids or not isinstance(obligation, Mapping):
+            continue
+        endpoint = _canonical_endpoint(obligation.get("target"))
+        if endpoint:
+            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry["reasons"].append("open_obligation")
+    for row in unresolved_mutations:
+        for endpoint in _durable_mutation_endpoints(row.get("endpoints") or ()):
+            entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
+            entry["reasons"].append("unresolved_durable_mutation")
     saturated = {
         endpoint: count
         for endpoint, count in state.surface_focus_streaks.items()
@@ -4131,7 +4227,14 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         for row in debt_rows
         if not row["focus_saturated"] and not row["currently_proving"]
     ][:8]
-    debt_count = len(unreviewed) + len(unvisited) + len(unresolved)
+    debt_count = (
+        len(unreviewed)
+        + len(unvisited)
+        + len(unresolved)
+        + len(uncovered)
+        + len(open_ids)
+        + len(unresolved_mutations)
+    )
     proof_turn_limit = _non_negative_int(state.budget.get("max_turns"))
     closure_turn = max(1, (proof_turn_limit * 4 + 4) // 5) if proof_turn_limit else 0
     return {
@@ -4139,6 +4242,9 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         "unreviewed_input_count": len(unreviewed),
         "unvisited_endpoint_count": len(unvisited),
         "unresolved_requirement_count": len(unresolved),
+        "unproven_candidate_input_count": len(uncovered),
+        "open_obligation_count": len(open_ids),
+        "unresolved_durable_mutation_count": len(unresolved_mutations),
         "focus_streaks": dict(sorted(saturated.items())),
         "focus_saturation_limit": 3,
         "switch_recommended": bool(debt_rows) and bool(saturated),
@@ -4152,12 +4258,20 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         "fairness_violation_count": _non_negative_int(
             state.budget.get("exploration_fairness_violation_count")
         ),
+        "fairness_exempt_count": _non_negative_int(
+            state.budget.get("exploration_fairness_exempt_count")
+        ),
+        "fairness_last_exemption": str(
+            state.budget.get("exploration_fairness_last_exemption") or ""
+        ),
         "recommended_surfaces": recommended,
         "policy": (
             "When switch_recommended is true, do not spend another non-repair turn "
             "on a saturated surface. Select from recommended_surfaces or persist a "
-            "target-bound disposition/narrowing. This is breadth scheduling, not a "
-            "fixed vulnerability-class checklist."
+            "target-bound disposition/narrowing. Derive tests from observed trust "
+            "boundaries, input transport, response interpretation, identity scope and "
+            "server-side state changes. This is breadth scheduling, not a fixed "
+            "vulnerability-class checklist."
         ),
     }
 
@@ -4246,10 +4360,10 @@ def _enforce_finished_state_consistency(
 
     if state.terminal_status != "finished":
         return state
-    open_ids = open_obligation_ids(state)
-    remaining_coverage = _remaining_coverage_gap_count(state)
-    if not open_ids and remaining_coverage <= 0:
+    settlement = settlement_reading(state)
+    if settlement["complete"]:
         return state
+    open_ids = settlement["open_obligation_ids"]
     update = state.model_copy(deep=True)
     unresolved_ids = _terminalize_unresolved_obligations(
         update,
@@ -4258,7 +4372,7 @@ def _enforce_finished_state_consistency(
     # Terminalising an obligation can close the candidate input it owned.
     # Persist the post-terminalisation reading so the final guard cannot report
     # one residual gap that no longer exists anywhere in the live ledger.
-    remaining_coverage = _remaining_coverage_gap_count(update)
+    settlement = settlement_reading(update)
     update.terminal_status = "budget_exhausted"
     update.loop_condition = ""
     update.budget.setdefault(
@@ -4270,8 +4384,9 @@ def _enforce_finished_state_consistency(
         dict.fromkeys((*open_ids, *unresolved_ids))
     )
     update.budget["terminal_guard_remaining_coverage_gap_count"] = (
-        remaining_coverage
+        settlement["debt_count"]
     )
+    update.budget["terminal_guard_settlement_reading"] = settlement
     return update
 
 
@@ -4296,6 +4411,103 @@ def _record_visited_value(state: HostTargetLoopState, value: Any) -> None:
     _record_visited_endpoint(state, text)
     for match in _URL_IN_TEXT_RE.findall(text):
         _record_visited_endpoint(state, match.rstrip(".,:;"))
+
+
+def _durable_mutation_endpoints(value: Any, *, depth: int = 0) -> list[str]:
+    if depth > 4:
+        return []
+    found: list[str] = []
+    if isinstance(value, Mapping):
+        for key, nested in value.items():
+            if str(key).lower() in {"url", "target", "endpoint", "uri"}:
+                endpoint = _canonical_endpoint(nested)
+                if endpoint:
+                    found.append(endpoint)
+            elif isinstance(nested, (Mapping, list, tuple)):
+                found.extend(_durable_mutation_endpoints(nested, depth=depth + 1))
+    elif isinstance(value, (list, tuple)):
+        for nested in value:
+            found.extend(_durable_mutation_endpoints(nested, depth=depth + 1))
+    return list(dict.fromkeys(found))
+
+
+def _record_durable_mutation_outcome(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    """Persist the cleanup state of a target mutation as a settlement fact."""
+
+    tool_id = str(result.get("tool_id") or "").strip()
+    status = str(result.get("status") or "").strip().lower()
+    if status in {"blocked", "failed", "cancelled"} and tool_id != "http_state_change_workflow":
+        # Blocked or failed low-level calls did not execute a mutation.
+        return
+    arguments = (
+        result.get("request_arguments")
+        if isinstance(result.get("request_arguments"), Mapping)
+        else {}
+    )
+    signal = durable_mutation_signal(tool_id, arguments)
+    if tool_id != "http_state_change_workflow" and not signal:
+        return
+    payload = _result_payload_mapping(result)
+    rollback_verified = bool(
+        payload.get("rollback_verified")
+        or payload.get("restoration_verified")
+        or payload.get("cleanup_verified")
+    )
+    readback_present = bool(
+        payload.get("readback")
+        or payload.get("readback_verified")
+        or payload.get("readback_status")
+    )
+    transfer_verified = bool(
+        payload.get("change_verified")
+        or payload.get("change_status") in {"success", "verified", "matched"}
+    )
+    verified = bool(
+        status in _TOOL_READ_COMPLETED_STATUSES
+        and tool_id == "http_state_change_workflow"
+        and rollback_verified
+        and readback_present
+        and transfer_verified
+    )
+    record = {
+        "mutation_id": hashlib.sha256(
+            json.dumps(
+                [state.turn_index, tool_id, arguments],
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()[:24],
+        "tool_id": tool_id,
+        "turn_index": state.turn_index,
+        "signal": signal or "transactional_workflow",
+        "execution_status": status,
+        "cleanup_status": "verified" if verified else "unresolved",
+        "rollback_verified": rollback_verified,
+        "readback_present": readback_present,
+        "change_verified": transfer_verified,
+        "endpoints": _durable_mutation_endpoints(arguments),
+    }
+    if verified:
+        endpoints = set(record["endpoints"])
+        for prior in state.durable_mutations:
+            if (
+                isinstance(prior, dict)
+                and str(prior.get("cleanup_status") or "").lower() != "verified"
+                and endpoints.intersection(prior.get("endpoints") or ())
+            ):
+                prior["cleanup_status"] = "verified"
+                prior["resolved_by_mutation_id"] = record["mutation_id"]
+    state.durable_mutations = [
+        row
+        for row in state.durable_mutations
+        if isinstance(row, Mapping)
+        and str(row.get("mutation_id") or "") != record["mutation_id"]
+    ][-63:]
+    state.durable_mutations.append(record)
 
 
 def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any]) -> None:
@@ -4571,6 +4783,8 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
         class_name = canonical_class_name(raw.get("class"))
         if not isinstance(unit, Mapping) or not class_name:
             continue
+        if context_only_input_reason(unit):
+            continue
         if class_name in _NON_CLAIM_COVERAGE_CLASSES:
             continue
         key = _input_unit_key(unit)
@@ -4592,6 +4806,8 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
     # and then closing the target silently turned "reviewed but unproven" into
     # coverage, which let the xss_d unit in r46 disappear before finish.
     for key, record in applicability.items():
+        if context_only_input_reason(record):
+            continue
         classes = {
             canonical_class_name(value)
             for value in _string_values(record.get("classes"))
@@ -4952,6 +5168,95 @@ def unvisited_surface_endpoints(
             }
         )
     return unvisited if limit is None else unvisited[: max(0, limit)]
+
+
+def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
+    """Return the one canonical frontier used to declare a target complete.
+
+    These rows are intentionally kept as separate typed categories, but the
+    ``complete`` flag and ``debt_count`` are derived here once.  Host routing,
+    budget settlement, the terminal guard and the acceptance scorecard consume
+    this reading instead of rebuilding their own definitions.
+    """
+
+    open_ids = list(open_obligation_ids(state))
+    uncovered = uncovered_candidate_inputs(state)
+    resolution = coverage_resolution_reading(state)
+    unresolved = list(resolution.get("unresolved") or ())
+    unreviewed = unreviewed_applicability_units(state, limit=None)
+    unvisited = unvisited_surface_endpoints(state, limit=None)
+    unresolved_mutations = [
+        dict(row)
+        for row in state.durable_mutations
+        if isinstance(row, Mapping)
+        and str(row.get("cleanup_status") or "").lower() != "verified"
+    ]
+    counts = {
+        "open_obligations": len(open_ids),
+        "uncovered_candidate_inputs": len(uncovered),
+        "unresolved_coverage_requirements": len(unresolved),
+        "unreviewed_applicability_units": len(unreviewed),
+        "unvisited_surface_endpoints": len(unvisited),
+        "unresolved_durable_mutations": len(unresolved_mutations),
+    }
+    debt_count = sum(counts.values())
+    return {
+        "schema_version": "netsec.host_settlement_reading/1",
+        "complete": debt_count == 0,
+        "debt_count": debt_count,
+        "counts": counts,
+        "open_obligation_ids": open_ids,
+        "uncovered_candidate_inputs": uncovered,
+        "unresolved_coverage_requirements": unresolved,
+        "unreviewed_applicability_units": unreviewed,
+        "unvisited_surface_endpoints": unvisited,
+        "unresolved_durable_mutations": unresolved_mutations,
+        "coverage_resolution": resolution,
+    }
+
+
+def settlement_ready_for_finish(state: HostTargetLoopState) -> bool:
+    """Whether every live completion condition is already satisfied."""
+
+    return bool(settlement_reading(state)["complete"])
+
+
+def reconcile_host_terminal_outcome(
+    state: HostTargetLoopState,
+    *,
+    worker_status: str,
+    reason: str = "",
+) -> HostTargetLoopState:
+    """Make persisted Host state agree with the worker's terminal outcome.
+
+    A terminal run record is authoritative.  A worker may legitimately discover
+    that a graph-produced ``finished`` state is partial during its final audit.
+    In that case the durable state must be downgraded rather than leaving the
+    report/UI with ``host_target_terminal_status=finished`` beside a
+    ``budget_exhausted`` run.
+    """
+
+    requested = (
+        "finished" if str(worker_status or "").strip() == "finished" else str(worker_status or "").strip()
+    )
+    if requested not in {"finished", "budget_exhausted", "failed", "cancelled"}:
+        return state
+    current = str(state.terminal_status or "").strip().lower()
+    if current == requested or requested == "finished":
+        return state
+    update = state.model_copy(deep=True)
+    update.terminal_status = requested
+    update.loop_condition = ""
+    update.budget["completion_state_reconciled_from"] = current or "unset"
+    update.budget["completion_state_reconciliation"] = (
+        "worker_terminal_outcome_overrides_host_state"
+    )
+    update.budget["exhausted_reason"] = str(reason or requested)
+    if requested == "budget_exhausted":
+        disposition = str(update.budget.get("coverage_disposition") or "")
+        if not disposition.startswith("partial_"):
+            update.budget["coverage_disposition"] = "partial_at_runtime_completion"
+    return update
 
 
 def validate_agent_decision_turn(
@@ -5327,8 +5632,7 @@ def validate_agent_decision_turn(
                 "ignored_unobserved_source_kinds:"
                 + ",".join(sorted(set(unobserved)))
             )
-        normalized = {
-            "claim_id": _bounded_text(
+        claim_id = _bounded_text(
                 str(
                     row.get("claim_id")
                     or row.get("channel_id")
@@ -5336,7 +5640,17 @@ def validate_agent_decision_turn(
                     or ""
                 ),
                 limit=240,
-            ),
+            )
+        requested_scope = str(row.get("scope") or "").strip().lower()
+        scope = (
+            "session"
+            if requested_scope == "session"
+            or claim_id.lower() in {"session", "target", "run", "*"}
+            else "claim"
+        )
+        normalized = {
+            "claim_id": "session" if scope == "session" else claim_id,
+            "scope": scope,
             "class": _bounded_text(
                 str(row.get("class") or row.get("category") or ""),
                 limit=80,
@@ -5355,6 +5669,7 @@ def validate_agent_decision_turn(
                 no_source_reason,
                 limit=320,
             ),
+            "decided_by": "model",
             "turn_index": update.turn_index,
         }
         if any(normalized[key] for key in ("claim_id", "sources", "no_source_reason")):
@@ -5365,6 +5680,26 @@ def validate_agent_decision_turn(
             for row in update.source_usage
         }.values()
     )[-_MAX_SOURCE_USAGE_ROWS:]
+    model_session_attribution = any(
+        isinstance(row, Mapping)
+        and str(row.get("scope") or "claim").strip().lower() == "session"
+        and str(row.get("decided_by") or "model").strip().lower() == "model"
+        and (
+            _string_values(row.get("sources"))
+            or str(row.get("no_source_reason") or "").strip()
+        )
+        for row in update.source_usage
+    )
+    if model_session_attribution:
+        update.budget["source_usage_gap_count"] = 0
+        update.budget.pop("source_usage_session_gap_recorded", None)
+        for row in update.source_usage:
+            if (
+                isinstance(row, dict)
+                and str(row.get("decided_by") or "").strip().lower() == "platform"
+            ):
+                row["resolved_by"] = "model_session_attribution"
+                row["resolved_turn_index"] = update.turn_index
     for row in obligation_updates:
         if not isinstance(row, dict):
             continue
@@ -5523,21 +5858,30 @@ def validate_agent_decision_turn(
             ] = row
         update.applicability_records = list(merged.values())[-64:]
     _synchronize_coverage_guidance(update)
-    if settlement_mode:
-        unresolved_applicability = unresolved_coverage_requirements(update)
-        if unresolved_applicability:
-            raise ValueError(
-                f"settlement_applicability_not_terminal:{len(unresolved_applicability)}"
-            )
-    if (
-        decision == "record_state"
-        and (
+    if decision == "record_state":
+        settlement = settlement_reading(update)
+        no_ledger_progress = (
             _coverage_ledger_signature(update) == coverage_ledger_before
-            or _remaining_coverage_gap_count(update) >= coverage_gap_count_before
+            and _remaining_coverage_gap_count(update) >= coverage_gap_count_before
+            and _typed_work_ledger_signature(update) == typed_work_ledger_before
         )
-        and _typed_work_ledger_signature(update) == typed_work_ledger_before
-    ):
-        raise ValueError("record_state_no_progress")
+        if settlement["complete"]:
+            # The model asked to persist coverage on an already-clean frontier.
+            # That is success, not a contract failure.  Repeating record_state
+            # was the root cause of r61's budget-exhausted finish.
+            update.loop_condition = FINISH
+            update.budget["settlement_auto_finish_reason"] = (
+                "canonical_frontier_clean_after_record_state"
+            )
+            update.memory.append(
+                {
+                    "kind": "settlement_auto_finish",
+                    "reason": "record_state_requested_after_all_frontiers_closed",
+                    "turn_index": update.turn_index,
+                }
+            )
+        elif no_ledger_progress:
+            raise ValueError("record_state_no_progress")
     ready_obligations = [
         obligation_id
         for obligation_id, row in update.obligations.items()
@@ -5676,7 +6020,21 @@ def validate_agent_decision_turn(
                     or str(row.get("no_source_reason") or "").strip()
                 )
             }
-            if used_source_kinds and obligation_id not in declared_source_claims:
+            declared_session_scope = any(
+                isinstance(row, Mapping)
+                and str(row.get("scope") or "claim").strip().lower() == "session"
+                and str(row.get("decided_by") or "model").strip().lower() == "model"
+                and (
+                    _string_values(row.get("sources"))
+                    or str(row.get("no_source_reason") or "").strip()
+                )
+                for row in update.source_usage
+            )
+            if (
+                used_source_kinds
+                and not declared_session_scope
+                and obligation_id not in declared_source_claims
+            ):
                 # Source tools are session-scoped while claims are obligation-
                 # scoped.  r60 showed that making this a hard error after one
                 # Skill lookup rejected later unrelated but fully evidenced
@@ -5684,27 +6042,31 @@ def validate_agent_decision_turn(
                 # Judge and record a named provenance gap; the source-usage gate
                 # remains visible in scoring and the model can attribute future
                 # claims explicitly.
-                update.source_usage.append(
-                    {
-                        "claim_id": obligation_id,
-                        "class": str(obligation.get("claim_class") or ""),
-                        "sources": [],
-                        "query": "",
-                        "outcome": "",
-                        "no_source_reason": (
-                            (
+                if not bool(update.budget.get("source_usage_session_gap_recorded")):
+                    update.source_usage.append(
+                        {
+                            "claim_id": "session",
+                            "scope": "session",
+                            "class": "",
+                            "sources": [],
+                            "source_refs": [],
+                            "query": "",
+                            "outcome": "",
+                            "no_source_reason": (
                                 "settlement_source_attribution_missing:"
                                 if settlement_mode
                                 else "platform_observed_unattributed_source_tools:"
                             )
-                            + ",".join(sorted(used_source_kinds))
-                        ),
-                    }
-                )
-                update.budget["source_usage_gap_count"] = (
-                    _non_negative_int(update.budget.get("source_usage_gap_count"))
-                    + 1
-                )
+                            + ",".join(sorted(used_source_kinds)),
+                            "decided_by": "platform",
+                            "turn_index": update.turn_index,
+                        }
+                    )
+                    update.budget["source_usage_session_gap_recorded"] = True
+                    update.budget["source_usage_gap_count"] = (
+                        _non_negative_int(update.budget.get("source_usage_gap_count"))
+                        + 1
+                    )
             if (
                 str(obligation.get("status") or "")
                 in _JUDGE_ONLY_OBLIGATION_STATUSES
@@ -5715,11 +6077,12 @@ def validate_agent_decision_turn(
                 )
         update.claim_submissions = claims
     elif decision == "finish":
-        if open_obligation_ids(update):
+        settlement = settlement_reading(update)
+        if settlement["open_obligation_ids"]:
             raise ValueError(
                 "finish is forbidden while required obligations remain open"
             )
-        uncovered_inputs = uncovered_candidate_inputs(update)
+        uncovered_inputs = settlement["uncovered_candidate_inputs"]
         if uncovered_inputs:
             rejections = int(
                 update.budget.get("finish_coverage_rejections") or 0
@@ -5743,10 +6106,16 @@ def validate_agent_decision_turn(
                 ),
                 "remaining": uncovered_inputs,
             }
-        unresolved_coverage = unresolved_coverage_requirements(update)
-        unreviewed_units = unreviewed_applicability_units(update)
-        unvisited_endpoints = unvisited_surface_endpoints(update)
-        if unresolved_coverage or unreviewed_units or unvisited_endpoints:
+        unresolved_coverage = settlement["unresolved_coverage_requirements"]
+        unreviewed_units = settlement["unreviewed_applicability_units"]
+        unvisited_endpoints = settlement["unvisited_surface_endpoints"]
+        unresolved_mutations = settlement["unresolved_durable_mutations"]
+        if (
+            unresolved_coverage
+            or unreviewed_units
+            or unvisited_endpoints
+            or unresolved_mutations
+        ):
             rejections = int(
                 update.budget.get("finish_coverage_rejections") or 0
             ) + 1
@@ -5759,6 +6128,7 @@ def validate_agent_decision_turn(
                     "remaining_classes": unresolved_coverage,
                     "unreviewed_units": unreviewed_units,
                     "unvisited_endpoints": unvisited_endpoints,
+                    "unresolved_durable_mutations": unresolved_mutations,
                 }
             )
             coverage_gap_message = {
@@ -5770,12 +6140,15 @@ def validate_agent_decision_turn(
                     "record_state in bounded batches to persist applicability narrowing "
                     "with a concrete reason and observed basis. Request every unvisited "
                     "endpoint or explicitly disposition it. Also record applicability for "
-                    "every unreviewed input unit. Finding one vulnerability never closes "
+                    "every unreviewed input unit. For every durable mutation, use the "
+                    "transactional workflow and retain change, readback and verified rollback "
+                    "evidence before finishing. Finding one vulnerability never closes "
                     "unrelated work; do not place a large record batch inside finish."
                 ),
                 "remaining_coverage_requirements": unresolved_coverage[:64],
                 "unreviewed_applicability_units": unreviewed_units[:40],
-                    "unvisited_surface_endpoints": unvisited_endpoints,
+                "unvisited_surface_endpoints": unvisited_endpoints,
+                "unresolved_durable_mutations": unresolved_mutations,
                 **(
                     {"earlier_gap": coverage_gap_message}
                     if coverage_gap_message is not None

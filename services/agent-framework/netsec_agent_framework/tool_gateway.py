@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -95,6 +96,161 @@ class ToolGateway(Protocol):
         """Execute one approved tool through the unified gateway contract."""
 
 
+_STATE_CHANGE_PATH_TERMS = frozenset(
+    {
+        "create",
+        "comments",
+        "delete",
+        "edit",
+        "guestbook",
+        "profile",
+        "profile-update",
+        "register",
+        "reset",
+        "settings",
+        "update",
+        "upload",
+    }
+)
+_STATE_CHANGE_FIELD_TERMS = frozenset(
+    {
+        "change-password",
+        "change_password",
+        "password_conf",
+        "password_new",
+        "seclev_submit",
+        "seclevel_submit",
+        "security_level",
+        "state-change",
+        "state_change",
+    }
+)
+_HTTP_WRITE_MARKERS = (
+    "--body-data",
+    "--data",
+    "--data-binary",
+    "--form",
+    "--post-data",
+    "--upload-file",
+    "-F ",
+    "-T ",
+    "-d ",
+    "requests.delete(",
+    "requests.patch(",
+    "requests.post(",
+    "requests.put(",
+)
+
+
+def _contains_path_state_term(text: str) -> bool:
+    return any(
+        re.search(
+            rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])",
+            text,
+        )
+        for term in _STATE_CHANGE_PATH_TERMS
+    )
+
+
+def durable_mutation_signal(
+    tool_id: str,
+    arguments: Mapping[str, Any],
+) -> str:
+    """Classify a high-confidence durable target mutation.
+
+    This is intentionally conservative: normal GETs, search POSTs,
+    authentication and command-injection readback remain usable.  The signal
+    routes explicit writes/uploads through a change/readback/rollback workflow,
+    rather than banning low-level tooling generally.
+    """
+
+    tool = str(tool_id or "").strip()
+    if not tool or tool == "http_state_change_workflow":
+        return ""
+    if bool(arguments.get("state_change")):
+        return "explicit_state_change"
+    text = json.dumps(arguments, ensure_ascii=False, sort_keys=True, default=str).lower()
+    request_text = json.dumps(
+        {
+            key: value
+            for key, value in arguments.items()
+            if key not in {"reason", "comment", "operator_note", "headers"}
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    ).lower()
+    path_text = " ".join(
+        str(arguments.get(key) or "")
+        for key in ("url", "target", "endpoint", "uri", "url_template")
+    ).lower()
+    has_state_term = _contains_path_state_term(path_text) or any(
+        term in request_text for term in _STATE_CHANGE_FIELD_TERMS
+    )
+    high_confidence_state_term = any(
+        term in text
+        for term in (
+            "change_password",
+            "password_conf",
+            "password_new",
+            "state-change",
+            "state_change",
+        )
+    )
+    method = str(
+        arguments.get("method")
+        or arguments.get("http_method")
+        or arguments.get("request_method")
+        or ""
+    ).strip().upper()
+    if tool in {
+        "curl_http_probe",
+        "http_replay",
+        "http_intruder",
+        "http_replay_workflow",
+    }:
+        write_payload = bool(
+            method not in {"", "GET", "HEAD", "OPTIONS"}
+            or arguments.get("body") not in (None, "")
+            or arguments.get("query_params")
+            or any(marker in text for marker in _HTTP_WRITE_MARKERS)
+        )
+        if high_confidence_state_term or (has_state_term and write_payload):
+            return "durable_state_term"
+        if method in {"PUT", "PATCH", "DELETE"} and any(
+            marker in text for marker in _HTTP_WRITE_MARKERS
+        ):
+            return f"http_{method.lower()}_mutation"
+    if tool == "browser_verify":
+        write_action = bool(
+            str(arguments.get("action") or "").strip().lower()
+            in {"click", "submit", "fill_and_submit", "upload"}
+            or arguments.get("body") not in (None, "")
+        )
+        if high_confidence_state_term or (has_state_term and write_action):
+            return "browser_durable_state_term"
+    if tool == "kali_bash_exec":
+        command = str(
+            arguments.get("command")
+            or arguments.get("cmd")
+            or arguments.get("script")
+            or ""
+        ).lower()
+        command_state_term = (
+            has_state_term
+            or _contains_path_state_term(command)
+            or any(term in command for term in _STATE_CHANGE_FIELD_TERMS)
+        )
+        if command_state_term and any(marker in command for marker in _HTTP_WRITE_MARKERS):
+            return "shell_http_mutation"
+        if re.search(
+            r"\b(update|insert|delete|drop|alter)\b[\s\S]{0,120}\b(set|into|from|table)\b",
+            command,
+        ):
+            return "shell_database_mutation"
+    return ""
+
+
 class PolicyViolationTracker:
     """Converge repeated deterministic tool-policy violations.
 
@@ -109,6 +265,7 @@ class PolicyViolationTracker:
     _DETERMINISTIC_REASONS = frozenset(
         {
             "state_change_requires_rollback_workflow",
+            "target_shell_requires_registered_tool",
             "l3_requires_session_aware_http_tools",
             "final_contract_tools_disabled",
             "cross_run_artifact_reference",

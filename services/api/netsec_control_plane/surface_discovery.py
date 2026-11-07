@@ -91,6 +91,9 @@ _ABSOLUTE_HTTP_RE = re.compile(r"^https?://", re.IGNORECASE)
 _SUCCESS_STATUSES = frozenset({"success", "succeeded", "completed", "ok"})
 _NON_INPUT_CONTROL_TYPES = frozenset({"submit", "button", "image", "reset"})
 _SESSION_END_PATH_NAMES = frozenset({"logout", "signout", "logoff", "sign-out", "log-out"})
+_AGGREGATE_MULTI_REQUEST_TOOLS = frozenset(
+    {"http_state_change_workflow", "http_replay_workflow"}
+)
 
 
 class _LinkParser(HTMLParser):
@@ -233,7 +236,12 @@ def _accepts_relative_routes(tool_id: str) -> bool:
     output is still useful reconnaissance and remains accepted.
     """
 
-    return tool_id not in {"kali_bash_exec", "kali_shell", "shell"}
+    return tool_id not in {
+        "kali_bash_exec",
+        "kali_shell",
+        "shell",
+        *_AGGREGATE_MULTI_REQUEST_TOOLS,
+    }
 
 
 def _effective_document_url(result: Mapping[str, Any], request_url: str) -> str:
@@ -392,6 +400,11 @@ def discover_surface_observations(
     # Keep link extraction, but only parse a document as a form source when the
     # tool result identifies the actual HTTP page that produced those bytes.
     document_url = base_url if request_url and _origin(base_url) else ""
+    if tool_id in _AGGREGATE_MULTI_REQUEST_TOOLS:
+        # These tools merge change/readback/rollback responses into one result
+        # without per-stage document URLs.  Binding all extracted forms to the
+        # first request was how r61 invented ``/vulnerabilities/csrf/login.php``.
+        document_url = ""
     inventory = build_input_inventory(
         urls=absolute_input_urls,
         documents=((document_url, text),)

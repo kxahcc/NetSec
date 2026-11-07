@@ -47,7 +47,11 @@ from agent.integrations.mcp import (
 )
 from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
-from netsec_agent_framework.tool_gateway import PolicyViolationTracker, ToolRuntimeCallableGateway
+from netsec_agent_framework.tool_gateway import (
+    PolicyViolationTracker,
+    ToolRuntimeCallableGateway,
+    durable_mutation_signal,
+)
 from netsec_agent_framework.host_target_loop import open_obligation_ids
 from netsec_agent_framework.sdk_tool_execution import execute_call_batch_with_tool_node
 
@@ -132,6 +136,8 @@ from .runner_helpers import (
     _direct_tool_names,
     _dry_run_tool_call,
     _effective_tool_call,
+    shell_specialized_tool_replacement,
+    shell_uses_multipart_upload,
     _enforce_fingerprint_cve_step,
     _estimate_llm_input_tokens,
     _estimate_llm_request_tokens,
@@ -5098,9 +5104,9 @@ class _TaskToolRuntime(
             and not is_coverage_validator
         ):
             return False
-        effective_tool_id, _effective_arguments = _effective_tool_call(tool_id, arguments)
+        effective_tool_id, effective_arguments = _effective_tool_call(tool_id, arguments)
         if effective_tool_id == "kali_bash_exec":
-            return True
+            return not shell_uses_multipart_upload(effective_arguments)
         if effective_tool_id != "web_login_form":
             return False
         context_refs = (
@@ -5127,48 +5133,61 @@ class _TaskToolRuntime(
             )
         )
 
+    def _host_target_shell_replacement(
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+    ) -> str:
+        """Prefer registered target tools over direct binaries in Host shell."""
+
+        metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
+        envelope = self.envelope if isinstance(self.envelope, dict) else {}
+        if not (
+            bool(metadata.get("host_target_loop"))
+            or str(envelope.get("graph_kind") or "") == "host_target_loop"
+        ):
+            return ""
+        effective_tool_id, effective_arguments = _effective_tool_call(tool_id, arguments)
+        if effective_tool_id != "kali_bash_exec":
+            return ""
+        replacement = shell_specialized_tool_replacement(effective_arguments)
+        if not replacement:
+            return ""
+        if replacement == "http_state_change_workflow" and shell_uses_multipart_upload(
+            effective_arguments
+        ):
+            return ""
+        try:
+            self.registry.get(replacement)
+        except (KeyError, ValueError):
+            # A custom deployment may intentionally omit a specialist.  In
+            # that case shell remains the only available capability.
+            return ""
+        return replacement
+
     def _state_change_tool_forbidden(self, tool_id: str, arguments: dict[str, Any]) -> bool:
         """Block one-shot requests that promise, but do not execute, rollback."""
 
         metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
         node_id = str(metadata.get("host_stage_node") or "")
-        if node_id not in {
-            "web_access_validation",
-            "l3_safe_validation",
-            "command_primitive_verification",
-            "l4_control_validation",
-            "l5_impact_validation",
-        }:
+        envelope = self.envelope if isinstance(self.envelope, dict) else {}
+        if not (
+            node_id
+            or bool(metadata.get("host_target_loop"))
+            or str(envelope.get("graph_kind") or "") == "host_target_loop"
+        ):
             return False
-        effective_tool_id, _effective_arguments = _effective_tool_call(tool_id, arguments)
-        if effective_tool_id not in {
-            "curl_http_probe",
-            "http_replay",
-            "http_intruder",
-            "http_replay_workflow",
-        }:
+        effective_tool_id, effective_arguments = _effective_tool_call(tool_id, arguments)
+        if effective_tool_id == "http_state_change_workflow":
             return False
-        if bool(arguments.get("state_change")):
-            return True
-        text = " ".join(
-            str(arguments.get(key) or "")
-            for key in ("url", "body", "reason", "query_params")
-        ).lower()
-        return any(
-            marker in text
-            for marker in (
-                "state-change",
-                "state change",
-                "password_new",
-                "password_conf",
-                "change password",
-                "delete",
-                "update",
-                "create",
-                "upload",
-                "reset",
-            )
-        )
+        if effective_tool_id == "kali_bash_exec" and shell_uses_multipart_upload(
+            effective_arguments
+        ):
+            # No registered multipart workflow exists yet. This narrow path is
+            # allowed so upload proof remains possible, but the Host mutation
+            # ledger still requires cleanup before finish.
+            return False
+        return bool(durable_mutation_signal(effective_tool_id, effective_arguments))
 
     def _final_contract_tool_forbidden(self) -> bool:
         """Whether this claim is contract-only and must not execute tools."""
@@ -5312,6 +5331,31 @@ class _TaskToolRuntime(
                     },
                     stderr="final_contract_tools_disabled",
                     command=("tool-runtime", "block-final-contract-tool", tool_id),
+                    request_arguments=arguments,
+                )
+            elif (shell_replacement := self._host_target_shell_replacement(tool_id, arguments)):
+                result = self._synthetic_result(
+                    tool_id=tool_id,
+                    status="blocked",
+                    summary=_localized(
+                        self.envelope,
+                        (
+                            "Host 会话检测到直接在 shell 中调用目标侧通用工具。"
+                            f"请改用已注册的 {shell_replacement}；它会统一处理 scope、会话和证据。"
+                        ),
+                        (
+                            "The Host session detected a direct target-facing binary inside shell. "
+                            f"Use the registered {shell_replacement} tool so scope, session and "
+                            "evidence handling remain consistent."
+                        ),
+                    ),
+                    stdout={
+                        "tool_id": tool_id,
+                        "blocked_reason": "target_shell_requires_registered_tool",
+                        "replacement_tools": [shell_replacement],
+                    },
+                    stderr="target_shell_requires_registered_tool",
+                    command=("tool-runtime", "block-target-shell-binary", tool_id),
                     request_arguments=arguments,
                 )
             elif self._l3_shell_tool_forbidden(

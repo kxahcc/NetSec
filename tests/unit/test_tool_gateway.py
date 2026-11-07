@@ -18,10 +18,43 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolGatewayResult,
     ToolRuntimeCallableGateway,
     canonical_external_mcp_resource_uri,
+    durable_mutation_signal,
     normalize_tool_runtime_result,
     normalize_registered_json_arguments,
     validate_tool_arguments,
 )
+
+
+def test_durable_mutation_signal_targets_writes_without_blocking_reads() -> None:
+    assert durable_mutation_signal(
+        "curl_http_probe",
+        {"url": "http://target.test/profile", "body": "update=1"},
+    ) == "durable_state_term"
+    assert durable_mutation_signal(
+        "curl_http_probe",
+        {"url": "http://target.test/search", "method": "POST", "body": "q=update"},
+    ) == ""
+    assert durable_mutation_signal(
+        "curl_http_probe",
+        {"url": "http://target.test/guestbook.php", "method": "GET"},
+    ) == ""
+    assert durable_mutation_signal(
+        "curl_http_probe",
+        {"url": "http://target.test/api/updates", "method": "GET"},
+    ) == ""
+    assert durable_mutation_signal(
+        "kali_bash_exec",
+        {
+            "command": (
+                "curl -X POST http://target.test/guestbook.php "
+                "-d 'comment=marker'"
+            )
+        },
+    ) == "shell_http_mutation"
+    assert durable_mutation_signal(
+        "http_state_change_workflow",
+        {"change": {}, "rollback": {}, "readback": {}},
+    ) == ""
 
 
 REGISTRY = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))

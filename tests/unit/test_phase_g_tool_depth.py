@@ -34,9 +34,69 @@ from netsec_control_plane.gate_timeout import (  # noqa: E402
     GateTimeoutPolicy,
     apply_gate_timeout_policy,
 )
+from netsec_control_plane.runner_helpers import (  # noqa: E402
+    shell_specialized_tool_replacement,
+    shell_uses_multipart_upload,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_target_shell_binary_routes_to_registered_tool() -> None:
+    assert shell_specialized_tool_replacement(
+        {"command": "sqlmap -u 'http://target.test/item?id=1' --batch"}
+    ) == "sqlmap_safe_probe"
+    assert shell_specialized_tool_replacement(
+        {"command": "curl -s http://target.test/login.php"}
+    ) == "curl_http_probe"
+    assert shell_specialized_tool_replacement(
+        {
+            "command": (
+                "curl -d security=low -d seclev_submit=Submit "
+                "http://target.test/security.php"
+            )
+        }
+    ) == "http_state_change_workflow"
+    assert shell_specialized_tool_replacement(
+        {"command": "python parse_evidence.py /tmp/run.json"}
+    ) == ""
+
+
+def test_host_target_runtime_enforces_registered_tool_replacement() -> None:
+    runtime = object.__new__(_TaskToolRuntime)
+    runtime.task = {"metadata": {"host_target_loop": True}}
+    runtime.envelope = {}
+    runtime.registry = SimpleNamespace(get=lambda _tool_id: object())
+
+    assert runtime._host_target_shell_replacement(
+        "kali_bash_exec",
+        {"command": "curl -s http://target.test/login.php"},
+    ) == "curl_http_probe"
+    assert runtime._state_change_tool_forbidden(
+        "curl_http_probe",
+        {
+            "url": "http://target.test/guestbook.php",
+            "body": "comment=marker",
+        },
+    ) is True
+    assert shell_uses_multipart_upload(
+        {
+            "command": (
+                "curl -b $COOKIE -F uploaded=@probe.php "
+                "http://target.test/vulnerabilities/upload/"
+            )
+        }
+    ) is True
+    assert runtime._state_change_tool_forbidden(
+        "kali_bash_exec",
+        {
+            "command": (
+                "curl -b $COOKIE -F uploaded=@probe.php "
+                "http://target.test/vulnerabilities/upload/"
+            )
+        },
+    ) is False
 
 
 def _write_minimal_config(tmp_path: Path) -> Path:

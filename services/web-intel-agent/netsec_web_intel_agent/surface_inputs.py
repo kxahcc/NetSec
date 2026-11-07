@@ -191,7 +191,13 @@ def inputs_from_html(
                 continue
             if not name:
                 continue
-            location = UPLOAD if field_type in _UPLOAD_TYPES else BODY_FORM
+            location = (
+                UPLOAD
+                if field_type in _UPLOAD_TYPES
+                else QUERY
+                if method == "GET"
+                else BODY_FORM
+            )
             found.append(
                 SurfaceInput(
                     endpoint=form_endpoint,
@@ -212,7 +218,7 @@ def inputs_from_html(
                 SurfaceInput(
                     endpoint=form_endpoint,
                     method=method,
-                    location=BODY_FORM,
+                    location=QUERY if method == "GET" else BODY_FORM,
                     name=name,
                     declared_type="submit",
                     source_ref=source_ref,

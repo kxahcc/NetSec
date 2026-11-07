@@ -17,6 +17,7 @@ from .host_target_session import latest_host_target_state
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     _synchronize_coverage_guidance,
+    settlement_reading,
 )
 
 
@@ -171,6 +172,9 @@ class HostTargetSessionProjection(BaseModel):
     discovered_endpoint_count: int = 0
     visited_endpoint_count: int = 0
     unvisited_endpoint_count: int = 0
+    unresolved_durable_mutation_count: int = 0
+    settlement_complete: bool = False
+    settlement_debt_count: int = 0
     hypotheses: tuple[HostTargetHypothesisProjection, ...] = Field(default_factory=tuple)
     obligations: tuple[HostTargetObligationProjection, ...] = Field(default_factory=tuple)
     evidence: tuple[HostTargetEvidenceProjection, ...] = Field(default_factory=tuple)
@@ -284,6 +288,11 @@ def build_host_target_session_projection(
         coverage.get("visited_endpoint_count")
         or len(set(getattr(loop_state, "visited_endpoints", ()) or ()))
     )
+    settlement = (
+        settlement_reading(loop_state)
+        if loop_state is not None
+        else {"complete": False, "debt_count": 0, "counts": {}}
+    )
     return HostTargetSessionProjection(
         engagement_id=engagement_id,
         host_run_id=run_id,
@@ -305,6 +314,11 @@ def build_host_target_session_projection(
             coverage.get("unvisited_endpoint_count")
             or max(0, discovered_endpoint_count - visited_endpoint_count)
         ),
+        unresolved_durable_mutation_count=int(
+            settlement["counts"].get("unresolved_durable_mutations") or 0
+        ),
+        settlement_complete=bool(settlement["complete"]),
+        settlement_debt_count=int(settlement["debt_count"]),
         hypotheses=_merge_hypotheses(
             _hypotheses(event_rows, run_id=run_id),
             loop_state,

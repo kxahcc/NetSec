@@ -10,6 +10,7 @@ from typing import Any
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     ensure_hypothesis_obligations,
+    settlement_reading,
 )
 from netsec_v2_contracts import ContractViolation
 
@@ -478,6 +479,7 @@ def host_target_event_payload(
     include_state: bool = True,
 ) -> dict[str, Any]:
     state_document = state.model_dump(mode="json")
+    settlement = settlement_reading(state)
     recent_results = state.recent_results[-12:]
     if node_id == "tool_actions":
         # A batch event is an audit record for this turn, not a second copy of
@@ -516,6 +518,13 @@ def host_target_event_payload(
         "visited_endpoints": list(state.visited_endpoints)[:128],
         "visited_endpoint_count": len(set(state.visited_endpoints)),
         "surface_review_records": list(state.surface_review_records)[:64],
+        "durable_mutations": list(state.durable_mutations)[-32:],
+        "settlement": {
+            "schema_version": settlement["schema_version"],
+            "complete": settlement["complete"],
+            "debt_count": settlement["debt_count"],
+            "counts": dict(settlement["counts"]),
+        },
         "tool_shortlist": list(state.tool_shortlist)[:32],
         "last_decision": dict(state.last_decision),
         "recent_results": recent_results,

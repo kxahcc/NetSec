@@ -72,7 +72,19 @@ def test_inventory_dedupes_by_unit_key() -> None:
     )
     keys = [item.unit_key for item in inventory]
     assert len(keys) == len(set(keys)), "the same field must not be counted twice"
-    assert len(inventory) == 2
+    assert len(inventory) == 1
+    assert inventory[0].location == QUERY
+
+
+def test_get_form_fields_use_query_identity() -> None:
+    found = inputs_from_html(
+        "<form action='/item' method='get'><input name='id'></form>",
+        endpoint="http://host.example/form",
+    )
+
+    assert [(item.method, item.location, item.name) for item in found] == [
+        ("GET", QUERY, "id")
+    ]
 
 
 def test_documents_without_forms_produce_nothing() -> None:

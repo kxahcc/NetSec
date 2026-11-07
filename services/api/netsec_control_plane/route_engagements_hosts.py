@@ -27,10 +27,8 @@ from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     _synchronize_coverage_guidance,
     open_obligation_ids,
-    uncovered_candidate_inputs,
-    unresolved_coverage_requirements,
-    unreviewed_applicability_units,
-    unvisited_surface_endpoints,
+    reconcile_host_terminal_outcome,
+    settlement_reading,
 )
 from .recovery import build_host_run_recovery_response
 from .capability_probe_executor import discover_cookie_jars, discover_credentials
@@ -502,13 +500,21 @@ def register_engagement_host_routes(
             }
         loop_status = str(payload.get("status") or "").strip()
         state = HostTargetLoopState.model_validate(payload.get("state") or {})
+        original_terminal_status = state.terminal_status
         if state.engagement_id != engagement_id or state.host_run_id != run_id:
             raise ContractViolation(
                 "Host target loop completion identity does not match its Host run"
             )
+        state = reconcile_host_terminal_outcome(
+            state,
+            worker_status=loop_status,
+            reason=str(payload.get("reason") or ""),
+        )
+        state_reconciled = state.terminal_status != original_terminal_status
         if loop_status == "finished" and state.terminal_status != "finished":
             raise ContractViolation("Host target loop cannot finish from a non-terminal state")
-        if loop_status == "finished" and open_obligation_ids(state):
+        settlement = settlement_reading(state)
+        if loop_status == "finished" and settlement["open_obligation_ids"]:
             raise ContractViolation("Host target loop has open required obligations")
         coverage_disposition = str(
             state.budget.get("coverage_disposition") or ""
@@ -528,11 +534,10 @@ def register_engagement_host_routes(
                 "Host target loop cannot finish with a partial coverage disposition; "
                 "report budget_exhausted instead"
             )
-        if loop_status == "finished" and not partial_coverage and (
-            uncovered_candidate_inputs(state)
-            or unresolved_coverage_requirements(state)
-            or unreviewed_applicability_units(state)
-            or unvisited_surface_endpoints(state)
+        if (
+            loop_status == "finished"
+            and not partial_coverage
+            and not settlement["complete"]
         ):
             raise ContractViolation(
                 "Host target loop cannot finish with unresolved coverage obligations"
@@ -564,6 +569,30 @@ def register_engagement_host_routes(
             },
             outcome=outcome,
         )
+        if state_reconciled:
+            reconciled_payload = host_target_event_payload(
+                state,
+                node_id="finish",
+                include_state=False,
+            )
+            reconciled_payload.update(
+                {
+                    "completion_status": loop_status,
+                    "completion_reconciled": True,
+                    "previous_terminal_status": original_terminal_status,
+                }
+            )
+            emit_control_plane_event(
+                active_store,
+                engagement_id,
+                event_type="host.session.finished",
+                actor="host_target_agent",
+                payload=reconciled_payload,
+                run_id=run_id,
+                mission_id=state.mission_id or updated.mission_id,
+                conversation_id=updated.conversation_id,
+                graph_run_id=updated.graph_run_id,
+            )
         try:
             _supersede_stage1_obligations_for_terminal_host(
                 active_store,

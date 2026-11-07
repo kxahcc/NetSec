@@ -359,6 +359,16 @@ function TargetSessionPanel({
             {targetSession.discovered_endpoint_count} {L("ui.surfaceEndpoints")} ·{" "}
             {targetSession.unvisited_endpoint_count} {L("ui.unvisitedEndpoints")}
           </span>
+          {targetSession.unresolved_durable_mutation_count > 0 ? (
+            <span>
+              {targetSession.unresolved_durable_mutation_count} {L("ui.unresolvedCleanup")}
+            </span>
+          ) : null}
+          <span>
+            {targetSession.settlement_complete
+              ? L("ui.settlementComplete")
+              : `${targetSession.settlement_debt_count} ${L("ui.settlementDebt")}`}
+          </span>
         </div>
       </div>
       <p className="muted">

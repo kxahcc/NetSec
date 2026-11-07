@@ -213,6 +213,35 @@ def test_target_session_projects_live_surface_coverage() -> None:
     assert projection.discovered_endpoint_count == 2
     assert projection.visited_endpoint_count == 1
     assert projection.unvisited_endpoint_count == 1
+    assert projection.settlement_complete is False
+    assert projection.settlement_debt_count >= 2
+
+
+def test_projection_exposes_unresolved_durable_mutation_debt() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-projection",
+        host_run_id=RUN_ID,
+        target="http://target.test/",
+        durable_mutations=[
+            {
+                "mutation_id": "m1",
+                "tool_id": "kali_bash_exec",
+                "endpoints": ["http://target.test/upload"],
+                "cleanup_status": "unresolved",
+            }
+        ],
+    )
+
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        _events(),
+        target_loop_state=state,
+    )
+
+    assert projection.unresolved_durable_mutation_count == 1
+    assert projection.settlement_complete is False
+    assert projection.settlement_debt_count == 1
 
 
 def test_target_session_reprojects_stale_context_and_tool_paths() -> None:

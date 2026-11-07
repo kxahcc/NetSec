@@ -37,8 +37,7 @@ if str(_AGENT_FRAMEWORK) not in sys.path:
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     coverage_resolution_reading,
-    unreviewed_applicability_units,
-    unvisited_surface_endpoints,
+    settlement_reading,
 )
 
 
@@ -431,10 +430,15 @@ def evaluate_scorecard(
     tool_stats = _event_tool_stats(events)
     input_ratio = _ratio(metrics.get("input_tested_count"), metrics.get("input_discovered_count"))
     endpoint_ratio = _ratio(metrics.get("endpoint_probed_count"), metrics.get("endpoint_discovered_count"))
-    risk_resolution = _risk_relevant_input_resolution(state)
     canonical_loop_state = _host_state_for_reading(state)
-    canonical_unreviewed_count = len(unreviewed_applicability_units(canonical_loop_state))
-    canonical_unvisited_count = len(unvisited_surface_endpoints(canonical_loop_state))
+    canonical_settlement = settlement_reading(canonical_loop_state)
+    risk_resolution = canonical_settlement["coverage_resolution"]
+    canonical_unreviewed_count = len(
+        canonical_settlement["unreviewed_applicability_units"]
+    )
+    canonical_unvisited_count = len(
+        canonical_settlement["unvisited_surface_endpoints"]
+    )
     runtime_prompt_tokens, runtime_cached_prompt_tokens = _runtime_model_usage(events)
     cache_hit = (
         _ratio(runtime_cached_prompt_tokens, runtime_prompt_tokens)

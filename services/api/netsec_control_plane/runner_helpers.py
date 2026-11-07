@@ -38,6 +38,7 @@ from netsec_agent_framework.sdk_message_window import (
     message_token_count,
     trim_message_window,
 )
+from netsec_agent_framework.tool_gateway import durable_mutation_signal
 from netsec_web_intel_agent.web_surface import (
     is_actionable_web_candidate_finding,
     is_web_context_candidate_finding,
@@ -11092,6 +11093,56 @@ def _effective_tool_call(tool_id: str, arguments: dict[str, Any]) -> tuple[str, 
         return tool_id, arguments
     nested_tool_id, nested_arguments, _ = normalize_dynamic_tool_call_arguments(arguments)
     return nested_tool_id or tool_id, nested_arguments
+
+
+def shell_specialized_tool_replacement(arguments: Mapping[str, Any]) -> str:
+    """Return the registered tool that should replace a target-facing shell command."""
+
+    command = str(
+        arguments.get("command")
+        or arguments.get("cmd")
+        or arguments.get("shell_command")
+        or ""
+    ).lower()
+    if not command:
+        return ""
+    if durable_mutation_signal("kali_bash_exec", dict(arguments)):
+        return "http_state_change_workflow"
+    replacements = (
+        (r"\b(sqlmap)\b", "sqlmap_safe_probe"),
+        (r"\b(nuclei)\b", "nuclei_safe_templates"),
+        (r"\b(ffuf|gobuster|dirb)\b", "ffuf_content_discovery"),
+        (r"\b(nikto)\b", "nikto_web_scan"),
+        (r"\b(whatweb)\b", "whatweb_fingerprint"),
+        (r"\b(nmap)\b", "nmap_scan"),
+        (r"\b(hydra|medusa)\b", "web_login_form"),
+        (r"\b(curl|wget|httpie)\b", "curl_http_probe"),
+        (r"(?:^|[;&|]\s*)http\s+", "curl_http_probe"),
+        (r"\brequests\.(get|post|put|patch|delete)\b", "curl_http_probe"),
+    )
+    for pattern, tool_id in replacements:
+        if re.search(pattern, command):
+            return tool_id
+    return ""
+
+
+def shell_uses_multipart_upload(arguments: Mapping[str, Any]) -> bool:
+    """Whether one bounded shell call is the only available multipart upload path."""
+
+    command = str(
+        arguments.get("command")
+        or arguments.get("cmd")
+        or arguments.get("shell_command")
+        or ""
+    ).lower()
+    if command.count("curl ") != 1:
+        return False
+    return any(
+        marker in command
+        for marker in ("-f ", "--form ", "--form=", "-t ", "--upload-file")
+    )
+
+
 def _tool_call_fingerprint(tool_id: str, arguments: dict[str, Any]) -> str:
     normalized_arguments = {
         str(key): value

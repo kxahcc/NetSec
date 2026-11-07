@@ -303,7 +303,7 @@ def _catalog_with_agent_lifecycle_tools():
     }
 
 
-def test_root_agent_direct_tools_exclude_finish_and_stop():
+def test_root_agent_direct_tools_exclude_finish_but_keep_child_stop():
     from netsec_control_plane.agent_worker_runner import _direct_tool_names
 
     root_names = _direct_tool_names(
@@ -311,7 +311,10 @@ def test_root_agent_direct_tools_exclude_finish_and_stop():
         cap=64,
     )
     assert "agent_finish" not in root_names
-    assert "agent_stop" not in root_names
+    # The root owns the child lifecycle and needs agent_stop to terminate a
+    # non-contributing subagent. Only child completion (agent_finish) is
+    # subagent-only.
+    assert "agent_stop" in root_names
 
 
 def test_subagent_direct_tools_keep_finish_and_stop():

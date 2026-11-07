@@ -28,6 +28,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     uncovered_candidate_inputs,
     unreviewed_applicability_units,
     unvisited_surface_endpoints,
+    settlement_reading,
+    reconcile_host_terminal_outcome,
     validate_agent_decision_turn,
     _merge_tool_shortlist,
     _merge_memory_update,
@@ -39,7 +41,9 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_coverage_closure_checkpoint,
     _append_exploration_switch_checkpoint,
     _surface_focus_from_turn,
+    _input_unit_key,
     _update_surface_focus,
+    _record_durable_mutation_outcome,
     exploration_frontier,
     _canonical_endpoint,
     _tool_transcript_messages,
@@ -166,6 +170,109 @@ def test_resource_read_continues_the_previous_surface_focus() -> None:
     )
 
     assert state.surface_focus_streaks == {"http://target.test/a": 3}
+
+
+def test_get_form_identity_is_query_even_when_legacy_row_says_body_form() -> None:
+    legacy = {
+        "endpoint": "http://target.test/item",
+        "method": "GET",
+        "location": "body_form",
+        "name": "id",
+    }
+    query = {**legacy, "location": "query"}
+
+    assert _input_unit_key(legacy) == _input_unit_key(query)
+    assert _input_unit_key(legacy)[2] == "query"
+
+
+def test_non_target_evidence_step_is_exempt_from_fairness_violation() -> None:
+    state = _state(
+        surface_focus_streaks={"http://target.test/a": 3},
+        last_surface_targets=["http://target.test/a"],
+        budget={"exploration_switch_required_surfaces": ["http://target.test/a"]},
+    )
+
+    _update_surface_focus(
+        state,
+        {"tool_calls": [{"tool_id": "resource_read", "arguments": {"uri": "artifact://a"}}]},
+    )
+
+    assert state.budget.get("exploration_fairness_violation_count", 0) == 0
+    assert state.budget["exploration_fairness_exempt_count"] == 1
+
+
+def test_unverified_durable_mutation_remains_a_finish_debt() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {
+                "url": "http://target.test/guestbook.php",
+                "body": "comment=marker",
+            },
+        },
+    )
+
+    reading = settlement_reading(state)
+
+    assert reading["complete"] is False
+    assert len(reading["unresolved_durable_mutations"]) == 1
+    assert reading["unresolved_durable_mutations"][0]["cleanup_status"] == "unresolved"
+
+
+def test_transactional_mutation_requires_change_readback_and_verified_rollback() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {
+                "url": "http://target.test/guestbook.php",
+                "body": "comment=marker",
+            },
+        },
+    )
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "request_arguments": {
+                "change": {"url": "http://target.test/guestbook.php"},
+                "rollback": {"url": "http://target.test/guestbook.php"},
+                "readback": {"url": "http://target.test/guestbook.php"},
+            },
+            "payload": {
+                "rollback_verified": True,
+                "readback_verified": True,
+                "change_verified": True,
+            },
+        },
+    )
+
+    assert settlement_reading(state)["complete"] is True
+    assert all(row["cleanup_status"] == "verified" for row in state.durable_mutations)
+    assert state.durable_mutations[0]["resolved_by_mutation_id"] == (
+        state.durable_mutations[1]["mutation_id"]
+    )
+
+
+def test_worker_budget_exhaustion_cannot_leave_host_state_finished() -> None:
+    state = _state(obligations={}, terminal_status="finished")
+
+    reconciled = reconcile_host_terminal_outcome(
+        state,
+        worker_status="budget_exhausted",
+        reason="terminal_coverage_incomplete",
+    )
+
+    assert reconciled.terminal_status == "budget_exhausted"
+    assert reconciled.budget["coverage_disposition"] == "partial_at_runtime_completion"
+    assert reconciled.budget["exhausted_reason"] == "terminal_coverage_incomplete"
+    assert reconciled.budget["completion_state_reconciled_from"] == "finished"
 
 
 def test_normalized_tool_call_uses_tool_id_for_surface_focus() -> None:
@@ -381,12 +488,14 @@ def test_agent_turn_records_capability_source_attribution() -> None:
     assert state.source_usage == [
         {
             "claim_id": "obligation:custom",
+            "scope": "claim",
             "class": "target_specific_abuse",
             "sources": ["skill", "knowledge"],
             "source_refs": [],
             "query": "custom parser confusion",
             "outcome": "provided a differential test strategy",
             "no_source_reason": "",
+            "decided_by": "model",
             "turn_index": 1,
         }
     ]
@@ -687,6 +796,28 @@ def test_claim_after_source_lookup_records_non_blocking_attribution_gap() -> Non
     )
     assert fallback.budget["source_usage_gap_count"] == 1
 
+    repaired, _condition = validate_agent_decision_turn(
+        fallback,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [claim],
+            "source_usage": [
+                {
+                    "claim_id": "session",
+                    "scope": "session",
+                    "sources": ["knowledge"],
+                    "query": "SQL verification strategy",
+                    "outcome": "selected the paired-response evidence shape",
+                }
+            ],
+        },
+    )
+    assert repaired.budget["source_usage_gap_count"] == 0
+    assert any(
+        row.get("resolved_by") == "model_session_attribution"
+        for row in repaired.source_usage
+    )
+
     settlement = state.model_copy(deep=True)
     settlement.budget["settlement_mode"] = True
     fallback, _condition = validate_agent_decision_turn(
@@ -714,6 +845,62 @@ def test_claim_after_source_lookup_records_non_blocking_attribution_gap() -> Non
         },
     )
     assert updated.source_usage[-1]["claim_id"] == "obligation:finding"
+
+    session_scoped = state.model_copy(deep=True)
+    session_scoped.source_usage = [
+        {
+            "claim_id": "session",
+            "scope": "session",
+            "sources": ["knowledge"],
+            "query": "SQL verification strategy",
+            "outcome": "selected paired-response evidence",
+        }
+    ]
+    with_session, _condition = validate_agent_decision_turn(
+        session_scoped,
+        {"decision": "submit_claims", "claim_submissions": [claim]},
+    )
+    assert with_session.budget.get("source_usage_gap_count", 0) == 0
+
+
+def test_session_source_gap_is_counted_once_across_multiple_claims() -> None:
+    state = _state(
+        obligations={
+            "obligation:a": {
+                "id": "obligation:a",
+                "claim_class": "custom_a",
+                "status": "testing",
+                "evidence_refs": ["ev-a"],
+            },
+            "obligation:b": {
+                "id": "obligation:b",
+                "claim_class": "custom_b",
+                "status": "testing",
+                "evidence_refs": ["ev-b"],
+            },
+        },
+        source_tools_used=["knowledge"],
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {"obligation_id": "obligation:a", "evidence_refs": ["ev-a"]},
+                {"obligation_id": "obligation:b", "evidence_refs": ["ev-b"]},
+            ],
+        },
+    )
+
+    platform_gaps = [
+        row
+        for row in updated.source_usage
+        if row.get("decided_by") == "platform"
+    ]
+    assert len(platform_gaps) == 1
+    assert platform_gaps[0]["scope"] == "session"
+    assert updated.budget["source_usage_gap_count"] == 1
 
 
 def test_repair_context_can_run_tools_for_a_ready_claim() -> None:
@@ -2020,21 +2207,23 @@ def test_settlement_cannot_retain_unproven_applicability_classes() -> None:
         coverage_gaps={"unreviewed_units": [unit], "unreviewed_unit_count": 1},
     )
 
-    with pytest.raises(ValueError, match="settlement_applicability_not_terminal"):
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "record_state",
-                "applicability_records": [
-                    {
-                        **unit,
-                        "classes": ["xss"],
-                        "basis": ["HTML sink observed"],
-                        "reason": "A reflected sink remains applicable.",
-                    }
-                ],
-            },
-        )
+    retained, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "applicability_records": [
+                {
+                    **unit,
+                    "classes": ["xss"],
+                    "basis": ["HTML sink observed"],
+                    "reason": "A reflected sink remains applicable.",
+                }
+            ],
+        },
+    )
+    assert condition == ""
+    assert unresolved_coverage_requirements(retained)
+    assert retained.loop_condition != "finish"
 
     updated, _ = validate_agent_decision_turn(
         state,
@@ -2385,7 +2574,10 @@ def test_no_tools_repair_keeps_valid_coverage_and_ignores_planned_actions() -> N
     assert state.applicability_records[0]["name"] == "q"
     assert all(row.get("id") != "H-ignored" for row in state.hypotheses)
     assert state.pending_tool_calls == []
-    assert state.memory[-1]["kind"] == "record_state_noncoverage_fields_ignored"
+    assert any(
+        row.get("kind") == "record_state_noncoverage_fields_ignored"
+        for row in state.memory
+    )
 
 
 def test_record_state_records_coverage_while_obligations_stay_open() -> None:
@@ -3643,7 +3835,10 @@ def test_claim_settlement_gets_turns_after_the_proving_budget() -> None:
     )
 
     assert result.status == "finished"
-    assert result.state.turn_index == 4
+    assert result.state.turn_index == 3
+    assert result.state.budget["settlement_auto_finish_reason"] == (
+        "judge_verdict_closed_canonical_frontier"
+    )
     assert result.state.budget["settlement_mode"] is True
 
 
@@ -3777,7 +3972,10 @@ def test_needs_evidence_allows_one_bounded_repair_tool_turn() -> None:
     assert model_states[2].budget["claim_repair_active"] is True
     assert model_states[2].budget["claim_repair_tool_turns_remaining"] == 3
     assert model_states[2].budget["claim_repair_tool_calls_remaining"] == 15
-    assert result.state.turn_index == 4
+    assert result.state.turn_index == 3
+    assert result.state.budget["settlement_auto_finish_reason"] == (
+        "judge_verdict_closed_canonical_frontier"
+    )
 
 
 def test_last_proof_claim_still_reaches_settlement_and_finish() -> None:
@@ -3919,14 +4117,18 @@ def test_tool_work_at_proof_budget_automatically_enters_settlement() -> None:
     )
 
     assert result.status == "finished"
-    assert len(model_states) == 4
+    assert len(model_states) == 3
+    assert result.state.budget["settlement_auto_finish_reason"] == (
+        "judge_verdict_closed_canonical_frontier"
+    )
     assert model_states[1].budget.get("settlement_mode") is not True
     assert model_states[2].budget["settlement_mode"] is True
     assert model_states[2].budget["proof_budget_handoff_done"] is True
     assert model_states[2].turn_index == 2
-    assert len(model_states[2].transcript) == 1
+    assert len(model_states[2].transcript) == 2
     assert "settlement_handoff" in model_states[2].transcript[0]["content"]
-    assert result.state.turn_index == 4
+    assert "coverage_closure_checkpoint" in model_states[2].transcript[1]["content"]
+    assert result.state.turn_index == 3
 
 
 def test_record_state_at_proof_budget_still_gets_a_settlement_window() -> None:
@@ -4059,7 +4261,10 @@ def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
 
     assert result.status == "finished"
     assert model_states[1].budget["contract_repair_without_tools"] is True
-    assert "contract_repair_without_tools" not in model_states[2].budget
+    assert len(model_states) == 2
+    assert result.state.budget["settlement_auto_finish_reason"] == (
+        "canonical_frontier_clean_after_record_state"
+    )
     assert result.state.applicability_records[0]["name"] == "id"
 
 
@@ -4184,7 +4389,10 @@ def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
     assert result.status == "finished"
     assert model_states[2].budget["settlement_mode"] is True
     assert model_states[2].budget["proof_budget_handoff_done"] is True
-    assert result.state.turn_index == 4
+    assert result.state.turn_index == 3
+    assert result.state.budget["settlement_auto_finish_reason"] == (
+        "canonical_frontier_clean_after_record_state"
+    )
     assert result.state.surface_review_records[0]["endpoint"] == "http://target.test/static"
 
 
@@ -4604,6 +4812,40 @@ def test_version_cve_hint_is_context_not_a_required_pseudo_input() -> None:
     )
 
     assert uncovered_candidate_inputs(state) == []
+
+
+def test_context_only_server_header_cannot_block_canonical_settlement() -> None:
+    unit = {
+        "endpoint": "http://target.test/",
+        "method": "GET",
+        "location": "header",
+        "name": "Server",
+    }
+    state = _state(
+        obligations={},
+        coverage_gaps={
+            "coverage_requirements": [
+                {
+                    "class": "technology",
+                    "class_basis": "model",
+                    "unit": unit,
+                }
+            ]
+        },
+        applicability_records=[
+            {
+                **unit,
+                "classes": ["known_cve_candidates"],
+                "basis": ["Server header reports Apache version"],
+                "reason": "Context only until a reachable vulnerable endpoint is observed.",
+            }
+        ],
+    )
+
+    reading = settlement_reading(state)
+
+    assert reading["unresolved_coverage_requirements"] == []
+    assert reading["complete"] is True
 
 
 def test_synchronized_unvisited_reading_uses_the_finish_gate_identity() -> None:
