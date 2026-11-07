@@ -9262,7 +9262,7 @@ def _report_semantic_gaps(
     def _matches(*patterns: str) -> bool:
         return any(re.search(pattern, lowered) is not None for pattern in patterns)
 
-    confirmed_negated = _matches(
+    confirmed_patterns = (
         r"(?:未|没有|无|不包含|未包含|不声明|不存在)[^。；\n]{0,32}"
         r"(?:已确认|确认的)[^。；\n]{0,20}(?:漏洞|结论|发现|结果|finding|conclusion)",
         r"(?:已确认|确认的)[^。；\n]{0,20}(?:漏洞|结论|发现|结果)"
@@ -9273,9 +9273,14 @@ def _report_semantic_gaps(
         r"no confirmed (?:finding|conclusion|vulnerabilit)",
         r"zero confirmed (?:finding|conclusion|vulnerabilit)",
     )
-    if confirmed_total > 0 and confirmed_negated:
+    matched_confirmation_denial = next(
+        (match for pattern in confirmed_patterns if (match := re.search(pattern, lowered))),
+        None,
+    )
+    if confirmed_total > 0 and matched_confirmation_denial is not None:
         problems.append(
             f"事实上下文包含 {confirmed_total} 条已确认发现，但报告正文声称零确认或没有确认结论"
+            f"（原文：{matched_confirmation_denial.group(0)[:160]}）"
         )
     if has_operator_objective and _matches(
         r"(?:未提供|缺少|没有(?:提供)?)(?:单独的)?"
