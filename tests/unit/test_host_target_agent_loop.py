@@ -36,6 +36,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _synchronize_coverage_guidance,
     _trim_memory_rows,
     _contract_repair_correction,
+    _append_coverage_closure_checkpoint,
     _append_exploration_switch_checkpoint,
     _surface_focus_from_turn,
     _update_surface_focus,
@@ -180,6 +181,28 @@ def test_normalized_tool_call_uses_tool_id_for_surface_focus() -> None:
     assert _surface_focus_from_turn(turn) == (
         "http://target.test/normalized",
     )
+
+
+def test_final_twenty_percent_emits_one_coverage_closure_checkpoint() -> None:
+    state = _state(
+        turn_index=77,
+        budget={"max_turns": 96},
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/unvisited", "method": "GET"}
+        ],
+    )
+
+    _append_coverage_closure_checkpoint(state)
+    _append_coverage_closure_checkpoint(state)
+
+    messages = [
+        json.loads(message["content"])
+        for message in state.transcript
+        if "coverage_closure_checkpoint" in str(message.get("content") or "")
+    ]
+    assert len(messages) == 1
+    assert messages[0]["kind"] == "coverage_closure_checkpoint"
+    assert messages[0]["frontier"]["closure_window"] is True
 
 
 def test_coverage_open_hypotheses_follow_typed_hypothesis_state() -> None:

@@ -63,6 +63,8 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "agent_spawn" in policy
     assert "independent obligation" in policy
     assert "open a new, precisely scoped hypothesis" in policy
+    assert "do not enumerate theoretical classes" in policy
+    assert "preserve rollback/restoration evidence" in policy
 
 
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:

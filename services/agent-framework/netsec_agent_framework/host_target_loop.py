@@ -519,6 +519,7 @@ class HostTargetLoopRunner:
         )
         state = state.model_copy(deep=True)
         _append_exploration_switch_checkpoint(state)
+        _append_coverage_closure_checkpoint(state)
         self._remember(state)
         try:
             turn = dict(self.model_turn(state) or {})
@@ -4129,14 +4130,21 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         for row in debt_rows
         if not row["focus_saturated"] and not row["currently_proving"]
     ][:8]
+    debt_count = len(unreviewed) + len(unvisited) + len(unresolved)
+    proof_turn_limit = _non_negative_int(state.budget.get("max_turns"))
+    closure_turn = max(1, (proof_turn_limit * 4 + 4) // 5) if proof_turn_limit else 0
     return {
-        "debt_count": len(unreviewed) + len(unvisited) + len(unresolved),
+        "debt_count": debt_count,
         "unreviewed_input_count": len(unreviewed),
         "unvisited_endpoint_count": len(unvisited),
         "unresolved_requirement_count": len(unresolved),
         "focus_streaks": dict(sorted(saturated.items())),
         "focus_saturation_limit": 3,
         "switch_recommended": bool(debt_rows) and bool(saturated),
+        "closure_window": bool(
+            closure_turn and state.turn_index >= closure_turn and debt_count
+        ),
+        "closure_turn": closure_turn,
         "switch_completed_count": _non_negative_int(
             state.budget.get("exploration_switch_completed_count")
         ),
@@ -4185,6 +4193,43 @@ def _append_exploration_switch_checkpoint(state: HostTargetLoopState) -> None:
     state.budget["exploration_switch_required_surfaces"] = list(
         frontier["focus_streaks"]
     )
+
+
+def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
+    frontier = exploration_frontier(state)
+    if not frontier["closure_window"] or not frontier["debt_count"]:
+        return
+    signature = json.dumps(
+        [
+            frontier["debt_count"],
+            frontier["unreviewed_input_count"],
+            frontier["unvisited_endpoint_count"],
+            frontier["unresolved_requirement_count"],
+        ],
+        sort_keys=True,
+    )
+    if state.budget.get("coverage_closure_signature") == signature:
+        return
+    state.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "coverage_closure_checkpoint",
+                    "frontier": frontier,
+                    "instruction": (
+                        "The proof window is in its final 20%. Prioritize closing or "
+                        "narrowing the listed live coverage debt. Any new hypothesis must "
+                        "be justified by a concrete new target observation and stay within "
+                        "the remaining budget. Do not replay already-read evidence."
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
+    state.budget["coverage_closure_signature"] = signature
 
 
 def _enforce_finished_state_consistency(
