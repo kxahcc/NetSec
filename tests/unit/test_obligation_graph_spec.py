@@ -36,6 +36,7 @@ def test_the_edges_are_the_ones_the_design_calls_for() -> None:
 
     assert edges == {
         ("enumerate", "decide", "langgraph_edge"),
+        ("decide", "END", "langgraph_conditional_edge"),
         ("decide", "prove", "langgraph_send"),
         ("decide", "close", "langgraph_conditional_edge"),
         ("decide", "enumerate", "langgraph_conditional_edge"),
@@ -48,7 +49,7 @@ def test_the_edges_are_the_ones_the_design_calls_for() -> None:
         ("close", "decide", "langgraph_conditional_edge"),
         ("close", "END", "langgraph_conditional_edge"),
     }
-    assert len(spec.edges) == 10
+    assert len(spec.edges) == 12
 
 
 def test_the_supervisor_owns_the_order_and_the_proof_node_owns_the_tools() -> None:
@@ -83,15 +84,15 @@ def test_the_described_shape_matches_the_declared_one() -> None:
     A description that states a different number than the structure next to it is a
     reading somebody will later trust -- and ``/agent-framework`` published both in the
     same response, so a reader had no way to tell which was current.  The seven-edge core
-    loop is real; the three extra edges keep an empty or unfinished ledger from looking
-    closed (``decide -> enumerate``, ``close -> decide``, ``close -> enumerate``), and the
-    title now says so.
+    loop is real.  The three ledger guards keep an empty or unfinished ledger from
+    looking closed.  The additional session exits keep Stage 1 from entering Host proof
+    after a parked or blocked decision.  The title states the complete shape.
     """
 
     spec = build_obligation_graph_spec()
     declared = len(spec.edges)
 
-    assert declared == 10, "the shape changed; make the title and the docstring say the new number"
+    assert declared == 12, "the shape changed; make the title and the docstring say the new number"
     assert "seven-edge core" in spec.title, (
         f"the title does not describe the shape next to it: {spec.title!r}"
     )
@@ -104,3 +105,11 @@ def test_the_described_shape_matches_the_declared_one() -> None:
         in {("decide", "enumerate"), ("close", "decide"), ("close", "enumerate")}
     }
     assert len(guards) == 3
+    assert {
+        edge.condition
+        for edge in spec.edges
+        if edge.source == "decide" and edge.target == "END"
+    } == {
+        "stage2_handoff_started",
+        "stage1_session_boundary_reached",
+    }

@@ -504,7 +504,14 @@ def test_the_obligation_roles_are_served_before_the_plain_dispatch(
         AgentGraphServiceCall,
         AgentGraphServiceResult,
     )
+    from netsec_control_plane import agent_framework_bridge  # noqa: PLC0415
     from netsec_control_plane.agent_framework_bridge import _with_obligation_roles  # noqa: PLC0415
+
+    monkeypatch.setattr(
+        agent_framework_bridge,
+        "_append_stage1_summary_event",
+        lambda *_args, **_kwargs: None,
+    )
 
     class _Event:
         def __init__(self, payload: dict) -> None:
@@ -522,6 +529,9 @@ def test_the_obligation_roles_are_served_before_the_plain_dispatch(
                     }
                 )
             ]
+
+        def get_web_assessment(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return None
 
     plain_calls: list[str] = []
 
@@ -544,8 +554,8 @@ def test_the_obligation_roles_are_served_before_the_plain_dispatch(
     result = guarded(decide_call, NetSecAgentGlobalState(engagement_id="eng-roles-1"))
 
     assert plain_calls == [], "the supervisor role went through the node's plain branch"
-    assert result.state_patch["selected_obligation_ids"], "the supervisor recorded no batch"
-    assert result.state_patch["metadata"]["obligation_batch"]["decided_by"] in {"model", "fallback"}
+    assert result.status == "blocked"
+    assert result.state_patch["metadata"]["stage1_session_boundary_reached"] is True
 
     # The proof role follows the batch and reaches the lane's implementation: a mapping
     # obligation is proved by observing it, so the call arrives at the surface lane.
@@ -556,7 +566,13 @@ def test_the_obligation_roles_are_served_before_the_plain_dispatch(
         agent_role="host_pentest",
         netsec_service="netsec_control_plane.host_target_worker",
     )
-    selected = result.state_patch["selected_obligation_ids"]
+    from netsec_control_plane import obligation_runtime  # noqa: PLC0415
+
+    ledger = obligation_runtime.obligation_ledger_from_events(
+        _Store().list_events("eng-roles-1")
+    )
+    selected = tuple(ledger.records)
+    assert selected
     state = NetSecAgentGlobalState(
         engagement_id="eng-roles-1",
         metadata={"current_obligation_id": selected[0]},
@@ -605,6 +621,9 @@ def test_open_mode_decide_hands_stage1_off_before_trying_recon_obligations(
         def list_host_runs(self, _engagement_id):
             return []
 
+        def get_web_assessment(self, _engagement_id):
+            return None
+
     monkeypatch.setattr(
         obligation_runtime,
         "obligation_ledger_from_events",
@@ -614,6 +633,11 @@ def test_open_mode_decide_hands_stage1_off_before_trying_recon_obligations(
         agent_framework_bridge,
         "_stage2_eligible_selection",
         lambda _store, _engagement_id, _state: (("asset-a",), "model_batch"),
+    )
+    monkeypatch.setattr(
+        agent_framework_bridge,
+        "_append_stage1_summary_event",
+        lambda *_args, **_kwargs: None,
     )
     calls: list[dict] = []
 
@@ -644,7 +668,11 @@ def test_open_mode_decide_hands_stage1_off_before_trying_recon_obligations(
         call,
         NetSecAgentGlobalState(
             engagement_id="eng-stage1-handoff",
-            metadata={"risk_mode": "open_mode"},
+            approved_asset_ids=("asset-a",),
+            metadata={
+                "risk_mode": "open_mode",
+                "stage2_ready_asset_ids": ["asset-a"],
+            },
         ),
     )
 

@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
@@ -47,6 +49,14 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_run_agent_pending_execution,
 )
 from netsec_control_plane.app_helpers import _host_stage_candidate_channel  # noqa: E402
+
+
+LEGACY_HOST_STAGE_SYNC_RETIRED = pytest.mark.skip(
+    reason=(
+        "the legacy Host stage run-agent sync is read-only history; the persistent "
+        "host_target_loop owns status, budget and checkpoints"
+    )
+)
 
 
 def _state(**patch) -> HostPentestStageState:
@@ -101,6 +111,7 @@ def test_completed_node_is_never_re_entered() -> None:
     assert entry != "web_attack_channel_review"
 
 
+@LEGACY_HOST_STAGE_SYNC_RETIRED
 def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
     state = _state(
         phase="l2_hypothesis_generation",
@@ -158,7 +169,7 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
     class Store:
         @staticmethod
         def get_host_run(*args: object, **kwargs: object) -> object:
-            return SimpleNamespace(status="running")
+            return SimpleNamespace(status="running", graph_entrypoint="host_target_loop")
 
         @staticmethod
         def append_event(*args: object, **kwargs: object) -> dict[str, object]:
@@ -243,7 +254,7 @@ def test_running_target_loop_cannot_be_reblocked_by_stale_stage_graph(monkeypatc
     class Store:
         @staticmethod
         def get_host_run(*args: object, **kwargs: object) -> object:
-            return SimpleNamespace(status="running")
+            return SimpleNamespace(status="running", graph_entrypoint="host_target_loop")
 
         @staticmethod
         def append_event(*args: object, **kwargs: object) -> dict[str, object]:
@@ -258,13 +269,10 @@ def test_running_target_loop_cannot_be_reblocked_by_stale_stage_graph(monkeypatc
         active_store=Store,
     )
 
-    update = appended["payload"]["update"]  # type: ignore[index]
-    assert update["status"] == "ready"
-    assert update["phase"] == "host_target_session"
-    assert update["next_action"] == "continue_host_target_agent_loop"
+    assert appended == {}, "the target loop must not be reblocked by the stale stage graph"
 
 
-def test_budget_exhausted_same_node_rearm_stays_contract_only(monkeypatch) -> None:
+def test_target_loop_budget_recovery_does_not_reenter_legacy_rearm(monkeypatch) -> None:
     state = _state(
         phase="l3_safe_validation",
         metadata={
@@ -330,7 +338,7 @@ def test_budget_exhausted_same_node_rearm_stays_contract_only(monkeypatch) -> No
     class Store:
         @staticmethod
         def get_host_run(*args: object, **kwargs: object) -> object:
-            return SimpleNamespace(status="running")
+            return SimpleNamespace(status="running", graph_entrypoint="host_target_loop")
 
         @staticmethod
         def append_event(*args: object, **kwargs: object) -> dict[str, object]:
@@ -346,15 +354,12 @@ def test_budget_exhausted_same_node_rearm_stays_contract_only(monkeypatch) -> No
         active_store=Store,
     )
 
-    update = appended["payload"]["update"]  # type: ignore[index]
-    metadata = update["metadata"]
-    assert metadata["tool_budget_exhausted_force_final"] is True
-    assert metadata["contract_repair_only"] is True
-    assert "node_budget_recovery_baseline_call_count" not in metadata
-    assert metadata["host_stage_node_model_call_count"]["l3_safe_validation"] == 6
-    assert metadata["host_stage_node_uncached_tokens"]["l3_safe_validation"] == 50_000
+    # The persistent target loop owns its own budget and checkpoint.  Entering
+    # the retired stage-run-agent rebind path here would create a second owner.
+    assert appended == {}
 
 
+@LEGACY_HOST_STAGE_SYNC_RETIRED
 def test_genuine_graph_reopen_uses_bounded_recovery(monkeypatch) -> None:
     state = _state(
         phase="l3_safe_validation",
@@ -399,6 +404,13 @@ def test_genuine_graph_reopen_uses_bounded_recovery(monkeypatch) -> None:
         monkeypatch.setattr(f"netsec_control_plane.app.{name}", value)
 
     class Store:
+        @staticmethod
+        def get_host_run(*args: object, **kwargs: object) -> object:
+            return SimpleNamespace(
+                status="running",
+                graph_entrypoint="host_target_loop",
+            )
+
         @staticmethod
         def append_event(*args: object, **kwargs: object) -> dict[str, object]:
             appended.update(kwargs)
@@ -608,6 +620,7 @@ def test_first_explicit_recovery_records_the_attempt_count(monkeypatch) -> None:
     }
 
 
+@LEGACY_HOST_STAGE_SYNC_RETIRED
 def test_waiting_worker_node_resets_stale_contract_retries(monkeypatch) -> None:
     state = _state(phase="l4_control_validation")
     state_response = SimpleNamespace(
@@ -672,6 +685,7 @@ def test_waiting_worker_node_resets_stale_contract_retries(monkeypatch) -> None:
     assert metadata["contract_retry_summary"] == ""
 
 
+@LEGACY_HOST_STAGE_SYNC_RETIRED
 def test_interrupted_node_on_running_host_is_treated_as_waiting_worker(monkeypatch) -> None:
     state = _state(phase="l4_control_validation")
     state_response = SimpleNamespace(
@@ -795,6 +809,7 @@ def test_explicit_start_overrides_historical_worker_progress(monkeypatch) -> Non
     )
 
 
+@LEGACY_HOST_STAGE_SYNC_RETIRED
 def test_explicit_recovery_marker_clears_after_new_worker_result(monkeypatch) -> None:
     state = _state(
         phase="host_evidence_judge",
@@ -883,6 +898,7 @@ def test_explicit_recovery_marker_clears_after_new_worker_result(monkeypatch) ->
     assert update["metadata"]["node_budget_recovery_at"] == ""
 
 
+@LEGACY_HOST_STAGE_SYNC_RETIRED
 def test_explicit_recovery_reason_survives_graph_sync(monkeypatch) -> None:
     state = _state(phase="host_evidence_judge")
     state_response = SimpleNamespace(
@@ -944,6 +960,7 @@ def test_explicit_recovery_reason_survives_graph_sync(monkeypatch) -> None:
     assert metadata["node_budget_recovery_baseline_call_count"] == 16
 
 
+@LEGACY_HOST_STAGE_SYNC_RETIRED
 def test_explicit_recovery_marker_survives_deferred_worker_result(monkeypatch) -> None:
     state = _state(phase="host_evidence_judge")
     state_response = SimpleNamespace(
@@ -1018,6 +1035,7 @@ def test_explicit_recovery_marker_survives_deferred_worker_result(monkeypatch) -
     assert update.get("metadata", {}).get("node_budget_recovery") is not False
 
 
+@LEGACY_HOST_STAGE_SYNC_RETIRED
 def test_explicit_recovery_does_not_require_prior_progress_event(monkeypatch) -> None:
     state = _state(phase="host_evidence_judge")
     state_response = SimpleNamespace(
@@ -1152,6 +1170,13 @@ def test_budget_exhausted_node_is_not_rearmed(monkeypatch) -> None:
 
     class Store:
         @staticmethod
+        def get_host_run(*args: object, **kwargs: object) -> object:
+            return SimpleNamespace(
+                status="running",
+                graph_entrypoint="host_target_loop",
+            )
+
+        @staticmethod
         def append_event(*args: object, **kwargs: object) -> dict[str, object]:
             appended.update(kwargs)
             return appended
@@ -1165,9 +1190,7 @@ def test_budget_exhausted_node_is_not_rearmed(monkeypatch) -> None:
         active_store=Store,
     )
 
-    update = appended["payload"]["update"]  # type: ignore[index]
-    assert update["status"] == "blocked"
-    assert update["blockers"] == ["host_stage_node_model_call_budget_exhausted"]
+    assert appended == {}, "the target loop is the only owner of its terminal budget"
 
 
 def test_host_graph_resume_policy_is_centralized() -> None:

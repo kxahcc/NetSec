@@ -112,3 +112,71 @@ def test_with_no_recorded_batch_the_readiness_reading_stands(monkeypatch) -> Non
     ids, source = _select(monkeypatch, "http://a.test/login.php", None)
     assert ids == ("asset-a", "asset-b"), ids
     assert source == "stage2_ready", source
+
+
+def test_the_mapping_agents_priority_is_a_stage2_target_decision(monkeypatch) -> None:
+    ledger = _obligation_on("http://a.test/login.php")
+    monkeypatch.setattr(
+        obligation_runtime, "obligation_ledger_from_events", lambda events: ledger
+    )
+    store = _Store()
+    store.events = [
+        SimpleNamespace(
+            event_type="stage1.prioritisation.recorded",
+            payload={
+                "items": [
+                    {
+                        "unit": "asset-a",
+                        "priority": "high",
+                        "reason": "The model chose this application first.",
+                        "evidence_refs": ["evidence-a"],
+                        "validation": {"tools": ["curl_http_probe"], "gate": "open_mode"},
+                    }
+                ]
+            },
+        )
+    ]
+
+    ids, source = _stage2_eligible_selection(
+        store,
+        "eng-batch-1",
+        _state(batch=None),
+    )
+
+    assert ids == ("asset-a",), ids
+    assert source == "model_prioritisation", source
+
+
+def test_a_priority_on_an_unready_target_does_not_select_every_ready_asset(
+    monkeypatch,
+) -> None:
+    ledger = _obligation_on("http://a.test/login.php")
+    monkeypatch.setattr(
+        obligation_runtime, "obligation_ledger_from_events", lambda events: ledger
+    )
+    store = _Store()
+    store.events = [
+        SimpleNamespace(
+            event_type="stage1.prioritisation.recorded",
+            payload={
+                "items": [
+                    {
+                        "unit": "http://outside.test/",
+                        "priority": "high",
+                        "reason": "The model prioritised a target outside readiness.",
+                        "evidence_refs": ["evidence-a"],
+                        "validation": {"tools": ["curl_http_probe"], "gate": "open_mode"},
+                    }
+                ]
+            },
+        )
+    ]
+
+    ids, source = _stage2_eligible_selection(
+        store,
+        "eng-batch-1",
+        _state(batch=None),
+    )
+
+    assert ids == (), ids
+    assert source == "model_prioritisation_no_eligible_target", source

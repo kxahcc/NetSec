@@ -1,31 +1,43 @@
-"""The obligation graph: five roles -- a seven-edge core loop plus three ledger guards.
+"""The Stage-1 obligation graph: five roles, with Host proof isolated in its own session.
 
 This spec is the replacement for the methodology pipeline.  The pipeline encoded
 *what a pentest does* as a fixed sequence of stages, so the model could only fill
 in each stage's contract and the platform owned the strategy.  The obligation
 graph encodes *what must be decided* instead:
 
-    enumerate -> decide <-> prove -> verify -> close
+    Stage 1 (global graph): enumerate -> decide -> END | operator park
+    Stage 2 (Host graph):   prove -> verify -> close, inside one target session
 
-That core loop is seven edges.  Three more exist so an *empty or unfinished* ledger can
-never look like a closed run (the distinction cost us a run: a graph that treated "no
-obligations" as "nothing to do" cycled ``decide -> enumerate`` until the caller's node
-budget ran out, ending on a timeout instead of on a reason):
+The five roles remain the shared vocabulary for both sessions, but they do not
+share one execution graph.  A Stage-1 run only enumerates observations and makes
+the target decision; it never proves a vulnerability.  Each selected target opens
+a separate Host session, where proof, verification and closure run against that
+target's ledger.  This separation is what prevents a Host result from reopening a
+Recon obligation, and prevents a Recon run from entering Host proof work.
+
+The global graph declares the following explicit session exits:
+
+* ``decide -> END`` after a Stage-2 handoff starts;
+* ``decide -> END`` when the Stage-1 session reaches an operator-parked or
+  blocked boundary without a handoff.
+
+It also keeps three ledger guards so an *empty or unfinished* ledger can never
+look like a closed run:
 
 * ``decide -> enumerate`` -- nothing has been enumerated yet, so look, don't close;
 * ``close -> decide``     -- obligations remain open, so there is work to hand back;
 * ``close -> enumerate``  -- the ledger is still empty after a close attempt.
 
-The spec title and this docstring say ten edges because ``_edges()`` declares ten; a
-description that says a different number than the structure next to it is a reading
-somebody will later trust.
+The title and this docstring describe all twelve edges declared by ``_edges()``;
+a description that says a different number than the structure next to it is a
+reading somebody will later trust.
 
-* **enumerate** turns recorded observations into obligations (one unit x one
-  class each), including the ones a hypothesis proposes;
-* **decide** is the supervisor: it reads the obligation ledger and picks the next
-  batch, with a stated reason (the model owns the order, the platform checks it);
+* **enumerate** turns recorded observations into Stage-1 surface facts and, when
+  applicable, a handoff ledger;
+* **decide** is the supervisor: it selects the target batch for Stage 2 (or
+  parks for an operator decision), then ends the Stage-1 session;
 * **prove** takes one obligation and works it: evidence, a reproducible
-  counterexample, or a structured gap.  The tool loop (ReAct) happens here;
+  counterexample, or a structured gap.  It runs in the isolated Host session;
 * **verify** applies the class's evidence standard and records a terminal state
   (accepted / refuted / inconclusive / not_attempted) with what is missing;
 * **close** may end the run only when every obligation is terminal -- the
@@ -63,7 +75,10 @@ def build_obligation_graph_spec() -> AgentGraphSpec:
     return ensure_graph_spec_valid(
         AgentGraphSpec(
             graph_id="netsec-v2-obligation-graph",
-            title="NetSec V2 Obligation Graph (five roles; seven-edge core + three ledger guards)",
+            title=(
+                "NetSec V2 Stage-1 Obligation Graph (five roles; seven-edge core, "
+                "three ledger guards, two one-way session exits; 12 edges)"
+            ),
             entrypoint=ENUMERATE,
             terminal_nodes=(CLOSE,),
             state_contract={
@@ -114,6 +129,9 @@ def build_obligation_graph_spec() -> AgentGraphSpec:
                 "orchestration_framework": "LangGraph",
                 "tool_prompt_retrieval_framework": "LangChain",
                 "stage_boundary": "obligation_driven",
+                "global_graph_scope": "stage1_recon_and_target_decision_only",
+                "host_graph_id": "netsec-v2-host-pentest-stage-graph",
+                "host_target_loop_graph_id": "netsec-v2-host-target-agent-loop",
                 "global_state_schema": "netsec.agent_global_state/1",
                 # The names the nodes read that arrive from outside the graph.
                 "external_state_inputs": {
@@ -232,15 +250,22 @@ def _edges() -> tuple[AgentGraphEdge, ...]:
             condition="stage2_handoff_started",
             framework_target="langgraph_conditional_edge",
         ),
-        # The global graph is the Stage-1 session. Once recon has produced a
-        # handoff decision (or honestly found no handoff target), it must end;
-        # proving belongs to the separate Host target session.
+        # A blocked, operator-parked, or otherwise non-proving Decide outcome
+        # is still the end of the Stage-1 graph session.  It must not fall
+        # through to the global ``prove`` node just because an enumerated
+        # recon obligation remains open.
         AgentGraphEdge(
             source=DECIDE,
             target="END",
-            condition="stage1_recon_complete",
+            condition="stage1_session_boundary_reached",
             framework_target="langgraph_conditional_edge",
         ),
+        # The global graph is the Stage-1 session. Once recon has produced a
+        # handoff decision, a completed no-handoff result, or a parked/blocked
+        # boundary, it must end; proving belongs to the separate Host target
+        # session.  ``stage1_session_boundary_reached`` subsumes the older
+        # ``stage1_recon_complete`` reading so recorded pre-boundary runs keep
+        # replaying correctly.
         # Fan-out: one proof per selected obligation (LangGraph ``Send``).
         AgentGraphEdge(
             source=DECIDE,
@@ -406,11 +431,22 @@ def _stage1_recon_complete(state: Any) -> bool:
     return bool(_state_metadata(state).get("stage1_recon_complete"))
 
 
+def _stage1_session_boundary_reached(state: Any) -> bool:
+    """Whether the Stage-1 graph must end, including parked and blocked exits."""
+
+    metadata = _state_metadata(state)
+    return bool(
+        metadata.get("stage1_session_boundary_reached")
+        or metadata.get("stage1_recon_complete")
+    )
+
+
 #: Condition name -> evaluation.  The spec declares the names; this table says what
 #: they mean, and both the compiled graph and the deterministic walk read it.
 OBLIGATION_CONDITIONS: dict[str, Any] = {
     "stage2_handoff_started": _stage2_handoff_started,
     "stage1_recon_complete": _stage1_recon_complete,
+    "stage1_session_boundary_reached": _stage1_session_boundary_reached,
     "obligations_remain_open": _obligations_remain_open,
     "verdict_incomplete_or_new_observations": _obligations_remain_open,
     "all_obligations_terminal": _all_obligations_terminal,

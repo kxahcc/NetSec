@@ -334,7 +334,27 @@ def test_stable_bootstrap_reads_the_operator_mcp_store(tmp_path: Path) -> None:
         for row in catalog.get("callable_tools", [])
         if str(row.get("source") or "") != "external_mcp"
     }
-    assert native_callable <= direct_names
+    # ``agent_finish`` belongs only to a child Agent's lifecycle.  Keeping it
+    # out of a root Host payload is deliberate: a root that calls it repeatedly
+    # finishes a child lifecycle that does not exist.  Every other native
+    # callable must still survive the MCP-heavy cap.
+    assert "agent_finish" not in direct_names
+    assert native_callable - {"agent_finish"} <= direct_names
+    subagent_direct_names = {
+        str((tool.get("function") or {}).get("name") or "")
+        for tool in _direct_model_tools(
+            envelope={
+                "agent_role": "host_pentest",
+                "node_phase": "web_surface_assessment",
+                "worker_kind": "host_pentest",
+                "resident_tool_core": True,
+                "is_subagent": True,
+                "tool_catalog": catalog,
+            },
+            cap=32,
+        )
+    }
+    assert "agent_finish" in subagent_direct_names
     # Provider function names must satisfy strict identifier syntax, so the
     # canonical ``external_mcp:<server>:<tool>`` id is reversibly encoded on
     # the wire.

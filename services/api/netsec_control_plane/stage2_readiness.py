@@ -93,6 +93,15 @@ def _canonical_host_execution_assets(assets: tuple[Asset, ...]) -> tuple[Asset, 
             asset.asset_type is AssetType.IP
             and str(asset.value or "").strip().rstrip(".").lower() in preferred_hosts
         )
+        # A URL/service is the executable view of the same application
+        # boundary.  Keeping the bare root/subdomain beside it created a second
+        # Host session for one app, contrary to the product's one-target/one-
+        # session contract.  A bare domain remains eligible when no concrete
+        # endpoint was observed for it.
+        and not (
+            asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN}
+            and str(asset.value or "").strip().rstrip(".").lower() in preferred_hosts
+        )
     )
 
 

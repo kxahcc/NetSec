@@ -11285,6 +11285,49 @@ def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: 
         if str(asset.status.value) == "approved"
     ]
     assert approved, "expected approved assets after open-mode auto approval"
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.tool_call_completed",
+        actor="recorded_worker",
+        payload={
+            "tool_id": "fixture_web_observation",
+            "result": {"evidence_id": "evidence-stage1-selection"},
+        },
+    )
+    from netsec_control_plane.route_engagements_stage1 import (  # noqa: PLC0415
+        _evidence_ids_anywhere,
+    )
+
+    known_evidence_ids: list[str] = []
+    for event in store.list_events(engagement_id):
+        known_evidence_ids.extend(_evidence_ids_anywhere(event.payload))
+        known_evidence_ids.extend(
+            str(getattr(ref, "evidence_id", "") or "")
+            for ref in (getattr(event, "evidence_refs", ()) or ())
+        )
+    known_evidence_ids = [item for item in known_evidence_ids if item]
+    assert known_evidence_ids, "the fixture must cite evidence the Stage-1 route accepts"
+    prioritised = client.post(
+        f"/engagements/{engagement_id}/stage1/prioritisation:record",
+        json={
+            "actor_id": "recorded_web_asset_agent",
+            "items": [
+                {
+                    "unit": approved[0].asset_id,
+                    "priority": "high",
+                    "reason": "The mapping agent chose this assessed target for Host review.",
+                    "evidence_refs": [known_evidence_ids[0]],
+                    "validation": {
+                        "tools": ["curl_http_probe"],
+                        "gate": "open_mode",
+                        "rationale": "Preserve the model's target choice into Stage 2.",
+                    },
+                }
+            ],
+        },
+    )
+    assert prioritised.status_code == 200, prioritised.text
+    assert prioritised.json()["accepted"] == 1, prioritised.json()
     store.record_web_assessment(
         engagement_id,
         web_surface=WebSurface(),

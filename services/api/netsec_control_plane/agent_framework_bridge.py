@@ -970,6 +970,18 @@ def _stage2_eligible_selection(
     """
 
     declared, declared_source = _stage2_declared_selection(store, engagement_id, state)
+    prioritised, prioritisation_source = _stage1_prioritized_selection(
+        store,
+        engagement_id,
+        declared,
+    )
+    if prioritised:
+        return prioritised, prioritisation_source
+    if prioritisation_source:
+        # A model prioritisation is the model's target decision.  If every
+        # prioritised unit is outside the Stage-2-ready set, that is a named
+        # mismatch, not permission for the platform to choose every asset.
+        return (), prioritisation_source
     from_batch, batch_source = _stage2_batch_selection(
         store, engagement_id, state, declared
     )
@@ -982,6 +994,84 @@ def _stage2_eligible_selection(
         # single-target labs such as DVWA.
         return (), batch_source
     return declared, declared_source
+
+
+def _stage1_prioritized_selection(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    declared: tuple[str, ...],
+) -> tuple[tuple[str, ...], str]:
+    """Map the mapping agent's own priority decisions onto Stage-2 targets.
+
+    Stage 1 does not exist to fill a vulnerability-obligation matrix.  It may
+    finish with a complete asset surface and zero obligations while still having
+    a model-authored priority over the assets it observed.  Reading only the
+    obligation batch made that valid state look like "nobody chose a target", so
+    open mode parked even though the mapping agent had made the decision.
+
+    ``stage1_prioritisation`` accepts an asset id, finding id, finding URL, or
+    unit URL as the model's unit.  A finding/URL is resolved to the eligible
+    asset whose host it names.  Priority order is high, medium, low; matching
+    identifiers within one priority keep the model's event order.
+    """
+
+    if not declared:
+        return (), ""
+    try:
+        from .stage1_prioritisation import latest_prioritisation  # noqa: PLC0415
+
+        decided = latest_prioritisation(store.list_events(engagement_id))
+    except Exception:  # noqa: BLE001 - an unreadable decision is no decision
+        return (), ""
+    if not decided:
+        return (), ""
+
+    assets_by_id: dict[str, Any] = {}
+    for asset_id in declared:
+        try:
+            assets_by_id[asset_id] = store.get_asset(engagement_id, asset_id)
+        except Exception:  # noqa: BLE001 - an unreadable asset cannot be selected
+            continue
+    if not assets_by_id:
+        return (), "model_prioritisation_no_eligible_target"
+
+    finding_hosts: dict[str, str] = {}
+    get_assessment = getattr(store, "get_web_assessment", None)
+    if callable(get_assessment):
+        try:
+            assessment = get_assessment(engagement_id)
+        except Exception:  # noqa: BLE001 - the asset rows still carry enough identity
+            assessment = None
+        for finding in getattr(assessment, "candidate_findings", ()) or ():
+            finding_id = str(getattr(finding, "finding_id", "") or "").strip()
+            finding_url = str(getattr(finding, "url", "") or "").strip()
+            host = _host_of(finding_url)
+            if finding_id and host:
+                finding_hosts[finding_id] = host
+
+    rank = {"high": 0, "medium": 1, "low": 2}
+    ordered = sorted(
+        decided.items(),
+        key=lambda item: (rank.get(item[1].priority, 3), item[0]),
+    )
+    selected: list[str] = []
+    for unit, decision in ordered:
+        unit_text = str(unit or "").strip()
+        if not unit_text:
+            continue
+        unit_host = _host_of(unit_text) or finding_hosts.get(unit_text, "")
+        for asset_id, asset in assets_by_id.items():
+            asset_value = str(getattr(asset, "value", "") or "").strip()
+            asset_host = _host_of(asset_value)
+            if (
+                unit_text == asset_id
+                or unit_text == asset_value
+                or bool(unit_host and asset_host and unit_host == asset_host)
+            ) and asset_id not in selected:
+                selected.append(asset_id)
+    if selected:
+        return tuple(selected), "model_prioritisation"
+    return (), "model_prioritisation_no_eligible_target"
 
 
 def _stage2_declared_selection(
@@ -1281,19 +1371,17 @@ def _auto_resume_open_mode_gates(
             )
         except Exception:
             break
-        approvals.append(
-            {
-                "interrupt_ids": interrupt_ids,
-                "node_id": checkpoint.node_id,
-                "checkpoint_id": checkpoint.checkpoint_id,
-            }
-        )
+        approval_entry = {
+            "interrupt_ids": interrupt_ids,
+            "node_id": checkpoint.node_id,
+            "checkpoint_id": checkpoint.checkpoint_id,
+        }
         if "select_stage2_targets" in interrupt_ids:
             # The gate's own action is "choose the targets *and* open the Host lane"
             # (``prepare_host_runs`` / ``return_to_web_assessment`` in ``state.py``).
             # Both halves now run in one place, and the record says what happened:
             # see ``_approve_stage2_target_selection`` for what splitting them cost.
-            approvals[-1]["stage2_target_selection"] = _approve_stage2_target_selection(
+            approval_entry["stage2_target_selection"] = _approve_stage2_target_selection(
                 store=store,
                 engagement_id=engagement_id,
                 state=resumed.final_state,
@@ -1301,6 +1389,7 @@ def _auto_resume_open_mode_gates(
                 reason="open_mode autonomous Stage 2 target selection",
                 host_handoff_fn=host_handoff_fn,
             )
+        approvals.append(approval_entry)
         merged_node_runs.extend(resumed.node_runs)
         merged_checkpoints.extend(resumed.checkpoints)
         merged_notes.append(
@@ -1514,6 +1603,12 @@ def run_engagement_agent_graph(
         host_handoff_fn=host_handoff_fn,
     )
     for approval in auto_approvals:
+        target_selection = approval.get("stage2_target_selection")
+        target_selection_gap = (
+            str(target_selection.get("gap") or "")
+            if isinstance(target_selection, Mapping)
+            else ""
+        )
         emit_control_plane_event(store,
             engagement_id,
             event_type="agent_framework.gate_auto_approved",
@@ -1525,12 +1620,21 @@ def run_engagement_agent_graph(
             or graph_run_id_for(runtime_conversation_id(engagement_id, "supervisor")),
             payload={
                 "schema_version": "netsec.agent_framework_gate_approval/1",
-                "decision": "approve",
-                "reason": "open_mode autonomous gate approval",
+                "decision": "approve" if not target_selection_gap else "approve_with_gap",
+                "reason": (
+                    "open_mode autonomous gate approval"
+                    if not target_selection_gap
+                    else f"gate approved but target selection did not start: {target_selection_gap}"
+                ),
                 "interrupt_ids": list(approval["interrupt_ids"]),
                 "node_id": approval["node_id"],
                 "checkpoint_id": approval["checkpoint_id"],
                 "actor_id": "runtime_dispatcher",
+                **(
+                    {"stage2_target_selection": dict(target_selection)}
+                    if isinstance(target_selection, Mapping)
+                    else {}
+                ),
             },
         )
     event = append_engagement_agent_graph_run_event(
@@ -2864,17 +2968,14 @@ def _with_obligation_roles(
                 engagement_id,
                 global_state,
             )
-            stage1_status, stage1_next_action = _stage1_completion(global_state)
-            at_stage1_boundary = bool(
-                not host_runs
-                and (
-                    global_state.candidate_asset_ids
-                    or global_state.approved_asset_ids
-                    or global_state.web_assessment_id
-                )
-                and stage1_status
-                in {"waiting_user", "blocked", "handoff_ready", "completed_without_handoff"}
-            )
+            stage1_status, stage1_detail = _stage1_completion(global_state)
+            stage1_next_action = _stage1_next_action_code(stage1_status)
+            # ``decide`` is the one-way boundary between the two product
+            # sessions.  Every call to this node is a Stage-1 session exit:
+            # continue to a handoff when open mode has an eligible model choice,
+            # otherwise park for the operator or report the named blocker.  It
+            # must never fall through to the global graph's ``prove`` node.
+            at_stage1_boundary = True
             if at_stage1_boundary:
                 # The global graph is the Stage-1 session. Its decide role selects
                 # and hands off targets; it does not prove vulnerability
@@ -2901,6 +3002,11 @@ def _with_obligation_roles(
                         "eligible_asset_ids": list(eligible_ids),
                         "selection_source": selection_source,
                     },
+                    # A blocked or operator-parked Stage-1 session has reached
+                    # its graph boundary even though reconnaissance may not be
+                    # complete.  The graph uses this marker to END instead of
+                    # routing into Host proof work.
+                    "stage1_session_boundary_reached": True,
                     "stage1_recon_complete": stage1_status
                     in {"handoff_ready", "completed_without_handoff"},
                 }
@@ -2909,33 +3015,65 @@ def _with_obligation_roles(
                     "stage1_handoff_ready": stage1_status == "handoff_ready",
                     "stage1_eligible_target_count": len(eligible_ids),
                 }
-                if stage1_status == "handoff_ready" and risk_mode == "open_mode" and eligible_ids:
+                if host_runs:
+                    # A replayed Stage-1 projection must not reopen target
+                    # selection or fall through to the global proof node after
+                    # the isolated Host session already exists.
+                    return AgentGraphServiceResult(
+                        node_id=str(getattr(call, "node_id", "") or "decide"),
+                        status="completed",
+                        state_patch={
+                            "metadata": boundary_metadata,
+                            "metrics": boundary_metrics,
+                            "next_action": stage1_next_action,
+                        },
+                        notes=("Stage 1 remains closed; Host owns the existing run.",),
+                    )
+                explicit_target_selection = bool(global_state.selected_target_ids)
+                if stage1_status == "handoff_ready" and (
+                    explicit_target_selection
+                    or (risk_mode == "open_mode" and bool(eligible_ids))
+                ):
                     # In open mode the model's obligation batch is the target
                     # preference. Ask once at the boundary, then hand off; never
-                    # prove Stage-1 obligations in the global graph.
-                    previous_batch = (global_state.metadata or {}).get("obligation_batch")
-                    patch = decide_patch(
-                        ledger,
-                        model_hook=model_hook,
-                        previous_batch=(
-                            previous_batch
-                            if isinstance(previous_batch, Mapping)
-                            else None
-                        ),
-                    )
-                    batch_metadata = (
-                        patch.get("metadata")
-                        if isinstance(patch.get("metadata"), dict)
-                        else {}
-                    )
-                    handoff_state = global_state.model_copy(
-                        update={
-                            "metadata": {
-                                **(global_state.metadata or {}),
-                                **batch_metadata,
+                    # prove Stage-1 obligations in the global graph.  An
+                    # operator-recorded selection is already the decision; the
+                    # graph only materializes its Host lane and does not ask a
+                    # second selector to override it.
+                    if explicit_target_selection:
+                        existing_batch = (global_state.metadata or {}).get(
+                            "obligation_batch"
+                        )
+                        batch_metadata: dict[str, Any] = (
+                            {"obligation_batch": existing_batch}
+                            if isinstance(existing_batch, Mapping)
+                            else {}
+                        )
+                        handoff_state = global_state
+                    else:
+                        previous_batch = (global_state.metadata or {}).get("obligation_batch")
+                        patch = decide_patch(
+                            ledger,
+                            model_hook=model_hook,
+                            previous_batch=(
+                                previous_batch
+                                if isinstance(previous_batch, Mapping)
+                                else None
+                            ),
+                        )
+                        batch_metadata = (
+                            patch.get("metadata")
+                            if isinstance(patch.get("metadata"), dict)
+                            else {}
+                        )
+                        handoff_state = global_state.model_copy(
+                            update={
+                                "metadata": {
+                                    **(global_state.metadata or {}),
+                                    **batch_metadata,
+                                }
                             }
-                        }
-                    )
+                        )
                     handoff_result = caller(call, handoff_state)
                     handoff_patch = dict(
                         getattr(handoff_result, "state_patch", None) or {}
@@ -3022,7 +3160,7 @@ def _with_obligation_roles(
                         "metrics": boundary_metrics,
                         "next_action": stage1_next_action,
                     },
-                    notes=(stage1_next_action,),
+                    notes=(stage1_detail,),
                 )
             # The batch this run already recorded, so an unchanged open set does not buy
             # another model call: the model owns the order, and the same question asked
@@ -3609,7 +3747,8 @@ def _engagement_graph_production_service_caller(
         stage1_completion_status = ""
         stage1_next_action = ""
         if call.node_id == "stage1_summary" and service_status == "completed":
-            stage1_completion_status, stage1_next_action = _stage1_completion(global_state)
+            stage1_completion_status, stage1_detail = _stage1_completion(global_state)
+            stage1_next_action = _stage1_next_action_code(stage1_completion_status)
             _append_stage1_summary_event(
                 store,
                 engagement_id,
@@ -4592,6 +4731,14 @@ def _stage1_completion(global_state: NetSecAgentGlobalState) -> tuple[str, str]:
     if global_state.web_assessment_id or global_state.approved_asset_ids:
         return "completed_without_handoff", "Stage 1 is complete; no current target satisfies the Host handoff criteria."
     return "blocked", "No usable Stage 1 observation was produced; inspect Worker failures and retry discovery."
+
+
+def _stage1_next_action_code(status: str) -> str:
+    """Translate a Stage-1 completion state into the console's next-action code."""
+
+    if status == "waiting_user":
+        return "review_candidate_assets"
+    return "review_stage1_coverage"
 
 
 def _append_stage1_summary_event(

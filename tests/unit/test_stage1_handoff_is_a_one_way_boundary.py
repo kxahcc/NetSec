@@ -85,6 +85,7 @@ def test_manual_review_waits_at_decide_without_proving_recon_obligations(monkeyp
     assert result.blockers == ("stage1_target_selection_required",)
     assert result.state_patch["metadata"]["stage1_recon_complete"] is True
     assert result.state_patch["metadata"]["stage1_handoff"]["requires_user_selection"] is True
+    assert result.state_patch["next_action"] == "review_stage1_coverage"
     assert called == {"handoff": 0, "model": 0}
 
 
@@ -111,6 +112,20 @@ def test_open_mode_chooses_once_then_hands_off(monkeypatch) -> None:
     assert result.state_patch["host_run_ids"] == ["host-run-a"]
     assert result.state_patch["metadata"]["stage2_handoff"]["started"] is True
     assert result.state_patch["metadata"]["stage1_recon_complete"] is True
+    assert called == {"handoff": 1, "model": 0}
+
+
+def test_an_operator_recorded_selection_hands_off_without_asking_the_model_again(
+    monkeypatch,
+) -> None:
+    caller, call, state, called = _decide_caller(monkeypatch, risk_mode="manual_review")
+    selected_state = state.model_copy(update={"selected_target_ids": ("asset-a",)})
+
+    result = caller(call, selected_state)
+
+    assert result.status == "completed"
+    assert result.state_patch["host_run_ids"] == ["host-run-a"]
+    assert result.state_patch["metadata"]["stage2_handoff"]["started"] is True
     assert called == {"handoff": 1, "model": 0}
 
 
@@ -180,3 +195,39 @@ def test_graph_routes_stage1_completion_to_end_even_with_open_obligations() -> N
     )
 
     assert route_obligation_graph("decide", state) == "END"
+
+
+def test_graph_routes_a_parked_stage1_session_to_end_before_any_proof() -> None:
+    state = NetSecAgentGlobalState(
+        metadata={
+            "obligation_summary": {
+                "obligation_total": 4,
+                "open_obligation_count": 4,
+            },
+            "stage1_session_boundary_reached": True,
+        }
+    )
+
+    assert route_obligation_graph("decide", state) == "END"
+
+
+def test_a_blocked_stage1_without_assets_still_publishes_its_session_boundary(
+    monkeypatch,
+) -> None:
+    caller, call, _state, called = _decide_caller(monkeypatch, risk_mode="open_mode")
+    monkeypatch.setattr(
+        bridge,
+        "_stage1_completion",
+        lambda _state: ("blocked", "No usable Stage-1 observation was produced."),
+    )
+    empty_state = NetSecAgentGlobalState(
+        engagement_id="eng-stage1",
+        metadata={"risk_mode": "open_mode"},
+    )
+
+    result = caller(call, empty_state)
+
+    assert result.status == "blocked"
+    assert result.state_patch["metadata"]["stage1_session_boundary_reached"] is True
+    assert result.state_patch["metadata"]["stage1_recon_complete"] is False
+    assert called == {"handoff": 0, "model": 0}
