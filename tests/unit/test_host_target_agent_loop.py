@@ -28,6 +28,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     unresolved_coverage_requirements,
     uncovered_candidate_inputs,
     unreviewed_applicability_units,
+    unreviewed_visited_endpoints,
     unvisited_surface_endpoints,
     settlement_reading,
     reconcile_host_terminal_outcome,
@@ -41,6 +42,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _trim_memory_rows,
     _contract_repair_correction,
     _append_coverage_closure_checkpoint,
+    _append_coverage_lane_checkpoint,
     _promote_evidence_backed_hypotheses,
     _append_exploration_switch_checkpoint,
     _surface_focus_from_turn,
@@ -83,6 +85,50 @@ def _sqli_proof_fact(target: str, evidence_ref: str) -> dict:
         "target": target,
         "evidence_refs": [evidence_ref],
     }
+
+
+def test_coverage_lane_checkpoint_surfaces_observed_but_unopened_mechanisms() -> None:
+    requirements = [
+        {
+            "class": "xss",
+            "canonical_class": "xss",
+            "class_basis": "surface_semantics_requires_proof_or_justified_narrowing",
+            "unit": {
+                "endpoint": "http://target.test/comment",
+                "method": "POST",
+                "location": "body_form",
+                "name": "body",
+            },
+        },
+        {
+            "class": "file_upload",
+            "canonical_class": "file_upload",
+            "class_basis": "surface_semantics_requires_proof_or_justified_narrowing",
+            "unit": {
+                "endpoint": "http://target.test/upload",
+                "method": "POST",
+                "location": "upload",
+                "name": "uploaded",
+            },
+        },
+    ]
+    state = _state(
+        obligations={},
+        turn_index=6,
+        input_points=[row["unit"] for row in requirements],
+        coverage_gaps={"coverage_requirements": requirements},
+    )
+
+    _append_coverage_lane_checkpoint(state)
+
+    message = json.loads(state.transcript[-1]["content"])
+    assert message["kind"] == "coverage_lane_checkpoint"
+    assert {
+        row["class"] for row in message["unopened_observed_mechanisms"]
+    } == {"xss", "file_upload"}
+    assert message["unopened_observed_mechanisms"][0]["proof_lane"][
+        "candidate_tools"
+    ]
 
 
 def test_local_tool_paths_do_not_become_target_routes() -> None:
@@ -2605,7 +2651,8 @@ def test_visiting_a_discovered_endpoint_without_a_review_remains_coverage_debt()
         visited_endpoints=["http://target.test/vulnerabilities/sqli/"],
     )
 
-    assert unvisited_surface_endpoints(state)[0]["endpoint"].endswith(
+    assert unvisited_surface_endpoints(state) == []
+    assert unreviewed_visited_endpoints(state)[0]["endpoint"].endswith(
         "/vulnerabilities/sqli"
     )
 
@@ -2938,7 +2985,8 @@ def test_tool_result_surface_inventory_is_merged_in_one_turn() -> None:
         "http://target.test/vulnerabilities/exec"
     )
     assert result.state.coverage_gaps["unreviewed_unit_count"] == 1
-    assert result.state.coverage_gaps["unvisited_endpoint_count"] == 2
+    assert result.state.coverage_gaps["unvisited_endpoint_count"] == 1
+    assert result.state.coverage_gaps["unreviewed_visited_endpoint_count"] == 1
 
 
 def test_redirect_to_login_is_not_a_content_visit() -> None:

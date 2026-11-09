@@ -1754,6 +1754,30 @@ class _WebTrafficToolMixin:
         )
         rollback = _normalize_http_request_object(arguments.get("rollback"))
         readback = _normalize_http_request_object(arguments.get("readback"))
+        shared_headers = (
+            dict(arguments.get("headers"))
+            if isinstance(arguments.get("headers"), Mapping)
+            else {}
+        )
+
+        def _normalize_phase(value: dict[str, Any]) -> dict[str, Any]:
+            normalized = dict(value)
+            if shared_headers and not isinstance(normalized.get("headers"), Mapping):
+                normalized["headers"] = dict(shared_headers)
+            for key in ("assert_contains", "assert_not_contains"):
+                marker_value = normalized.get(key)
+                if isinstance(marker_value, str):
+                    normalized[key] = [marker_value] if marker_value.strip() else []
+                elif isinstance(marker_value, (list, tuple)):
+                    normalized[key] = [
+                        str(item) for item in marker_value if str(item).strip()
+                    ]
+            return normalized
+
+        change = _normalize_phase(change)
+        post_change_readback = _normalize_phase(post_change_readback)
+        rollback = _normalize_phase(rollback)
+        readback = _normalize_phase(readback)
         if not change or not rollback or not readback:
             return self._synthetic_result(
                 tool_id="http_state_change_workflow",

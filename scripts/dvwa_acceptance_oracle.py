@@ -59,7 +59,9 @@ def _confirmed(row: Mapping[str, Any]) -> bool:
 def _matches(row: Mapping[str, Any], claim_class: str, endpoint: str) -> bool:
     row_class = class_alias(row.get("category") or row.get("class") or "")
     target = str(row.get("target") or row.get("url") or "")
-    return row_class == claim_class and endpoint.casefold() in target.casefold()
+    target_path = (urllib.parse.urlparse(target).path or "/").rstrip("/") or "/"
+    expected_path = (urllib.parse.urlparse(endpoint).path or "/").rstrip("/") or "/"
+    return row_class == claim_class and target_path.casefold() == expected_path.casefold()
 
 
 def score_report(report: Mapping[str, Any]) -> dict[str, Any]:

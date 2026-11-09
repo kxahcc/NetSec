@@ -25,7 +25,11 @@ from netsec_v2_contracts.input_semantics import (
 from pydantic import BaseModel, Field
 
 from .graph_consistency import ensure_graph_spec_valid
-from .host_coverage_contract import infer_mechanism_requirements, surface_frontier_priority
+from .host_coverage_contract import (
+    infer_mechanism_requirements,
+    proof_lane_contract,
+    surface_frontier_priority,
+)
 from .sdk_message_window import message_token_count, trim_message_window
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
 from .state import (
@@ -240,6 +244,7 @@ _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 4
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 2_000
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
+_COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
 )
@@ -705,6 +710,7 @@ class HostTargetLoopRunner:
         )
         state = state.model_copy(deep=True)
         _append_exploration_switch_checkpoint(state)
+        _append_coverage_lane_checkpoint(state)
         _append_coverage_closure_checkpoint(state)
         self._remember(state)
         try:
@@ -1942,7 +1948,9 @@ class HostTargetLoopRunner:
                 status="budget_exhausted",
                 state=state,
                 reason=str(
-                    state.budget.get("exhausted_reason")
+                    "target_unreachable"
+                    if state.budget.get("target_unreachable")
+                    else state.budget.get("exhausted_reason")
                     or "max_turns_exhausted"
                 ),
             )
@@ -6360,6 +6368,79 @@ def _append_exploration_switch_checkpoint(state: HostTargetLoopState) -> None:
     )
 
 
+def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
+    """Surface observed mechanisms that still have no model-owned proof work.
+
+    R80 mapped HTML sinks, multipart uploads and password-change forms but
+    spent its proof budget on already-open lanes, leaving those observed
+    mechanisms as settlement debt.  This checkpoint is derived only from live
+    surface semantics.  It does not enumerate a theoretical class matrix; it
+    prevents an observed lane from being starved when another lane is active.
+    """
+
+    if bool(state.budget.get("settlement_mode")) or state.turn_index < 4:
+        return
+    bucket = state.turn_index // _COVERAGE_LANE_CHECKPOINT_INTERVAL
+    if _non_negative_int(state.budget.get("coverage_lane_checkpoint_bucket")) == bucket:
+        return
+    known_classes = {
+        canonical_class_name(
+            row.get("claim_class") or row.get("class") or row.get("category")
+        )
+        for row in state.obligations.values()
+        if isinstance(row, Mapping)
+        and canonical_class_name(
+            row.get("claim_class") or row.get("class") or row.get("category")
+        )
+    }
+    candidates: list[dict[str, Any]] = []
+    seen_classes: set[str] = set()
+    for row in unresolved_coverage_requirements(state):
+        if not isinstance(row, Mapping):
+            continue
+        class_name = canonical_class_name(row.get("class"))
+        unit = row.get("unit") if isinstance(row.get("unit"), Mapping) else {}
+        if not class_name or class_name in known_classes or class_name in seen_classes:
+            continue
+        if not any(str(unit.get(key) or "").strip() for key in ("endpoint", "name")):
+            continue
+        seen_classes.add(class_name)
+        candidates.append(
+            {
+                "class": class_name,
+                "unit": dict(unit),
+                "basis": row.get("basis") or "",
+                "why": row.get("why") or "",
+                "proof_lane": proof_lane_contract(class_name),
+            }
+        )
+        if len(candidates) >= 6:
+            break
+    if not candidates:
+        return
+    state.budget["coverage_lane_checkpoint_bucket"] = bucket
+    state.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "coverage_lane_checkpoint",
+                    "unopened_observed_mechanisms": candidates,
+                    "instruction": (
+                        "These mechanisms were derived from live target surfaces but "
+                        "have no model-owned obligation yet. Before spending the entire "
+                        "session on existing lanes, choose relevant units from this list "
+                        "and open precise hypotheses with the listed proof-lane contract. "
+                        "Do not add classes that were not observed on the target."
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
+
+
 def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
     frontier = exploration_frontier(state)
     if not frontier["closure_window"] or not frontier["debt_count"]:
@@ -7158,6 +7239,9 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
     unvisited_live = unvisited_surface_endpoints(state, limit=None)
     guidance["unvisited_endpoints"] = unvisited_live[:64]
     guidance["unvisited_endpoint_count"] = len(unvisited_live)
+    unreviewed_visited = unreviewed_visited_endpoints(state, limit=None)
+    guidance["unreviewed_visited_endpoints"] = unreviewed_visited[:64]
+    guidance["unreviewed_visited_endpoint_count"] = len(unreviewed_visited)
 
     objective = state.objective_scope if isinstance(state.objective_scope, Mapping) else {}
     non_claim_classes = {
@@ -7229,6 +7313,7 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
     unresolved_classes = unresolved_coverage_requirements(state)
     unreviewed_units = unreviewed_applicability_units(state, limit=None)
     unvisited_endpoints = unvisited_surface_endpoints(state, limit=None)
+    unreviewed_visited = unreviewed_visited_endpoints(state, limit=None)
     unresolved_reviews = unresolved_surface_reviews(state, limit=None)
     uncovered_inputs = uncovered_candidate_inputs(state)
     open_hypotheses = [
@@ -7242,6 +7327,7 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
         "unresolved_mechanisms": len(unresolved_classes),
         "unreviewed_inputs": len(unreviewed_units),
         "unvisited_endpoints": len(unvisited_endpoints),
+        "unreviewed_visited_endpoints": len(unreviewed_visited),
         "blocked_surface_reviews": len(unresolved_reviews),
         "unproven_candidate_inputs": len(uncovered_inputs),
         "open_hypotheses": len(open_hypotheses),
@@ -7419,6 +7505,45 @@ def unvisited_surface_endpoints(
     return ordered if limit is None else ordered[: max(0, limit)]
 
 
+def unreviewed_visited_endpoints(
+    state: HostTargetLoopState,
+    *,
+    limit: int | None = 64,
+) -> list[dict[str, Any]]:
+    """Visited endpoints that still lack a terminal, evidence-backed review.
+
+    ``unvisited`` answers whether a URL was requested.  It must not answer
+    whether the resulting bytes were understood.  Keeping those readings
+    separate prevents a transport probe from silently closing endpoint review
+    while preserving the simpler discovered-minus-visited metric used by the
+    acceptance scorecard.
+    """
+
+    reviewed = {
+        _canonical_endpoint(row.get("endpoint"))
+        for row in state.surface_review_records
+        if isinstance(row, Mapping)
+        and _canonical_endpoint(row.get("endpoint"))
+        and _string_values(row.get("basis"))
+        and str(row.get("disposition") or "").strip().lower()
+        in _TERMINAL_SURFACE_REVIEW_DISPOSITIONS
+        and (
+            str(row.get("disposition") or "").strip().lower() != "tested"
+            or bool(_string_values(row.get("evidence_refs")))
+        )
+    }
+    root = _canonical_endpoint(state.target)
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for value in state.visited_endpoints:
+        endpoint = _canonical_endpoint(value)
+        if not endpoint or endpoint == root or endpoint in reviewed or endpoint in seen:
+            continue
+        seen.add(endpoint)
+        rows.append({"endpoint": endpoint, "method": "GET", "reason": "visited_without_terminal_review"})
+    return rows if limit is None else rows[: max(0, limit)]
+
+
 def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
     """Return the one canonical frontier used to declare a target complete.
 
@@ -7441,6 +7566,8 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         and str(row.get("cleanup_status") or "").lower() != "verified"
     ]
     unresolved_reviews = unresolved_surface_reviews(state, limit=None)
+    unreviewed_visited = unreviewed_visited_endpoints(state, limit=None)
+    target_unreachable = bool(state.budget.get("target_unreachable"))
     counts = {
         "open_obligations": len(open_ids),
         "uncovered_candidate_inputs": len(uncovered),
@@ -7449,6 +7576,8 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "unvisited_surface_endpoints": len(unvisited),
         "unresolved_surface_reviews": len(unresolved_reviews),
         "unresolved_durable_mutations": len(unresolved_mutations),
+        "unreviewed_visited_endpoints": len(unreviewed_visited),
+        "target_unreachable": 1 if target_unreachable else 0,
     }
     debt_count = sum(counts.values())
     return {
@@ -7463,6 +7592,7 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "unvisited_surface_endpoints": unvisited,
         "unresolved_surface_reviews": unresolved_reviews,
         "unresolved_durable_mutations": unresolved_mutations,
+        "unreviewed_visited_endpoints": unreviewed_visited,
         "coverage_resolution": resolution,
     }
 

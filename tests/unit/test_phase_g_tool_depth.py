@@ -962,6 +962,59 @@ def test_state_change_workflow_preserves_server_side_assertions(tmp_path) -> Non
     assert payload["readback"]["assertions"] == {"password_new": True}
 
 
+def test_state_change_workflow_applies_shared_headers_and_string_assertions(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-shared-headers",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "headers": {"Cookie": "PHPSESSID=session; security=low"},
+            "change": {
+                "url": "http://target.test/change",
+                "assert_contains": "blocked",
+            },
+            "post_change_readback": {
+                "url": "http://target.test/change/readback",
+                "assert_contains": "blocked",
+            },
+            "rollback": {
+                "url": "http://target.test/restore",
+                "assert_contains": "blocked",
+            },
+            "readback": {
+                "url": "http://target.test/restore/readback",
+                "assert_contains": "blocked",
+            },
+        }
+    )
+
+    assert result.output.status == "success"
+    replay_payloads = [
+        payload
+        for path, payload in client.calls
+        if path.endswith("/web-traffic/replay")
+    ]
+    assert len(replay_payloads) == 4
+    assert all(
+        payload["headers_override"]
+        == {"Cookie": "PHPSESSID=session; security=low"}
+        for payload in replay_payloads
+    )
+
+
 def test_g42_poc_sandbox_run_isolates_runs_and_cleans_up(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))

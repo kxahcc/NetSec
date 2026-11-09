@@ -729,6 +729,44 @@ def test_coverage_context_exposes_the_application_sized_frontier() -> None:
     }
 
 
+def test_coverage_context_keeps_mechanism_units_and_executable_lane_contracts() -> None:
+    requirements = []
+    for claim_class, endpoint, name in (
+        ("xss", "http://target.test/comment", "body"),
+        ("file_upload", "http://target.test/upload", "uploaded"),
+        ("csrf", "http://target.test/password", "password_new"),
+    ):
+        requirements.append(
+            {
+                "class": claim_class,
+                "class_basis": "surface_semantics_requires_proof_or_justified_narrowing",
+                "unit": {
+                    "endpoint": endpoint,
+                    "method": "POST",
+                    "location": "body_form",
+                    "name": name,
+                },
+            }
+        )
+    context = json.loads(
+        HostTargetPromptAssembler()(
+            _state(
+                input_points=[row["unit"] for row in requirements],
+                coverage_gaps={"coverage_requirements": requirements},
+            )
+        ).context_message["content"]
+    )
+
+    gaps = context["coverage_gaps"]
+    assert {
+        row["class"] for row in gaps["unresolved_coverage_requirements"]
+    } == {"xss", "file_upload", "csrf"}
+    lane_classes = {
+        row["class"] for row in gaps["proof_lane_contracts"]
+    }
+    assert {"xss", "file_upload", "csrf"} <= lane_classes
+
+
 def test_context_exposes_a_model_owned_breadth_queue() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(
@@ -916,8 +954,9 @@ def test_visited_endpoint_without_a_review_is_still_on_the_review_frontier() -> 
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert context["unvisited_endpoint_count"] == 1
-    assert context["discovered_endpoints"][0]["endpoint"] == endpoint
+    assert context["unvisited_endpoint_count"] == 0
+    assert context["unreviewed_visited_endpoint_count"] == 1
+    assert context["unreviewed_visited_endpoints"][0]["endpoint"] == endpoint
 
 
 def test_unvisited_endpoint_context_is_capped_at_a_six_item_working_batch() -> None:

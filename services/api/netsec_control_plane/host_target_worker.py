@@ -1441,14 +1441,13 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Bound Host history without resetting the provider cache every few turns."""
 
     budget = _non_negative_int(context_budget)
-    # A large provider window is capacity, not a working-set target.  R76 kept
-    # 424K transcript characters because a 1M-token window allowed a 240K-token
-    # transcript; it therefore never compacted, but paid ~111K prompt tokens per
-    # turn and still missed the cache target.  Keep a small absolute working set
-    # (24K-48K tokens) and let the typed state plus artifact handles carry long-
-    # term facts.  At the 1M setting this allows roughly two compactions across a
-    # 96-turn application session instead of filling the context window.
-    return max(24_000, min(48_000, int(budget * 0.05))) if budget else 24_000
+    # R80 showed that a 45K-token ceiling compacted 23 times in 112 turns.  The
+    # Agent had a 900K-token window, so those rewrites were not protecting a
+    # real capacity limit; they were replacing an otherwise append-only, highly
+    # cacheable prefix.  Keep a 20% working window (24K-180K tokens) and compact
+    # to one quarter when full.  This still leaves 80% of the provider window
+    # free for the freshly assembled workboard and output.
+    return max(24_000, min(180_000, int(budget * 0.20))) if budget else 24_000
 
 
 def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:

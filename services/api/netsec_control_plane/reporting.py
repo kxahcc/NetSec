@@ -1238,7 +1238,14 @@ def build_engagement_report(
             "source": "host_settlement",
         }
     metrics = {
-        **{key: value for key, value in flow.get("metrics", {}).items() if isinstance(value, (int, bool, str))},
+        # Ratios and estimated cost are floats by contract (see the report
+        # schema).  Dropping them here made cache hit and cost vanish from every
+        # otherwise complete report.
+        **{
+            key: value
+            for key, value in flow.get("metrics", {}).items()
+            if isinstance(value, (int, float, bool, str))
+        },
         "event_count": len(events),
         "workspace_evidence_fact_count": len(workspace_state.evidence),
         "workspace_evidence_judgement_count": sum(

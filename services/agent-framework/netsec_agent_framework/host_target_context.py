@@ -26,6 +26,7 @@ from .host_target_loop import (
     unreviewed_applicability_units,
     unresolved_coverage_requirements,
     unresolved_surface_reviews,
+    unreviewed_visited_endpoints,
     unvisited_surface_endpoints,
 )
 from .host_coverage_contract import proof_lane_contract
@@ -433,6 +434,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     )[-limits["evidence"]:]
     unvisited_endpoints = unvisited_surface_endpoints(state)
     unvisited_count = len(unvisited_surface_endpoints(state, limit=None))
+    unreviewed_visited = unreviewed_visited_endpoints(state, limit=None)
     context_only_inputs = context_only_input_units(state)
     active_hypotheses = [
         dict(row)
@@ -515,6 +517,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["open_hypothesis_count"] = len(active_hypotheses)
     coverage_context["context_only_input_count"] = len(context_only_inputs)
     coverage_context["unvisited_endpoint_count"] = unvisited_count
+    coverage_context["unreviewed_visited_endpoint_count"] = len(unreviewed_visited)
     exploration = exploration_frontier(state)
     ready_obligation_ids = [
         obligation_id
@@ -597,6 +600,12 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         # visited; taking max(live, stale) made the model chase a gap that the
         # finish gate no longer saw.
         "unvisited_endpoint_count": unvisited_count,
+        "unreviewed_visited_endpoints": _bounded_json_value(
+            unreviewed_visited[:limits["endpoints"]],
+            max_string=180,
+            max_items=limits["endpoints"],
+        ),
+        "unreviewed_visited_endpoint_count": len(unreviewed_visited),
         "surface_review_records": _bounded_json_value(
             unresolved_surface_reviews(state, limit=limits["surface_reviews"]),
             max_string=140,
@@ -620,7 +629,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "coverage_gaps": _bounded_json_value(
             coverage_context,
             max_string=180,
-            max_items=limits["coverage"],
+            # Mapping truncation counts keys, not rows.  The old limit of six
+            # could alphabetically discard proof_lane_contracts or the concrete
+            # unresolved unit list while still reporting a debt count, leaving
+            # the model with a warning but no executable lane to address it.
+            max_items=max(16, limits["coverage"]),
         ),
         "applicability_records": _bounded_json_value(
             [
