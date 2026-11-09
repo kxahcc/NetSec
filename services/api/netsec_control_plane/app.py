@@ -8229,6 +8229,17 @@ def _report_semantic_gaps(
     """Detect contradictions that section/count validation cannot see."""
 
     lowered = str(markdown or "").casefold()
+    # Candidate entries must state that they are not yet verified.  That is a
+    # local statement about the candidate, not a denial that confirmed findings
+    # exist elsewhere in the report.  Keep candidate observations out of the
+    # whole-report confirmation-denial scan while retaining the scan for the
+    # executive summary, scope and confirmed-entry sections.
+    lowered_for_confirmation = re.sub(
+        r"(?ims)^###\s*(?:候选发现与观察|Candidate Findings(?:\s*&\s*Observations)?)\s*$"
+        r".*?(?=^##\s+|\Z)",
+        "",
+        lowered,
+    )
     # A remediation table may legitimately say that a *candidate* has no PoC;
     # that is a section-local fact, not a denial of the confirmed findings'
     # PoCs. Whole-report denials elsewhere still fail the guard.
@@ -8254,7 +8265,11 @@ def _report_semantic_gaps(
         r"zero confirmed (?:finding|conclusion|vulnerabilit)",
     )
     matched_confirmation_denial = next(
-        (match for pattern in confirmed_patterns if (match := re.search(pattern, lowered))),
+        (
+            match
+            for pattern in confirmed_patterns
+            if (match := re.search(pattern, lowered_for_confirmation))
+        ),
         None,
     )
     if confirmed_total > 0 and matched_confirmation_denial is not None:

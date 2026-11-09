@@ -5337,6 +5337,8 @@ class _TaskToolRuntime(
             task_id=str(task.get("task_id") or ""),
         )
         self._shared_lock = threading.RLock()
+        self._policy_blocked_tool_attempts: dict[str, int] = {}
+        self._policy_blocked_tool_replacements: dict[str, tuple[str, ...]] = {}
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()
 
@@ -5353,6 +5355,10 @@ class _TaskToolRuntime(
             if nested_tool_id == "resource_read":
                 return str(nested_arguments.get("uri") or "").strip()
         return ""
+
+    def _policy_blocked_tool_suppressed(self, tool_id: str) -> bool:
+        with self._shared_lock:
+            return self._policy_blocked_tool_attempts.get(tool_id, 0) >= 2
 
     def execute_model_tool_call(
         self,
@@ -5412,6 +5418,30 @@ class _TaskToolRuntime(
                     },
                     stderr=suppress_reason,
                     command=("tool-runtime", "suppress-repeated-failure", tool_id),
+                    request_arguments=arguments,
+                )
+            elif self._policy_blocked_tool_suppressed(tool_id):
+                with self._shared_lock:
+                    replacements = self._policy_blocked_tool_replacements.get(tool_id, ())
+                replacement_text = ", ".join(replacements) or "a different registered capability"
+                reason = _localized(
+                    self.envelope,
+                    f"工具 {tool_id} 已连续被策略阻断两次；本次不再执行。"
+                    f"下一步必须改用 {replacement_text} 或调整假设，不得重复调用 {tool_id}。",
+                    f"Tool {tool_id} was policy-blocked twice; this call is suppressed. "
+                    f"Use {replacement_text} or change the hypothesis instead of calling {tool_id} again.",
+                )
+                result = self._synthetic_result(
+                    tool_id=tool_id,
+                    status="repeated_failure_suppressed",
+                    summary=reason,
+                    stdout={
+                        "tool_id": tool_id,
+                        "suppression": "policy_blocked_tool_limit",
+                        "replacement_tools": list(replacements),
+                    },
+                    stderr=reason,
+                    command=("tool-runtime", "suppress-policy-blocked-tool", tool_id),
                     request_arguments=arguments,
                 )
             elif self._final_contract_tool_forbidden():
@@ -5592,6 +5622,39 @@ class _TaskToolRuntime(
                             self._artifact_read_counts[read_uri] = self._artifact_read_counts.get(read_uri, 0) + 1
                             self._resource_reads_used += 1
         output = result.output
+        output_status = str(getattr(output, "status", "") or "").lower()
+        raw_output_stdout = getattr(output, "stdout", None)
+        if isinstance(raw_output_stdout, Mapping):
+            output_stdout = dict(raw_output_stdout)
+        elif isinstance(raw_output_stdout, str):
+            try:
+                decoded_stdout = json.loads(raw_output_stdout)
+            except (TypeError, ValueError):
+                decoded_stdout = {}
+            output_stdout = decoded_stdout if isinstance(decoded_stdout, Mapping) else {}
+        else:
+            output_stdout = {}
+        blocked_reason = str(output_stdout.get("blocked_reason") or "")
+        if output_status == "blocked" and blocked_reason not in {
+            "",
+            "final_contract_tools_disabled",
+            "resource_read_budget_exhausted",
+        }:
+            with self._shared_lock:
+                self._policy_blocked_tool_attempts[tool_id] = (
+                    self._policy_blocked_tool_attempts.get(tool_id, 0) + 1
+                )
+                replacements = output_stdout.get("replacement_tools")
+                if isinstance(replacements, (list, tuple)):
+                    self._policy_blocked_tool_replacements[tool_id] = tuple(
+                        str(item).strip()
+                        for item in replacements
+                        if str(item).strip()
+                    )
+        elif output_status in {"success", "completed", "partial", "ok", "dry_run"}:
+            with self._shared_lock:
+                self._policy_blocked_tool_attempts.pop(tool_id, None)
+                self._policy_blocked_tool_replacements.pop(tool_id, None)
         gateway_trace = dict(getattr(result, "gateway_trace", None) or {})
         observation = ToolObservation(
             tool_id=output.tool_id,

@@ -61,10 +61,17 @@ def _is_report_maintenance_event(event: Any) -> bool:
     metadata = payload.get("metadata")
     if not isinstance(metadata, dict):
         metadata = {}
+    task = payload.get("task")
+    task = task if isinstance(task, dict) else {}
+    task_metadata = task.get("metadata")
+    task_metadata = task_metadata if isinstance(task_metadata, dict) else {}
     return (
         str(payload.get("worker_kind") or "") == "report_writer"
         or str(metadata.get("worker_kind") or "") == "report_writer"
+        or str(task.get("worker_kind") or "") == "report_writer"
+        or bool(task_metadata.get("report_writer"))
         or str(payload.get("task_id") or "").startswith("task.report.writer.")
+        or str(task.get("task_id") or "").startswith("task.report.writer.")
     )
 
 

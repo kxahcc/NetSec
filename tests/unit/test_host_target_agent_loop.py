@@ -33,6 +33,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reconcile_host_terminal_outcome,
     validate_agent_decision_turn,
     _merge_tool_shortlist,
+    _merge_observed_surface,
     _merge_memory_update,
     _merge_subagent_result,
     _settlement_budget_reserve,
@@ -1492,6 +1493,54 @@ def test_agent_turn_records_capability_source_attribution() -> None:
     ]
 
 
+def test_repeated_source_attribution_is_collapsed_to_one_durable_row() -> None:
+    state = _state(
+        loaded_skills={
+            "wstg-athn-02": {
+                "name": "wstg-athn-02",
+                "guidance": "Validate default credentials with controls.",
+            }
+        },
+        source_tools_used=["skill"],
+    )
+    row = {
+        "claim_id": "session",
+        "scope": "session",
+        "sources": ["skill:wstg-athn-02"],
+        "outcome": "Selected a credential oracle.",
+    }
+
+    first, _ = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "source_usage": [row],
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/login.php"}}
+            ],
+        },
+    )
+    second, _ = validate_agent_decision_turn(
+        first,
+        {
+            "decision": "execute_tools",
+            "source_usage": [
+                {
+                    **row,
+                    "outcome": "Selected a credential oracle with a rejection control.",
+                }
+            ],
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/login.php"}}
+            ],
+        },
+    )
+
+    assert len(second.source_usage) == 1
+    assert second.source_usage[0]["source_refs"] == ["skill:wstg-athn-02"]
+    assert second.source_usage[0]["outcome"].endswith("rejection control.")
+
+
 def test_applicability_updates_remove_stale_unreviewed_units() -> None:
     state, _condition = validate_agent_decision_turn(
         _state(
@@ -2508,6 +2557,33 @@ def test_tool_result_surface_inventory_is_merged_in_one_turn() -> None:
     )
     assert result.state.coverage_gaps["unreviewed_unit_count"] == 1
     assert result.state.coverage_gaps["unvisited_endpoint_count"] == 2
+
+
+def test_redirect_to_login_is_not_a_content_visit() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": "HTTP/1.1 302 Found\nLocation: ../../login.php\n\n",
+        "request_arguments": {
+            "url": "http://target.test/vulnerabilities/xss_r/",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-login-redirect"],
+    }
+
+    _merge_observed_surface(state, result)
+    assert state.visited_endpoints == []
+
+    result["summary"] = "GET completed"
+    result["payload"] = {"status_code": 302, "location": "../../login.php"}
+    _merge_observed_surface(state, result)
+    assert state.visited_endpoints == []
+
+    result["summary"] = "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<html></html>"
+    result.pop("payload")
+    _merge_observed_surface(state, result)
+    assert state.visited_endpoints == ["http://target.test/vulnerabilities/xss_r"]
 
 
 def test_tool_search_result_rows_are_visible_to_the_agent() -> None:

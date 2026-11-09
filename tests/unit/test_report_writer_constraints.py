@@ -349,6 +349,28 @@ def test_remediation_can_name_a_candidate_without_poc() -> None:
     assert not any("PoC" in gap for gap in gaps)
 
 
+def test_candidate_verification_wording_does_not_deny_confirmed_findings() -> None:
+    gaps = app_module._report_semantic_gaps(
+        (
+            "## 漏洞发现\n"
+            "### 已确认漏洞\n"
+            "#### 1. SQL 注入\n"
+            "- **影响/描述**：已通过请求差异与数据回读确认。\n"
+            "### 候选发现与观察\n"
+            "#### 2. 命令执行候选\n"
+            "- **影响/描述**：未验证，不能据此认定为已确认漏洞。\n"
+            "## 修复建议汇总\n"
+            "按证据修复。\n"
+        ),
+        confirmed_total=1,
+        has_operator_objective=False,
+        has_poc=False,
+        has_timeline=False,
+    )
+
+    assert not any("零确认" in gap for gap in gaps)
+
+
 def test_missing_single_mission_scope_does_not_deny_project_objective() -> None:
     gaps = app_module._report_semantic_gaps(
         "本项目任务目标已执行；单任务目标与补充说明为空。\n",

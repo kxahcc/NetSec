@@ -220,6 +220,18 @@ def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:
     )
     store.append_event(
         report.engagement_id,
+        event_type="agent_runtime.task_created",
+        actor="report_writer",
+        payload={
+            "task": {
+                "task_id": "task.report.writer.eng-report-currentness-bounded.abc",
+                "worker_kind": "report_writer",
+                "metadata": {"report_writer": True},
+            }
+        },
+    )
+    store.append_event(
+        report.engagement_id,
         event_type="agent_runtime.worker_pool_configured",
         actor="embedded_agent_worker",
         payload={"enabled": False, "paused": False},

@@ -10834,9 +10834,23 @@ def _tool_batch_made_progress(
 ) -> bool:
     """G24: a tool batch counts as progress when a call succeeded or produced evidence."""
 
+    if any(bool(env.get("evidence_refs")) for env in envelopes):
+        return True
+    envelope_statuses = {
+        str(env.get("status") or "").lower() for env in envelopes
+    }
+    if envelope_statuses:
+        # A policy-blocked call is recorded as a completed observation, not a
+        # transport failure, but it is still no new target knowledge.  Treating
+        # it as progress suppressed the stall/replan path and r76 repeated the
+        # same web_login_form policy block ten times.
+        return bool(
+            envelope_statuses
+            & {"success", "completed", "partial", "ok", "dry_run"}
+        )
     if any(str(item.get("status") or "") == "completed" for item in tool_records):
         return True
-    return any(bool(env.get("evidence_refs")) for env in envelopes)
+    return False
 def _replan_directive_message(envelope: dict[str, Any], reason: str) -> dict[str, Any]:
     """G46: system-level replan nudge after repeated failure or contradiction."""
 

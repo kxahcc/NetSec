@@ -6168,6 +6168,8 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
         result.get("discovered_endpoints") or (),
         target=state.target,
     )
+    if not _result_contains_observed_content(result):
+        return
     arguments = (
         result.get("request_arguments")
         if isinstance(result.get("request_arguments"), Mapping)
@@ -6198,6 +6200,41 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
                 value = nested.get(key)
                 if value:
                     _record_visited_value(state, value)
+
+
+def _result_contains_observed_content(result: Mapping[str, Any]) -> bool:
+    """Whether a request returned content rather than only a redirect/error.
+
+    A 302-to-login response proves the endpoint exists and is protected; it does
+    not prove the requested page or its forms were observed. Counting it as
+    visited made the post-authentication retry disappear from the frontier.
+    Results without an HTTP status (for example browser/DOM tools) remain
+    content observations when they otherwise succeeded.
+    """
+
+    structured_statuses: list[int] = []
+    payload = result.get("payload")
+    if isinstance(payload, Mapping):
+        for key in ("status_code", "http_status", "status"):
+            value = payload.get(key)
+            if isinstance(value, int) or (
+                isinstance(value, str) and value.strip().isdigit()
+            ):
+                candidate = int(value)
+                if 100 <= candidate <= 599:
+                    structured_statuses.append(candidate)
+    if structured_statuses:
+        return structured_statuses[-1] // 100 == 2
+    summary = str(result.get("summary") or "")
+    summary_statuses = [
+        int(match.group(1))
+        for match in re.finditer(
+            r"(?:HTTP(?:/\d(?:\.\d)?)?|Status\s*:?)\s+(\d{3})\b",
+            summary,
+            flags=re.IGNORECASE,
+        )
+    ]
+    return not summary_statuses or summary_statuses[-1] // 100 == 2
 
 
 def _reviewed_applicability_keys(
@@ -7541,12 +7578,42 @@ def validate_agent_decision_turn(
         }
         if any(normalized[key] for key in ("claim_id", "sources", "no_source_reason")):
             update.source_usage.append(normalized)
-    update.source_usage = list(
-        {
-            json.dumps(row, ensure_ascii=False, sort_keys=True): row
-            for row in update.source_usage
-        }.values()
-    )[-_MAX_SOURCE_USAGE_ROWS:]
+    # Attribution is durable evidence, not a turn journal.  R76 repeated the
+    # same session/skill attribution on almost every late turn, growing both the
+    # typed tail and event projections.  Collapse rows with the same provenance
+    # identity and retain the latest useful explanation; raw turns remain in the
+    # audit event stream.
+    merged_source_usage: dict[str, dict[str, Any]] = {}
+    for row in update.source_usage:
+        if not isinstance(row, Mapping):
+            continue
+        identity = json.dumps(
+            {
+                "claim_id": str(row.get("claim_id") or ""),
+                "scope": str(row.get("scope") or "claim"),
+                "class": str(row.get("class") or ""),
+                "sources": _string_values(row.get("sources")),
+                "source_refs": _string_values(row.get("source_refs")),
+                "no_source_reason": str(row.get("no_source_reason") or ""),
+                "decided_by": str(row.get("decided_by") or ""),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        normalized_row = dict(row)
+        existing_row = merged_source_usage.get(identity)
+        if existing_row is not None:
+            for key in ("query", "outcome"):
+                value = str(normalized_row.get(key) or "").strip()
+                if value:
+                    existing_row[key] = value
+            existing_row["turn_index"] = max(
+                _non_negative_int(existing_row.get("turn_index")),
+                _non_negative_int(normalized_row.get("turn_index")),
+            )
+            continue
+        merged_source_usage[identity] = normalized_row
+    update.source_usage = list(merged_source_usage.values())[-_MAX_SOURCE_USAGE_ROWS:]
     model_session_attribution = any(
         isinstance(row, Mapping)
         and str(row.get("scope") or "claim").strip().lower() == "session"

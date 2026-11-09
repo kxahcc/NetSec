@@ -1001,6 +1001,26 @@ def test_host_compaction_can_keep_only_the_recent_quarter() -> None:
     assert report["transcript_tokens_after"] < 5_000
 
 
+def test_large_context_window_uses_an_absolute_working_set_not_full_capacity() -> None:
+    transcript = [
+        {
+            "role": "user" if index % 2 else "assistant",
+            "content": json.dumps({"turn": index, "reason": "r" * 3_000}),
+        }
+        for index in range(100)
+    ]
+
+    compacted, report = compact_host_target_transcript(
+        _state(transcript=transcript, budget={"transcript_max_tokens": 48_000}),
+        compact_to_ratio=0.25,
+    )
+
+    assert report["compacted"] is True
+    assert report["ceiling_tokens"] == 48_000
+    assert report["target_tokens"] == 12_000
+    assert report["transcript_tokens_after"] < 48_000
+
+
 def test_tool_guidance_payloads_are_bounded_before_they_enter_transcript() -> None:
     from netsec_agent_framework.host_target_loop import _MODEL_OUTPUT_TOOL_LIMITS
 

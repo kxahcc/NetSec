@@ -503,9 +503,9 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 
 def test_host_transcript_budget_is_bounded_independently_of_the_model_window() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 29_491
-    assert host_target_worker._host_transcript_token_limit(900_000) == 225_000
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 240_000
+    assert host_target_worker._host_transcript_token_limit(117_964) == 24_000
+    assert host_target_worker._host_transcript_token_limit(900_000) == 45_000
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 48_000
     assert host_target_worker._host_transcript_token_limit(24_000) == 24_000
     assert host_target_worker._host_transcript_token_limit(None) == 24_000
 

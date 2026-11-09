@@ -24,6 +24,14 @@ from netsec_v2_contracts import AgentEvent  # noqa: E402
 
 def test_g24_tool_batch_progress_signal() -> None:
     assert _tool_batch_made_progress([{"status": "completed"}], []) is True
+    assert _tool_batch_made_progress(
+        [{"status": "completed"}],
+        [{"status": "success", "evidence_refs": []}],
+    ) is True
+    assert _tool_batch_made_progress(
+        [{"status": "completed"}],
+        [{"status": "blocked", "evidence_refs": []}],
+    ) is False
     assert _tool_batch_made_progress([{"status": "failed"}], [{"evidence_refs": [{"evidence_id": "e1"}]}]) is True
     assert _tool_batch_made_progress([{"status": "failed"}], [{"evidence_refs": []}]) is False
     assert _tool_batch_made_progress([], []) is False

@@ -774,6 +774,99 @@ def test_agent_worker_suppresses_identical_failed_call_without_invoking_tool_run
     assert "identical tool call" in observation["content"]
 
 
+def test_agent_worker_suppresses_repeated_policy_blocked_tool(tmp_path: Path) -> None:
+    runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
+    runtime.task = {
+        "task_id": "task-policy-block-suppression-1",
+        "engagement_id": "eng-policy-block-suppression-1",
+        "agent_role": "host_pentest",
+        "worker_kind": "safe_validation",
+    }
+    runtime.envelope = {"risk_mode": "open_mode", "response_language": "en-US"}
+    runtime.store = EvidenceStore(tmp_path, run_id="policy-block-suppression")
+    runtime.session = SimpleNamespace(record_event=lambda *_args, **_kwargs: None)
+    runtime._shared_lock = __import__("threading").RLock()
+    runtime._policy_blocked_tool_attempts = {"web_login_form": 2}
+    runtime._policy_blocked_tool_replacements = {
+        "web_login_form": ("curl_http_probe", "browser_verify")
+    }
+    runtime._call_tool_runtime = lambda *_args, **_kwargs: pytest.fail(
+        "policy-suppressed call reached Tool Runtime"
+    )
+
+    call, envelope, observation = runtime.execute_model_tool_call(
+        {
+            "id": "call-policy-block-suppression-1",
+            "type": "function",
+            "function": {
+                "name": "web_login_form",
+                "arguments": json.dumps(
+                    {
+                        "url": "http://target.test/login.php",
+                        "username": "admin",
+                        "password": "password",
+                    }
+                ),
+            },
+        }
+    )
+
+    assert call["status"] == "failed"
+    assert call["failure_category"] == "repeated_failure_suppressed"
+    assert envelope["status"] == "repeated_failure_suppressed"
+    assert envelope["command"] == [
+        "tool-runtime",
+        "suppress-policy-blocked-tool",
+        "web_login_form",
+    ]
+    assert "curl_http_probe" in observation["content"]
+    assert "browser_verify" in observation["content"]
+
+
+def test_agent_worker_counts_policy_blocked_tool_for_future_suppression(tmp_path: Path) -> None:
+    runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
+    runtime.task = {
+        "task_id": "task-policy-block-count-1",
+        "engagement_id": "eng-policy-block-count-1",
+        "agent_role": "host_pentest",
+        "worker_kind": "safe_validation",
+    }
+    runtime.envelope = {"risk_mode": "open_mode", "response_language": "en-US"}
+    runtime.store = EvidenceStore(tmp_path, run_id="policy-block-count")
+    runtime.session = SimpleNamespace(record_event=lambda *_args, **_kwargs: None)
+    runtime._shared_lock = __import__("threading").RLock()
+    runtime._policy_blocked_tool_attempts = {}
+    runtime._policy_blocked_tool_replacements = {}
+    runtime._final_contract_tool_forbidden = lambda: False
+    runtime._host_target_shell_replacement = lambda *_args, **_kwargs: ""
+    runtime._l3_shell_tool_forbidden = lambda *_args, **_kwargs: True
+    runtime._call_tool_runtime = lambda *_args, **_kwargs: pytest.fail(
+        "policy-blocked call reached Tool Runtime"
+    )
+
+    call, envelope, _observation = runtime.execute_model_tool_call(
+        {
+            "id": "call-policy-block-count-1",
+            "type": "function",
+            "function": {
+                "name": "web_login_form",
+                "arguments": json.dumps(
+                    {
+                        "url": "http://target.test/login.php",
+                        "username": "admin",
+                        "password": "password",
+                    }
+                ),
+            },
+        }
+    )
+
+    assert call["status"] == "failed"
+    assert envelope["status"] == "blocked"
+    assert runtime._policy_blocked_tool_attempts["web_login_form"] == 1
+    assert "curl_http_probe" in runtime._policy_blocked_tool_replacements["web_login_form"]
+
+
 def test_worker_telemetry_clamps_turn_index_before_the_first_turn() -> None:
     """Failure paths that run before turn 1 (subagent TTL/token budget) used to
     send turn_index=0, which the control plane rejects with HTTP 422 -- the
