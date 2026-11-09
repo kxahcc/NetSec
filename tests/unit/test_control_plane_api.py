@@ -9165,6 +9165,18 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
             json={"actor_id": "reviewer"},
         ).json()
         assert mission_final["lifecycle_status"] == "final"
+        mission_audit = client.post(
+            f"/missions/{stage1_mission['mission_id']}/reports:draft",
+            json={
+                "actor_id": "operator",
+                "response_language": "en-US",
+                "conversation_id": report_conversation["conversation_id"],
+                "report_kind": "audit",
+                "note": "newer audit companion",
+            },
+        )
+        assert mission_audit.status_code == 200, mission_audit.text
+        assert mission_audit.json()["report_kind"] == "audit"
         engagement_reports = client.get("/engagements/eng-report-api-1/reports?language=en-US")
         engagement_report_ids = {
             item["report_id"] for item in engagement_reports.json()["revisions"]

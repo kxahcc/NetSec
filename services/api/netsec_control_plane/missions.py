@@ -32,7 +32,7 @@ from .mission_identity import (
     runtime_conversation_id,
     stage1_mission_id,
 )
-from .report_lifecycle import project_report_lifecycle
+from .report_lifecycle import lifecycle_report_payload, project_report_lifecycle
 from .stage_labels import stage_title
 
 
@@ -1224,6 +1224,19 @@ def build_mission_control_projection(
         else item
         for item in missions
     ]
+    mission_by_id = {item.mission_id: item for item in missions}
+    conversations = [
+        item.model_copy(
+            update={"evidence_refs": mission_by_id[item.mission_id].evidence_refs}
+        )
+        if (
+            item.mission_id in mission_by_id
+            and item.conversation_id
+            == mission_by_id[item.mission_id].primary_conversation_id
+        )
+        else item
+        for item in conversations
+    ]
     terminal_graph_by_mission = {
         mission_id: aggregate
         for mission_id, aggregate in (
@@ -1969,7 +1982,29 @@ def _mission_report_projection_fields(
         mission_id=mission_id,
         conversation_id=conversation_id,
     )
-    current = lifecycle.latest
+    # Conversation rows describe the operator's result deliverable. Audit
+    # reports are a separate document kind and may be newer; letting them win
+    # here made the task card point at an audit document while the Reports page
+    # opened the results document (R84: 48ce audit vs f164 results).
+    results_revisions = tuple(
+        revision
+        for revision in lifecycle.revisions
+        if str(
+            (lifecycle_report_payload(events, revision.report_id) or {}).get(
+                "report_kind"
+            )
+            or "results"
+        )
+        == "results"
+    )
+    current = next(
+        (
+            revision
+            for revision in results_revisions
+            if revision.status not in {"superseded", "deleted"}
+        ),
+        results_revisions[0] if results_revisions else lifecycle.latest,
+    )
     if current is None or current.status == "superseded":
         return {"report_id": None, "report_status": None, "report_revision": 0}
     return {
