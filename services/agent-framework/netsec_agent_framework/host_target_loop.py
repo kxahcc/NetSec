@@ -3210,7 +3210,6 @@ def _sensitive_surface_exposure(
             token in body
             for token in (
                 "database setup",
-                "create / reset database",
                 "setup check",
                 "reinstall",
                 "installation",

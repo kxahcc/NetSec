@@ -114,6 +114,9 @@ TRIAGED: dict[str, str] = {
     # parser identifies a field and does not decide that the target is safe or
     # vulnerable.
     "services/api/netsec_control_plane/surface_discovery.py:set-cookie:": "parse",
+    # ``.git/HEAD`` is a defined repository file format; matching its ref line
+    # identifies the artifact format, not a verdict inferred from prose.
+    "services/agent-framework/netsec_agent_framework/host_target_loop.py:ref: refs/heads/": "parse",
     "services/api/netsec_control_plane/web_traffic.py:://": "parse",
     "services/api/netsec_control_plane/web_traffic.py:{payload}": "parse",
     "services/knowledge-service/netsec_knowledge_service/refresh.py:html": "parse",
