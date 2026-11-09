@@ -102,6 +102,32 @@ def test_a_new_event_lets_the_next_launch_through(monkeypatch) -> None:
     assert len(_ThreadStub.launched) == 2, "a new event did not let the writer run again"
 
 
+def test_report_writer_model_usage_does_not_retrigger_itself(monkeypatch) -> None:
+    engagement = "eng-writer-self-event"
+    store = _Store()
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    store.events.append(
+        _Event(
+            "agent_runtime.model_call_completed",
+            "ev_writer_model",
+            {
+                "task_id": "control_plane_hook.report_writer",
+                "worker_kind": "report_writer",
+            },
+        )
+    )
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert len(_ThreadStub.launched) == 1, (
+        "report-writer model usage must not move the content watermark"
+    )
+
+
 def test_scheduler_plumbing_does_not_move_the_watermark(monkeypatch) -> None:
     """An advance is not news: the writer must not re-run because the graph ticked."""
 

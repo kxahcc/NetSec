@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.agent_runtime import AgentRuntimeTask  # noqa: E402
+from netsec_control_plane.agent_runtime import AgentRuntimeTask, _current_task_id  # noqa: E402
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _stateful_event_signature,
     _runtime_projection_has_required_host_tasks,
@@ -32,7 +32,10 @@ def _task(task_id: str, run_id: str, *, run_agent: bool = False) -> AgentRuntime
         phase="web_access_validation",
         worker_kind="host_pentest",
         host_run_id=run_id,
-        metadata={"host_stage_run_agent": run_agent},
+        metadata={
+            "target_agent_task": run_agent,
+            "host_target_loop": run_agent,
+        },
     )
 
 
@@ -61,6 +64,23 @@ def test_terminal_host_run_does_not_force_full_rebuild() -> None:
         )
         is True
     )
+
+
+def test_background_report_writer_does_not_steal_current_task() -> None:
+    host = _task("host-task", "host-1").model_copy(update={"status": "cancelled"})
+    writer = AgentRuntimeTask(
+        task_id="report-writer",
+        engagement_id="eng-1",
+        agent_role="report_writer",
+        title="Report Writer",
+        objective="author report",
+        status="running",
+        phase="report_writer",
+        worker_kind="report_writer",
+        metadata={"report_writer": True},
+    )
+
+    assert _current_task_id((host, writer), "host_pentest_running") == "host-task"
 
 
 def test_task_mutation_outside_the_last_80_events_changes_signature() -> None:

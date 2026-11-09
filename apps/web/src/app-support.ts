@@ -534,9 +534,11 @@ export function preferredRuntimeSession(snapshot?: AgentRuntimeSnapshot | null, 
   if (!sessions.length) {
     return null;
   }
+  const operatorSessions = sessions.filter((session) => session.agent_role !== "report_writer");
+  const sessionPool = operatorSessions.length ? operatorSessions : sessions;
   const selectedTask = selectedTaskId ? snapshot?.tasks?.find((task) => task.task_id === selectedTaskId) || null : null;
   if (selectedTask?.session_id) {
-    const selectedSession = sessions.find((session) => session.session_id === selectedTask.session_id);
+    const selectedSession = sessionPool.find((session) => session.session_id === selectedTask.session_id);
     if (selectedSession) {
       return selectedSession;
     }
@@ -545,12 +547,12 @@ export function preferredRuntimeSession(snapshot?: AgentRuntimeSnapshot | null, 
     ? snapshot.tasks.find((task) => task.task_id === snapshot.current_task_id) || null
     : null;
   if (currentTask?.session_id) {
-    const currentSession = sessions.find((session) => session.session_id === currentTask.session_id);
+    const currentSession = sessionPool.find((session) => session.session_id === currentTask.session_id);
     if (currentSession) {
       return currentSession;
     }
   }
-  const liveSession = sessions.find((session) =>
+  const liveSession = sessionPool.find((session) =>
     ["active", "running", "paused", "planned"].includes(session.status),
   );
   if (liveSession) {
@@ -560,8 +562,8 @@ export function preferredRuntimeSession(snapshot?: AgentRuntimeSnapshot | null, 
   // Selecting it unconditionally made a completed Host run render the
   // supervisor's empty activity while `current_task_id` still pointed at the
   // Host workboard.
-  const supervisor = sessions.find((session) => session.agent_role === "supervisor");
-  return supervisor || sessions[0] || null;
+  const supervisor = sessionPool.find((session) => session.agent_role === "supervisor");
+  return supervisor || sessionPool[0] || null;
 }
 
 const RUNTIME_FOCUS_STATUS_RANK: Record<string, number> = {
@@ -593,9 +595,12 @@ export function preferredRuntimeTaskId(
   const selected = selectedTaskId
     ? snapshot.tasks.find((task) => task.task_id === selectedTaskId) || null
     : null;
-  const session = sessionId
+  let session = sessionId
     ? snapshot.sessions.find((item) => item.session_id === sessionId) || null
     : preferredRuntimeSession(snapshot, selectedTaskId);
+  if (session?.agent_role === "report_writer") {
+    session = preferredRuntimeSession(snapshot, "");
+  }
   const allSessionTasks = session
     ? snapshot.tasks.filter((task) => task.session_id === session.session_id)
     : snapshot.tasks;

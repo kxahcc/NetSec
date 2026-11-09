@@ -15018,10 +15018,12 @@ def _is_report_maintenance_event(event: Any) -> bool:
     if not isinstance(payload, Mapping):
         return False
     task_id = str(payload.get("task_id") or "").strip()
-    if task_id.startswith("task.report.writer."):
+    if task_id.startswith("task.report.writer.") or task_id == "control_plane_hook.report_writer":
         # A direct writer run emits task/model lifecycle events for the same
         # engagement while it is working.  Counting those as new content makes
         # the writer re-open its own gate after every model call.
+        return True
+    if str(payload.get("worker_kind") or "").strip() == "report_writer":
         return True
     task = payload.get("task")
     if isinstance(task, Mapping):

@@ -738,7 +738,7 @@ def build_agent_runtime_snapshot(
         tasks,
         engagement_terminal=_host_runs_all_terminal(host_runs),
     )
-    sessions = _sessions_from_tasks(
+    all_sessions = _sessions_from_tasks(
         engagement_id=engagement_id,
         tasks=tasks,
         host_runs=host_runs,
@@ -746,6 +746,12 @@ def build_agent_runtime_snapshot(
         role_profiles=role_profiles,
         context_window=context_window,
     )
+    # Report authoring is a background maintenance job, not a third operator
+    # session.  Keep its task visible for audit, but never let it steal the
+    # Agent view from the Recon/Host session the user is operating.
+    sessions = tuple(
+        session for session in all_sessions if session.agent_role != "report_writer"
+    ) or all_sessions
     archived_session_ids = _archived_session_ids(events)
     current_task_id = _current_task_id(tasks, current_phase)
     active_task_count = sum(
@@ -3476,10 +3482,25 @@ def _runtime_recommended_actions(
 
 
 def _current_task_id(tasks: tuple[AgentRuntimeTask, ...], current_phase: str) -> str:
-    active = [task for task in tasks if task.status in {"running", "ready", "waiting_user", "waiting_agent"}]
+    public_tasks = tuple(
+        task
+        for task in tasks
+        if str(task.worker_kind or "") != "report_writer"
+        and not bool((task.metadata or {}).get("report_writer"))
+    ) or tasks
+    active = [
+        task
+        for task in public_tasks
+        if task.status in {"running", "ready", "waiting_user", "waiting_agent"}
+    ]
     if active:
         return sorted(active, key=lambda task: (-task.priority, task.created_at, task.task_id))[0].task_id
-    return tasks[0].task_id if tasks else _task_id("derived", "supervisor", current_phase, "none")
+    product = tuple(
+        task
+        for task in public_tasks
+        if str((task.metadata or {}).get("source") or "") != "derived_projection"
+    ) or public_tasks
+    return product[0].task_id if product else _task_id("derived", "supervisor", current_phase, "none")
 
 
 def _section(
