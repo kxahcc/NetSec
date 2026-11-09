@@ -469,11 +469,10 @@ def run_host_target_session(
         fallback=max_turns,
     )
     if _non_negative_int(state.budget.get("transcript_max_tokens")) <= 0:
-        # Prompt caching is prefix-based.  The old 12K transcript ceiling
-        # compacted every 3-5 Host turns and reset that prefix ten times in a
-        # 96-turn run.  Keep a bounded 20% working transcript, capped at 180K,
-        # and compact it to one quarter when full.  One application-sized
-        # session should normally complete without a cache-breaking rewrite.
+        # Prompt caching is prefix-based.  Keep a bounded 24K-48K token
+        # transcript working set, compact it to one quarter when full, and
+        # retain the volatile typed-state snapshots in append-only history
+        # between compactions so the provider cache prefix remains intact.
         state.budget["transcript_max_tokens"] = _host_transcript_token_limit(
             state.budget.get("context_budget_tokens")
         )
@@ -1513,9 +1512,35 @@ def _decision_tool_call_rows(decision: Mapping[str, Any]) -> list[dict[str, Any]
     return _content_tool_call_rows(decision)
 
 
+def _provider_message_text(content: Any) -> str:
+    """Flatten common chat-message content block shapes without losing JSON."""
+
+    if isinstance(content, str):
+        return content
+    if isinstance(content, Mapping):
+        for key in ("text", "content", "output_text"):
+            value = content.get(key)
+            if isinstance(value, str):
+                return value
+            if isinstance(value, (list, tuple, Mapping)):
+                flattened = _provider_message_text(value)
+                if flattened:
+                    return flattened
+        return ""
+    if isinstance(content, (list, tuple)):
+        return "\n".join(
+            text
+            for item in content
+            if (text := _provider_message_text(item))
+        )
+    return str(content or "")
+
+
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     message = getattr(result, "message", None)
-    content = message.get("content", "") if isinstance(message, Mapping) else ""
+    content = _provider_message_text(
+        message.get("content", "") if isinstance(message, Mapping) else ""
+    )
     tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
     if tool_calls:
         control_names = {"submit_claims", "record_state", "finish", "request_gate"}

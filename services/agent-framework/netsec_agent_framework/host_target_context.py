@@ -819,7 +819,11 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         "memory": 2 * scale,
         "project_memory": 2 * scale,
         "skills": scale,
-        "capabilities": 2 * scale,
+        # Keep enough discovered specialists visible after transcript
+        # compaction to preserve the Agent's execution choice.  Two rows were
+        # too narrow for a proof frontier that legitimately contained browser,
+        # SQL, upload, state-change and replay capabilities at the same time.
+        "capabilities": 6 * scale,
         "source_usage": scale,
         "recent_results": scale,
         "judge_feedback": scale,
@@ -1388,6 +1392,8 @@ def _compact_capability(row: Mapping[str, Any]) -> dict[str, Any]:
         "purpose": _bounded_text_value(row.get("purpose"), 160),
         "risk_level": _bounded_text_value(row.get("risk_level"), 40),
         "source": _bounded_text_value(row.get("source"), 80),
+        "required_arguments": _strings(row.get("required_arguments"))[:12],
+        "schema_summary": _bounded_text_value(row.get("schema_summary"), 320),
         "callable": bool(row.get("callable")),
         "used_count": int(row.get("used_count") or 0),
         "last_used_turn": int(row.get("last_used_turn") or 0),

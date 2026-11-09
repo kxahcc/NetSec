@@ -219,6 +219,34 @@ def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
     assert refreshed.json()["report_id"] != first.json()["report_id"]
 
 
+def test_report_lifecycle_list_falls_back_to_the_available_language() -> None:
+    engagement_id = "eng-report-language-fallback"
+    store = CountingStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id=engagement_id,
+            root_domains=("example.test",),
+        )
+    )
+    client = TestClient(
+        create_app(store=store, enable_background_services=False)
+    )
+    draft = client.post(
+        f"/engagements/{engagement_id}/reports:draft",
+        json={"actor_id": "operator", "response_language": "zh-CN"},
+    )
+    assert draft.status_code == 200, draft.text
+
+    lifecycle = client.get(
+        f"/engagements/{engagement_id}/reports?language=en-US&kind=results"
+    )
+
+    assert lifecycle.status_code == 200, lifecycle.text
+    revisions = lifecycle.json()["revisions"]
+    assert [item["report_id"] for item in revisions] == [draft.json()["report_id"]]
+    assert revisions[0]["response_language"] == "zh-CN"
+
+
 def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:
     store = CountingStore()
     store.create_engagement(

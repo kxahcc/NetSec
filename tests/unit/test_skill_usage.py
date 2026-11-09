@@ -99,6 +99,30 @@ def test_persistent_target_tool_batches_are_counted() -> None:
     assert usage["reason"] == ""
 
 
+def test_unnamed_skill_load_is_not_counted_as_a_loaded_skill() -> None:
+    usage = build_skill_usage(
+        (
+            _Event(
+                "host.tool_batch.completed",
+                {
+                    "recent_results": [
+                        {
+                            "tool_id": "skill_load",
+                            "request_arguments": {},
+                            "loaded_skill": {"body_tokens_estimate": 12},
+                        }
+                    ]
+                },
+            ),
+        )
+    )
+
+    assert usage["skill_tool_call_count"] == 1
+    assert usage["loaded"] == []
+    assert usage["loaded_count"] == 0
+    assert "<skill_load>" not in usage["loaded"]
+
+
 def test_context_planner_seeded_skills_are_loaded_without_faking_tool_calls() -> None:
     usage = build_skill_usage(
         (

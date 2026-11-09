@@ -880,6 +880,7 @@ def test_intruder_command_output_and_match_become_typed_facts() -> None:
                     "matched_preview": [
                         {
                             "payload": "127.0.0.1;id",
+                            "match_flags": ["regex", "boolean_diff"],
                             "response_preview": "uid=33(www-data) gid=33(www-data)",
                         }
                     ],
@@ -892,6 +893,36 @@ def test_intruder_command_output_and_match_become_typed_facts() -> None:
     facts = {row["kind"]: row for row in state.evidence_facts}
     assert facts["http_differential"]["evidence_refs"] == ["ev-intruder"]
     assert facts["command_output"]["evidence_refs"] == ["ev-intruder"]
+
+
+def test_intruder_status_noise_does_not_become_a_proof_differential() -> None:
+    state = _state(obligations={})
+    _record_typed_evidence_facts(
+        state,
+        (
+            {
+                "tool_id": "http_intruder",
+                "status": "success",
+                "summary": "intruder completed: 1 payload, 1 matched",
+                "request_arguments": {"url": "http://target.test/item"},
+                "payload": {
+                    "matched_count": 1,
+                    "matched_preview": [
+                        {
+                            "payload": "noise",
+                            "match_flags": ["status"],
+                            "response_preview": "HTTP/1.1 200 OK",
+                        }
+                    ],
+                },
+                "evidence_refs": ["ev-intruder-status-only"],
+            },
+        ),
+    )
+
+    assert "http_differential" not in {
+        row["kind"] for row in state.evidence_facts
+    }
 
 
 def test_login_facts_require_an_established_session() -> None:
@@ -2379,6 +2410,62 @@ def test_repeated_turns_keep_only_one_volatile_state_snapshot() -> None:
     )
 
 
+def test_host_turns_keep_the_provider_prompt_append_only_for_cache_reuse() -> None:
+    assembler = HostTargetPromptAssembler()
+    prompts: list[tuple[dict[str, Any], ...]] = []
+    calls = 0
+
+    def model_turn(state: HostTargetLoopState) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        prompt = assembler(state)
+        prompts.append(prompt.messages)
+        if calls == 1:
+            return {
+                "decision": "execute_tools",
+                "phase_label": "validate",
+                "tool_calls": [
+                    {
+                        "call_id": "call-cache-probe",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/item?id=1"},
+                    }
+                ],
+                "_host_target_context_message": prompt.context_message,
+            }
+        return {
+            "decision": "finish",
+            "phase_label": "close",
+            "_host_target_context_message": prompt.context_message,
+        }
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (
+            {
+                "call_id": "call-cache-probe",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "HTTP/1.1 200 OK",
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+    )
+
+    result = runner.run(_state(obligations={}, input_points=[], discovered_endpoints=[]))
+
+    assert result.status == "finished", result.reason
+    assert len(prompts) == 2
+    assert prompts[1][: len(prompts[0])] == prompts[0]
+    assert any(
+        row.get("role") == "user"
+        and json.loads(str(row.get("content") or "{}")).get("kind")
+        == "current_target_state"
+        for row in result.state.transcript
+    )
+
+
 def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:
     state = _state(
         obligations={},
@@ -2908,6 +2995,8 @@ def test_tool_search_result_rows_are_visible_to_the_agent() -> None:
                             "purpose": "Discover hidden HTTP parameters.",
                             "capabilities": ["parameter_discovery"],
                             "schema": "tool_detail",
+                            "required_arguments": ["url"],
+                            "schema_summary": "required=url; arguments=url:string, method:string",
                         }
                     ],
                 },
@@ -2931,6 +3020,8 @@ def test_tool_search_result_rows_are_visible_to_the_agent() -> None:
     assert context["capability_shortlist"][0]["tool_id"] == (
         "arjun_parameter_discovery"
     )
+    assert context["capability_shortlist"][0]["required_arguments"] == ["url"]
+    assert "url:string" in context["capability_shortlist"][0]["schema_summary"]
 
     _merge_tool_shortlist(
         result.state,
@@ -3579,6 +3670,56 @@ def test_exhausted_claim_repair_defers_one_claim_without_killing_target_session(
     ]
     assert updated.budget["claim_repair_active"] is False
     assert updated.memory[-1]["kind"] == "claim_repair_deferred"
+
+
+def test_deferred_claim_is_not_resubmitted_during_its_cooldown() -> None:
+    obligation_id = "obligation:hyp-cmdi-cooldown"
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "claim_kind": "finding",
+                "claim_class": "command_injection",
+                "target": "http://target.test/exec",
+                "method": "POST",
+                "parameter": "ip",
+                "status": "ready_for_claim",
+                "ready_for_claim": True,
+                "report_fields": {
+                    "title": "Command injection",
+                    "description": "Observed command execution.",
+                    "risk_level": "high",
+                    "impact": "Command execution.",
+                    "poc": "127.0.0.1;id",
+                    "remediation": "Do not pass user input to a shell.",
+                },
+            }
+        },
+        budget={
+            "claim_lane_cooldown_until_turn": 5,
+            "claim_repair_deferred_obligation_ids": [obligation_id],
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": obligation_id,
+                    "evidence_refs": ["ev-same-unbound-noise"],
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert updated.claim_submissions == []
+    assert updated.memory[-1]["kind"] == "claim_lane_cooldown_enforced"
+    message = json.loads(updated.transcript[-1]["content"])
+    assert message["kind"] == "claim_lane_cooldown"
+    assert message["obligation_ids"] == [obligation_id]
 
 
 def test_empty_submit_claims_repair_names_the_typed_alternatives() -> None:

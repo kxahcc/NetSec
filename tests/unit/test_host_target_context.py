@@ -1274,7 +1274,7 @@ def test_assistant_tool_call_without_all_results_is_omitted() -> None:
     )
 
 
-def test_runner_does_not_persist_state_snapshots_in_transcript() -> None:
+def test_runner_persists_one_provider_state_snapshot_for_cache_continuity() -> None:
     adapter = HostTargetPromptModelAdapter(
         lambda _messages, _tools: {"decision": "finish"}
     )
@@ -1307,7 +1307,7 @@ def test_runner_does_not_persist_state_snapshots_in_transcript() -> None:
         for row in result.state.transcript
         if isinstance(row.get("content"), str)
         and row["content"].startswith("{")
-    ) == 0
+    ) == 1
     assert result.state.context_metrics[-1]["kind"] == "host_target_prompt"
 
 

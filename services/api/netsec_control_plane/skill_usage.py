@@ -125,13 +125,24 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
                     if tool_id in SKILL_CHAIN_TOOLS
                     else unloaded
                 )
-                bucket.append(name or f"<{tool_id}>")
                 loaded_skill = item.get("loaded_skill")
                 if isinstance(loaded_skill, Mapping):
+                    if tool_id in SKILL_LOAD_TOOLS and not name:
+                        name = str(
+                            loaded_skill.get("name")
+                            or loaded_skill.get("skill_name")
+                            or loaded_skill.get("skill_id")
+                            or ""
+                        ).strip()[:120]
                     body_tokens_loaded += max(
                         0,
                         int(loaded_skill.get("body_tokens_estimate") or 0),
                     )
+                # A load without an actual skill name is still an auditable tool
+                # call, but it is not a named Skill and must not inflate the
+                # capability denominator with a synthetic ``<skill_load>`` row.
+                if name or tool_id not in SKILL_LOAD_TOOLS:
+                    bucket.append(name or f"<{tool_id}>")
             continue
         if event_type == "host.agent_turn.completed":
             payload = (
@@ -204,7 +215,8 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
                 if tool_id in SKILL_CHAIN_TOOLS
                 else unloaded
             )
-            bucket.append(name or f"<{tool_id}>")
+            if name or tool_id not in SKILL_LOAD_TOOLS:
+                bucket.append(name or f"<{tool_id}>")
     return {
         "schema_version": SKILL_USAGE_SCHEMA_VERSION,
         "skill_tool_call_count": calls,

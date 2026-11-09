@@ -84,6 +84,40 @@ def test_text_protocol_function_call_alias_is_executable() -> None:
     }
 
 
+def test_text_protocol_tool_calls_work_in_provider_content_blocks() -> None:
+    result = SimpleNamespace(
+        message={
+            "content": [
+                {"type": "text", "text": "thinking omitted"},
+                {
+                    "type": "text",
+                    "text": json.dumps(
+                        {
+                            "decision": "execute_tools",
+                            "tool_calls": [
+                                {
+                                    "tool_id": "tool_search",
+                                    "arguments": {"query": "browser verification"},
+                                }
+                            ],
+                        }
+                    ),
+                },
+            ]
+        },
+        tool_calls=(),
+        usage={},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert decision["tool_calls"][0]["tool_id"] == "tool_search"
+    assert decision["tool_calls"][0]["arguments"] == {
+        "query": "browser verification"
+    }
+
+
 def test_recorded_session_is_attached_to_nested_http_workflow_requests() -> None:
     arguments = {
         "change": {

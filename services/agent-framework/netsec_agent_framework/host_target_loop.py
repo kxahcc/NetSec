@@ -504,6 +504,26 @@ def _is_transient_target_context_message(message: Any) -> bool:
     )
 
 
+def _retain_prompt_context_message(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> None:
+    """Retain the exact state tail sent to the provider.
+
+    The prompt is intentionally assembled from a stable prefix plus a fresh
+    typed-state tail.  That tail must also become part of the append-only
+    transcript; otherwise the next request removes a message the provider
+    already cached and invalidates the entire suffix after system/scope.  On
+    resume, ``run`` removes these per-invocation snapshots once so durable
+    typed state remains the only authority.
+    """
+
+    context = turn.get("_host_target_context_message")
+    if not _is_transient_target_context_message(context):
+        return
+    state.transcript.append(dict(context))
+
+
 class HostTargetLoopRunner:
     """LangGraph runtime for one persistent Host target session.
 
@@ -694,6 +714,7 @@ class HostTargetLoopRunner:
             self._remember(update)
             self._save_checkpoint(update, AGENT_TURN)
             return update.model_dump(mode="json")
+        _retain_prompt_context_message(state, turn)
         if self.cancellation.cancelled:
             update = state.model_copy(deep=True)
             update.turn_index += 1
@@ -3482,6 +3503,28 @@ def _artifact_source_target(state: HostTargetLoopState, uri: Any) -> str:
     return ""
 
 
+def _intruder_has_bound_differential(payload: Mapping[str, Any]) -> bool:
+    """Accept intruder output only when the control comparison is defensible."""
+
+    if bool(payload.get("evidence_ready")):
+        return True
+    rows = payload.get("matched_preview")
+    for row in rows if isinstance(rows, (list, tuple)) else ():
+        if not isinstance(row, Mapping):
+            continue
+        flags = {
+            str(flag).strip().lower()
+            for flag in (row.get("match_flags") or ())
+            if str(flag).strip()
+        }
+        # A status code or raw length alone is weak scanner noise.  Require a
+        # control-vs-payload relation that the tool actually evaluated
+        # semantically: regex hit, timing delta, or full boolean differential.
+        if flags.intersection({"regex", "time", "boolean_diff"}):
+            return True
+    return False
+
+
 def _record_typed_evidence_facts(
     state: HostTargetLoopState,
     results: Iterable[Mapping[str, Any]],
@@ -3565,9 +3608,7 @@ def _record_typed_evidence_facts(
                     json.dumps(payload, ensure_ascii=False, default=str),
                 )
             )
-            if bool(payload.get("evidence_ready")) or _non_negative_int(
-                payload.get("matched_count")
-            ):
+            if _intruder_has_bound_differential(payload):
                 kinds.append(
                     (
                         "http_differential",
@@ -5063,6 +5104,13 @@ def _merge_tool_shortlist(
                 "capabilities": _string_values(raw.get("capabilities"))[:12],
                 "preconditions": _string_values(raw.get("preconditions"))[:8],
                 "evidence_shapes": _string_values(raw.get("evidence_shapes"))[:8],
+                "required_arguments": _string_values(
+                    raw.get("required_arguments")
+                )[:12],
+                "schema_summary": _bounded_text(
+                    raw.get("schema_summary") or "",
+                    limit=500,
+                ),
                 "auth_requirement": _bounded_text(raw.get("auth_requirement") or "", limit=80),
                 "callable": bool(raw.get("callable", True)),
                 "query": _bounded_text(payload.get("query") or "", limit=240),
@@ -7523,9 +7571,10 @@ def validate_agent_decision_turn(
     coverage_ledger_before = _coverage_ledger_signature(update)
     typed_work_ledger_before = _typed_work_ledger_signature(update)
     coverage_gap_count_before = _remaining_coverage_gap_count(update)
-    # The current typed state is a bounded volatile tail, not transcript
-    # history. Retaining every snapshot turns the append-only record into a
-    # quadratic state archive and forces repeated cache-breaking compactions.
+    # The current typed state is a bounded tail.  The runner retains each tail
+    # in append-only provider history for cache-prefix continuity; transcript
+    # compaction keeps that history bounded and the typed state remains the
+    # authority after resume.
     update.turn_index += 1
     settlement_mode = bool(state.budget.get("settlement_mode"))
     repair_active = bool(state.budget.get("claim_repair_active"))
@@ -7583,6 +7632,7 @@ def validate_agent_decision_turn(
         )
     update.loop_condition = decision
     coverage_gap_message: dict[str, Any] | None = None
+    cooldown_gap_message: dict[str, Any] | None = None
     if decision == "submit_claims":
         update.loop_condition = VERIFY_CLAIMS
     elif decision == "request_gate":
@@ -8300,6 +8350,15 @@ def validate_agent_decision_turn(
         }
         claims_by_semantic: dict[tuple[str, str, str, str], str] = {}
         deduped_claims: list[dict[str, Any]] = []
+        cooldown_until_turn = _non_negative_int(
+            update.budget.get("claim_lane_cooldown_until_turn")
+        )
+        deferred_claim_ids = set(
+            _string_values(
+                update.budget.get("claim_repair_deferred_obligation_ids")
+            )
+        )
+        cooldown_claim_ids: list[str] = []
         ready_claim_obligations = [
             obligation_id
             for obligation_id, row in update.obligations.items()
@@ -8339,6 +8398,21 @@ def validate_agent_decision_turn(
                 raise ValueError(
                     f"claim_requires_known_obligation:{requested_obligation_id or '<empty>'}"
                 )
+            if (
+                deferred_claim_ids
+                and obligation_id in deferred_claim_ids
+                and update.turn_index < cooldown_until_turn
+            ):
+                cooldown_claim_ids.append(obligation_id)
+                update.memory.append(
+                    {
+                        "kind": "claim_lane_cooldown_enforced",
+                        "obligation_id": obligation_id,
+                        "cooldown_until_turn": cooldown_until_turn,
+                        "turn_index": update.turn_index,
+                    }
+                )
+                continue
             if obligation_id != requested_obligation_id:
                 claim["obligation_id"] = obligation_id
                 update.memory.append(
@@ -8502,7 +8576,19 @@ def validate_agent_decision_turn(
                         + 1
                     )
             deduped_claims.append(claim)
-        if not deduped_claims:
+        if not deduped_claims and cooldown_claim_ids:
+            cooldown_gap_message = {
+                "kind": "claim_lane_cooldown",
+                "obligation_ids": list(dict.fromkeys(cooldown_claim_ids)),
+                "cooldown_until_turn": cooldown_until_turn,
+                "instruction": (
+                    "These claims were deferred before this turn. Do not resubmit "
+                    "them from the same evidence. Continue target testing or use "
+                    "record_state for unrelated observed coverage until the cooldown "
+                    "expires and the missing typed proof-lane evidence exists."
+                ),
+            }
+        elif not deduped_claims:
             update.memory.append(
                 {
                     "kind": "submit_claims_all_semantic_duplicates",
@@ -8706,6 +8792,17 @@ def validate_agent_decision_turn(
                 ),
             }
         )
+    if cooldown_gap_message is not None:
+        update.transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    cooldown_gap_message,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        )
     update.budget.pop("contract_repair_without_tools", None)
     update.budget.pop("tool_action_contract_repair_attempts", None)
     # A valid decision proves the repair lane recovered.  The lifetime count is
@@ -8717,6 +8814,7 @@ def validate_agent_decision_turn(
         ""
         if (
             coverage_gap_message is not None
+            or cooldown_gap_message is not None
             or decision == "record_state"
             or all_claims_deduplicated
         )

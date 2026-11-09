@@ -60,21 +60,33 @@ def register_reports_routes(
             document_id="",
         )
 
-        def _matches_requested_report(revision: Any) -> bool:
+        def _matches_requested_kind(revision: Any) -> bool:
+            payload = lifecycle_report_payload(events, revision.report_id) or {}
+            return str(payload.get("report_kind") or "") == kind
+
+        def _matches_requested_language(revision: Any) -> bool:
             payload = lifecycle_report_payload(events, revision.report_id) or {}
             return (
-                str(payload.get("report_kind") or "") == kind
-                and (
-                    not response_language
-                    or str(payload.get("response_language") or "") == response_language
-                )
+                not response_language
+                or str(payload.get("response_language") or "") == response_language
             )
 
-        revisions = tuple(
+        matching_kind = tuple(
             revision
             for revision in projection.revisions
-            if _matches_requested_report(revision)
+            if _matches_requested_kind(revision)
         )
+        # The live report endpoint falls back to the actual available
+        # revision when no document exists in the requested UI language.  The
+        # lifecycle list must use the same rule; otherwise switching the UI
+        # language makes a real report disappear even though its actual
+        # language, title and revision are still valid.
+        requested_language = tuple(
+            revision
+            for revision in matching_kind
+            if _matches_requested_language(revision)
+        )
+        revisions = requested_language or matching_kind
         active = tuple(
             revision for revision in revisions if revision.status not in {"superseded", "deleted"}
         )
