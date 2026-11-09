@@ -33,3 +33,12 @@ def test_first_cache_build_is_single_flight() -> None:
 
     assert result == {"value": 1}
     assert build_count == 1
+
+
+def test_view_cache_prunes_entries_to_a_bounded_working_set() -> None:
+    cache = _AppScopedViewCache(max_age_seconds=60)
+
+    for index in range(100):
+        cache.set(f"engagement-{index}", {"index": index})
+
+    assert len(cache._keyed) <= 32
