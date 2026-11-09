@@ -350,6 +350,32 @@ def test_unverified_durable_mutation_remains_a_finish_debt() -> None:
     assert reading["unresolved_durable_mutations"][0]["cleanup_status"] == "unresolved"
 
 
+def test_durable_mutation_binds_request_targets_not_html_links() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {
+                "url": "http://target.test/guestbook.php",
+                "method": "POST",
+                "body": "comment=marker",
+            },
+            "payload": {
+                "body": (
+                    '<a href="https://www.owasp.org/example">OWASP</a>'
+                    '<a href="https://example.org/docs">docs</a>'
+                )
+            },
+        },
+    )
+
+    assert state.durable_mutations[0]["endpoints"] == [
+        "http://target.test/guestbook.php"
+    ]
+
+
 def test_transactional_mutation_requires_change_readback_and_verified_rollback() -> None:
     state = _state(obligations={})
     _record_durable_mutation_outcome(
@@ -2343,7 +2369,7 @@ def test_session_source_gap_is_counted_once_across_multiple_claims() -> None:
     assert updated.budget["source_usage_gap_count"] == 1
 
 
-def test_repair_context_can_run_tools_for_a_ready_claim() -> None:
+def test_claim_repair_can_run_tools_before_settlement() -> None:
     state = _state(
         obligations={
             "obligation:finding": {
@@ -2354,7 +2380,6 @@ def test_repair_context_can_run_tools_for_a_ready_claim() -> None:
             }
         },
         budget={
-            "settlement_mode": True,
             "claim_repair_active": True,
             "claim_repair_tool_calls_remaining": 8,
         },
@@ -4053,7 +4078,12 @@ def test_settlement_cannot_create_first_time_surface_or_mechanism_records() -> N
 def test_settlement_after_proof_budget_refuses_more_tools() -> None:
     state = _state(
         turn_index=36,
-        budget={"max_turns": 36, "settlement_mode": True, "max_settlement_turns": 4},
+        budget={
+            "max_turns": 36,
+            "settlement_mode": True,
+            "max_settlement_turns": 4,
+            "claim_repair_active": True,
+        },
     )
 
     with pytest.raises(ValueError, match="settlement_proof_budget_exhausted"):
@@ -5753,7 +5783,7 @@ def test_shadow_runner_has_a_turn_budget() -> None:
     assert result.reason == "max_turns_exhausted"
 
 
-def test_claim_settlement_gets_turns_after_the_proving_budget() -> None:
+def test_claim_settlement_records_unfixable_lane_gap_honestly() -> None:
     model_turns = iter(
         (
             {
@@ -5817,7 +5847,9 @@ def test_claim_settlement_gets_turns_after_the_proving_budget() -> None:
     )
 
     assert result.status == "finished"
-    assert result.state.turn_index == 3
+    assert result.state.turn_index == 2
+    assert result.state.obligations["obligation:custom"]["status"] == "not_attempted"
+    assert result.state.budget["claim_repair_active"] is False
     assert result.state.budget["settlement_auto_finish_reason"] == (
         "judge_verdict_closed_canonical_frontier"
     )
@@ -5887,8 +5919,9 @@ def test_early_claim_verification_returns_to_proof_without_settlement() -> None:
     assert model_states[1].turn_index == 1
 
 
-def test_needs_evidence_allows_one_bounded_repair_tool_turn() -> None:
+def test_needs_evidence_cannot_reopen_tools_after_settlement_started() -> None:
     model_states: list[HostTargetLoopState] = []
+    executed_calls: list[dict] = []
     model_turns = iter(
         (
             {
@@ -5939,7 +5972,9 @@ def test_needs_evidence_allows_one_bounded_repair_tool_turn() -> None:
 
     runner = HostTargetLoopRunner(
         model_turn=model_turn,
-        execute_tools=lambda _calls, _state: ({"status": "completed"},),
+        execute_tools=lambda calls, _state: (
+            executed_calls.extend(dict(call) for call in calls) or ()
+        ),
         verify_claims=lambda _claims, _state: next(verdicts),
         max_turns=1,
         max_settlement_turns=4,
@@ -5950,11 +5985,11 @@ def test_needs_evidence_allows_one_bounded_repair_tool_turn() -> None:
     )
 
     assert result.status == "finished"
-    assert model_states[1].budget["claim_repair_active"] is True
-    assert model_states[2].budget["claim_repair_active"] is True
-    assert model_states[2].budget["claim_repair_tool_turns_remaining"] == 3
-    assert model_states[2].budget["claim_repair_tool_calls_remaining"] == 15
-    assert result.state.turn_index == 3
+    assert len(model_states) == 1
+    assert executed_calls == []
+    assert result.state.turn_index == 1
+    assert result.state.obligations["obligation:custom"]["status"] == "not_attempted"
+    assert result.state.budget["claim_repair_active"] is False
     assert result.state.budget["settlement_auto_finish_reason"] == (
         "judge_verdict_closed_canonical_frontier"
     )

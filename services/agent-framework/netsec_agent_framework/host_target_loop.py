@@ -1015,33 +1015,57 @@ class HostTargetLoopRunner:
                 or message.endswith(f":{obligation_id}")
             ]
             if claim_repair_ids:
-                update.budget["claim_repair_active"] = True
-                # Missing proof-lane evidence requires target tools.  A stale
-                # no-tool repair flag from an unrelated malformed response
-                # otherwise traps the model in JSON-only turns that cannot
-                # produce the requested evidence.
-                update.budget.pop("contract_repair_without_tools", None)
-                update.budget["claim_repair_obligation_ids"] = claim_repair_ids
-                update.budget["claim_repair_tool_turns_remaining"] = max(
-                    2,
-                    _non_negative_int(
-                        update.budget.get("claim_repair_tool_turns_remaining")
-                    ),
-                )
-                update.budget["claim_repair_tool_calls_remaining"] = max(
-                    8,
-                    _non_negative_int(
-                        update.budget.get("claim_repair_tool_calls_remaining")
-                    ),
-                )
-                update.memory.append(
-                    {
-                        "kind": "claim_lane_repair_started",
-                        "obligation_ids": claim_repair_ids,
-                        "reason": "claim requires proof-lane evidence before Judge submission",
-                        "turn_index": update.turn_index,
-                    }
-                )
+                if bool(update.budget.get("settlement_mode")):
+                    closed = _terminalize_unresolved_obligations(
+                        update,
+                        reason="proof_budget_exhausted_before_required_lane_evidence",
+                        obligation_ids=claim_repair_ids,
+                    )
+                    update.budget["claim_repair_active"] = False
+                    update.budget["claim_repair_tool_turns_remaining"] = 0
+                    update.budget["claim_repair_tool_calls_remaining"] = 0
+                    update.budget.pop("claim_repair_obligation_ids", None)
+                    update.memory.append(
+                        {
+                            "kind": "settlement_claim_repair_closed",
+                            "obligation_ids": list(closed),
+                            "reason": (
+                                "settlement cannot reopen target tools for missing "
+                                "proof-lane evidence"
+                            ),
+                            "turn_index": update.turn_index,
+                        }
+                    )
+                else:
+                    update.budget["claim_repair_active"] = True
+                    # Missing proof-lane evidence requires target tools.  A stale
+                    # no-tool repair flag from an unrelated malformed response
+                    # otherwise traps the model in JSON-only turns that cannot
+                    # produce the requested evidence.
+                    update.budget.pop("contract_repair_without_tools", None)
+                    update.budget["claim_repair_obligation_ids"] = claim_repair_ids
+                    update.budget["claim_repair_tool_turns_remaining"] = max(
+                        2,
+                        _non_negative_int(
+                            update.budget.get("claim_repair_tool_turns_remaining")
+                        ),
+                    )
+                    update.budget["claim_repair_tool_calls_remaining"] = max(
+                        8,
+                        _non_negative_int(
+                            update.budget.get("claim_repair_tool_calls_remaining")
+                        ),
+                    )
+                    update.memory.append(
+                        {
+                            "kind": "claim_lane_repair_started",
+                            "obligation_ids": claim_repair_ids,
+                            "reason": (
+                                "claim requires proof-lane evidence before Judge submission"
+                            ),
+                            "turn_index": update.turn_index,
+                        }
+                    )
         tracks_coverage_repair = any(
             marker in str(error) for marker in _COVERAGE_CONTRACT_REPAIR_MARKERS
         )
@@ -1531,13 +1555,34 @@ class HostTargetLoopRunner:
             == "needs_evidence"
         )
         if needs_evidence_ids:
-            update.budget["claim_repair_active"] = True
-            update.budget["claim_repair_obligation_ids"] = list(needs_evidence_ids)
-            update.budget["claim_repair_tool_turns_remaining"] = min(
-                4,
-                self.max_settlement_turns,
-            )
-            update.budget["claim_repair_tool_calls_remaining"] = 16
+            if bool(update.budget.get("settlement_mode")):
+                closed = _terminalize_unresolved_obligations(
+                    update,
+                    reason="proof_budget_exhausted_before_required_lane_evidence",
+                    obligation_ids=needs_evidence_ids,
+                )
+                update.budget["claim_repair_active"] = False
+                update.budget["claim_repair_tool_turns_remaining"] = 0
+                update.budget["claim_repair_tool_calls_remaining"] = 0
+                update.budget.pop("claim_repair_obligation_ids", None)
+                update.memory.append(
+                    {
+                        "kind": "settlement_claim_repair_closed",
+                        "obligation_ids": list(closed),
+                        "reason": (
+                            "Judge requested evidence after target tools were frozen"
+                        ),
+                        "turn_index": update.turn_index,
+                    }
+                )
+            else:
+                update.budget["claim_repair_active"] = True
+                update.budget["claim_repair_obligation_ids"] = list(needs_evidence_ids)
+                update.budget["claim_repair_tool_turns_remaining"] = min(
+                    4,
+                    self.max_settlement_turns,
+                )
+                update.budget["claim_repair_tool_calls_remaining"] = 16
         else:
             update.budget["claim_repair_active"] = False
             update.budget.pop("claim_repair_obligation_ids", None)
@@ -5747,6 +5792,7 @@ def _terminalize_unresolved_obligations(
     state: HostTargetLoopState,
     *,
     reason: str,
+    obligation_ids: Iterable[str] | None = None,
 ) -> tuple[str, ...]:
     """Close residual work truthfully when the bounded session cannot continue.
 
@@ -5756,8 +5802,24 @@ def _terminalize_unresolved_obligations(
     contract cannot turn already-proven findings into a failed mission.
     """
 
-    obligation_ids = open_obligation_ids(state)
-    for obligation_id in obligation_ids:
+    if obligation_ids is None:
+        targets = open_obligation_ids(state)
+    else:
+        targets = tuple(
+            dict.fromkeys(
+                str(obligation_id)
+                for obligation_id in obligation_ids
+                if str(obligation_id) in state.obligations
+            )
+        )
+    terminal = {"accepted", "refuted", "inconclusive", "not_attempted"}
+    targets = tuple(
+        obligation_id
+        for obligation_id in targets
+        if str(state.obligations[obligation_id].get("status") or "pending")
+        not in terminal
+    )
+    for obligation_id in targets:
         row = state.obligations[obligation_id]
         prior_status = str(row.get("status") or "pending")
         row["status"] = "not_attempted"
@@ -5777,7 +5839,7 @@ def _terminalize_unresolved_obligations(
             + (f" Previous detail: {prior_reason}" if prior_reason else "")
         )
         row["terminalized_by"] = "host_settlement"
-    return obligation_ids
+    return targets
 
 
 def _surface_key(target: Any, method: Any, parameter: Any) -> tuple[str, str, str]:
@@ -6640,14 +6702,11 @@ def _record_durable_mutation_outcome(
         and readback_present
         and transfer_verified
     )
-    endpoints = list(
-        dict.fromkeys(
-            (
-                *_durable_mutation_endpoints(arguments),
-                *_durable_mutation_endpoints(payload),
-            )
-        )
-    )
+    # Only URLs that the tool actually attempted bind the mutation. Tool output
+    # bodies routinely contain documentation links, DTD URLs and third-party
+    # hyperlinks; treating every URL in a response as target state creates
+    # cleanup debt on hosts that were never touched.
+    endpoints = _durable_mutation_endpoints(arguments)
     record = {
         "mutation_id": hashlib.sha256(
             json.dumps(
@@ -7736,24 +7795,10 @@ def validate_agent_decision_turn(
     # authority after resume.
     update.turn_index += 1
     settlement_mode = bool(state.budget.get("settlement_mode"))
-    repair_active = bool(state.budget.get("claim_repair_active"))
     no_tool_repair = bool(state.budget.get("contract_repair_without_tools"))
     if decision in {"execute_tools", "request_gate"} and no_tool_repair:
         raise ValueError("contract_repair_without_tools_forbids_tool_actions")
-    if decision == "execute_tools" and settlement_mode and not repair_active:
-        raise ValueError("settlement_proof_budget_exhausted")
-    proof_turn_limit = _non_negative_int(state.budget.get("max_turns"))
-    proof_handoff = bool(state.budget.get("proof_budget_handoff_done"))
-    if (
-        decision == "execute_tools"
-        and bool(state.budget.get("settlement_mode"))
-        and proof_turn_limit
-        and (
-            proof_handoff
-            or _non_negative_int(state.turn_index) >= proof_turn_limit
-        )
-        and not repair_active
-    ):
+    if decision in {"execute_tools", "request_gate"} and settlement_mode:
         raise ValueError("settlement_proof_budget_exhausted")
     proposed_phase = str(
         turn.get("phase_label") or update.phase_label

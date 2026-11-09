@@ -143,7 +143,7 @@ class HostTargetPromptAssembler:
         settlement_only = bool(state.budget.get("settlement_mode")) and (
             proof_handoff
             or (proof_turn_limit > 0 and state.turn_index >= proof_turn_limit)
-        ) and not repair_active
+        )
         # Keep the system prefix byte-stable.  Repair instructions and the
         # settlement policy belong in the volatile context tail; injecting a
         # repair paragraph into the system message made every no-tool repair
@@ -181,8 +181,13 @@ class HostTargetPromptAssembler:
         if settlement_only:
             context_payload["work_mode"] = "settlement"
             context_payload["settlement_policy"] = _SETTLEMENT_SYSTEM_POLICY
-        if repair_active:
+        if repair_active and not settlement_only:
             context_payload["work_mode"] = "claim_repair"
+            context_payload["claim_repair_policy"] = _CLAIM_REPAIR_SYSTEM_POLICY
+        elif repair_active:
+            # Settlement is the outer safety boundary. A stale claim repair must
+            # never reopen target execution after the proof budget has closed.
+            context_payload["claim_repair_active"] = True
             context_payload["claim_repair_policy"] = _CLAIM_REPAIR_SYSTEM_POLICY
         if no_tool_contract_repair:
             context_payload["work_mode"] = "contract_repair_no_tools"

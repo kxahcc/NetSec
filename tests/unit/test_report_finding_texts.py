@@ -309,6 +309,8 @@ def test_the_finding_ids_are_not_published_as_prose() -> None:
         },
     )
     row = updated.sections[0].items[0]
+    assert isinstance(updated.sections, tuple)
+    assert isinstance(updated.sections[0].items, tuple)
     assert row["title"] == "登录参数 SQL 注入"
     assert row["description"] == "id 参数未参数化。"
     assert row["repro"] == "GET /a?id=1'-- -"

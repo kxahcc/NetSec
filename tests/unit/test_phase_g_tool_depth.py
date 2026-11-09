@@ -818,6 +818,13 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
         "http://target.test/post-readback",
     ]
     assert calls[0][1]["multipart_file"]["filename"] == "probe.txt"
+    assert calls[0][1]["reason"] == "http_state_change_workflow:change"
+    assert [arguments["reason"] for _tool_id, arguments in calls] == [
+        "http_state_change_workflow:change",
+        "http_state_change_workflow:post_change_readback",
+        "http_state_change_workflow:rollback",
+        "http_state_change_workflow:readback",
+    ]
     assert "assert_contains" not in calls[0][1]
 
 

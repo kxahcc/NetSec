@@ -1800,7 +1800,7 @@ class _WebTrafficToolMixin:
                 or request.get("assert_not_contains")
             )
 
-        def _call_phase(request: Mapping[str, Any]) -> Any:
+        def _call_phase(phase_name: str, request: Mapping[str, Any]) -> Any:
             if not _uses_direct_transport(request):
                 return self._call_http_replay(dict(request))
             transport_arguments = {
@@ -1813,6 +1813,14 @@ class _WebTrafficToolMixin:
                     "assert_not_contains",
                 }
             }
+            # Delegating a workflow phase to curl_http_probe still goes through
+            # the target tool's own argument contract.  The outer workflow has
+            # the audit reason; the nested transport call must carry it too or
+            # multipart uploads are rejected before any request reaches the
+            # target.
+            transport_arguments.setdefault(
+                "reason", f"http_state_change_workflow:{phase_name}"
+            )
             return self._call_tool_runtime("curl_http_probe", transport_arguments)
 
         def _snapshot(result: Any) -> dict[str, Any]:
@@ -1875,12 +1883,14 @@ class _WebTrafficToolMixin:
         # whether the first response was observable.  Upload proof additionally
         # needs a readback before compensation: after deletion, a 404 proves
         # cleanup but can no longer prove that the uploaded artifact existed.
-        change_result = _call_phase(change)
+        change_result = _call_phase("change", change)
         post_change_result = (
-            _call_phase(post_change_readback) if post_change_readback else None
+            _call_phase("post_change_readback", post_change_readback)
+            if post_change_readback
+            else None
         )
-        rollback_result = _call_phase(rollback)
-        readback_result = _call_phase(readback)
+        rollback_result = _call_phase("rollback", rollback)
+        readback_result = _call_phase("readback", readback)
 
         change_snapshot = _snapshot(change_result)
         post_change_snapshot = (

@@ -202,7 +202,7 @@ def test_needs_evidence_repair_reenables_only_target_repair_contract() -> None:
     }
     prompt = HostTargetPromptAssembler(tools=(tool,))(
         _state(
-            turn_index=36,
+            turn_index=35,
             budget={
                 "max_turns": 36,
                 "settlement_mode": True,
@@ -218,6 +218,35 @@ def test_needs_evidence_repair_reenables_only_target_repair_contract() -> None:
     assert "persistent security Agent" in prompt.messages[0]["content"]
     assert "repairing only the claims" in prompt.context_message["content"]
     assert "do not broaden reconnaissance" in prompt.context_message["content"]
+
+
+def test_settlement_wins_over_stale_claim_repair() -> None:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "browser_verify",
+            "description": "Bounded browser verification.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    prompt = HostTargetPromptAssembler(tools=(tool,))(
+        _state(
+            turn_index=36,
+            budget={
+                "max_turns": 36,
+                "settlement_mode": True,
+                "claim_repair_active": True,
+                "claim_repair_tool_calls_remaining": 8,
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert prompt.segment_metrics["settlement_mode"] is True
+    assert prompt.segment_metrics["claim_repair_active"] is True
+    assert context["work_mode"] == "settlement"
+    assert context["claim_repair_active"] is True
+    assert "execute_tools and request_gate are invalid" in prompt.context_message["content"]
 
 
 def test_claim_repair_keeps_the_normal_system_prefix_byte_stable() -> None:

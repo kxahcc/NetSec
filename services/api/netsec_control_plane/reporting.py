@@ -1996,8 +1996,11 @@ def apply_report_finding_texts(
             row["text_source"] = "model"
             rows.append(row)
             applied["applied"] += 1
-        sections.append(section.model_copy(update={"items": rows}))
-    updated = report.model_copy(update={"sections": sections})
+        sections.append(section.model_copy(update={"items": tuple(rows)}))
+    # model_copy does not revalidate. Keep tuple-backed collection fields so
+    # later JSON serialization does not emit Pydantic serializer warnings or
+    # leave the in-memory report in a shape the schema does not describe.
+    updated = report.model_copy(update={"sections": tuple(sections)})
     if not applied["applied"]:
         return report, applied
     if not str(getattr(report, "markdown", "") or "").strip():
