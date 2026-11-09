@@ -12,6 +12,7 @@ from netsec_web_intel_agent.surface_inputs import (
     QUERY,
     UPLOAD,
     build_input_inventory,
+    inputs_from_form_snapshot,
     inputs_from_html,
     inputs_from_url,
 )
@@ -78,6 +79,33 @@ def test_form_without_action_targets_the_document() -> None:
     )
     assert found[0].endpoint == "http://host.example/search"
     assert found[0].method == "POST"
+
+
+def test_live_browser_form_snapshot_preserves_dynamic_fields_and_upload_semantics() -> None:
+    found = inputs_from_form_snapshot(
+        (
+            {
+                "action": "/api/profile",
+                "method": "POST",
+                "enctype": "multipart/form-data",
+                "fields": [
+                    {"name": "display_name", "type": "text", "required": True},
+                    {"name": "csrf_token", "type": "hidden", "value": "nonce"},
+                    {"name": "avatar", "type": "file"},
+                    {"name": "Save", "type": "submit"},
+                ],
+            },
+        ),
+        endpoint="http://host.example/profile",
+        source_ref="ev-browser-dom",
+    )
+
+    by_name = {item.name: item for item in found}
+    assert by_name["display_name"].endpoint == "http://host.example/api/profile"
+    assert by_name["display_name"].required is True
+    assert by_name["csrf_token"].is_token is True
+    assert by_name["avatar"].location == UPLOAD
+    assert "Save" not in by_name
 
 
 def test_inventory_dedupes_by_unit_key() -> None:

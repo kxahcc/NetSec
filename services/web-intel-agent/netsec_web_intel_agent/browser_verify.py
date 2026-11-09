@@ -331,6 +331,24 @@ def _run(
                         )
             page.wait_for_timeout(250)
             active_trigger = "settle"
+            try:
+                forms = page.evaluate(
+                    """() => Array.from(document.forms).slice(0, 32).map(form => ({
+                      action: form.getAttribute('action') || '',
+                      method: (form.getAttribute('method') || 'get').toUpperCase(),
+                      enctype: (form.getAttribute('enctype') || '').toLowerCase(),
+                      fields: Array.from(form.elements || []).slice(0, 80).map(field => ({
+                        name: field.getAttribute('name') || '',
+                        type: (field.getAttribute('type') || field.tagName || 'text').toLowerCase(),
+                        required: Boolean(field.required),
+                        value: String(field.value || '').slice(0, 240)
+                      })).filter(field => field.name)
+                    }))"""
+                )
+            except Exception:
+                forms = []
+            if not isinstance(forms, list):
+                forms = []
             execution_observed = _client_side_execution_observed(dialogs, page_errors)
             result.update(
                 {
@@ -338,6 +356,7 @@ def _run(
                     "title": page.title(),
                     "final_url": page.url,
                     "text_sample": page.locator("body").inner_text(timeout=5000)[:2000],
+                    "forms": forms[:32],
                 }
             )
             cookies = context.cookies()

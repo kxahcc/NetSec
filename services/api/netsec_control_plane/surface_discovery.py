@@ -407,6 +407,9 @@ def discover_surface_observations(
         # without per-stage document URLs.  Binding all extracted forms to the
         # first request was how r61 invented ``/vulnerabilities/csrf/login.php``.
         document_url = ""
+    payload = result.get("payload") if isinstance(result.get("payload"), Mapping) else {}
+    browser_forms = payload.get("forms") if isinstance(payload, Mapping) else None
+    browser_forms = browser_forms if isinstance(browser_forms, list) else []
     inventory = build_input_inventory(
         urls=tuple(dict.fromkeys((*absolute_input_urls, *absolute_inventory_urls))),
         documents=((document_url, text),)
@@ -414,6 +417,9 @@ def discover_surface_observations(
         else (),
         raw_responses=((document_url or base_url, text),)
         if "set-cookie:" in text.lower()
+        else (),
+        form_snapshots=((document_url, browser_forms),)
+        if document_url and browser_forms
         else (),
         source_ref=source_ref,
     )

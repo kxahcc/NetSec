@@ -2815,11 +2815,41 @@ def _promote_evidence_backed_hypotheses(
                             "source_kind": "platform_evidence_promotion",
                         }
                     )
+        browser_dialogs = payload.get("dialogs")
+        browser_dialogs = browser_dialogs if isinstance(browser_dialogs, list) else []
+        executed_dialog = next(
+            (
+                row
+                for row in browser_dialogs
+                if isinstance(row, Mapping)
+                and str(row.get("type") or "").lower()
+                in {"alert", "confirm", "prompt"}
+                and str(row.get("trigger") or "").rsplit(":", 1)[-1]
+                != "evaluate"
+            ),
+            None,
+        )
+        browser_errors = payload.get("page_errors")
+        browser_errors = browser_errors if isinstance(browser_errors, list) else []
+        target_page_error = next(
+            (
+                row
+                for row in browser_errors
+                if isinstance(row, Mapping)
+                and str(row.get("trigger") or "").rsplit(":", 1)[-1]
+                != "evaluate"
+            ),
+            None,
+        )
         if (
             url
             and not _is_static_source_target(url)
             and payload.get("execution_observed")
+            and (executed_dialog is not None or target_page_error is not None)
         ):
+            event_message = str(
+                (executed_dialog or target_page_error or {}).get("message") or ""
+            )[:240]
             candidates.append(
                 {
                     "id": _promoted_hypothesis_id(
@@ -2842,7 +2872,10 @@ def _promote_evidence_backed_hypotheses(
                         "the event came from verifier-injected evaluate code",
                         "the event fires without the tested input or payload",
                     ],
-                    "why": ["Chromium reported target-triggered execution"],
+                    "why": [
+                        "Chromium reported target-triggered execution",
+                        f"event={event_message}" if event_message else "non-verifier event observed",
+                    ],
                     "source_kind": "platform_evidence_promotion",
                 }
             )

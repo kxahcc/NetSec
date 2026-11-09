@@ -502,6 +502,13 @@ def test_typed_proof_signals_automatically_open_relevant_candidates() -> None:
                 },
                 "payload": {
                     "execution_observed": True,
+                        "dialogs": [
+                            {
+                                "type": "alert",
+                                "message": "marker",
+                                "trigger": "action:1:click",
+                            }
+                        ],
                     "session_readings": [
                         {
                             "name": "PHPSESSID",

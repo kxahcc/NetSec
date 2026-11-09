@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urljoin, urlparse
@@ -243,6 +243,52 @@ def inputs_from_html(
     return tuple(found)
 
 
+def inputs_from_form_snapshot(
+    forms: Iterable[Mapping[str, object]],
+    *,
+    endpoint: str,
+    source_ref: str = "",
+) -> tuple[SurfaceInput, ...]:
+    """Form fields captured from a live browser DOM.
+
+    HTML parsing only sees the initial response. Browser snapshots include forms
+    inserted or enabled by JavaScript, so they are normalized through the same
+    input-unit identity and token/upload semantics as static forms.
+    """
+
+    found: list[SurfaceInput] = []
+    for form in forms:
+        if not isinstance(form, Mapping):
+            continue
+        action = str(form.get("action") or "").strip()
+        method = str(form.get("method") or "GET").strip().upper()
+        target = urljoin(endpoint, action) if action else endpoint
+        parsed = urlparse(target)
+        form_endpoint = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+        for field in form.get("fields") or ():
+            if not isinstance(field, Mapping):
+                continue
+            field_type = str(field.get("type") or "text").strip().lower()
+            name = str(field.get("name") or "").strip()
+            if field_type in _SUBMIT_TYPES or not is_valid_input_name(name):
+                continue
+            location = UPLOAD if field_type in _UPLOAD_TYPES else QUERY if method == "GET" else BODY_FORM
+            found.append(
+                SurfaceInput(
+                    endpoint=form_endpoint,
+                    method=method,
+                    location=location,
+                    name=name,
+                    declared_type=field_type,
+                    required=bool(field.get("required")),
+                    is_token=_is_token_field(field_type, name),
+                    sample=str(field.get("value") or "")[:80],
+                    source_ref=source_ref,
+                )
+            )
+    return tuple(found)
+
+
 def inputs_from_json_body(
     body: str,
     *,
@@ -384,6 +430,7 @@ def build_input_inventory(
     documents: Sequence[tuple[str, str]] = (),
     json_documents: Sequence[tuple[str, str, str]] = (),
     raw_responses: Sequence[tuple[str, str]] = (),
+    form_snapshots: Sequence[tuple[str, Sequence[Mapping[str, object]]]] = (),
     source_ref: str = "",
 ) -> tuple[SurfaceInput, ...]:
     """Merge URL and document inputs into one de-duplicated inventory.
@@ -412,6 +459,14 @@ def build_input_inventory(
     for endpoint, raw in raw_responses:
         collected.extend(
             inputs_from_cookies(str(raw), endpoint=str(endpoint), source_ref=source_ref)
+        )
+    for endpoint, forms in form_snapshots:
+        collected.extend(
+            inputs_from_form_snapshot(
+                forms,
+                endpoint=str(endpoint),
+                source_ref=source_ref,
+            )
         )
     for url in urls:
         collected.extend(inputs_from_path(str(url), source_ref=source_ref))

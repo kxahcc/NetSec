@@ -86,6 +86,54 @@ def test_failed_tool_output_cannot_expand_attack_surface() -> None:
     assert found == {"discovered_endpoints": [], "discovered_input_points": []}
 
 
+def test_browser_dom_snapshot_inventories_javascript_created_forms() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "browser_verify",
+            "status": "success",
+            "request_arguments": {
+                "url": "http://target.test/app/profile",
+                "method": "GET",
+            },
+            "evidence_refs": ["ev-browser-dom"],
+            "payload": {
+                "final_url": "http://target.test/app/profile",
+                "forms": [
+                    {
+                        "action": "/api/avatar",
+                        "method": "POST",
+                        "enctype": "multipart/form-data",
+                        "fields": [
+                            {"name": "avatar", "type": "file"},
+                            {"name": "description", "type": "textarea"},
+                            {"name": "csrf_token", "type": "hidden", "value": "nonce"},
+                        ],
+                    }
+                ],
+            },
+        },
+        target="http://target.test/",
+    )
+
+    units = {
+        (row["endpoint"], row["method"], row["location"], row["name"])
+        for row in found["discovered_input_points"]
+    }
+    assert (
+        "http://target.test/api/avatar",
+        "POST",
+        "upload",
+        "avatar",
+    ) in units
+    assert (
+        "http://target.test/api/avatar",
+        "POST",
+        "body_form",
+        "description",
+    ) in units
+    assert any(row["is_token"] and row["name"] == "csrf_token" for row in found["discovered_input_points"])
+
+
 def test_json_escaped_html_does_not_create_quote_shaped_surface_objects() -> None:
     escaped = HTML.decode("utf-8").replace('"', '\\"').replace("/", "\\/")
     found = discover_surface_observations(
