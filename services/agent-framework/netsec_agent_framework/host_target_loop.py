@@ -25,7 +25,7 @@ from netsec_v2_contracts.input_semantics import (
 from pydantic import BaseModel, Field
 
 from .graph_consistency import ensure_graph_spec_valid
-from .host_coverage_contract import infer_mechanism_requirements
+from .host_coverage_contract import infer_mechanism_requirements, surface_frontier_priority
 from .sdk_message_window import message_token_count, trim_message_window
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
 from .state import (
@@ -6688,7 +6688,17 @@ def unvisited_surface_endpoints(
         )
     }
     root = _canonical_endpoint(state.target)
-    unvisited: list[dict[str, Any]] = []
+    peer_endpoints = [
+        str(row.get("endpoint") or "")
+        for row in state.input_points
+        if isinstance(row, Mapping) and str(row.get("endpoint") or "").strip()
+    ]
+    peer_endpoints.extend(
+        str(row.get("target") or "")
+        for row in state.obligations.values()
+        if isinstance(row, Mapping) and str(row.get("target") or "").strip()
+    )
+    unvisited: list[tuple[int, dict[str, Any]]] = []
     seen: set[str] = set()
     for row in state.discovered_endpoints:
         if not isinstance(row, Mapping):
@@ -6705,14 +6715,27 @@ def unvisited_surface_endpoints(
         if (endpoint, method) in reviewed:
             continue
         seen.add(endpoint)
-        unvisited.append(
-            {
-                "endpoint": endpoint,
-                "method": method,
-                "source_ref": str(row.get("source_ref") or ""),
-            }
+        source_ref = str(row.get("source_ref") or "")
+        priority, priority_reasons = surface_frontier_priority(
+            endpoint,
+            method=method,
+            peer_endpoints=peer_endpoints,
+            source_ref=source_ref,
         )
-    return unvisited if limit is None else unvisited[: max(0, limit)]
+        unvisited.append(
+            (
+                priority,
+                {
+                    "endpoint": endpoint,
+                    "method": method,
+                    "source_ref": source_ref,
+                    "frontier_priority": priority,
+                    "frontier_reasons": list(priority_reasons),
+                },
+            )
+        )
+    ordered = [row for _, row in sorted(unvisited, key=lambda item: (-item[0], item[1]["endpoint"], item[1]["method"]))]
+    return ordered if limit is None else ordered[: max(0, limit)]
 
 
 def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -2063,6 +2064,8 @@ def test_finish_rejects_unvisited_endpoints_discovered_from_tool_bytes() -> None
             "endpoint": "http://target.test/vulnerabilities/sqli",
             "method": "GET",
             "source_ref": "ev-index",
+                "frontier_priority": 6,
+                "frontier_reasons": ["nested_application_route"],
         }
     ]
 

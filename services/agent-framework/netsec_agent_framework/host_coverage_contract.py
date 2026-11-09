@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 from netsec_v2_contracts.class_names import canonical_class_name
 from netsec_v2_contracts.input_semantics import context_only_input_reason
@@ -43,6 +44,61 @@ _SESSION_NAMES = frozenset(
 _IDENTITY_NAMES = frozenset({"email", "login", "user", "username"})
 _PASSWORD_NAMES = frozenset({"pass", "passwd", "password", "user_password"})
 
+_FRONTIER_TOKEN_WEIGHTS: tuple[tuple[frozenset[str], int, str], ...] = (
+    (
+        frozenset({"admin", "account", "user", "tenant", "role", "permission", "auth", "login", "password", "session", "cookie", "profile"}),
+        26,
+        "identity_or_session_boundary",
+    ),
+    (
+        frozenset({"upload", "download", "file", "files", "path", "import", "export", "backup", "archive", "document"}),
+        28,
+        "file_or_artifact_boundary",
+    ),
+    (
+        frozenset({"exec", "execute", "command", "cmd", "run", "shell", "job", "jobs", "ping", "process"}),
+        30,
+        "command_or_process_boundary",
+    ),
+    (
+        frozenset({"search", "query", "filter", "sort", "lookup", "find", "select"}),
+        18,
+        "structured_query_boundary",
+    ),
+    (
+        frozenset({"render", "view", "template", "preview", "comment", "message", "editor", "markdown"}),
+        18,
+        "rendered_content_boundary",
+    ),
+    (
+        frozenset({"api", "graphql", "webhook", "callback", "integration"}),
+        16,
+        "machine_or_cross_system_interface",
+    ),
+    (
+        frozenset({"config", "setup", "install", "debug", "phpinfo", "status", "metrics", "health", "log", "logs", "trace", "source"}),
+        22,
+        "configuration_or_diagnostic_surface",
+    ),
+    (
+        frozenset({"settings", "preferences", "password", "delete", "update", "change", "create", "edit"}),
+        22,
+        "state_changing_surface",
+    ),
+)
+_DYNAMIC_SUFFIXES = frozenset(
+    {".php", ".phtml", ".asp", ".aspx", ".jsp", ".jspx", ".do", ".action", ".cgi", ".pl", ".py", ".rb"}
+)
+_STATIC_SUFFIXES = frozenset(
+    {
+        ".css", ".js", ".mjs", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+        ".woff", ".woff2", ".ttf", ".eot", ".mp4", ".webm", ".mp3", ".wav", ".pdf",
+    }
+)
+_LOW_VALUE_SEGMENTS = frozenset(
+    {"docs", "documentation", "readme", "license", "changelog", "changelog.md", "readme.md", "license.txt"}
+)
+
 _EVIDENCE_SHAPES = {
     "file_upload": "accepted write + independent readback/execution + verified restoration",
     "xss": "control/payload differential plus browser execution for client-side sinks",
@@ -76,6 +132,82 @@ _CANDIDATE_TOOLS = {
     "session_fixation": ("browser_session_create", "browser_verify", "curl_http_probe"),
     "weak_session": ("browser_verify", "curl_http_probe", "http_replay_workflow"),
 }
+
+
+def surface_frontier_priority(
+    endpoint: str,
+    *,
+    method: str = "GET",
+    peer_endpoints: Iterable[str] = (),
+    source_ref: str = "",
+) -> tuple[int, tuple[str, ...]]:
+    """Rank an unreviewed endpoint without making its mechanism mandatory.
+
+    Ranking only controls attention. Every endpoint remains in the frontier,
+    and model-authored mechanisms stay authoritative. The useful structural
+    signals are shared application parents, dynamic handlers, state-changing
+    methods and semantics visible in the URL itself.
+    """
+
+    parsed = urlparse(str(endpoint or ""))
+    path = unquote(parsed.path or "/").casefold()
+    segments = tuple(item for item in path.split("/") if item)
+    reasons: list[str] = []
+    score = 0
+
+    parent_segments = segments[:-1]
+    peer_parents = {
+        tuple(
+            item
+            for item in unquote(urlparse(str(peer or "")).path or "/").casefold().split("/")
+            if item
+        )[:-1]
+        for peer in peer_endpoints
+        if str(peer or "").strip()
+    }
+    if parent_segments and parent_segments in peer_parents:
+        score += 48
+        reasons.append("shares_application_parent_with_observed_surface")
+
+    matched_tokens: set[str] = set()
+    for token_group, weight, reason in _FRONTIER_TOKEN_WEIGHTS:
+        if matched_tokens.intersection(token_group):
+            continue
+        hit = sorted(token_group.intersection(segments))
+        if not hit:
+            continue
+        matched_tokens.update(hit)
+        score += weight
+        reasons.append(f"{reason}:{hit[0]}")
+
+    filename = segments[-1] if segments else ""
+    suffix = next((item for item in _DYNAMIC_SUFFIXES if filename.endswith(item)), "")
+    if suffix:
+        score += 12
+        reasons.append(f"dynamic_handler:{suffix}")
+    static_suffix = next((item for item in _STATIC_SUFFIXES if filename.endswith(item)), "")
+    if static_suffix:
+        score -= 45
+        reasons.append(f"static_asset:{static_suffix}")
+    if any(item in _LOW_VALUE_SEGMENTS for item in segments):
+        score -= 35
+        reasons.append("documentation_or_repository_metadata")
+    if ".git" in segments:
+        score += 24
+        reasons.append("repository_metadata_may_expose_source")
+    if len(segments) >= 2:
+        score += min(12, len(segments) * 3)
+        reasons.append("nested_application_route")
+
+    normalized_method = str(method or "GET").upper()
+    if normalized_method in {"POST", "PUT", "PATCH", "DELETE"}:
+        score += 20
+        reasons.append(f"state_or_action_method:{normalized_method}")
+    lowered_source = str(source_ref or "").casefold()
+    if any(token in lowered_source for token in ("form", "action", "input", "script")):
+        score += 14
+        reasons.append("discovered_from_interactive_content")
+    return score, tuple(reasons)
 
 
 def _candidate(unit: Mapping[str, Any], claim_class: str, why: str) -> dict[str, Any]:
