@@ -76,6 +76,14 @@ def _state(**updates) -> HostTargetLoopState:
     return HostTargetLoopState(**values)
 
 
+def _sqli_proof_fact(target: str, evidence_ref: str) -> dict:
+    return {
+        "kind": "sql_injection_signal",
+        "target": target,
+        "evidence_refs": [evidence_ref],
+    }
+
+
 def test_local_tool_paths_do_not_become_target_routes() -> None:
     assert _canonical_endpoint("http://target.test/usr/bin/bash") == ""
     assert _canonical_endpoint(
@@ -718,6 +726,38 @@ def test_tool_output_is_reduced_to_durable_typed_evidence_facts() -> None:
     assert state.evidence_facts[0]["evidence_refs"] == ["ev-sql-error"]
 
 
+def test_replay_differential_and_sqlmap_findings_become_typed_facts() -> None:
+    state = _state(obligations={})
+    _record_typed_evidence_facts(
+        state,
+        (
+            {
+                "tool_id": "http_replay_workflow",
+                "status": "success",
+                "summary": "Replay workflow completed; evidence_ready=True.",
+                "request_arguments": {"url": "http://target.test/search?q=1"},
+                "payload": {"evidence_ready": True},
+                "evidence_refs": ["ev-differential"],
+            },
+            {
+                "tool_id": "sqlmap_safe_probe",
+                "status": "success",
+                "summary": (
+                    "Parameter: id (GET)\n"
+                    "Type: boolean-based blind\n"
+                    "Title: AND boolean-based blind"
+                ),
+                "request_arguments": {"url": "http://target.test/item?id=1"},
+                "payload": {},
+                "evidence_refs": ["ev-sqlmap"],
+            },
+        ),
+    )
+
+    kinds = {row["kind"] for row in state.evidence_facts}
+    assert {"http_differential", "sql_injection_signal"} <= kinds
+
+
 def test_login_facts_require_an_established_session() -> None:
     state = _state(obligations={})
     failed = {
@@ -804,6 +844,56 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
     assert facts["upload_cleanup_verified"]["target"] == "http://target.test/upload"
 
 
+def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> None:
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "summary": "transport completed",
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "marker.txt",
+                    "content": "marker",
+                },
+            }
+        },
+        "payload": {
+            "change_verified": True,
+            "readback_verified": True,
+            "rollback_verified": True,
+            "rollback_semantic_assertion_present": False,
+            "readback_semantic_assertion_present": False,
+        },
+        "evidence_refs": ["ev-upload-transaction"],
+    }
+    state = _state(obligations={})
+    _record_typed_evidence_facts(state, (result,))
+
+    assert "upload_cleanup_verified" not in {
+        row["kind"] for row in state.evidence_facts
+    }
+
+    verified_state = _state(obligations={})
+    _record_typed_evidence_facts(
+        verified_state,
+        (
+            {
+                **result,
+                "payload": {
+                    **result["payload"],
+                    "rollback_semantic_assertion_present": True,
+                },
+            },
+        ),
+    )
+    assert "upload_cleanup_verified" in {
+        row["kind"] for row in verified_state.evidence_facts
+    }
+
+
 def test_tokenless_password_state_change_automatically_opens_csrf_obligation() -> None:
     state = _state(obligations={})
     promoted = _promote_evidence_backed_hypotheses(
@@ -852,7 +942,7 @@ def test_csrf_claim_requires_the_transaction_lane_evidence() -> None:
                 "parameter": "",
                 "status": "testing",
             }
-        }
+        },
     )
     common = {
         "obligation_id": "obligation:csrf",
@@ -900,7 +990,7 @@ def test_xss_claim_requires_browser_execution_not_reflection() -> None:
                 "parameter": "q",
                 "status": "testing",
             }
-        }
+        },
     )
     claim = {
         "obligation_id": "obligation:xss",
@@ -929,6 +1019,58 @@ def test_xss_claim_requires_browser_execution_not_reflection() -> None:
 
     assert condition == "submit_claims"
     assert updated.claim_submissions[0]["obligation_id"] == "obligation:xss"
+
+
+@pytest.mark.parametrize(
+    ("claim_class", "proof_kind"),
+    (
+        ("sqli", "sql_injection_signal"),
+        ("command_injection", "command_output"),
+        ("path_traversal", "file_readback"),
+    ),
+)
+def test_control_effect_classes_require_a_typed_proof_lane(
+    claim_class: str,
+    proof_kind: str,
+) -> None:
+    obligation_id = f"obligation:{claim_class}"
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "claim_class": claim_class,
+                "target": "http://target.test/input",
+                "method": "GET",
+                "parameter": "value",
+                "status": "testing",
+            }
+        }
+    )
+    claim = {
+        "obligation_id": obligation_id,
+        "evidence_refs": ["ev-generic-response"],
+    }
+
+    with pytest.raises(ValueError, match="claim_lane_evidence_missing"):
+        validate_agent_decision_turn(
+            state,
+            {"decision": "submit_claims", "claim_submissions": [claim]},
+        )
+
+    state.evidence_facts = [
+        {
+            "kind": proof_kind,
+            "target": "http://target.test/input",
+            "evidence_refs": ["ev-generic-response"],
+        }
+    ]
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {"decision": "submit_claims", "claim_submissions": [claim]},
+    )
+
+    assert condition == "submit_claims"
+    assert updated.claim_submissions[0]["obligation_id"] == obligation_id
 
 
 def test_claim_without_id_binds_to_the_single_ready_obligation() -> None:
@@ -1672,7 +1814,10 @@ def test_finding_claim_requires_model_authored_report_fields() -> None:
                 "target": "http://target.test/item",
                 "status": "testing",
             }
-        }
+        },
+        evidence_facts=[
+            _sqli_proof_fact("http://target.test/item", "ev-proof")
+        ],
     )
 
     with pytest.raises(ValueError, match="claim_report_fields_missing"):
@@ -1745,7 +1890,13 @@ def test_required_objective_claim_keeps_model_authored_report_fields() -> None:
                     "status": "ready_for_claim",
                     "evidence_refs": ["ev_tool_sqli"],
                 }
-            }
+            },
+            evidence_facts=[
+                _sqli_proof_fact(
+                    "http://target.test/",
+                    "ev_tool_sqli",
+                )
+            ],
         ),
         {
             "decision": "submit_claims",
@@ -1844,6 +1995,9 @@ def test_claim_after_source_lookup_records_non_blocking_attribution_gap() -> Non
             }
         ],
         source_tools_used=["knowledge"],
+        evidence_facts=[
+            _sqli_proof_fact("http://target.test/item", "ev-proof")
+        ],
     )
     claim = {
         "obligation_id": "obligation:finding",
@@ -3610,6 +3764,29 @@ def test_new_evidence_at_the_proof_boundary_gets_one_bounded_proof_tail() -> Non
     assert state.budget["settlement_mode"] is True
 
 
+def test_recent_evidence_shortly_before_the_boundary_still_gets_a_proof_tail() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=10,
+        max_settlement_turns=4,
+    )
+    state = _state(
+        turn_index=10,
+        budget={
+            "max_turns": 10,
+            "last_evidence_promotion_turn": 7,
+        },
+    )
+
+    runner._enter_settlement_after_proof_budget(state)
+
+    assert state.budget.get("settlement_mode") is not True
+    assert state.budget["proof_tail_used"] is True
+    assert state.budget["proof_tail_reason"] == "new_evidence_candidate_before_settlement"
+
+
 def test_budget_handoff_converts_a_late_tool_decision_into_settlement() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -4333,7 +4510,13 @@ def test_hypothesis_update_is_materialized_before_claim_validation() -> None:
                     "target": "http://target.test/",
                     "status": "pending",
                 }
-            }
+            },
+            evidence_facts=[
+                _sqli_proof_fact(
+                    "http://target.test/item?id=1",
+                    "ev-control",
+                )
+            ],
         ),
         {
             "decision": "submit_claims",
@@ -4784,7 +4967,10 @@ def test_claim_can_resolve_one_stale_hypothesis_alias_to_its_typed_obligation() 
                 "claim_class": "sqli",
                 "evidence_refs": ["ev-sqli"],
             }
-        }
+        },
+        evidence_facts=[
+            _sqli_proof_fact("http://target.test/item", "ev-sqli")
+        ],
     )
 
     updated, condition = validate_agent_decision_turn(
@@ -5435,6 +5621,9 @@ def test_last_proof_claim_finishes_when_coverage_was_recorded_before_freeze() ->
                 }
             },
             input_points=[unit],
+            evidence_facts=[
+                _sqli_proof_fact(unit["endpoint"], "ev-proof")
+            ],
             applicability_records=[
                 {
                     **unit,

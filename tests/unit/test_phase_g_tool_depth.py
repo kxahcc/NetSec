@@ -5,6 +5,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from agent.core.executor import ToolExecutor  # noqa: E402
 from agent.core.models import Decision, PolicyDecision, ToolCall  # noqa: E402
@@ -100,7 +101,7 @@ def test_host_target_runtime_enforces_registered_tool_replacement() -> None:
                 "http://target.test/vulnerabilities/upload/"
             )
         },
-    ) is False
+    ) is True
     assert runtime._state_change_tool_forbidden(
         "local_shell_command",
         {
@@ -109,7 +110,7 @@ def test_host_target_runtime_enforces_registered_tool_replacement() -> None:
                 "http://target.test/vulnerabilities/upload/"
             )
         },
-    ) is False
+    ) is True
     assert runtime._state_change_tool_forbidden(
         "curl_http_probe",
         {
@@ -118,7 +119,7 @@ def test_host_target_runtime_enforces_registered_tool_replacement() -> None:
             "multipart_file": {"field": "uploaded", "path": "/tmp/probe.php"},
             "multipart_fields": {"Upload": "Upload"},
         },
-    ) is False
+    ) is True
     assert runtime._host_target_shell_replacement(
         "local_shell_command",
         {
@@ -127,7 +128,7 @@ def test_host_target_runtime_enforces_registered_tool_replacement() -> None:
                 "http://target.test/vulnerabilities/upload/"
             )
         },
-    ) == "curl_http_probe"
+    ) == "http_state_change_workflow"
 
 
 def _write_minimal_config(tmp_path: Path) -> Path:
@@ -697,6 +698,84 @@ def test_state_change_workflow_accepts_nested_request_envelopes(tmp_path) -> Non
 
     assert result.output.status == "success"
     assert len([path for path, _ in client.calls if path.endswith("/web-traffic/replay")]) == 3
+
+
+def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-upload",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_transport(tool_id: str, arguments: dict[str, Any]):
+        calls.append((tool_id, dict(arguments)))
+        url = str(arguments.get("url") or "")
+        if url.endswith("/upload"):
+            status, body = 200, "UPLOAD_MARKER accepted"
+        elif url.endswith("/readback"):
+            status, body = 200, "UPLOAD_MARKER"
+        else:
+            status, body = 404, "Not Found"
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary=f"HTTP/1.1 {status}",
+            stdout={"status": status, "body": body},
+            stderr="",
+            command=("curl", url),
+            request_arguments=arguments,
+        )
+
+    runtime._call_tool_runtime = fake_transport  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "probe.txt",
+                    "content": "UPLOAD_MARKER",
+                    "content_type": "text/plain",
+                },
+                "assert_contains": ["UPLOAD_MARKER"],
+            },
+            "readback": {
+                "url": "http://target.test/readback",
+                "assert_status": 200,
+                "assert_contains": ["UPLOAD_MARKER"],
+            },
+            "rollback": {
+                "url": "http://target.test/cleanup",
+                "assert_status": 404,
+                "assert_not_contains": ["UPLOAD_MARKER"],
+            },
+        }
+    )
+
+    assert result.output.status == "success"
+    payload = json.loads(result.output.stdout)
+    assert payload["change_verified"] is True
+    assert payload["readback_verified"] is True
+    assert payload["rollback_verified"] is True
+    assert payload["rollback_semantic_assertion_present"] is True
+    assert [tool_id for tool_id, _ in calls] == [
+        "curl_http_probe",
+        "curl_http_probe",
+        "curl_http_probe",
+    ]
+    assert calls[0][1]["multipart_file"]["filename"] == "probe.txt"
+    assert "assert_contains" not in calls[0][1]
 
 
 def test_state_change_workflow_does_not_report_login_page_as_success_and_still_rolls_back(

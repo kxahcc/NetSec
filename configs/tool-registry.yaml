@@ -329,7 +329,7 @@ tools:
     risk_level: medium
     timeout_seconds: 90
     max_timeout_seconds: 300
-    notes: "Change -> rollback -> optional readback in one bounded workflow. Required for CSRF and other durable state-change validation; do not use a one-shot request and promise to restore later."
+    notes: "Change -> rollback -> optional readback in one bounded workflow. Required for CSRF, uploads and other durable state-change validation; nested requests may use multipart_file/multipart_fields and should include assert_status/assert_contains/assert_not_contains so restoration is semantically verified rather than inferred from HTTP transport success."
     input_schema:
       change:
         type: object

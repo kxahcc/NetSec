@@ -99,13 +99,21 @@ def _client_side_execution_observed(
     def _is_verifier_evaluate(row: dict) -> bool:
         return str(row.get("trigger") or "").rsplit(":", 1)[-1] == "evaluate"
 
+    def _is_action_trigger(row: dict) -> bool:
+        trigger = str(row.get("trigger") or "").strip().lower()
+        return bool(trigger) and trigger not in {"page_load", "settle"} and not _is_verifier_evaluate(row)
+
     return bool(
         any(
             row.get("type") in {"alert", "confirm", "prompt"}
             and not _is_verifier_evaluate(row)
             for row in dialogs
         )
-        or any(not _is_verifier_evaluate(row) for row in page_errors)
+        # A generic JavaScript error during initial page load is not execution
+        # evidence: countless applications have unrelated frontend errors.  An
+        # explicit post-load action that raises a page error is meaningful, while
+        # dialogs remain valid for reflected XSS on navigation.
+        or any(_is_action_trigger(row) for row in page_errors)
     )
 
 

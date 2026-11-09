@@ -5246,13 +5246,6 @@ class _TaskToolRuntime(
         replacement = shell_specialized_tool_replacement(effective_arguments)
         if not replacement:
             return ""
-        if replacement == "http_state_change_workflow" and shell_uses_multipart_upload(
-            effective_arguments
-        ):
-            # The registered HTTP capability now expresses multipart uploads and
-            # keeps the target-bound request/session/evidence chain. Prefer it
-            # over a one-shot shell exception whenever the tool is available.
-            replacement = "curl_http_probe"
         try:
             self.registry.get(replacement)
         except (KeyError, ValueError):
@@ -5280,17 +5273,15 @@ class _TaskToolRuntime(
             isinstance(effective_arguments.get("multipart_file"), Mapping)
             or isinstance(effective_arguments.get("multipart_fields"), Mapping)
         ):
-            # A bounded multipart POST is a supported first-class transport.
-            # It still becomes durable mutation debt until readback and
-            # verified rollback are recorded.
-            return False
+            # Multipart writes belong in the same change/readback/rollback
+            # transaction as every other durable mutation.  A one-shot upload
+            # creates cleanup debt that a black-box target may not expose a
+            # separate delete endpoint for.
+            return True
         if effective_tool_id in {"kali_bash_exec", "local_shell_command"} and shell_uses_multipart_upload(
             effective_arguments
         ):
-            # No registered multipart workflow exists yet. This narrow path is
-            # allowed so upload proof remains possible, but the Host mutation
-            # ledger still requires cleanup before finish.
-            return False
+            return True
         return bool(durable_mutation_signal(effective_tool_id, effective_arguments))
 
     def _final_contract_tool_forbidden(self) -> bool:

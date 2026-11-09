@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
@@ -10,6 +11,7 @@ from netsec_control_plane.browser_sessions import (  # noqa: E402
     BrowserSession,
     BrowserSessionCreateRequest,
     BrowserSessionStore,
+    authenticated_session_is_fresh,
     detect_challenge,
 )
 from netsec_control_plane.app_helpers import (  # noqa: E402
@@ -189,6 +191,24 @@ def test_browser_session_preserves_authenticated_login_provenance(tmp_path: Path
     assert loaded is not None
     assert loaded.authenticated is True
     assert loaded.last_verified_at is not None
+
+
+def test_authenticated_session_freshness_has_a_bounded_reuse_window() -> None:
+    now = datetime.now(timezone.utc)
+    assert authenticated_session_is_fresh(
+        {
+            "authenticated": True,
+            "last_verified_at": (now - timedelta(minutes=5)).isoformat(),
+        },
+        now=now,
+    )
+    assert not authenticated_session_is_fresh(
+        {
+            "authenticated": True,
+            "last_verified_at": (now - timedelta(minutes=31)).isoformat(),
+        },
+        now=now,
+    )
 
 
 def test_browser_session_mark_solved_and_missing(tmp_path: Path) -> None:

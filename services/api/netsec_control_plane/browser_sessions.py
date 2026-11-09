@@ -24,6 +24,43 @@ BROWSER_SESSION_SCHEMA_VERSION = "netsec.browser_sessions/1"
 
 ChallengeKind = Literal["ruiyin", "cloudflare", "akamai", "aws_waf", "generic_js", "captcha", "none"]
 SessionSource = Literal["browser_verify", "challenge_solve", "manual", "replay"]
+AUTHENTICATED_SESSION_REUSE_SECONDS = 30 * 60
+
+
+def authenticated_session_is_fresh(
+    value: Any,
+    *,
+    max_age_seconds: int = AUTHENTICATED_SESSION_REUSE_SECONDS,
+    now: datetime | None = None,
+) -> bool:
+    """Whether a login-established session is recent enough to suppress re-login."""
+
+    if isinstance(value, BrowserSession):
+        authenticated = value.authenticated
+        timestamp = value.last_verified_at or value.created_at
+    elif isinstance(value, dict):
+        authenticated = bool(value.get("authenticated"))
+        raw_timestamp = value.get("last_verified_at") or value.get("created_at")
+        timestamp = None
+        if isinstance(raw_timestamp, datetime):
+            timestamp = raw_timestamp
+        elif str(raw_timestamp or "").strip():
+            try:
+                timestamp = datetime.fromisoformat(
+                    str(raw_timestamp).replace("Z", "+00:00")
+                )
+            except ValueError:
+                timestamp = None
+    else:
+        return False
+    if not authenticated or timestamp is None:
+        return False
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+    return (reference - timestamp).total_seconds() <= max(1, int(max_age_seconds))
 
 
 class BrowserSession(BaseModel):

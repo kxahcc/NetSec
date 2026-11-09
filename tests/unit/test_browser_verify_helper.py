@@ -23,6 +23,9 @@ def test_client_side_execution_needs_a_page_emitted_event() -> None:
         [], [{"message": "ReferenceError: marker", "trigger": "click"}]
     ) is True
     assert _client_side_execution_observed(
+        [], [{"message": "ReferenceError: unrelated", "trigger": "page_load"}]
+    ) is False
+    assert _client_side_execution_observed(
         [{"type": "alert", "trigger": "evaluate"}],
         [{"message": "ReferenceError: verifier", "trigger": "evaluate"}],
     ) is False

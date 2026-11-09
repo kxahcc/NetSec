@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -170,12 +171,49 @@ def _ratio(numerator: Any, denominator: Any) -> float:
 
 
 def _confirmed_findings(report: Mapping[str, Any]) -> list[dict[str, Any]]:
-    return [
+    findings = [
         row
         for row in _section_items(report, "vulnerability_findings")
         if bool(row.get("verified"))
         or str(row.get("status") or "").strip().lower() in {"accepted", "confirmed"}
     ]
+    markdown_cvss = _markdown_confirmed_cvss(report.get("markdown"))
+    enriched: list[dict[str, Any]] = []
+    for index, row in enumerate(findings):
+        item = dict(row)
+        if item.get("cvss_score") is None and not item.get("cvss_vector"):
+            if index < len(markdown_cvss):
+                item["cvss_score"], item["cvss_vector"] = markdown_cvss[index]
+        enriched.append(item)
+    return enriched
+
+
+def _markdown_confirmed_cvss(value: Any) -> list[tuple[float, str]]:
+    """Read the writer's confirmed CVSS entries in report order."""
+
+    markdown = str(value or "")
+    section = re.search(
+        r"(?ims)^##\s*(?:漏洞发现|Vulnerability Findings)\s*$"
+        r"(.*?)(?=^##\s+|\Z)",
+        markdown,
+    )
+    if section is None:
+        return []
+    body = section.group(1)
+    candidate = re.search(
+        r"(?im)^###\s*(?:候选发现与观察|Candidate Findings)",
+        body,
+    )
+    if candidate is not None:
+        body = body[: candidate.start()]
+    rows: list[tuple[float, str]] = []
+    for match in re.finditer(
+        r"(?im)^\s*-\s*\*\*CVSS 3\.1\*\*[：:]\s*"
+        r"(\d+(?:\.\d+)?)\s*[（(]\s*`?(CVSS:3\.1/[^`()）\n]+)",
+        body,
+    ):
+        rows.append((float(match.group(1)), match.group(2).strip()))
+    return rows
 
 
 def _finding_field_completeness(

@@ -98,6 +98,8 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
         "command_output",
         "file_readback",
         "sql_error_signal",
+        "sql_injection_signal",
+        "http_differential",
         "dom_source_sink",
     }
 )
@@ -1622,8 +1624,9 @@ class HostTargetLoopRunner:
             and not in_granted_tail
             and proof_limit > 0
             and _non_negative_int(state.turn_index) >= proof_limit
+            and _non_negative_int(state.budget.get("last_evidence_promotion_turn")) > 0
             and _non_negative_int(state.budget.get("last_evidence_promotion_turn"))
-            == _non_negative_int(state.turn_index)
+            >= max(0, proof_limit - min(4, self.max_settlement_turns))
         ):
             tail_turns = max(3, min(8, self.max_settlement_turns * 2))
             state.budget["proof_tail_used"] = True
@@ -2786,7 +2789,7 @@ def _promote_evidence_backed_hypotheses(
             str(result.get("tool_id") or "") == "http_state_change_workflow"
             and payload.get("change_verified")
             and payload.get("readback_verified")
-            and payload.get("rollback_verified")
+            and _workflow_cleanup_verified(payload)
         ):
             change = arguments.get("change")
             change = dict(change) if isinstance(change, Mapping) else {}
@@ -3154,6 +3157,26 @@ def _upload_request_descriptor(
     return None
 
 
+def _workflow_cleanup_verified(payload: Mapping[str, Any]) -> bool:
+    """Whether a transaction carries semantic rollback/readback proof."""
+
+    stated = bool(
+        payload.get("rollback_verified")
+        or payload.get("restoration_verified")
+        or payload.get("cleanup_verified")
+    )
+    if not stated:
+        return False
+    semantic_keys = ("rollback_semantic_assertion_present",)
+    if any(key in payload for key in semantic_keys):
+        return bool(
+            any(payload.get(key) for key in semantic_keys)
+        )
+    # Historical transactions did not carry the explicit semantic-assertion
+    # fields. Preserve their readable history; new transactions always do.
+    return True
+
+
 def _request_input_parameter(arguments: Mapping[str, Any]) -> str:
     """Return the first attacker-controlled parameter in a compact request."""
 
@@ -3343,11 +3366,50 @@ def _record_typed_evidence_facts(
         if re.search(r"^Set-Cookie:|set-cookie:", summary, re.I | re.M):
             kinds.append(("cookie_set", "Target issued or changed a cookie"))
         payload = _result_payload_mapping(result)
+        if (
+            str(result.get("tool_id") or "") == "http_replay_workflow"
+            and bool(payload.get("evidence_ready"))
+        ):
+            kinds.append(
+                (
+                    "http_differential",
+                    "Control and modified requests produced a bound response differential",
+                )
+            )
+        if str(result.get("tool_id") or "") == "sqlmap_safe_probe":
+            sqlmap_text = " ".join(
+                (
+                    summary,
+                    str(payload.get("summary") or ""),
+                    str(payload.get("stdout") or ""),
+                )
+            ).casefold()
+            if (
+                "not vulnerable" not in sqlmap_text
+                and any(
+                    marker in sqlmap_text
+                    for marker in (
+                        "is vulnerable",
+                        "sqlmap identified",
+                        "injectable",
+                        "boolean-based blind",
+                        "time-based blind",
+                        "error-based",
+                        "union query",
+                    )
+                )
+            ):
+                kinds.append(
+                    (
+                        "sql_injection_signal",
+                        "A bounded SQL validation tool identified an injectable parameter",
+                    )
+                )
         workflow_complete = bool(
             str(result.get("tool_id") or "") == "http_state_change_workflow"
             and payload.get("change_verified")
             and payload.get("readback_verified")
-            and payload.get("rollback_verified")
+            and _workflow_cleanup_verified(payload)
         )
         if workflow_complete:
             change = arguments.get("change")
@@ -3660,7 +3722,7 @@ def _missing_claim_lane_evidence(
     """Fail closed when a high-risk claim lacks its required proof lane."""
 
     class_name = canonical_class_name(claim_class)
-    required_kinds = {
+    required_all = {
         "csrf": ("csrf_state_change",),
         "file_upload": (
             "upload_acceptance",
@@ -3670,20 +3732,34 @@ def _missing_claim_lane_evidence(
         "xss": ("browser_execution",),
         "default_credentials": ("credential_accepted",),
         "brute_force": ("credential_accepted",),
-    }.get(class_name)
-    if not required_kinds:
+    }.get(class_name, ())
+    required_any = {
+        "sqli": (
+            "sql_injection_signal",
+            "sql_error_signal",
+            "http_differential",
+        ),
+        "command_injection": ("command_output", "http_differential"),
+        "path_traversal": ("file_readback", "http_differential"),
+    }.get(class_name, ())
+    if not required_all and not required_any:
         return ""
     wanted_target = _canonical_endpoint(target)
     wanted_refs = set(_string_values(evidence_refs))
     matched_kinds: set[str] = set()
     for fact in state.evidence_facts:
-        if not isinstance(fact, Mapping) or str(fact.get("kind") or "") not in required_kinds:
+        if (
+            not isinstance(fact, Mapping)
+            or str(fact.get("kind") or "") not in {*required_all, *required_any}
+        ):
             continue
         fact_target = _canonical_endpoint(fact.get("target"))
         fact_refs = set(_string_values(fact.get("evidence_refs")))
         if (wanted_target and fact_target == wanted_target) or wanted_refs.intersection(fact_refs):
             matched_kinds.add(str(fact.get("kind") or ""))
-    if all(kind in matched_kinds for kind in required_kinds):
+    if all(kind in matched_kinds for kind in required_all) and (
+        not required_any or bool(matched_kinds.intersection(required_any))
+    ):
         return ""
     if class_name == "csrf":
         return "csrf_requires_verified_change_readback_rollback"
@@ -3691,6 +3767,12 @@ def _missing_claim_lane_evidence(
         return "file_upload_requires_acceptance_readback_and_verified_cleanup"
     if class_name == "xss":
         return "xss_requires_browser_execution_evidence"
+    if class_name == "sqli":
+        return "sqli_requires_control_differential_sql_signal_or_database_readback"
+    if class_name == "command_injection":
+        return "command_injection_requires_command_output_or_bound_differential"
+    if class_name == "path_traversal":
+        return "path_traversal_requires_file_readback_or_bound_differential"
     return "credential_claim_requires_target_accepted_session"
 
 
@@ -4029,7 +4111,8 @@ def _contract_repair_correction(error: str) -> str:
             "This class needs its typed proof lane before submission. csrf requires a successful "
             "change/readback/verified-rollback transaction; file_upload requires accepted upload, "
             "independent readback and verified cleanup; xss requires Chromium-observed target "
-            "execution; credential claims require an established target session. Continue the lane "
+            "execution; sqli, command injection and path traversal require a target-bound control/effect "
+            "lane rather than a single generic response; credential claims require an established target session. Continue the lane "
             "instead of submitting a claim built only from a generic response."
         )
     if error.startswith("terminal_obligation_cannot_be_resubmitted"):
@@ -6178,11 +6261,7 @@ def _record_durable_mutation_outcome(
             # example, when template creation is rejected by a control-plane
             # preflight).  A failed wrapper does not mean target state changed.
             return
-    rollback_verified = bool(
-        payload.get("rollback_verified")
-        or payload.get("restoration_verified")
-        or payload.get("cleanup_verified")
-    )
+    rollback_verified = _workflow_cleanup_verified(payload)
     readback_present = bool(
         payload.get("readback")
         or payload.get("readback_verified")
@@ -8107,6 +8186,14 @@ def validate_agent_decision_turn(
                 continue
             if semantic_identity is not None:
                 claims_by_semantic[semantic_identity] = obligation_id
+            if (
+                str(obligation.get("status") or "")
+                in _JUDGE_ONLY_OBLIGATION_STATUSES
+                and not bool(obligation.get("retry_open"))
+            ):
+                raise ValueError(
+                    f"terminal_obligation_cannot_be_resubmitted:{obligation_id}"
+                )
             missing_lane_evidence = _missing_claim_lane_evidence(
                 update,
                 claim_class=str(
@@ -8204,14 +8291,6 @@ def validate_agent_decision_turn(
                         _non_negative_int(update.budget.get("source_usage_gap_count"))
                         + 1
                     )
-            if (
-                str(obligation.get("status") or "")
-                in _JUDGE_ONLY_OBLIGATION_STATUSES
-                and not bool(obligation.get("retry_open"))
-            ):
-                raise ValueError(
-                    f"terminal_obligation_cannot_be_resubmitted:{obligation_id}"
-                )
             deduped_claims.append(claim)
         if not deduped_claims:
             update.memory.append(

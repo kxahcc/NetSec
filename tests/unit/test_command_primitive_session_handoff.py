@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from types import SimpleNamespace
@@ -295,6 +296,7 @@ def test_web_login_is_blocked_when_a_target_session_exists() -> None:
                         "target": "http://target.test",
                         "cookies": {"PHPSESSID": "session-value"},
                         "authenticated": True,
+                        "last_verified_at": datetime.now(timezone.utc).isoformat(),
                     }
                 ]
             }
@@ -326,6 +328,58 @@ def test_web_login_is_blocked_when_a_target_session_exists() -> None:
 
     assert captured["status"] == "blocked"
     assert captured["stdout"]["blocked_reason"] == "existing_browser_session"
+
+
+def test_web_login_is_allowed_when_the_authenticated_session_is_stale() -> None:
+    captured: dict[str, Any] = {}
+
+    class Client:
+        @staticmethod
+        def get_json(path: str) -> dict[str, Any]:
+            return {
+                "sessions": [
+                    {
+                        "session_id": "stale-session",
+                        "target": "http://target.test",
+                        "cookies": {"PHPSESSID": "old"},
+                        "authenticated": True,
+                        "last_verified_at": "2020-01-01T00:00:00Z",
+                    }
+                ]
+            }
+
+        @staticmethod
+        def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "outcome": "established",
+                "reason": "session refreshed",
+                "session_id": "browser-refreshed",
+                "observations": {},
+            }
+
+    class Mixer(_BrowserSessionToolMixin):
+        envelope = {"response_language": "en-US"}
+        client = Client()
+        config = SimpleNamespace(
+            engagement_id="eng-session-handoff",
+            actor_id="agent_worker",
+        )
+
+        def _synthetic_result(self, **kwargs: Any) -> dict[str, Any]:
+            captured.update(kwargs)
+            return {"ok": True}
+
+    Mixer()._call_browser_session_tool(
+        "web_login_form",
+        {
+            "target": "http://target.test/login.php",
+            "username": "admin",
+            "password": "secret",
+        },
+    )
+
+    assert captured["status"] == "success"
+    assert "session refreshed" in captured["summary"]
 
 
 def test_web_login_is_not_blocked_by_an_unauthenticated_cookie_session() -> None:

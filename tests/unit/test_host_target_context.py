@@ -1064,6 +1064,7 @@ def test_prompt_exposes_login_established_session_as_reusable_auth_state() -> No
                             "session_id": "browser-auth",
                             "source": "browser_verify",
                             "authenticated": True,
+                            "authenticated_reusable": True,
                             "usable": True,
                             "cookie_names": ["PHPSESSID"],
                         }

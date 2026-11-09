@@ -1875,6 +1875,13 @@ def test_multiple_claims_are_judged_in_separate_bounded_calls(
         target="http://target.test/",
         evidence_refs=["ev-one", "ev-two"],
         evidence_index=evidence,
+            evidence_facts=[
+                {
+                    "kind": "sql_injection_signal",
+                    "target": "http://target.test/two",
+                    "evidence_refs": ["ev-two"],
+                }
+            ],
         obligations={
             "obligation:one": {
                 "id": "obligation:one",

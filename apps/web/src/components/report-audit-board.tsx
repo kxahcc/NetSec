@@ -61,6 +61,8 @@ export function ReportPanel({
   // was looking at (a perfectly good document) had no export at all.
   const hasContent = Boolean(report && (report.markdown || (report.sections || []).length));
   const finalized = String(report?.lifecycle_status || "") === "final";
+  const reportLanguage = String(report?.response_language || responseLanguage);
+  const languageMismatch = Boolean(report) && reportLanguage !== responseLanguage;
   // Row buckets of the report the operator is looking at: used to explain an
   // empty confirmed-findings CSV instead of leaving a bare header file.
   const findingRows = (report?.sections || []).find(
@@ -150,6 +152,7 @@ export function ReportPanel({
                 : L(`report.lifecycle.status.${report.lifecycle_status}`)}
             </Badge>
             {report.revision > 0 ? <span>{L("report.lifecycle.revision", { revision: report.revision })}</span> : null}
+            <Badge tone={languageMismatch ? "warn" : "neutral"}>{reportLanguage}</Badge>
             {!report.is_source_current ? <Badge tone="warn">{L("report.lifecycle.sourceChanged")}</Badge> : null}
             <Dropdown menu={exportMenu} trigger={["click"]} disabled={!hasContent}>
               <Button
@@ -175,6 +178,17 @@ export function ReportPanel({
               className="report-export-note"
               message={L("report.lifecycle.sourceChanged")}
               description={L("report.lifecycle.sourceChangedHint")}
+            />
+          ) : null}
+          {languageMismatch ? (
+            <Alert
+              type="info"
+              showIcon
+              className="report-export-note"
+              message={L("report.languageMismatch", {
+                requested: responseLanguage,
+                actual: reportLanguage,
+              })}
             />
           ) : null}
           {exportError ? (

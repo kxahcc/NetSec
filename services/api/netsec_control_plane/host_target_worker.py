@@ -44,6 +44,7 @@ from netsec_agent_framework.tool_gateway import (
 )
 
 from .host_target_adapters import build_control_plane_claim_judge
+from .browser_sessions import authenticated_session_is_fresh
 from .coverage_guidance import coverage_gap_guidance
 from .costing import estimate_llm_cost
 from .judgement_ledger import (
@@ -1172,6 +1173,9 @@ def _load_host_auth_context(
     result["authenticated_session_count"] = sum(
         1 for row in result["sessions"] if row.get("authenticated")
     )
+    result["fresh_authenticated_session_count"] = sum(
+        1 for row in result["sessions"] if row.get("authenticated_reusable")
+    )
     return result
 
 
@@ -1211,6 +1215,7 @@ def _safe_browser_session(row: Mapping[str, Any]) -> dict[str, Any]:
     challenge_kind = str(row.get("challenge_kind") or "none")
     solved = bool(row.get("challenge_solved"))
     authenticated = bool(row.get("authenticated"))
+    fresh = authenticated_session_is_fresh(row)
     return {
         "session_id": str(row.get("session_id") or ""),
         "target": str(row.get("target") or ""),
@@ -1218,6 +1223,8 @@ def _safe_browser_session(row: Mapping[str, Any]) -> dict[str, Any]:
         "challenge_kind": challenge_kind,
         "challenge_solved": solved,
         "authenticated": authenticated,
+        "fresh": fresh,
+        "authenticated_reusable": authenticated and fresh,
         "cookie_names": sorted(str(name) for name in cookies)
         if isinstance(cookies, Mapping)
         else [],
@@ -1235,7 +1242,7 @@ def _browser_session_cookie_for_target(
     origin = urlparse(str(target or "")).netloc.lower()
     if not origin:
         return "", ""
-    candidates: list[tuple[bool, bool, str, str, str]] = []
+    candidates: list[tuple[bool, bool, bool, str, str, str]] = []
     for session in sessions:
         cookies = session.get("cookies")
         if not isinstance(cookies, Mapping) or not cookies:
@@ -1250,6 +1257,7 @@ def _browser_session_cookie_for_target(
             continue
         candidates.append(
             (
+                authenticated_session_is_fresh(session),
                 bool(session.get("authenticated")),
                 bool(session.get("challenge_solved")),
                 str(session.get("created_at") or ""),
@@ -1261,7 +1269,7 @@ def _browser_session_cookie_for_target(
         )
     if not candidates:
         return "", ""
-    _authenticated, _solved, _created_at, session_id, cookie_header = max(candidates)
+    _fresh, _authenticated, _solved, _created_at, session_id, cookie_header = max(candidates)
     return cookie_header, session_id
 
 
@@ -1350,6 +1358,9 @@ def _auth_context_with_sessions(
         "usable_session_count": sum(1 for row in safe_sessions if row.get("usable")),
         "authenticated_session_count": sum(
             1 for row in safe_sessions if row.get("authenticated")
+        ),
+        "fresh_authenticated_session_count": sum(
+            1 for row in safe_sessions if row.get("authenticated_reusable")
         ),
     }
 

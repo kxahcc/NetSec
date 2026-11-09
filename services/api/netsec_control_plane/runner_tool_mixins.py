@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from typing import Any
 from urllib.error import HTTPError
@@ -9,6 +10,7 @@ from urllib.parse import quote, urlparse
 from agent.core.common import safe_int
 from netsec_agent_framework.tool_gateway import ExternalMCPToolGateway
 from .agent_graph import AgentGraphSnapshot, render_graph_text
+from .browser_sessions import authenticated_session_is_fresh
 from .runner_helpers import (
     _agent_graph_current_agent_id,
     _apply_replay_modifications,
@@ -1702,31 +1704,104 @@ class _WebTrafficToolMixin:
                 request_arguments=arguments,
             )
 
+        def _uses_direct_transport(request: Mapping[str, Any]) -> bool:
+            return bool(
+                request.get("multipart_file")
+                or request.get("multipart_fields")
+                or request.get("assert_status")
+                or request.get("assert_not_contains")
+            )
+
+        def _call_phase(request: Mapping[str, Any]) -> Any:
+            if not _uses_direct_transport(request):
+                return self._call_http_replay(dict(request))
+            transport_arguments = {
+                key: value
+                for key, value in request.items()
+                if key
+                not in {
+                    "assert_contains",
+                    "assert_status",
+                    "assert_not_contains",
+                }
+            }
+            return self._call_tool_runtime("curl_http_probe", transport_arguments)
+
         def _snapshot(result: Any) -> dict[str, Any]:
             payload = getattr(getattr(result, "output", None), "stdout", {})
             if isinstance(payload, str):
                 try:
                     payload = json.loads(payload)
                 except json.JSONDecodeError:
-                    payload = {}
-            return _replay_workflow_snapshot(payload if isinstance(payload, dict) else {})
+                    output = getattr(result, "output", None)
+                    match = re.search(
+                        r"HTTP/\d(?:\.\d)?\s+(\d{3})",
+                        f"{getattr(output, 'summary', '')}\n{payload}",
+                    )
+                    return {
+                        "status": int(match.group(1)) if match else None,
+                        "body": str(payload or ""),
+                    }
+            snapshot = _replay_workflow_snapshot(payload if isinstance(payload, dict) else {})
+            if snapshot.get("status") is None:
+                output = getattr(result, "output", None)
+                match = re.search(r"HTTP/\d(?:\.\d)?\s+(\d{3})", str(getattr(output, "summary", "") or ""))
+                if match:
+                    snapshot["status"] = int(match.group(1))
+            return snapshot
+
+        def _request_verified(
+            result: Any,
+            request: Mapping[str, Any],
+            snapshot: Mapping[str, Any],
+        ) -> bool:
+            output = getattr(result, "output", None)
+            if str(getattr(output, "status", "") or "").lower() != "success":
+                return False
+            asserted_status = safe_int(request.get("assert_status"), default=0)
+            if asserted_status and int(snapshot.get("status") or 0) != asserted_status:
+                return False
+            response_text = "\n".join(
+                (
+                    str(getattr(output, "summary", "") or ""),
+                    str(getattr(output, "stdout", "") or ""),
+                    json.dumps(snapshot, ensure_ascii=False, default=str),
+                )
+            )
+            if any(
+                str(marker) not in response_text
+                for marker in (request.get("assert_contains") or ())
+                if str(marker)
+            ):
+                return False
+            if any(
+                str(marker) in response_text
+                for marker in (request.get("assert_not_contains") or ())
+                if str(marker)
+            ):
+                return False
+            return True
 
         # A failed or timed-out change may still have reached the server.  Run the
         # compensation after every attempted change so safety does not depend on
         # whether the first response was observable.  Success, however, requires
         # transport success and every caller assertion on all three phases.
-        change_result = self._call_http_replay(dict(change))
-        rollback_result = self._call_http_replay(dict(rollback))
-        readback_result = self._call_http_replay(dict(readback))
+        change_result = _call_phase(change)
+        rollback_result = _call_phase(rollback)
+        readback_result = _call_phase(readback)
 
         change_snapshot = _snapshot(change_result)
         rollback_snapshot = _snapshot(rollback_result)
         readback_snapshot = (
             _snapshot(readback_result) if readback_result is not None else None
         )
-        change_ok = change_result.output.status == "success"
-        rollback_ok = rollback_result.output.status == "success"
-        readback_ok = readback_result is None or readback_result.output.status == "success"
+        change_ok = _request_verified(change_result, change, change_snapshot)
+        rollback_ok = _request_verified(rollback_result, rollback, rollback_snapshot)
+        readback_ok = readback_result is None or _request_verified(
+            readback_result,
+            readback,
+            readback_snapshot or {},
+        )
         rollback_executed = rollback_snapshot.get("status") is not None
         errors: list[str] = []
         if not change_ok:
@@ -1767,6 +1842,35 @@ class _WebTrafficToolMixin:
             "rollback_verified": rollback_ok,
             "change_verified": change_ok,
             "readback_verified": readback_ok,
+            "change_semantic_assertion_present": bool(
+                change.get("assert_status")
+                or change.get("assert_contains")
+                or change.get("assert_not_contains")
+            ),
+            "rollback_semantic_assertion_present": bool(
+                rollback.get("assert_status")
+                or rollback.get("assert_contains")
+                or rollback.get("assert_not_contains")
+            ),
+            "readback_semantic_assertion_present": bool(
+                readback.get("assert_status")
+                or readback.get("assert_contains")
+                or readback.get("assert_not_contains")
+            ),
+            "assertions": {
+                phase: {
+                    "assert_status": int(request.get("assert_status") or 0),
+                    "assert_contains": list(request.get("assert_contains") or ()),
+                    "assert_not_contains": list(
+                        request.get("assert_not_contains") or ()
+                    ),
+                }
+                for phase, request in (
+                    ("change", change),
+                    ("rollback", rollback),
+                    ("readback", readback),
+                )
+            },
             "errors": errors,
         }
         return self._synthetic_result(
@@ -1920,7 +2024,7 @@ class _BrowserSessionToolMixin:
             has_target_session = any(
                 isinstance(session, dict)
                 and session.get("cookies")
-                and bool(session.get("authenticated"))
+                and authenticated_session_is_fresh(session)
                 and urlparse(str(session.get("target") or "")).netloc.lower() == target_origin
                 for session in existing_sessions or ()
             )

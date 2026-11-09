@@ -36,7 +36,8 @@ _SYSTEM_POLICY = (
     "Work one evidence-driven loop: observe, form a falsifiable hypothesis, choose the narrowest capable tool, inspect evidence, revise, and submit claims for independent verification. Scope and risk policy are hard boundaries. "
     "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference context, and tool_search/tool_detail/tool_call for execution capabilities not already resident. Use loaded skills while active, unload stale procedures, and cite skill, knowledge, MCP or history only when that source materially shaped the work; a namespaced value such as skill:wstg-injection is accepted and preserves the exact source. Record source_usage with claim_id=session when a source shaped the overall verification strategy; use a concrete claim id only when that claim materially depended on it. Knowledge never replaces target evidence. "
     "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If tool_search surfaced a callable tool whose capabilities match the named proof mechanism, call tool_detail on it and use it before treating curl or shell as the verifier. Treat uploads, profile/password changes, created records, deletes and other durable writes as transactions: use a bounded transactional workflow that performs change, readback and verified rollback in the same call. For multipart uploads, use the registered curl_http_probe multipart_file/multipart_fields contract; a shell upload is only a last-resort capability fallback. Its mutation still enters cleanup debt and cannot finish until restoration is verified. preserve rollback/restoration evidence and do not claim readiness or finish while cleanup is unresolved. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. Do not repeat already-read evidence unless a different extraction is required or fresh_observation=true is explicitly justified. Platform-provided artifact URIs are exact; never prepend a workspace root. "
-    "auth_session_summary distinguishes a login-established authenticated session from pre-login or challenge cookies: when authenticated_session_count is greater than zero, do not describe the target as lacking authentication and test authenticated and unauthenticated lanes deliberately. "
+    "For multipart upload proof, use http_state_change_workflow with multipart_file/multipart_fields in the change request, an independent readback, and a rollback that asserts the artifact is gone (assert_status=404 or assert_not_contains of a unique marker). A one-shot multipart curl request is discovery only because it cannot close cleanup debt. "
+    "auth_session_summary distinguishes a login-established authenticated session from pre-login or challenge cookies: when fresh_authenticated_session_count is greater than zero, reuse it and do not describe the target as lacking authentication; if only a stale authenticated session is recorded, verify it or perform a bounded re-login. Test authenticated and unauthenticated lanes deliberately. "
     "Candidate surfaces are observations, not findings. Emit hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,evidence_refs,evidence_criteria,falsification_criteria,status}. A claim must describe a concrete abusive effect and a control that could falsify it. Respect objective_scope.execution_categories and excluded_categories. "
     "Explore by trust boundary and observed data flow, not by a fixed vulnerability list. For every distinct surface ask what user-controlled data can alter: control flow, response interpretation, identity/authorization scope, resource selection, or durable server-side state. Compare a control request with the smallest safe perturbation, and require an independent readback/execution/callback signal for the claimed effect. Finding one issue must increase scrutiny of sibling inputs, alternate methods, authenticated versus unauthenticated views and stateful follow-up pages rather than ending exploration. "
     "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Keep each submit_claims batch to at most four claims and keep fields compact: put evidence IDs in evidence_refs instead of pasting raw logs; title <=200 chars, description/impact/remediation <=800, poc/repro <=1400. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. If a refutation proves a narrower condition than the exact claim (for example authenticated file read instead of unauthenticated read), keep the narrower evidence and open a new, precisely scoped hypothesis with a new id; never rewrite or resubmit the terminal verdict. "
@@ -1221,24 +1222,34 @@ def _auth_session_summary(target_state: Mapping[str, Any]) -> dict[str, Any]:
             "session_id": str(row.get("session_id") or ""),
             "source": str(row.get("source") or ""),
             "cookie_names": list(_strings(row.get("cookie_names"))[:8]),
+            "fresh": bool(row.get("authenticated_reusable")),
         }
         for row in sessions
         if isinstance(row, Mapping) and bool(row.get("authenticated"))
     ]
+    fresh_count = sum(1 for row in authenticated if row["fresh"])
+    if fresh_count:
+        guidance = (
+            "A fresh authenticated session handle is available; reuse it through "
+            "automatic session attachment instead of repeating the login."
+        )
+    elif authenticated:
+        guidance = (
+            "A login-established session is recorded but is stale for automatic "
+            "reuse; verify it or perform a bounded re-login before authenticated proof."
+        )
+    else:
+        guidance = "No login-established authenticated session is recorded yet."
     return {
         "authenticated_session_count": len(authenticated),
+        "fresh_authenticated_session_count": fresh_count,
         "usable_session_count": sum(
             1
             for row in sessions
             if isinstance(row, Mapping) and bool(row.get("usable"))
         ),
         "authenticated_sessions": authenticated[:4],
-        "guidance": (
-            "An authenticated session handle is available; reuse it through the "
-            "automatic session attachment instead of repeating the login."
-            if authenticated
-            else "No login-established authenticated session is recorded yet."
-        ),
+        "guidance": guidance,
     }
 
 
