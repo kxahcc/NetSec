@@ -5038,6 +5038,11 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
             metadata={
                 "orchestration_framework": "LangGraph",
                 "stage_boundary": "target_session_agent_loop",
+                "external_state_inputs": {
+                    "target": "handoff",
+                    "scope_snapshot_id": "handoff",
+                    "budget": "runtime",
+                },
                 "loop_roles": [
                     INITIALIZE,
                     AGENT_TURN,

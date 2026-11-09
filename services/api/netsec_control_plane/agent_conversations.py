@@ -163,18 +163,12 @@ def build_agent_conversation_summaries(
         )
         host_run = host_runs_by_id.get(host_run_id)
         if host_run is not None:
-            from .app_helpers import _host_stage_latest_node_execution
             from .host_phase import project_host_run_phase
 
-            latest_node_id, latest_node_status = _host_stage_latest_node_execution(tuple(events))
             run_status = str(getattr(host_run.status, "value", host_run.status) or "")
             conversation_phase, _phase_source = project_host_run_phase(
                 run_status=run_status,
-                node_tasks=(
-                    ({"node_id": latest_node_id, "status": latest_node_status},)
-                    if latest_node_id
-                    else ()
-                ),
+                node_tasks=(),
                 recorded_phase=conversation_phase,
             )
             settled = str(run_status).strip().lower()

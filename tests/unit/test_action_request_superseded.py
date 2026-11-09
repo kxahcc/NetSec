@@ -12,10 +12,7 @@ from netsec_v2_contracts import ActionRequest, ActionRequestStatus, AgentEvent  
 from netsec_control_plane.missions import action_requests_from_events  # noqa: E402
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _duplicate_host_action_request_ids,
-    _host_interrupt_action_request,
-    _latest_completed_run_agent_next_action,
 )
-from netsec_agent_framework.legacy_host_stage_graph import HostPentestStageState  # noqa: E402
 
 
 def _request() -> ActionRequest:
@@ -85,51 +82,3 @@ def test_only_older_pending_duplicates_are_superseded() -> None:
         action_request=current,
         host_run_id="host-1",
     ) == ("action-old-pending",)
-
-
-def test_high_risk_request_names_target_proposal_and_evidence() -> None:
-    completed = AgentEvent(
-        event_id="event-run-agent-completed",
-        engagement_id="eng-1",
-        event_type="agent_runtime.task_updated",
-        actor="worker",
-        run_id="host-1",
-        payload={
-            "task_id": "host_stage.eng-1.host-1.run_agent",
-            "update": {
-                "status": "completed",
-                "next_action": "Verify default credentials and config.inc.php readability.",
-            },
-        },
-        created_at=datetime(2026, 10, 26, 1, tzinfo=timezone.utc),
-    )
-    state = HostPentestStageState(
-        mission_id="mission-1",
-        conversation_id="conversation-1",
-        graph_run_id="graph-1",
-        host_run_id="host-1",
-        target_asset_id="asset-1",
-        target="http://127.0.0.1:9100/",
-        evidence_refs=("ev-1", "ev-2"),
-    )
-
-    assert (
-        _latest_completed_run_agent_next_action((completed,), "host-1")
-        == "Verify default credentials and config.inc.php readability."
-    )
-    request = _host_interrupt_action_request(
-        engagement_id="eng-1",
-        state=state,
-        node_id="host_high_risk_gate",
-        interrupt_payload={"gate_type": "high_risk_action", "interrupt_id": "interrupt-1"},
-        checkpoint_id="checkpoint-1",
-        graph_thread_id="thread-1",
-        model_next_action="Verify default credentials and config.inc.php readability.",
-    )
-
-    assert "http://127.0.0.1:9100/" in request.proposed_action
-    assert "Verify default credentials and config.inc.php readability." in request.proposed_action
-    assert "ev-1, ev-2" in request.proposed_action
-    assert "single-use" in request.proposed_action
-    assert request.target is not None
-    assert request.target.url == "http://127.0.0.1:9100/"

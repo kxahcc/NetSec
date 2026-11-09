@@ -2,7 +2,7 @@
 
 The provider per-claim budget resets on every claim, so a run-agent that is
 re-claimed repeatedly was effectively unbounded.  The run-level accounting and
-ceiling existed but were wired to ``host_stage_run_agent`` only; a recorded
+ceiling existed but were wired to the retired Host-stage task shape only; a recorded
 Stage 1 (ASM) acceptance run therefore burned 5,279,473 tokens / 595 tool calls
 over 2h46m.  These tests pin the broader contract.
 """
@@ -18,8 +18,8 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     DEFAULT_PER_CLAIM_TOOL_CALLS,
-    MAX_HOST_STAGE_NODE_MODEL_CALLS,
-    MAX_HOST_STAGE_NODE_UNCACHED_TOKENS,
+    MAX_TARGET_PHASE_MODEL_CALLS,
+    MAX_TARGET_PHASE_UNCACHED_TOKENS,
     RUN_AGENT_BUDGET_MULTIPLIER,
     _run_agent_budget_blocker,
     accumulate_run_agent_usage,
@@ -31,7 +31,7 @@ PROVIDER = {"per_run_token_budget": 1000, "max_tool_calls": 10}
 
 def test_both_run_agent_kinds_are_recognised() -> None:
     assert is_persistent_run_agent({"metadata": {"target_agent_task": True}})
-    assert is_persistent_run_agent({"metadata": {"host_stage_run_agent": True}})
+    assert is_persistent_run_agent({"metadata": {"target_agent_task": True}})
     assert is_persistent_run_agent({"metadata": {"asm_depth_run_agent": True}})
     assert not is_persistent_run_agent({"metadata": {}})
     assert not is_persistent_run_agent({"metadata": {"worker_kind": "web_surface"}})
@@ -68,7 +68,7 @@ def test_native_target_phase_budget_has_a_target_named_blocker() -> None:
             "target_agent_task": True,
             "target_phase": "validate",
             "target_phase_model_call_count": {
-                "validate": MAX_HOST_STAGE_NODE_MODEL_CALLS
+                "validate": MAX_TARGET_PHASE_MODEL_CALLS
             },
         }
     }
@@ -138,12 +138,12 @@ def test_segment_boundary_preserves_run_usage_metadata() -> None:
 
     task = {
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "host_evidence_judge",
+            "target_agent_task": True,
+            "target_phase": "verify",
             "run_cumulative_llm_tokens": 1_377_513,
             "run_cumulative_tool_calls": 8,
-            "host_stage_node_model_call_count": {"host_evidence_judge": 3},
-            "host_stage_node_uncached_tokens": {"host_evidence_judge": 22_467},
+            "target_phase_model_call_count": {"verify": 3},
+            "target_phase_uncached_tokens": {"verify": 22_467},
             "tool_schema_hash": "schema-hash",
         }
     }
@@ -158,8 +158,8 @@ def test_segment_boundary_preserves_run_usage_metadata() -> None:
 
     assert merged["run_cumulative_llm_tokens"] == 1_377_513
     assert merged["run_cumulative_tool_calls"] == 8
-    assert merged["host_stage_node_model_call_count"]["host_evidence_judge"] == 3
-    assert merged["host_stage_node_uncached_tokens"]["host_evidence_judge"] == 22_467
+    assert merged["target_phase_model_call_count"]["verify"] == 3
+    assert merged["target_phase_uncached_tokens"]["verify"] == 22_467
     assert merged["tool_schema_hash"] == "schema-hash"
 
 
@@ -172,11 +172,11 @@ def test_plain_tasks_do_not_get_run_level_counters() -> None:
 def test_host_node_model_calls_and_uncached_tokens_accumulate_by_node() -> None:
     task = {
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "l2_hypothesis_generation",
+            "target_agent_task": True,
+            "target_phase": "hypothesize",
             "run_cumulative_llm_tokens": 100,
-            "host_stage_node_model_call_count": {"l2_hypothesis_generation": 1},
-            "host_stage_node_uncached_tokens": {"l2_hypothesis_generation": 1_000},
+            "target_phase_model_call_count": {"hypothesize": 1},
+            "target_phase_uncached_tokens": {"hypothesize": 1_000},
         }
     }
     merged = accumulate_run_agent_usage(
@@ -187,16 +187,16 @@ def test_host_node_model_calls_and_uncached_tokens_accumulate_by_node() -> None:
         model_call_count=1,
         uncached_tokens=2_000,
     )
-    assert merged["host_stage_node_model_call_count"]["l2_hypothesis_generation"] == 2
-    assert merged["host_stage_node_uncached_tokens"]["l2_hypothesis_generation"] == 3_000
+    assert merged["target_phase_model_call_count"]["hypothesize"] == 2
+    assert merged["target_phase_uncached_tokens"]["hypothesize"] == 3_000
 
 
 def test_bounded_contract_retries_do_not_consume_the_node_call_ceiling() -> None:
     task = {
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "l2_hypothesis_generation",
-            "host_stage_node_model_call_count": {"l2_hypothesis_generation": 5},
+            "target_agent_task": True,
+            "target_phase": "hypothesize",
+            "target_phase_model_call_count": {"hypothesize": 5},
         }
     }
     merged = accumulate_run_agent_usage(
@@ -211,68 +211,68 @@ def test_bounded_contract_retries_do_not_consume_the_node_call_ceiling() -> None
         uncached_tokens=100,
     )
 
-    assert merged["host_stage_node_model_call_count"]["l2_hypothesis_generation"] == 5
-    assert merged["host_stage_node_uncached_tokens"]["l2_hypothesis_generation"] == 100
+    assert merged["target_phase_model_call_count"]["hypothesize"] == 5
+    assert merged["target_phase_uncached_tokens"]["hypothesize"] == 100
 
 
 def test_host_node_budget_blocks_before_the_next_model_call() -> None:
     task = {
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "l2_hypothesis_generation",
-            "host_stage_node_model_call_count": {
-                "l2_hypothesis_generation": MAX_HOST_STAGE_NODE_MODEL_CALLS
+            "target_agent_task": True,
+            "target_phase": "hypothesize",
+            "target_phase_model_call_count": {
+                "hypothesize": MAX_TARGET_PHASE_MODEL_CALLS
             },
         }
     }
     assert (
         _run_agent_budget_blocker(task, PROVIDER)
-        == "host_stage_node_model_call_budget_exhausted"
+        == "target_phase_model_call_budget_exhausted"
     )
-    task["metadata"]["host_stage_node_model_call_count"] = {"l2_hypothesis_generation": 1}
-    task["metadata"]["host_stage_node_uncached_tokens"] = {
-        "l2_hypothesis_generation": MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+    task["metadata"]["target_phase_model_call_count"] = {"hypothesize": 1}
+    task["metadata"]["target_phase_uncached_tokens"] = {
+        "hypothesize": MAX_TARGET_PHASE_UNCACHED_TOKENS
     }
     assert (
         _run_agent_budget_blocker(task, PROVIDER)
-        == "host_stage_node_uncached_token_budget_exhausted"
+        == "target_phase_uncached_token_budget_exhausted"
     )
 
 
-def test_command_primitive_gets_room_for_a_stateful_proof_chain() -> None:
+def test_exploit_phase_gets_room_for_a_stateful_proof_chain() -> None:
     """Six productive calls forced r24 into contract-only before proof."""
 
     task = {
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "command_primitive_verification",
-            "host_stage_node_model_call_count": {
-                "command_primitive_verification": 6
+            "target_agent_task": True,
+            "target_phase": "exploit",
+            "target_phase_model_call_count": {
+                "exploit": 6
             },
         }
     }
     assert _run_agent_budget_blocker(task, PROVIDER) == ""
 
-    task["metadata"]["host_stage_node_model_call_count"] = {
-        "command_primitive_verification": 12
+    task["metadata"]["target_phase_model_call_count"] = {
+        "exploit": 12
     }
     assert (
         _run_agent_budget_blocker(task, PROVIDER)
-        == "host_stage_node_model_call_budget_exhausted"
+        == "target_phase_model_call_budget_exhausted"
     )
 
 
 def test_node_budget_final_segment_is_allowed_once() -> None:
     task = {
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "l3_safe_validation",
+            "target_agent_task": True,
+            "target_phase": "validate",
             "tool_budget_exhausted_force_final": True,
-            "host_stage_node_model_call_count": {
-                "l3_safe_validation": MAX_HOST_STAGE_NODE_MODEL_CALLS
+            "target_phase_model_call_count": {
+                "validate": MAX_TARGET_PHASE_MODEL_CALLS
             },
-            "host_stage_node_uncached_tokens": {
-                "l3_safe_validation": MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+            "target_phase_uncached_tokens": {
+                "validate": MAX_TARGET_PHASE_UNCACHED_TOKENS
             },
         }
     }
@@ -283,15 +283,15 @@ def test_node_budget_final_segment_is_allowed_once() -> None:
 def test_explicit_node_recovery_bypasses_only_node_budgets() -> None:
     task = {
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "host_evidence_judge",
+            "target_agent_task": True,
+            "target_phase": "verify",
             "node_budget_recovery": True,
-            "node_budget_recovery_baseline_call_count": MAX_HOST_STAGE_NODE_MODEL_CALLS,
-            "host_stage_node_model_call_count": {
-                "host_evidence_judge": MAX_HOST_STAGE_NODE_MODEL_CALLS
+            "node_budget_recovery_baseline_call_count": MAX_TARGET_PHASE_MODEL_CALLS,
+            "target_phase_model_call_count": {
+                "verify": MAX_TARGET_PHASE_MODEL_CALLS
             },
-            "host_stage_node_uncached_tokens": {
-                "host_evidence_judge": MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+            "target_phase_uncached_tokens": {
+                "verify": MAX_TARGET_PHASE_UNCACHED_TOKENS
             },
         }
     }
@@ -309,25 +309,25 @@ def test_explicit_node_recovery_bypasses_only_node_budgets() -> None:
 def test_explicit_node_recovery_is_bounded_to_three_extra_calls() -> None:
     task = {
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "host_evidence_judge",
+            "target_agent_task": True,
+            "target_phase": "verify",
             "node_budget_recovery": True,
             "node_budget_recovery_baseline_call_count": 10,
-            "host_stage_node_model_call_count": {"host_evidence_judge": 12},
+            "target_phase_model_call_count": {"verify": 12},
         }
     }
     assert _run_agent_budget_blocker(task, PROVIDER) == ""
-    task["metadata"]["host_stage_node_model_call_count"] = {
-        "host_evidence_judge": 13
+    task["metadata"]["target_phase_model_call_count"] = {
+        "verify": 13
     }
     assert (
         _run_agent_budget_blocker(task, PROVIDER)
-        == "host_stage_node_model_call_budget_exhausted"
+        == "target_phase_model_call_budget_exhausted"
     )
     task["metadata"]["node_budget_recovery"] = "judge_proof_candidate_context"
     assert (
         _run_agent_budget_blocker(task, PROVIDER)
-        == "host_stage_node_model_call_budget_exhausted"
+        == "target_phase_model_call_budget_exhausted"
     )
 
 
@@ -342,7 +342,7 @@ def test_explicit_recovery_contract_failure_stays_ready() -> None:
     }
     metadata = {
         "node_budget_recovery": True,
-        "host_stage_node": "host_evidence_judge",
+        "target_phase": "verify",
     }
 
     assert _should_ready_explicit_recovery_contract_retry(

@@ -7,11 +7,24 @@ from typing import Any, Literal, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .legacy_host_stage_graph import model_route_guidance, model_route_options
 from .models import AgentGraphNode
 
 
 ToolReadMode = Literal["head", "tail", "range", "grep", "jsonpath", "full"]
+
+
+def model_route_options(node_id: str) -> tuple[str, ...]:
+    """Return no hard-coded successors; the active graph owns routing."""
+
+    _ = node_id
+    return ()
+
+
+def model_route_guidance(node_id: str) -> str:
+    """Describe the graph-owned routing boundary without legacy node tables."""
+
+    _ = node_id
+    return "Follow only the successors declared by the active graph."
 
 
 class AgentExecutionResourceReadIntent(BaseModel):

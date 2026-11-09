@@ -45,15 +45,12 @@ from netsec_web_intel_agent.web_surface import (
 )
 
 from .agent_task_contract import (
-    LEGACY_PHASE_MODEL_CALLS_KEY,
-    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
     TARGET_PHASE_MODEL_CALLS_KEY,
     TARGET_PHASE_UNCACHED_TOKENS_KEY,
     is_target_agent_task,
     phase_usage_key,
     phase_usage_totals,
     target_task_phase,
-    uses_target_task_contract,
 )
 from .claim_registry import (
     PROOF_CHANNEL_BINDING_KEYS,
@@ -96,8 +93,8 @@ __all__ = [
     'MAX_ARTIFACT_READS',
     'MAX_CONTRACT_AUTO_RETRIES',
     'MAX_EVAL_ROUNDS',
-    'MAX_HOST_STAGE_NODE_MODEL_CALLS',
-    'MAX_HOST_STAGE_NODE_UNCACHED_TOKENS',
+    'MAX_TARGET_PHASE_MODEL_CALLS',
+    'MAX_TARGET_PHASE_UNCACHED_TOKENS',
     'MAX_RESOURCE_READS_PER_TASK',
     'POC_TOOL_IDS',
     'ROUTE_HEALTH_REGISTRY',
@@ -109,7 +106,6 @@ __all__ = [
     '_EVAL_REPORT_WORKER_KINDS',
     '_HOST_COMMON_TOOL_ORDER',
     '_MODEL_CALL_HEARTBEAT_INTERVAL_SECONDS',
-    '_NODE_BLOCKED_TOOL_PREFIXES',
     '_PARALLEL_SAFE_TOOL_IDS',
     '_PARALLEL_TOOL_MAX_WORKERS',
     '_REPLAN_FAILED_TURNS_THRESHOLD',
@@ -186,9 +182,7 @@ __all__ = [
     '_message_content',
     '_message_text',
     '_model_cache_status',
-    '_node_blocked_tool_prefixes',
     '_node_output_contract',
-    '_node_tool_discipline',
     '_normalize_final_agent_response',
     '_normalize_model_deferred_status',
     '_parallel_tool_batch_eligible',
@@ -369,15 +363,13 @@ DEFAULT_PER_CLAIM_TOOL_CALLS = 256
 # which is how a single Stage 1 run reached 5.28M total tokens while staying
 # under the operator's *uncached*-token budget.
 DEFAULT_PER_CLAIM_LLM_TOKENS = 250_000
-MAX_HOST_STAGE_NODE_MODEL_CALLS = 12
-MAX_HOST_STAGE_NODE_UNCACHED_TOKENS = 200_000
+MAX_TARGET_PHASE_MODEL_CALLS = 12
+MAX_TARGET_PHASE_UNCACHED_TOKENS = 200_000
 _RUN_AGENT_USAGE_METADATA_KEYS = (
     "run_cumulative_llm_tokens",
     "run_cumulative_tool_calls",
     TARGET_PHASE_MODEL_CALLS_KEY,
     TARGET_PHASE_UNCACHED_TOKENS_KEY,
-    LEGACY_PHASE_MODEL_CALLS_KEY,
-    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
     "last_model_call_at",
     "tool_schema_hash",
 )
@@ -388,7 +380,7 @@ def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
 
     Two kinds qualify:
 
-    * the Host and ASM depth run-agents (``host_stage_run_agent`` /
+    * the Host target and ASM depth run-agents (``target_agent_task`` /
       ``asm_depth_run_agent``); and
     * any Agent-framework service-handler task, because those are the node
       workers that auto-continue as "segment N" once they hit the per-claim turn
@@ -407,7 +399,6 @@ def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     if (
         metadata.get("target_agent_task")
-        or metadata.get("host_stage_run_agent")
         or metadata.get("asm_depth_run_agent")
     ):
         return True
@@ -518,9 +509,7 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
         return "run_tool_call_budget_exhausted"
     node_id = target_task_phase(metadata)
     if node_id and not force_final_segment:
-        budget_prefix = (
-            "target_phase" if uses_target_task_contract(task) else "host_stage_node"
-        )
+        budget_prefix = "target_phase"
         call_counts = phase_usage_totals(metadata, "model_call_count")
         recovery_baseline = safe_int(
             metadata.get("node_budget_recovery_baseline_call_count"),
@@ -535,13 +524,13 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
         uncached_totals = phase_usage_totals(metadata, "uncached_tokens")
         if (
             not explicit_node_recovery
-            and safe_int(call_counts.get(node_id), default=0) >= MAX_HOST_STAGE_NODE_MODEL_CALLS
+            and safe_int(call_counts.get(node_id), default=0) >= MAX_TARGET_PHASE_MODEL_CALLS
         ):
             return f"{budget_prefix}_model_call_budget_exhausted"
         if (
             not explicit_node_recovery
             and safe_int(uncached_totals.get(node_id), default=0)
-            >= MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+            >= MAX_TARGET_PHASE_UNCACHED_TOKENS
         ):
             return f"{budget_prefix}_uncached_token_budget_exhausted"
     return ""
@@ -2962,63 +2951,6 @@ def _direct_tool_names(
         for item in _direct_model_tools(envelope=envelope, registry=registry, cap=cap)
         if (item.get("function") or {}).get("name")
     )
-_NODE_BLOCKED_TOOL_PREFIXES = {key: tuple(values) for key, values in _TOOL_POLICY["node_blocked_tool_prefixes"].items()}
-def _node_blocked_tool_prefixes(task: dict[str, Any]) -> tuple[str, ...]:
-    node_id = target_task_phase(task)
-    return _NODE_BLOCKED_TOOL_PREFIXES.get(node_id, ())
-def _node_tool_discipline(task: dict[str, Any]) -> str:
-    """Per-node tool discipline directive for Host Stage workers.
-
-    Coordination/synthesis nodes should bind or judge, not probe.  The
-    directive is visible to the model in the user envelope and keeps these
-    nodes to a handful of turns instead of long tool loops.
-    """
-
-    node_id = target_task_phase(task)
-    disciplines = {
-        "host_context_bootstrap": (
-            "This node's deliverable is the bootstrap contract: load context, confirm the "
-            "handoff, emit it. Ad-hoc probing belongs to the validation nodes, so keep this "
-            "node short -- but use any tool you genuinely need to establish context."
-        ),
-        "web_attack_channel_review": (
-            "This node's deliverable is one concrete validation work order per handed-off "
-            "attack channel. Bind them all in at most 2 model turns; open questions become "
-            "repair_actions. Deep probing belongs to the validation nodes."
-        ),
-        "l1_service_recheck": (
-            "This node's deliverable is the service contract. Reconfirm what the handoff "
-            "lacks with the right bounded probe for the fact that is missing, then emit it."
-        ),
-        "web_existence_validation": (
-            "For login/auth channels, obtain generic candidate credentials with "
-            "credential_candidate_query and establish the session with web_login_form. "
-            "Record credential_accepted_refs and authenticated_surface_refs from that session. "
-            "Use kali_bash_exec/curl only for request-pair evidence that a specialist tool cannot "
-            "express, or after the specialist failed with a named reason; never rely on a temporary "
-            "local cookie jar as the only cross-node session."
-        ),
-        "web_access_validation": (
-            "Reuse the recorded authenticated session (browser_session_list/web_login_form) before "
-            "probing protected modules. Enumerate every authenticated module and input surface, then "
-            "bind each work order's declared mechanism and evidence without inferring tools from its "
-            "vulnerability class. Do not stop at the login "
-            "redirect or re-authenticate with a fresh ad-hoc cookie jar when a recorded session exists."
-        ),
-        "l2_hypothesis_generation": (
-            "This node's deliverable is hypotheses plus work orders, derived from existing "
-            "observations, Knowledge and Skills. Re-enumeration belongs to the validation nodes."
-        ),
-        "host_evidence_judge": (
-            "This node's deliverable is the judgement of the provided evidence refs. Missing "
-            "judgements default to needs_evidence and promote nothing."
-        ),
-        "host_report_recovery": (
-            "This node's deliverable is the run summary, reconstructed from persisted state "
-            "and evidence."
-        ),
-    }
-    return disciplines.get(node_id, "")
 def _initial_messages_system(envelope: dict[str, Any], task: dict[str, Any]) -> str:
     system = str(envelope.get("system_prompt") or "").strip()
     if not system:
@@ -3331,7 +3263,6 @@ def _initial_messages_user_payload(
             ),
             "tool_intent_explicit": True,
         },
-        "node_tool_discipline": _node_tool_discipline(task),
         "instruction_hierarchy": INSTRUCTION_HIERARCHY,
         "execution_policy": {
             "read_tool_detail_once": (

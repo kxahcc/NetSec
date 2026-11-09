@@ -17,7 +17,6 @@ from netsec_agent_framework import (
     AgentFrameworkStatus,
     AgentGraphSpec,
 )
-from netsec_agent_framework.legacy_host_stage_graph import HostPentestStageState
 
 from netsec_skill_service import NetSecSkill
 
@@ -218,8 +217,6 @@ __all__ = [
     'HostRunResumeResponse',
     'HostRunStartRequest',
     'HostRunStartResponse',
-    'HostStageFrameworkStateResponse',
-    'HostStageNodeRuntimeTaskSummary',
     'IngestAssetsRequest',
     'KnowledgeCatalogMutationResponse',
     'KnowledgeIndexRunListResponse',
@@ -2143,46 +2140,7 @@ class HostRunPrepareResponse(BaseModel):
     host_runs: tuple[HostRunRecord, ...]
     event: AgentEvent
 
-class HostStageNodeRuntimeTaskSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["netsec.host_stage_node_task/1"] = "netsec.host_stage_node_task/1"
-    node_id: str
-    node_title: str = ""
-    task_id: str
-    mission_id: str = ""
-    conversation_id: str = ""
-    graph_run_id: str = ""
-    parent_mission_id: str = ""
-    status: str
-    phase: str
-    priority: int = 0
-    depends_on_task_ids: tuple[str, ...] = Field(default_factory=tuple)
-    blockers: tuple[str, ...] = Field(default_factory=tuple)
-    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
-    next_action: str = ""
-    requires_human_gate: bool = False
-    host_stage_reopen_reason: str = ""
-    context_fingerprint: str = ""
-    agent_execution_envelope_id: str = ""
-    reasoning_patterns: tuple[str, ...] = Field(default_factory=tuple)
-    tool_intent_count: int = Field(default=0, ge=0)
-    resource_read_intent_count: int = Field(default=0, ge=0)
-
-class HostStageFrameworkStateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["netsec.host_stage_framework_state/1"] = "netsec.host_stage_framework_state/1"
-    engagement_id: str
-    run_id: str
-    state: HostPentestStageState
-    graph: AgentGraphSpec
-    node_tasks: tuple[HostStageNodeRuntimeTaskSummary, ...] = Field(default_factory=tuple)
-    recovery: HostRunRecoveryResponse
-    source_event_ids: tuple[str, ...] = Field(default_factory=tuple)
-    source_sha256: str = ""
-    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
-    warnings: tuple[str, ...] = Field(default_factory=tuple)
 
 class HostRunListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")

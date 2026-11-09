@@ -1180,14 +1180,6 @@ class AgentWorkerDaemon:
             engagement_id=engagement_id,
             tasks=tasks,
         )
-        # The persistent Host target loop is the sole Host execution path. Old
-        # stage-graph rows remain readable history, but the live poller must
-        # never claim or continue them.
-        tasks = tuple(
-            row
-            for row in _rows_of(tasks)
-            if not _is_retired_host_stage_task(row)
-        )
         if terminal_host_run_ids:
             tasks = tuple(
                 row
@@ -4094,17 +4086,6 @@ def _is_host_graph_runtime_task(task: dict[str, Any]) -> bool:
     # current node, but recognize the task kind itself so graph continuation
     # survives even if a report lost the node mirror.
     return bool(metadata.get("host_stage_run_agent") and str(task.get("host_run_id") or "").strip())
-
-
-def _is_retired_host_stage_task(task: dict[str, Any]) -> bool:
-    """True only for legacy Host-stage work; target-loop tasks remain active."""
-
-    metadata = _runtime_task_metadata(task)
-    if metadata.get("host_target_loop"):
-        return False
-    if metadata.get("host_stage_node") or metadata.get("host_stage_run_agent"):
-        return True
-    return str(task.get("task_id") or "").lower().startswith("host_stage.")
 
 
 def _is_global_graph_runtime_task(task: dict[str, Any]) -> bool:

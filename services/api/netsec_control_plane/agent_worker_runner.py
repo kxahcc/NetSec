@@ -86,8 +86,6 @@ from .host_target_worker import (
 )
 from .runner_tool_mixins import _Stage1PrioritisationToolMixin, _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CanaryToolMixin, _RunHistoryToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
 from .agent_task_contract import (
-    LEGACY_PHASE_MODEL_CALLS_KEY,
-    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
     TARGET_PHASE_MODEL_CALLS_KEY,
     TARGET_PHASE_UNCACHED_TOKENS_KEY,
     phase_usage_key,
@@ -164,7 +162,6 @@ from .runner_helpers import (
     _local_worker_artifact_run_id,
     _localized,
     _model_cache_status,
-    _node_blocked_tool_prefixes,
     _normalize_final_agent_response,
     _normalize_model_deferred_status,
     _parallel_tool_batch_eligible,
@@ -1252,34 +1249,6 @@ def _is_run_agent_task(task: dict[str, Any]) -> bool:
     return is_persistent_run_agent(task)
 
 
-def _apply_node_tool_preference(
-    tools: list[dict[str, Any]],
-    task: dict[str, Any],
-) -> list[dict[str, Any]]:
-    """Reorder a node's tool payload without removing anything from it.
-
-    A Host node's tool policy exists to steer attention, not to amputate
-    capability: a validation node should reach for its scanners, a coordination
-    node should not.  The previous implementation *filtered* the payload, so a
-    node's policy could render an entire tool class uncallable -- host runs then
-    executed the validation nodes ~40 times and never once invoked an injection
-    scanner.  Out-of-focus tools now sort last instead of disappearing.
-    """
-
-    deprioritized = _node_blocked_tool_prefixes(task)
-    if not deprioritized:
-        return tools
-
-    def _is_deprioritized(tool: dict[str, Any]) -> bool:
-        name = str((tool.get("function") or {}).get("name") or "")
-        return any(name.startswith(prefix) for prefix in deprioritized)
-
-    return [
-        *[tool for tool in tools if not _is_deprioritized(tool)],
-        *[tool for tool in tools if _is_deprioritized(tool)],
-    ]
-
-
 def _claim_tail_messages(
     task: dict[str, Any],
     dynamic_messages: list[dict[str, Any]],
@@ -1821,18 +1790,10 @@ def _assemble_claimed_task_messages_and_tools(
             duplicate_tool_names,
         )
     tools = deduped_tools
-    # Capability completeness: a node's tool policy steers attention (see
-    # _apply_node_tool_preference) and must never remove a tool from the payload.
-    # Anything the payload cap trims stays reachable via tool_search/tool_call.
+    # Capability completeness: no retired node vocabulary reorders the tool
+    # payload. Anything the payload cap trims stays reachable via
+    # tool_search/tool_call.
     stable_catalog = bool(config.stable_tool_catalog) or stable_tool_catalog_enabled()
-    if stable_catalog:
-        # Node-scoped reordering would change the tool bytes between nodes and
-        # blow the provider prefix cache the stable catalogue exists to protect.
-        # Relevance is expressed by the catalogue's required tiers, which are
-        # phase independent.
-        pass
-    else:
-        tools = _apply_node_tool_preference(tools, task)
     first_llm_turn = 1
     tool_schema_hash = _tool_schema_fingerprint(tools)
     recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
@@ -7518,8 +7479,6 @@ def _post_tool_loop_turn(
             "run_cumulative_tool_calls",
             TARGET_PHASE_MODEL_CALLS_KEY,
             TARGET_PHASE_UNCACHED_TOKENS_KEY,
-            LEGACY_PHASE_MODEL_CALLS_KEY,
-            LEGACY_PHASE_UNCACHED_TOKENS_KEY,
             "last_model_call_at",
             "tool_schema_hash",
         ):

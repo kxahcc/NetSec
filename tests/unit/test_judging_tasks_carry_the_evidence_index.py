@@ -29,10 +29,8 @@ for candidate in (ROOT / "services" / "api", ROOT / "services" / "agent-framewor
     if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
 
-from netsec_agent_framework.legacy_host_stage_graph import HostPentestStageState  # noqa: E402
 from netsec_control_plane.app import (  # noqa: E402
     _host_stage_recorded_evidence_ids,
-    _host_stage_runtime_task_specs,
     _runtime_task_input_evidence_context,
 )
 from netsec_control_plane.evidence_replay import (  # noqa: E402
@@ -139,24 +137,3 @@ def test_an_acceptance_backed_by_the_run_artifact_survives_the_replay() -> None:
     assert report["record_intact"] == 1, report
     assert report["record_missing"] == 0 and report["record_hash_missing"] == 0, report
     assert verified[0]["status"] == "accepted"
-
-
-def test_every_host_stage_task_carries_the_runs_evidence_ids() -> None:
-    """The task is the seam: without the ids on it, the resolver has nothing to resolve."""
-
-    specs = _host_stage_runtime_task_specs(
-        engagement_id="eng-1",
-        run_id="run-1",
-        state=HostPentestStageState(engagement_id="eng-1", host_run_id="run-1"),
-        root_task=None,
-        include_completed=True,
-        include_terminal_nodes=False,
-        reason="test",
-        input_evidence_refs=(EVIDENCE_ID,),
-    )
-
-    assert specs, "the host stage graph must materialize node tasks"
-    for spec in specs:
-        assert list(spec.metadata.get("input_evidence_refs") or ()) == [EVIDENCE_ID], spec.metadata.get(
-            "host_stage_node"
-        )

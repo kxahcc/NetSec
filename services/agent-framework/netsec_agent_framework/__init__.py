@@ -177,7 +177,6 @@ __all__ = [
     "default_human_interrupts",
     "default_state_lanes",
     "detect_agent_framework_stack",
-    "compile_host_pentest_langgraph",
     "build_netsec_dry_run_node_handlers",
     "build_service_node_handlers",
     "build_runtime_service_call",

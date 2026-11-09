@@ -72,7 +72,6 @@ from netsec_agent_framework import (
     canonical_context_fingerprint,
     canonical_graph_spec,
 )
-from netsec_agent_framework.legacy_host_stage_graph import HostPentestStageState
 
 from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as AgentFrameworkAdapterDependencyError
 
@@ -247,7 +246,6 @@ from .mission_identity import (
     graph_thread_id_for,
     host_mission_id,
     runtime_conversation_id,
-    stable_product_id,
     stage1_mission_id,
 )
 
@@ -359,7 +357,6 @@ from .app_models import (
     FlowStateStep,
     HandoffPreviewRequest,
     HostExecutionPlan,
-    HostStageFrameworkStateResponse,
     OperatorConversationTurn,
     OperatorIntakeHistoryResponse,
     QuotaStateResponse,
@@ -516,63 +513,35 @@ __all__ = [
     '_flow_steps',
     '_framework_web_assessment_id',
     '_host_agent_context_file_fingerprint',
-    '_host_interrupt_action_request',
     '_host_run_capability_probe_pass',
     '_host_run_context_fingerprint',
     '_host_run_context_sort_key',
     '_host_runs_signature',
     '_host_stage_accepted_evidence_judgement_refs',
     '_host_stage_attack_channels',
-    '_host_stage_autonomy_mode',
     '_host_stage_blockers',
-    '_host_stage_checkpoint_refs',
     '_host_stage_command_primitive_refs',
-    '_host_stage_context_payload',
     '_host_stage_evidence_judge_feedback',
-    '_host_stage_evidence_refs',
-    '_host_stage_failure_attribution_refs',
-    '_host_stage_finding_token',
     '_host_stage_has_web_attack_channels',
     '_host_stage_hypothesis_refs',
-    '_host_stage_interrupt_spec',
     '_host_stage_judge_blocker_for_level',
     '_host_stage_judge_repair_for_level',
-    '_host_stage_knowledge_refs',
     '_host_stage_l3_candidate_refs',
-    '_host_stage_latest_node_execution',
     '_host_stage_filter_poc_strategy_refs_for_channels',
     '_host_stage_next_action',
-    '_host_stage_node_dependencies',
-    '_host_stage_node_next_action',
-    '_host_stage_node_objective',
-    '_host_stage_node_priority',
-    '_host_stage_node_task_status',
-    '_host_stage_node_waits_for_runtime_start',
-    '_host_stage_pending_gates',
-    '_host_stage_phase',
     '_host_stage_refs_from_events',
     '_derive_web_existence_refs_from_tool_evidence',
     '_derive_web_access_refs_from_tool_evidence',
     '_derive_candidate_findings_from_web_surface',
     '_sync_host_runs_with_pool_state',
     '_host_stage_repair_actions',
-    '_host_stage_requires_explicit_runtime_start',
-    '_host_stage_resume_plan_refs',
-    '_host_stage_run_agent_blockers',
-    '_host_stage_run_agent_task_status',
-    '_host_stage_selected_resume_checkpoint',
-    '_host_stage_service_refs',
     '_host_stage_service_refs_from_tool_envelopes',
-    '_host_stage_skill_refs',
     '_host_stage_loaded_skill_names',
-    '_host_stage_status',
     '_host_stage_target_label',
-    '_host_stage_tool_loop_summary',
     '_host_stage_tool_result_resource_refs',
     '_host_stage_work_orders_from_events',
     '_host_stage_workbench_control_channels',
     '_host_stage_workbench_impact_channels',
-    '_host_stage_workbench_open_channels',
     '_interaction_public_host',
     '_json_object_slice',
     '_knowledge_bootstrap_cache',
@@ -7541,123 +7510,6 @@ def _write_json_file(path: Path, payload: dict[str, Any]) -> Path:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
     return path
 
-def _host_stage_context_payload(
-    response: HostStageFrameworkStateResponse,
-    *,
-    materialized_task_ids: tuple[str, ...] = (),
-    agent_context_fingerprint: str = "",
-) -> dict[str, Any]:
-    state = response.state
-    graph = response.graph
-    return {
-        "schema_version": "netsec.host_stage_framework_context/1",
-        "engagement_id": response.engagement_id,
-        "run_id": response.run_id,
-        "source_sha256": response.source_sha256,
-        "agent_context_fingerprint": agent_context_fingerprint,
-        "materialized_task_ids": list(_dedupe_preserve_order(materialized_task_ids)),
-        "state": {
-            "phase": state.phase,
-            "status": state.status,
-            "target": state.target,
-            "target_asset_id": state.target_asset_id,
-            "handoff_id": state.handoff_id,
-            "risk_mode": state.risk_mode,
-            "autonomy_mode": state.autonomy_mode,
-            "pending_gate_ids": list(state.pending_gate_ids),
-            "blockers": list(state.blockers),
-            "repair_actions": list(state.repair_actions),
-            "next_action": state.next_action,
-            "refs": {
-                "service_finding_refs": list(state.service_finding_refs[:16]),
-                "hypothesis_refs": list(state.hypothesis_refs[:16]),
-                "work_order_refs": list(state.work_order_refs[:16]),
-                "l3_candidate_refs": list(state.l3_candidate_refs[:16]),
-                "poc_strategy_refs": list(state.poc_strategy_refs[:16]),
-                "command_primitive_refs": list(state.command_primitive_refs[:16]),
-                "l4_control_refs": list(state.l4_control_refs[:16]),
-                "l5_impact_refs": list(state.l5_impact_refs[:16]),
-                "evidence_refs": list(state.evidence_refs[:24]),
-                "tool_result_envelope_refs": list(state.tool_result_envelope_refs[:24]),
-                "tool_result_resource_refs": list(state.tool_result_resource_refs[:24]),
-                "knowledge_refs": list(state.knowledge_refs[:16]),
-                "skill_refs": list(state.skill_refs[:16]),
-                "tool_manifest_hashes": list(state.tool_manifest_hashes[:8]),
-            },
-            "metrics": state.metrics,
-            "tool_result_envelope_summaries": [
-                item
-                for item in (
-                    state.metadata.get("tool_result_envelope_summaries")
-                    if isinstance(state.metadata.get("tool_result_envelope_summaries"), list)
-                    else []
-                )[:8]
-                if isinstance(item, dict)
-            ],
-        },
-        "graph": {
-            "graph_id": graph.graph_id,
-            "title": graph.title,
-            "entrypoint": graph.entrypoint,
-            "terminal_nodes": list(graph.terminal_nodes),
-            "nodes": [
-                {
-                    "node_id": node.node_id,
-                    "title": node.title,
-                    "kind": node.kind,
-                    "agent_role": node.agent_role,
-                    "owns_tools": node.owns_tools,
-                    "owns_attack_tools": node.owns_attack_tools,
-                    "netsec_service": node.netsec_service,
-                }
-                for node in graph.nodes
-            ],
-            "edges": [
-                {
-                    "source": edge.source,
-                    "target": edge.target,
-                    "condition": edge.condition,
-                    "gate": edge.gate,
-                }
-                for edge in graph.edges
-            ],
-            "human_interrupts": list(graph.human_interrupts),
-            "invariants": list(graph.invariants),
-        },
-        "runtime_node_tasks": [
-            {
-                "node_id": task.node_id,
-                "task_id": task.task_id,
-                "status": task.status,
-                "priority": task.priority,
-                "requires_human_gate": task.requires_human_gate,
-                "next_action": task.next_action,
-                "blockers": list(task.blockers[:8]),
-                "evidence_refs": list(task.evidence_refs[:16]),
-                "agent_execution_envelope_id": task.agent_execution_envelope_id,
-                "reasoning_patterns": list(task.reasoning_patterns[:8]),
-                "tool_intent_count": task.tool_intent_count,
-                "resource_read_intent_count": task.resource_read_intent_count,
-            }
-            for task in response.node_tasks
-        ],
-        "llm_usage": {
-            "role": "host_pentest",
-            "purpose": (
-                "Use this compact Host stage bridge to decide the next proof-loop move, load relevant Skills/Knowledge, "
-                "request exact artifacts when needed, and keep evidence-level state distinct."
-            ),
-            "planning_policy": (
-                "The LLM may choose tactics inside the approved target envelope; platform state, evidence refs, and explicit "
-                "operator gates decide durable transitions and high-risk execution."
-            ),
-            "tool_result_policy": (
-                "Use tool_result_envelope_summaries and tool_result_envelope_refs as the hot observation lane. "
-                "Use tool_result_resource_refs with resource_read head/tail/range/grep/jsonpath only when exact "
-                "target output, failure traceback, parser detail, or evidence judgement requires raw lines."
-            ),
-        },
-    }
 
 def _dedupe_strings(values: Iterable[str]) -> list[str]:
     return dedupe_strings(values, collapse_whitespace=True)
@@ -8632,17 +8484,6 @@ def _process_proposed_probe_spec_pass(
     )
     return added, event
 
-def _host_stage_evidence_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[EvidenceReference, ...]:
-    refs: dict[str, EvidenceReference] = {ref.evidence_id: ref for ref in host_run.handoff.evidence_refs}
-    for event in events:
-        if event.run_id not in {None, "", host_run.run_id}:
-            continue
-        for ref in event.evidence_refs:
-            refs[ref.evidence_id] = ref
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        for ref in _evidence_refs_from_payload(payload):
-            refs[ref.evidence_id] = ref
-    return tuple(sorted(refs.values(), key=lambda ref: (ref.observed_at, ref.evidence_id)))
 
 def _host_stage_work_orders_from_events(events: tuple[AgentEvent, ...]) -> tuple[dict[str, Any], ...]:
     """Collect L2-authored attack work orders persisted in tool-loop turns."""
@@ -9789,31 +9630,6 @@ def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceRefere
             continue
     return tuple(refs)
 
-def _host_stage_knowledge_refs(
-    host_run: HostRunRecord,
-    events: tuple[AgentEvent, ...],
-    recovery: HostRunRecoveryResponse,
-) -> tuple[str, ...]:
-    refs: list[str] = []
-    for item in (*recovery.session_index.loaded_knowledge, *recovery.session_index.recommended_knowledge):
-        if isinstance(item, dict):
-            refs.extend(_strings_from_any(item.get("source_id")))
-            refs.extend(_strings_from_any(item.get("knowledge_ref")))
-            refs.extend(_strings_from_any(item.get("id")))
-    for event in events:
-        if event.run_id not in {None, "", host_run.run_id}:
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        for key in ("knowledge_refs", "knowledge_source_ids", "source_ids", "artifact_refs"):
-            if key != "artifact_refs" or "knowledge" in event.event_type:
-                refs.extend(_strings_from_any(payload.get(key)))
-        if isinstance(payload.get("knowledge_hits"), list):
-            for hit in payload["knowledge_hits"]:
-                if isinstance(hit, dict):
-                    source = hit.get("source") if isinstance(hit.get("source"), dict) else {}
-                    refs.extend(_strings_from_any(source.get("source_id")))
-                    refs.extend(_strings_from_any(hit.get("source_id")))
-    return _dedupe_preserve_order(refs)
 
 def _skill_names_from_skill_load_calls(
     events: tuple[AgentEvent, ...],
@@ -10006,36 +9822,7 @@ def _evidence_stage_count(refs: Iterable[Any], stage: str) -> int:
     return total
 
 
-def _host_stage_skill_refs(
-    host_run: HostRunRecord,
-    events: tuple[AgentEvent, ...],
-    recovery: HostRunRecoveryResponse,
-) -> tuple[str, ...]:
-    refs: list[str] = list(host_run.handoff.skill_refs)
-    for item in (*recovery.session_index.loaded_skills, *recovery.session_index.recommended_skills):
-        if isinstance(item, dict):
-            refs.extend(_strings_from_any(item.get("name")))
-            refs.extend(_strings_from_any(item.get("skill_name")))
-            refs.extend(_strings_from_any(item.get("skill_ref")))
-    for event in events:
-        if event.run_id not in {None, "", host_run.run_id}:
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        for key in ("skill_refs", "skill_names", "artifact_refs"):
-            if key != "artifact_refs" or "skill" in event.event_type:
-                refs.extend(_strings_from_any(payload.get(key)))
-        skill = payload.get("skill")
-        if isinstance(skill, dict):
-            refs.extend(_strings_from_any(skill.get("name")))
-    return _dedupe_preserve_order(refs)
 
-def _host_stage_service_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
-    refs = [str(item.get("service_id") or item.get("id") or item) for item in host_run.handoff.service_findings]
-    refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("service_finding_refs", "service_refs", "l1_refs")))
-    refs.extend(_host_stage_service_refs_from_tool_envelopes(events, host_run.run_id))
-    if host_run.handoff.target.service:
-        refs.append(f"handoff-service:{host_run.handoff.target.service}:{host_run.handoff.target.port or 'any'}")
-    return _dedupe_preserve_order(refs)
 
 def _host_stage_service_refs_from_tool_envelopes(events: tuple[AgentEvent, ...], run_id: str) -> tuple[str, ...]:
     return _service_refs_from_tool_result_envelopes(_collect_tool_result_envelopes(events, host_run_id=run_id, limit=80))
@@ -10632,128 +10419,11 @@ def _sync_host_runs_with_pool_state(
 
 
 @lru_cache(maxsize=1)
-def _host_stage_graph_node_ids() -> frozenset[str]:
-    """The Host subgraph's real node ids (computed once).
-
-    Used to tell "a node ran" from "some task mentioned a name": r18 (2026-09-16)
-    measured a worker report whose ``metadata.host_stage_node`` was
-    ``host_pentest`` -- a *phase*, not a node -- which overwrote
-    ``latest_host_stage_node`` for the rest of the run.  The entrypoint resolver
-    then had no usable latest node and fell through to its terminal-node
-    fallback, so the run jumped from channel review straight to report recovery
-    and never executed existence/access/judge.
-    """
-
-    try:
-        from netsec_agent_framework.legacy_host_stage_graph import build_host_pentest_graph_spec
-
-        return frozenset(node.node_id for node in build_host_pentest_graph_spec().nodes)
-    except Exception:  # noqa: BLE001 - a missing framework must not change behaviour
-        return frozenset()
 
 
-def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[str, str]:
-    latest_node_id = ""
-    latest_status = ""
-    known_nodes = _host_stage_graph_node_ids()
-    for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if event.event_type in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}:
-            node_id = str(payload.get("node_id") or "").strip()
-            status = str(payload.get("status") or "").strip()
-        elif event.event_type == "agent_runtime.worker_reported":
-            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-            node_id = str(metadata.get("host_stage_node") or "").strip()
-            status = str(payload.get("status") or "").strip()
-            # A phase name ("host_pentest") is not a node: accepting it made the
-            # projection lose the last real node.
-            if node_id and known_nodes and node_id not in known_nodes:
-                continue
-        else:
-            continue
-        if node_id:
-            latest_node_id = node_id
-            latest_status = status
-    return latest_node_id, latest_status
 
 
-def _host_stage_node_records(events: tuple[AgentEvent, ...]) -> dict[str, dict[str, bool]]:
-    """Per Host node: was its lane dispatched, and did its agent work conclude?
 
-    The per-node runtime rows are projections, and the persistent run agent owns
-    the work, so a node's durable row is not updated by executing it.  Read the
-    two facts that *are* recorded instead of inferring them from a row status:
-
-    * ``dispatched`` -- a ``host_stage_node_executed`` / service-handler event
-      names this node, so the lane was handed to the agent worker;
-    * ``concluded`` -- a tool-loop turn for this node finished, or the lane
-      itself recorded a terminal status.
-
-    Measured on the fifth acceptance run: ``web_existence_validation`` and
-    ``web_access_validation`` both carried execution events and concluded turns,
-    while their rows said ``planned`` and were finally superseded as "not used on
-    this route".
-    """
-
-    records: dict[str, dict[str, bool]] = {}
-    known_nodes = _host_stage_graph_node_ids()
-
-    def _entry(node_id: str) -> dict[str, bool]:
-        return records.setdefault(node_id, {"dispatched": False, "concluded": False})
-
-    for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if not payload:
-            continue
-        node_id = ""
-        if event.event_type in {
-            "agent_runtime.host_stage_node_executed",
-            "agent_framework.service_handler_executed",
-        }:
-            node_id = str(payload.get("node_id") or "").strip()
-            if node_id:
-                entry = _entry(node_id)
-                entry["dispatched"] = True
-                if str(payload.get("status") or "").strip() in {"completed", "failed", "blocked"}:
-                    entry["concluded"] = True
-        elif event.event_type == "agent_runtime.tool_loop_turn_recorded":
-            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-            node_id = str(
-                metadata.get("host_stage_node") or payload.get("host_stage_node") or ""
-            ).strip()
-            if node_id and str(payload.get("status") or "").strip() == "completed":
-                _entry(node_id)["concluded"] = True
-        if node_id and known_nodes and node_id not in known_nodes:
-            # A phase name ("host_pentest") is not a node; the same guard the
-            # latest-node projection already carries.
-            records.pop(node_id, None)
-    return records
-
-def _host_stage_tool_loop_summary(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
-    turn_count = 0
-    projected_turn_count = 0
-    latest: dict[str, Any] = {}
-    for event in events:
-        if event.event_type != "agent_runtime.tool_loop_turn_recorded":
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-        turn_count += 1
-        if metadata.get("host_stage_projection"):
-            projected_turn_count += 1
-        latest = {
-            "latest_turn_id": str(payload.get("turn_id") or event.event_id),
-            "latest_task_id": str(payload.get("task_id") or ""),
-            "latest_node_id": str(metadata.get("host_stage_node") or payload.get("host_stage_node") or ""),
-            "latest_status": str(payload.get("status") or ""),
-            "latest_projection": bool(metadata.get("host_stage_projection")),
-        }
-    return {
-        "turn_count": turn_count,
-        "projected_turn_count": projected_turn_count,
-        "real_turn_count": max(turn_count - projected_turn_count, 0),
-        **latest,
-    }
 
 def _host_stage_command_primitive_refs(
     evidence_refs: tuple[EvidenceReference, ...],
@@ -10768,41 +10438,6 @@ def _host_stage_command_primitive_refs(
     refs.extend(_host_stage_refs_from_events(events, run_id, ("command_primitive_refs", "command_refs", "rce_refs")))
     return _dedupe_preserve_order(refs)
 
-def _host_stage_checkpoint_refs(
-    recovery: HostRunRecoveryResponse,
-    events: tuple[AgentEvent, ...],
-    run_id: str,
-) -> tuple[str, ...]:
-    refs: list[str] = []
-    if recovery.latest_checkpoint and recovery.latest_checkpoint.checkpoint_id:
-        refs.append(recovery.latest_checkpoint.checkpoint_id)
-    if recovery.flow.latest_checkpoint:
-        refs.append(recovery.flow.latest_checkpoint)
-    if recovery.session_index.latest_checkpoint:
-        refs.append(recovery.session_index.latest_checkpoint)
-    if recovery.session_index.source_checkpoint_id:
-        refs.append(recovery.session_index.source_checkpoint_id)
-    source_checkpoint_path = _recovery_session_source_checkpoint_path(recovery)
-    if source_checkpoint_path:
-        refs.append(source_checkpoint_path)
-    for checkpoint in recovery.checkpoint_summaries:
-        refs.append(checkpoint.checkpoint_id)
-        refs.append(checkpoint.checkpoint_path)
-    refs.extend(
-        _host_stage_refs_from_events(
-            events,
-            run_id,
-            ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids", "checkpoints"),
-        )
-    )
-    refs.extend(
-        _host_stage_refs_from_events(
-            events,
-            run_id,
-            ("latest_checkpoint", "checkpoint", "source_checkpoint_id", "source_checkpoint_path"),
-        )
-    )
-    return _dedupe_preserve_order(refs)
 
 def _recovery_session_source_checkpoint_path(recovery: HostRunRecoveryResponse) -> str:
     """Return a source checkpoint URI when the current recovery projection has one.
@@ -10823,88 +10458,8 @@ def _recovery_session_source_checkpoint_path(recovery: HostRunRecoveryResponse) 
                 return checkpoint.checkpoint_path
     return ""
 
-def _host_stage_resume_plan_refs(
-    recovery: HostRunRecoveryResponse,
-    events: tuple[AgentEvent, ...],
-    run_id: str,
-) -> tuple[str, ...]:
-    refs: list[str] = []
-    if recovery.flow.resume_ready or recovery.session_index.resume_ready:
-        source = (
-            recovery.session_index.source_checkpoint_id
-            or recovery.flow.latest_checkpoint
-            or (recovery.latest_checkpoint.checkpoint_id if recovery.latest_checkpoint else "")
-            or "latest"
-        )
-        refs.append(f"resume_plan:{run_id}:{_safe_task_part(source)}")
-    refs.extend(
-        _host_stage_refs_from_events(
-            events,
-            run_id,
-            ("resume_plan_refs", "resume_plans", "resume_refs", "prepared_resume_refs"),
-        )
-    )
-    for event in events:
-        if event.run_id not in {None, "", run_id}:
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if event.event_type == "host_run.resume_prepared":
-            checkpoint = str(payload.get("checkpoint") or "latest").strip()
-            refs.append(f"resume_plan:{run_id}:{_safe_task_part(checkpoint)}")
-        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-        refs.extend(_strings_from_any(metadata.get("resume_plan_refs")))
-    return _dedupe_preserve_order(refs)
 
-def _host_stage_failure_attribution_refs(
-    events: tuple[AgentEvent, ...],
-    run_id: str,
-) -> tuple[str, ...]:
-    refs: list[str] = []
-    for event in events:
-        if event.run_id not in {None, "", run_id}:
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        refs.extend(_strings_from_any(payload.get("failure_attribution_refs")))
-        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-        refs.extend(_strings_from_any(metadata.get("failure_attribution_refs")))
-        failure = payload.get("failure_attribution") if isinstance(payload.get("failure_attribution"), dict) else {}
-        category = str(failure.get("category") or metadata.get("failure_category") or "").strip()
-        blockers = _strings_from_any(failure.get("blockers")) or _strings_from_any(payload.get("blockers"))
-        if category or blockers:
-            seed = json.dumps(
-                {
-                    "event_id": event.event_id,
-                    "category": category,
-                    "blockers": blockers[:8],
-                    "status": payload.get("status") or "",
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-            refs.append(f"failure_attribution:{hashlib.sha256(seed.encode('utf-8')).hexdigest()[:16]}")
-    return _dedupe_preserve_order(refs)
 
-def _host_stage_selected_resume_checkpoint(
-    recovery: HostRunRecoveryResponse,
-    checkpoint_refs: tuple[str, ...],
-) -> str:
-    if recovery.latest_checkpoint and recovery.latest_checkpoint.checkpoint_id:
-        checkpoint = _durable_resume_checkpoint(recovery.latest_checkpoint.checkpoint_id)
-        if checkpoint:
-            return checkpoint
-    if recovery.session_index.source_checkpoint_id:
-        checkpoint = _durable_resume_checkpoint(recovery.session_index.source_checkpoint_id)
-        if checkpoint:
-            return checkpoint
-    if recovery.flow.latest_checkpoint:
-        checkpoint = _durable_resume_checkpoint(recovery.flow.latest_checkpoint)
-        if checkpoint:
-            return checkpoint
-    for ref in checkpoint_refs:
-        checkpoint = _durable_resume_checkpoint(ref)
-        if checkpoint:
-            return checkpoint
-    return ""
 
 
 def _durable_resume_checkpoint(value: Any) -> str:
@@ -10918,66 +10473,7 @@ def _durable_resume_checkpoint(value: Any) -> str:
     return text if text else ""
 
 
-def _host_stage_phase(
-    host_run: HostRunRecord,
-    recovery: HostRunRecoveryResponse,
-    evidence_refs: tuple[EvidenceReference, ...],
-    command_refs: tuple[str, ...],
-    l4_refs: tuple[str, ...],
-    l5_refs: tuple[str, ...],
-) -> str:
-    if host_run.status.value in {"failed", "cancelled"} and (
-        recovery.flow.resume_ready
-        or recovery.session_index.resume_ready
-        or recovery.flow.checkpoint_count > 0
-        or recovery.checkpoint_summaries
-    ):
-        return "host_checkpoint_resume"
-    latest = recovery.flow.latest_phase or recovery.session_index.latest_phase
-    if latest:
-        return str(latest)
-    if host_run.status.value in {
-        "succeeded",
-        "budget_exhausted",
-        "failed",
-        "cancelled",
-    }:
-        return "host_report_recovery"
-    if l5_refs:
-        return "l5_impact_validation"
-    if l4_refs:
-        return "l4_control_validation"
-    if command_refs:
-        return "command_primitive_verification"
-    if evidence_refs:
-        return "host_evidence_judge"
-    if host_run.execution_requested:
-        return (
-            "web_attack_channel_review"
-            if _host_stage_has_web_attack_channels(host_run)
-            else "l1_service_recheck"
-        )
-    return "host_context_bootstrap"
 
-def _host_stage_status(
-    host_run: HostRunRecord,
-    recovery: HostRunRecoveryResponse,
-) -> Literal["running", "waiting_user", "repairing", "completed", "blocked"]:
-    status = host_run.status.value
-    status_map = {
-        "running": "running",
-        "prepared": "waiting_user",
-        "queued": "waiting_user",
-        "succeeded": "completed",
-        "budget_exhausted": "blocked",
-        "failed": "blocked",
-        "cancelled": "blocked",
-    }
-    if status in status_map:
-        return status_map[status]
-    if recovery.flow.pending_actions:
-        return "repairing"
-    return "waiting_user"
 
 def _host_stage_blockers(
     host_run: HostRunRecord,
@@ -11080,31 +10576,7 @@ def _latest_pending_host_action_request(
         return None
     return max(candidates, key=lambda item: item[0])[1]
 
-def _host_stage_autonomy_mode(host_run: HostRunRecord) -> str:
-    if host_run.handoff.risk_mode.value == "open_mode":
-        return "lab_expansive"
-    if host_run.handoff.risk_mode.value == "manual_review":
-        return "balanced_verification"
-    return "bounded_exploration"
 
-def _host_stage_pending_gates(
-    host_run: HostRunRecord,
-    phase: str,
-    command_refs: tuple[str, ...],
-    l4_refs: tuple[str, ...],
-    l5_refs: tuple[str, ...],
-) -> tuple[str, ...]:
-    gates: list[str] = []
-    risk_mode = host_run.handoff.risk_mode.value
-    if phase in {"poc_strategy_selection", "host_high_risk_gate"} and not command_refs and risk_mode == "manual_review":
-        gates.append("host_high_risk_action")
-    if phase == "host_checkpoint_resume" and host_run.status.value in {"failed", "cancelled", "prepared"}:
-        gates.append("host_checkpoint_resume")
-    if risk_mode == "manual_review" and command_refs and not l4_refs:
-        gates.append("l4_control_validation")
-    if risk_mode == "manual_review" and l4_refs and not l5_refs:
-        gates.append("l5_impact_validation")
-    return _dedupe_preserve_order(gates)
 
 def _host_stage_repair_actions(
     host_run: HostRunRecord,
@@ -12163,10 +11635,6 @@ _HOST_STAGE_TARGET_RUNTIME_NODES = frozenset(
     }
 )
 
-def _host_stage_requires_explicit_runtime_start(state: HostPentestStageState) -> bool:
-    if bool(state.metadata.get("execution_requested")):
-        return False
-    return "host_runtime_start" in set(state.pending_gate_ids)
 
 def _safe_float(value: Any, *, default: float = 0.0) -> float:
     try:
@@ -12239,234 +11707,14 @@ def _validate_subagent_result_contract(
             )
     return errors
 
-def _host_stage_run_agent_blockers(
-    state: HostPentestStageState,
-    status: str,
-    current_node: str,
-) -> tuple[str, ...]:
-    """Blockers for the persistent run-agent task.
 
-    A parked run agent that is waiting for the explicit Host runtime start
-    must carry ``host_runtime_start_required`` so operators and the daemon can
-    see why it is not claimable yet.
-    """
-    if status == "waiting_user" and (
-        _host_stage_node_waits_for_runtime_start(state, current_node)
-        or "host_runtime_start_required" in {str(item) for item in state.blockers}
-    ):
-        return ("host_runtime_start_required",)
-    return ()
 
-def _host_stage_run_agent_task_status(
-    state: HostPentestStageState,
-    *,
-    approved_gate_ids: tuple[str, ...] = (),
-) -> Literal["ready", "waiting_user", "blocked", "completed", "running"]:
-    # Claimability of the persistent per-run run agent.  The run agent is
-    # ready only when LangGraph has released a worker-owned node; human-gate
-    # nodes and pending gates park it in waiting_user, and a terminal run
-    # completes it.  One task per run makes same-run serialization structural
-    # instead of scheduler policy.  Gates approved in the current decision are
-    # consumed immediately (the AR completion event is appended after the
-    # graph resume, so the in-request state still lists them as pending).
-    resolved = set(_strings_from_any(approved_gate_ids))
-    if "host_high_risk_action" in resolved:
-        resolved.add("high_risk_action")
-    pending = set(state.pending_gate_ids) - resolved
-    latest_node_status = str(state.metadata.get("latest_host_stage_node_status") or "").strip()
-    if state.status == "completed" and latest_node_status != "completed":
-        # A host run record can be completed by the global graph while the Host
-        # subgraph's current node is still waiting_worker/deferred.  The run
-        # agent must stay claimable until the actual node reports completed.
-        return "ready"
-    if state.status == "completed":
-        return "completed"
-    if state.status == "blocked":
-        return "blocked"
-    if state.status == "waiting_user" and pending:
-        return "waiting_user"
-    phase = state.phase or "host_context_bootstrap"
-    if phase in {"host_high_risk_gate", "host_checkpoint_resume"}:
-        if phase == "host_high_risk_gate" and state.risk_mode == "open_mode":
-            # open_mode auto-approves the high-risk Host action gate inside
-            # the node, so the run agent must remain claimable to execute it
-            # (otherwise a turn-cap release at the gate parks it forever).
-            phase_gate_approved = True
-        else:
-            phase_gate_approved = (
-                "host_high_risk_action" in resolved
-                if phase == "host_high_risk_gate"
-                else ("resume_or_fork" in resolved or "host_checkpoint_resume" in resolved)
-            )
-        if not phase_gate_approved:
-            return "waiting_user"
-    elif any(marker in pending for marker in ("host_high_risk_action", "resume_or_fork")):
-        return "waiting_user"
-    return "ready"
 
-def _host_stage_node_waits_for_runtime_start(state: HostPentestStageState, node_id: str) -> bool:
-    return _host_stage_requires_explicit_runtime_start(state) and node_id in _HOST_STAGE_TARGET_RUNTIME_NODES
 
-def _host_stage_node_task_status(
-    state: HostPentestStageState,
-    node_id: str,
-) -> Literal["planned", "ready", "waiting_user", "blocked", "completed"]:
-    """Return materialization state, never inferred execution success.
 
-    Stage 1 service and evidence references are valid Host context, but they
-    do not mean that a Host graph node has run.  Completion is owned by the
-    corresponding Worker report or LangGraph Human Gate.  The coordinator
-    explicitly promotes one planned node at a time when it reaches it.
-    """
 
-    if _host_stage_node_waits_for_runtime_start(state, node_id):
-        return "planned"
-    if node_id == "host_context_bootstrap":
-        return "ready"
-    return "planned"
 
-def _host_stage_node_objective(node_id: str, state: HostPentestStageState) -> str:
-    objectives = {
-        "host_context_bootstrap": "Load Host Agent context, tool manifest, Knowledge citations, approved Skills and handoff evidence before any tool action.",
-        "web_attack_channel_review": "Bind every handed-off web attack channel (candidate_findings) into a concrete validation work order before any tool execution.",
-        "web_existence_validation": "Validate each web attack channel's existence and reachability with bounded probes (nuclei-safe, ffuf, curl request pairs) and record response-delta evidence.",
-        "web_access_validation": "Validate authorization, sensitive-data, IDOR and injection conditions on existing web channels with authenticated/unauthenticated request pairs and browser-backed proof.",
-        "l1_service_recheck": "Reconfirm target-bound port/service facts and create service finding refs before vulnerability reasoning.",
-        "l2_hypothesis_generation": "Generate vulnerability hypotheses and ATT&CK/TTP work orders from observed services, Knowledge and Skills.",
-        "l3_safe_validation": "Run non-destructive or bounded validation and separate candidate/attempted/vulnerability evidence.",
-        "poc_strategy_selection": "Select mature tool, Metasploit module or custom PoC strategy with explicit evidence requirements and repair plan.",
-        "host_high_risk_gate": "Pause for operator-visible decision before exploit, RCE, Command Primitive, L4 or L5 actions.",
-        "command_primitive_verification": "Verify Command Primitive with callback/readback evidence bound to the selected target.",
-        "l4_control_validation": "Validate feedback-control only when risk mode and operator approval allow it.",
-        "l5_impact_validation": "Validate impact in open_mode or after the manual_review gate, with before/after evidence.",
-        "host_evidence_judge": "Judge evidence levels and route repair without conflating attempted output with success.",
-        "host_repair_reflection": "Attribute failed/deferred Host proof-loop progress and choose a repair, retry, downgrade or checkpoint fork path.",
-        "host_checkpoint_resume": "Prepare or review checkpoint-backed Host resume/fork state while preserving prior evidence and audit history.",
-        "host_report_recovery": "Summarize recovery, checkpoints, evidence and Skill distillation signal for this Host run.",
-    }
-    return f"{objectives.get(node_id, 'Continue Host stage node.')} Target: {state.target}."
 
-def _host_stage_node_dependencies(node_id: str) -> tuple[str, ...]:
-    dependencies = {
-        "web_attack_channel_review": ("host_context_bootstrap",),
-        "web_existence_validation": ("web_attack_channel_review",),
-        "web_access_validation": ("web_existence_validation",),
-        "l1_service_recheck": ("host_context_bootstrap",),
-        "l2_hypothesis_generation": ("l1_service_recheck",),
-        "l3_safe_validation": ("l2_hypothesis_generation",),
-        "poc_strategy_selection": ("l3_safe_validation",),
-        "host_high_risk_gate": ("poc_strategy_selection",),
-        "command_primitive_verification": ("host_high_risk_gate",),
-        "l4_control_validation": ("command_primitive_verification",),
-        "l5_impact_validation": ("l4_control_validation",),
-        "host_evidence_judge": ("l3_safe_validation", "command_primitive_verification"),
-        "host_repair_reflection": ("host_evidence_judge",),
-        "host_checkpoint_resume": ("host_repair_reflection",),
-        "host_report_recovery": ("host_evidence_judge", "host_checkpoint_resume"),
-    }
-    return dependencies.get(node_id, ())
-
-def _host_stage_node_priority(node_id: str, status: str) -> int:
-    base = {
-        "host_context_bootstrap": 92,
-        "web_attack_channel_review": 96,
-        "web_existence_validation": 95,
-        "web_access_validation": 94,
-        "l1_service_recheck": 90,
-        "l2_hypothesis_generation": 86,
-        "l3_safe_validation": 84,
-        "poc_strategy_selection": 82,
-        "host_high_risk_gate": 97,
-        "command_primitive_verification": 88,
-        "l4_control_validation": 78,
-        "l5_impact_validation": 74,
-        "host_evidence_judge": 80,
-        "host_repair_reflection": 79,
-        "host_checkpoint_resume": 83,
-        "host_report_recovery": 68,
-    }.get(node_id, 60)
-    if status == "waiting_user":
-        return min(100, base + 4)
-    if status == "planned":
-        return max(20, base - 25)
-    if status == "completed":
-        return max(10, base - 45)
-    return base
-
-def _host_stage_node_next_action(node_id: str, state: HostPentestStageState, status: str) -> str:
-    """The next step for one Host graph node, as a code the console phrases.
-
-    A node's step *is* the node: anyone who knows the node id can name it, and the console
-    already keeps that node -> words table (`apps/web/src/product/host-node-actions.ts`).  This
-    function used to keep a second table of English sentences for the same fact, which reached a
-    Chinese screen as raw English (ledger C.150 domain D1).  The two states that are not a node
-    keep codes of their own.
-    """
-
-    if _host_stage_node_waits_for_runtime_start(state, node_id):
-        return "await_host_runtime_start"
-    if status == "planned":
-        return "keep_node_planned_for_prerequisites"
-    return node_id
-
-def _host_stage_interrupt_spec(
-    *,
-    node_id: str,
-    state: HostPentestStageState,
-    approved_gate_ids: set[str],
-) -> dict[str, Any] | None:
-    gate_type = ""
-    reason = ""
-    options: tuple[str, ...] = ("approve", "reject", "cancel")
-    if node_id == "host_high_risk_gate" and (
-        "host_high_risk_action" in state.pending_gate_ids or state.risk_mode == "manual_review"
-    ):
-        gate_type = "high_risk_action"
-        reason = "Review the proposed exploit or command-primitive action before execution."
-        options = ("approve_once", "modify", "reject", "fork_before_action")
-    elif (
-        node_id == "l4_control_validation"
-        and state.risk_mode == "manual_review"
-        and not state.l4_control_refs
-    ):
-        gate_type = "l4_control_validation"
-        reason = "Review L4 feedback-control validation before execution."
-    elif (
-        node_id == "l5_impact_validation"
-        and state.risk_mode == "manual_review"
-        and not state.l5_impact_refs
-    ):
-        gate_type = "l5_impact_validation"
-        reason = "Review L5 impact validation and its before/after evidence objective."
-    elif node_id == "host_checkpoint_resume" and (
-        state.resume_plan_refs or "host_resume_or_fork" in state.pending_gate_ids
-    ):
-        gate_type = "resume_or_fork"
-        reason = "Choose whether to resume, retry, fork, or stop from the available Host checkpoint."
-        options = ("continue", "retry_node", "fork_from_checkpoint", "stop")
-    if not gate_type:
-        return None
-    aliases = {
-        gate_type,
-        node_id,
-        f"{state.host_run_id}:{gate_type}",
-        f"{state.host_run_id}:{node_id}",
-    }
-    if aliases.intersection(approved_gate_ids):
-        return None
-    return {
-        "schema_version": "netsec.host_action_request_interrupt/1",
-        "interrupt_id": stable_product_id("interrupt", state.graph_run_id, node_id, gate_type),
-        "node_id": node_id,
-        "gate_type": gate_type,
-        "mission_id": state.mission_id,
-        "conversation_id": state.conversation_id,
-        "graph_run_id": state.graph_run_id,
-        "host_run_id": state.host_run_id,
-        "risk": "high" if gate_type in {"high_risk_action", "l4_control_validation", "l5_impact_validation"} else "operator_gate",
-        "reason": reason,
-        "decision_options": list(options),
-    }
 
 def _approved_host_gate_ids_from_action_request(
     action_request: ActionRequest,
@@ -12537,66 +11785,6 @@ def _latest_completed_run_agent_next_action(
             return next_action
     return ""
 
-def _host_interrupt_action_request(
-    *,
-    engagement_id: str,
-    state: HostPentestStageState,
-    node_id: str,
-    interrupt_payload: dict[str, Any],
-    checkpoint_id: str,
-    graph_thread_id: str,
-    model_next_action: str = "",
-) -> ActionRequest:
-    gate_type = str(interrupt_payload.get("gate_type") or node_id)
-    interrupt_id = str(interrupt_payload.get("interrupt_id") or stable_product_id("interrupt", state.graph_run_id, node_id))
-    proposed_action = str(interrupt_payload.get("reason") or "Review the proposed Host graph transition.")
-    if gate_type == "high_risk_action":
-        proposal = model_next_action.strip() or state.next_action.strip()
-        evidence_refs = ", ".join(state.evidence_refs[:6])
-        proposed_action = (
-            f"Approve one bounded high-risk Host action for {state.target or 'the authorized target'}. "
-            f"Agent proposal: {proposal or 'continue the evidence-driven proof loop'}. "
-            f"Supporting evidence: {evidence_refs or 'none recorded'}. "
-            "Approval is single-use and remains inside the authorized scope."
-        )
-    return ActionRequest(
-        action_request_id=stable_product_id(
-            "action_request",
-            state.graph_run_id,
-            checkpoint_id,
-            interrupt_id,
-        ),
-        engagement_id=engagement_id,
-        mission_id=state.mission_id,
-        conversation_id=state.conversation_id,
-        graph_run_id=state.graph_run_id,
-        host_run_id=state.host_run_id,
-        gate_type=gate_type,
-        risk=str(interrupt_payload.get("risk") or "operator_gate"),
-        title={
-            "high_risk_action": "Review high-risk Host action",
-            "l4_control_validation": "Review L4 control validation",
-            "l5_impact_validation": "Review L5 impact validation",
-            "resume_or_fork": "Resume or fork Host checkpoint",
-        }.get(gate_type, "Review Host Agent action"),
-        proposed_action=proposed_action,
-        target=(
-            TargetBinding(asset_id=state.target_asset_id, url=state.target)
-            if state.target_asset_id or state.target
-            else None
-        ),
-        status=ActionRequestStatus.WAITING_USER,
-        resume_payload={
-            "graph_kind": "host",
-            "interrupt_id": interrupt_id,
-            "node_id": node_id,
-            "decision_options": list(interrupt_payload.get("decision_options") or ()),
-            "checkpoint_id": checkpoint_id,
-            "source_thread_id": graph_thread_id,
-            "source_checkpoint_namespace": "",
-            "host_run_id": state.host_run_id,
-        },
-    )
 
 def _stable_task_id(*parts: Any) -> str:
     raw = ".".join(_safe_task_part(str(part)) for part in parts if str(part or "").strip())
@@ -13063,14 +12251,6 @@ def _observed_index_roots(events: Iterable[Any]) -> list[str]:
                 roots.append(candidate)
     return roots
 
-def _host_stage_finding_token(value: str) -> str:
-    """Normalize a finding id (candidate:<target>-sqli-1c2cbb02 -> <target>-sqli)."""
-    t = str(value or "").strip().lower()
-    for prefix in ("candidate:", "finding:", "work_order:"):
-        if t.startswith(prefix):
-            t = t[len(prefix):]
-            break
-    return re.sub(r"-[0-9a-f]{6,}$", "", t)
 
 def _host_stage_workbench_channels_requiring(
     channels: Any,
@@ -13117,25 +12297,6 @@ def _host_stage_workbench_impact_channels(channels: Any) -> list[str]:
     return _host_stage_workbench_channels_requiring(channels, "requires_l5")
 
 
-def _host_stage_workbench_open_channels(channels: Any) -> list[str]:
-    return [
-        str(
-            ch.get("channel_id")
-            or ch.get("finding_id")
-            or ch.get("title")
-            or ch.get("url")
-            or ""
-        ).strip()
-        for ch in (channels if isinstance(channels, (list, tuple)) else ())
-        if isinstance(ch, dict)
-        and str(
-            ch.get("channel_id")
-            or ch.get("finding_id")
-            or ch.get("title")
-            or ch.get("url")
-            or ""
-        ).strip()
-    ]
 
 def _downgrade_action_parts(action: str) -> tuple[str, str]:
     """Split a model-declared downgrade repair action into (channel, reason).

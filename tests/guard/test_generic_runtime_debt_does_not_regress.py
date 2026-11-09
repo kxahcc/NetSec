@@ -157,22 +157,18 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     target_session = _source("services/api/netsec_control_plane/host_target_session.py")
     framework_api = _source("services/agent-framework/netsec_agent_framework/__init__.py")
 
-    assert "if not _is_retired_host_stage_task(row)" in daemon
+    assert "_is_retired_host_stage_task" not in daemon
     assert "completed_host_graph" not in daemon
     assert "_continue_idle_host_graph" not in daemon
     assert "_preclaim_sync_ready_host_run_agents" not in daemon
     assert "/agent-framework:run" not in daemon
     assert "/agent-framework:sync-run-agent" not in daemon
-    assert "legacy_host_stage_graph_retired" in app
     assert "_run_control_plane_host_graph_continuation" not in app
     assert "_worker_report_needs_host_graph_continuation" not in app
     assert "_run_host_stage_framework(" not in app
     assert "_sync_host_stage_run_agent" not in app
     assert "_materialize_host_stage_runtime_tasks" not in app
-    entrypoint_start = app.index("def _host_stage_run_entrypoint(")
-    entrypoint_body = app[entrypoint_start : entrypoint_start + 5000]
-    assert "legacy_host_stage_graph_retired" in entrypoint_body
-    assert "from netsec_agent_framework.legacy_host_stage_graph import" in app
+    assert "from netsec_agent_framework.legacy_host_stage_graph import" not in app
     assert "def _materialize_host_target_runtime_task(" in app
     assert '"source": "host_target_loop_bootstrap"' in app
     assert '"target_agent_task": True' in app
@@ -184,14 +180,14 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     assert "host_stage_node" not in target_materializer
     assert "HostPentestStageState" not in target_materializer
     assert not (ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "host_stage_graph.py").exists()
-    assert (ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "legacy_host_stage_graph.py").exists()
+    assert not (ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "legacy_host_stage_graph.py").exists()
     assert "HostPentestStageState" not in framework_api
     assert "build_host_pentest_graph_spec" not in framework_api
     assert "build_host_target_agent_loop_graph_spec().graph_id" in app
-    assert "legacy_host_stage_execution_retired" in route
     assert "_materialize_host_stage_runtime_tasks(" not in route
     assert "_run_host_stage_framework(" not in route
     assert "_sync_host_stage_run_agent(" not in route
+    assert "legacy_host_stage_graph" not in route
     assert '"host_stage_run_agent": True' not in bridge
     assert "Coordinate Host Pentest proof-loop" not in bridge
     assert 'if task.metadata.get("host_stage_run_agent")' not in runtime
@@ -200,7 +196,7 @@ def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     assert 'payload["host_stage_node"] = "host_evidence_judge"' not in target_session
     assert 'f"host_stage.{state.engagement_id}' not in target_session
     assert "host_target_task_id(" in target_session
-    assert "is_legacy_host_stage_task(task)" in runtime
+    assert "is_retired_execution_task(task)" in runtime
     assert "MAX_HOST_STAGE_NODE_LEASES" not in runtime
     assert "MAX_TARGET_PHASE_LEASES" in runtime
     assert "_WEB_BRANCH_NODES" not in runtime

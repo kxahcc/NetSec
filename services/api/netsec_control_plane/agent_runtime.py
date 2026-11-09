@@ -8,17 +8,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from netsec_v2_contracts import AgentEvent, resource_read_rule
 
 from .agent_task_contract import (
-    LEGACY_PHASE_MODEL_CALLS_KEY,
-    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
     TARGET_PHASE_MODEL_CALLS_KEY,
     TARGET_PHASE_UNCACHED_TOKENS_KEY,
+    is_retired_execution_task,
     is_target_agent_task,
-    is_legacy_host_stage_task,
     phase_lease_counts,
     phase_lease_counts_key,
     target_task_phase,
@@ -32,8 +30,6 @@ _RUN_AGENT_USAGE_METADATA_KEYS = (
     "run_cumulative_tool_calls",
     TARGET_PHASE_MODEL_CALLS_KEY,
     TARGET_PHASE_UNCACHED_TOKENS_KEY,
-    LEGACY_PHASE_MODEL_CALLS_KEY,
-    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
     "last_model_call_at",
     "tool_schema_hash",
 )
@@ -42,6 +38,28 @@ _RUN_AGENT_USAGE_METADATA_KEYS = (
 #: is deliberately generous for legitimate retries, but stops a broken contract
 #: from rebuilding a 20k-token context dozens of times on the same node.
 MAX_TARGET_PHASE_LEASES = 12
+_RETIRED_HOST_STAGE_METADATA_KEYS = frozenset(
+    {
+        "host_stage_node",
+        "host_stage_run_agent",
+        "host_stage_node_model_call_count",
+        "host_stage_node_uncached_tokens",
+        "host_stage_node_lease_counts",
+    }
+)
+_RETIRED_HOST_STAGE_SOURCES = frozenset({"host_stage_langgraph_materializer"})
+
+
+def _reject_retired_host_stage_metadata(metadata: Mapping[str, Any]) -> None:
+    present = sorted(_RETIRED_HOST_STAGE_METADATA_KEYS.intersection(metadata))
+    source = str(metadata.get("source") or "").strip()
+    if source in _RETIRED_HOST_STAGE_SOURCES:
+        present.append("source=host_stage_langgraph_materializer")
+    if present:
+        raise ValueError(
+            "retired Host-stage metadata is not accepted; use target_agent_task, "
+            f"target_phase and host_target_loop instead: {', '.join(present)}"
+        )
 
 #: The step a derived task reports when the flow has no recommendation of its own.  It is a code
 #: the console phrases, not a platform-written sentence (ledger C.150 domain D1); the model gets
@@ -331,6 +349,11 @@ class AgentRuntimeTaskCreateRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     enable_knowledge: bool = True
 
+    @model_validator(mode="after")
+    def _validate_metadata_contract(self) -> "AgentRuntimeTaskCreateRequest":
+        _reject_retired_host_stage_metadata(self.metadata)
+        return self
+
 
 class AgentRuntimeTaskUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -347,6 +370,11 @@ class AgentRuntimeTaskUpdateRequest(BaseModel):
     context_fingerprint: str = Field(default="", max_length=160)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_metadata_contract(self) -> "AgentRuntimeTaskUpdateRequest":
+        _reject_retired_host_stage_metadata(self.metadata)
+        return self
 
 
 class AgentRuntimeTaskLeaseRequest(BaseModel):
@@ -487,6 +515,11 @@ class AgentRuntimeWorkerReportRequest(BaseModel):
     release_lease: bool = True
     actor_id: str = Field(default="worker", min_length=1, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_metadata_contract(self) -> "AgentRuntimeWorkerReportRequest":
+        _reject_retired_host_stage_metadata(self.metadata)
+        return self
 
 
 class AgentRuntimeWorkerReportResponse(BaseModel):
@@ -1266,7 +1299,7 @@ def claimable_task_from_snapshot(
     task_by_id = {task.task_id: task for task in snapshot.tasks}
     skipped: list[str] = []
     for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
-        if is_legacy_host_stage_task(task):
+        if is_retired_execution_task(task):
             skipped.append(task.task_id)
             continue
         if task.session_id in paused_session_ids or task.session_id in archived_session_ids:
@@ -1375,7 +1408,7 @@ def claimable_task_for_scheduler_tick(
             active_by_role[task.agent_role] = active_by_role.get(task.agent_role, 0) + 1
     skipped: list[str] = []
     for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
-        if is_legacy_host_stage_task(task):
+        if is_retired_execution_task(task):
             skipped.append(task.task_id)
             continue
         if task.session_id in paused_session_ids:

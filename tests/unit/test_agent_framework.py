@@ -29,7 +29,6 @@ from netsec_agent_framework import (  # noqa: E402
     build_agent_context_assembly_chain,
     CONTEXT_SECTION_CONTRACT,
     validate_context_sections,
-    build_host_node_execution_envelope,
     build_host_target_agent_loop_graph_spec,
     canonical_graph_spec,
     build_runtime_service_result,
@@ -38,15 +37,6 @@ from netsec_agent_framework import (  # noqa: E402
     route_operator_intake,
 )
 from netsec_agent_framework import AgentGraphRunRequest, run_netsec_v2_graph  # noqa: E402
-from netsec_agent_framework.legacy_host_stage_graph import compile_host_pentest_langgraph  # noqa: E402
-from netsec_agent_framework.legacy_host_stage_graph import (  # noqa: E402
-    HostPentestStageState,
-    _route_after_command_primitive,
-    _route_after_host_evidence,
-    _route_after_l4,
-    build_host_pentest_graph_spec,
-    host_stage_state_to_langgraph_state,
-)
 from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     AgentFrameworkDependencyError,
     build_netsec_dry_run_node_handlers,
@@ -108,7 +98,6 @@ from netsec_v2_contracts import (  # noqa: E402
     AgentEvent,
     Asset,
     AssetStatus,
-    AssetType,
     CandidateFinding,
     ContractViolation,
     EvidenceReference,
@@ -116,12 +105,10 @@ from netsec_v2_contracts import (  # noqa: E402
     EvidenceType,
     HostRunRecord,
     HostRunStatus,
-    LayeredQuotas,
     PentestHandoff,
     PentestTarget,
     RunIsolation,
     TargetBinding,
-    ToolResultEnvelope,
     ActionRequest,
     WebServiceObservation,
     WebSurface,
@@ -413,10 +400,8 @@ def test_auto_resolve_candidate_assets_rejects_private_ip_leak() -> None:
 def test_stage1_validation_plans_and_correlations() -> None:
     from netsec_control_plane.app_helpers import (  # noqa: E402
         _build_stage1_correlations,
-        _validation_plan_for_finding,
         _with_validation_plans,
     )
-    from netsec_control_plane.store import WebAssessmentRecord
     from netsec_v2_contracts import (
         AssetRelation,
         CandidateFinding,
@@ -1492,54 +1477,9 @@ def test_terminal_host_run_cannot_be_replayed_by_graph_continuation(tmp_path: Pa
         },
     )
 
-    assert response.status_code == 410
-    assert "legacy_host_stage_execution_retired" in response.json()["detail"]
+    assert response.status_code == 405
+    assert response.json()["detail"] == "Method Not Allowed"
     assert len(store.list_events(engagement_id)) == event_count
-
-
-def test_host_stage_state_projection_reads_event_ledger_once(
-    tmp_path: Path,
-) -> None:
-    store = InMemoryControlPlaneStore()
-    client = TestClient(
-        create_app(
-            store=store,
-            host_run_executor=_FakeHostRunExecutor(),
-            model_config_store=_configured_recorded_model_store(tmp_path / "model"),
-            settings=ServerSettings(
-                host="127.0.0.1",
-                port=8000,
-                langgraph_checkpoint_uri=(
-                    f"sqlite:///{tmp_path / 'single-event-read.sqlite3'}"
-                ),
-            ),
-        )
-    )
-    engagement_id = "eng-host-state-single-read-1"
-    _, run_id = _prepare_host_stage_fixture(
-        client,
-        store,
-        engagement_id=engagement_id,
-    )
-    state_path = (
-        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state"
-    )
-    # Warm the runtime projection first.  This test owns the state-projection
-    # read budget; a cold runtime cache is a separate rebuild path.
-    warm = client.get(state_path)
-    assert warm.status_code == 200, warm.text
-    original_list_events = store.list_events
-    reads: list[str] = []
-
-    def _counted_list_events(requested_engagement_id: str):
-        reads.append(requested_engagement_id)
-        return original_list_events(requested_engagement_id)
-
-    store.list_events = _counted_list_events  # type: ignore[method-assign]
-    response = client.get(state_path)
-
-    assert response.status_code == 200, response.text
-    assert reads == [engagement_id]
 
 
 def test_host_stage_evidence_selection_is_run_and_asset_scoped() -> None:
@@ -1595,36 +1535,6 @@ def test_host_stage_evidence_selection_is_run_and_asset_scoped() -> None:
     assert "ev-other-asset-1" not in selected
 
 
-def test_host_stage_framework_state_consumes_asm_hypotheses() -> None:
-    store = InMemoryControlPlaneStore()
-    client = TestClient(create_app(store=store))
-    engagement_id = "eng-host-asm-hypothesis-1"
-    _asset_id, run_id = _prepare_host_stage_fixture(
-        client,
-        store,
-        engagement_id=engagement_id,
-    )
-
-    response = client.get(
-        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state"
-    )
-
-    assert response.status_code == 200, response.text
-    state = response.json()["state"]
-    assert any(
-        str(ref).startswith("asm-hyp-finding-")
-        for ref in state["hypothesis_refs"]
-    )
-    assert not any(
-        str(item.get("hypothesis_id") or "").startswith("asm-hyp-finding-")
-        for item in state["attack_channels"]
-    )
-    assert state["metadata"]["requires_poc_strategy"] is False
-    assert state["metadata"]["requires_command_primitive"] is False
-    assert state["metadata"]["requires_l4"] is False
-    assert state["metadata"]["requires_l5"] is False
-
-
 def _approve_host_runtime_start_gate(
     client: TestClient,
     *,
@@ -1651,121 +1561,6 @@ def _approve_host_runtime_start_gate(
     assert approved.json()["execution_error"] == ""
     assert approved.json()["action_request"]["status"] == "completed"
     return approved.json()
-
-
-def _ensure_host_runtime_started_for_replay(
-    client: TestClient,
-    *,
-    engagement_id: str,
-    run_id: str,
-) -> None:
-    host_runs = client.get(f"/engagements/{engagement_id}/host-runs").json()["host_runs"]
-    host_run = next(item for item in host_runs if item["run_id"] == run_id)
-    if host_run.get("execution_requested") or host_run.get("status") == "running":
-        return
-    _approve_host_runtime_start_gate(client, engagement_id=engagement_id)
-
-
-def _host_stage_task_execution_id(
-    client: TestClient,
-    *,
-    engagement_id: str,
-    run_id: str,
-    node_id: str,
-    reason: str,
-) -> tuple[dict, str]:
-    materialized = client.post(
-        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:materialize",
-        json={"actor_id": "operator", "reason": reason},
-    )
-    assert materialized.status_code == 200
-    task = next(
-        task
-        for task in materialized.json()["snapshot"]["tasks"]
-        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_node") == node_id
-    )
-    envelope_response = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/execution-envelope")
-    assert envelope_response.status_code == 200
-    return task, envelope_response.json()["execution_envelope"]["execution_id"]
-
-
-def _materialize_isolated_host_stage_task(
-    client: TestClient,
-    *,
-    engagement_id: str,
-    run_id: str,
-    node_id: str,
-    reason: str,
-    input_evidence_refs: list[str] | None = None,
-) -> dict:
-    # 1.3A: host-stage node tasks are UI projections; execution is owned by
-    # the persistent run-agent task.  Replay isolates one node by pointing the
-    # run agent at it (as the graph advance would) and claiming the run agent.
-    materialized = client.post(
-        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:materialize",
-        json={"actor_id": "operator", "reason": reason, "include_terminal_nodes": True},
-    )
-    assert materialized.status_code == 200
-    host_run_tasks = [
-        task
-        for task in materialized.json()["snapshot"]["tasks"]
-        if task["host_run_id"] == run_id
-    ]
-    run_agent = next(
-        (task for task in host_run_tasks if (task.get("metadata") or {}).get("host_stage_run_agent")),
-        None,
-    )
-    if run_agent is None:
-        # Replay fixtures do not run the Stage 1 graph that creates the
-        # bridge coordinator, so create the run-agent task directly, exactly
-        # as the bridge would (host_stage_run_agent + agent_worker owner).
-        reference = host_run_tasks[0] if host_run_tasks else {}
-        created = client.post(
-            f"/engagements/{engagement_id}/agent-runtime/tasks",
-            json={
-                "agent_role": "host_pentest",
-                "worker_kind": "host_pentest",
-                "title": "Coordinate Host Pentest proof-loop",
-                "objective": "Drive Stage 2 Host Pentest as one persistent run agent across LangGraph checkpoints.",
-                "host_run_id": run_id,
-                "phase": node_id,
-                "status": "ready",
-                "priority": 92,
-                "target_asset_ids": list(reference.get("target_asset_ids") or ()),
-                "metadata": {
-                    "coordination_only": True,
-                    "host_stage_run_agent": True,
-                    "execution_owner": "agent_worker",
-                    "host_stage_node": node_id,
-                    "requires_explicit_host_runtime_start": False,
-                },
-            },
-        )
-        assert created.status_code == 200, created.text
-        run_agent = created.json()["task"]
-    target_status = (
-        "waiting_user"
-        if node_id in {"host_high_risk_gate", "host_checkpoint_resume"}
-        else "ready"
-    )
-    updated = client.post(
-        f"/engagements/{engagement_id}/agent-runtime/tasks/{run_agent['task_id']}:update",
-        json={
-            "actor_id": "recorded_replay_fixture",
-            "status": target_status,
-            "blockers": [] if target_status == "ready" else ["operator_gate"],
-            "summary": f"Recorded replay fixture points the run agent at {node_id}.",
-            "metadata": {
-                "host_stage_node": node_id,
-                "host_stage_run_agent": True,
-                "execution_owner": "agent_worker",
-                "recorded_replay_isolated_node": node_id,
-                "input_evidence_refs": list(input_evidence_refs or []),
-            },
-        },
-    )
-    assert updated.status_code == 200, updated.text
-    return run_agent
 
 
 def _write_agent_worker_test_config(tmp_path: Path, *, name: str) -> Path:
@@ -2192,220 +1987,6 @@ def test_global_state_maps_to_langgraph_state_without_losing_agent_controls() ->
     assert restored.current_phase == "host_pentest"
     assert restored.active_worker_ids == ("host_pentest",)
     assert restored.metadata["langgraph_visited_nodes"] == ["operator_intake", "host_pentest"]
-
-
-def test_host_stage_state_maps_to_langgraph_and_host_subgraph_compiles_or_reports_missing_dependency() -> None:
-    state = HostPentestStageState(
-        engagement_id="eng-1",
-        host_run_id="host-run-1",
-        handoff_id="handoff-1",
-        target_asset_id="asset-1",
-        target="www.example.test",
-        risk_mode="manual_review",
-        hypothesis_refs=("hypothesis:activemq",),
-        evidence_refs=("ev-1",),
-        skill_refs=("web-safe-recon",),
-        tool_manifest_hashes=("manifest-hash-1",),
-    )
-
-    graph_state = host_stage_state_to_langgraph_state(state)
-
-    assert graph_state["host_run_id"] == "host-run-1"
-    assert graph_state["hypothesis_refs"] == ["hypothesis:activemq"]
-    assert graph_state["tool_manifest_hashes"] == ["manifest-hash-1"]
-    try:
-        graph = compile_host_pentest_langgraph()
-    except AgentFrameworkDependencyError as exc:
-        assert "LangGraph is not installed" in str(exc)
-        return
-    result = graph.invoke(
-        {
-            "engagement_id": "eng-1",
-            "host_run_id": "host-run-1",
-            "risk_mode": "safe_mode",
-            "hypothesis_refs": ["hypothesis:activemq"],
-            "evidence_refs": ["ev-1"],
-        }
-    )
-    assert "visited_nodes" in result
-
-
-def test_host_stage_routes_command_l4_l5_repair_actions() -> None:
-    assert _route_after_command_primitive(
-        {"risk_mode": "manual_review", "command_primitive_refs": ["command_primitive:verified"]}
-    ) == "command_primitive_verified_and_l4_enabled"
-    assert _route_after_command_primitive(
-        {"risk_mode": "safe_mode", "command_primitive_refs": ["command_primitive:verified"]}
-    ) == "command_primitive_missing_or_l4_disabled"
-    assert _route_after_command_primitive(
-        {
-            "risk_mode": "manual_review",
-            "command_primitive_refs": ["command_primitive:verified"],
-            "metadata": {"requires_l4": False},
-        }
-    ) == "command_primitive_evidence_only_terminal"
-    assert _route_after_l4(
-        {"risk_mode": "open_mode", "l4_control_refs": ["l4_control:verified"]}
-    ) == "l4_verified_and_l5_enabled"
-    assert _route_after_l4(
-        {"risk_mode": "manual_review", "l4_control_refs": ["l4_control:verified"]}
-    ) == "l4_verified_and_l5_enabled"
-    assert _route_after_l4(
-        {
-            "risk_mode": "open_mode",
-            "l4_control_refs": ["l4_control:verified"],
-            "metadata": {"requires_l5": False},
-        }
-    ) == "l4_evidence_only_terminal"
-    # Advisory repair notes alone must not loop the run back into repair;
-    # only unresolved blockers or judge-authored attribution send it back.
-    assert _route_after_host_evidence({"repair_actions": ["repair_command_primitive"]}) == "evidence_accepted_or_blocked"
-    assert _route_after_host_evidence(
-        {"repair_actions": ["repair_command_primitive"], "blockers": ["repair_command_primitive_required"]}
-    ) == "repair_command_primitive"
-    assert _route_after_host_evidence(
-        {"repair_actions": ["repair_l4_control"], "blockers": ["repair_l4_control_required"]}
-    ) == "repair_l4_control"
-    assert _route_after_host_evidence(
-        {"repair_actions": ["repair_l5_impact"], "blockers": ["repair_l5_impact_required"]}
-    ) == "repair_l5_impact"
-
-
-def test_host_node_execution_envelope_models_react_tool_loop_and_deferred_resources() -> None:
-    graph = build_host_pentest_graph_spec()
-    node = next(item for item in graph.nodes if item.node_id == "command_primitive_verification")
-    state = HostPentestStageState(
-        engagement_id="eng-host-envelope-1",
-        host_run_id="host-envelope-1",
-        handoff_id="handoff-envelope-1",
-        target_asset_id="asset-envelope-1",
-        target="10.10.10.5:8080/http",
-        risk_mode="manual_review",
-        hypothesis_refs=("hypothesis:web-rce",),
-        poc_strategy_refs=("poc_strategy:web-rce",),
-        evidence_refs=("ev-l3-1",),
-        tool_result_envelope_refs=("toolenv-1",),
-        tool_result_resource_refs=("artifacts/runs/host-envelope-1/evidence/poc.stdout.txt",),
-        metadata={
-            "context_fingerprint": "ctx-host-envelope-1",
-            "tool_result_envelope_summaries": [
-                {"envelope_id": "toolenv-old", "freshness": "superseded"},
-            ],
-        },
-    )
-
-    envelope = build_host_node_execution_envelope(
-        node=node,
-        state=state,
-        objective="verify command primitive from current PoC strategy",
-        context_plan_summary={
-            "tool_preflight": {
-                "bootstrap_tool_ids": ["tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"],
-                "native_callable_tool_ids": ["metasploit_run_module", "kali_bash_exec"],
-                "gated_tool_ids": ["metasploit_run_module"],
-            },
-            "llm_contract": {"context_budget_tokens": 32000, "retrieval_budget_tokens": 4000},
-        },
-        framework_context_assembly_summary={
-            "available": True,
-            "system_prompt_preview": "system prompt",
-            "task_prompt_preview": "task prompt",
-        },
-    )
-
-    assert envelope.schema_version == "netsec.agent_node_execution_envelope/1"
-    assert "react" in envelope.reasoning_patterns
-    assert "evidence_judge_feedback" in envelope.reasoning_patterns
-    assert any(intent.tool_id == "resource_read" and intent.required for intent in envelope.tool_intents)
-    assert any(intent.tool_id == "metasploit_run_module" and intent.requires_human_gate for intent in envelope.tool_intents)
-    assert envelope.resource_read_plan[0].uri == "netsec://tool-result-envelope/toolenv-old"
-    assert any(intent.mode == "grep" for intent in envelope.resource_read_plan)
-    assert envelope.judge_policy["enabled"] is True
-    assert any(output.refs_field == "command_primitive_refs" for output in envelope.expected_outputs)
-    assert envelope.context_refs["state_refs"]["stale_or_superseded_tool_result_refs"] == ["toolenv-old"]
-
-
-def test_host_node_context_refs_are_sliced_by_node_contract() -> None:
-    graph = build_host_pentest_graph_spec()
-    node = next(item for item in graph.nodes if item.node_id == "l4_control_validation")
-    state = HostPentestStageState(
-        engagement_id="eng-host-context-slice-1",
-        host_run_id="host-context-slice-1",
-        target="http://target.test/",
-        attack_channels=({"channel_id": "channel-1", "category": "sqli"},),
-        hypothesis_refs=("hypothesis:old",),
-        work_order_refs=("work_order:sqli",),
-        l3_candidate_refs=("l3_candidate:sqli",),
-        poc_strategy_refs=("poc_strategy:sqli",),
-        command_primitive_refs=("command_primitive:sqli",),
-        l4_control_refs=("l4_control:none",),
-        evidence_refs=("ev-command",),
-    )
-    envelope = build_host_node_execution_envelope(node=node, state=state)
-    state_refs = envelope.context_refs["state_refs"]
-    assert state_refs["command_primitive_refs"] == ["command_primitive:sqli"]
-    assert state_refs["poc_strategy_refs"] == ["poc_strategy:sqli"]
-    assert "hypothesis_refs" not in state_refs
-    assert "l3_candidate_refs" not in state_refs
-    assert envelope.context_refs["attack_channels"] == ()
-    assert "hypothesis:old" not in envelope.task_prompt
-    assert "command_primitive:sqli" in envelope.task_prompt
-
-
-def test_host_node_state_ref_order_is_deterministic() -> None:
-    from netsec_agent_framework.agent_execution import (
-        _HOST_NODE_BASE_REF_FIELDS,
-        _host_node_state_ref_fields,
-    )
-
-    fields = _host_node_state_ref_fields("l4_control_validation")
-    assert isinstance(fields, tuple)
-    assert fields[: len(_HOST_NODE_BASE_REF_FIELDS)] == _HOST_NODE_BASE_REF_FIELDS
-    assert fields == (
-        *_HOST_NODE_BASE_REF_FIELDS,
-        "work_order_refs",
-        "poc_strategy_refs",
-        "command_primitive_refs",
-        "l4_control_refs",
-    )
-
-
-def test_host_node_execution_envelope_carries_recorded_evidence_for_replay() -> None:
-    graph = build_host_pentest_graph_spec()
-    node = next(item for item in graph.nodes if item.node_id == "host_evidence_judge")
-    state = HostPentestStageState(
-        engagement_id="eng-host-evidence-context-1",
-        host_run_id="host-evidence-context-1",
-        target="http://target.test/",
-        evidence_refs=("ev-host-readback-1",),
-        tool_result_resource_refs=("artifacts/state-resource.txt",),
-    )
-    artifact_uri = "artifacts/runs/host-evidence-context-1/evidence/readback.txt"
-    envelope = build_host_node_execution_envelope(
-        node=node,
-        state=state,
-        objective="Judge recorded evidence",
-        task_metadata={
-            "input_evidence_refs": ["ev-host-readback-1"],
-            "input_evidence_records": [
-                {
-                    "evidence_id": "ev-host-readback-1",
-                    "stage": "host_pentest",
-                    "evidence_type": "readback",
-                    "artifact_uri": artifact_uri,
-                    "artifact_hash": "sha256:test",
-                    "target_binding": {"asset_id": "asset-1", "run_id": "host-evidence-context-1"},
-                }
-            ],
-        },
-    )
-
-    assert envelope.context_refs["extra_context"]["input_evidence_refs"] == ["ev-host-readback-1"]
-    record = envelope.context_refs["extra_context"]["input_evidence_records"][0]
-    assert record["evidence_id"] == "ev-host-readback-1"
-    assert record["artifact_hash"] == "sha256:test"
-    assert envelope.resource_read_plan[0].uri == artifact_uri
-    assert any(intent.uri == "artifacts/state-resource.txt" for intent in envelope.resource_read_plan)
 
 
 def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None:
@@ -2879,23 +2460,6 @@ def test_contract_retry_plan_requeues_structured_output_invalid() -> None:
     assert plan["total_turns_consumed"] == 2
     assert "asset_discoveries_contract_missing" in plan["missing_contract_hint"]
     assert "automatically" in plan["summary"]
-
-
-def test_web_validation_nodes_prefer_the_recorded_auth_session() -> None:
-    from netsec_control_plane.runner_helpers import _node_tool_discipline
-
-    existence = _node_tool_discipline(
-        {"metadata": {"host_stage_node": "web_existence_validation"}}
-    )
-    access = _node_tool_discipline(
-        {"metadata": {"host_stage_node": "web_access_validation"}}
-    )
-
-    assert "credential_candidate_query" in existence
-    assert "web_login_form" in existence
-    assert "cookie jar" in existence
-    assert "browser_session_list" in access
-    assert "authenticated module" in access
 
 
 def test_contract_retry_plan_escalates_after_max_attempts_or_turn_budget() -> None:
@@ -3376,8 +2940,7 @@ def test_control_plane_exposes_agent_framework_overview() -> None:
     assert host_graph_response.status_code == 200
     assert host_graph_response.json()["graph_id"] == "netsec-v2-host-target-agent-loop"
     retired_host_graph = client.get("/agent-framework/host-graph")
-    assert retired_host_graph.status_code == 410
-    assert "legacy_host_stage_graph_retired" in retired_host_graph.text
+    assert retired_host_graph.status_code == 404
 
     graph_response = client.post(
         "/agent-framework/graph:dry-run",
@@ -4038,25 +3601,22 @@ def test_host_stage_framework_state_materializes_one_target_agent_task() -> None
     run_id = prepared.json()["host_runs"][0]["run_id"]
 
     openapi_paths = client.get("/openapi.json").json()["paths"]
-    legacy_materialize = openapi_paths[
+    assert (
         "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:materialize"
-    ]["post"]
-    assert legacy_materialize["deprecated"] is True
-    assert "requestBody" not in legacy_materialize
-    legacy_sync = openapi_paths[
+        not in openapi_paths
+    )
+    assert (
         "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:sync-run-agent"
-    ]["post"]
-    assert legacy_sync["deprecated"] is True
-    assert "requestBody" not in legacy_sync
-    legacy_run = openapi_paths[
+        not in openapi_paths
+    )
+    assert (
         "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run"
-    ]["post"]
-    assert legacy_run["deprecated"] is True
-    assert "requestBody" not in legacy_run
+        not in openapi_paths
+    )
 
     retired_state = client.get(f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework/state")
-    assert retired_state.status_code == 410
-    assert "legacy_host_stage_state_retired" in retired_state.text
+    assert retired_state.status_code == 404
+    assert retired_state.json()["detail"] == "Not Found"
     loop_state = client.get(
         f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/target-loop/state"
     ).json()
@@ -4141,14 +3701,14 @@ def test_host_stage_framework_state_materializes_one_target_agent_task() -> None
         f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework:materialize",
         json={"actor_id": "operator", "reason": "must not revive the Host stage materializer"},
     )
-    assert retired_execution.status_code == 410
-    assert "legacy_host_stage_execution_retired" in retired_execution.json()["detail"]
+    assert retired_execution.status_code == 405
+    assert retired_execution.json()["detail"] == "Method Not Allowed"
     retired_sync = client.post(
         f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework:sync-run-agent",
         json={"actor_id": "embedded_agent_worker", "reason": "must not revive the Host stage sync"},
     )
-    assert retired_sync.status_code == 410
-    assert "legacy_host_stage_execution_retired" in retired_sync.json()["detail"]
+    assert retired_sync.status_code == 405
+    assert retired_sync.json()["detail"] == "Method Not Allowed"
     assert len(store.list_events("eng-host-stage-materialize-1")) == event_count
 
 def test_host_stage_framework_continuation_does_not_bypass_runtime_start_gate(tmp_path: Path) -> None:
@@ -4192,8 +3752,8 @@ def test_host_stage_framework_continuation_does_not_bypass_runtime_start_gate(tm
         },
     )
 
-    assert response.status_code == 410
-    assert "legacy_host_stage_execution_retired" in response.json()["detail"]
+    assert response.status_code == 405
+    assert response.json()["detail"] == "Method Not Allowed"
     host_run = store.get_host_run("eng-host-stage-start-gate-1", run_id)
     assert host_run.status is HostRunStatus.PREPARED
     assert host_run.execution_requested is False
@@ -4400,8 +3960,8 @@ def test_host_stage_framework_run_releases_worker_node_without_projecting_placeh
         f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework:materialize",
         json={"actor_id": "operator", "reason": "must not revive the Host stage materializer"},
     )
-    assert retired_materialize.status_code == 410
-    assert "legacy_host_stage_execution_retired" in retired_materialize.json()["detail"]
+    assert retired_materialize.status_code == 405
+    assert retired_materialize.json()["detail"] == "Method Not Allowed"
     assert len(store.list_events("eng-host-stage-run-1")) == event_count_after_start
 
     events = client.get("/engagements/eng-host-stage-run-1/events").json()["events"][event_count_before_start:]
@@ -4416,7 +3976,7 @@ def test_host_stage_framework_run_releases_worker_node_without_projecting_placeh
         and task["metadata"].get("source") == "host_stage_langgraph_materializer"
     )
     retired_state = client.get(f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework/state")
-    assert retired_state.status_code == 410
+    assert retired_state.status_code == 404
     refreshed_state = client.get(
         f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/target-loop/state"
     ).json()["state"]
@@ -4984,8 +4544,8 @@ def test_legacy_host_l4_graph_cannot_be_reactivated(
             "reason": "unit test create durable Host L4 interrupt",
         },
     )
-    assert interrupted.status_code == 410, interrupted.text
-    assert "legacy_host_stage_execution_retired" in interrupted.json()["detail"]
+    assert interrupted.status_code == 405, interrupted.text
+    assert interrupted.json()["detail"] == "Method Not Allowed"
     return
     assert interrupted.json()["status"] == "interrupted"
     assert interrupted.json()["node_executions"][0]["node_id"] == "l4_control_validation"
@@ -5171,8 +4731,8 @@ def test_legacy_host_l2_tasks_cannot_be_materialized() -> None:
         f"/engagements/eng-host-l2-progress-1/host-runs/{run_id}/agent-framework:materialize",
         json={"actor_id": "operator", "reason": "unit test Host L2 tool-loop progress materialize"},
     )
-    assert materialized.status_code == 410
-    assert "legacy_host_stage_execution_retired" in materialized.json()["detail"]
+    assert materialized.status_code == 405
+    assert materialized.json()["detail"] == "Method Not Allowed"
     return
     l2_task = next(
         task
@@ -5442,9 +5002,8 @@ def test_legacy_checkpoint_resume_graph_cannot_execute(tmp_path: Path) -> None:
     store.update_host_run(failed, actor="operator")
 
     state = client.get(f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state")
-    assert state.status_code == 200
-    assert state.json()["state"]["phase"] == "host_checkpoint_resume"
-    assert latest_checkpoint["checkpoint_id"] in state.json()["state"]["checkpoint_refs"]
+    assert state.status_code == 404
+    assert state.json()["detail"] == "Not Found"
 
     run = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",
@@ -5457,8 +5016,8 @@ def test_legacy_checkpoint_resume_graph_cannot_execute(tmp_path: Path) -> None:
         },
     )
 
-    assert run.status_code == 410
-    assert "legacy_host_stage_execution_retired" in run.json()["detail"]
+    assert run.status_code == 405
+    assert run.json()["detail"] == "Method Not Allowed"
     return
     payload = run.json()
     if not detect_agent_framework_stack().ready:
