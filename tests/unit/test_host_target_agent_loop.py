@@ -1992,6 +1992,52 @@ def test_typed_state_snapshot_is_transient_and_does_not_accumulate() -> None:
     assert first_prompt.context_message not in updated.transcript
 
 
+def test_repeated_turns_keep_only_one_volatile_state_snapshot() -> None:
+    assembler = HostTargetPromptAssembler()
+    state = _state(obligations={})
+    context_sizes: list[int] = []
+
+    for turn_index in range(1, 9):
+        prompt = assembler(state)
+        context_sizes.append(len(prompt.context_message["content"]))
+        assert sum(
+            row == prompt.context_message for row in prompt.messages
+        ) == 1
+        state, condition = validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "phase_label": "validate",
+                "tool_calls": [
+                    {
+                        "call_id": f"call-{turn_index}",
+                        "tool_id": "curl_http_probe",
+                        "arguments": {
+                            "url": f"http://target.test/item?id={turn_index}"
+                        },
+                    }
+                ],
+                "_host_target_context_message": prompt.context_message,
+            },
+        )
+        assert condition == "execute_tools"
+        state.transcript.append(
+            {
+                "role": "tool",
+                "tool_call_id": f"call-{turn_index}",
+                "content": '{"kind":"tool_result","status":"success","summary":"ok"}',
+            }
+        )
+        state.pending_tool_calls = []
+
+    assert max(context_sizes) - min(context_sizes) < 1_000
+    assert not any(
+        isinstance(row.get("content"), str)
+        and '"kind": "current_target_state"' in row["content"]
+        for row in state.transcript
+    )
+
+
 def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:
     state = _state(
         obligations={},
