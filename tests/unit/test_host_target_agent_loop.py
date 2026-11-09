@@ -6958,6 +6958,18 @@ def test_synchronized_unvisited_reading_uses_the_finish_gate_identity() -> None:
     assert state.coverage_gaps["unvisited_endpoint_count"] == 0
 
 
+def test_visited_endpoint_is_removed_from_the_unvisited_frontier() -> None:
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/next", "method": "GET"}
+        ],
+        visited_endpoints=["http://target.test/next"],
+    )
+
+    assert unvisited_surface_endpoints(state, limit=None) == []
+
+
 def test_not_attempted_obligation_closes_its_candidate_input() -> None:
     target = "http://target.test/item"
     state = _state(

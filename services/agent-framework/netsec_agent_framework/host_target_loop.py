@@ -7363,6 +7363,11 @@ def unvisited_surface_endpoints(
         )
     }
     root = _canonical_endpoint(state.target)
+    visited = {
+        endpoint
+        for value in state.visited_endpoints
+        if (endpoint := _canonical_endpoint(value))
+    }
     peer_endpoints = [
         str(row.get("endpoint") or "")
         for row in state.input_points
@@ -7383,6 +7388,7 @@ def unvisited_surface_endpoints(
         if (
             not endpoint
             or endpoint == root
+            or endpoint in visited
             or endpoint in cleaned_mutation_endpoints
             or endpoint in seen
         ):
