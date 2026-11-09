@@ -579,6 +579,46 @@ def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
     assert compacted.context_metrics[-1]["kind"] == "transcript_compaction"
 
 
+def test_repeated_compaction_preserves_a_stable_cache_anchor() -> None:
+    def messages(start: int, count: int) -> list[dict[str, str]]:
+        return [
+            {
+                "role": "user" if index % 2 == 0 else "assistant",
+                "content": json.dumps(
+                    {
+                        "decision": "execute_tools",
+                        "reason": f"turn-{index}-" + ("r" * 600),
+                    }
+                ),
+            }
+            for index in range(start, start + count)
+        ]
+
+    first, first_report = compact_host_target_transcript(
+        _state(transcript=messages(0, 40)),
+        max_tokens=2_400,
+    )
+    assert first_report["compacted"] is True
+    root = first.transcript[0]
+    assert json.loads(root["content"])["kind"] == "compacted_target_transcript"
+
+    first.transcript.extend(messages(40, 40))
+    second, second_report = compact_host_target_transcript(
+        first,
+        max_tokens=2_400,
+    )
+
+    assert second_report["compacted"] is True
+    assert second.transcript[0] == root
+    assert any(
+        json.loads(message["content"]).get("kind")
+        == "compacted_target_transcript_delta"
+        for message in second.transcript
+        if message.get("role") == "user"
+        and str(message.get("content") or "").lstrip().startswith("{")
+    )
+
+
 def test_current_turn_context_is_bounded_without_losing_identity_fields() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(
@@ -677,6 +717,24 @@ def test_capability_attribution_distinguishes_selection_execution_and_consumptio
                     "used_count": 0,
                 }
             ],
+            tool_usage={
+                "curl_http_probe": {
+                    "tool_id": "curl_http_probe",
+                    "calls": 3,
+                    "successful_calls": 2,
+                    "failed_calls": 1,
+                    "last_status": "success",
+                    "last_turn": 7,
+                },
+                "external_mcp:browser:capture": {
+                    "tool_id": "external_mcp:browser:capture",
+                    "calls": 1,
+                    "successful_calls": 1,
+                    "failed_calls": 0,
+                    "last_status": "completed",
+                    "last_turn": 8,
+                },
+            },
         )
     )
     context = json.loads(prompt.context_message["content"])
@@ -684,7 +742,51 @@ def test_capability_attribution_distinguishes_selection_execution_and_consumptio
     attribution = context["capability_attribution"]
     assert attribution["skill"]["status"] == "selected_but_not_consumed"
     assert attribution["knowledge"]["status"] == "executed_but_not_consumed"
-    assert attribution["external_mcp"]["status"] == "found_but_not_selected"
+    assert attribution["external_mcp"]["status"] == "executed_but_not_consumed"
+    assert attribution["tools"]["distinct_count"] == 2
+    assert attribution["tools"]["call_count"] == 4
+    assert attribution["tools"]["failed_call_count"] == 1
+    assert attribution["tools"]["mcp_call_count"] == 1
+
+
+def test_capability_shortlist_prioritizes_the_live_proof_lane() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            obligations={
+                "obligation:upload": {
+                    "id": "obligation:upload",
+                    "claim_class": "file_upload",
+                    "status": "testing",
+                },
+                "obligation:xss": {
+                    "id": "obligation:xss",
+                    "claim_class": "xss",
+                    "status": "testing",
+                },
+            },
+            tool_shortlist=[
+                {
+                    "tool_id": "curl_http_probe",
+                    "used_count": 8,
+                    "discovered_turn": 20,
+                },
+                {
+                    "tool_id": "webshell_probe",
+                    "used_count": 0,
+                    "discovered_turn": 2,
+                },
+                {
+                    "tool_id": "browser_verify",
+                    "used_count": 0,
+                    "discovered_turn": 1,
+                },
+            ],
+        )
+    )
+    capabilities = json.loads(prompt.context_message["content"])["capability_shortlist"]
+
+    assert all(row["relevant_classes"] for row in capabilities[:2])
+    assert "webshell_probe" in {row["tool_id"] for row in capabilities}
 
 
 def test_evidence_access_carries_an_index_summary_not_only_an_id() -> None:

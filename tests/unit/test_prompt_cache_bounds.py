@@ -597,7 +597,7 @@ def test_initial_messages_parts_split_stable_and_dynamic() -> None:
             "task_id": "task.host",
             "worker_kind": "host_pentest",
             "objective": "probe",
-            "metadata": {"host_stage_run_agent": True},
+            "metadata": {"target_agent_task": True},
         },
     )
     assert len(stable) == 3
@@ -633,7 +633,7 @@ def test_run_agent_keeps_node_state_pointers_and_drops_duplicate_ephemeral_conte
             "task_id": "task.host",
             "worker_kind": "host_pentest",
             "objective": "probe",
-            "metadata": {"host_stage_run_agent": True},
+            "metadata": {"target_agent_task": True},
         },
     )
     dynamic_user = _json.loads(dynamic[0]["content"])

@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from agent.core.redaction import redact_secrets
+from netsec_v2_contracts.class_names import canonical_class_name
 from pydantic import BaseModel, Field
 
 from .host_target_loop import (
@@ -688,17 +689,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_items=max(8, limits["skills"]),
         ),
         "capability_shortlist": _bounded_json_value(
-            [
-                _compact_capability(row)
-                for row in sorted(
-                    state.tool_shortlist,
-                    key=lambda row: (
-                        int(row.get("used_count") or 0) > 0,
-                        -int(row.get("discovered_turn") or 0),
-                        str(row.get("tool_id") or ""),
-                    ),
-                )[:limits["capabilities"]]
-            ],
+            _ranked_capability_rows(state, limit=limits["capabilities"]),
             max_string=140,
             max_items=limits["capabilities"],
         ),
@@ -1071,9 +1062,22 @@ def _capability_attribution(state: HostTargetLoopState) -> dict[str, Any]:
         if str(row.get("source") or "").lower() == "external_mcp"
         or str(row.get("tool_id") or "").startswith("external_mcp:")
     ]
-    mcp_used = [
-        row for row in mcp_candidates if int(row.get("used_count") or 0) > 0
-    ]
+    mcp_candidate_ids = {
+        str(row.get("tool_id") or "")
+        for row in mcp_candidates
+        if str(row.get("tool_id") or "")
+    }
+    mcp_executed_ids = {
+        str(row.get("tool_id") or "")
+        for row in mcp_candidates
+        if int(row.get("used_count") or 0) > 0
+    } | {
+        tool_id
+        for tool_id, row in state.tool_usage.items()
+        if tool_id.startswith("external_mcp:")
+        and isinstance(row, Mapping)
+        and int(row.get("calls") or 0) > 0
+    }
     subagents = [
         dict(row) for row in state.subagents.values() if isinstance(row, Mapping)
     ]
@@ -1087,6 +1091,22 @@ def _capability_attribution(state: HostTargetLoopState) -> dict[str, Any]:
         for row in subagents
         if str(row.get("status") or "").lower() in {"completed", "failed", "stopped"}
         and not bool(row.get("result_consumed"))
+    )
+    tool_rows = [
+        dict(row)
+        for row in state.tool_usage.values()
+        if isinstance(row, Mapping)
+    ]
+    successful_tool_calls = sum(
+        int(row.get("successful_calls") or 0) for row in tool_rows
+    )
+    failed_tool_calls = sum(
+        int(row.get("failed_calls") or 0) for row in tool_rows
+    )
+    mcp_tool_calls = sum(
+        int(row.get("calls") or 0)
+        for row in tool_rows
+        if str(row.get("tool_id") or "").startswith("external_mcp:")
     )
 
     def _source_status(source: str, *, selected_count: int) -> str:
@@ -1132,15 +1152,40 @@ def _capability_attribution(state: HostTargetLoopState) -> dict[str, Any]:
         "external_mcp": {
             "status": (
                 "executed_and_consumed"
-                if mcp_used and "external_mcp" in claim_sources
+                if mcp_executed_ids and "external_mcp" in claim_sources
                 else "executed_but_not_consumed"
-                if mcp_used
+                if mcp_executed_ids
                 else "found_but_not_selected"
-                if mcp_candidates
+                if mcp_candidate_ids
                 else "not_requested"
             ),
-            "candidate_count": len(mcp_candidates),
-            "used_count": len(mcp_used),
+            "candidate_count": len(mcp_candidate_ids),
+            "used_count": len(mcp_executed_ids),
+        },
+        "tools": {
+            "status": "executed" if tool_rows else "not_requested",
+            "distinct_count": len(tool_rows),
+            "call_count": sum(int(row.get("calls") or 0) for row in tool_rows),
+            "successful_call_count": successful_tool_calls,
+            "failed_call_count": failed_tool_calls,
+            "mcp_call_count": mcp_tool_calls,
+            "top_tools": [
+                {
+                    "tool_id": str(row.get("tool_id") or ""),
+                    "calls": int(row.get("calls") or 0),
+                    "successful_calls": int(row.get("successful_calls") or 0),
+                    "failed_calls": int(row.get("failed_calls") or 0),
+                    "last_status": str(row.get("last_status") or ""),
+                }
+                for row in sorted(
+                    tool_rows,
+                    key=lambda item: (
+                        int(item.get("calls") or 0),
+                        int(item.get("last_turn") or 0),
+                    ),
+                    reverse=True,
+                )[:8]
+            ],
         },
         "subagents": {
             "status": (
@@ -1550,7 +1595,54 @@ def _compact_capability(row: Mapping[str, Any]) -> dict[str, Any]:
         "callable": bool(row.get("callable")),
         "used_count": int(row.get("used_count") or 0),
         "last_used_turn": int(row.get("last_used_turn") or 0),
+        "relevant_classes": _strings(row.get("relevant_classes"))[:6],
     }
+
+
+def _ranked_capability_rows(
+    state: HostTargetLoopState,
+    *,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Rank shortlisted tools by the live proof frontier, then recency."""
+
+    live_classes = {
+        canonical_class_name(row.get("class"))
+        for row in unresolved_coverage_requirements(state)
+        if isinstance(row, Mapping) and str(row.get("class") or "").strip()
+    }
+    live_classes.update(
+        canonical_class_name(
+            row.get("claim_class") or row.get("class") or row.get("category")
+        )
+        for row in state.obligations.values()
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").lower()
+        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+        and str(row.get("claim_class") or row.get("class") or "").strip()
+    )
+    classes_by_tool: dict[str, set[str]] = {}
+    for class_name in live_classes:
+        for tool_id in proof_lane_contract(class_name).get("candidate_tools") or ():
+            classes_by_tool.setdefault(str(tool_id), set()).add(class_name)
+    ranked: list[dict[str, Any]] = []
+    for raw in state.tool_shortlist:
+        if not isinstance(raw, Mapping):
+            continue
+        row = dict(raw)
+        tool_id = str(row.get("tool_id") or "")
+        row["relevant_classes"] = sorted(classes_by_tool.get(tool_id, ()))
+        ranked.append(row)
+    ranked.sort(
+        key=lambda row: (
+            bool(row.get("relevant_classes")),
+            int(row.get("used_count") or 0) == 0,
+            -int(row.get("discovered_turn") or 0),
+            str(row.get("tool_id") or ""),
+        ),
+        reverse=True,
+    )
+    return [_compact_capability(row) for row in ranked[:limit]]
 
 
 def _compact_source_usage(row: Mapping[str, Any]) -> dict[str, Any]:

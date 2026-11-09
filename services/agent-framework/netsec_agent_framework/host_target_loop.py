@@ -437,6 +437,7 @@ class HostTargetLoopState(BaseModel):
     #: cache of the discovery result, so transcript compaction cannot turn a
     #: successful search back into "no specialist tool was available".
     tool_shortlist: list[dict[str, Any]] = Field(default_factory=list)
+    tool_usage: dict[str, dict[str, Any]] = Field(default_factory=dict)
     recent_results: list[dict[str, Any]] = Field(default_factory=list)
     memory: list[dict[str, Any]] = Field(default_factory=list)
     project_memory: list[dict[str, Any]] = Field(default_factory=list)
@@ -873,6 +874,7 @@ class HostTargetLoopRunner:
         for result in results:
             _merge_subagent_result(update, result)
             _merge_capability_result(update, result)
+            _record_tool_usage(update, result)
             _merge_tool_shortlist(update, result)
             _record_durable_mutation_outcome(update, result)
             if _is_target_observation_result(result):
@@ -2974,14 +2976,10 @@ def _promote_evidence_backed_hypotheses(
         )
         if not evidence_refs:
             continue
-        arguments = (
-            result.get("request_arguments")
-            if isinstance(result.get("request_arguments"), Mapping)
-            else {}
-        )
+        payload = _result_payload_mapping(result)
+        arguments = _tool_request_arguments(result, payload)
         summary = str(result.get("summary") or "")
         candidates: list[dict[str, Any]] = []
-        payload = _result_payload_mapping(result)
         method = str(arguments.get("method") or "GET").strip().upper()
         url = str(arguments.get("url") or arguments.get("target") or "").strip()
         parameter = _request_input_parameter(arguments)
@@ -3647,16 +3645,12 @@ def _record_typed_evidence_facts(
         status = str(result.get("status") or "").strip().lower()
         if status not in _TOOL_READ_COMPLETED_STATUSES:
             continue
-        arguments = (
-            result.get("request_arguments")
-            if isinstance(result.get("request_arguments"), Mapping)
-            else {}
-        )
+        payload = _result_payload_mapping(result)
+        arguments = _tool_request_arguments(result, payload)
         target = str(arguments.get("url") or arguments.get("target") or "").strip()
         if not target and str(result.get("tool_id") or "") == "resource_read":
             target = _artifact_source_target(state, arguments.get("uri"))
         summary = tool_result_summary(result, limit=3_000)
-        payload = _result_payload_mapping(result)
         classification_text = "\n".join(
             (summary, json.dumps(payload, ensure_ascii=False, default=str))
         )[:20_000]
@@ -4118,19 +4112,30 @@ def _missing_claim_lane_evidence(
         not required_any or bool(matched_kinds.intersection(required_any))
     ):
         return ""
-    if class_name == "csrf":
-        return "csrf_requires_verified_change_readback_rollback"
-    if class_name == "file_upload":
-        return "file_upload_requires_acceptance_readback_and_verified_cleanup"
-    if class_name == "xss":
-        return "xss_requires_browser_execution_evidence"
-    if class_name == "sqli":
-        return "sqli_requires_control_differential_sql_signal_or_database_readback"
-    if class_name == "command_injection":
-        return "command_injection_requires_command_output_or_bound_differential"
-    if class_name == "path_traversal":
-        return "path_traversal_requires_file_readback_or_bound_differential"
-    return "credential_claim_requires_target_accepted_session"
+    reason = {
+        "csrf": "csrf_requires_verified_change_readback_rollback",
+        "file_upload": "file_upload_requires_acceptance_readback_and_verified_cleanup",
+        "xss": "xss_requires_browser_execution_evidence",
+        "sqli": "sqli_requires_control_differential_sql_signal_or_database_readback",
+        "command_injection": "command_injection_requires_command_output_or_bound_differential",
+        "path_traversal": "path_traversal_requires_file_readback_or_bound_differential",
+    }.get(class_name, "credential_claim_requires_target_accepted_session")
+    lane = proof_lane_contract(class_name)
+    missing_all = sorted(set(required_all) - matched_kinds)
+    missing_any = (
+        sorted(required_any)
+        if required_any and not matched_kinds.intersection(required_any)
+        else []
+    )
+    details: list[str] = []
+    if missing_all:
+        details.append(f"missing_all={','.join(missing_all)}")
+    if missing_any:
+        details.append(f"missing_one_of={','.join(missing_any)}")
+    tools = lane.get("candidate_tools") or []
+    if tools:
+        details.append(f"preferred_tools={','.join(str(item) for item in tools)}")
+    return f"{reason};{' ; '.join(details)}" if details else reason
 
 
 def _hypothesis_semantic_identity(
@@ -4652,13 +4657,44 @@ def compact_host_target_transcript(
             "transcript_chars": transcript_chars,
         }
     target_tokens = max(500, int(ceiling * min(0.9, max(0.2, compact_to_ratio))))
-    keep = list(trim_message_window(state.transcript, max_tokens=target_tokens))
-    omitted = max(0, len(state.transcript) - len(keep))
+    compacted_messages = [
+        message
+        for message in state.transcript
+        if _is_compacted_transcript_message(message)
+    ]
+    compactable = [
+        message
+        for message in state.transcript
+        if not _is_compacted_transcript_message(message)
+    ]
+    # Keep the first compaction message byte-stable. Replacing it on every
+    # compaction rewrote the first provider message after system/scope and
+    # invalidated the entire cached suffix. Later compactions append a bounded
+    # delta while the root remains a stable cache anchor.
+    preserved: list[dict[str, Any]] = []
+    if compacted_messages:
+        root = dict(compacted_messages[0])
+        selected_deltas: list[dict[str, Any]] = []
+        delta_budget = max(400, target_tokens // 2)
+        for message in reversed(compacted_messages[1:]):
+            candidate = [root, dict(message), *selected_deltas]
+            if message_token_count(candidate) > delta_budget:
+                break
+            selected_deltas.insert(0, dict(message))
+        preserved = [root, *selected_deltas]
+    keep_budget = max(500, target_tokens - message_token_count(preserved))
+    keep = list(trim_message_window(compactable, max_tokens=keep_budget))
+    omitted_source = compactable[:-len(keep)] if keep else compactable
+    omitted = len(omitted_source)
     summary = {
         "role": "user",
         "content": json.dumps(
             redact_secrets({
-                "kind": "compacted_target_transcript",
+                "kind": (
+                    "compacted_target_transcript_delta"
+                    if compacted_messages
+                    else "compacted_target_transcript"
+                ),
                 "notice": (
                     "Earlier target transcript was compacted. Continue from this "
                     "durable workboard; request artifacts again only when required."
@@ -4671,13 +4707,13 @@ def compact_host_target_transcript(
                 # that is no longer derivable from the typed state.
                 "durable_state_source": "current_target_state",
                 "decision_trace": _compacted_decision_trace(
-                    state.transcript[:-len(keep)] if keep else state.transcript
+                    omitted_source
                 ),
                 "tool_trace": _compacted_tool_trace(
-                    state.transcript[:-len(keep)] if keep else state.transcript
+                    omitted_source
                 ),
                 "failed_attempts": _compacted_failed_attempts(
-                    state.transcript[:-len(keep)] if keep else state.transcript
+                    omitted_source
                 ),
                 "omitted_transcript_messages": omitted,
             }),
@@ -4686,7 +4722,7 @@ def compact_host_target_transcript(
         ),
     }
     update = state.model_copy(deep=True)
-    update.transcript = [summary, *keep]
+    update.transcript = [*preserved, summary, *keep]
     update.budget["transcript_compaction_epoch"] = (
         _non_negative_int(update.budget.get("transcript_compaction_epoch")) + 1
     )
@@ -4698,11 +4734,28 @@ def compact_host_target_transcript(
         "transcript_chars_after": _transcript_chars(update.transcript),
         "omitted_messages": omitted,
         "kept_messages": len(keep),
+        "preserved_compaction_messages": len(preserved),
         "ceiling_tokens": ceiling,
         "target_tokens": target_tokens,
     }
     update.context_metrics.append({"kind": "transcript_compaction", **report})
     return update, report
+
+
+def _is_compacted_transcript_message(message: Any) -> bool:
+    if not isinstance(message, Mapping) or str(message.get("role") or "") != "user":
+        return False
+    content = message.get("content")
+    if not isinstance(content, str) or not content.lstrip().startswith("{"):
+        return False
+    try:
+        value = json.loads(content)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(value, Mapping) and str(value.get("kind") or "") in {
+        "compacted_target_transcript",
+        "compacted_target_transcript_delta",
+    }
 
 
 def _compacted_decision_trace(
@@ -5169,6 +5222,57 @@ def _result_payload_mapping(result: Mapping[str, Any]) -> dict[str, Any]:
     return dict(payload)
 
 
+def _tool_request_arguments(
+    result: Mapping[str, Any],
+    payload: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Recover the request descriptor used to produce a tool result.
+
+    The durable tool tail intentionally truncates very large argument JSON.
+    Transaction workflows also embed the complete request descriptors in the
+    result payload, so evidence extraction must merge those two views instead
+    of treating a ``truncated_arguments_json`` envelope as the whole request.
+    """
+
+    raw = result.get("request_arguments")
+    raw = dict(raw) if isinstance(raw, Mapping) else {}
+    nested = raw.get("arguments")
+    if isinstance(nested, Mapping):
+        raw = {**raw, **dict(nested)}
+    recovered: dict[str, Any] = {}
+    if isinstance(payload, Mapping):
+        for key in (
+            "asset_id",
+            "url",
+            "target",
+            "method",
+            "headers",
+            "cookie",
+            "body",
+            "body_type",
+            "change",
+            "rollback",
+            "readback",
+            "post_change_readback",
+            "multipart_file",
+            "multipart_fields",
+        ):
+            if key in payload:
+                recovered[key] = payload[key]
+    for key in ("truncated_arguments_json", "arguments_json"):
+        value = raw.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            decoded = json.loads(value)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(decoded, Mapping):
+            recovered.update(dict(decoded))
+    recovered.update(raw)
+    return recovered
+
+
 def _merge_tool_shortlist(
     state: HostTargetLoopState,
     result: Mapping[str, Any],
@@ -5243,6 +5347,80 @@ def _merge_tool_shortlist(
             continue
         row["used_count"] = int(row.get("used_count") or 0) + 1
         row["last_used_turn"] = int(state.turn_index)
+
+
+def _record_tool_usage(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    """Keep an exact per-tool execution ledger for cost and capability audits.
+
+    ``source_tools_used`` records which *source kinds* (skill, knowledge, MCP)
+    shaped the run. It is not a tool-call ledger: R84 called curl, browser and a
+    state-change workflow while that list contained only skill/knowledge. Keep
+    the two facts separate so tool efficiency and capability use are measurable.
+    """
+
+    tool_id = str(result.get("tool_id") or "").strip()
+    if not tool_id:
+        return
+    status = str(result.get("status") or "unknown").strip().lower()
+    successful = status in _TOOL_READ_COMPLETED_STATUSES or status in {
+        "completed",
+        "ok",
+    }
+    failed = status in {
+        "blocked",
+        "cancelled",
+        "canceled",
+        "error",
+        "failed",
+        "timeout",
+    }
+    row = dict(state.tool_usage.get(tool_id) or {})
+    row.update(
+        {
+            "tool_id": tool_id,
+            "calls": int(row.get("calls") or 0) + 1,
+            "successful_calls": int(row.get("successful_calls") or 0)
+            + (1 if successful else 0),
+            "failed_calls": int(row.get("failed_calls") or 0)
+            + (1 if failed else 0),
+            "last_status": status,
+            "last_turn": int(state.turn_index),
+            "source": (
+                "external_mcp"
+                if tool_id.startswith("external_mcp:")
+                else str(row.get("source") or "native")
+            ),
+        }
+    )
+    evidence_refs = _string_values(
+        result.get("evidence_refs") or result.get("evidence_ref")
+    )
+    row["evidence_ref_count"] = len(
+        set(
+            (
+                *[str(item) for item in row.get("evidence_refs_sample") or ()],
+                *evidence_refs,
+            )
+        )
+    )
+    row["evidence_refs_sample"] = list(
+        dict.fromkeys(
+            (
+                *[str(item) for item in row.get("evidence_refs_sample") or ()],
+                *evidence_refs,
+            )
+        )
+    )[-8:]
+    state.tool_usage[tool_id] = row
+    if len(state.tool_usage) > 64:
+        ordered = sorted(
+            state.tool_usage.items(),
+            key=lambda item: int(item[1].get("last_turn") or 0),
+        )[-64:]
+        state.tool_usage = dict(ordered)
 
 
 def _tool_payload_document(payload: Any) -> dict[str, Any]:

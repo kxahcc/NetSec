@@ -1186,6 +1186,45 @@ def test_tokenless_password_state_change_automatically_opens_csrf_obligation() -
     assert promoted[0]["target"] == "http://target.test/password"
 
 
+def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() -> None:
+    url = "http://target.test/password"
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "summary": "State-change workflow completed.",
+        # Durable tool tails truncate large argument JSON. The artifact payload
+        # remains the authoritative request descriptor for typed evidence.
+        "request_arguments": {
+            "truncated_arguments_json": '{"asset_id":"asset-1","change":{"url":"http://target.test/password"',
+            "original_chars": 2400,
+        },
+        "payload": {
+            "change": {
+                "url": url,
+                "method": "POST",
+                "body": "password_new=probe&password_conf=probe&Change=Change",
+            },
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "readback_verified": True,
+            "rollback_verified": True,
+            "rollback_semantic_assertion_present": True,
+        },
+        "evidence_refs": ["ev-csrf-transaction"],
+    }
+    state = _state(obligations={})
+
+    _record_typed_evidence_facts(state, (result,))
+    promoted = _promote_evidence_backed_hypotheses(state, (result,))
+
+    assert any(row["kind"] == "csrf_state_change" for row in state.evidence_facts)
+    assert any(row["claim_class"] == "csrf" for row in promoted)
+    assert any(
+        row["claim_class"] == "csrf" and row["target"] == url
+        for row in state.hypotheses
+    )
+
+
 def test_csrf_claim_requires_the_transaction_lane_evidence() -> None:
     state = _state(
         obligations={
@@ -1255,11 +1294,15 @@ def test_xss_claim_requires_browser_execution_not_reflection() -> None:
         "evidence_refs": ["ev-reflection"],
     }
 
-    with pytest.raises(ValueError, match="xss_requires_browser_execution_evidence"):
+    with pytest.raises(
+        ValueError, match="xss_requires_browser_execution_evidence"
+    ) as excinfo:
         validate_agent_decision_turn(
             state,
             {"decision": "submit_claims", "claim_submissions": [claim]},
         )
+    assert "missing_all=browser_execution" in str(excinfo.value)
+    assert "preferred_tools=" in str(excinfo.value)
 
     state.evidence_facts = [
         {
@@ -5683,6 +5726,14 @@ def test_host_loop_executes_and_attributes_skill_knowledge_and_mcp_sources() -> 
         "knowledge",
         "external_mcp",
     }
+    assert result.state.tool_usage["skill_search"]["calls"] == 1
+    assert result.state.tool_usage["knowledge_search"]["calls"] == 1
+    assert result.state.tool_usage["external_mcp:knowledge:lookup"]["calls"] == 1
+    assert result.state.tool_usage["skill_load"]["calls"] == 1
+    assert (
+        result.state.tool_usage["external_mcp:knowledge:lookup"]["source"]
+        == "external_mcp"
+    )
     assert result.state.source_usage[0]["sources"] == [
         "skill",
         "knowledge",

@@ -197,6 +197,18 @@ export interface HostTargetLoopStateResponse {
     terminal_status: string;
     budget: Record<string, unknown>;
     model_usage: Record<string, unknown>;
+    tool_usage?: Record<
+      string,
+      {
+        tool_id?: string;
+        calls?: number;
+        successful_calls?: number;
+        failed_calls?: number;
+        last_status?: string;
+        last_turn?: number;
+        source?: string;
+      }
+    >;
     pending_gate: Record<string, unknown>;
     coverage_gaps?: Record<string, unknown>;
   };
