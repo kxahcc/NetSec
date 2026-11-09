@@ -8295,7 +8295,7 @@ def _report_semantic_gaps(
         return any(re.search(pattern, lowered) is not None for pattern in patterns)
 
     confirmed_patterns = (
-        r"(?:未|没有|无|不包含|未包含|不声明|不存在)[^。；\n]{0,32}"
+        r"(?:没有|无|不存在|未发现|未确认|未识别|未提供|未包含|不包含|不声明)[^。；\n]{0,20}"
         r"(?:已确认|确认的)[^。；\n]{0,20}(?:漏洞|结论|发现|结果|finding|conclusion)",
         r"(?:已确认|确认的)[^。；\n]{0,20}(?:漏洞|结论|发现|结果)"
         r"[^。；\n]{0,20}(?:为0|为零|不存在|没有|无)",
@@ -14268,6 +14268,10 @@ def _run_report_writer(
         "audit_report_id": audit_draft.report_id if audit_draft is not None else "",
         "mission_report_ids": mission_report_ids,
         "language": response_language,
+        "content_watermark": _report_draft_watermark(
+            engagement_id,
+            runtime=runtime,
+        ),
     }
     if not has_results_report:
         emit_control_plane_event(runtime.active_store,
@@ -14434,6 +14438,35 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         # new for the writer to say.
         watermark = _report_draft_watermark(engagement_id, runtime=runtime)
         if watermark and _report_writer_watermarks.get(engagement_id) == watermark:
+            return
+        prior_content_watermark = ""
+        completion_index = -1
+        for index in range(len(existing) - 1, -1, -1):
+            event = existing[index]
+            if str(event.event_type or "") != "agent_runtime.report_writer_completed":
+                continue
+            completion_index = index
+            payload = getattr(event, "payload", None)
+            if isinstance(payload, Mapping):
+                prior_content_watermark = str(
+                    payload.get("content_watermark") or ""
+                ).strip()
+            break
+        legacy_completion_watermark = ""
+        if completion_index >= 0 and not prior_content_watermark:
+            for event in reversed(existing[:completion_index]):
+                if _is_report_maintenance_event(event):
+                    continue
+                legacy_completion_watermark = str(
+                    getattr(event, "event_id", "") or ""
+                )
+                break
+        completed_watermark = prior_content_watermark or legacy_completion_watermark
+        if watermark and completed_watermark == watermark:
+            # The watermark is persisted on the completion event so a process
+            # restart does not mistake an already-reported fact stream for new
+            # work and spend another model pass on identical prose.
+            _report_writer_watermarks[engagement_id] = watermark
             return
         # A completed writer is not a terminal tombstone for the project.  A
         # resumed Host run can add evidence or fail after the first draft.  A

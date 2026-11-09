@@ -371,6 +371,18 @@ def test_candidate_verification_wording_does_not_deny_confirmed_findings() -> No
     assert not any("零确认" in gap for gap in gaps)
 
 
+def test_unexecuted_section_wording_does_not_deny_confirmed_findings() -> None:
+    gaps = app_module._report_semantic_gaps(
+        "未执行，也不影响其他章节已列示的 11 条已确认发现。\n",
+        confirmed_total=11,
+        has_operator_objective=False,
+        has_poc=False,
+        has_timeline=False,
+    )
+
+    assert not any("零确认" in gap for gap in gaps)
+
+
 def test_missing_single_mission_scope_does_not_deny_project_objective() -> None:
     gaps = app_module._report_semantic_gaps(
         "本项目任务目标已执行；单任务目标与补充说明为空。\n",

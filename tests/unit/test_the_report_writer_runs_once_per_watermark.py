@@ -87,6 +87,26 @@ def test_a_second_launch_at_the_same_watermark_is_refused(monkeypatch) -> None:
     )
 
 
+def test_completed_writer_watermark_survives_process_restart(monkeypatch) -> None:
+    engagement = "eng-writer-restart"
+    store = _Store()
+    store.events.append(
+        _Event(
+            "agent_runtime.report_writer_completed",
+            "ev_writer_completed",
+        )
+    )
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert _ThreadStub.launched == []
+    assert app_module._report_writer_watermarks[engagement] == "ev_1"
+
+
 def test_a_new_event_lets_the_next_launch_through(monkeypatch) -> None:
     engagement = "eng-writer-2"
     store = _Store()
@@ -226,6 +246,7 @@ def test_reopened_writer_uses_regenerate_mode(monkeypatch) -> None:
     store.events.append(
         _Event("agent_runtime.report_writer_completed", "ev_report_completed")
     )
+    store.events.append(_Event("host_run.completed", "ev_new_fact"))
     runtime = _Runtime(store)
     seen: list[bool] = []
     app_module._report_writer_watermarks.pop(engagement, None)
@@ -289,6 +310,7 @@ def test_new_writer_supersedes_stale_ready_report_task(monkeypatch) -> None:
     store.events.append(
         _Event("agent_runtime.report_writer_completed", "ev_report_completed")
     )
+    store.events.append(_Event("host_run.completed", "ev_new_report_fact"))
     runtime = _Runtime(store)
     runtime.active_model_config_store = object()
     app_module._report_writer_watermarks.pop(engagement, None)
