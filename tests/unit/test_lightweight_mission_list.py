@@ -215,3 +215,44 @@ def test_mission_runtime_counts_include_host_turn_projection() -> None:
     assert host_skills == ("wstg-injection",)
     assert set(evidence) == {"ev-1", "ev-2"}
     assert len(evidence) == 2
+
+
+def test_mission_runtime_skill_projection_accepts_documented_argument_shapes() -> None:
+    events = (
+        SimpleNamespace(
+            event_type="host.tool_batch.completed",
+            payload={
+                "recent_results": [
+                    {
+                        "tool_id": "skill_load",
+                        "request_arguments": {"skill_name": "wstg-inpv-05"},
+                    },
+                    {
+                        "tool_id": "skill_load",
+                        "request_arguments": {
+                            "skill_names": ["file-upload-validation"]
+                        },
+                    },
+                ]
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.tool_call_started",
+            payload={
+                "tool_id": "skill_load",
+                "task_id": "task.host_pentest.loader",
+                "agent_role": "host_pentest",
+                "metadata": {
+                    "arguments_preview": '{"name":"session-review"}'
+                },
+            },
+        ),
+    )
+
+    _asm_skills, host_skills = _runtime_loaded_skill_refs(events)
+
+    assert host_skills == (
+        "wstg-inpv-05",
+        "file-upload-validation",
+        "session-review",
+    )

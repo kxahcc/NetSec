@@ -1,6 +1,6 @@
 from __future__ import annotations
-from __future__ import annotations
-from .event_emitter import emit_control_plane_event
+
+import json
 
 from datetime import datetime, timezone
 from typing import Any
@@ -23,6 +23,7 @@ from netsec_v2_contracts import (
 )
 
 from .agent_runtime import AgentRuntimeSession, AgentRuntimeSnapshot, AgentRuntimeTask
+from .event_emitter import emit_control_plane_event
 from .host_phase import project_host_event_phase
 from .mission_identity import (
     graph_run_id_for,
@@ -655,9 +656,13 @@ def _runtime_loaded_skill_refs(events: tuple[AgentEvent, ...]) -> tuple[tuple[st
                         if isinstance(result.get("request_arguments"), dict)
                         else {}
                     )
-                    name = str(arguments.get("name") or "").strip()
-                    if name and name not in host:
-                        host.append(name)
+                    names = list(_skill_names_from_arguments(arguments))
+                    loaded_skill = result.get("loaded_skill")
+                    if isinstance(loaded_skill, dict):
+                        names.extend(_skill_names_from_arguments(loaded_skill))
+                    for name in names:
+                        if name and name not in host:
+                            host.append(name)
             continue
         if event.event_type != "agent_runtime.tool_call_started":
             continue
@@ -665,19 +670,46 @@ def _runtime_loaded_skill_refs(events: tuple[AgentEvent, ...]) -> tuple[tuple[st
         if str(payload.get("tool_id") or "") != "skill_load":
             continue
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-        preview = metadata.get("arguments_preview") if isinstance(metadata.get("arguments_preview"), dict) else {}
-        name = str(preview.get("name") or "").strip()
-        if not name:
-            name = _skill_name_from_command(metadata.get("requested_command"))
-        if not name:
+        preview = metadata.get("arguments_preview")
+        names = list(_skill_names_from_arguments(preview))
+        command_name = _skill_name_from_command(metadata.get("requested_command"))
+        if command_name:
+            names.append(command_name)
+        if not names:
             continue
         task_id = str(payload.get("task_id") or "")
         agent_role = str(payload.get("agent_role") or "")
         is_host = "host_pentest" in task_id or agent_role == "host_pentest"
         bucket = host if is_host else asm
-        if name not in bucket:
-            bucket.append(name)
+        for name in names:
+            if name and name not in bucket:
+                bucket.append(name)
     return tuple(asm), tuple(host)
+
+
+def _skill_names_from_arguments(arguments: Any) -> tuple[str, ...]:
+    """Return actual loaded Skill names from common tool argument shapes."""
+
+    if isinstance(arguments, str):
+        try:
+            parsed = json.loads(arguments)
+        except (TypeError, ValueError):
+            return ()
+        return _skill_names_from_arguments(parsed)
+    if not isinstance(arguments, dict):
+        return ()
+    values: list[str] = []
+    for key in ("skill_names", "names", "skills"):
+        raw = arguments.get(key)
+        if isinstance(raw, (list, tuple)):
+            values.extend(str(item).strip() for item in raw if str(item).strip())
+        elif str(raw or "").strip():
+            values.append(str(raw).strip())
+    for key in ("name", "skill_name", "skill_id", "skill"):
+        value = str(arguments.get(key) or "").strip()
+        if value:
+            values.append(value)
+    return tuple(dict.fromkeys(value[:120] for value in values))
 
 
 def _skill_name_from_command(command: Any) -> str:
