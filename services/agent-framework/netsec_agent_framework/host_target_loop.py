@@ -985,6 +985,11 @@ class HostTargetLoopRunner:
         error: ValueError,
     ) -> HostTargetLoopState:
         update = state.model_copy(deep=True)
+        # A JSON-only repair is a one-turn escape hatch, not a sticky mode.
+        # Leaving it set after another malformed response prevented the next
+        # repair from gathering the target evidence it had just requested and
+        # produced alternating no-tool contract failures.
+        update.budget.pop("contract_repair_without_tools", None)
         failures = int(update.budget.get("model_contract_failures") or 0) + 1
         signature = _model_contract_failure_signature(str(error))
         # The repair allowance is consecutive failures since the last valid
@@ -4385,6 +4390,12 @@ def _contract_repair_correction(error: str) -> str:
             "execution; sqli, command injection and path traversal require a target-bound control/effect "
             "lane rather than a single generic response; credential claims require an established target session. Continue the lane "
             "instead of submitting a claim built only from a generic response."
+        )
+    if error.startswith("claim_requires_known_obligation:"):
+        return (
+            "Use an exact obligation_id from the current obligations ledger, or if "
+            "no claim is ready, continue with execute_tools to produce the missing "
+            "target-bound evidence. Do not submit a claim with an empty or invented id."
         )
     if error.startswith("terminal_obligation_cannot_be_resubmitted"):
         return (

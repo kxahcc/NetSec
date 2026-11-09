@@ -6642,6 +6642,34 @@ def test_missing_claim_with_open_proof_keeps_target_tools_enabled() -> None:
     assert updated.budget.get("claim_repair_active") is not True
 
 
+def test_no_tool_contract_repair_is_cleared_after_one_repair_turn() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            "obligation:sqli": {
+                "id": "obligation:sqli",
+                "claim_class": "sqli",
+                "status": "testing",
+            }
+        },
+        budget={"contract_repair_without_tools": True},
+    )
+
+    updated = runner._model_contract_repair_state(
+        state,
+        {},
+        ValueError("claim_requires_known_obligation:<empty>"),
+    )
+
+    assert "contract_repair_without_tools" not in updated.budget
+    correction = json.loads(updated.transcript[-1]["content"])["correction"]
+    assert "execute_tools" in correction
+
+
 def test_coverage_repair_exhaustion_after_terminal_obligations_is_partial_not_runtime_failure() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "still_invalid"},
