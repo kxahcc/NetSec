@@ -539,6 +539,7 @@ def run_intruder(
         length = response.get("response_length")
         duration = response.get("duration_ms") or 0
         text = response.get("response_preview") or ""
+        preview = _bounded_response_preview(text)
         error = str(response.get("error") or "")
         if response.get("status") in {"error", "timeout"}:
             results.append(
@@ -547,7 +548,7 @@ def run_intruder(
                     payload=payload,
                     status=response["status"],  # type: ignore[arg-type]
                     duration_ms=duration,
-                    response_preview=text[:MAX_RESPONSE_PREVIEW_CHARS],
+                    response_preview=preview,
                     error=error[:500],
                 )
             )
@@ -591,7 +592,7 @@ def run_intruder(
                 duration_ms=duration,
                 matched=bool(flags),
                 match_flags=tuple(flags),
-                response_preview=text[:MAX_RESPONSE_PREVIEW_CHARS],
+                response_preview=preview,
             )
         )
     matched_count = sum(1 for result in results if result.matched)
@@ -602,6 +603,18 @@ def run_intruder(
         "duration_ms": baseline_duration,
     }
     return baseline_payload, tuple(results), summary
+
+
+def _bounded_response_preview(text: str, *, limit: int = MAX_RESPONSE_PREVIEW_CHARS) -> str:
+    """Keep both response head and tail so terminal command output survives."""
+
+    value = str(text or "")
+    if len(value) <= limit:
+        return value
+    marker = "\n...[middle omitted]...\n"
+    head = max(0, (limit - len(marker)) // 2)
+    tail = max(0, limit - len(marker) - head)
+    return f"{value[:head]}{marker}{value[-tail:]}"
 
 
 def url_allowed_by_scope(

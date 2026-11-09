@@ -15,6 +15,7 @@ from netsec_control_plane.web_traffic import (  # noqa: E402
     IntruderRequest,
     TemplateCreateRequest,
     WebTrafficStore,
+    _bounded_response_preview,
     build_request,
     intelligence_from_request,
     run_intruder,
@@ -157,6 +158,16 @@ def test_build_request_substitutes_all_insertion_point_kinds() -> None:
     )
     url, _, _, _ = build_request(path_tpl, payload="a b", insertion_point="path")
     assert url == "https://app.example.test/download/a%20b"
+
+
+def test_response_preview_keeps_terminal_command_output() -> None:
+    body = ("A" * 10_000) + "\nuid=33(www-data) gid=33(www-data)\n"
+
+    preview = _bounded_response_preview(body, limit=4000)
+
+    assert len(preview) <= 4000
+    assert "middle omitted" in preview
+    assert "uid=33(www-data)" in preview
 
 
 def test_build_request_accepts_body_parameter_alias_and_section_marker() -> None:
