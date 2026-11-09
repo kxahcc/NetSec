@@ -37,6 +37,7 @@ WEB_TRAFFIC_SCHEMA_VERSION = "netsec.web_traffic/1"
 DEFAULT_INTRUDER_MAX_PAYLOADS = 200
 DEFAULT_INTRUDER_TIMEOUT_SECONDS = 15
 MAX_RESPONSE_PREVIEW_CHARS = 800
+MAX_RESPONSE_CAPTURE_CHARS = 12_000
 
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 
@@ -539,7 +540,10 @@ def run_intruder(
         length = response.get("response_length")
         duration = response.get("duration_ms") or 0
         text = response.get("response_preview") or ""
-        preview = _bounded_response_preview(text)
+        preview = _bounded_response_preview(
+            text,
+            focus_regex=match_conditions.regex,
+        )
         error = str(response.get("error") or "")
         if response.get("status") in {"error", "timeout"}:
             results.append(
@@ -605,16 +609,38 @@ def run_intruder(
     return baseline_payload, tuple(results), summary
 
 
-def _bounded_response_preview(text: str, *, limit: int = MAX_RESPONSE_PREVIEW_CHARS) -> str:
-    """Keep both response head and tail so terminal command output survives."""
+def _bounded_response_preview(
+    text: str,
+    *,
+    limit: int = MAX_RESPONSE_PREVIEW_CHARS,
+    focus_regex: str = "",
+) -> str:
+    """Keep head, tail and the matched evidence region in a bounded preview."""
 
     value = str(text or "")
     if len(value) <= limit:
         return value
     marker = "\n...[middle omitted]...\n"
-    head = max(0, (limit - len(marker)) // 2)
-    tail = max(0, limit - len(marker) - head)
-    return f"{value[:head]}{marker}{value[-tail:]}"
+    focus = ""
+    if focus_regex:
+        try:
+            match = re.search(focus_regex, value)
+        except re.error:
+            match = None
+        if match is not None:
+            focus = value[
+                max(0, match.start() - 120): min(len(value), match.end() + 220)
+            ]
+    if not focus:
+        head = max(0, (limit - len(marker)) // 2)
+        tail = max(0, limit - len(marker) - head)
+        return f"{value[:head]}{marker}{value[-tail:]}"
+    remaining = max(0, limit - len(marker) * 2 - len(focus))
+    head = remaining // 2
+    tail = remaining - head
+    return (
+        f"{value[:head]}{marker}{focus}{marker}{value[-tail:]}"
+    )[:limit]
 
 
 def url_allowed_by_scope(
@@ -702,7 +728,7 @@ def _send_request(
                 follow_redirects=True,
             )
             duration = _monotonic_ms() - started
-            preview = response.text[:MAX_RESPONSE_PREVIEW_CHARS]
+            preview = response.text[:MAX_RESPONSE_CAPTURE_CHARS]
             return {
                 "status": "completed",
                 "response_status": response.status_code,

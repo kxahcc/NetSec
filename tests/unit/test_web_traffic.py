@@ -67,6 +67,17 @@ class _FakeClient:
         return
 
 
+class _LongBodyClient(_FakeClient):
+    def request(self, method: str, url: str, **kwargs) -> _FakeResponse:
+        body = (
+            ("A" * 6_000)
+            + "\nuid=33(www-data) gid=33(www-data)\n"
+            + ("B" * 6_000)
+        )
+        self.requests.append((method, url, kwargs.get("headers") or {}, kwargs.get("params") or {}, kwargs.get("content") or ""))
+        return _FakeResponse(200, body)
+
+
 def test_intelligence_extracts_params_markers_and_insertion_points() -> None:
     intelligence = intelligence_from_request(
         url="https://app.example.test/login?user=admin&user=root&id=1",
@@ -161,13 +172,45 @@ def test_build_request_substitutes_all_insertion_point_kinds() -> None:
 
 
 def test_response_preview_keeps_terminal_command_output() -> None:
-    body = ("A" * 10_000) + "\nuid=33(www-data) gid=33(www-data)\n"
+    body = (
+        ("A" * 6_000)
+        + "\nuid=33(www-data) gid=33(www-data)\n"
+        + ("B" * 6_000)
+    )
 
-    preview = _bounded_response_preview(body, limit=4000)
+    preview = _bounded_response_preview(
+        body,
+        limit=800,
+        focus_regex=r"uid=\d+\(",
+    )
 
-    assert len(preview) <= 4000
+    assert len(preview) <= 800
     assert "middle omitted" in preview
     assert "uid=33(www-data)" in preview
+
+
+def test_intruder_regex_match_survives_long_response_capture() -> None:
+    template = HttpRequestTemplate(
+        template_id="t-long-output",
+        engagement_id="eng-1",
+        method="POST",
+        url="https://app.example.test/exec",
+        body="ip=127.0.0.1",
+        body_type="form",
+    )
+
+    _, results, summary = run_intruder(
+        template,
+        insertion_point="form:ip",
+        payloads=("127.0.0.1;id",),
+        match_conditions=IntruderMatchCondition(regex=r"uid=\d+\("),
+        client=_LongBodyClient(),
+        timeout_seconds=10,
+    )
+
+    assert summary == "1 payloads, 1 matched"
+    assert "regex" in results[0].match_flags
+    assert "uid=33(www-data)" in results[0].response_preview
 
 
 def test_build_request_accepts_body_parameter_alias_and_section_marker() -> None:
