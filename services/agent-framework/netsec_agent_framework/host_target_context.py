@@ -251,6 +251,14 @@ class HostTargetPromptAssembler:
             "turn_index": state.turn_index,
             "phase_label": state.phase_label,
         }
+        projection = context_payload.get("context_projection")
+        if isinstance(projection, Mapping):
+            metrics["context_omitted_list_items"] = dict(
+                projection.get("omitted_list_items") or {}
+            )
+            metrics["context_projected_full_state_chars"] = int(
+                projection.get("serialized_chars") or 0
+            )
         return HostTargetPrompt(
             messages=messages,
             tools=prompt_tools,
@@ -550,7 +558,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             "record_state",
             "finish",
         ]
-    return {
+    payload = {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
         "turn_index": state.turn_index,
@@ -790,6 +798,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "pending_gate": state.pending_gate,
     }
+    return _bounded_turn_context(payload)
 
 
 def _obligation_is_open(row: Mapping[str, Any]) -> bool:
@@ -798,6 +807,132 @@ def _obligation_is_open(row: Mapping[str, Any]) -> bool:
         not in _JUDGE_TERMINAL_OBLIGATION_STATUSES
         or bool(row.get("retry_open"))
     )
+
+
+_TURN_CONTEXT_MAX_CHARS = 24_000
+
+# A target workboard is a decision surface, not an evidence archive.  These are
+# the executable frontier and durable references the model needs to choose the
+# next action; full rows remain in typed state and are available through
+# netsec://current-context.  Keeping every row here made each turn append a
+# fresh 40-50K-character snapshot, which then had to be compacted repeatedly.
+_TURN_CONTEXT_LIST_LIMITS = {
+    "observations": 2,
+    "candidate_surfaces": 3,
+    "excluded_surface_candidates": 1,
+    "prerequisite_context": 1,
+    "service_findings": 1,
+    "attack_paths": 1,
+    "hypotheses": 4,
+    "completed_hypotheses": 4,
+    "obligations": 6,
+    "durable_mutations": 4,
+    "uncovered_candidate_inputs": 4,
+    "discovered_endpoints": 4,
+    "unreviewed_visited_endpoints": 3,
+    "surface_review_records": 2,
+    "unreviewed_input_units": 4,
+    "context_only_input_units": 2,
+    "unresolved_coverage_requirements": 4,
+    "unresolved_surface_reviews": 2,
+    "proof_lane_contracts": 4,
+    "memory": 2,
+    "project_memory": 2,
+    "capability_shortlist": 4,
+    "applicability_records": 4,
+    "evidence_access": 3,
+    "evidence_facts": 4,
+    "recent_results": 2,
+    "judge_feedback": 1,
+    "subagents": 1,
+    "subagent_messages": 1,
+}
+
+
+def _project_named_context_lists(
+    value: Any,
+    *,
+    limits: Mapping[str, int],
+    omitted: dict[str, int],
+) -> Any:
+    if isinstance(value, Mapping):
+        projected: dict[str, Any] = {}
+        for key, nested in value.items():
+            if isinstance(nested, (list, tuple)):
+                limit = limits.get(str(key))
+                rows = list(nested)
+                if limit is not None and len(rows) > limit:
+                    omitted[str(key)] = omitted.get(str(key), 0) + len(rows) - limit
+                    rows = rows[:limit]
+                projected[str(key)] = _project_named_context_lists(
+                    rows,
+                    limits=limits,
+                    omitted=omitted,
+                )
+            else:
+                projected[str(key)] = _project_named_context_lists(
+                    nested,
+                    limits=limits,
+                    omitted=omitted,
+                )
+        return projected
+    if isinstance(value, (list, tuple)):
+        return [
+            _project_named_context_lists(
+                nested,
+                limits=limits,
+                omitted=omitted,
+            )
+            for nested in value
+        ]
+    return value
+
+
+def _bounded_turn_context(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep every prompt under a stable workboard budget.
+
+    The full typed state is the authority.  This projection keeps the live
+    frontier small enough for prompt-cache-friendly append-only history while
+    retaining explicit expansion instructions for omitted rows.
+    """
+
+    serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    if len(serialized) <= _TURN_CONTEXT_MAX_CHARS:
+        return dict(payload)
+    omitted: dict[str, int] = {}
+    projected = _project_named_context_lists(
+        payload,
+        limits=_TURN_CONTEXT_LIST_LIMITS,
+        omitted=omitted,
+    )
+    # If a state still exceeds the workboard budget, progressively shrink each
+    # optional list to one row.  Decision fields, ids, counts and policies never
+    # participate in this second pass.
+    for keep in (2, 1):
+        serialized = json.dumps(projected, ensure_ascii=False, sort_keys=True, default=str)
+        if len(serialized) <= _TURN_CONTEXT_MAX_CHARS:
+            break
+        tighter = {
+            key: min(value, keep)
+            for key, value in _TURN_CONTEXT_LIST_LIMITS.items()
+        }
+        projected = _project_named_context_lists(
+            payload,
+            limits=tighter,
+            omitted={},
+        )
+    final_chars = len(
+        json.dumps(projected, ensure_ascii=False, sort_keys=True, default=str)
+    )
+    projected["context_projection"] = {
+        "schema_version": "netsec.host_turn_context_projection/1",
+        "full_source": "typed_state",
+        "omitted_list_items": dict(sorted(omitted.items())),
+        "serialized_chars": final_chars,
+        "max_chars": _TURN_CONTEXT_MAX_CHARS,
+        "expand_via": "resource_read(netsec://current-context)",
+    }
+    return projected
 
 
 def _context_limits(state: HostTargetLoopState) -> dict[str, int]:

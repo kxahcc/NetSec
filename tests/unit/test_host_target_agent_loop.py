@@ -54,6 +54,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _bounded_resource_read_batch,
     exploration_frontier,
     _canonical_endpoint,
+    _bind_target_session_identity,
     _normalize_report_fields,
     _tool_transcript_messages,
     _resolve_obligation_reference,
@@ -77,6 +78,20 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_target_session_identity_cannot_change_mid_run() -> None:
+    state = _state(scope_snapshot_id="scope-1", risk_mode="open_mode")
+    _bind_target_session_identity(state)
+    original_fingerprint = state.budget["session_identity_fingerprint"]
+
+    state.target = "http://other-target.test/"
+
+    with pytest.raises(ValueError, match="target_session_identity_changed"):
+        _bind_target_session_identity(state)
+    state.target = "http://target.test/"
+    _bind_target_session_identity(state)
+    assert state.budget["session_identity_fingerprint"] == original_fingerprint
 
 
 def _sqli_proof_fact(target: str, evidence_ref: str) -> dict:

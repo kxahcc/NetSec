@@ -456,11 +456,22 @@ class HostTargetLoopState(BaseModel):
     judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
     last_judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
     last_decision: dict[str, Any] = Field(default_factory=dict)
-    phase_label: str = "observe"
+    phase_label: Literal[
+        "observe", "hypothesize", "validate", "exploit", "verify", "close"
+    ] = "observe"
     turn_index: int = 0
     budget: dict[str, Any] = Field(default_factory=dict)
-    loop_condition: str = ""
-    terminal_status: str = ""
+    loop_condition: Literal[
+        "",
+        "execute_tools",
+        "finish",
+        "human_gate",
+        "verify_claims",
+        "waiting_subagent",
+    ] = ""
+    terminal_status: Literal[
+        "", "finished", "budget_exhausted", "failed", "cancelled"
+    ] = ""
 
 
 @dataclass(frozen=True)
@@ -507,6 +518,29 @@ def _is_transient_target_context_message(message: Any) -> bool:
         isinstance(value, Mapping)
         and str(value.get("kind") or "") == "current_target_state"
     )
+
+
+def _target_session_identity(state: HostTargetLoopState) -> dict[str, str]:
+    return {
+        "engagement_id": str(state.engagement_id or ""),
+        "mission_id": str(state.mission_id or ""),
+        "host_run_id": str(state.host_run_id or ""),
+        "target": _canonical_endpoint(state.target) or str(state.target or ""),
+        "scope_snapshot_id": str(state.scope_snapshot_id or ""),
+        "risk_mode": str(state.risk_mode or ""),
+    }
+
+
+def _bind_target_session_identity(state: HostTargetLoopState) -> None:
+    identity = _target_session_identity(state)
+    fingerprint = hashlib.sha256(
+        json.dumps(identity, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    recorded = str(state.budget.get("session_identity_fingerprint") or "")
+    if recorded and recorded != fingerprint:
+        raise ValueError("target_session_identity_changed")
+    state.budget["session_identity_fingerprint"] = fingerprint
+    state.budget["session_identity"] = identity
 
 
 def _retain_prompt_context_message(
@@ -570,6 +604,7 @@ class HostTargetLoopRunner:
             if not _is_transient_target_context_message(row)
         ]
         _synchronize_coverage_guidance(state)
+        _bind_target_session_identity(state)
         state = _enforce_finished_state_consistency(state)
         terminal = self._terminal_result(state)
         if terminal is not None:
@@ -2040,6 +2075,7 @@ class HostTargetLoopRunner:
         return None
 
     def _save_checkpoint(self, state: HostTargetLoopState, node_id: str) -> None:
+        _bind_target_session_identity(state)
         if self.checkpoint is None:
             return
         self.checkpoint(state.model_copy(deep=True), node_id)

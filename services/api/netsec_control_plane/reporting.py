@@ -1860,7 +1860,10 @@ def build_engagement_report(
         scope_note=_scope_note_for(report_level, response_language),
         coverage=metrics,
     )
-    safety_boundary = _safety_boundary(response_language)
+    safety_boundary = _safety_boundary(
+        response_language,
+        risk_mode=str(engagement.scope_snapshot.risk_mode or ""),
+    )
     source_sha256 = _sha256_json(
         {
             "schema_version": REPORT_SCHEMA_VERSION,
@@ -2302,23 +2305,46 @@ def _en_flow_phase(value: str) -> str:
     return labels.get(normalized, value.replace("_", " "))
 
 
-def _safety_boundary(response_language: ResponseLanguage) -> tuple[str, ...]:
+def _safety_boundary(
+    response_language: ResponseLanguage,
+    *,
+    risk_mode: str = "",
+) -> tuple[str, ...]:
+    normalized_mode = str(risk_mode or "").strip().lower()
     if response_language == "zh-CN":
-        return (
+        lines = [
             "核对目标、授权范围、模型供应商和风险模式后，系统才会把 Web/ASM 结果交接到隔离的主机深测任务。",
             "Stage 1 Web Asset Intelligence 默认只执行非破坏性分析与验证，发现结果进入候选证据。",
             "Stage 2 handoff 需要已批准且适合深测的资产；Web/域名资产需要 Web surface 覆盖，用户明确给出的 IP/service 可直接进入 Host review。",
-            "主机深测的 RCE、L4 与 L5 动作仍由范围校验、策略检查与人工确认把关。",
             "同步的 Host 证据必须绑定目标，并引用 run artifact，不在报告中嵌入原始敏感输出。",
             "报告引用目标侧证据 artifact，不嵌入原始工具长输出或 secret。",
-        )
-    return (
+        ]
+        if normalized_mode == "open_mode":
+            lines.insert(
+                3,
+                "当前为完全放开模式：授权范围内的批准动作可由系统自动执行，Scope/RoE/工具策略和证据门仍然强制执行；越界动作继续阻断。",
+            )
+        elif normalized_mode == "manual_review":
+            lines.insert(3, "当前为人工审核模式：高风险动作和资产交接需要操作员明确批准。")
+        else:
+            lines.insert(3, "当前为安全模式：只执行非破坏性检查，高风险动作不会自动升级。")
+        return tuple(lines)
+    lines = [
         "Stage 1 Web Asset Intelligence remains non-destructive and records candidate findings only.",
         "Stage 2 handoff requires approved Stage2-ready assets: Web/domain assets need Web surface coverage, while explicit IP/service targets may enter direct Host review.",
-        "Host Agent RCE, L4 and L5 actions remain under the V2 native Tool Runtime, ScopeGuard, PolicyEngine and Human Gate.",
         "Synced Host evidence stays target-bound and references run artifacts rather than embedding raw content.",
         "The report references target-bound evidence artifacts and does not embed raw tool output or secrets.",
-    )
+    ]
+    if normalized_mode == "open_mode":
+        lines.insert(
+            2,
+            "Open mode auto-approves authorized actions; Scope, RoE, tool policy and evidence gates remain enforced, and out-of-scope actions stay blocked.",
+        )
+    elif normalized_mode == "manual_review":
+        lines.insert(2, "Manual-review mode requires explicit operator approval for high-risk actions and handoffs.")
+    else:
+        lines.insert(2, "Safe mode permits non-destructive checks only; it never auto-escalates to high-risk actions.")
+    return tuple(lines)
 
 
 _ZH_SECTION_TEXT: dict[str, tuple[str, str]] = {

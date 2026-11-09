@@ -15500,9 +15500,10 @@ def _build_llm_intake_router_from_model_config(
     stream_lock: Any | None = None,
     usage_sink: Callable[[Mapping[str, Any]], None] | None = None,
     purpose: str = "intake_router",
+    role_name: str = "supervisor",
 ) -> LLMIntakeRouter | None:
     try:
-        role = model_config_store.get_role_status("supervisor")
+        role = model_config_store.get_role_status(role_name)
     except ValueError:
         return None
     if not role.configured or not role.model:
@@ -15528,7 +15529,7 @@ def _build_llm_intake_router_from_model_config(
             {
                 "role": "system",
                 "content": (
-                    "You are a NetSec Agent V2 intake supervisor. "
+                    f"You are the NetSec Agent V2 {role_name} reasoning role. "
                     "Return strict JSON only; do not include markdown."
                 ),
             },
@@ -15693,6 +15694,7 @@ def _build_llm_hypothesis_proposer_from_model_config(
         model_config_store,
         usage_sink=usage_sink,
         purpose="hypothesis_proposer",
+        role_name="web_asset_intelligence",
     )
     if base_router is None:
         return None
@@ -15773,6 +15775,7 @@ def _build_llm_obligation_experiment_from_model_config(
         model_config_store,
         usage_sink=usage_sink,
         purpose="obligation_experiment",
+        role_name="web_asset_intelligence",
     )
     if base_router is None:
         return None
@@ -15985,6 +15988,7 @@ def _build_llm_obligation_verdict_from_model_config(
         model_config_store,
         usage_sink=usage_sink,
         purpose="obligation_verdict",
+        role_name="evidence_judge",
     )
     if base_router is None:
         return None
@@ -16245,6 +16249,7 @@ def _build_llm_obligation_selector_from_model_config(
         model_config_store,
         usage_sink=usage_sink,
         purpose="obligation_selector",
+        role_name="supervisor",
     )
     if base_router is None:
         return None

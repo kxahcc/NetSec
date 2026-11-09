@@ -124,6 +124,15 @@ AgentRuntimeTaskStatus = Literal[
     "failed",
     "cancelled",
 ]
+AgentRuntimeSessionStatus = Literal[
+    "planned",
+    "active",
+    "paused",
+    "completed",
+    "budget_exhausted",
+    "failed",
+    "cancelled",
+]
 AgentRuntimeWorkerKind = Literal[
     "supervisor",
     "passive_recon",
@@ -198,7 +207,9 @@ class AgentRuntimeSession(BaseModel):
     graph_run_id: str = ""
     parent_mission_id: str = ""
     agent_role: AgentRuntimeRole
-    status: Literal["planned", "active", "paused", "completed", "failed"] = "planned"
+    status: AgentRuntimeSessionStatus = "planned"
+    session_kind: Literal["recon", "target", "support", "maintenance"] = "support"
+    operator_visible: bool = True
     root_task_id: str
     host_run_id: str | None = None
     model_route: str = ""
@@ -258,6 +269,8 @@ class AgentRuntimeTask(BaseModel):
     title: str
     objective: str
     status: AgentRuntimeTaskStatus
+    execution_class: Literal["product", "support", "maintenance", "derived"] = "product"
+    operator_visible: bool = True
     phase: str
     worker_kind: AgentRuntimeWorkerKind
     parent_task_id: str | None = None
@@ -734,6 +747,7 @@ def build_agent_runtime_snapshot(
     # human gate at all could still show stacked approval cards (review 08 §4.1:
     # the console renders the platform's state, it does not derive it).
     tasks = _annotate_operator_attention(tasks)
+    tasks = tuple(_annotate_task_lifecycle(task) for task in tasks)
     tasks = _reconcile_projection_lanes(
         tasks,
         engagement_terminal=_host_runs_all_terminal(host_runs),
@@ -746,11 +760,11 @@ def build_agent_runtime_snapshot(
         role_profiles=role_profiles,
         context_window=context_window,
     )
-    # Report authoring is a background maintenance job, not a third operator
-    # session.  Keep its task visible for audit, but never let it steal the
-    # Agent view from the Recon/Host session the user is operating.
+    # Operator sessions are Recon and target work only. Support and maintenance
+    # tasks remain in the audit ledger, but they are not a third product lane
+    # and cannot steal the Agent view.
     sessions = tuple(
-        session for session in all_sessions if session.agent_role != "report_writer"
+        session for session in all_sessions if session.operator_visible
     ) or all_sessions
     archived_session_ids = _archived_session_ids(events)
     current_task_id = _current_task_id(tasks, current_phase)
@@ -777,11 +791,23 @@ def build_agent_runtime_snapshot(
         elif not host_runs:
             activity = "idle"
             activity_reason = "no_active_work"
-    warnings = _runtime_warnings(
+    lifecycle_violations = _runtime_lifecycle_violations(
         tasks=tasks,
-        workers=workers,
-        context_window=context_window,
-        flow=flow,
+        sessions=sessions,
+        current_task_id=current_task_id,
+    )
+    warnings = tuple(
+        dict.fromkeys(
+            (
+                *_runtime_warnings(
+                    tasks=tasks,
+                    workers=workers,
+                    context_window=context_window,
+                    flow=flow,
+                ),
+                *lifecycle_violations,
+            )
+        )
     )
     recommended_actions = _runtime_recommended_actions(
         tasks=tasks,
@@ -805,11 +831,19 @@ def build_agent_runtime_snapshot(
             # work were outstanding (r9: "3 ready tasks, 0 leases").
             "active_task_count": active_task_count,
             "session_count": len(sessions),
+            "total_session_count": len(all_sessions),
+            "support_session_count": sum(
+                1 for session in all_sessions if session.session_kind == "support"
+            ),
+            "maintenance_session_count": sum(
+                1 for session in all_sessions if session.session_kind == "maintenance"
+            ),
             "archived_session_count": len(archived_session_ids),
             "worker_count": len(workers),
             "host_run_count": len(host_runs),
             "active_lease_count": active_lease_count,
             "expired_lease_count": sum(1 for task in tasks if task.lease is not None and task.lease.status == "expired"),
+            "lifecycle_violation_count": len(lifecycle_violations),
             "branched_task_count": sum(1 for task in tasks if task.source_task_id or task.branch_id),
             "context_estimated_input_tokens": context_window.estimated_input_tokens,
             "context_overflow_state": context_window.overflow_state,
@@ -2530,6 +2564,10 @@ def _reconcile_run_agent_usage_from_tool_loop_events(
         task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
         persistent_run_agent = bool(
             is_target_agent_task(task)
+            # Historical read model only: retired Host-stage tasks still need
+            # their recorded usage projected.  Execution ownership remains
+            # fail-closed elsewhere.
+            or task_metadata.get("host_stage_run_agent")
             or task_metadata.get("asm_depth_run_agent")
             or str(task_metadata.get("source") or "").strip().lower()
             == "agent_framework_service_handler"
@@ -3165,12 +3203,16 @@ def _sessions_from_tasks(
             str(getattr(getattr(run, "status", None), "value", "")) == "succeeded"
             for run in host_runs
         )
-        if host_run_status == "failed" or (
+        if host_run_status == "cancelled":
+            status: AgentRuntimeSessionStatus = "cancelled"
+        elif host_run_status == "budget_exhausted":
+            status = "budget_exhausted"
+        elif host_run_status == "failed" or (
             statuses and statuses <= (terminal_statuses | {"failed"}) and "failed" in statuses
         ):
-            status: Literal["planned", "active", "paused", "completed", "failed"] = "failed"
+            status = "failed"
         elif (
-            host_run_status == "succeeded"
+            host_run_status in {"succeeded", "completed"}
             or terminal_tasks
             or settled
             or (
@@ -3179,11 +3221,11 @@ def _sessions_from_tasks(
                 and "failed" not in statuses
             )
         ):
-            status: Literal["planned", "active", "paused", "completed", "failed"] = "completed"
+            status = "completed"
         elif session_paused or host_run_paused or pool_paused:
-            status: Literal["planned", "active", "paused", "completed", "failed"] = "paused"
+            status = "paused"
         elif "running" in statuses or "ready" in statuses:
-            status: Literal["planned", "active", "paused", "completed", "failed"] = "active"
+            status = "active"
         elif "waiting_user" in statuses or "waiting_agent" in statuses:
             status = "paused"
         elif "deferred" in statuses or "blocked" in statuses:
@@ -3209,6 +3251,9 @@ def _sessions_from_tasks(
                 parent_mission_id=root_task.parent_mission_id,
                 agent_role=root_task.agent_role,
                 status=status,
+                session_kind=_session_kind_for_task(root_task),
+                operator_visible=_session_kind_for_task(root_task)
+                in {"recon", "target"},
                 root_task_id=root_task.task_id,
                 host_run_id=root_task.host_run_id,
                 model_route=_model_route(role_profile),
@@ -3461,6 +3506,54 @@ def _runtime_warnings(
     return tuple(_dedupe(warnings))
 
 
+def _runtime_lifecycle_violations(
+    *,
+    tasks: tuple[AgentRuntimeTask, ...],
+    sessions: tuple[AgentRuntimeSession, ...],
+    current_task_id: str,
+) -> tuple[str, ...]:
+    """Expose cross-projection contradictions before they become UI bugs."""
+
+    violations: list[str] = []
+    by_id = {task.task_id: task for task in tasks}
+    current = by_id.get(current_task_id)
+    if current is not None and not current.operator_visible:
+        violations.append("current_task_is_not_operator_visible")
+    if any(
+        session.session_kind == "maintenance" and session.operator_visible
+        for session in sessions
+    ):
+        violations.append("maintenance_session_is_operator_visible")
+    if any(
+        task.execution_class == "maintenance" and task.operator_visible
+        for task in tasks
+    ):
+        violations.append("maintenance_task_is_operator_visible")
+    has_target = any(
+        task.host_run_id and task.agent_role == "host_pentest" for task in tasks
+    )
+    stale_recon_active = any(
+        task.agent_role == "web_asset_intelligence"
+        and task.status in {"running", "ready", "waiting_user", "waiting_agent"}
+        for task in tasks
+    )
+    if has_target and stale_recon_active:
+        violations.append("recon_task_active_after_target_handoff")
+    active_by_lane: dict[str, list[str]] = {}
+    for task in tasks:
+        if (
+            not task.operator_visible
+            or task.execution_class != "product"
+            or task.status not in {"running", "ready", "waiting_user", "waiting_agent"}
+        ):
+            continue
+        lane = task.host_run_id or task.session_id or task.task_id
+        active_by_lane.setdefault(lane, []).append(task.task_id)
+    if any(len(ids) > 1 for ids in active_by_lane.values()):
+        violations.append("multiple_active_product_tasks_in_one_lane")
+    return tuple(violations)
+
+
 def _runtime_recommended_actions(
     *,
     tasks: tuple[AgentRuntimeTask, ...],
@@ -3482,12 +3575,31 @@ def _runtime_recommended_actions(
 
 
 def _current_task_id(tasks: tuple[AgentRuntimeTask, ...], current_phase: str) -> str:
-    public_tasks = tuple(
+    public_tasks = tuple(task for task in tasks if task.operator_visible) or tasks
+    # Once a target session exists, Stage 1 is historical.  A stale ready Recon
+    # projection must never become the current task after handoff, even when the
+    # target session is terminal or budget-exhausted.
+    target_tasks = tuple(
         task
-        for task in tasks
-        if str(task.worker_kind or "") != "report_writer"
-        and not bool((task.metadata or {}).get("report_writer"))
-    ) or tasks
+        for task in public_tasks
+        if task.host_run_id and task.agent_role == "host_pentest"
+    )
+    if target_tasks:
+        active_targets = [
+            task
+            for task in target_tasks
+            if task.status in {"running", "ready", "waiting_user", "waiting_agent"}
+        ]
+        if active_targets:
+            return sorted(
+                active_targets,
+                key=lambda task: (-task.priority, task.created_at, task.task_id),
+            )[0].task_id
+        return sorted(
+            target_tasks,
+            key=lambda task: (task.updated_at, task.created_at, task.task_id),
+            reverse=True,
+        )[0].task_id
     active = [
         task
         for task in public_tasks
@@ -3501,6 +3613,73 @@ def _current_task_id(tasks: tuple[AgentRuntimeTask, ...], current_phase: str) ->
         if str((task.metadata or {}).get("source") or "") != "derived_projection"
     ) or public_tasks
     return product[0].task_id if product else _task_id("derived", "supervisor", current_phase, "none")
+
+
+_PRODUCT_AGENT_ROLES = frozenset(
+    {"supervisor", "web_asset_intelligence", "host_pentest"}
+)
+_PRODUCT_WORKER_KINDS = frozenset(
+    {
+        "supervisor",
+        "passive_recon",
+        "dns_ownership",
+        "web_surface",
+        "technology_waf",
+        "attack_correlator",
+        "safe_validation",
+        "host_handoff",
+        "host_pentest",
+    }
+)
+
+
+def _annotate_task_lifecycle(task: AgentRuntimeTask) -> AgentRuntimeTask:
+    metadata = task.metadata if isinstance(task.metadata, Mapping) else {}
+    if (
+        str(metadata.get("source") or "") == "derived_projection"
+        or str(task.task_id or "").startswith(("derived.", "projection."))
+    ):
+        execution_class = "derived"
+    elif (
+        str(task.worker_kind or "") == "report_writer"
+        or bool(metadata.get("report_writer"))
+    ):
+        execution_class = "maintenance"
+    elif (
+        str(task.agent_role or "") in _PRODUCT_AGENT_ROLES
+        or str(task.worker_kind or "") in _PRODUCT_WORKER_KINDS
+    ):
+        execution_class = "product"
+    else:
+        execution_class = "support"
+    visible = execution_class in {"product", "support"} and str(
+        task.agent_role or ""
+    ) not in {"report_writer", "subagent"}
+    return task.model_copy(
+        update={
+            "execution_class": execution_class,
+            "operator_visible": visible,
+        }
+    )
+
+
+def _session_kind_for_task(
+    task: AgentRuntimeTask,
+) -> Literal["recon", "target", "support", "maintenance"]:
+    if task.execution_class == "maintenance":
+        return "maintenance"
+    if task.host_run_id and task.agent_role == "host_pentest":
+        return "target"
+    if task.agent_role == "web_asset_intelligence" or task.worker_kind in {
+        "passive_recon",
+        "dns_ownership",
+        "web_surface",
+        "technology_waf",
+        "attack_correlator",
+        "safe_validation",
+    }:
+        return "recon"
+    return "support"
 
 
 def _section(

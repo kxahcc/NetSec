@@ -43,6 +43,7 @@ from netsec_control_plane.app import (  # noqa: E402
 )
 from netsec_control_plane import app as app_module  # noqa: E402
 from netsec_control_plane.app_models import AgentRuntimeDispatchRequest  # noqa: E402
+from netsec_control_plane.reporting import _safety_boundary  # noqa: E402
 
 
 _COMPLETE_REPORT_ZH = (
@@ -335,6 +336,17 @@ def test_report_semantic_guard_rejects_paraphrased_scope_denials() -> None:
     assert any("任务目标" in gap for gap in gaps)
     assert any("PoC" in gap for gap in gaps)
     assert any("不自行评级" in gap for gap in gaps)
+
+
+def test_report_safety_boundary_matches_the_effective_risk_mode() -> None:
+    open_mode = "\n".join(_safety_boundary("zh-CN", risk_mode="open_mode"))
+    manual = "\n".join(_safety_boundary("zh-CN", risk_mode="manual_review"))
+    safe = "\n".join(_safety_boundary("zh-CN", risk_mode="safe_mode"))
+
+    assert "完全放开模式" in open_mode
+    assert "人工确认把关" not in open_mode
+    assert "人工审核模式" in manual
+    assert "安全模式" in safe
 
 
 def test_remediation_can_name_a_candidate_without_poc() -> None:

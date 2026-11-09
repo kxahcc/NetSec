@@ -534,7 +534,12 @@ export function preferredRuntimeSession(snapshot?: AgentRuntimeSnapshot | null, 
   if (!sessions.length) {
     return null;
   }
-  const operatorSessions = sessions.filter((session) => session.agent_role !== "report_writer");
+  const operatorSessions = sessions.filter(
+    (session) =>
+      session.operator_visible !== false &&
+      session.session_kind !== "maintenance" &&
+      session.agent_role !== "report_writer",
+  );
   const sessionPool = operatorSessions.length ? operatorSessions : sessions;
   const selectedTask = selectedTaskId ? snapshot?.tasks?.find((task) => task.task_id === selectedTaskId) || null : null;
   if (selectedTask?.session_id) {
@@ -607,7 +612,13 @@ export function preferredRuntimeTaskId(
   if (!allSessionTasks.length) {
     return selected?.task_id || snapshot.current_task_id || snapshot.tasks[0]?.task_id || "";
   }
-  const productTasks = allSessionTasks.filter((task) => task.metadata?.source !== "derived_projection");
+  const productTasks = allSessionTasks.filter(
+    (task) =>
+      task.operator_visible !== false &&
+      task.execution_class !== "maintenance" &&
+      task.execution_class !== "derived" &&
+      task.metadata?.source !== "derived_projection",
+  );
   const sessionTasks = productTasks.length ? productTasks : (session?.agent_role === "supervisor" ? snapshot.tasks.filter((task) => task.metadata?.source !== "derived_projection") : allSessionTasks);
   const selectedProductTask = selected && sessionTasks.some((task) => task.task_id === selected.task_id) ? selected : null;
   const selectedSuccessor = selectedProductTask

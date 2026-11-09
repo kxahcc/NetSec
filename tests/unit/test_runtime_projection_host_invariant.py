@@ -8,7 +8,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.agent_runtime import AgentRuntimeTask, _current_task_id  # noqa: E402
+from netsec_control_plane.agent_runtime import (  # noqa: E402
+    AgentRuntimeContextWindow,
+    AgentRuntimeTask,
+    _annotate_task_lifecycle,
+    _current_task_id,
+    _runtime_lifecycle_violations,
+    _sessions_from_tasks,
+)
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _stateful_event_signature,
     _runtime_projection_has_required_host_tasks,
@@ -68,19 +75,72 @@ def test_terminal_host_run_does_not_force_full_rebuild() -> None:
 
 def test_background_report_writer_does_not_steal_current_task() -> None:
     host = _task("host-task", "host-1").model_copy(update={"status": "cancelled"})
-    writer = AgentRuntimeTask(
-        task_id="report-writer",
-        engagement_id="eng-1",
-        agent_role="report_writer",
-        title="Report Writer",
-        objective="author report",
-        status="running",
-        phase="report_writer",
-        worker_kind="report_writer",
-        metadata={"report_writer": True},
+    writer = _annotate_task_lifecycle(
+        AgentRuntimeTask(
+            task_id="report-writer",
+            engagement_id="eng-1",
+            agent_role="report_writer",
+            title="Report Writer",
+            objective="author report",
+            status="running",
+            phase="report_writer",
+            worker_kind="report_writer",
+            metadata={"report_writer": True},
+        )
     )
+    host = _annotate_task_lifecycle(host)
 
     assert _current_task_id((host, writer), "host_pentest_running") == "host-task"
+    assert writer.execution_class == "maintenance"
+    assert writer.operator_visible is False
+
+
+def test_budget_exhausted_host_status_survives_session_projection() -> None:
+    task = _annotate_task_lifecycle(
+        _task("host-task", "host-1", run_agent=True).model_copy(
+            update={"status": "cancelled"}
+        )
+    )
+    sessions = _sessions_from_tasks(
+        engagement_id="eng-1",
+        tasks=(task,),
+        host_runs=(_host_run("host-1", "budget_exhausted"),),
+        events=(),
+        role_profiles=(),
+        context_window=AgentRuntimeContextWindow(strategy="test"),
+    )
+
+    assert len(sessions) == 1
+    assert sessions[0].status == "budget_exhausted"
+    assert sessions[0].session_kind == "target"
+    assert sessions[0].operator_visible is True
+
+
+def test_recon_task_cannot_resurface_after_target_handoff() -> None:
+    host = _annotate_task_lifecycle(
+        _task("host-task", "host-1", run_agent=True).model_copy(
+            update={"status": "cancelled"}
+        )
+    )
+    recon = _annotate_task_lifecycle(
+        AgentRuntimeTask(
+            task_id="recon-stale",
+            engagement_id="eng-1",
+            agent_role="web_asset_intelligence",
+            title="Recon",
+            objective="recon",
+            status="ready",
+            phase="web_surface",
+            worker_kind="web_surface",
+        )
+    )
+
+    assert _current_task_id((recon, host), "host_run_review") == "host-task"
+    assert "recon_task_active_after_target_handoff" in _runtime_lifecycle_violations(
+        tasks=(recon, host),
+        sessions=(),
+        current_task_id="host-task",
+    )
 
 
 def test_task_mutation_outside_the_last_80_events_changes_signature() -> None:

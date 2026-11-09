@@ -33,8 +33,9 @@ def test_latest_tool_loop_usage_survives_empty_boundary_update() -> None:
     task = _task(
         "run-agent",
         {
-            "host_stage_run_agent": True,
-            "host_stage_node": "host_evidence_judge",
+            "target_agent_task": True,
+            "host_target_loop": True,
+            "target_phase": "verify",
             "run_cumulative_llm_tokens": 0,
         },
     )
@@ -44,8 +45,8 @@ def test_latest_tool_loop_usage_survives_empty_boundary_update() -> None:
             {
                 "run_cumulative_llm_tokens": 1_377_513,
                 "run_cumulative_tool_calls": 8,
-                "host_stage_node_model_call_count": {"host_evidence_judge": 3},
-                "host_stage_node_uncached_tokens": {"host_evidence_judge": 22_467},
+                "target_phase_model_call_count": {"verify": 3},
+                "target_phase_uncached_tokens": {"verify": 22_467},
             },
         ),
         _event("run-agent", {"auto_continue_reason": "max_turns_reached"}),
@@ -55,8 +56,8 @@ def test_latest_tool_loop_usage_survives_empty_boundary_update() -> None:
 
     assert result[0].metadata["run_cumulative_llm_tokens"] == 1_377_513
     assert result[0].metadata["run_cumulative_tool_calls"] == 8
-    assert result[0].metadata["host_stage_node_model_call_count"]["host_evidence_judge"] == 3
-    assert result[0].metadata["host_stage_node_uncached_tokens"]["host_evidence_judge"] == 22_467
+    assert result[0].metadata["target_phase_model_call_count"]["verify"] == 3
+    assert result[0].metadata["target_phase_uncached_tokens"]["verify"] == 22_467
 
 
 def test_usage_projection_applies_only_to_persistent_run_agents() -> None:

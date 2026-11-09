@@ -6,6 +6,9 @@ URL/事件里发现它并用受限适配器执行；guidance-only 规格必须�
 """
 from __future__ import annotations
 
+# The repository uses source-tree sys.path bootstrapping in this test module.
+# ruff: noqa: E402
+
 import sys
 from pathlib import Path
 
@@ -192,6 +195,10 @@ def test_capability_probes_are_explicit_only(
         / "route_engagements_hosts.py"
     ).read_text(encoding="utf-8")
     assert "allow_system_execution=True" in route_source
+    app_source = (
+        ROOT / "services" / "api" / "netsec_control_plane" / "app.py"
+    ).read_text(encoding="utf-8")
+    assert "_host_run_capability_probe_pass(" not in app_source
 
 
 def _probe_flow_fixture(probe_registry, monkeypatch, tmp_path):

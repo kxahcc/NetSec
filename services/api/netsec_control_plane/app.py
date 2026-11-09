@@ -230,7 +230,6 @@ from .playbooks import PlaybookRegistry
 
 from .host_evidence import (
     collect_evidence_refs,
-    sync_host_run_evidence,
 )
 from .host_target_projection import build_host_target_session_projection
 from .host_target_session import (
@@ -293,7 +292,6 @@ from .operator_intake import (
 from .operator_intake import plan_operator_intake_amendment
 from .operator_intake import _initial_discoveries
 from .readiness import ReadinessResponse, build_readiness_summary
-from .recovery import build_host_run_recovery_response
 from .report_lifecycle import (
     REPORT_LIFECYCLE_EVENT_TYPES,
     ReportLifecycleListResponse,
@@ -428,7 +426,6 @@ from .app_helpers import (
    _build_llm_hypothesis_proposer_from_model_config,
     _build_llm_obligation_experiment_from_model_config,
     _build_llm_obligation_verdict_from_model_config,
-    _build_llm_payload_extractor_from_model_config,
     _build_llm_intake_router_from_model_config,
     _build_stage2_handoffs,
     _collect_runtime_dispatch_jobs,
@@ -446,12 +443,10 @@ from .app_helpers import (
     _derive_host_work_order_refs,
     _derive_l3_candidate_refs,
     _dicts_from_any,
-    _distill_evidence_learned_pass,
     _engagement_claim_lock,
     _engagement_skill_selection,
     _evidence_refs_from_payload,
     _host_agent_context_file_fingerprint,
-    _host_run_capability_probe_pass,
     _host_runs_signature,
     _host_stage_accepted_evidence_judgement_refs,
     _host_stage_candidate_channel,
@@ -489,7 +484,6 @@ from .app_helpers import (
     _passive_discovery_relations_from_events,
     _post_json_urllib,
     _passive_discovery_graph_continue_last,
-    _process_proposed_probe_spec_pass,
     _projected_runtime_explicit_tasks,
     _readiness_cache_lock,
     _record_web_surface_probe_assessment,
@@ -4611,78 +4605,6 @@ def _append_report_lifecycle_event(
     )
 
 
-
-def _auto_sync_host_run_evidence(
-    *,
-    engagement_id: str,
-    run_id: str,
-    actor_id: str,
-    active_store,
-    model_config_store: Any | None = None,
-) -> None:
-    """Best-effort automatic Host evidence sync after graph execution.
-
-    Mature agents persist tool-derived evidence continuously; the Host
-    proof package must not wait for an explicit operator click on
-    :sync-evidence.  sync_host_run_evidence is idempotent (sync_id is a
-    content hash), so calling it after every graph:run is cheap and safe.
-    """
-    try:
-        host_run_record = active_store.get_host_run(engagement_id, run_id)
-        recovery = build_host_run_recovery_response(
-            engagement_id,
-            host_run_record,
-            events=active_store.list_events(engagement_id),
-        )
-        sync_host_run_evidence(
-            active_store,
-            engagement_id,
-            host_run_record,
-            actor=actor_id,
-            recovery=recovery,
-        )
-        # Deterministic class probes for spec-driven capabilities whose
-        # confirmation must not depend on the host model's probe quality.
-        status = str(getattr(host_run_record, "status", "") or "").lower()
-        if status in {"succeeded", "completed", "failed", "interrupted"}:
-            try:
-                _host_run_capability_probe_pass(
-                    store=active_store,
-                    engagement_id=engagement_id,
-                    host_run=host_run_record,
-                    events=tuple(active_store.list_events(engagement_id)),
-                    actor_id=actor_id,
-                )
-            except Exception:  # noqa: BLE001 - system probes are best-effort
-                logger.exception("host capability probe pass failed; graph:run continues")
-            try:
-                _distill_evidence_learned_pass(
-                    store=active_store,
-                    engagement_id=engagement_id,
-                    host_run=host_run_record,
-                    events=tuple(active_store.list_events(engagement_id)),
-                    actor_id=actor_id,
-                    payload_extractor=_build_llm_payload_extractor_from_model_config(
-                        model_config_store,
-                        usage_sink=_hook_sink(active_store, engagement_id, actor_id),
-                    )
-                    if model_config_store is not None
-                    else None,
-                )
-            except Exception:  # noqa: BLE001 - learning is best-effort
-                logger.exception("evidence learning distill failed; graph:run continues")
-            try:
-                _process_proposed_probe_spec_pass(
-                    store=active_store,
-                    engagement_id=engagement_id,
-                    host_run=host_run_record,
-                    events=tuple(active_store.list_events(engagement_id)),
-                    actor_id=actor_id,
-                )
-            except Exception:  # noqa: BLE001 - proposals are best-effort
-                logger.exception("probe spec proposal pass failed; graph:run continues")
-    except Exception:
-        logger.exception("auto host evidence sync failed; graph:run continues")
 
 def _latest_host_stage_tool_loop_progress_event(
     *,
@@ -13894,49 +13816,6 @@ def _run_report_writer(
                 runtime=runtime,
             )
             return {"status": "already_completed", "engagement_id": engagement_id}
-    # Deterministic class probes before report generation so spec-driven
-    # capabilities (weak_session / dom_xss / setup_unauth) are confirmed
-    # even when the host model never produced proof-quality probe output.
-    try:
-        for host_run in runtime.active_store.list_host_runs(engagement_id):
-            run_status = str(getattr(host_run, "status", "") or "").lower()
-            if run_status not in {"succeeded", "completed", "failed", "interrupted"}:
-                continue
-            existing_events = tuple(runtime.active_store.list_events(engagement_id))
-            if any(
-                str(ev.event_type or "") == "agent_runtime.capability_probe_executed"
-                and ev.run_id == host_run.run_id
-                for ev in existing_events
-            ):
-                continue
-            _host_run_capability_probe_pass(
-                store=runtime.active_store,
-                engagement_id=engagement_id,
-                host_run=host_run,
-                events=existing_events,
-                actor_id=actor_id,
-                channel_journal=runtime.active_channel_journal_store,
-            )
-            _distill_evidence_learned_pass(
-                store=runtime.active_store,
-                engagement_id=engagement_id,
-                host_run=host_run,
-                events=tuple(runtime.active_store.list_events(engagement_id)),
-                actor_id=actor_id,
-                payload_extractor=_build_llm_payload_extractor_from_model_config(
-                    runtime.active_model_config_store,
-                    usage_sink=_hook_sink(runtime.active_store, engagement_id, actor_id),
-                ),
-            )
-            _process_proposed_probe_spec_pass(
-                store=runtime.active_store,
-                engagement_id=engagement_id,
-                host_run=host_run,
-                events=tuple(runtime.active_store.list_events(engagement_id)),
-                actor_id=actor_id,
-            )
-    except Exception as exc:  # noqa: BLE001 - report generation must continue
-        print(f"[report-writer] capability probe/learning/spec pass failed: {type(exc).__name__}: {exc}", flush=True)
     try:
         status = runtime.active_model_config_store.get_role_status("report_writer")
         if not getattr(status, "configured", False):

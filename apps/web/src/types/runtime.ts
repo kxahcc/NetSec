@@ -67,6 +67,8 @@ export interface AgentRuntimeTask {
   title: string;
   objective: string;
   status: string;
+  execution_class?: "product" | "support" | "maintenance" | "derived";
+  operator_visible?: boolean;
   phase: string;
   worker_kind: string;
   parent_task_id?: string | null;
@@ -102,6 +104,8 @@ export interface AgentRuntimeSession {
   parent_mission_id: string;
   agent_role: string;
   status: string;
+  session_kind?: "recon" | "target" | "support" | "maintenance";
+  operator_visible?: boolean;
   root_task_id: string;
   host_run_id?: string | null;
   model_route: string;

@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_agent_framework.host_target_context import (  # noqa: E402
     HostTargetPromptAssembler,
     HostTargetPromptModelAdapter,
+    _bounded_turn_context,
 )
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
@@ -111,6 +112,33 @@ def test_internal_execution_ledgers_are_not_model_context() -> None:
     assert context["budget"]["tool_calls_used"] == 12
     assert "read_receipts" not in context["budget"]
     assert "secret-envelope" not in prompt.context_message["content"]
+
+
+def test_turn_workboard_is_bounded_and_points_to_full_state() -> None:
+    context = _bounded_turn_context(
+        {
+            "kind": "current_target_state",
+            "hypotheses": [
+                {"id": f"hyp-{index}", "claim": "detail " * 300}
+                for index in range(20)
+            ],
+            "obligations": [
+                {"id": f"obligation-{index}", "claim": "claim " * 300}
+                for index in range(20)
+            ],
+            "durable_mutations": [
+                {"mutation_id": f"mutation-{index}", "endpoint": "detail " * 300}
+                for index in range(20)
+            ],
+            "allowed_decisions": ["execute_tools", "submit_claims", "finish"],
+        }
+    )
+
+    assert len(json.dumps(context, ensure_ascii=False)) <= 28_000
+    assert context["context_projection"]["full_source"] == "typed_state"
+    assert context["context_projection"]["expand_via"].startswith("resource_read(")
+    assert sum(context["context_projection"]["omitted_list_items"].values()) > 0
+    assert context["allowed_decisions"] == ["execute_tools", "submit_claims", "finish"]
 
 
 def test_settlement_keeps_provider_prefix_byte_stable() -> None:
