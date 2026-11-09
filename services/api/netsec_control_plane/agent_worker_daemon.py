@@ -2074,7 +2074,7 @@ class AgentWorkerDaemon:
                     # Host task waits ready (r32/r33).  The next poll always
                     # takes a fresh snapshot; leave idle advance to that poll.
                     if not summaries and own_running_host_runs == 0:
-                        self._continue_idle_global_graph(
+                        self._dispatch_idle_graph_advance(
                             advance_client,
                             engagement_id=engagement_id,
                             tasks=poll_tasks,
@@ -2808,6 +2808,49 @@ class AgentWorkerDaemon:
         print(f"[daemon] pool-kickoff {engagement_id}: started the authoritative graph", flush=True)
 
 
+    def _dispatch_idle_graph_advance(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        tasks: Any,
+        phase: str,
+        latest_graph_run_status: str,
+    ) -> None:
+        """Run a slow idle advance without blocking claims for other engagements."""
+
+        target = str(engagement_id)
+        if self._graph_advance_in_flight(target):
+            return
+        self._note_graph_advance_started(target)
+
+        def _run() -> None:
+            try:
+                self._continue_idle_global_graph(
+                    client,
+                    engagement_id=target,
+                    tasks=tasks,
+                    phase=phase,
+                    latest_graph_run_status=latest_graph_run_status,
+                    advance_preclaimed=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - report background failure
+                self._note_advance_failure(target, exc)
+                print(
+                    f"[daemon] idle-advance {target}: background failure "
+                    f"{type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+            finally:
+                self._note_graph_advance_finished(target)
+
+        threading.Thread(
+            target=_run,
+            name=f"idle-advance:{target[:24]}",
+            daemon=True,
+        ).start()
+
+
     def _continue_idle_global_graph(
         self,
         client: UrlLibJsonHttpClient,
@@ -2816,6 +2859,7 @@ class AgentWorkerDaemon:
         tasks: Any = None,
         phase: str = "",
         latest_graph_run_status: str = "",
+        advance_preclaimed: bool = False,
     ) -> None:
         """Advance a stalled global generation (stage-4 real-test finding).
 
@@ -2949,7 +2993,7 @@ class AgentWorkerDaemon:
         print(f"[daemon] idle-advance {engagement_id}: advancing (statuses={sorted(statuses)})", flush=True)
         if self._advance_circuit_is_open(engagement_id):
             return
-        if self._graph_advance_in_flight(engagement_id):
+        if not advance_preclaimed and self._graph_advance_in_flight(engagement_id):
             # One advance at a time for one ledger: this path and the completed-task
             # continuation both post ``graph:run``, and r23 showed what stacking them
             # costs (every call timed out while the server finished the work anyway).
@@ -2958,7 +3002,8 @@ class AgentWorkerDaemon:
                 flush=True,
             )
             return
-        self._note_graph_advance_started(engagement_id)
+        if not advance_preclaimed:
+            self._note_graph_advance_started(engagement_id)
         try:
             idle_started = time.monotonic()
             response = _post_graph_run(
@@ -2992,7 +3037,8 @@ class AgentWorkerDaemon:
             print(f"[daemon] idle-advance {engagement_id}: graph:run failed: {type(exc).__name__}: {exc}", flush=True)
             return
         finally:
-            self._note_graph_advance_finished(engagement_id)
+            if not advance_preclaimed:
+                self._note_graph_advance_finished(engagement_id)
         self._last_idle_graph_advance_at[engagement_id] = now
         created = _graph_advance_created_task_count(response)
         # Materializing new tasks is the only real progress signal.  A graph

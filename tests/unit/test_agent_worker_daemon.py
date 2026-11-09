@@ -32,6 +32,45 @@ class _RecordingClient:
         return {"task": {"task_id": "retry-1"}, "event": {}, "snapshot": {}}
 
 
+def test_idle_graph_advance_is_dispatched_without_blocking_worker_poll(
+    monkeypatch,
+) -> None:
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000")
+    )
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def _blocking_advance(*_args, **_kwargs):
+        started.set()
+        release.wait(2.0)
+        finished.set()
+
+    monkeypatch.setattr(daemon, "_continue_idle_global_graph", _blocking_advance)
+
+    before = time.monotonic()
+    daemon._dispatch_idle_graph_advance(
+        _RecordingClient(),
+        engagement_id="eng-async-advance",
+        tasks=(),
+        phase="host_run_review",
+        latest_graph_run_status="completed",
+    )
+    elapsed = time.monotonic() - before
+
+    assert elapsed < 0.5
+    assert started.wait(1.0)
+    assert daemon._graph_advance_in_flight("eng-async-advance") is True
+    release.set()
+    assert finished.wait(1.0)
+    for _ in range(50):
+        if not daemon._graph_advance_in_flight("eng-async-advance"):
+            break
+        time.sleep(0.01)
+    assert daemon._graph_advance_in_flight("eng-async-advance") is False
+
+
 def test_engagement_in_flight_worker_is_detected_for_runs_and_lanes() -> None:
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
     run_future = Future()
