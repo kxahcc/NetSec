@@ -749,7 +749,14 @@ def build_mission_control_projection(
     # A direct IP/service request becomes a Host mission as soon as its Host
     # run exists. Before that point the supervisor conversation remains the
     # visible planning surface rather than disappearing from the product.
-    if primary_stage1 is not None and not (direct_host_entry and host_runs):
+    #
+    # Product Mission identity exists from the moment an Engagement exists,
+    # even before its first Runtime session/task is materialized. Projecting
+    # only Runtime-backed missions made direct API callers observe an empty
+    # control plane and then fail every scoped route with ``unknown Mission``.
+    # The default Stage-1 lane is therefore product-derived; its Runtime
+    # conversation is attached later without changing its canonical ids.
+    if not (direct_host_entry and host_runs):
         stage1_id = stage1_mission_id(engagement.engagement_id)
         # User-facing mission title: no internal programme acronym.  The
         # engagement already carries a readable display title, so reuse it and
@@ -764,7 +771,59 @@ def build_mission_control_projection(
         )
         stage1_conversations = tuple(stage1_sessions)
         primary_conversation = _primary_session(stage1_conversations) or primary_stage1
-        primary_conversation_id = primary_conversation.conversation_id or primary_conversation.session_id
+        primary_conversation_id = (
+            (primary_conversation.conversation_id or primary_conversation.session_id)
+            if primary_conversation is not None
+            else runtime_conversation_id(engagement.engagement_id, "supervisor")
+        )
+        stage1_created_at = getattr(
+            engagement,
+            "created_at",
+            primary_conversation.created_at if primary_conversation is not None else datetime.now(timezone.utc),
+        )
+        stage1_updated_at = (
+            max(session.updated_at for session in stage1_conversations)
+            if stage1_conversations
+            else stage1_created_at
+        )
+        stage1_graph_event = _latest_conversation_graph_event(
+            events,
+            primary_conversation_id,
+            graph_run_id_for(primary_conversation_id),
+        )
+        stage1_graph_payload = (
+            stage1_graph_event.payload if stage1_graph_event is not None else {}
+        )
+        stage1_graph_trace = (
+            stage1_graph_payload.get("graph_runtime_trace")
+            if isinstance(stage1_graph_payload.get("graph_runtime_trace"), dict)
+            else {}
+        )
+        stage1_checkpoint_ids = tuple(
+            str(item)
+            for item in stage1_graph_payload.get("checkpoint_ids") or ()
+            if str(item)
+        )
+        if not stage1_checkpoint_ids and str(
+            stage1_graph_payload.get("checkpoint_id") or ""
+        ):
+            stage1_checkpoint_ids = (
+                str(stage1_graph_payload.get("checkpoint_id")),
+            )
+        stage1_graph_backend = str(
+            stage1_graph_payload.get("backend") or "pending"
+        )
+        stage1_graph_run_id = (
+            str(stage1_graph_event.graph_run_id or "")
+            if stage1_graph_event is not None
+            else ""
+        ) or graph_run_id_for(primary_conversation_id)
+        stage1_thread_id = str(
+            stage1_graph_trace.get("effective_thread_id")
+            or stage1_graph_payload.get("graph_runtime_effective_thread_id")
+            or stage1_graph_payload.get("graph_thread_id")
+            or graph_thread_id_for(primary_conversation_id)
+        )
         missions.append(
             Mission(
                 mission_id=stage1_id,
@@ -779,7 +838,11 @@ def build_mission_control_projection(
                 ),
                 scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
                 primary_conversation_id=primary_conversation_id,
-                active_graph_run_id=primary_conversation.graph_run_id or graph_run_id_for(primary_conversation_id),
+                active_graph_run_id=(
+                    primary_conversation.graph_run_id
+                    if primary_conversation is not None and primary_conversation.graph_run_id
+                    else stage1_graph_run_id
+                ),
                 knowledge_refs=_selection_refs(
                     events,
                     event_type="agent_context.knowledge_selected",
@@ -808,20 +871,95 @@ def build_mission_control_projection(
                     mission_id=stage1_id,
                     conversation_id=primary_conversation_id,
                 ),
-                created_at=getattr(engagement, "created_at", primary_conversation.created_at),
-                updated_at=max(session.updated_at for session in stage1_conversations),
+                created_at=stage1_created_at,
+                updated_at=stage1_updated_at,
             )
         )
-        _append_session_records(
-            engagement_id=engagement.engagement_id,
-            mission_id=stage1_id,
-            sessions=stage1_conversations,
-            tasks_by_id=tasks_by_id,
-            events=events,
-            conversations=conversations,
-            graph_runs=graph_runs,
-            base_conversation_title=stage1_title,
-        )
+        if stage1_conversations:
+            _append_session_records(
+                engagement_id=engagement.engagement_id,
+                mission_id=stage1_id,
+                sessions=stage1_conversations,
+                tasks_by_id=tasks_by_id,
+                events=events,
+                conversations=conversations,
+                graph_runs=graph_runs,
+                base_conversation_title=stage1_title,
+            )
+        else:
+            # The product lane is addressable before Runtime materializes it.
+            # Expose the same canonical Conversation/Graph identity that the
+            # first worker will later use, rather than returning a Mission that
+            # cannot be opened from the conversation or report surfaces.
+            thread_id = stage1_thread_id
+            conversations.append(
+                ConversationRecord(
+                    conversation_id=primary_conversation_id,
+                    engagement_id=engagement.engagement_id,
+                    mission_id=stage1_id,
+                    conversation_type=ConversationType.PRIMARY,
+                    title=stage1_title,
+                    status=MissionStatus.PLANNED,
+                    runtime_session_id=primary_conversation_id,
+                    graph_thread_id=thread_id,
+                    active_graph_run_id=stage1_graph_run_id,
+                    archived=_conversation_archived(
+                        events, primary_conversation_id, primary_conversation_id
+                    ),
+                    created_at=stage1_created_at,
+                    updated_at=stage1_updated_at,
+                )
+            )
+            graph_runs.append(
+                AgentGraphRunRecord(
+                    graph_run_id=stage1_graph_run_id,
+                    engagement_id=engagement.engagement_id,
+                    mission_id=stage1_id,
+                    conversation_id=primary_conversation_id,
+                    thread_id=thread_id,
+                    backend=stage1_graph_backend,
+                    checkpoint_durable=(
+                        stage1_graph_backend == "langgraph"
+                        and bool(
+                            stage1_graph_payload.get(
+                                "graph_runtime_checkpointer_active"
+                            )
+                            or stage1_graph_payload.get("checkpoint_durable")
+                            or stage1_checkpoint_ids
+                        )
+                    ),
+                    status=(
+                        _graph_event_status(str(stage1_graph_payload.get("status") or ""))
+                        if stage1_graph_event is not None
+                        else GraphRunStatus.PLANNED
+                    ),
+                    entrypoint=str(
+                        stage1_graph_payload.get("current_node") or "enumerate"
+                    ),
+                    branch_id="main",
+                    checkpoint_namespace=str(
+                        stage1_graph_trace.get("checkpoint_namespace") or ""
+                    ),
+                    checkpoint_id=(
+                        stage1_checkpoint_ids[-1]
+                        if stage1_checkpoint_ids
+                        else None
+                    ),
+                    current_node=str(
+                        stage1_graph_payload.get("current_node") or "enumerate"
+                    ),
+                    created_at=(
+                        stage1_graph_event.created_at
+                        if stage1_graph_event is not None
+                        else stage1_created_at
+                    ),
+                    updated_at=(
+                        stage1_graph_event.created_at
+                        if stage1_graph_event is not None
+                        else stage1_updated_at
+                    ),
+                )
+            )
 
     for host_run in host_runs:
         run_id = str(host_run.run_id)

@@ -22886,18 +22886,28 @@ def create_app(
             )
         projection = current_mission_projection(engagement_id, runtime=runtime)
         mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
-        if mission is None:
+        if mission is None and mission_id != stage1_mission_id(engagement_id):
             raise ContractViolation(f"unknown Mission {mission_id} for engagement {engagement_id}")
-        conversation_id = _mission_conversation_id(
-            mission=mission,
-            projection=projection,
-            requested_conversation_id=conversation_id,
-        )
-        graph_run_id = _mission_conversation_graph_run_id(
-            mission=mission,
-            projection=projection,
-            conversation_id=conversation_id,
-        )
+        if mission is not None:
+            conversation_id = _mission_conversation_id(
+                mission=mission,
+                projection=projection,
+                requested_conversation_id=conversation_id,
+            )
+            graph_run_id = _mission_conversation_graph_run_id(
+                mission=mission,
+                projection=projection,
+                conversation_id=conversation_id,
+            )
+        else:
+            # Direct-Host or legacy Engagements may not carry a Stage-1
+            # Mission.  Selecting equipment for their default context must
+            # still be possible; the event itself is the durable attachment
+            # until such a Mission is projected.
+            conversation_id = request.conversation_id or runtime_conversation_id(
+                engagement_id, "supervisor"
+            )
+            graph_run_id = graph_run_id_for(conversation_id, "")
         event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_context.skills_selected",

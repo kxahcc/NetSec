@@ -3670,6 +3670,12 @@ def _session_kind_for_task(
         return "maintenance"
     if task.host_run_id and task.agent_role == "host_pentest":
         return "target"
+    if task.agent_role == "supervisor" and not task.host_run_id:
+        # The Stage-1 supervisor *is* the Recon lane. Treating it as a support
+        # session hid the product conversation whenever no delegated Recon
+        # worker had been materialized yet, leaving the control plane unable to
+        # fork or continue the very graph checkpoint it had just created.
+        return "recon"
     if task.agent_role == "web_asset_intelligence" or task.worker_kind in {
         "passive_recon",
         "dns_ownership",

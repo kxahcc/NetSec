@@ -2898,6 +2898,12 @@ def _mission_conversation_id(
         ),
         None,
     )
+    if conversation is None and conversation_id == mission.primary_conversation_id:
+        # The Mission projection owns the canonical primary conversation id
+        # before the first Runtime session is materialized. Treat that id as a
+        # valid product conversation instead of requiring a second lifecycle
+        # record merely to address the Mission.
+        return conversation_id
     if conversation is None:
         raise ContractViolation(
             f"conversation {conversation_id} does not belong to Mission {mission.mission_id}"
@@ -2920,6 +2926,8 @@ def _mission_conversation_graph_run_id(
         ),
         None,
     )
+    if conversation is None and conversation_id == mission.primary_conversation_id:
+        return mission.active_graph_run_id or graph_run_id_for(conversation_id)
     if conversation is None:
         raise ContractViolation(
             f"conversation {conversation_id} does not belong to Mission {mission.mission_id}"

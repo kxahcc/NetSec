@@ -39,6 +39,7 @@ from .app_helpers import (
     _engagement_skill_selection,
     _recommend_skills_with_llm,
     _skill_draft_summary,
+    _skill_name_from_ref,
     _skill_path_under,
     _skill_resource_summaries,
     _skill_resource_summary,
@@ -83,6 +84,12 @@ def register_skills_routes(
 
     def _invalidate_skills_list_cache() -> None:
         _skills_list_cache.clear()
+
+    def _skill_enabled(registry: Any, skill_name: str) -> bool:
+        try:
+            return bool(registry.is_enabled(skill_name))
+        except (FileNotFoundError, OSError, ValueError):
+            return False
 
     @app.get("/skills", response_model=SkillListResponse)
     def list_skills(include_non_production: bool = False) -> SkillListResponse:
@@ -207,28 +214,54 @@ def register_skills_routes(
         if not request.enabled:
             for engagement in active_store.list_engagements():
                 events = active_store.list_events(engagement.engagement_id)
-                projection = current_mission_projection(engagement.engagement_id)
-                for conversation in projection.conversations:
+                selection_scopes: dict[tuple[str, str], str] = {
+                    (
+                        stage1_mission_id(engagement.engagement_id),
+                        runtime_conversation_id(engagement.engagement_id, "supervisor"),
+                    ): graph_run_id_for(
+                        runtime_conversation_id(engagement.engagement_id, "supervisor")
+                    )
+                }
+                # A Runtime Conversation is not the source of truth for a
+                # persisted selection. Directly-created Engagements and
+                # transient branches may not have a projected Conversation yet,
+                # so derive every selection scope from the durable event
+                # ledger as well.
+                for event in events:
+                    if event.event_type != "agent_context.skills_selected":
+                        continue
+                    mission_id = str(event.mission_id or "")
+                    conversation_id = str(event.conversation_id or "")
+                    if not mission_id or not conversation_id:
+                        continue
+                    selection_scopes[(mission_id, conversation_id)] = (
+                        str(event.graph_run_id or "")
+                        or graph_run_id_for(conversation_id)
+                    )
+                for (mission_id, conversation_id), graph_run_id in selection_scopes.items():
                     selected, _event = _engagement_skill_selection(
                         events,
-                        mission_id=conversation.mission_id,
-                        conversation_id=conversation.conversation_id,
+                        mission_id=mission_id,
+                        conversation_id=conversation_id,
                     )
-                    if skill.name not in selected:
+                    remaining = tuple(
+                        item for item in selected if _skill_name_from_ref(item) != skill.name
+                    )
+                    if remaining == selected:
                         continue
                     emit_control_plane_event(active_store,
                         engagement.engagement_id,
                         event_type="agent_context.skills_selected",
                         actor=request.actor_id,
-                        mission_id=conversation.mission_id,
-                        conversation_id=conversation.conversation_id,
-                        graph_run_id=conversation.active_graph_run_id or graph_run_id_for(conversation.conversation_id),
+                        mission_id=mission_id,
+                        conversation_id=conversation_id,
+                        graph_run_id=graph_run_id,
                         payload={
                             "schema_version": "netsec.mission_skill_selection/1",
-                            "mission_id": conversation.mission_id,
-                            "conversation_id": conversation.conversation_id,
-                            "skill_refs": [item for item in selected if item != skill.name],
-                            "loaded_skill_refs": [item for item in selected if item != skill.name],
+                            "mission_id": mission_id,
+                            "conversation_id": conversation_id,
+                            "skill_refs": list(remaining),
+                            "loaded_skill_refs": list(remaining),
                             "reason": f"Skill {skill.name} was disabled globally.",
                         },
                     )
@@ -256,12 +289,17 @@ def register_skills_routes(
             mission_id=mission_id,
             conversation_id=conversation_id,
         )
+        visible_skill_refs = tuple(
+            ref
+            for ref in skill_refs
+            if _skill_enabled(active_skill_registry, _skill_name_from_ref(ref))
+        )
         return EngagementSkillSelectionResponse(
             engagement_id=engagement_id,
             mission_id=mission_id,
             conversation_id=conversation_id,
-            skill_refs=skill_refs,
-            event=event,
+            skill_refs=visible_skill_refs,
+            event=event if visible_skill_refs == skill_refs else None,
         )
     @app.get("/skills/drafts", response_model=SkillDraftListResponse)
     def list_skill_drafts() -> SkillDraftListResponse:
