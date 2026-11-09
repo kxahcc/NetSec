@@ -436,10 +436,10 @@ def test_model_turn_preserves_the_stable_prefix_and_replaces_the_state_tail() ->
     )
     second_prompt = assembler(second_state)
 
-    assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
+    assert second_prompt.messages[0] == first_prompt.messages[0]
     assert second_prompt.messages[-1] == second_prompt.context_message
     assert second_prompt.segment_metrics["transient_contexts_omitted"] == 0
-    assert first_prompt.context_message in second_state.transcript
+    assert first_prompt.context_message not in second_state.transcript
     assert calls[0] == first_prompt.messages
     assert tool_calls[0] == tools
     assert first_prompt.segment_metrics["tool_count"] == 1
@@ -1225,7 +1225,7 @@ def test_runner_does_not_persist_state_snapshots_in_transcript() -> None:
         for row in result.state.transcript
         if isinstance(row.get("content"), str)
         and row["content"].startswith("{")
-    ) == 1
+    ) == 0
     assert result.state.context_metrics[-1]["kind"] == "host_target_prompt"
 
 

@@ -1959,7 +1959,7 @@ def test_repair_context_can_run_tools_for_a_ready_claim() -> None:
     assert updated.pending_tool_calls[0]["tool_id"] == "browser_verify"
 
 
-def test_each_provider_request_extends_the_previous_state_tail_prefix() -> None:
+def test_typed_state_snapshot_is_transient_and_does_not_accumulate() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
     first_prompt = assembler(state)
@@ -1978,11 +1978,10 @@ def test_each_provider_request_extends_the_previous_state_tail_prefix() -> None:
     updated, _condition = validate_agent_decision_turn(state, first_turn)
     second_prompt = assembler(updated)
 
-    # Within one invocation, the typed snapshot is appended before the model
-    # decision so the next provider request extends the previous prompt as a
-    # strict prefix. The runner strips historical snapshots at invocation
-    # boundaries, keeping the working transcript bounded across resumes.
-    assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
+    # The latest typed snapshot is a provider-only tail. Persisting every
+    # snapshot made each request append another full workboard, so a 10-turn
+    # claim multiplied the same context and forced cache-breaking compactions.
+    assert first_prompt.messages[0] == second_prompt.messages[0]
     assert sum(
         1
         for message in second_prompt.messages
@@ -1990,7 +1989,7 @@ def test_each_provider_request_extends_the_previous_state_tail_prefix() -> None:
     ) == 1
     assert second_prompt.messages[-1] != first_prompt.messages[-1]
     assert second_prompt.segment_metrics["transient_contexts_omitted"] == 0
-    assert first_prompt.context_message in updated.transcript
+    assert first_prompt.context_message not in updated.transcript
 
 
 def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:

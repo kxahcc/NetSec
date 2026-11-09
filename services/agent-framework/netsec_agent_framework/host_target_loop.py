@@ -913,9 +913,6 @@ class HostTargetLoopRunner:
         error: ValueError,
     ) -> HostTargetLoopState:
         update = state.model_copy(deep=True)
-        context_message = turn.get("_host_target_context_message")
-        if isinstance(context_message, Mapping):
-            update.transcript.append(dict(context_message))
         failures = int(update.budget.get("model_contract_failures") or 0) + 1
         signature = _model_contract_failure_signature(str(error))
         # The repair allowance is consecutive failures since the last valid
@@ -8058,9 +8055,6 @@ def validate_agent_decision_turn(
                 if isinstance(claim.get("report_fields"), Mapping)
             ],
         }
-    context_message = turn.get("_host_target_context_message")
-    if isinstance(context_message, Mapping):
-        update.transcript.append(dict(context_message))
     assistant_message = {
         "role": "assistant",
         "content": _bounded_text(redact_secrets(transcript_turn), limit=12_000),
