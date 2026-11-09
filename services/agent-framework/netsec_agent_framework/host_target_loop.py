@@ -1011,6 +1011,11 @@ class HostTargetLoopRunner:
             ]
             if claim_repair_ids:
                 update.budget["claim_repair_active"] = True
+                # Missing proof-lane evidence requires target tools.  A stale
+                # no-tool repair flag from an unrelated malformed response
+                # otherwise traps the model in JSON-only turns that cannot
+                # produce the requested evidence.
+                update.budget.pop("contract_repair_without_tools", None)
                 update.budget["claim_repair_obligation_ids"] = claim_repair_ids
                 update.budget["claim_repair_tool_turns_remaining"] = max(
                     2,
@@ -1287,6 +1292,13 @@ class HostTargetLoopRunner:
             and not bool(update.budget.get("settlement_mode"))
             and open_proof_obligations
         )
+        submit_claims_needs_evidence = (
+            "submit_claims requires at least one claim" in str(error)
+            and bool(open_obligation_ids(update))
+            and not bool(update.budget.get("settlement_mode"))
+        )
+        if submit_claims_needs_evidence:
+            update.budget.pop("contract_repair_without_tools", None)
         if (
             "execute_tools requires at least one tool call" in str(error)
             or "submit_claims requires at least one claim" in str(error)
@@ -1318,7 +1330,7 @@ class HostTargetLoopRunner:
                 # returning execute_tools without a callable body.
                 if tool_retry >= 1:
                     update.budget["contract_repair_without_tools"] = True
-            else:
+            elif not submit_claims_needs_evidence:
                 update.budget["contract_repair_without_tools"] = True
         correction = _contract_repair_correction(str(error))
         if claim_repair_ids:
