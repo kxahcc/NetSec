@@ -667,6 +667,7 @@ def test_target_http_tools_attach_the_newest_matching_browser_session() -> None:
             "created_at": "2026-01-01T00:01:00Z",
             "challenge_kind": "none",
             "challenge_solved": False,
+            "authenticated": True,
             "cookies": {"PHPSESSID": "new", "security": "low"},
         },
         {
@@ -690,6 +691,8 @@ def test_target_http_tools_attach_the_newest_matching_browser_session() -> None:
     assert cookie == "PHPSESSID=new; security=low"
     assert session_id == "browser-new"
     assert context["sessions"][1]["cookie_names"] == ["PHPSESSID", "security"]
+    assert context["sessions"][1]["authenticated"] is True
+    assert context["authenticated_session_count"] == 1
     serialized = json.dumps(context["sessions"])
     assert "PHPSESSID=new" not in serialized
     assert "security=low" not in serialized

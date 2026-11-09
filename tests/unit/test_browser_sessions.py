@@ -173,6 +173,24 @@ def test_browser_session_store_roundtrip_and_observation(tmp_path: Path) -> None
     assert len(store.list("eng-1", solved_only=False)) == 1
 
 
+def test_browser_session_preserves_authenticated_login_provenance(tmp_path: Path) -> None:
+    store = BrowserSessionStore(tmp_path / "browser-sessions.json")
+    session = store.create(
+        "eng-1",
+        BrowserSessionCreateRequest(
+            target="https://portal.example.test",
+            source="browser_verify",
+            authenticated=True,
+            cookies={"session": "abc"},
+        ),
+    )
+
+    loaded = store.get("eng-1", session.session_id)
+    assert loaded is not None
+    assert loaded.authenticated is True
+    assert loaded.last_verified_at is not None
+
+
 def test_browser_session_mark_solved_and_missing(tmp_path: Path) -> None:
     store = BrowserSessionStore(tmp_path / "browser-sessions.json")
     session = store.create(

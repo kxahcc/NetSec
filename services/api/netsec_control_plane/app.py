@@ -6479,14 +6479,54 @@ def _resolve_report_view(
  active_store) -> EngagementReportResponse:
     if view == "live":
         return live_report
-    projection = _report_lifecycle_projection(
-        engagement_id=live_report.engagement_id,
-        mission_id=live_report.mission_id,
-        conversation_id=live_report.conversation_id,
-        document_id=live_report.document_id,
-        active_store=active_store,
+    read_by_types = getattr(active_store, "list_events_by_types", None)
+    events = tuple(
+        read_by_types(
+            live_report.engagement_id,
+            tuple(REPORT_LIFECYCLE_EVENT_TYPES),
+        )
+        if callable(read_by_types)
+        else active_store.list_events(live_report.engagement_id)
     )
-    selected = projection.latest_final if view == "final" else projection.latest
+
+    def _selected_for_document(document_id: str):
+        projection = project_report_lifecycle(
+            events,
+            engagement_id=live_report.engagement_id,
+            mission_id=live_report.mission_id,
+            conversation_id=live_report.conversation_id,
+            document_id=document_id,
+        )
+        return projection.latest_final if view == "final" else projection.latest
+
+    selected = _selected_for_document(live_report.document_id)
+    if selected is None:
+        # The UI requests a language-specific document id.  A project may have a
+        # persisted deliverable in the other supported language but no revision
+        # in the requested one; falling through to a live machine summary there
+        # hides the only model-authored report.  Exact-language wins whenever it
+        # exists; otherwise choose the newest persisted revision across languages.
+        fallback_documents = [
+            report_document_id(
+                live_report.engagement_id,
+                live_report.mission_id,
+                live_report.conversation_id,
+                response_language=candidate_language,
+                report_kind=live_report.report_kind,
+            )
+            for candidate_language in ("zh-CN", "en-US")
+            if candidate_language != live_report.response_language
+        ]
+        fallback = [
+            candidate
+            for document_id in fallback_documents
+            if (candidate := _selected_for_document(document_id)) is not None
+        ]
+        selected = max(
+            fallback,
+            key=lambda item: (item.revision, item.created_at, item.report_id),
+            default=None,
+        )
     if selected is None:
         if view == "latest":
             return live_report

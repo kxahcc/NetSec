@@ -126,6 +126,53 @@ def test_context_only_controls_do_not_create_mechanism_debt() -> None:
     assert rows == []
 
 
+def test_documentation_selectors_do_not_create_false_sql_debt() -> None:
+    rows = infer_mechanism_requirements(
+        (
+            {
+                "endpoint": "http://target.test/vulnerabilities/view_help.php",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+                "sample": "javascript",
+            },
+            {
+                "endpoint": "http://target.test/vulnerabilities/view_source.php",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+                "sample": "index",
+            },
+        )
+    )
+
+    assert rows == []
+
+
+def test_observed_script_and_csp_surfaces_infer_browser_xss_without_lfi_debt() -> None:
+    rows = infer_mechanism_requirements(
+        (
+            {
+                "endpoint": "http://target.test/vulnerabilities/csp",
+                "method": "POST",
+                "location": "body_form",
+                "name": "include",
+                "declared_type": "text",
+            },
+            {
+                "endpoint": "http://target.test/vulnerabilities/xss_s",
+                "method": "POST",
+                "location": "body_form",
+                "name": "mtxMessage",
+                "declared_type": "textarea",
+            },
+        )
+    )
+
+    assert _classes(rows) == {"xss"}
+    assert all(row["evidence_shape"].startswith("control/payload") for row in rows)
+
+
 def test_semantics_cover_identity_template_ssrf_and_session_channels() -> None:
     rows = infer_mechanism_requirements(
         (

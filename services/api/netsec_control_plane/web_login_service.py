@@ -164,6 +164,7 @@ def run_form_login(
                     "schema_version": "netsec.web_surface_auth_session/1",
                     "origin": origin,
                     "session_id": established_session_id,
+                    "authenticated": True,
                     "cookie_names": sorted(established_cookies),
                     "post_login_url": attempt_post_url,
                 },
@@ -210,5 +211,6 @@ def _browser_session_request(*, actor_id: str, target: str, cookies: Mapping[str
         correlation_group="",
         cookies=dict(cookies),
         headers={},
+        authenticated=True,
         source="browser_verify",
     )

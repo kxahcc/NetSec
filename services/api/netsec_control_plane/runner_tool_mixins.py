@@ -1920,6 +1920,7 @@ class _BrowserSessionToolMixin:
             has_target_session = any(
                 isinstance(session, dict)
                 and session.get("cookies")
+                and bool(session.get("authenticated"))
                 and urlparse(str(session.get("target") or "")).netloc.lower() == target_origin
                 for session in existing_sessions or ()
             )

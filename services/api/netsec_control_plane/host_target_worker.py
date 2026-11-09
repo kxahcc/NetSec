@@ -1166,6 +1166,12 @@ def _load_host_auth_context(
         _safe_browser_session(row)
         for row in sessions
     ]
+    result["usable_session_count"] = sum(
+        1 for row in result["sessions"] if row.get("usable")
+    )
+    result["authenticated_session_count"] = sum(
+        1 for row in result["sessions"] if row.get("authenticated")
+    )
     return result
 
 
@@ -1204,12 +1210,14 @@ def _safe_browser_session(row: Mapping[str, Any]) -> dict[str, Any]:
     cookies = row.get("cookies")
     challenge_kind = str(row.get("challenge_kind") or "none")
     solved = bool(row.get("challenge_solved"))
+    authenticated = bool(row.get("authenticated"))
     return {
         "session_id": str(row.get("session_id") or ""),
         "target": str(row.get("target") or ""),
         "source": str(row.get("source") or ""),
         "challenge_kind": challenge_kind,
         "challenge_solved": solved,
+        "authenticated": authenticated,
         "cookie_names": sorted(str(name) for name in cookies)
         if isinstance(cookies, Mapping)
         else [],
@@ -1227,7 +1235,7 @@ def _browser_session_cookie_for_target(
     origin = urlparse(str(target or "")).netloc.lower()
     if not origin:
         return "", ""
-    candidates: list[tuple[str, str, str]] = []
+    candidates: list[tuple[bool, bool, str, str, str]] = []
     for session in sessions:
         cookies = session.get("cookies")
         if not isinstance(cookies, Mapping) or not cookies:
@@ -1242,6 +1250,8 @@ def _browser_session_cookie_for_target(
             continue
         candidates.append(
             (
+                bool(session.get("authenticated")),
+                bool(session.get("challenge_solved")),
                 str(session.get("created_at") or ""),
                 str(session.get("session_id") or ""),
                 "; ".join(
@@ -1251,7 +1261,7 @@ def _browser_session_cookie_for_target(
         )
     if not candidates:
         return "", ""
-    _created_at, session_id, cookie_header = max(candidates)
+    _authenticated, _solved, _created_at, session_id, cookie_header = max(candidates)
     return cookie_header, session_id
 
 
@@ -1331,11 +1341,16 @@ def _auth_context_with_sessions(
     target: str,
 ) -> dict[str, Any]:
     identities = current.get("identities")
+    safe_sessions = [_safe_browser_session(row) for row in sessions]
     return {
         "auto_attached_to_web_tools": True,
         "target_origin": urlparse(str(target or "")).netloc.lower(),
         "identities": list(identities) if isinstance(identities, Sequence) else [],
-        "sessions": [_safe_browser_session(row) for row in sessions],
+        "sessions": safe_sessions,
+        "usable_session_count": sum(1 for row in safe_sessions if row.get("usable")),
+        "authenticated_session_count": sum(
+            1 for row in safe_sessions if row.get("authenticated")
+        ),
     }
 
 

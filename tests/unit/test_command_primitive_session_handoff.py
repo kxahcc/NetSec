@@ -188,8 +188,8 @@ def test_final_contract_segments_cannot_execute_tools() -> None:
         "metadata": {
             "tool_budget_exhausted_force_final": True,
             "node_budget_recovery": True,
-            "host_stage_node": "l3_safe_validation",
-            "host_stage_node_model_call_count": {"l3_safe_validation": 8},
+            "target_phase": "l3_safe_validation",
+            "target_phase_model_call_count": {"l3_safe_validation": 8},
             "node_budget_recovery_baseline_call_count": 6,
         }
     }
@@ -199,8 +199,8 @@ def test_final_contract_segments_cannot_execute_tools() -> None:
         "metadata": {
             "tool_budget_exhausted_force_final": True,
             "node_budget_recovery": True,
-            "host_stage_node": "l3_safe_validation",
-            "host_stage_node_model_call_count": {"l3_safe_validation": 10},
+            "target_phase": "l3_safe_validation",
+            "target_phase_model_call_count": {"l3_safe_validation": 10},
             "node_budget_recovery_baseline_call_count": 7,
         }
     }
@@ -294,6 +294,7 @@ def test_web_login_is_blocked_when_a_target_session_exists() -> None:
                         "session_id": "browser-session-1",
                         "target": "http://target.test",
                         "cookies": {"PHPSESSID": "session-value"},
+                        "authenticated": True,
                     }
                 ]
             }
@@ -325,6 +326,57 @@ def test_web_login_is_blocked_when_a_target_session_exists() -> None:
 
     assert captured["status"] == "blocked"
     assert captured["stdout"]["blocked_reason"] == "existing_browser_session"
+
+
+def test_web_login_is_not_blocked_by_an_unauthenticated_cookie_session() -> None:
+    captured: dict[str, Any] = {}
+
+    class Client:
+        @staticmethod
+        def get_json(path: str) -> dict[str, Any]:
+            return {
+                "sessions": [
+                    {
+                        "session_id": "prelogin-cookie",
+                        "target": "http://target.test",
+                        "cookies": {"PHPSESSID": "pre-login"},
+                        "authenticated": False,
+                    }
+                ]
+            }
+
+        @staticmethod
+        def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "outcome": "established",
+                "reason": "session recorded",
+                "session_id": "browser-authenticated",
+                "observations": {},
+            }
+
+    class Mixer(_BrowserSessionToolMixin):
+        envelope = {"response_language": "en-US"}
+        client = Client()
+        config = SimpleNamespace(
+            engagement_id="eng-session-handoff",
+            actor_id="agent_worker",
+        )
+
+        def _synthetic_result(self, **kwargs: Any) -> dict[str, Any]:
+            captured.update(kwargs)
+            return {"ok": True}
+
+    Mixer()._call_browser_session_tool(
+        "web_login_form",
+        {
+            "target": "http://target.test/login.php",
+            "username": "admin",
+            "password": "secret",
+        },
+    )
+
+    assert captured["status"] == "success"
+    assert "Form login established" in captured["summary"]
 
 
 def test_recorded_session_is_attached_to_http_tools_without_cookie_exposure() -> None:

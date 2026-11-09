@@ -41,7 +41,13 @@ class _Sessions:
         self.created: list[dict] = []
 
     def create(self, engagement_id, request):  # noqa: ANN001, ANN202, ARG002
-        self.created.append({"target": request.target, "cookies": dict(request.cookies)})
+        self.created.append(
+            {
+                "target": request.target,
+                "cookies": dict(request.cookies),
+                "authenticated": request.authenticated,
+            }
+        )
         return type("S", (), {"session_id": f"bs-{len(self.created)}"})()
 
 
@@ -91,7 +97,13 @@ def test_the_sweep_stops_at_the_first_established_pair(monkeypatch) -> None:  # 
     assert reading["attempts_used"] == 2
     assert reading["attempts_allowed"] == MAX_ATTEMPTS_PER_ORIGIN
     assert reading["session_id"] == "bs-1"
-    assert sessions.created == [{"target": "http://h", "cookies": {"PHPSESSID": "s"}}]
+    assert sessions.created == [
+        {
+            "target": "http://h",
+            "cookies": {"PHPSESSID": "s"},
+            "authenticated": True,
+        }
+    ]
     assert [event.event_type for event in store.events] == [
         service.WEB_LOGIN_ATTEMPT_EVENT,
         service.WEB_LOGIN_ATTEMPT_EVENT,

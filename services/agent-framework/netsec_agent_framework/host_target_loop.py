@@ -85,6 +85,22 @@ _JUDGE_ONLY_OBLIGATION_STATUSES = frozenset(
     }
 )
 _MAX_RECENT_RESULTS = 64
+_EVIDENCE_FACT_LIMIT = 96
+_DURABLE_EVIDENCE_FACT_KINDS = frozenset(
+    {
+        "authentication_success",
+        "credential_accepted",
+        "browser_execution",
+        "csrf_state_change",
+        "upload_acceptance",
+        "upload_readback",
+        "upload_cleanup_verified",
+        "command_output",
+        "file_readback",
+        "sql_error_signal",
+        "dom_source_sink",
+    }
+)
 _MAX_READ_RECEIPTS = 128
 _MAX_TARGET_OBSERVATIONS = 64
 _MAX_HYPOTHESES = 128
@@ -3441,7 +3457,81 @@ def _record_typed_evidence_facts(
             )
             existing.add(fact_id)
     if facts:
-        state.evidence_facts = [*state.evidence_facts, *facts][-96:]
+        state.evidence_facts = bounded_typed_evidence_facts(
+            [*state.evidence_facts, *facts]
+        )
+
+
+def bounded_typed_evidence_facts(
+    rows: Iterable[Any],
+    *,
+    limit: int = _EVIDENCE_FACT_LIMIT,
+) -> list[dict[str, Any]]:
+    """Keep durable security facts while retaining the recent observation tail.
+
+    R76 established a login session at turn 8, then generated more than 96 HTTP
+    facts.  FIFO eviction removed ``authentication_success`` and
+    ``credential_accepted``; later turns therefore treated the target as
+    unauthenticated even though the session still existed.  Durable capability
+    facts must outlive ordinary response noise while raw artifacts remain the
+    long-form evidence store.
+    """
+
+    ordered: list[tuple[int, dict[str, Any]]] = []
+    seen: set[str] = set()
+    for index, raw in enumerate(rows):
+        if not isinstance(raw, Mapping):
+            continue
+        row = dict(raw)
+        identity = str(row.get("fact_id") or "").strip()
+        if not identity:
+            identity = "|".join(
+                (
+                    str(row.get("kind") or ""),
+                    str(row.get("target") or ""),
+                    ",".join(_string_values(row.get("evidence_refs"))[:8]),
+                )
+            )
+        if identity in seen:
+            continue
+        seen.add(identity)
+        ordered.append((index, row))
+    if len(ordered) <= limit:
+        return [row for _index, row in ordered]
+    durable = [
+        item
+        for item in ordered
+        if str(item[1].get("kind") or "") in _DURABLE_EVIDENCE_FACT_KINDS
+    ][-32:]
+    durable_indexes = {index for index, _row in durable}
+    remaining = max(0, limit - len(durable))
+    recent = [item for item in ordered if item[0] not in durable_indexes][-remaining:]
+    selected = sorted([*durable, *recent], key=lambda item: item[0])
+    return [row for _index, row in selected]
+
+
+def priority_typed_evidence_facts(
+    rows: Iterable[Any],
+    *,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Select the facts the model must see every turn, plus the recent tail."""
+
+    materialized = [dict(row) for row in rows if isinstance(row, Mapping)]
+    if limit <= 0:
+        return []
+    durable = [
+        row
+        for row in materialized
+        if str(row.get("kind") or "") in _DURABLE_EVIDENCE_FACT_KINDS
+    ][-min(limit, 12):]
+    durable_ids = {id(row) for row in durable}
+    remaining = max(0, limit - len(durable))
+    recent = [
+        row for row in materialized if id(row) not in durable_ids
+    ][-remaining:]
+    selected_ids = {id(row) for row in (*durable, *recent)}
+    return [row for row in materialized if id(row) in selected_ids]
 
 
 def _validate_settlement_coverage_updates(

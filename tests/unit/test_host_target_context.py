@@ -18,7 +18,9 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _merge_capability_result,
     _tool_transcript_message,
     _compact_durable_tool_result,
+    bounded_typed_evidence_facts,
     compact_host_target_transcript,
+    priority_typed_evidence_facts,
     validate_agent_decision_turn,
 )
 
@@ -53,6 +55,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "budget.settlement_mode is true" in policy
     assert "bounded transactional workflow" in policy
     assert "session identifiers" in policy
+    assert "authenticated_session_count" in policy
     assert "reflection alone is not browser execution" in policy
     assert "decision=record_state" in policy
     assert "long finish payloads can be truncated" in policy
@@ -1019,6 +1022,62 @@ def test_large_context_window_uses_an_absolute_working_set_not_full_capacity() -
     assert report["ceiling_tokens"] == 48_000
     assert report["target_tokens"] == 12_000
     assert report["transcript_tokens_after"] < 48_000
+
+
+def test_authentication_fact_survives_a_long_http_observation_tail() -> None:
+    rows = [
+        {
+            "fact_id": "auth-fact",
+            "kind": "authentication_success",
+            "target": "http://target.test/login.php",
+            "summary": "Session-aware form login completed",
+            "evidence_refs": ["ev-auth"],
+        },
+        *[
+            {
+                "fact_id": f"http-{index}",
+                "kind": "http_response",
+                "target": "http://target.test/item",
+                "summary": f"HTTP {200 + index % 3}",
+                "evidence_refs": [f"ev-{index}"],
+            }
+            for index in range(120)
+        ],
+    ]
+
+    bounded = bounded_typed_evidence_facts(rows, limit=96)
+    visible = priority_typed_evidence_facts(bounded, limit=24)
+
+    assert len(bounded) == 96
+    assert any(row["kind"] == "authentication_success" for row in bounded)
+    assert any(row["kind"] == "authentication_success" for row in visible)
+
+
+def test_prompt_exposes_login_established_session_as_reusable_auth_state() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            target_state={
+                "auth_context": {
+                    "authenticated_session_count": 1,
+                    "sessions": [
+                        {
+                            "session_id": "browser-auth",
+                            "source": "browser_verify",
+                            "authenticated": True,
+                            "usable": True,
+                            "cookie_names": ["PHPSESSID"],
+                        }
+                    ],
+                }
+            }
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    summary = context["auth_session_summary"]
+    assert summary["authenticated_session_count"] == 1
+    assert summary["authenticated_sessions"][0]["session_id"] == "browser-auth"
+    assert "reuse" in summary["guidance"].lower()
 
 
 def test_tool_guidance_payloads_are_bounded_before_they_enter_transcript() -> None:

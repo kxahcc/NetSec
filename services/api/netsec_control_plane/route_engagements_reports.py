@@ -626,7 +626,11 @@ def register_engagement_report_routes(
         # inversion the operator rejected.  The notice says so, with the
         # counts the platform does have; the console's readings stay where they belong (UI).
         markdown = markdown_export(
-            report, fallback=missing_narrative_notice(report, language=language)
+            report,
+            fallback=missing_narrative_notice(
+                report,
+                language=report.response_language,
+            ),
         )
         if not markdown.strip():
             raise ContractViolation("report markdown export is empty: no report content is available yet")
@@ -640,6 +644,7 @@ def register_engagement_report_routes(
                 "X-NetSec-Report-Markdown-Sha256": report.markdown_sha256,
                 "X-NetSec-Report-Lifecycle": report.lifecycle_status,
                 "X-NetSec-Report-Revision": str(report.revision),
+                "X-NetSec-Report-Language": report.response_language,
             },
         )
     @app.get("/engagements/{engagement_id}/report.csv", response_class=PlainTextResponse)
@@ -697,13 +702,17 @@ def register_engagement_report_routes(
         )
         report = _resolve_report_view(live, view=view)
         body = markdown_export(
-            report, fallback=missing_narrative_notice(report, language=language)
+            report,
+            fallback=missing_narrative_notice(
+                report,
+                language=report.response_language,
+            ),
         )
         try:
             payload = pdf_for_report(
                 report,
                 body_markdown=body,
-                language=language,
+                language=report.response_language,
                 scope_label=report.report_level,
             )
         except ReportPdfUnavailable as exc:
@@ -718,6 +727,7 @@ def register_engagement_report_routes(
                 "X-NetSec-Report-Id": report.report_id,
                 "X-NetSec-Report-Lifecycle": report.lifecycle_status,
                 "X-NetSec-Report-Revision": str(report.revision),
+                "X-NetSec-Report-Language": report.response_language,
                 "X-NetSec-Report-Pdf-Bytes": str(len(payload)),
             },
         )

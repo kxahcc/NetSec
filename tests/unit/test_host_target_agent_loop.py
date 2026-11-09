@@ -2201,13 +2201,16 @@ def test_finish_rejects_model_applicable_class_without_a_verdict() -> None:
 
     rejection = json.loads(updated.transcript[-1]["content"])
     assert rejection["reason"] == "class_or_applicability_coverage_open"
-    assert rejection["remaining_coverage_requirements"] == [
-        {
-            "class": "xss",
-            "unit": unit,
-            "basis": "model_applicability_requires_verdict_or_narrowing",
-        }
-    ]
+    requirements = rejection["remaining_coverage_requirements"]
+    assert len(requirements) == 1
+    requirement = requirements[0]
+    assert requirement["class"] == "xss"
+    assert requirement["unit"] == unit
+    assert requirement["basis"] in {
+        "model_applicability_requires_verdict_or_narrowing",
+        "surface_semantics_requires_proof_or_justified_narrowing",
+    }
+    assert requirement["evidence_shape"]
 
 
 def test_visiting_a_discovered_endpoint_without_a_review_remains_coverage_debt() -> None:

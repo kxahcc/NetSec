@@ -7,6 +7,7 @@ surface has a concrete reason to exercise that mechanism.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -16,9 +17,32 @@ from netsec_v2_contracts.input_semantics import context_only_input_reason
 
 
 _TEXT_XSS_NAMES = frozenset(
-    {"name", "message", "comment", "content", "html", "title", "text", "q", "query", "search"}
+    {
+        "name",
+        "message",
+        "comment",
+        "content",
+        "html",
+        "title",
+        "text",
+        "q",
+        "query",
+        "search",
+        # Included markup/script content is as much a client-side execution
+        # sink as a reflected text field; the actual class is still decided by
+        # observed output and browser evidence.
+        "include",
+        "phrase",
+        "token",
+    }
 )
-_PATH_NAMES = frozenset({"page", "file", "path", "template", "include", "doc", "document"})
+_PATH_NAMES = frozenset({"page", "file", "path", "template"})
+_XSS_SURFACE_TOKENS = frozenset(
+    {"xss", "csp", "comment", "comments", "guestbook", "message", "feedback", "markdown", "javascript"}
+)
+_DOCUMENTATION_SELECTOR_TOKENS = frozenset(
+    {"help", "source", "docs", "documentation", "instructions", "readme", "license", "view_source"}
+)
 _REDIRECT_NAMES = frozenset({"url", "uri", "redirect", "next", "return", "returnurl", "callback", "dest", "target"})
 _SQL_NAMES = frozenset({"id", "uid", "user_id", "record_id", "search", "filter", "sort"})
 _COMMAND_NAMES = frozenset({"ip", "host", "hostname", "cmd", "command", "exec", "execute", "ping"})
@@ -229,6 +253,11 @@ def _candidate(unit: Mapping[str, Any], claim_class: str, why: str) -> dict[str,
     }
 
 
+def _surface_path_tokens(endpoint: str) -> set[str]:
+    path = unquote(urlparse(str(endpoint or "")).path).casefold()
+    return set(re.split(r"[^a-z0-9]+", path)) - {""}
+
+
 def infer_mechanism_requirements(
     input_points: Iterable[Any],
 ) -> list[dict[str, Any]]:
@@ -267,6 +296,11 @@ def infer_mechanism_requirements(
             continue
         name = unit["name"].casefold().replace("-", "_")
         declared_type = unit["declared_type"]
+        path_tokens = _surface_path_tokens(unit["endpoint"])
+        documentation_selector = (
+            name in {"id", "doc", "document", "source"}
+            and bool(path_tokens & _DOCUMENTATION_SELECTOR_TOKENS)
+        )
         candidates: list[tuple[str, str]] = []
         if declared_type == "file" or "upload" in name:
             candidates.append(("file_upload", "file control can write attacker-selected content"))
@@ -278,6 +312,17 @@ def infer_mechanism_requirements(
             and declared_type not in {"password", "hidden", "file"}
         ):
             candidates.append(("xss", "text input can reach an HTML or script sink"))
+        if (
+            path_tokens & _XSS_SURFACE_TOKENS
+            and unit["location"] in {"query", "body_form", "multipart"}
+            and declared_type not in {"password", "hidden", "file"}
+        ):
+            candidates.append(
+                (
+                    "xss",
+                    "observed client-rendered surface accepts content that can reach a markup or script sink",
+                )
+            )
         if name in _PATH_NAMES:
             candidates.append(("path_traversal", "path/file selector can influence server-side resource selection"))
         if name in _TEMPLATE_NAMES:
@@ -285,7 +330,11 @@ def infer_mechanism_requirements(
         if name in _REDIRECT_NAMES:
             candidates.append(("open_redirect", "destination-like input can influence redirects"))
             candidates.append(("ssrf", "destination-like input can influence a server-side fetch"))
-        if name in _SQL_NAMES and unit["location"] in {"query", "body_form", "json", "path"}:
+        if (
+            name in _SQL_NAMES
+            and unit["location"] in {"query", "body_form", "json", "path"}
+            and not documentation_selector
+        ):
             candidates.append(("sqli", "database-shaped selector or query input was observed"))
         if name in _COMMAND_NAMES:
             candidates.append(("command_injection", "host/command-shaped input was observed"))

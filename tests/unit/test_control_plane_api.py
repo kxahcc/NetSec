@@ -9121,21 +9121,26 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
 
         zh_response = client.get("/engagements/eng-report-api-1/report?language=zh-CN")
         assert zh_response.status_code == 200
-        assert zh_response.json()["response_language"] == "zh-CN"
-        assert zh_response.json()["title"] == f"{project_title} 测试报告"
-        # The Chinese response is the machine view in Chinese: sections exist, the body does not
-        # (review 16 §7.20 -- the platform authors no report body).
+        # No zh-CN revision exists. `latest` must return the only persisted
+        # model-authored deliverable rather than silently replacing it with a
+        # language-specific live machine summary. response_language reports the
+        # actual language of that deliverable.
+        assert zh_response.json()["response_language"] == "en-US"
+        assert zh_response.json()["report_id"] == report_two_id
+        assert zh_response.json()["title"] == f"{project_title} Test Report"
         zh_body = zh_response.json()
         zh_sections = {section["section_id"] for section in zh_body["sections"]}
         assert {"summary", "scope", "web_surface"} <= zh_sections, sorted(zh_sections)
         assert zh_body["markdown"] == ""
         assert "secret-from-web" not in zh_response.text
 
-        assert zh_response.json()["document_id"] != response.json()["document_id"]
+        assert zh_response.json()["document_id"] == draft_two.json()["document_id"]
         zh_markdown = client.get("/engagements/eng-report-api-1/report.md?language=zh-CN")
         assert zh_markdown.status_code == 200
-        assert zh_markdown.headers["x-netsec-report-lifecycle"] == "live_summary"
-        assert "# 报告尚未生成" in zh_markdown.text
+        assert zh_markdown.headers["x-netsec-report-id"] == report_two_id
+        assert zh_markdown.headers["x-netsec-report-lifecycle"] == "final"
+        assert zh_markdown.headers["x-netsec-report-language"] == "en-US"
+        assert zh_markdown.text.strip()
         assert "secret-from-web" not in zh_markdown.text
 
         stage1_mission = next(

@@ -38,6 +38,10 @@ class BrowserSession(BaseModel):
     user_agent: str = Field(default="", max_length=512)
     challenge_kind: ChallengeKind = "none"
     challenge_solved: bool = False
+    #: True only when a recorded login workflow proved an authenticated target
+    #: identity.  Challenge cookies and ordinary pre-login PHPSESSID values are
+    #: usable transport state, but they are not authentication evidence.
+    authenticated: bool = False
     source: SessionSource = "browser_verify"
     last_verified_at: datetime | None = None
     created_by: str = "agent_worker"
@@ -54,6 +58,7 @@ class BrowserSessionCreateRequest(BaseModel):
     cookies: dict[str, str] = Field(default_factory=dict)
     headers: dict[str, str] = Field(default_factory=dict)
     user_agent: str = Field(default="", max_length=512)
+    authenticated: bool = False
     source: SessionSource = "browser_verify"
 
 
@@ -94,6 +99,7 @@ class BrowserSessionStore:
         self._lock = threading.RLock()
 
     def create(self, engagement_id: str, request: BrowserSessionCreateRequest) -> BrowserSession:
+        now = datetime.now(timezone.utc)
         record = BrowserSession(
             session_id=f"browser_{uuid4().hex[:16]}",
             engagement_id=engagement_id,
@@ -105,8 +111,12 @@ class BrowserSessionStore:
             cookies=dict(request.cookies or {}),
             headers=dict(request.headers or {}),
             user_agent=request.user_agent.strip(),
+            authenticated=request.authenticated,
             source=request.source,
+            last_verified_at=now if request.authenticated else None,
             created_by=request.actor_id,
+            created_at=now,
+            updated_at=now,
         )
         with self._lock:
             document = self._read()
