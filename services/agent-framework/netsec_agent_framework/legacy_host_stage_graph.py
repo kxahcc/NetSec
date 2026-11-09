@@ -1,3 +1,5 @@
+"""Read-only legacy Host stage graph retained for historical run projections."""
+
 from __future__ import annotations
 
 from collections.abc import Callable

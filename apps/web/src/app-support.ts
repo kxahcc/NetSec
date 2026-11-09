@@ -1,5 +1,6 @@
 import { PRODUCT_WORKSPACES, WORKSPACE_ID_BY_PATH, type WorkspaceId } from "./product/workspaces";
 import { formatCount } from "./product/number-format";
+import { MODEL_AGENT_ROLE_LABELS } from "./product/model-agent-roles";
 import type {
   AgentActionCandidate,
   AgentEvent,
@@ -111,16 +112,7 @@ export function isDirectHostAsset(asset: Asset): boolean {
   return asset.asset_type === "ip" || asset.asset_type === "service";
 }
 
-export const ROLE_LABELS: Record<ModelAgentRole, string> = {
-  supervisor: "Supervisor",
-  web_asset_intelligence: "Web Asset Agent",
-  host_pentest: "Host Pentest Agent",
-  knowledge: "Knowledge",
-  skill_distiller: "Skill Distiller",
-  skill_reviewer: "Skill Reviewer",
-  evidence_judge: "Evidence Judge",
-  report_writer: "Report Writer",
-};
+export const ROLE_LABELS = MODEL_AGENT_ROLE_LABELS;
 
 export const QUOTA_KEYS: Array<keyof LayeredQuotas> = [
   "passive_candidates",
@@ -639,65 +631,11 @@ export function preferredRuntimeTaskId(
       if (supersededDelta) return supersededDelta;
       const statusDelta = (RUNTIME_FOCUS_STATUS_RANK[left.status] ?? 4) - (RUNTIME_FOCUS_STATUS_RANK[right.status] ?? 4);
       if (statusDelta) return statusDelta;
-      const leftNode = String(left.metadata?.host_stage_node || "");
-      const rightNode = String(right.metadata?.host_stage_node || "");
+      const leftNode = String(left.metadata?.target_phase || left.metadata?.host_stage_node || "");
+      const rightNode = String(right.metadata?.target_phase || right.metadata?.host_stage_node || "");
       if (Boolean(leftNode) !== Boolean(rightNode)) return leftNode ? -1 : 1;
       return right.priority - left.priority || right.updated_at.localeCompare(left.updated_at);
     })[0]?.task_id || session?.root_task_id || snapshot.current_task_id || snapshot.tasks[0]?.task_id || "";
-}
-
-export interface HostStageProgressSummary {
-  host_stage_node: string;
-  status: string;
-  summary: string;
-  next_action: string;
-  failure_category: string;
-  derivation_source: string;
-  claim_boundary: string;
-  service_finding_refs: string[];
-  hypothesis_refs: string[];
-  work_order_refs: string[];
-  l3_candidate_refs: string[];
-  poc_strategy_refs: string[];
-  tool_result_envelope_refs: string[];
-  tool_result_resource_refs: string[];
-  evidence_ref_ids: string[];
-  checkpoint_refs: string[];
-  resume_plan_refs: string[];
-  failure_attribution_refs: string[];
-  repair_actions: string[];
-}
-
-export function hostStageProgressSummary(value: unknown): HostStageProgressSummary | null {
-  const record = objectValue(value);
-  if (!record) {
-    return null;
-  }
-  const hostStageNode = String(record.host_stage_node || "").trim();
-  if (!hostStageNode) {
-    return null;
-  }
-  return {
-    host_stage_node: hostStageNode,
-    status: String(record.turn_status || record.status || "").trim(),
-    summary: String(record.summary || "").trim(),
-    next_action: String(record.next_action || "").trim(),
-    failure_category: String(record.failure_category || "").trim(),
-    derivation_source: String(record.derivation_source || "").trim(),
-    claim_boundary: String(record.claim_boundary || "").trim(),
-    service_finding_refs: stringArrayValue(record.service_finding_refs, 8),
-    hypothesis_refs: stringArrayValue(record.hypothesis_refs || record.l2_refs, 8),
-    work_order_refs: stringArrayValue(record.work_order_refs || record.attack_work_order_refs, 8),
-    l3_candidate_refs: stringArrayValue(record.l3_candidate_refs || record.candidate_finding_refs, 8),
-    poc_strategy_refs: stringArrayValue(record.poc_strategy_refs, 8),
-    tool_result_envelope_refs: stringArrayValue(record.tool_result_envelope_refs, 8),
-    tool_result_resource_refs: stringArrayValue(record.tool_result_resource_refs, 8),
-    evidence_ref_ids: stringArrayValue(record.evidence_ref_ids, 8),
-    checkpoint_refs: stringArrayValue(record.checkpoint_refs, 8),
-    resume_plan_refs: stringArrayValue(record.resume_plan_refs, 8),
-    failure_attribution_refs: stringArrayValue(record.failure_attribution_refs, 8),
-    repair_actions: stringArrayValue(record.repair_actions, 8),
-  };
 }
 
 export function json(value: unknown): string {

@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import threading
 
-from fastapi import Query
+from fastapi import HTTPException, Query
 from netsec_agent_framework import (
     AgentGraphRunRequest,
     AgentGraphRunResponse,
     AgentGraphSpec,
-    build_host_pentest_graph_spec,
+    build_host_target_agent_loop_graph_spec,
     canonical_graph_spec,
-    build_netsec_v2_migration_plan,
     detect_agent_framework_stack,
     run_netsec_v2_graph,
 )
@@ -30,12 +29,6 @@ from .app_helpers import (
 from .app_models import (
     AgentFrameworkOverviewResponse,
     HostStageFrameworkStateResponse,
-    HostStageMaterializeRequest,
-    HostStageMaterializeResponse,
-    HostStageRunRequest,
-    HostStageRunResponse,
-    HostStageRunAgentSyncRequest,
-    HostStageRunAgentSyncResponse,
 )
 
 
@@ -45,9 +38,6 @@ def register_agent_framework_routes(
     *,
     _build_host_stage_framework_state: Any,
     _execute_engagement_agent_graph: Any,
-    _materialize_host_stage_runtime_tasks: Any,
-    _run_host_stage_framework: Any,
-    _sync_host_stage_run_agent: Any,
     active_knowledge_embedding_provider: Any,
     active_settings: Any,
     active_store: Any,
@@ -55,6 +45,18 @@ def register_agent_framework_routes(
 ) -> None:
     framework_state_cache: dict[str, tuple[str, EngagementAgentFrameworkStateResponse]] = {}
     framework_state_cache_lock = threading.Lock()
+
+    def _retired_host_stage_execution(operation: str, engagement_id: str, run_id: str) -> None:
+        """Keep old execution URLs as explicit tombstones, never live aliases."""
+
+        raise HTTPException(
+            status_code=410,
+            detail=(
+                f"legacy_host_stage_execution_retired: {operation} is not an "
+                "execution surface; the persistent Host target loop owns the run. "
+                f"Read /engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
+            ),
+        )
 
     def _framework_state_signature(engagement_id: str) -> str:
         reader = getattr(active_store, "event_ledger_signature", None)
@@ -71,15 +73,23 @@ def register_agent_framework_routes(
         return AgentFrameworkOverviewResponse(
             status=detect_agent_framework_stack(),
             graph=canonical_graph_spec(),
-            host_graph=build_host_pentest_graph_spec(),
-            migration_plan=build_netsec_v2_migration_plan(),
+            host_graph=build_host_target_agent_loop_graph_spec(),
         )
     @app.post("/agent-framework/graph:dry-run", response_model=AgentGraphRunResponse)
     def dry_run_agent_framework_graph(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
         return run_netsec_v2_graph(request.model_copy(update={"dry_run": True}))
-    @app.get("/agent-framework/host-graph", response_model=AgentGraphSpec)
-    def host_pentest_agent_framework_graph() -> AgentGraphSpec:
-        return build_host_pentest_graph_spec()
+    @app.get("/agent-framework/host-target-graph", response_model=AgentGraphSpec)
+    def active_host_agent_framework_graph() -> AgentGraphSpec:
+        return build_host_target_agent_loop_graph_spec()
+
+    @app.get("/agent-framework/host-graph")
+    def retired_host_stage_graph() -> None:
+        raise HTTPException(
+            status_code=410,
+            detail=(
+                "legacy_host_stage_graph_retired: use /agent-framework/host-target-graph"
+            ),
+        )
     @app.get(
         "/engagements/{engagement_id}/agent-framework/state",
         response_model=EngagementAgentFrameworkStateResponse,
@@ -140,54 +150,48 @@ def register_agent_framework_routes(
     @app.get(
         "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state",
         response_model=HostStageFrameworkStateResponse,
+        deprecated=True,
     )
     def get_host_stage_framework_state(
         engagement_id: str,
         run_id: str,
     ) -> HostStageFrameworkStateResponse:
+        host_run = active_store.get_host_run(engagement_id, run_id)
+        if host_run.graph_entrypoint == "host_target_loop":
+            raise HTTPException(
+                status_code=410,
+                detail=(
+                    "legacy_host_stage_state_retired: use "
+                    f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
+                ),
+            )
+        # Historical stage runs remain readable for audit only.  This route has
+        # no execution effect and must never be used by a product surface.
         return _build_host_stage_framework_state(engagement_id, run_id)
     @app.post(
         "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:materialize",
-        response_model=HostStageMaterializeResponse,
+        deprecated=True,
     )
     def materialize_host_stage_framework_tasks(
         engagement_id: str,
         run_id: str,
-        request: HostStageMaterializeRequest,
-    ) -> HostStageMaterializeResponse:
-        return _materialize_host_stage_runtime_tasks(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            actor_id=request.actor_id,
-            include_completed=request.include_completed,
-            include_terminal_nodes=request.include_terminal_nodes,
-            reason=request.reason,
-        )
+    ) -> None:
+        _retired_host_stage_execution("materialize", engagement_id, run_id)
     @app.post(
         "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:sync-run-agent",
-        response_model=HostStageRunAgentSyncResponse,
+        deprecated=True,
     )
     def sync_host_stage_run_agent(
         engagement_id: str,
         run_id: str,
-        request: HostStageRunAgentSyncRequest,
-    ) -> HostStageRunAgentSyncResponse:
-        return _sync_host_stage_run_agent(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            request=request,
-        )
+    ) -> None:
+        _retired_host_stage_execution("sync-run-agent", engagement_id, run_id)
     @app.post(
         "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",
-        response_model=HostStageRunResponse,
+        deprecated=True,
     )
     def run_host_stage_framework(
         engagement_id: str,
         run_id: str,
-        request: HostStageRunRequest,
-    ) -> HostStageRunResponse:
-        return _run_host_stage_framework(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            request=request,
-        )
+    ) -> None:
+        _retired_host_stage_execution("run", engagement_id, run_id)

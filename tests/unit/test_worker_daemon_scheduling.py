@@ -184,7 +184,7 @@ def test_pool_kickoff_waits_for_operator_review_phases():
 
         def post_json(self, path: str, payload: dict) -> dict:
             self.posts.append(path)
-            return {"status": "completed", "host_stage_materializations": []}
+            return {"status": "completed", "metrics": {"tasks_created": 0}}
 
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
     client = _KickoffClient()
@@ -216,7 +216,7 @@ def test_idle_global_advance_does_not_kick_off_review_projects():
 
         def post_json(self, path: str, payload: dict) -> dict:
             self.posts.append(path)
-            return {"status": "completed", "host_stage_materializations": []}
+            return {"status": "completed", "metrics": {"tasks_created": 0}}
 
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
     client = _KickoffClient()
@@ -397,7 +397,8 @@ def _snapshot_with_tasks(*tasks):
     )
 
 
-def _rt_task(task_id, *, worker_kind="host_pentest", run_id="A", node="web_attack_channel_review", status="ready", source="host_stage_langgraph_materializer", owner="agent_worker"):
+def _rt_task(task_id, *, worker_kind="host_pentest", run_id="A", node="web_attack_channel_review", status="ready", source="host_target_loop_bootstrap", owner="agent_worker"):
+    target_task = source != "derived_projection"
     return AgentRuntimeTask(
         task_id=task_id,
         engagement_id="eng",
@@ -405,10 +406,22 @@ def _rt_task(task_id, *, worker_kind="host_pentest", run_id="A", node="web_attac
         title=task_id,
         objective="test",
         status=status,
-        phase="host_pentest",
+        phase=node or "observe",
         worker_kind=worker_kind,
         host_run_id=run_id or None,
-        metadata={"host_stage_node": node, "source": source, "execution_owner": owner},
+        metadata={
+            "source": source,
+            "execution_owner": owner,
+            **(
+                {
+                    "target_agent_task": True,
+                    "host_target_loop": True,
+                    "target_phase": node or "observe",
+                }
+                if target_task
+                else {}
+            ),
+        },
     )
 
 
@@ -440,6 +453,41 @@ def test_claim_next_never_claims_projections():
     )
     assert claimed is not None and claimed.task_id == "real"
     assert "proj" in skipped
+
+
+def test_claim_next_never_reopens_a_retired_host_stage_task() -> None:
+    snap = _snapshot_with_tasks(
+        _rt_task(
+            "host_stage.legacy.run_agent",
+            run_id="A",
+            node="l3_safe_validation",
+            source="host_stage_run_agent_bootstrap",
+        ),
+    )
+    snap.tasks[0].metadata.clear()
+    snap.tasks[0].metadata.update(
+        {
+            "source": "host_stage_run_agent_bootstrap",
+            "execution_owner": "agent_worker",
+            "host_stage_run_agent": True,
+            "host_stage_node": "l3_safe_validation",
+        }
+    )
+
+    claimed, skipped, _ = claimable_task_from_snapshot(
+        snap,
+        AgentRuntimeTaskClaimRequest(
+            actor_id="op",
+            worker_id="w",
+            holder_id="h",
+            execution_owner="agent_worker",
+            worker_kind="host_pentest",
+            host_run_id="A",
+        ),
+    )
+
+    assert claimed is None
+    assert skipped == ("host_stage.legacy.run_agent",)
 
 
 def test_engagement_has_active_work_ready_or_running():
@@ -481,9 +529,8 @@ def test_engagement_has_active_work_detects_live_futures():
 
 def test_claimable_run_agent_matches_host_run_scope() -> None:
     snap = _snapshot_with_tasks(
-        _rt_task("run-agent", run_id="A", node="poc_strategy_selection", source="host_stage_run_agent_bootstrap"),
+        _rt_task("run-agent", run_id="A", node="poc_strategy_selection"),
     )
-    snap.tasks[0].metadata["host_stage_run_agent"] = True
     claimed, _, _ = claimable_task_from_snapshot(
         snap,
         AgentRuntimeTaskClaimRequest(

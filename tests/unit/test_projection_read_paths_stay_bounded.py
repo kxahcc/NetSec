@@ -23,6 +23,7 @@ from netsec_control_plane.reporting import EngagementReportResponse  # noqa: E40
 from netsec_control_plane.route_reports import (  # noqa: E402
     _with_report_currentness,
 )
+from netsec_control_plane.route_engagements_reports import _REPORT_READ_CACHE  # noqa: E402
 from netsec_control_plane.app import _report_snapshot_by_id  # noqa: E402
 
 
@@ -100,6 +101,28 @@ def test_report_lifecycle_reads_only_report_events() -> None:
     assert store.event_type_reads == 1
 
 
+def test_live_report_fallback_is_not_frozen_under_lifecycle_cache_key() -> None:
+    engagement_id = "eng-report-live-fallback-not-frozen"
+    store = CountingStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id=engagement_id,
+            root_domains=("example.test",),
+        )
+    )
+    client = TestClient(
+        create_app(store=store, enable_background_services=False)
+    )
+    _REPORT_READ_CACHE.clear()
+
+    response = client.get(
+        f"/engagements/{engagement_id}/report?language=zh-CN&view=latest"
+    )
+
+    assert response.status_code == 200, response.text
+    assert not any(key[0] == engagement_id for key in _REPORT_READ_CACHE)
+
+
 def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
     store = CountingStore()
     store.create_engagement(
@@ -120,7 +143,7 @@ def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
     first = client.get(
         "/engagements/eng-report-read-cache/report?language=zh-CN&view=latest"
     )
-    reads_after_first = store.event_type_reads
+    full_reads_after_first = store.full_event_reads
     second = client.get(
         "/engagements/eng-report-read-cache/report?language=zh-CN&view=latest"
     )
@@ -128,7 +151,7 @@ def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
     assert first.status_code == 200, first.text
     assert second.status_code == 200, second.text
     assert second.json()["report_id"] == first.json()["report_id"]
-    assert store.event_type_reads == reads_after_first
+    assert store.full_event_reads == full_reads_after_first
     fallback = client.get(
         "/engagements/eng-report-read-cache/report?language=en-US&view=latest"
     )
@@ -146,7 +169,19 @@ def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
         "/engagements/eng-report-read-cache/report?language=zh-CN&view=latest"
     )
     assert third.status_code == 200, third.text
-    assert store.event_type_reads > reads_after_first
+    assert third.json()["report_id"] == first.json()["report_id"]
+    assert store.full_event_reads == full_reads_after_first
+
+    second_draft = client.post(
+        "/engagements/eng-report-read-cache/reports:draft",
+        json={"actor_id": "operator", "response_language": "zh-CN"},
+    )
+    assert second_draft.status_code == 200, second_draft.text
+    refreshed = client.get(
+        "/engagements/eng-report-read-cache/report?language=zh-CN&view=latest"
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["report_id"] != first.json()["report_id"]
 
 
 def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:

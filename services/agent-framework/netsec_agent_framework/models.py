@@ -103,17 +103,3 @@ class AgentGraphSpec(BaseModel):
     checkpoint_policy: dict[str, Any] = Field(default_factory=dict)
     framework_target: Literal["langgraph_state_graph"] = "langgraph_state_graph"
     metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class AgentFrameworkMigrationPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["netsec.agent_framework_migration/1"] = "netsec.agent_framework_migration/1"
-    current_phase: Literal["adapter_alpha", "graph_runtime", "host_runtime_migration", "beta"] = "adapter_alpha"
-    mandatory_direction: str
-    keep_first_party: tuple[str, ...] = Field(default_factory=tuple)
-    migrate_to_langgraph: tuple[str, ...] = Field(default_factory=tuple)
-    migrate_to_langchain: tuple[str, ...] = Field(default_factory=tuple)
-    host_stage_policy: str
-    immediate_work_items: tuple[str, ...] = Field(default_factory=tuple)
-    risks: tuple[str, ...] = Field(default_factory=tuple)

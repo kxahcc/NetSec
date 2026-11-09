@@ -16,6 +16,7 @@ from netsec_control_plane.host_target_session import (  # noqa: E402
     host_target_event_payload,
     latest_host_target_state,
 )
+from netsec_control_plane.agent_task_contract import host_target_task_id  # noqa: E402
 from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
     _is_host_graph_runtime_task,
 )
@@ -318,8 +319,8 @@ def test_target_loop_task_is_never_classified_as_legacy_host_graph_work() -> Non
     task = {
         "host_run_id": "run-1",
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "observe",
+            "target_agent_task": True,
+            "target_phase": "observe",
             "host_target_loop": True,
         },
     }
@@ -490,6 +491,27 @@ def test_host_event_publishes_seeded_skill_and_knowledge_context() -> None:
 
     assert payload["metadata"]["seeded_skill_names"] == ["safe-upload"]
     assert payload["metadata"]["knowledge_hits"][0]["source_id"] == "default.credentials"
+
+
+def test_verify_event_uses_the_target_task_identity() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-target-identity",
+        host_run_id="host-target-identity",
+        target="http://target.test/",
+    )
+
+    payload = host_target_event_payload(
+        state,
+        node_id="verify_claims",
+        include_state=False,
+    )
+
+    assert payload["target_phase"] == "verify"
+    assert payload["task_id"] == host_target_task_id(
+        state.engagement_id,
+        state.host_run_id,
+    )
+    assert "host_stage_node" not in payload
 
 
 def test_host_event_payload_is_bounded_and_hides_internal_read_receipts() -> None:

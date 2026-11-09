@@ -7,7 +7,7 @@ from typing import Any, Literal, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .host_stage_graph import model_route_guidance, model_route_options
+from .legacy_host_stage_graph import model_route_guidance, model_route_options
 from .models import AgentGraphNode
 
 
@@ -2130,7 +2130,7 @@ def _tool_loop_policy(node_id: str, *, owns_attack_tools: bool) -> dict[str, Any
                 "invent a value outside the list."
             ),
             "guard": model_route_guidance(node_id),
-            "enforced_by": "netsec_control_plane.host_stage_graph",
+            "enforced_by": "netsec_agent_framework.host_target_loop",
         }
     return policy
 

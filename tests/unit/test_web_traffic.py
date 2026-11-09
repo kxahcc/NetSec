@@ -276,6 +276,21 @@ def test_url_allowed_by_scope_accepts_direct_host_cidr_roots() -> None:
     )
 
 
+def test_url_allowed_by_scope_accepts_paths_under_a_full_url_root() -> None:
+    roots = ("http://127.0.0.1:19100/login.php",)
+
+    assert url_allowed_by_scope(
+        "http://127.0.0.1:19100/vulnerabilities/upload/",
+        allowed_roots=roots,
+        denied_patterns=(),
+    )
+    assert not url_allowed_by_scope(
+        "http://127.0.0.2:19100/vulnerabilities/upload/",
+        allowed_roots=roots,
+        denied_patterns=(),
+    )
+
+
 def test_web_traffic_tools_registered_in_registry() -> None:
     registry = ToolRegistry.from_file(
         Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"

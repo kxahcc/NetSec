@@ -8,7 +8,7 @@ from netsec_agent_framework.graph_consistency import (
     validate_state_contract,
 )
 from netsec_agent_framework.graph_spec import canonical_graph_spec
-from netsec_agent_framework.host_stage_graph import build_host_pentest_graph_spec
+from netsec_agent_framework.legacy_host_stage_graph import build_host_pentest_graph_spec
 
 
 def test_global_graph_spec_is_internally_coherent():
@@ -109,7 +109,7 @@ def test_global_spec_matches_compiled_graph():
 
 def test_host_spec_matches_compiled_graph():
     from netsec_agent_framework.graph_consistency import compare_spec_to_compiled
-    from netsec_agent_framework.host_stage_graph import compile_host_pentest_langgraph
+    from netsec_agent_framework.legacy_host_stage_graph import compile_host_pentest_langgraph
     try:
         compiled = compile_host_pentest_langgraph()
     except Exception as exc:
@@ -197,7 +197,7 @@ def test_minimal_true_fanout_executes_both_targets():
 
 
 def test_route_predicate_evidence_grounds_conditions():
-    from netsec_agent_framework.host_stage_graph import route_predicate_evidence
+    from netsec_agent_framework.legacy_host_stage_graph import route_predicate_evidence
 
     matched, evidence = route_predicate_evidence(
         {"l3_candidate_refs": ["candidate:sqli"], "poc_strategy_refs": ["poc:1"]},
@@ -230,7 +230,7 @@ def test_route_predicate_evidence_grounds_conditions():
 
 
 def test_model_routing_gate_accepts_legal_and_falls_back_illegal():
-    from netsec_agent_framework.host_stage_graph import _route_after_high_risk_gate
+    from netsec_agent_framework.legacy_host_stage_graph import _route_after_high_risk_gate
 
     # Switch off (default): deterministic route unchanged.
     assert _route_after_high_risk_gate({}) == "operator_approved"
@@ -279,7 +279,7 @@ def test_global_langgraph_state_reads_and_writes_model_routing_fields():
 
 
 def test_host_routes_do_not_advance_waiting_worker_or_deferred():
-    from netsec_agent_framework.host_stage_graph import (
+    from netsec_agent_framework.legacy_host_stage_graph import (
         _route_after_bootstrap,
         _route_after_web_channel_review,
         _route_after_host_evidence,
@@ -310,7 +310,7 @@ def test_host_routes_do_not_advance_waiting_worker_or_deferred():
 
 
 def test_web_channel_review_routes_handed_off_channels_to_validation():
-    from netsec_agent_framework.host_stage_graph import _route_after_web_channel_review
+    from netsec_agent_framework.legacy_host_stage_graph import _route_after_web_channel_review
 
     assert _route_after_web_channel_review({"work_order_refs": ["wo:1"]}) == "work_orders_ready"
     assert (
@@ -323,7 +323,7 @@ def test_web_channel_review_routes_handed_off_channels_to_validation():
 
 
 def test_l2_route_uses_repair_edge_when_hypotheses_missing():
-    from netsec_agent_framework.host_stage_graph import _route_after_l2
+    from netsec_agent_framework.legacy_host_stage_graph import _route_after_l2
 
     assert _route_after_l2({"blockers": ["host_l2_hypothesis_refs_missing"]}) == "l2_repair_needed"
     assert (
@@ -340,7 +340,7 @@ def test_l2_route_uses_repair_edge_when_hypotheses_missing():
 
 
 def test_l2_completed_contract_outranks_stale_repair_marker():
-    from netsec_agent_framework.host_stage_graph import _route_after_l2
+    from netsec_agent_framework.legacy_host_stage_graph import _route_after_l2
 
     assert (
         _route_after_l2(
@@ -355,7 +355,7 @@ def test_l2_completed_contract_outranks_stale_repair_marker():
 
 
 def test_l3_route_requires_l3_candidate_refs_not_cumulative_evidence():
-    from netsec_agent_framework.host_stage_graph import _route_after_l3
+    from netsec_agent_framework.legacy_host_stage_graph import _route_after_l3
 
     # Cumulative evidence from an earlier Web access node must not satisfy L3.
     assert _route_after_l3({"evidence_refs": ["ev:web-access"]}) == "no_l3_candidate_or_repair_needed"
@@ -370,7 +370,7 @@ def test_l3_route_requires_l3_candidate_refs_not_cumulative_evidence():
 
 
 def test_l1_and_l5_do_not_use_unconditional_pass_through_edges():
-    from netsec_agent_framework.host_stage_graph import _route_after_l1, _route_after_l5, _route_after_poc
+    from netsec_agent_framework.legacy_host_stage_graph import _route_after_l1, _route_after_l5, _route_after_poc
 
     assert _route_after_l1({"service_finding_refs": ["svc:1"]}) == "service_findings_ready"
     assert _route_after_l1({}) == "service_findings_missing"
@@ -390,7 +390,7 @@ def test_l1_and_l5_do_not_use_unconditional_pass_through_edges():
 
 
 def test_bootstrap_without_channels_takes_the_host_led_path_instead_of_parking():
-    from netsec_agent_framework.host_stage_graph import _route_after_bootstrap
+    from netsec_agent_framework.legacy_host_stage_graph import _route_after_bootstrap
 
     assert _route_after_bootstrap({"attack_channels": [{"channel_type": "sqli"}]}) == "web_attack_channels_present"
     # Parking here could never be resolved: no node is released while the graph
@@ -405,7 +405,7 @@ def test_bootstrap_without_channels_takes_the_host_led_path_instead_of_parking()
 
 
 def test_model_route_options_match_the_declared_host_condition_edges():
-    from netsec_agent_framework.host_stage_graph import (
+    from netsec_agent_framework.legacy_host_stage_graph import (
         build_host_pentest_graph_spec,
         model_route_non_overridable,
         model_route_options,
@@ -448,7 +448,7 @@ def test_model_route_options_match_the_declared_host_condition_edges():
 
 
 def test_model_routing_cannot_waive_a_required_repair_or_an_operator_decision():
-    from netsec_agent_framework.host_stage_graph import (
+    from netsec_agent_framework.legacy_host_stage_graph import (
         _route_after_high_risk_gate,
         _route_after_host_evidence,
     )
@@ -485,7 +485,7 @@ def test_model_routing_cannot_waive_a_required_repair_or_an_operator_decision():
 
 
 def test_host_graph_metadata_projects_only_routing_facts():
-    from netsec_agent_framework.host_stage_graph import _host_graph_metadata
+    from netsec_agent_framework.legacy_host_stage_graph import _host_graph_metadata
 
     assert _host_graph_metadata(
         {
@@ -511,7 +511,7 @@ def test_host_graph_metadata_projects_only_routing_facts():
 
 
 def test_host_model_route_accepts_every_legal_next():
-    from netsec_agent_framework.host_stage_graph import (
+    from netsec_agent_framework.legacy_host_stage_graph import (
         _EVIDENCE_LEGAL_NEXT,
         _REPAIR_REFLECTION_LEGAL_NEXT,
         _route_after_high_risk_gate,
@@ -534,7 +534,7 @@ def test_host_model_route_accepts_every_legal_next():
 
 
 def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():
-    from netsec_agent_framework.host_stage_graph import (
+    from netsec_agent_framework.legacy_host_stage_graph import (
         _route_after_host_evidence,
         _route_after_repair_reflection,
     )

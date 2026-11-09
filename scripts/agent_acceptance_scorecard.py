@@ -221,7 +221,9 @@ def _event_tool_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
     calls = 0
     invalid_arguments = 0
     failures = 0
+    unknown_identity_calls = 0
     fingerprints: Counter[tuple[str, str]] = Counter()
+    seen_call_ids: set[str] = set()
     ignored_duplicate_tools = {
         "resource_read",
         "tool_search",
@@ -230,12 +232,29 @@ def _event_tool_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
         "prompt_get",
     }
     for event in events:
-        if str(event.get("event_type") or "") != "host.tool_batch.completed":
-            continue
+        event_type = str(event.get("event_type") or "")
         payload = _as_mapping(event.get("payload"))
-        for row in payload.get("recent_results") or ():
+        rows: list[Mapping[str, Any]] = []
+        if event_type == "host.tool_batch.completed":
+            rows = [
+                row for row in payload.get("recent_results") or () if isinstance(row, Mapping)
+            ]
+        elif event_type == "agent_runtime.tool_call_completed":
+            metadata = _as_mapping(payload.get("metadata"))
+            rows = [
+                {
+                    **_as_mapping(payload),
+                    "request_arguments": _as_mapping(metadata.get("arguments_preview")),
+                }
+            ]
+        for row in rows:
             if not isinstance(row, Mapping):
                 continue
+            call_id = str(row.get("call_id") or row.get("tool_call_id") or "").strip()
+            if call_id and call_id in seen_call_ids:
+                continue
+            if call_id:
+                seen_call_ids.add(call_id)
             calls += 1
             status = str(row.get("status") or "").strip().lower()
             tool_id = str(row.get("tool_id") or "").strip()
@@ -244,23 +263,31 @@ def _event_tool_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
             if status in {"failed", "error"}:
                 failures += 1
             if tool_id and tool_id not in ignored_duplicate_tools:
-                try:
-                    args = json.dumps(
-                        row.get("request_arguments") or {},
-                        ensure_ascii=False,
-                        sort_keys=True,
-                        default=str,
-                    )
-                except (TypeError, ValueError):
-                    args = str(row.get("request_arguments") or "")
-                fingerprints[(tool_id, args)] += 1
+                identity = str(row.get("argument_fingerprint") or "").strip()
+                if not identity:
+                    arguments = row.get("request_arguments")
+                    if isinstance(arguments, Mapping) and arguments:
+                        identity = json.dumps(
+                            dict(arguments),
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                            default=str,
+                        )
+                if not identity:
+                    unknown_identity_calls += 1
+                    continue
+                fingerprints[(tool_id, identity)] += 1
     duplicate_calls = sum(max(0, count - 1) for count in fingerprints.values())
+    identified_calls = sum(fingerprints.values())
     return {
         "calls": calls,
         "invalid_arguments": invalid_arguments,
         "failures": failures,
         "duplicate_calls": duplicate_calls,
-        "duplicate_ratio": _ratio(duplicate_calls, calls),
+        "identified_calls": identified_calls,
+        "unknown_identity_calls": unknown_identity_calls,
+        "duplicate_ratio": _ratio(duplicate_calls, identified_calls),
     }
 
 
@@ -1164,7 +1191,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(rendered)
     if args.write_markdown:
-        Path(args.write_markdown).write_text(render_markdown(scorecard), encoding="utf-8")
+        output = Path(args.write_markdown)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(render_markdown(scorecard), encoding="utf-8")
     if scorecard["overall"] == "FAIL":
         return 1
     if args.strict_warnings and scorecard["overall"] == "WARN":

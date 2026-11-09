@@ -12,8 +12,7 @@ import type {
   HostRunCancelResponse,
   HostRunRecoveryResponse,
   HostRunRecord,
-  HostStageFrameworkStateResponse,
-  HostStageRunResponse,
+  HostTargetLoopStateResponse,
   WebSurfaceProbeResponse,
 } from "../types";
 
@@ -61,8 +60,7 @@ export function useAssetHostActions({
   setSelectedHostRunId,
   setHostRuns,
   setHostRunRecovery,
-  setHostStageState,
-  setLastHostStageRun,
+  setHostTargetLoopState,
   setRecoveryNotice,
   setActiveWorkspace,
   refreshEngagement,
@@ -89,8 +87,7 @@ export function useAssetHostActions({
   setSelectedHostRunId: Dispatch<SetStateAction<string>>;
   setHostRuns: Dispatch<SetStateAction<HostRunRecord[]>>;
   setHostRunRecovery: Dispatch<SetStateAction<HostRunRecoveryResponse | null>>;
-  setHostStageState: Dispatch<SetStateAction<HostStageFrameworkStateResponse | null>>;
-  setLastHostStageRun: Dispatch<SetStateAction<HostStageRunResponse | null>>;
+  setHostTargetLoopState: Dispatch<SetStateAction<HostTargetLoopStateResponse | null>>;
   setRecoveryNotice: Dispatch<SetStateAction<string>>;
   setActiveWorkspace: WorkspaceSetter;
   refreshEngagement: (engagementId?: string, options?: { silent?: boolean }) => Promise<void>;
@@ -320,8 +317,7 @@ export function useAssetHostActions({
     setHostRuns((current) => current.map((run) => (run.run_id === payload.host_run.run_id ? payload.host_run : run)));
     if (selectedHostRunId === payload.host_run.run_id) {
       setHostRunRecovery(null);
-      setHostStageState(null);
-      setLastHostStageRun(null);
+      setHostTargetLoopState(null);
       setRecoveryNotice(
         L("generated.cancelledHostRunRefreshRecoveryOnceEvidenceSyncSettles", { value1: payload.host_run.run_id }),
       );

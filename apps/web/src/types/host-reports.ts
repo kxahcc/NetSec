@@ -1,6 +1,5 @@
 /** host-reports API contracts. Generated once by scripts/split-types.mjs; maintain this domain directly. */
 import type { RoleModelProviderStatus } from "./system";
-import type { AgentGraphSpec } from "./framework";
 import type { EvidenceReference, WebSurface } from "./tools";
 import type { AgentRuntimeSnapshot } from "./runtime";
 import type { WebSurfaceProbeCommand, WebSurfaceProbeRunResult } from "./missions";
@@ -180,125 +179,27 @@ export interface HostRunRecoveryResponse {
   tool_runtime_manifest: HostRunToolRuntimeManifestSummary;
 }
 
-export interface HostPentestStageState {
-  schema_version: "netsec.host_pentest_stage_state/1";
-  engagement_id: string;
-  host_run_id: string;
-  handoff_id: string;
-  target_asset_id: string;
-  target: string;
-  phase: string;
-  status: "running" | "waiting_user" | "repairing" | "completed" | "blocked";
-  risk_mode: string;
-  autonomy_mode: string;
-  service_finding_refs: string[];
-  hypothesis_refs: string[];
-  work_order_refs: string[];
-  attack_path_refs: string[];
-  poc_strategy_refs: string[];
-  command_primitive_refs: string[];
-  l4_control_refs: string[];
-  l5_impact_refs: string[];
-  evidence_refs: string[];
-  checkpoint_refs: string[];
-  resume_plan_refs: string[];
-  failure_attribution_refs: string[];
-  knowledge_refs: string[];
-  skill_refs: string[];
-  loaded_skill_names: string[];
-  tool_manifest_hashes: string[];
-  pending_gate_ids: string[];
-  repair_actions: string[];
-  blockers: string[];
-  next_action: string;
-  metrics: Record<string, number | string | boolean>;
-  metadata: Record<string, unknown>;
-}
-
-export interface HostStageNodeRuntimeTaskSummary {
-  schema_version: "netsec.host_stage_node_task/1";
-  node_id: string;
-  node_title: string;
-  task_id: string;
-  status: string;
-  phase: string;
-  priority: number;
-  depends_on_task_ids: string[];
-  blockers: string[];
-  evidence_refs: string[];
-  next_action: string;
-  requires_human_gate: boolean;
-  context_fingerprint: string;
-  agent_execution_envelope_id: string;
-  reasoning_patterns: string[];
-  tool_intent_count: number;
-  resource_read_intent_count: number;
-}
-
-export interface HostStageFrameworkStateResponse {
-  schema_version: "netsec.host_stage_framework_state/1";
+export interface HostTargetLoopStateResponse {
+  schema_version: "netsec.host_target_loop_state/1";
   engagement_id: string;
   run_id: string;
-  state: HostPentestStageState;
-  graph: AgentGraphSpec;
-  node_tasks: HostStageNodeRuntimeTaskSummary[];
-  recovery: HostRunRecoveryResponse;
-  source_event_ids: string[];
-  source_sha256: string;
-  metrics: Record<string, number | string | boolean>;
-  warnings: string[];
-}
-
-export interface HostStageMaterializeResponse {
-  schema_version: "netsec.host_stage_materialization/1";
-  engagement_id: string;
-  run_id: string;
-  state: HostStageFrameworkStateResponse;
-  created_task_ids: string[];
-  reused_task_ids: string[];
-  events: AgentEvent[];
-  agent_context_file: string;
-  host_stage_context_file: string;
-  agent_context_fingerprint: string;
-  snapshot: AgentRuntimeSnapshot;
-  metrics: Record<string, number | string | boolean>;
-}
-
-export interface HostStageNodeExecutionRecord {
-  schema_version: "netsec.host_stage_node_execution/1";
-  node_id: string;
-  node_title: string;
-  task_id: string;
-  status: string;
-  summary: string;
-  next_action: string;
-  blockers: string[];
-  evidence_refs: string[];
-  artifact_refs: string[];
-  metrics: Record<string, number | string | boolean>;
-  event_ids: string[];
-  agent_execution_envelope_id: string;
-  observation_feedback_id: string;
-  reasoning_patterns: string[];
-  tool_intent_count: number;
-  resource_read_intent_count: number;
-  reflection_required: boolean;
-  judge_required: boolean;
-}
-
-export interface HostStageRunResponse {
-  schema_version: "netsec.host_stage_run/1";
-  engagement_id: string;
-  run_id: string;
-  backend: "langgraph" | "dependency_missing" | "failed";
-  status: "completed" | "interrupted" | "waiting_worker" | "blocked" | "failed";
-  materialization: HostStageMaterializeResponse;
-  node_executions: HostStageNodeExecutionRecord[];
-  state: HostStageFrameworkStateResponse;
-  snapshot: AgentRuntimeSnapshot;
-  events: AgentEvent[];
-  metrics: Record<string, number | string | boolean>;
-  notes: string[];
+  source: "target_state" | "event_checkpoint" | "handoff";
+  state: {
+    engagement_id: string;
+    mission_id: string;
+    host_run_id: string;
+    target: string;
+    scope_snapshot_id: string;
+    risk_mode: string;
+    phase_label: string;
+    turn_index: number;
+    loop_condition: string;
+    terminal_status: string;
+    budget: Record<string, unknown>;
+    model_usage: Record<string, unknown>;
+    pending_gate: Record<string, unknown>;
+    coverage_gaps?: Record<string, unknown>;
+  };
 }
 
 export interface AgentRuntimeTaskExecutionEnvelopeResponse {

@@ -43,6 +43,14 @@ def test_durable_mutation_signal_targets_writes_without_blocking_reads() -> None
         {"url": "http://target.test/api/updates", "method": "GET"},
     ) == ""
     assert durable_mutation_signal(
+        "curl_http_probe",
+        {
+            "url": "http://target.test/vulnerabilities/upload",
+            "method": "GET",
+            "query_params": {"file": ["probe.txt"]},
+        },
+    ) == ""
+    assert durable_mutation_signal(
         "kali_bash_exec",
         {
             "command": (
@@ -108,7 +116,7 @@ def test_gateway_argument_validation_names_missing_unknown_and_type_errors() -> 
     )
 
     assert problems["error"] == "tool_arguments_invalid"
-    assert problems["missing"] == ["reason", "rollback"]
+    assert problems["missing"] == ["reason", "rollback", "readback"]
     assert problems["unknown"] == ["unexpected"]
     assert problems["type_errors"] == ["change: expected object, got str"]
 
@@ -160,7 +168,7 @@ def test_gateway_rejects_invalid_arguments_before_calling_the_executor() -> None
     )
 
     assert result.status == "invalid_arguments"
-    assert result.payload["missing"] == ["reason", "rollback"]
+    assert result.payload["missing"] == ["reason", "rollback", "readback"]
     assert result.error == "tool_arguments_invalid"
     assert calls == []
     assert gateway.calls[0]["status"] == "invalid_arguments"
@@ -252,6 +260,7 @@ def test_gateway_normalizes_tool_runtime_evidence_identity() -> None:
             "reason": "test",
             "change": {"url": "http://target.test/change"},
             "rollback": {"url": "http://target.test/restore"},
+            "readback": {"url": "http://target.test/state"},
         },
     )
 
@@ -342,6 +351,7 @@ def test_gateway_suppresses_an_exact_repeated_policy_violation_before_execution(
         "reason": "state change",
         "change": {"url": "http://target.test/change"},
         "rollback": {"url": "http://target.test/restore"},
+            "readback": {"url": "http://target.test/state"},
     }
     calls: list[dict[str, object]] = []
 

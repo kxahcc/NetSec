@@ -130,7 +130,6 @@ class EngagementAgentGraphRunResponse(BaseModel):
     state: EngagementAgentFrameworkStateResponse
     graph_run: AgentGraphRunResponse
     event: AgentEvent
-    host_stage_materializations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
 
 
 class EngagementAgentGraphRunHistoryRecord(BaseModel):
@@ -4010,38 +4009,6 @@ def _task_specs_for_graph_node(
                         ),
                     )
                 )
-            specs.append(
-                _RuntimeTaskSpec(
-                        agent_role="host_pentest",
-                        worker_kind="host_pentest",
-                        title="Coordinate Host Pentest proof-loop",
-                        objective=(
-                            "Drive Stage 2 Host Pentest through the unified Agent runtime: context bootstrap, tool envelope, "
-                            "vulnerability hypotheses, PoC/proof-loop repair, Command Primitive and evidence-backed progression."
-                        ),
-                        target_asset_ids=selected_target_ids,
-                        host_run_id=host_run_id,
-                        status="waiting_user" if requires_start else "ready",
-                        priority=92,
-                        next_action=(
-                            "await_host_runtime_start"
-                            if requires_start
-                            else "continue_evidence_driven_proof_loop"
-                        ),
-                        blockers=("host_runtime_start_required",) if requires_start else (),
-                        metadata={
-                            # 1.3A: this coordinator task IS the persistent run
-                            # agent.  The control plane refreshes its status and
-                            # current node on every graph advance; host-stage
-                            # node tasks are UI projections only.
-                            "coordination_only": True,
-                            "host_stage_run_agent": True,
-                            "execution_owner": "agent_worker",
-                            "requires_explicit_host_runtime_start": requires_start,
-                            "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
-                        },
-                )
-            )
     elif call.node_id == "verify":
         eligible_evidence_refs = _evidence_judge_input_refs(store=store, global_state=global_state)
         if eligible_evidence_refs:
@@ -4295,7 +4262,12 @@ def _host_run_evidence_lifecycle(
             if status in {"succeeded", "completed"}:
                 report_ready_run_ids.append(run_id)
         elif event.event_type in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}:
-            node_id = str(payload.get("node_id") or payload.get("host_stage_node") or "").strip()
+            node_id = str(
+                payload.get("node_id")
+                or payload.get("target_phase")
+                or payload.get("host_stage_node")
+                or ""
+            ).strip()
             status = str(payload.get("status") or "completed").strip().lower()
             if node_id == "host_report_recovery" and status == "completed":
                 report_ready_run_ids.append(run_id)

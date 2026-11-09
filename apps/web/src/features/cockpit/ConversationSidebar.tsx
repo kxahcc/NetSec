@@ -366,6 +366,12 @@ function conversationPhaseLabel(
   if (!executionReady && !["completed", "budget_exhausted", "failed", "cancelled"].includes(conversation.status)) {
     return L("cockpit.waitingForModel");
   }
+  if (
+    (conversation.mission_type === "host_pentest" || Boolean(conversation.host_run_id)) &&
+    conversation.status === "running"
+  ) {
+    return L("generated.hostPentestRunning");
+  }
   const normalized = String(conversation.current_phase || "").toLowerCase();
   if (normalized.includes("host")) return L("generated.host");
   if (normalized.includes("handoff")) return L("generated.handoff");

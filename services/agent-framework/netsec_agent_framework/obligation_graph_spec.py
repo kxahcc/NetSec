@@ -99,13 +99,13 @@ def build_obligation_graph_spec() -> AgentGraphSpec:
             nodes=_nodes(),
             edges=_edges(),
             invariants=(
-                "Every discovered unit becomes an obligation, and every obligation reaches a terminal state.",
+                "Stage 1 maps observations and selects targets; the selected Host session owns target-bound obligations.",
                 "The model owns the order, the tool choice and the verdict; the platform owns identity, evidence, "
                 "policy, budget and delivery.",
                 "A verdict comes from the evidence and the class standard, never from a completed checklist.",
                 "Capabilities (skill, knowledge, intelligence, tool, MCP, sub-agent) are used per obligation and "
                 "attributed to it; they never decide a verdict.",
-                "A run ends only when the ledger says every obligation is terminal.",
+                "A Host session ends only when its target-bound workboard reaches a terminal state.",
             ),
             long_task_capabilities=(
                 "global_state",
@@ -151,7 +151,7 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
     return (
         AgentGraphNode(
             node_id=ENUMERATE,
-            title="Enumerate: observations become obligations",
+            title="Enumerate: map observations, inputs and target candidates",
             kind="web_asset_worker",
             agent_role="web_asset_intelligence",
             # The platform service each role reaches.  It used to live in a
@@ -164,13 +164,14 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             state_reads=("engagement_id", "scope_snapshot_id", "obligation_ledger"),
             state_writes=("obligation_ledger",),
             notes=(
-                "Reads recorded observations (crawler output, surface model, components) and the hypothesis "
-                "ledger; writes one obligation per (unit x class).  It never decides a vulnerability.",
+                "Reads recorded observations (crawler output, surface model, components) and records "
+                "target-bound surface facts and explicit model leads. It never decides a vulnerability "
+                "and does not force every input through a fixed class matrix.",
             ),
         ),
         AgentGraphNode(
             node_id=DECIDE,
-            title="Decide: which obligations to work next (model-owned)",
+            title="Decide: select the Stage-2 target batch or park at the boundary",
             kind="supervisor",
             # The role that does this step, not the lane it hands work to.  This
             # node declares ``kind="supervisor"`` and the platform runs the
@@ -182,8 +183,8 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             state_reads=("obligation_ledger", "budget", "blockers"),
             state_writes=("selected_obligation_ids", "next_action"),
             notes=(
-                "The supervisor reads the ledger and chooses a batch, recording why.  It is the only place that "
-                "orders work; no fixed stage sequence exists outside it.",
+                "The supervisor selects the Stage-2 target batch from the mapped surface and records why. "
+                "This node ends the Stage-1 session; proof and verification belong to the isolated Host loop.",
             ),
         ),
         AgentGraphNode(

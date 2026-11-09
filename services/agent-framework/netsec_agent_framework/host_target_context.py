@@ -24,8 +24,10 @@ from .host_target_loop import (
     uncovered_candidate_inputs,
     unreviewed_applicability_units,
     unresolved_coverage_requirements,
+    unresolved_surface_reviews,
     unvisited_surface_endpoints,
 )
+from .host_coverage_contract import proof_lane_contract
 
 
 _SYSTEM_POLICY = (
@@ -35,9 +37,9 @@ _SYSTEM_POLICY = (
     "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If tool_search surfaced a callable tool whose capabilities match the named proof mechanism, call tool_detail on it and use it before treating curl or shell as the verifier. Treat uploads, profile/password changes, created records, deletes and other durable writes as transactions: use a bounded transactional workflow that performs change, readback and verified rollback in the same call. For multipart uploads, use the registered curl_http_probe multipart_file/multipart_fields contract; a shell upload is only a last-resort capability fallback. Its mutation still enters cleanup debt and cannot finish until restoration is verified. preserve rollback/restoration evidence and do not claim readiness or finish while cleanup is unresolved. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. Do not repeat already-read evidence unless a different extraction is required or fresh_observation=true is explicitly justified. Platform-provided artifact URIs are exact; never prepend a workspace root. "
     "Candidate surfaces are observations, not findings. Emit hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,evidence_refs,evidence_criteria,falsification_criteria,status}. A claim must describe a concrete abusive effect and a control that could falsify it. Respect objective_scope.execution_categories and excluded_categories. "
     "Explore by trust boundary and observed data flow, not by a fixed vulnerability list. For every distinct surface ask what user-controlled data can alter: control flow, response interpretation, identity/authorization scope, resource selection, or durable server-side state. Compare a control request with the smallest safe perturbation, and require an independent readback/execution/callback signal for the claimed effect. Finding one issue must increase scrutiny of sibling inputs, alternate methods, authenticated versus unauthenticated views and stateful follow-up pages rather than ending exploration. "
-    "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. If a refutation proves a narrower condition than the exact claim (for example authenticated file read instead of unauthenticated read), keep the narrower evidence and open a new, precisely scoped hypothesis with a new id; never rewrite or resubmit the terminal verdict. "
-    "The platform merges discovered endpoints/forms/inputs. Visit each endpoint or persist a surface_review_records disposition from tested|not_applicable|blocked|out_of_scope|duplicate with observed basis and reason. Review each input; persist applicability_records with class-code lists. Put a class in applicability.classes only when the observed target bytes/behavior provide a concrete reason to test that class; do not enumerate theoretical classes for every field. A speculative direction belongs in an explicit hypothesis, while an unsupported class should stay empty or move to narrowed with observed basis and reason. Coverage/applicability facts may be recorded while obligations remain open. context_only_input_units are controls, not vulnerabilities. Finding one issue never closes unrelated work. Maintain breadth: when exploration.switch_recommended is true and no active claim repair requires the same surface, change to a recommended exploration surface before spending more turns on the saturated one. The platform ranks surfaces by unexplored evidence, not by a fixed vulnerability-class checklist. finish remains forbidden until every obligation is terminal and the live coverage frontier (including unresolved_coverage_requirements) is resolved or explicitly narrowed. "
-    "Never return decision=execute_tools without at least one concrete provider-native tool call. Batch 3-8 independent, safe tool calls in one turn. After authentication, enumerate authenticated navigation and forms. When budget.settlement_mode is true, stop probing, use decision=record_state for bounded coverage batches (record_state|finish are the terminal paths), and finish on a later turn. Do not repeat a long dislocation list inside finish; long finish payloads can be truncated. "
+    "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Keep each submit_claims batch to at most four claims and keep fields compact: put evidence IDs in evidence_refs instead of pasting raw logs; title <=200 chars, description/impact/remediation <=800, poc/repro <=1400. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. If a refutation proves a narrower condition than the exact claim (for example authenticated file read instead of unauthenticated read), keep the narrower evidence and open a new, precisely scoped hypothesis with a new id; never rewrite or resubmit the terminal verdict. "
+    "The platform merges discovered endpoints/forms/inputs. Visit each endpoint or persist a surface_review_records disposition from tested|not_applicable|blocked|out_of_scope|duplicate with observed basis, evidence_refs and reason. A tested disposition is terminal only when it cites target-bound evidence_refs; blocked is not terminal in open mode because it means a capable test lane was not completed. Review each input; persist applicability_records with class-code lists. Put a class in applicability.classes only when the observed target bytes/behavior provide a concrete reason to test that class; do not enumerate theoretical classes for every field. A speculative direction belongs in an explicit hypothesis, while an unsupported class should stay empty or move to narrowed with observed basis and reason. Coverage/applicability facts may be recorded while obligations remain open. context_only_input_units are controls, not vulnerabilities. Finding one issue never closes unrelated work. Maintain breadth: when exploration.switch_recommended is true and no active claim repair requires the same surface, change to a recommended exploration surface before spending more turns on the saturated one. The platform ranks surfaces by unexplored evidence, not by a fixed vulnerability-class checklist. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes from that complete frontier, never because one hypothesis happens to exist. "
+    "Never return decision=execute_tools without at least one concrete provider-native tool call. Batch 3-8 independent, safe tool calls in one turn. After authentication, enumerate authenticated navigation and forms. When budget.settlement_mode is true, target tools are frozen: submit claims already supported by evidence, or decision=record_state only to attach evidence/reasons to coverage judgments that already existed before settlement. Settlement must not create first-time surface/applicability records or narrow an unobserved mechanism. Incomplete coverage remains explicit partial debt. Do not repeat a long disposition list inside finish; long finish payloads can be truncated. "
     "Delegate with agent_spawn only for an independent obligation that needs separate context or capability; bind it to that obligation, collect it with agent_wait, correct it with agent_send_message, and stop non-contributing children. Consume only evidence-backed results in the parent ledger. "
     "When no tool is needed, return exactly one JSON object with no prose: "
     "{\"decision\":\"execute_tools|request_gate|submit_claims|record_state|finish\",\"reason\":\"...\",\"phase_label\":\"observe|hypothesize|validate|exploit|verify|close\",\"tool_calls\":[],\"hypothesis_updates\":[],\"obligation_updates\":[],\"claim_submissions\":[],\"memory_updates\":[],\"input_unit_updates\":[],\"surface_endpoint_updates\":[],\"surface_review_records\":[],\"applicability_records\":[],\"source_usage\":[],\"pending_gate\":{}}. "
@@ -57,20 +59,18 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "risk_level, impact, poc and remediation; add description, cwe, cvss and repro when "
     "supported by the evidence. If skill or knowledge tools were used in this target session, "
     "include source_usage with claim_id=session for source guidance that shaped the overall strategy, or a concrete claim id, plus sources, query and outcome, or a short "
-    "no_source_reason when those sources did not materially shape the claim. Use record_state to persist bounded batches of "
-    "applicability_records and surface_review_records, without claims, hypotheses, "
-    "obligations or tools. After the ledgers are current, use finish. Do not invent target "
+    "no_source_reason when those sources did not materially shape the claim. Use record_state only to attach already-read evidence to an existing applicability or surface row. Do not create a first-time row in settlement and do not narrow an unobserved mechanism; those remain explicit coverage debt. After the ledgers are current, use finish, which may truthfully end as partial when debt remains. Do not invent target "
     "effects, evidence, or coverage dispositions. Required JSON shape: "
     '{"decision":"submit_claims|record_state|finish","reason":"...",'
     '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
     '"surface_review_records":[],"input_unit_updates":[],"surface_endpoint_updates":[],'
     '"source_usage":[]}. '
-    "record_state item shapes: surface_review_records=[{endpoint,method,disposition,basis,reason}] "
+    "record_state item shapes: surface_review_records=[{endpoint,method,disposition,basis,evidence_refs,reason}] "
     "where disposition is tested|not_applicable|blocked|out_of_scope|duplicate and basis is a "
     "non-empty observed-ref list; applicability_records=[{endpoint,method,location,name,classes,"
     "basis,narrowed,reason}] where classes and narrowed are class-code lists, never booleans. "
     "In settlement, a class retained in classes must already have a terminal obligation for the "
-    "same unit and class; otherwise move it to narrowed with a reason and observed basis. "
+    "same unit and class. First-time narrowing is invalid; leave it open and end partial. "
     "Persist valid records in batches of up to 10 and only then call finish."
 )
 
@@ -78,7 +78,7 @@ _CLAIM_REPAIR_SYSTEM_POLICY = (
     "You are repairing only the claims that the independent Judge marked needs_evidence. "
     "Use current_target_state and judge_feedback to identify the exact missing facts. Target "
     "tools are available for a tightly bounded repair: do not broaden reconnaissance, repeat "
-    "already-read evidence, or test unrelated classes. Prefer the narrowest tool calls that "
+    "already-read evidence, or test unrelated classes. Return only the affected claim(s), never repeat unaffected claims or raw evidence bodies. Prefer the narrowest tool calls that "
     "produce the missing target-bound observation. After the tool result is available, resubmit "
     "the affected claims with the new evidence_refs. It is valid to return one valid JSON object "
     "instead of a tool call. Allowed decisions are execute_tools, submit_claims and finish. Never "
@@ -168,11 +168,12 @@ class HostTargetPromptAssembler:
         raw_transcript = tuple(
             message for message in state.transcript if isinstance(message, Mapping)
         )
-        transcript = _provider_transcript(
-            message
-            for message in raw_transcript
-            if not _is_transient_target_context(message)
-        )
+        # A typed context tail must also become part of the next prompt's exact
+        # prefix. Removing it here made every turn diverge at the previous tail,
+        # limiting provider cache hits to only system/scope/history. The runner
+        # strips old snapshots once at invocation start, so keeping them inside
+        # one invocation is bounded and cache-correct.
+        transcript = _provider_transcript(raw_transcript)
         context_payload = _current_turn_context(state)
         if settlement_only:
             context_payload["work_mode"] = "settlement"
@@ -225,9 +226,7 @@ class HostTargetPromptAssembler:
             "stable_prefix_chars": len(json.dumps(stable_prefix, ensure_ascii=False)),
             "transcript_messages": len(transcript),
             "transcript_chars": len(json.dumps(transcript, ensure_ascii=False)),
-            "transient_contexts_omitted": sum(
-                1 for message in raw_transcript if _is_transient_target_context(message)
-            ),
+            "transient_contexts_omitted": 0,
             "context_chars": len(context_message["content"]),
             "tool_count": len(prompt_tools),
             "tool_schema_chars": len(
@@ -484,6 +483,8 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             **dict(row.get("unit") or {}),
             "class": str(row.get("class") or ""),
             "basis": row.get("basis") or "",
+            "evidence_shape": row.get("evidence_shape") or "",
+            "why": row.get("why") or "",
         }
         for row in derived_coverage_requirements[:limits["coverage"]]
         if isinstance(row, Mapping)
@@ -491,6 +492,19 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["unresolved_coverage_requirement_count"] = len(
         derived_coverage_requirements
     )
+    unresolved_review_rows = unresolved_surface_reviews(state, limit=None)
+    coverage_context["unresolved_surface_reviews"] = unresolved_review_rows[:limits["coverage"]]
+    coverage_context["unresolved_surface_review_count"] = len(unresolved_review_rows)
+    lane_classes = list(
+        dict.fromkeys(
+            str(row.get("class") or "")
+            for row in derived_coverage_requirements
+            if isinstance(row, Mapping) and str(row.get("class") or "")
+        )
+    )[:12]
+    coverage_context["proof_lane_contracts"] = [
+        proof_lane_contract(class_name) for class_name in lane_classes
+    ]
     # Stage-1 guidance can predate the structural input classifier. Replace its
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as
@@ -548,9 +562,14 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "open_obligation_count": obligations["open_count"],
         "terminal_obligation_count": obligations["terminal_count"],
         "durable_mutations": _bounded_json_value(
-            list(state.durable_mutations[-16:]),
+            [
+                dict(row)
+                for row in state.durable_mutations
+                if isinstance(row, Mapping)
+                and str(row.get("cleanup_status") or "").lower() != "verified"
+            ][:8],
             max_string=300,
-            max_items=16,
+            max_items=8,
         ),
         "unresolved_durable_mutation_count": sum(
             1
@@ -576,7 +595,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         # finish gate no longer saw.
         "unvisited_endpoint_count": unvisited_count,
         "surface_review_records": _bounded_json_value(
-            state.surface_review_records[-limits["surface_reviews"]:],
+            unresolved_surface_reviews(state, limit=limits["surface_reviews"]),
             max_string=140,
             max_items=limits["surface_reviews"],
         ),
@@ -673,6 +692,21 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             }
             for evidence_id in evidence_access_ids
         ],
+        "evidence_facts": _bounded_json_value(
+            [
+                {
+                    "kind": row.get("kind"),
+                    "target": row.get("target"),
+                    "summary": row.get("summary"),
+                    "evidence_refs": _string_values(row.get("evidence_refs"))[:4],
+                    "artifact_refs": row.get("artifact_refs") or {},
+                }
+                for row in state.evidence_facts[-24:]
+                if isinstance(row, Mapping)
+            ],
+            max_string=220,
+            max_items=24,
+        ),
         "recent_results": [
             _bounded_json_value(
                 _compact_result(item),
@@ -750,12 +784,12 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
     the model to rediscover earlier hypotheses and evidence.
     """
 
-    # Model window size is a safety ceiling, not a reason to replay every
-    # durable row.  Inventory rows are different: r55 exposed only eight
-    # endpoints and six unreviewed inputs from a 35/41 frontier, so the model
-    # repeatedly rediscovered the same surfaces and left later modules
-    # unreviewed.  Keep narrative state small, but expose one complete
-    # application-sized inventory window (48 compact rows).
+    # The durable ledger always retains the complete inventory.  The prompt
+    # exposes only the current executable frontier; terminal rows fall out and
+    # the next batch becomes visible automatically.  Repeating 48 endpoints,
+    # 48 unit/class rows and every historical applicability record on every
+    # turn made the provider prompt grow past 200K tokens while adding no new
+    # decision information.
     scale = 1
     return {
         "observations": 2 * scale,
@@ -767,14 +801,14 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         "obligations": 12,
         "terminal_obligations": 0,
         "evidence": 4,
-        "hypotheses": 12,
-        "candidate_inputs": 48,
-        "endpoints": 48,
-        "surface_reviews": 8,
-        "unreviewed": 48,
-        "context_only": 16,
-        "coverage": 24,
-        "applicability": 24,
+        "hypotheses": 8,
+        "candidate_inputs": 12,
+        "endpoints": 12,
+        "surface_reviews": 6,
+        "unreviewed": 12,
+        "context_only": 6,
+        "coverage": 12,
+        "applicability": 8,
         "memory": 2 * scale,
         "project_memory": 2 * scale,
         "skills": scale,

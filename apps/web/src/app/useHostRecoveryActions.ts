@@ -11,8 +11,7 @@ import type {
   HostRunRecoveryResponse,
   HostRunRecord,
   HostRunResumeResponse,
-  HostStageFrameworkStateResponse,
-  HostStageRunResponse,
+  HostTargetLoopStateResponse,
 } from "../types";
 
 type Localized = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -26,8 +25,7 @@ export function useHostRecoveryActions({
   setNotice,
   setRecoveryNotice,
   setHostRunRecovery,
-  setHostStageState,
-  setLastHostStageRun,
+  setHostTargetLoopState,
   setSelectedHostEvidenceSyncDetail,
   setSelectedHostEvidenceSyncId,
   setHostEvidenceSyncs,
@@ -45,8 +43,7 @@ export function useHostRecoveryActions({
   setNotice: Dispatch<SetStateAction<string>>;
   setRecoveryNotice: Dispatch<SetStateAction<string>>;
   setHostRunRecovery: Dispatch<SetStateAction<HostRunRecoveryResponse | null>>;
-  setHostStageState: Dispatch<SetStateAction<HostStageFrameworkStateResponse | null>>;
-  setLastHostStageRun: Dispatch<SetStateAction<HostStageRunResponse | null>>;
+  setHostTargetLoopState: Dispatch<SetStateAction<HostTargetLoopStateResponse | null>>;
   setSelectedHostEvidenceSyncDetail: Dispatch<SetStateAction<HostRunEvidenceSyncResponse | null>>;
   setSelectedHostEvidenceSyncId: Dispatch<SetStateAction<string>>;
   setHostEvidenceSyncs: Dispatch<SetStateAction<HostRunEvidenceSyncListResponse["syncs"]>>;
@@ -59,18 +56,16 @@ export function useHostRecoveryActions({
   async function loadHostRunRecovery(engagementId = currentEngagementId, runId = selectedHostRunId) {
     if (!engagementId || !runId) {
       setHostRunRecovery(null);
-      setHostStageState(null);
-      setLastHostStageRun(null);
+      setHostTargetLoopState(null);
       setRecoveryNotice(L("generated.selectAHostRunToInspectRecoveryState"));
       return;
     }
     setHostRunRecovery(null);
-    setHostStageState(null);
-    setLastHostStageRun(null);
+    setHostTargetLoopState(null);
     setRecoveryNotice(L("generated.loadingRecoveryStateFor", { value1: runId }));
-    const [payload, stagePayload] = await Promise.all([
+    const [payload, targetLoopPayload] = await Promise.all([
       safe(api.hostRunRecovery(engagementId, runId) as Promise<{ recovery: HostRunRecoveryResponse }>),
-      safe(api.hostStageFrameworkState(engagementId, runId) as Promise<HostStageFrameworkStateResponse>),
+      safe(api.hostTargetLoopState(engagementId, runId) as Promise<HostTargetLoopStateResponse>),
     ]);
     if (!payload?.recovery) {
       setHostRunRecovery(null);
@@ -78,8 +73,8 @@ export function useHostRecoveryActions({
       return;
     }
     setHostRunRecovery(payload.recovery);
-    if (stagePayload) {
-      setHostStageState(stagePayload);
+    if (targetLoopPayload) {
+      setHostTargetLoopState(targetLoopPayload);
     }
     setRecoveryNotice(
       payload.recovery.session_available

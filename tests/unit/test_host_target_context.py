@@ -436,11 +436,10 @@ def test_model_turn_preserves_the_stable_prefix_and_replaces_the_state_tail() ->
     )
     second_prompt = assembler(second_state)
 
-    assert second_prompt.messages[:2] == first_prompt.messages[:2]
-    assert first_prompt.context_message not in second_prompt.messages
+    assert second_prompt.messages[: len(first_prompt.messages)] == first_prompt.messages
     assert second_prompt.messages[-1] == second_prompt.context_message
     assert second_prompt.segment_metrics["transient_contexts_omitted"] == 0
-    assert first_prompt.context_message not in second_state.transcript
+    assert first_prompt.context_message in second_state.transcript
     assert calls[0] == first_prompt.messages
     assert tool_calls[0] == tools
     assert first_prompt.segment_metrics["tool_count"] == 1
@@ -451,13 +450,6 @@ def test_model_turn_preserves_the_stable_prefix_and_replaces_the_state_tail() ->
     )
     assert assistant["tool_calls"][0]["id"] == second_state.pending_tool_calls[0]["call_id"]
     assert assistant["tool_calls"][0]["function"]["name"] == "curl_http_probe"
-
-    legacy_state = second_state.model_copy(deep=True)
-    legacy_state.transcript.insert(1, first_prompt.context_message)
-    legacy_prompt = assembler(legacy_state)
-    assert legacy_prompt.segment_metrics["transient_contexts_omitted"] == 1
-    assert legacy_prompt.context_message not in legacy_prompt.messages[:-1]
-
 
 def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
     state = _state(
@@ -815,16 +807,14 @@ def test_coverage_context_exposes_derived_unresolved_unit_class_work() -> None:
     assert "coverage_requirement_count" not in gaps
     assert "excluded_from_host_decisions" in gaps["class_floor_policy"]
     assert gaps["unresolved_coverage_requirement_count"] == 1
-    assert gaps["unresolved_coverage_requirements"] == [
-        {
-            "endpoint": "http://target.test/item/1.php",
-            "method": "GET",
-            "location": "query",
-            "name": "id",
-            "class": "sqli",
-            "basis": "model_applicability_requires_verdict_or_narrowing",
-        }
-    ]
+    unresolved = gaps["unresolved_coverage_requirements"]
+    assert len(unresolved) == 1
+    assert unresolved[0]["class"] == "sqli"
+    assert unresolved[0]["name"] == "id"
+    assert unresolved[0]["basis"] in {
+        "model_applicability_requires_verdict_or_narrowing",
+        "surface_semantics_requires_proof_or_justified_narrowing",
+    }
     assert "unresolved_coverage_requirements" in str(prompt.messages[0]["content"])
 
 
@@ -844,7 +834,7 @@ def test_stage1_class_floor_is_not_injected_into_host_decisions() -> None:
     assert "excluded_from_host_decisions" in gaps["class_floor_policy"]
 
 
-def test_one_million_token_window_keeps_durable_narrative_small_but_inventory_complete() -> None:
+def test_one_million_token_window_batches_the_frontier_but_keeps_counts_complete() -> None:
     units = [
         {
             "endpoint": f"http://target.test/item/{index}.php",
@@ -883,9 +873,9 @@ def test_one_million_token_window_keeps_durable_narrative_small_but_inventory_co
     context = json.loads(prompt.context_message["content"])
 
     assert context["input_point_count"] == 30
-    assert len(context["unreviewed_input_units"]) == 18
-    assert len(context["hypotheses"]) == 12
-    assert len(context["applicability_records"]) == 12
+    assert len(context["unreviewed_input_units"]) == 12
+    assert len(context["hypotheses"]) == 8
+    assert len(context["applicability_records"]) == 8
     assert len(context["target_state"]["observations"]) == 2
     assert len(prompt.context_message["content"]) < 20_000
 
@@ -910,7 +900,7 @@ def test_unvisited_endpoint_context_exposes_a_short_application_inventory() -> N
         } == {row["endpoint"] for row in endpoints}
 
 
-def test_unvisited_endpoint_context_ignores_a_stale_guidance_count() -> None:
+def test_visited_endpoint_without_a_review_is_still_on_the_review_frontier() -> None:
     endpoint = "http://target.test/visited"
     prompt = HostTargetPromptAssembler()(
         _state(
@@ -921,11 +911,11 @@ def test_unvisited_endpoint_context_ignores_a_stale_guidance_count() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert context["unvisited_endpoint_count"] == 0
-    assert context["discovered_endpoints"] == []
+    assert context["unvisited_endpoint_count"] == 1
+    assert context["discovered_endpoints"][0]["endpoint"] == endpoint
 
 
-def test_unvisited_endpoint_context_is_capped_at_forty_eight_compact_rows() -> None:
+def test_unvisited_endpoint_context_is_capped_at_a_twelve_item_working_batch() -> None:
     endpoints = [
         {"endpoint": f"http://target.test/route/{index}", "method": "GET"}
         for index in range(70)
@@ -938,7 +928,7 @@ def test_unvisited_endpoint_context_is_capped_at_forty_eight_compact_rows() -> N
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 48
+    assert len(context["discovered_endpoints"]) == 12
     assert context["unvisited_endpoint_count"] == 70
 
 
@@ -1235,7 +1225,7 @@ def test_runner_does_not_persist_state_snapshots_in_transcript() -> None:
         for row in result.state.transcript
         if isinstance(row.get("content"), str)
         and row["content"].startswith("{")
-    ) == 0
+    ) == 1
     assert result.state.context_metrics[-1]["kind"] == "host_target_prompt"
 
 

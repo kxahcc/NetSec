@@ -66,7 +66,7 @@ export function useConsoleStateGraph({
     modelProvider: remoteState.modelProvider,
     hostRuns: remoteState.hostRuns,
     selectedHostRunId: localState.selectedHostRunId,
-    hostStageState: remoteState.hostStageState,
+    hostTargetLoopState: remoteState.hostTargetLoopState,
     evidenceRefs: remoteState.evidenceRefs,
     hostEvidenceSyncs: remoteState.hostEvidenceSyncs,
     selectedHostEvidenceSyncId: localState.selectedHostEvidenceSyncId,

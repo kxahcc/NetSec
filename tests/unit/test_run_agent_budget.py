@@ -30,11 +30,53 @@ PROVIDER = {"per_run_token_budget": 1000, "max_tool_calls": 10}
 
 
 def test_both_run_agent_kinds_are_recognised() -> None:
+    assert is_persistent_run_agent({"metadata": {"target_agent_task": True}})
     assert is_persistent_run_agent({"metadata": {"host_stage_run_agent": True}})
     assert is_persistent_run_agent({"metadata": {"asm_depth_run_agent": True}})
     assert not is_persistent_run_agent({"metadata": {}})
     assert not is_persistent_run_agent({"metadata": {"worker_kind": "web_surface"}})
     assert not is_persistent_run_agent(None)
+
+
+def test_native_target_usage_is_written_only_to_target_keys() -> None:
+    task = {
+        "metadata": {
+            "target_agent_task": True,
+            "target_phase": "validate",
+            "run_cumulative_llm_tokens": 100,
+        }
+    }
+
+    merged = accumulate_run_agent_usage(
+        task,
+        {},
+        usage_tokens=100,
+        tool_call_count=1,
+        model_call_count=1,
+        uncached_tokens=2_000,
+    )
+
+    assert merged["target_phase_model_call_count"]["validate"] == 1
+    assert merged["target_phase_uncached_tokens"]["validate"] == 2_000
+    assert "host_stage_node_model_call_count" not in merged
+    assert "host_stage_node_uncached_tokens" not in merged
+
+
+def test_native_target_phase_budget_has_a_target_named_blocker() -> None:
+    task = {
+        "metadata": {
+            "target_agent_task": True,
+            "target_phase": "validate",
+            "target_phase_model_call_count": {
+                "validate": MAX_HOST_STAGE_NODE_MODEL_CALLS
+            },
+        }
+    }
+
+    assert (
+        _run_agent_budget_blocker(task, PROVIDER)
+        == "target_phase_model_call_budget_exhausted"
+    )
 
 
 def test_stage1_run_agent_is_bounded_by_tokens_and_tool_calls() -> None:

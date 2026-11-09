@@ -358,10 +358,14 @@ class _Client:
 
 
 class _Provider:
+    supports_json_object = True
+
     def __init__(self) -> None:
         self.calls = 0
+        self.kwargs_history: list[dict] = []
 
     def chat(self, **kwargs):
+        self.kwargs_history.append(dict(kwargs))
         self.calls += 1
         if self.calls == 1:
             return LLMResult(
@@ -499,11 +503,11 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 
 def test_host_transcript_budget_is_bounded_independently_of_the_model_window() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 37_748
-    assert host_target_worker._host_transcript_token_limit(900_000) == 288_000
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 300_000
-    assert host_target_worker._host_transcript_token_limit(24_000) == 8_000
-    assert host_target_worker._host_transcript_token_limit(None) == 18_000
+    assert host_target_worker._host_transcript_token_limit(117_964) == 29_491
+    assert host_target_worker._host_transcript_token_limit(900_000) == 225_000
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 240_000
+    assert host_target_worker._host_transcript_token_limit(24_000) == 24_000
+    assert host_target_worker._host_transcript_token_limit(None) == 24_000
 
 
 def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
@@ -1183,6 +1187,9 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     )
     assert result.state.obligations["obligation:hyp-1"]["status"] == "accepted"
     assert result.state.evidence_refs == ["ev-1"]
+    assert provider.kwargs_history[0]["tools"]
+    assert provider.kwargs_history[0]["tool_choice"] == "auto"
+    assert "response_format" not in provider.kwargs_history[0]
     assert provider.calls == 4
     assert client.checkpoints[-1][0] == "finish"
     assert result.state.model_usage["calls"] == 4
@@ -1501,6 +1508,19 @@ def test_browser_verify_receives_recorded_session_as_an_agent_owned_cookie_jar(
         engagement_id="eng-browser-session",
         host_run_id="run-browser-session",
         target="http://target.test/",
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/xss.php", "method": "GET"}
+        ],
+        surface_review_records=[
+            {
+                "endpoint": "http://target.test/xss.php",
+                "method": "GET",
+                "disposition": "tested",
+                "basis": ["browser verification supplied the page title"],
+                "evidence_refs": ["ev-browser-verify"],
+                "reason": "The browser capability evaluated the target page.",
+            }
+        ],
     )
 
     class SessionClient(_Client):
@@ -1527,8 +1547,10 @@ def test_browser_verify_receives_recorded_session_as_an_agent_owned_cookie_jar(
 
     class BrowserProvider:
         calls = 0
+        supports_json_object = True
 
         def chat(self, **_kwargs):
+            self.last_kwargs = dict(_kwargs)
             self.calls += 1
             if self.calls == 1:
                 return LLMResult(
@@ -1596,6 +1618,7 @@ def test_browser_verify_receives_recorded_session_as_an_agent_owned_cookie_jar(
         "ToolRuntimeCallableGateway",
         gateway_factory,
     )
+    provider = BrowserProvider()
     result = host_target_worker.run_host_target_session(
         client=SessionClient(state),
         config=SimpleNamespace(
@@ -1612,9 +1635,20 @@ def test_browser_verify_receives_recorded_session_as_an_agent_owned_cookie_jar(
             _call_tool_runtime=lambda _tool_id, _arguments: None,
             _native_tool_cancellation=None,
         ),
-        provider=BrowserProvider(),
+        provider=provider,
         provider_meta={"temperature": 0.2},
         tools=(
+            {
+                "type": "function",
+                "function": {
+                    "name": "resource_read",
+                    "description": "Read a bounded evidence artifact.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"uri": {"type": "string"}},
+                    },
+                },
+            },
             {
                 "type": "function",
                 "function": {
@@ -1634,6 +1668,9 @@ def test_browser_verify_receives_recorded_session_as_an_agent_owned_cookie_jar(
     )
 
     assert result.status == "finished", result.reason
+    assert provider.last_kwargs["tools"]
+    assert provider.last_kwargs["tool_choice"] == "auto"
+    assert "response_format" not in provider.last_kwargs
     assert captured and captured[0].calls
     _tool_id, arguments = captured[0].calls[0]
     jar_path = Path(arguments["load_cookie_jar_path"])

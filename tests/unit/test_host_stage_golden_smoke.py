@@ -7,13 +7,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.host_stage_graph import (  # noqa: E402
+from netsec_agent_framework.legacy_host_stage_graph import (  # noqa: E402
     HostPentestStageState,
     build_host_pentest_graph_spec,
     compile_host_pentest_langgraph,
     host_stage_state_to_langgraph_state,
 )
-from netsec_agent_framework.host_stage_graph import (  # noqa: E402
+from netsec_agent_framework.legacy_host_stage_graph import (  # noqa: E402
     _route_after_host_evidence,
 )
 

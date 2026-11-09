@@ -82,7 +82,7 @@ def test_task_board_authority_is_gated_by_execution_core_registry() -> None:
         for node in ast.walk(route_tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
-        and node.func.id == "TaskBoardExecutionAuthority"
+        and node.func.id == "AgentExecutionAuthority"
     )
     constructor_keywords = {keyword.arg for keyword in constructor_call.keywords}
 
@@ -150,13 +150,10 @@ def test_graph_runs_schedule_projection_workers() -> None:
         node.name: node
         for node in tree.body
         if isinstance(node, ast.FunctionDef)
-        and node.name in {"_execute_engagement_agent_graph", "_run_host_stage_framework"}
+        and node.name == "_execute_engagement_agent_graph"
     }
 
-    assert set(graph_functions) == {
-        "_execute_engagement_agent_graph",
-        "_run_host_stage_framework",
-    }
+    assert set(graph_functions) == {"_execute_engagement_agent_graph"}
     for name, function_node in graph_functions.items():
         calls = {
             node.func.id

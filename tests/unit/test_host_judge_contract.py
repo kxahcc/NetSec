@@ -1078,7 +1078,7 @@ def test_a_class_the_table_cannot_place_is_asked_back_with_our_names() -> None:
     unchanged and stays legal as long as it states a recognised evidence shape.
     """
 
-    misspelled = _normalize_row(_judged_row(**{"class": "cross_site_scripting"}))
+    misspelled = _normalize_row(_judged_row(**{"class": "cross_site_scriptng"}))
     assert "judge_row_unknown_class:c-1" in _blockers_of(misspelled)
     assert "restate_the_class_of_every_accepted_row_or_say_it_is_new" in (
         (misspelled.get("metadata") or {}).get("repair_actions") or []

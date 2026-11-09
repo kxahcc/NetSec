@@ -58,35 +58,45 @@ from .app_models import (
 
 _REPORT_READ_CACHE_LOCK = threading.Lock()
 _REPORT_READ_CACHE: dict[
-    tuple[str, str, str, str, tuple[int, int] | None],
+    tuple[str, str, str, str, tuple[int, str, int, str] | None],
     EngagementReportResponse,
 ] = {}
 
 
-def _report_ledger_signature(active_store: Any, engagement_id: str) -> tuple[int, int] | None:
-    """A cheap cache generation for an immutable persisted-report read."""
+def _report_lifecycle_generation(
+    events: Iterable[Any],
+    *,
+    document_id: str,
+) -> tuple[int, str, int, str]:
+    """Cache generation from the report lifecycle, not the whole event ledger."""
 
-    reader = getattr(active_store, "event_ledger_signature", None)
-    if not callable(reader):
-        return None
-    try:
-        value = reader(engagement_id)
-    except Exception:  # noqa: BLE001 - cache is optional, never a read blocker
-        return None
-    if not isinstance(value, (list, tuple)) or len(value) != 2:
-        return None
-    return int(value[0]), int(value[1])
+    count = 0
+    last_event_id = ""
+    max_revision = 0
+    last_status = ""
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") not in REPORT_LIFECYCLE_EVENT_TYPES:
+            continue
+        payload = getattr(event, "payload", None)
+        lifecycle = payload.get("lifecycle") if isinstance(payload, dict) else None
+        if not isinstance(lifecycle, dict) or str(lifecycle.get("document_id") or "") != document_id:
+            continue
+        count += 1
+        last_event_id = str(getattr(event, "event_id", "") or last_event_id)
+        max_revision = max(max_revision, int(lifecycle.get("revision") or 0))
+        last_status = str(lifecycle.get("status") or lifecycle.get("lifecycle_status") or last_status)
+    return count, last_event_id, max_revision, last_status
 
 
 def _cached_report_read(
-    key: tuple[str, str, str, str, tuple[int, int] | None],
+    key: tuple[str, str, str, str, tuple[int, str, int, str] | None],
 ) -> EngagementReportResponse | None:
     with _REPORT_READ_CACHE_LOCK:
         return _REPORT_READ_CACHE.get(key)
 
 
 def _cache_report_read(
-    key: tuple[str, str, str, str, tuple[int, int] | None],
+    key: tuple[str, str, str, str, tuple[int, str, int, str] | None],
     report: EngagementReportResponse,
 ) -> None:
     with _REPORT_READ_CACHE_LOCK:
@@ -441,21 +451,11 @@ def register_engagement_report_routes(
     ) -> EngagementReportResponse:
         response_language = normalize_response_language(language)
         document_id = report_document_id(engagement_id, response_language=response_language, report_kind=kind)
-        cache_key: tuple[str, str, str, str, tuple[int, int] | None] | None = None
-        if view != "live":
-            cache_key = (
-                engagement_id,
-                response_language,
-                kind,
-                view,
-                _report_ledger_signature(active_store, engagement_id),
-            )
-            cached = _cached_report_read(cache_key)
-            if cached is not None:
-                return cached
+        cache_key: tuple[str, str, str, str, tuple[int, str, int, str] | None] | None = None
+        events: tuple[Any, ...] | None = None
         if view != "live":
             read_by_types = getattr(active_store, "list_events_by_types", None)
-            events = (
+            events = tuple(
                 read_by_types(
                     engagement_id,
                     tuple(REPORT_LIFECYCLE_EVENT_TYPES),
@@ -463,6 +463,18 @@ def register_engagement_report_routes(
                 if callable(read_by_types)
                 else active_store.list_events(engagement_id)
             )
+            cache_key = (
+                engagement_id,
+                response_language,
+                kind,
+                view,
+                _report_lifecycle_generation(events, document_id=document_id),
+            )
+            cached = _cached_report_read(cache_key)
+            if cached is not None:
+                return cached
+        if view != "live":
+            events = events or ()
             projection = project_report_lifecycle(
                 events,
                 engagement_id=engagement_id,
@@ -481,58 +493,17 @@ def register_engagement_report_routes(
                     if cache_key is not None:
                         _cache_report_read(cache_key, resolved)
                     return resolved
-            # The writer may intentionally produce only one language.  Returning
-            # an empty live shell for the other UI locale made a completed report
-            # look unwritten and forced the page to fetch the document through a
-            # second path.  Fall back to the other persisted language only for a
-            # non-live view; the payload keeps its real response_language so the
-            # UI can label the fallback honestly.
-            for fallback_language in ("zh-CN", "en-US"):
-                if fallback_language == response_language:
-                    continue
-                fallback_document_id = report_document_id(
-                    engagement_id,
-                    response_language=fallback_language,
-                    report_kind=kind,
-                )
-                fallback_projection = project_report_lifecycle(
-                    events,
-                    engagement_id=engagement_id,
-                    document_id=fallback_document_id,
-                )
-                fallback_selected = (
-                    fallback_projection.latest_final
-                    if view == "final"
-                    else fallback_projection.latest
-                )
-                if fallback_selected is None:
-                    continue
-                fallback_payload = lifecycle_report_payload(
-                    events,
-                    fallback_selected.report_id,
-                )
-                if fallback_payload is None:
-                    continue
-                report = EngagementReportResponse.model_validate(
-                    readable_report_payload(fallback_payload)
-                )
-                resolved = with_report_currentness(
-                    active_store,
-                    report,
-                    lifecycle_events=events,
-                )
-                if cache_key is not None:
-                    _cache_report_read(cache_key, resolved)
-                return resolved
         live = current_engagement_report(
             engagement_id,
             response_language=response_language,
             report_kind=kind,
         )
-        resolved = _resolve_report_view(live, view=view)
-        if cache_key is not None:
-            _cache_report_read(cache_key, resolved)
-        return resolved
+        # A live fallback is backed by the full execution ledger, while this
+        # route-level cache key only tracks report lifecycle events.  Caching
+        # the fallback under the lifecycle key froze "Host run is still
+        # running" summaries after the run became terminal.  The live builder
+        # has its own ledger-signature cache, so leave refresh decisions there.
+        return _resolve_report_view(live, view=view)
 
 
     def _warm_report_views(records: Iterable[Any]) -> None:

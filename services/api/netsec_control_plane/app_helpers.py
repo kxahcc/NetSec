@@ -67,12 +67,12 @@ from agent.llm.factory import build_provider
 
 from netsec_agent_framework import (
     AgentContextAssemblyOutput,
-    HostPentestStageState,
     NetSecAgentGlobalState,
     build_agent_context_assembly_chain,
     canonical_context_fingerprint,
     canonical_graph_spec,
 )
+from netsec_agent_framework.legacy_host_stage_graph import HostPentestStageState
 
 from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as AgentFrameworkAdapterDependencyError
 
@@ -191,6 +191,7 @@ from .agent_runtime import (
     build_agent_runtime_context_from_payload,
     build_runtime_explicit_tasks,
 )
+from .agent_task_contract import is_target_agent_task
 
 from .http_exchanges import HttpExchange, HttpExchangeStore
 
@@ -3202,6 +3203,8 @@ _WEB_TASK_METADATA_KEYS = frozenset(
         "host_stage_node",
         "host_stage_node_title",
         "host_stage_run_agent",
+        "target_phase",
+        "target_agent_task",
         "turn_status",
         "summary",
         "last_summary",
@@ -7510,11 +7513,14 @@ def _write_host_agent_context_file(
     context: AgentContextResponse,
     *,
     host_stage_framework: dict[str, Any] | None = None,
+    host_target_framework: dict[str, Any] | None = None,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = context.model_dump(mode="json")
     if host_stage_framework is not None:
         payload["host_stage_framework"] = host_stage_framework
+    if host_target_framework is not None:
+        payload["host_target_framework"] = host_target_framework
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True),
         encoding="utf-8",
@@ -10639,7 +10645,7 @@ def _host_stage_graph_node_ids() -> frozenset[str]:
     """
 
     try:
-        from netsec_agent_framework.host_stage_graph import build_host_pentest_graph_spec
+        from netsec_agent_framework.legacy_host_stage_graph import build_host_pentest_graph_spec
 
         return frozenset(node.node_id for node in build_host_pentest_graph_spec().nodes)
     except Exception:  # noqa: BLE001 - a missing framework must not change behaviour
@@ -11829,7 +11835,9 @@ def _agent_history_rows(
             continue
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), Mapping) else {}
         node_id = str(
-            payload.get("host_stage_node")
+            payload.get("target_phase")
+            or metadata.get("target_phase")
+            or payload.get("host_stage_node")
             or metadata.get("host_stage_node")
             or payload.get("node_id")
             or metadata.get("node_id")
@@ -14104,7 +14112,7 @@ def _runtime_projection_has_required_host_tasks(
         if not run_tasks:
             return False
         if not any(
-            bool((getattr(task, "metadata", None) or {}).get("host_stage_run_agent"))
+            is_target_agent_task(getattr(task, "metadata", None) or {})
             for task in run_tasks
         ):
             return False

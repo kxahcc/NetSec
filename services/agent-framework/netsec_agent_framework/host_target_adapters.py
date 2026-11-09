@@ -766,6 +766,10 @@ class HostTargetTransitionEventSink:
                         if isinstance(result.get("request_arguments"), Mapping)
                         else {}
                     ),
+                    "argument_fingerprint": host_tool_reuse_key(
+                        str(result.get("tool_id") or ""),
+                        result.get("request_arguments") or {},
+                    ),
                     "evidence_refs": list(result.get("evidence_refs") or ())[:24],
                     "envelope_id": str(result.get("envelope_id") or ""),
                     "duration_ms": max(

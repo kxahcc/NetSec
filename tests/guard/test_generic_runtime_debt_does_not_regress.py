@@ -150,8 +150,128 @@ def test_legacy_agent_runtime_source_is_retired() -> None:
 def test_legacy_host_stage_graph_cannot_be_reactivated() -> None:
     daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
     app = _source("services/api/netsec_control_plane/app.py")
+    route = _source("services/api/netsec_control_plane/route_agent_framework.py")
+    bridge = _source("services/api/netsec_control_plane/agent_framework_bridge.py")
+    runtime = _source("services/api/netsec_control_plane/agent_runtime.py")
+    runner = _source("services/api/netsec_control_plane/agent_worker_runner.py")
+    target_session = _source("services/api/netsec_control_plane/host_target_session.py")
+    framework_api = _source("services/agent-framework/netsec_agent_framework/__init__.py")
 
     assert "if not _is_retired_host_stage_task(row)" in daemon
     assert "completed_host_graph" not in daemon
-    assert "_continue_idle_host_graph(advance_client" not in daemon
+    assert "_continue_idle_host_graph" not in daemon
+    assert "_preclaim_sync_ready_host_run_agents" not in daemon
+    assert "/agent-framework:run" not in daemon
+    assert "/agent-framework:sync-run-agent" not in daemon
     assert "legacy_host_stage_graph_retired" in app
+    assert "_run_control_plane_host_graph_continuation" not in app
+    assert "_worker_report_needs_host_graph_continuation" not in app
+    assert "_run_host_stage_framework(" not in app
+    assert "_sync_host_stage_run_agent" not in app
+    assert "_materialize_host_stage_runtime_tasks" not in app
+    entrypoint_start = app.index("def _host_stage_run_entrypoint(")
+    entrypoint_body = app[entrypoint_start : entrypoint_start + 5000]
+    assert "legacy_host_stage_graph_retired" in entrypoint_body
+    assert "from netsec_agent_framework.legacy_host_stage_graph import" in app
+    assert "def _materialize_host_target_runtime_task(" in app
+    assert '"source": "host_target_loop_bootstrap"' in app
+    assert '"target_agent_task": True' in app
+    assert '"target_phase":' in app
+    target_start = app.index("def _materialize_host_target_runtime_task(")
+    target_end = app.index("def _materialize_asm_depth_runtime_task(", target_start)
+    target_materializer = app[target_start:target_end]
+    assert "host_stage_run_agent" not in target_materializer
+    assert "host_stage_node" not in target_materializer
+    assert "HostPentestStageState" not in target_materializer
+    assert not (ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "host_stage_graph.py").exists()
+    assert (ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "legacy_host_stage_graph.py").exists()
+    assert "HostPentestStageState" not in framework_api
+    assert "build_host_pentest_graph_spec" not in framework_api
+    assert "build_host_target_agent_loop_graph_spec().graph_id" in app
+    assert "legacy_host_stage_execution_retired" in route
+    assert "_materialize_host_stage_runtime_tasks(" not in route
+    assert "_run_host_stage_framework(" not in route
+    assert "_sync_host_stage_run_agent(" not in route
+    assert '"host_stage_run_agent": True' not in bridge
+    assert "Coordinate Host Pentest proof-loop" not in bridge
+    assert 'if task.metadata.get("host_stage_run_agent")' not in runtime
+    assert '"host_stage_node": claim_host_node' not in runner
+    assert '"host_stage_node_context_oversized": {claim_host_node: True}' not in runner
+    assert 'payload["host_stage_node"] = "host_evidence_judge"' not in target_session
+    assert 'f"host_stage.{state.engagement_id}' not in target_session
+    assert "host_target_task_id(" in target_session
+    assert "is_legacy_host_stage_task(task)" in runtime
+    assert "MAX_HOST_STAGE_NODE_LEASES" not in runtime
+    assert "MAX_TARGET_PHASE_LEASES" in runtime
+    assert "_WEB_BRANCH_NODES" not in runtime
+    assert "_HOST_PROBE_NODES" not in runtime
+    assert "_web_branch_pending(" not in runtime
+    assert "expected_task_id = host_target_task_id(" in app
+    assert '"duplicate_host_target_bootstrap"' in app
+    target_graph = _source(
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+    )
+    target_actions_start = target_graph.index("node_id=TOOL_ACTIONS")
+    target_actions_end = target_graph.index("AgentGraphNode(", target_actions_start + 1)
+    assert 'kind="host_pentest_worker"' in target_graph[
+        target_actions_start:target_actions_end
+    ]
+
+
+def test_product_framework_contract_publishes_the_target_loop_only() -> None:
+    app = _source("services/api/netsec_control_plane/app.py")
+    route = _source("services/api/netsec_control_plane/route_agent_framework.py")
+    web_api = _source("apps/web/src/api.ts")
+    web_framework_types = _source("apps/web/src/types/framework.ts")
+    graph_spec = _source("services/agent-framework/netsec_agent_framework/graph_spec.py")
+
+    assert "host_graph=build_host_target_agent_loop_graph_spec()" in route
+    assert "host_graph=build_host_pentest_graph_spec()" not in route
+    assert "build_netsec_v2_migration_plan" not in graph_spec
+    assert "migration_plan" not in web_api
+    assert "/agent-framework/host-target-graph" in web_api
+    assert 'requestJson("/agent-framework/host-graph")' not in web_api
+    assert "/target-loop/state" in web_api
+    assert "hostStageFrameworkState" not in web_api
+    assert "materializeHostStageFrameworkTasks" not in web_api
+    assert "runHostStageFramework" not in web_api
+    assert "host_stage_materializations" not in web_framework_types
+    assert "_materialize_host_stages_after_graph_run" not in app
+
+
+def test_product_auth_status_and_web_bundle_budget_have_single_owners() -> None:
+    platform = _source("services/api/netsec_control_plane/route_platform.py")
+    auth_router = _source("services/api/netsec_control_plane/auth_router.py")
+    vite = _source("apps/web/vite.config.ts")
+    package_json = _source("apps/web/package.json")
+
+    assert '@app.get("/auth/status")' not in platform
+    assert "@router.get(\"/status\", response_model=AuthStatusResponse)" in auth_router
+    assert 'name: "antd-x-conversation"' in vite
+    assert 'name: "antd-x-code"' in vite
+    assert 'name: "antd-x-runtime"' in vite
+    assert "check:bundle-budget" in package_json
+
+
+def test_execution_authority_does_not_keep_the_legacy_task_board_name() -> None:
+    authority = _source("services/api/netsec_control_plane/execution_authority.py")
+    runtime_routes = _source("services/api/netsec_control_plane/route_engagements_runtime.py")
+
+    assert "class AgentExecutionAuthority" in authority
+    assert "TaskBoardExecutionAuthority" not in authority
+    assert "TaskBoardExecutionAuthority" not in runtime_routes
+
+
+def test_model_agent_roles_have_one_frontend_source_of_truth() -> None:
+    shared = _source("apps/web/src/product/model-agent-roles.ts")
+    app_support = _source("apps/web/src/app-support.ts")
+    settings_support = _source(
+        "apps/web/src/features/settings/settings-support.ts"
+    )
+
+    assert 'report_writer: "Report Writer"' in shared
+    assert "MODEL_AGENT_ROLE_LABELS" in app_support
+    assert 'report_writer: "Report Writer"' not in app_support
+    assert "MODEL_AGENT_ROLE_LABELS" in settings_support
+    assert 'report_writer: "Report Writer"' not in settings_support
+    assert "export const MODEL_AGENT_ROLES: ModelAgentRole[]" not in settings_support

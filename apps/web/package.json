@@ -17,7 +17,9 @@
     "check:page-glossary": "node scripts/check-page-glossary.mjs",
     "check:time-format": "node scripts/check-time-format.mjs",
     "check:number-format": "node scripts/check-number-format.mjs",
-    "build": "npm run check:i18n && npm run check:conversation && npm run check:stage-labels && npm run check:reading-labels && npm run check:run-vocabulary && npm run check:user-copy && npm run check:table-paging && npm run check:project-status && npm run check:observed-values && npm run check:settings-actions && npm run check:page-glossary && npm run check:time-format && npm run check:number-format && vite build",
+    "check:deep-test-polling": "node scripts/check-deeptest-polling.mjs",
+    "check:bundle-budget": "node scripts/check-bundle-budget.mjs",
+    "build": "npm run check:i18n && npm run check:conversation && npm run check:stage-labels && npm run check:reading-labels && npm run check:run-vocabulary && npm run check:user-copy && npm run check:table-paging && npm run check:project-status && npm run check:observed-values && npm run check:settings-actions && npm run check:page-glossary && npm run check:time-format && npm run check:number-format && npm run check:deep-test-polling && vite build && npm run check:bundle-budget",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

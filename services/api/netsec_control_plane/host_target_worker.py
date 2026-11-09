@@ -34,6 +34,7 @@ from netsec_agent_framework.host_target_loop import (
     coverage_resolution_reading,
     reopen_failed_host_target_after_resume,
     reopen_host_settlement_after_budget_raise,
+    settlement_reading,
     unvisited_surface_endpoints,
     unreviewed_applicability_units,
 )
@@ -572,12 +573,42 @@ def run_host_target_session(
                 turn_index=model_call_count,
                 activity="model",
             ):
-                result = provider.chat(
-                    messages=list(messages),
-                    tools=list(prompt_tools),
-                    temperature=float(provider_meta.get("temperature") or 0.2),
-                    tool_choice="auto" if prompt_tools else "none",
+                chat_arguments: dict[str, Any] = {
+                    "messages": list(messages),
+                    "tools": list(prompt_tools),
+                    "temperature": float(provider_meta.get("temperature") or 0.2),
+                }
+                context_mode = ""
+                if messages:
+                    try:
+                        context_tail = json.loads(
+                            str(messages[-1].get("content") or "{}")
+                        )
+                        context_mode = str(
+                            context_tail.get("work_mode") or ""
+                        )
+                    except (TypeError, ValueError):
+                        context_mode = ""
+                tool_free_output = context_mode in {
+                    "settlement",
+                    "contract_repair_no_tools",
+                } or not prompt_tools
+                # OpenAI-compatible providers may treat JSON mode and native
+                # tool selection as competing output modes. DeepSeek returned
+                # empty content repeatedly when both were requested together,
+                # which forced the repair lane even though tools were available.
+                # Native tools are authoritative while target execution is
+                # enabled. Settlement/no-tool repair use JSON-only output even
+                # though the schema stays in the request for a stable prefix.
+                chat_arguments["tool_choice"] = (
+                    "none" if tool_free_output else "auto"
                 )
+                if (
+                    bool(getattr(provider, "supports_json_object", False))
+                    and tool_free_output
+                ):
+                    chat_arguments["response_format"] = {"type": "json_object"}
+                result = provider.chat(**chat_arguments)
         except Exception as exc:
             _record_target_model_call(
                 client=client,
@@ -1342,14 +1373,13 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Bound Host history without resetting the provider cache every few turns."""
 
     budget = _non_negative_int(context_budget)
-    # A large provider window must not become an unbounded transcript budget.
-    # r60 at 126K compacted once; r61 at 180K still compacted once and rewrote
-    # a large cached prefix.  Keep a 32% bounded append-only window (300K max)
-    # for one application-sized session.  When compaction is finally needed,
-    # the Host loop keeps only the recent quarter and the durable typed state
-    # remains the authority, so this raises the threshold without replaying
-    # thousands of stale prose turns.
-    return max(8_000, min(300_000, int(budget * 0.32))) if budget else 18_000
+    # A large provider window is not a transcript budget.  The typed Host state
+    # is authoritative; raw history is the cache-friendly prefix.  The context
+    # snapshot is appended once per turn so the next request is a strict prefix
+    # extension. R72 reached about 162K tokens and compacted at turn ~50, which
+    # rewrote the prefix and dropped cache. Keep a 25% working transcript capped
+    # at 240K and compact to one quarter when full.
+    return max(24_000, min(240_000, int(budget * 0.25))) if budget else 24_000
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
@@ -1679,6 +1709,7 @@ def _coverage_claim_gate(
     state: HostTargetLoopState,
 ) -> tuple[tuple[str, ...], dict[str, Any]]:
     reading = coverage_resolution_reading(state)
+    settlement = settlement_reading(state)
     unresolved_count = int(reading.get("unresolved_count") or 0)
     unreviewed = unreviewed_applicability_units(state, limit=None)
     unvisited = unvisited_surface_endpoints(state, limit=None)
@@ -1689,12 +1720,24 @@ def _coverage_claim_gate(
         missing.append(f"unreviewed_input_units:{len(unreviewed)}")
     if unvisited:
         missing.append(f"unvisited_endpoints:{len(unvisited)}")
+    unresolved_reviews = settlement.get("unresolved_surface_reviews") or ()
+    if unresolved_reviews:
+        missing.append(f"unresolved_surface_reviews:{len(unresolved_reviews)}")
+    uncovered_inputs = settlement.get("uncovered_candidate_inputs") or ()
+    if uncovered_inputs:
+        missing.append(f"uncovered_candidate_inputs:{len(uncovered_inputs)}")
+    unresolved_mutations = settlement.get("unresolved_durable_mutations") or ()
+    if unresolved_mutations:
+        missing.append(f"unresolved_durable_mutations:{len(unresolved_mutations)}")
     snapshot = {
         "resolved": not missing,
         "missing": missing,
         "coverage_resolution": reading,
         "unreviewed_units": unreviewed[:48],
         "unvisited_endpoints": unvisited[:48],
+        "unresolved_surface_reviews": list(unresolved_reviews)[:48],
+        "uncovered_candidate_inputs": list(uncovered_inputs)[:48],
+        "unresolved_durable_mutations": list(unresolved_mutations)[:48],
     }
     return tuple(missing), snapshot
 

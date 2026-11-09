@@ -158,6 +158,8 @@ def project_host_event_phase(
             body.get("current_phase"),
             body.get("phase_label"),
             state.get("phase_label"),
+            metadata.get("target_phase"),
+            body.get("target_phase"),
             metadata.get("host_stage_node"),
             body.get("host_stage_node"),
             body.get("node_id"),

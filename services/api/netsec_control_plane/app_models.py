@@ -14,11 +14,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_agent_framework import (
     AgentContextAssemblyOutput,
-    AgentFrameworkMigrationPlan,
     AgentFrameworkStatus,
     AgentGraphSpec,
-    HostPentestStageState,
 )
+from netsec_agent_framework.legacy_host_stage_graph import HostPentestStageState
 
 from netsec_skill_service import NetSecSkill
 
@@ -220,12 +219,7 @@ __all__ = [
     'HostRunStartRequest',
     'HostRunStartResponse',
     'HostStageFrameworkStateResponse',
-    'HostStageMaterializeRequest',
-    'HostStageMaterializeResponse',
-    'HostStageNodeExecutionRecord',
     'HostStageNodeRuntimeTaskSummary',
-    'HostStageRunRequest',
-    'HostStageRunResponse',
     'IngestAssetsRequest',
     'KnowledgeCatalogMutationResponse',
     'KnowledgeIndexRunListResponse',
@@ -324,7 +318,6 @@ class AgentFrameworkOverviewResponse(BaseModel):
     status: AgentFrameworkStatus
     graph: AgentGraphSpec
     host_graph: AgentGraphSpec
-    migration_plan: AgentFrameworkMigrationPlan
 
 class EngagementSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -2190,109 +2183,6 @@ class HostStageFrameworkStateResponse(BaseModel):
     source_sha256: str = ""
     metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
-
-class HostStageMaterializeRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    actor_id: str = Field(default="operator", min_length=1, max_length=120)
-    include_completed: bool = False
-    include_terminal_nodes: bool = True
-    reason: str = Field(default="materialize Host stage LangGraph runtime tasks", max_length=800)
-
-class HostStageMaterializeResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["netsec.host_stage_materialization/1"] = "netsec.host_stage_materialization/1"
-    engagement_id: str
-    run_id: str
-    state: HostStageFrameworkStateResponse
-    created_task_ids: tuple[str, ...] = Field(default_factory=tuple)
-    reused_task_ids: tuple[str, ...] = Field(default_factory=tuple)
-    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
-    agent_context_file: str = ""
-    host_stage_context_file: str = ""
-    agent_context_fingerprint: str = ""
-    snapshot: AgentRuntimeSnapshot
-    metrics: dict[str, int | str | bool] = Field(default_factory=dict)
-
-class HostStageRunAgentSyncRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    actor_id: str = Field(default="embedded_agent_worker", min_length=1, max_length=120)
-    reason: str = Field(
-        default="sync ready Host run agent before claim",
-        max_length=800,
-    )
-
-class HostStageRunAgentSyncResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["netsec.host_stage_run_agent_sync/1"] = (
-        "netsec.host_stage_run_agent_sync/1"
-    )
-    engagement_id: str
-    run_id: str
-    status: Literal["synced", "no_change"]
-    task_updated: bool = False
-    event_id: str = ""
-
-
-class HostStageRunRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    actor_id: str = Field(default="operator", min_length=1, max_length=120)
-    max_nodes: int = Field(default=6, ge=1, le=20)
-    require_langgraph: bool = False
-    start_node: str = Field(default="auto", max_length=120)
-    node_recovery: bool = False
-    include_completed: bool = False
-    include_terminal_nodes: bool = True
-    approved_gate_ids: tuple[str, ...] = Field(default_factory=tuple)
-    resume_from_checkpoint_id: str = Field(default="", max_length=180)
-    resume_payload: dict[str, Any] = Field(default_factory=dict)
-    reason: str = Field(default="run Host Pentest LangGraph stage coordinator", max_length=800)
-
-class HostStageNodeExecutionRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["netsec.host_stage_node_execution/1"] = "netsec.host_stage_node_execution/1"
-    node_id: str
-    node_title: str = ""
-    task_id: str = ""
-    status: str
-    summary: str
-    next_action: str = ""
-    blockers: tuple[str, ...] = Field(default_factory=tuple)
-    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
-    artifact_refs: tuple[str, ...] = Field(default_factory=tuple)
-    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
-    event_ids: tuple[str, ...] = Field(default_factory=tuple)
-    agent_execution_envelope_id: str = ""
-    observation_feedback_id: str = ""
-    reasoning_patterns: tuple[str, ...] = Field(default_factory=tuple)
-    tool_intent_count: int = Field(default=0, ge=0)
-    resource_read_intent_count: int = Field(default=0, ge=0)
-    reflection_required: bool = False
-    judge_required: bool = False
-
-class HostStageRunResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["netsec.host_stage_run/1"] = "netsec.host_stage_run/1"
-    engagement_id: str
-    run_id: str
-    backend: Literal["langgraph", "dependency_missing", "failed"]
-    status: Literal["completed", "interrupted", "waiting_worker", "blocked", "failed"]
-    graph_thread_id: str = ""
-    checkpoint_id: str = ""
-    execution_core: dict[str, Any] = Field(default_factory=dict)
-    materialization: HostStageMaterializeResponse
-    node_executions: tuple[HostStageNodeExecutionRecord, ...] = Field(default_factory=tuple)
-    state: HostStageFrameworkStateResponse
-    snapshot: AgentRuntimeSnapshot
-    events: tuple[AgentEvent, ...] = Field(default_factory=tuple)
-    metrics: dict[str, int | float | str | bool] = Field(default_factory=dict)
-    notes: tuple[str, ...] = Field(default_factory=tuple)
 
 class HostRunListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")

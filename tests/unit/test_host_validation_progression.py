@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_agent_framework.host_stage_graph import HostPentestStageState  # noqa: E402
+from netsec_agent_framework.legacy_host_stage_graph import HostPentestStageState  # noqa: E402
 from netsec_control_plane.app import (  # noqa: E402
     _host_report_recovery_completion_gate,
     _host_stage_owed_validation_node,

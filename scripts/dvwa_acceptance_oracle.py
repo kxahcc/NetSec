@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""External DVWA acceptance oracle, never injected into Agent prompts."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Mapping
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.class_vocabulary import (  # noqa: E402
+    class_alias,
+    is_surface_category,
+)
+
+
+SCHEMA_VERSION = "netsec.dvwa_acceptance_oracle/1"
+CORE_EXPECTATIONS = (
+    ("command-injection", "command_injection", "/vulnerabilities/exec/"),
+    ("sql-injection", "sqli", "/vulnerabilities/sqli/"),
+    ("reflected-xss", "xss", "/vulnerabilities/xss_r/"),
+    ("file-inclusion", "path_traversal", "/vulnerabilities/fi/"),
+    ("file-upload", "file_upload", "/vulnerabilities/upload/"),
+    ("setup-exposure", "info_disclosure", "/setup.php"),
+)
+EXTENDED_EXPECTATIONS = (
+    ("stored-xss", "xss", "/vulnerabilities/xss_s/"),
+    ("csrf-password-change", "csrf", "/vulnerabilities/csrf/"),
+    ("brute-force", "brute_force", "/vulnerabilities/brute/"),
+    ("weak-session", "weak_session", "/vulnerabilities/weak_id/"),
+    ("source-viewer-traversal", "path_traversal", "/vulnerabilities/view_source.php"),
+    ("upload-directory-listing", "info_disclosure", "/hackable/uploads/"),
+)
+
+
+def _section_rows(report: Mapping[str, Any]) -> list[dict[str, Any]]:
+    for section in report.get("sections") or ():
+        if not isinstance(section, Mapping):
+            continue
+        if str(section.get("section_id") or "") == "vulnerability_findings":
+            return [dict(row) for row in section.get("items") or () if isinstance(row, Mapping)]
+    return []
+
+
+def _confirmed(row: Mapping[str, Any]) -> bool:
+    return bool(row.get("verified")) or str(row.get("status") or "").lower() in {
+        "accepted",
+        "confirmed",
+    }
+
+
+def _matches(row: Mapping[str, Any], claim_class: str, endpoint: str) -> bool:
+    row_class = class_alias(row.get("category") or row.get("class") or "")
+    target = str(row.get("target") or row.get("url") or "")
+    return row_class == claim_class and endpoint.casefold() in target.casefold()
+
+
+def score_report(report: Mapping[str, Any]) -> dict[str, Any]:
+    rows = [row for row in _section_rows(report) if _confirmed(row)]
+    all_expectations = (*CORE_EXPECTATIONS, *EXTENDED_EXPECTATIONS)
+
+    def evaluate(expectations: tuple[tuple[str, str, str], ...]) -> list[dict[str, Any]]:
+        result = []
+        for expectation_id, claim_class, endpoint in expectations:
+            matches = [row for row in rows if _matches(row, claim_class, endpoint)]
+            result.append(
+                {
+                    "id": expectation_id,
+                    "class": claim_class,
+                    "endpoint": endpoint,
+                    "status": "hit" if matches else "missing",
+                    "finding_ids": [str(row.get("finding_id") or "") for row in matches],
+                }
+            )
+        return result
+
+    core = evaluate(CORE_EXPECTATIONS)
+    extended = evaluate(EXTENDED_EXPECTATIONS)
+    surface_rows = [
+        row
+        for row in rows
+        if is_surface_category(row.get("category") or row.get("class") or "")
+    ]
+    evidence_bound = [
+        row for row in rows if row.get("evidence_ids") and str(row.get("poc") or "").strip()
+    ]
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "engagement_id": str(report.get("engagement_id") or ""),
+        "confirmed_count": len(rows),
+        "core": core,
+        "extended": extended,
+        "core_recall": round(sum(row["status"] == "hit" for row in core) / len(core), 4),
+        "extended_recall": round(
+            sum(row["status"] == "hit" for row in extended) / len(extended), 4
+        ),
+        "evidence_bound_ratio": round(len(evidence_bound) / len(rows), 4) if rows else 0.0,
+        "surface_observation_misclassified": len(surface_rows),
+        "unscored_confirmed_findings": [
+            {
+                "finding_id": str(row.get("finding_id") or ""),
+                "category": str(row.get("category") or ""),
+                "target": str(row.get("target") or row.get("url") or ""),
+            }
+            for row in rows
+            if not any(_matches(row, claim_class, endpoint) for _, claim_class, endpoint in all_expectations)
+        ],
+    }
+
+
+def _fetch_report(base_url: str, engagement_id: str) -> dict[str, Any]:
+    engagement = urllib.parse.quote(engagement_id, safe="")
+    query = urllib.parse.urlencode({"language": "en", "kind": "results", "view": "latest"})
+    with urllib.request.urlopen(
+        f"{base_url.rstrip('/')}/engagements/{engagement}/report?{query}", timeout=60
+    ) as response:
+        payload = json.load(response)
+    return dict(payload) if isinstance(payload, Mapping) else {}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("engagement_id", nargs="?")
+    parser.add_argument("--base-url", default="http://127.0.0.1:18000")
+    parser.add_argument("--report-json", default="")
+    parser.add_argument("--output", default="")
+    args = parser.parse_args(argv)
+    if args.report_json:
+        report = json.loads(Path(args.report_json).read_text(encoding="utf-8"))
+    elif args.engagement_id:
+        report = _fetch_report(args.base_url, args.engagement_id)
+    else:
+        parser.error("engagement_id or --report-json is required")
+    result = score_report(report)
+    rendered = json.dumps(result, ensure_ascii=False, indent=2)
+    print(rendered)
+    if args.output:
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(rendered + "\n", encoding="utf-8")
+    return 0 if result["core_recall"] >= 0.8 and result["surface_observation_misclassified"] == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

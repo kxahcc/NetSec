@@ -3967,58 +3967,6 @@ def test_control_plane_runtime_claim_waits_for_declared_dependencies() -> None:
     assert second_claim.json()["task"]["task_id"] == downstream["task_id"]
 
 
-def test_control_plane_runtime_claim_trusts_authoritative_host_graph_release() -> None:
-    client = TestClient(create_app())
-    engagement_id = "eng-agent-runtime-host-graph-release-1"
-    host_run_id = "host-runtime-host-graph-release-1"
-    client.post(
-        "/engagements",
-        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
-    )
-    optional_branch = client.post(
-        f"/engagements/{engagement_id}/agent-runtime/tasks",
-        json={
-            "agent_role": "host_pentest",
-            "worker_kind": "host_pentest",
-            "title": "Optional checkpoint branch",
-            "objective": "Remain unvisited when the accepted-evidence branch goes directly to reporting.",
-            "host_run_id": host_run_id,
-            "priority": 20,
-        },
-    ).json()["task"]
-    terminal = client.post(
-        f"/engagements/{engagement_id}/agent-runtime/tasks",
-        json={
-            "agent_role": "host_pentest",
-            "worker_kind": "host_pentest",
-            "title": "Host report recovery",
-            "objective": "Run after LangGraph selects the direct accepted-evidence branch.",
-            "host_run_id": host_run_id,
-            "priority": 100,
-            "depends_on_task_ids": [optional_branch["task_id"]],
-            "metadata": {
-                "source": "host_stage_langgraph_materializer",
-                "host_stage_node": "host_report_recovery",
-                "graph_released": True,
-                "execution_owner": "agent_worker",
-            },
-        },
-    ).json()["task"]
-    released = client.post(
-        f"/engagements/{engagement_id}/agent-runtime/tasks/{terminal['task_id']}:update",
-        json={"status": "ready", "summary": "LangGraph released the terminal branch."},
-    )
-    assert released.status_code == 200
-
-    claim = client.post(
-        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
-        json={"host_run_id": host_run_id, "include_planned": False},
-    )
-    assert claim.status_code == 200
-    assert claim.json()["claimed"] is True
-    assert claim.json()["task"]["task_id"] == terminal["task_id"]
-
-
 def test_control_plane_scheduler_waits_for_declared_dependencies() -> None:
     client = TestClient(create_app())
     engagement_id = "eng-agent-runtime-scheduler-dependencies-1"
@@ -4293,7 +4241,10 @@ def test_control_plane_runtime_claim_waits_for_langgraph_gate_resolution() -> No
             "host_run_id": host_run_id,
             "priority": 100,
             "metadata": {
-                "host_stage_node": "l4_control_validation",
+                "target_agent_task": True,
+                "target_phase": "l4_control_validation",
+                "host_target_loop": True,
+                "agent_loop": "host_target_session_v1",
                 "langgraph_gate_owned": True,
             },
         },
@@ -11204,7 +11155,7 @@ def test_control_plane_api_host_run_agent_task_is_durable(tmp_path: Path) -> Non
         event
         for event in store.list_events(engagement_id)
         if event.event_type == "agent_runtime.task_created"
-        and bool(((event.payload or {}).get("task") or {}).get("metadata", {}).get("host_stage_run_agent"))
+        and bool(((event.payload or {}).get("task") or {}).get("metadata", {}).get("target_agent_task"))
     ]
     assert run_agent_events
     task = run_agent_events[0].payload["task"]
@@ -11215,7 +11166,7 @@ def test_control_plane_api_host_run_agent_task_is_durable(tmp_path: Path) -> Non
 
     snapshot = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
     assert any(
-        bool((task_row.get("metadata") or {}).get("host_stage_run_agent")) for task_row in snapshot["tasks"]
+        bool((task_row.get("metadata") or {}).get("target_agent_task")) for task_row in snapshot["tasks"]
     )
 
 def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: Path) -> None:

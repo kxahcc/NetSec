@@ -67,6 +67,7 @@ class OpenAICompatibleProvider:
 
     def __init__(self, config: LLMConfig) -> None:
         self.config = config
+        self.supports_json_object = True
 
     def chat(
         self,
@@ -74,6 +75,7 @@ class OpenAICompatibleProvider:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
         tool_choice: str = "auto",
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResult:
         self._require_api_key()
         payload: dict[str, Any] = {
@@ -86,6 +88,8 @@ class OpenAICompatibleProvider:
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
         _apply_reasoning_controls(payload, self.config)
+        if response_format:
+            payload["response_format"] = dict(response_format)
         url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
         headers = bearer_headers(self.config.auth_env)
         if tools:

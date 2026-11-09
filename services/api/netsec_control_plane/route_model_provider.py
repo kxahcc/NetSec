@@ -134,7 +134,7 @@ def register_model_provider_routes(
             )
         try:
             with _temporary_model_provider_environment(active_model_config_store.effective_environment()):
-                result = build_provider(
+                provider = build_provider(
                     LLMConfig(
                         provider=status.provider,
                         backend=status.backend,
@@ -143,8 +143,9 @@ def register_model_provider_routes(
                         model=status.model,
                         auth_env=status.auth_env or "",
                     )
-                ).chat(
-                    messages=[
+                )
+                chat_arguments: dict[str, Any] = {
+                    "messages": [
                         {
                             "role": "system",
                             "content": "You are a NetSec Agent model connectivity probe. Reply with compact JSON.",
@@ -154,9 +155,12 @@ def register_model_provider_routes(
                             "content": '{"probe":"netsec_model_provider_check","response":"ok"}',
                         },
                     ],
-                    tools=_model_provider_probe_tools() if request.include_tools else None,
-                    temperature=0,
-                )
+                    "tools": _model_provider_probe_tools() if request.include_tools else None,
+                    "temperature": 0,
+                }
+                if bool(getattr(provider, "supports_json_object", False)):
+                    chat_arguments["response_format"] = {"type": "json_object"}
+                result = provider.chat(**chat_arguments)
         except Exception as exc:  # noqa: BLE001 - live provider checks must return safe diagnostics, not crash UI.
             return response.model_copy(
                 update={

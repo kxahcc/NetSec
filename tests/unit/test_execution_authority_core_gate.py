@@ -23,7 +23,7 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeTaskReleaseRequest,
 )
 from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
-from netsec_control_plane.execution_authority import TaskBoardExecutionAuthority  # noqa: E402
+from netsec_control_plane.execution_authority import AgentExecutionAuthority  # noqa: E402
 from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_v2_contracts import ContractViolation  # noqa: E402
 
@@ -89,8 +89,8 @@ def _authority(
     store: InMemoryControlPlaneStore,
     snapshot: AgentRuntimeSnapshot,
     registry: FakeExecutionCoreRegistry,
-) -> TaskBoardExecutionAuthority:
-    return TaskBoardExecutionAuthority(
+) -> AgentExecutionAuthority:
+    return AgentExecutionAuthority(
         store=store,
         snapshot_provider=lambda _engagement_id, **_kwargs: snapshot,
         claim_lock=_claim_lock,
@@ -245,7 +245,12 @@ def test_host_run_agent_claim_requires_durable_checkpoint() -> None:
         EngagementCreateRequest(engagement_id="eng-core-gate", root_domains=("example.test",))
     )
     task = _task(engagement.engagement_id).model_copy(
-        update={"metadata": {"host_stage_run_agent": True}}
+        update={
+            "metadata": {
+                "target_agent_task": True,
+                "target_phase": "validate",
+            }
+        }
     )
     registry = FakeExecutionCoreRegistry(None)
     authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
@@ -262,7 +267,8 @@ def test_persistent_target_loop_can_claim_before_its_first_checkpoint() -> None:
     task = _task(engagement.engagement_id).model_copy(
         update={
             "metadata": {
-                "host_stage_run_agent": True,
+                "target_agent_task": True,
+                "target_phase": "validate",
                 "host_target_loop": True,
                 "agent_loop": "host_target_session_v1",
             }
@@ -293,7 +299,8 @@ def test_host_run_agent_claim_records_durable_checkpoint() -> None:
     task = _task(engagement.engagement_id).model_copy(
         update={
             "metadata": {
-                "host_stage_run_agent": True,
+                "target_agent_task": True,
+                "target_phase": "validate",
                 "checkpoint_id": "checkpoint-core-gate",
             }
         }
@@ -316,7 +323,8 @@ def test_host_run_agent_checkpoint_is_reconciled_from_owning_core() -> None:
     task = _task(engagement.engagement_id).model_copy(
         update={
             "metadata": {
-                "host_stage_run_agent": True,
+                "target_agent_task": True,
+                "target_phase": "validate",
                 "checkpoint_id": "checkpoint-stale",
             }
         }
@@ -351,7 +359,8 @@ def test_host_run_agent_checkpoint_match_is_audited() -> None:
     task = _task(engagement.engagement_id).model_copy(
         update={
             "metadata": {
-                "host_stage_run_agent": True,
+                "target_agent_task": True,
+                "target_phase": "validate",
                 "checkpoint_id": "langgraph://checkpoint/checkpoint-owning-core",
             }
         }
@@ -382,7 +391,8 @@ def test_durable_lease_is_authoritative_for_heartbeat_and_release() -> None:
     task = _task(engagement.engagement_id).model_copy(
         update={
             "metadata": {
-                "host_stage_run_agent": True,
+                "target_agent_task": True,
+                "target_phase": "validate",
                 "host_target_loop": True,
                 "agent_loop": "host_target_session_v1",
             }
@@ -436,7 +446,8 @@ def test_active_durable_lease_prevents_a_second_claim() -> None:
     task = _task(engagement.engagement_id).model_copy(
         update={
             "metadata": {
-                "host_stage_run_agent": True,
+                "target_agent_task": True,
+                "target_phase": "validate",
                 "host_target_loop": True,
                 "agent_loop": "host_target_session_v1",
             }

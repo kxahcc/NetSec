@@ -259,7 +259,7 @@ export function DeepTestPage({
       if (initial) setLoading(true);
       try {
         const hostMissionId = selectedMission?.mission_type === "host_pentest" ? selectedMissionId : "";
-        const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, learningPayload, analyticsPayload, spansPayload, playbooksPayload, regressionPayload] =
+        const [channelPayload, canaryPayload, exchangePayload, templatePayload, intruderPayload, graphPayload, learningPayload, analyticsPayload, spansPayload] =
           await Promise.all([
             api.channelJournal(engagementId, hostMissionId),
             api.canaries(engagementId),
@@ -270,8 +270,6 @@ export function DeepTestPage({
             api.learningRecommendations(engagementId),
             api.engagementAnalytics(engagementId, analyticsStage),
             api.engagementSpans(engagementId),
-            api.playbooks(),
-            api.regression(),
           ]);
         setChannels((channelPayload as { entries?: ChannelRow[] })?.entries || []);
         setCanaries((canaryPayload as { canaries?: CanaryRow[] })?.canaries || []);
@@ -282,8 +280,6 @@ export function DeepTestPage({
         setLearning((learningPayload as typeof learning) || {});
         setAnalytics((analyticsPayload as { llm_usage?: LlmUsage }) || null);
         setSpans((spansPayload as { runs?: SpanRow[]; executions?: SpanRow[]; turns?: SpanRow[]; tools?: SpanRow[] }) || {});
-        setPlaybooks((playbooksPayload as { playbooks?: { playbook_id: string; name: string; steps: unknown[] }[] })?.playbooks || []);
-        setRegressionCases((regressionPayload as { cases?: { case_id: string; name: string; target: string }[] })?.cases || []);
         setLoadError("");
       } catch (error) {
         setLoadError(error instanceof Error ? error.message : String(error));
@@ -298,6 +294,23 @@ export function DeepTestPage({
     setAnalyticsLoading(true);
     void refresh(true).finally(() => setAnalyticsLoading(false));
   }, [refresh, refreshToken]);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [playbooksPayload, regressionPayload] = await Promise.all([
+          api.playbooks(),
+          api.regression(),
+        ]);
+        if (cancelled) return;
+        setPlaybooks((playbooksPayload as { playbooks?: { playbook_id: string; name: string; steps: unknown[] }[] })?.playbooks || []);
+        setRegressionCases((regressionPayload as { cases?: { case_id: string; name: string; target: string }[] })?.cases || []);
+      } catch {
+        // Static playbook/regression catalog is optional and must not block the workbench.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
   useEffect(() => {
     if (!engagementId) return;
     let cancelled = false;
@@ -327,7 +340,11 @@ export function DeepTestPage({
 
   useEffect(() => {
     const timer = window.setInterval(() => void refresh(false), 15000);
-    const onFocus = () => setRefreshToken((value) => value + 1);
+    const onFocus = () => {
+      if (document.visibilityState === "visible") {
+        setRefreshToken((value) => value + 1);
+      }
+    };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
     return () => {
@@ -347,7 +364,6 @@ export function DeepTestPage({
           const last = events[events.length - 1];
           if (last?.event_id && last.event_id !== eventsCursor) {
             setEventsCursor(last.event_id);
-            setRefreshToken((value) => value + 1);
           }
         }
       } catch {

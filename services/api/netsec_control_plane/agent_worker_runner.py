@@ -85,6 +85,16 @@ from .host_target_worker import (
     run_host_target_session,
 )
 from .runner_tool_mixins import _Stage1PrioritisationToolMixin, _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CanaryToolMixin, _RunHistoryToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
+from .agent_task_contract import (
+    LEGACY_PHASE_MODEL_CALLS_KEY,
+    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
+    TARGET_PHASE_MODEL_CALLS_KEY,
+    TARGET_PHASE_UNCACHED_TOKENS_KEY,
+    phase_usage_key,
+    phase_usage_totals,
+    target_task_phase,
+    uses_target_task_contract,
+)
 from .runner_helpers import (
     AGENT_GRAPH_TOOL_IDS,
     API_CONTRACT_TOOL_IDS,
@@ -909,7 +919,8 @@ def _fetch_channel_journal_summary(
 
 
 _PERSISTED_TRANSCRIPT_KEY = "persisted_tool_loop_transcript"
-_PERSISTED_TRANSCRIPT_NODE_KEY = "persisted_tool_loop_host_stage_node"
+_PERSISTED_TRANSCRIPT_NODE_KEY = "persisted_tool_loop_target_phase"
+_LEGACY_PERSISTED_TRANSCRIPT_NODE_KEY = "persisted_tool_loop_host_stage_node"
 _HOST_STAGE_NODE_TRANSCRIPT_TOKEN_LIMITS = {
     "l2_hypothesis_generation": 24_000,
     "web_access_validation": 36_000,
@@ -1083,8 +1094,12 @@ def _load_node_scoped_persisted_tool_loop_turns(task: dict[str, Any]) -> list[di
     """
 
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    current_node = str(metadata.get("host_stage_node") or "").strip()
-    transcript_node = str(metadata.get(_PERSISTED_TRANSCRIPT_NODE_KEY) or "").strip()
+    current_node = str(metadata.get("target_phase") or metadata.get("host_stage_node") or "").strip()
+    transcript_node = str(
+        metadata.get(_PERSISTED_TRANSCRIPT_NODE_KEY)
+        or metadata.get(_LEGACY_PERSISTED_TRANSCRIPT_NODE_KEY)
+        or ""
+    ).strip()
     if current_node and transcript_node != current_node:
         return []
     return _load_persisted_tool_loop_turns(task)
@@ -1427,7 +1442,7 @@ def _persist_run_agent_transcript(
         return
     new_turns = list(messages[turn_start:])
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    current_node = str(task_metadata.get("host_stage_node") or "").strip()
+    current_node = str(task_metadata.get("target_phase") or task_metadata.get("host_stage_node") or "").strip()
     previous_turns = (
         []
         if replace_previous
@@ -2283,7 +2298,8 @@ def _run_claimed_task_impl(
                 metadata={
                     "provider": provider_meta,
                     "runner_id": runner_id,
-                    "host_stage_node": "host_target_session",
+                    "target_phase": loop_result.state.phase_label,
+                    "host_target_phase_label": loop_result.state.phase_label,
                     "agent_loop": "host_target_session_v1",
                     "host_target_loop_status": loop_result.status,
                     "host_target_loop_reason": loop_result.reason,
@@ -2494,7 +2510,9 @@ def _run_claimed_task_impl(
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     repair_only_claim = _repair_only_claim(task_metadata)
     per_claim_turn_cap = _bounded_stage1_turn_cap(claim_worker_kind, config.max_turns_per_task)
-    claim_host_node = str(task_metadata.get("host_stage_node") or "")
+    claim_host_node = str(
+        task_metadata.get("target_phase") or task_metadata.get("host_stage_node") or ""
+    )
     if claim_host_node:
         per_claim_turn_cap = _host_stage_turn_cap(claim_host_node, per_claim_turn_cap)
     per_claim_turn_cap = _recovery_claim_turn_cap(task_metadata, per_claim_turn_cap)
@@ -2545,13 +2563,13 @@ def _run_claimed_task_impl(
         run_budget_blocker = _run_agent_budget_blocker(task, provider_meta)
         # --- Phase 1/5: turn preflight (run/tool/token budget, steering, compaction, replan) ---
         if run_budget_blocker:
-            node_budget_blocker = run_budget_blocker.startswith("host_stage_node_")
+            node_budget_blocker = run_budget_blocker.startswith(
+                ("host_stage_node_", "target_phase_")
+            )
             if node_budget_blocker and not bool(task_metadata.get("tool_budget_exhausted_force_final")):
-                _node_id = str(task_metadata.get("host_stage_node") or "")
+                _node_id = target_task_phase(task)
                 _node_calls = safe_int(
-                    ((task.get("metadata") or {}).get("host_stage_node_model_call_count") or {}).get(
-                        _node_id
-                    ),
+                    phase_usage_totals(task, "model_call_count").get(_node_id),
                     default=0,
                 )
                 final_status = "ready"
@@ -2586,12 +2604,16 @@ def _run_claimed_task_impl(
                         "provider": provider_meta,
                         "route": route_meta,
                         "runner_id": runner_id,
-                        "host_stage_node": _node_id,
-                        "host_stage_node_model_call_count": dict(
-                            (task.get("metadata") or {}).get("host_stage_node_model_call_count") or {}
+                        (
+                            "target_phase"
+                            if uses_target_task_contract(task)
+                            else "host_stage_node"
+                        ): _node_id,
+                        phase_usage_key(task, "model_call_count", for_write=True): phase_usage_totals(
+                            task, "model_call_count"
                         ),
-                        "host_stage_node_uncached_tokens": dict(
-                            (task.get("metadata") or {}).get("host_stage_node_uncached_tokens") or {}
+                        phase_usage_key(task, "uncached_tokens", for_write=True): phase_usage_totals(
+                            task, "uncached_tokens"
                         ),
                         "node_budget_force_final": True,
                         "tool_budget_exhausted_force_final": True,
@@ -2606,11 +2628,9 @@ def _run_claimed_task_impl(
                 (task.get("metadata") or {}).get("run_cumulative_tool_calls"), default=0
             )
             if node_budget_blocker:
-                _node_id = str(task_metadata.get("host_stage_node") or "")
+                _node_id = target_task_phase(task)
                 _node_calls = safe_int(
-                    ((task.get("metadata") or {}).get("host_stage_node_model_call_count") or {}).get(
-                        _node_id
-                    ),
+                    phase_usage_totals(task, "model_call_count").get(_node_id),
                     default=0,
                 )
                 final_summary = _localized(
@@ -2620,7 +2640,7 @@ def _run_claimed_task_impl(
                     f"Host node {_node_id} reached its node budget ({_node_calls} model calls); "
                     f"repeated execution stopped and a coverage gap was recorded (trigger: {run_budget_blocker}).",
                 )
-                final_next_action = "continue_host_graph_or_record_gap"
+                final_next_action = "continue_host_target_loop_or_record_gap"
             else:
                 final_summary = _localized(
                     envelope,
@@ -2669,12 +2689,16 @@ def _run_claimed_task_impl(
                     "run_cumulative_llm_tokens": safe_int(
                         (task.get("metadata") or {}).get("run_cumulative_llm_tokens"), default=0
                     ),
-                    "host_stage_node": str(task_metadata.get("host_stage_node") or ""),
-                    "host_stage_node_model_call_count": dict(
-                        (task.get("metadata") or {}).get("host_stage_node_model_call_count") or {}
+                    (
+                        "target_phase"
+                        if uses_target_task_contract(task)
+                        else "host_stage_node"
+                    ): target_task_phase(task),
+                    phase_usage_key(task, "model_call_count", for_write=True): phase_usage_totals(
+                        task, "model_call_count"
                     ),
-                    "host_stage_node_uncached_tokens": dict(
-                        (task.get("metadata") or {}).get("host_stage_node_uncached_tokens") or {}
+                    phase_usage_key(task, "uncached_tokens", for_write=True): phase_usage_totals(
+                        task, "uncached_tokens"
                     ),
                     "node_budget_exhausted": node_budget_blocker,
                 },
@@ -2846,10 +2870,18 @@ def _run_claimed_task_impl(
                     metadata={
                         "provider": provider_meta,
                         "runner_id": runner_id,
-                        "host_stage_node": claim_host_node,
+                        (
+                            "target_phase"
+                            if uses_target_task_contract(task)
+                            else "host_stage_node"
+                        ): claim_host_node,
                         "node_context_budget_tokens": node_context_budget,
                         "estimated_request_tokens": estimated_request_tokens,
-                        "host_stage_node_context_oversized": {claim_host_node: True},
+                        (
+                            "target_phase_context_oversized"
+                            if uses_target_task_contract(task)
+                            else "host_stage_node_context_oversized"
+                        ): {claim_host_node: True},
                         "request_skipped": True,
                     },
                 )
@@ -4750,6 +4782,7 @@ def _run_claimed_task_impl(
         already_forced_final = bool(task_metadata.get("tool_budget_exhausted_force_final"))
         service_handler_or_host_stage = (
             str(task_metadata.get("source") or "") == "agent_framework_service_handler"
+            or bool(task_metadata.get("target_agent_task"))
             or bool(task_metadata.get("host_stage_run_agent"))
             or bool(task_metadata.get("host_stage_node"))
         )
@@ -5179,7 +5212,8 @@ class _TaskToolRuntime(
         envelope = getattr(self, "envelope", {})
         envelope = envelope if isinstance(envelope, dict) else {}
         node_id = str(
-            metadata.get("host_stage_node")
+            metadata.get("target_phase")
+            or metadata.get("host_stage_node")
             or envelope.get("node_id")
             or envelope.get("node_phase")
             or ""
@@ -5270,7 +5304,7 @@ class _TaskToolRuntime(
         """Block one-shot requests that promise, but do not execute, rollback."""
 
         metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
-        node_id = str(metadata.get("host_stage_node") or "")
+        node_id = str(metadata.get("target_phase") or metadata.get("host_stage_node") or "")
         envelope = self.envelope if isinstance(self.envelope, dict) else {}
         if not (
             node_id
@@ -6377,6 +6411,7 @@ class _DryRunLLMProvider:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
         tool_choice: str = "auto",
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResult:
         self.turn += 1
         if self.turn == 1 and tools:
@@ -6702,7 +6737,7 @@ def _should_ready_explicit_recovery_contract_retry(
         return False
     if task_metadata.get("node_budget_recovery") is not True:
         return False
-    if not str(task_metadata.get("host_stage_node") or "").strip():
+    if not str(task_metadata.get("target_phase") or task_metadata.get("host_stage_node") or "").strip():
         return False
     failure_attribution = (
         normalized.get("failure_attribution")
@@ -6921,7 +6956,10 @@ def _build_task_provider(
     ).strip()
     if (
         not model_hint
-        and bool((task.get("metadata") or {}).get("host_stage_run_agent"))
+        and bool(
+            (task.get("metadata") or {}).get("target_agent_task")
+            or (task.get("metadata") or {}).get("host_stage_run_agent")
+        )
         and str(envelope.get("node_id") or "")
     ):
         model_hint = _run_agent_node_model_hint(str(envelope.get("node_id") or ""))
@@ -7478,8 +7516,10 @@ def _post_tool_loop_turn(
         for key in (
             "run_cumulative_llm_tokens",
             "run_cumulative_tool_calls",
-            "host_stage_node_model_call_count",
-            "host_stage_node_uncached_tokens",
+            TARGET_PHASE_MODEL_CALLS_KEY,
+            TARGET_PHASE_UNCACHED_TOKENS_KEY,
+            LEGACY_PHASE_MODEL_CALLS_KEY,
+            LEGACY_PHASE_UNCACHED_TOKENS_KEY,
             "last_model_call_at",
             "tool_schema_hash",
         ):
@@ -7516,8 +7556,10 @@ def _post_tool_loop_turn(
                 # own metadata (refreshed by the control plane on each graph
                 # advance); mirror it on every committed turn so the daemon can
                 # continue the authoritative graph after the worker reports.
-                "host_stage_node": str(
-                    (task.get("metadata") or {}).get("host_stage_node") or ""
+                "target_phase": str(
+                    (task.get("metadata") or {}).get("target_phase")
+                    or (task.get("metadata") or {}).get("host_stage_node")
+                    or ""
                 ),
                 "worker_runner": "agent_worker_runner",
                 "worker_lease_id": lease_id,

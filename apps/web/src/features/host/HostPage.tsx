@@ -1,11 +1,13 @@
 import { FileTextOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Button, Space } from "antd";
+import { Alert, Button, Space, Tag } from "antd";
 
 import { ObligationBoard } from "../../components/obligation-board";
 import { HostRunEvidencePanel } from "../../components/host-run-evidence";
 import { HostRunRecoveryPanel } from "../../components/host-run-recovery";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import { Panel } from "../../components/ui";
+import { classLabel } from "../../product/run-vocabulary";
 import type { ComponentProps } from "react";
 
 type RunRecoveryPanelProps = ComponentProps<typeof HostRunRecoveryPanel>;
@@ -30,6 +32,7 @@ export function HostPage({
   onSelectMission,
   onSelectEngagement,
   engagementId,
+  coverageGaps,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
@@ -49,7 +52,20 @@ export function HostPage({
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
   onSelectEngagement: (engagementId: string) => void;
   engagementId: string;
+  coverageGaps: Record<string, unknown>;
 }) {
+  const count = (key: string) => {
+    const value = Number(coverageGaps[key] || 0);
+    return Number.isFinite(value) ? value : 0;
+  };
+  const unresolvedMechanisms = Array.isArray(coverageGaps.unresolved_coverage_requirements)
+    ? coverageGaps.unresolved_coverage_requirements as Record<string, unknown>[]
+    : [];
+  const openMechanismCount = count("unresolved_coverage_requirement_count") || unresolvedMechanisms.length;
+  const blockedSurfaces = count("unresolved_surface_review_count");
+  const candidates = count("uncovered_candidate_input_count");
+  const openWrites = count("unresolved_durable_mutation_count");
+  const proofIncomplete = Boolean(openMechanismCount || blockedSurfaces || candidates || openWrites);
   return (
     <>
       <TaskScopeSwitcher
@@ -102,6 +118,43 @@ export function HostPage({
         live={["prepared", "running"].includes(String(runRecoveryProps.selectedHostRun?.status || ""))}
         onOpenCockpit={onOpenCockpit}
       />
+      <Panel
+        title={L("hostCoverage.title")}
+        eyebrow={L("hostCoverage.eyebrow")}
+        span="span-12"
+        id="host-proof-coverage"
+      >
+        <p className="muted">{L("hostCoverage.hint")}</p>
+        <div className="host-evidence-summary">
+          <span>{L("hostCoverage.visited")} <strong>{count("visited_endpoint_count")}/{count("discovered_endpoint_count")}</strong></span>
+          <span>{L("hostCoverage.inputs")} <strong>{count("input_point_count")}</strong></span>
+          <span>{L("hostCoverage.mechanisms")} <strong>{openMechanismCount}</strong></span>
+          <span>{L("hostCoverage.blocked")} <strong>{blockedSurfaces}</strong></span>
+          <span>{L("hostCoverage.candidates")} <strong>{candidates}</strong></span>
+          <span>{L("hostCoverage.mutations")} <strong>{openWrites}</strong></span>
+        </div>
+        <Alert
+          showIcon
+          type={proofIncomplete ? "warning" : "success"}
+          message={L(proofIncomplete ? "hostCoverage.open" : "hostCoverage.clean")}
+          description={L(
+            proofIncomplete ? "hostCoverage.openDetail" : "hostCoverage.cleanDetail",
+            { value1: openMechanismCount, value2: blockedSurfaces, value3: candidates + openWrites },
+          )}
+        />
+        {unresolvedMechanisms.length ? (
+          <Space wrap style={{ marginTop: 12 }}>
+            {unresolvedMechanisms.slice(0, 10).map((row, index) => {
+              const unit = (row.unit && typeof row.unit === "object" ? row.unit : row) as Record<string, unknown>;
+              return (
+                <Tag key={`${String(row.class || "mechanism")}-${String(unit.endpoint || "")}-${index}`}>
+                  {classLabel(L, String(row.class || ""))} · {String(unit.method || "")} {String(unit.endpoint || "")} {String(unit.name || "")}
+                </Tag>
+              );
+            })}
+          </Space>
+        ) : null}
+      </Panel>
       <HostRunEvidencePanel {...hostEvidenceProps} />
       <HostRunRecoveryPanel {...runRecoveryProps} />
     </>

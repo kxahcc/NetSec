@@ -209,13 +209,21 @@ def durable_mutation_signal(
         "http_intruder",
         "http_replay_workflow",
     }:
-        write_payload = bool(
+        # A query string on a GET is an observation, not a durable write.
+        # Treating every /upload?... GET as a mutation produced cleanup debt
+        # that no real rollback could ever close.  Explicit write markers or a
+        # non-safe method still make the request mutating.
+        base_write_payload = bool(
             method not in {"", "GET", "HEAD", "OPTIONS"}
             or arguments.get("body") not in (None, "")
-            or arguments.get("query_params")
             or any(marker.lower() in text for marker in _HTTP_WRITE_MARKERS)
         )
-        if high_confidence_state_term or (has_state_term and write_payload):
+        high_confidence_write = base_write_payload or bool(
+            arguments.get("query_params")
+        ) or "?" in path_text
+        if high_confidence_state_term and high_confidence_write:
+            return "durable_state_term"
+        if has_state_term and base_write_payload:
             return "durable_state_term"
         if method in {"PUT", "PATCH", "DELETE"} and any(
             marker.lower() in text for marker in _HTTP_WRITE_MARKERS

@@ -179,7 +179,12 @@ def build_runtime_service_call(
         agent_role=str(task.get("agent_role") or execution_envelope.get("agent_role") or ""),
         worker_kind=str(task.get("worker_kind") or execution_envelope.get("node_id") or ""),
         current_phase=str(task.get("phase") or execution_envelope.get("node_phase") or ""),
-        graph_node_id=str(metadata.get("graph_node_id") or metadata.get("host_stage_node") or ""),
+        graph_node_id=str(
+            metadata.get("graph_node_id")
+            or metadata.get("target_phase")
+            or metadata.get("host_stage_node")
+            or ""
+        ),
         netsec_service=str(metadata.get("netsec_service") or ""),
         dispatch_id=dispatch_id,
         dry_run=dry_run,

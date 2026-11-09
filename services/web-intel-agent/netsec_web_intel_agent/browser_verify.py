@@ -90,6 +90,25 @@ def _cookie_security_readings(cookies: list[dict]) -> list[dict]:
     return readings[:32]
 
 
+def _client_side_execution_observed(
+    dialogs: list[dict],
+    page_errors: list[dict],
+) -> bool:
+    """Return true only for execution outside verifier-injected evaluate code."""
+
+    def _is_verifier_evaluate(row: dict) -> bool:
+        return str(row.get("trigger") or "").rsplit(":", 1)[-1] == "evaluate"
+
+    return bool(
+        any(
+            row.get("type") in {"alert", "confirm", "prompt"}
+            and not _is_verifier_evaluate(row)
+            for row in dialogs
+        )
+        or any(not _is_verifier_evaluate(row) for row in page_errors)
+    )
+
+
 def _write_cookie_jar(path: str, cookies: list[dict]) -> str:
     jar_path = Path(path).expanduser()
     jar_path.parent.mkdir(parents=True, exist_ok=True)
@@ -210,6 +229,10 @@ def _run(
         "cookies": [],
         "cookie_jar": "",
         "evaluations": [],
+        "dialogs": [],
+        "console_events": [],
+        "page_errors": [],
+        "execution_observed": False,
         "error": "",
     }
     try:
@@ -220,6 +243,45 @@ def _run(
             if loaded_cookies:
                 context.add_cookies(loaded_cookies)
             page = context.new_page()
+            dialogs: list[dict] = []
+            console_events: list[dict] = []
+            page_errors: list[dict] = []
+            active_trigger = "page_load"
+
+            def _record_dialog(dialog: object) -> None:
+                dialog_type = str(getattr(dialog, "type", "") or "")[:40]
+                dialogs.append(
+                    {
+                        "type": dialog_type,
+                        "message": str(getattr(dialog, "message", "") or "")[:800],
+                        "trigger": active_trigger,
+                    }
+                )
+                try:
+                    dialog.dismiss()
+                except Exception:
+                    pass
+
+            def _record_console(message: object) -> None:
+                console_events.append(
+                    {
+                        "type": str(getattr(message, "type", "") or "")[:40],
+                        "text": str(getattr(message, "text", "") or "")[:800],
+                        "trigger": active_trigger,
+                    }
+                )
+
+            def _record_page_error(error: object) -> None:
+                page_errors.append(
+                    {
+                        "message": str(error or "")[:800],
+                        "trigger": active_trigger,
+                    }
+                )
+
+            page.on("dialog", _record_dialog)
+            page.on("console", _record_console)
+            page.on("pageerror", _record_page_error)
             page.goto(url, timeout=30000, wait_until="domcontentloaded")
             evaluations: list[dict] = []
             if not isinstance(script, dict):
@@ -238,10 +300,11 @@ def _run(
                     item["value"] = script.get("value") or ""
                     item["ms"] = script.get("ms") or 500
                 script = {"actions": [item]}
-            for action in (script or {}).get("actions", []):
+            for action_index, action in enumerate((script or {}).get("actions", [])):
                 if not isinstance(action, dict):
                     continue
                 kind = action.get("kind")
+                active_trigger = f"action:{action_index}:{kind or 'unknown'}"
                 if kind == "fill":
                     page.fill(action.get("selector", ""), action.get("value", ""))
                 elif kind == "click":
@@ -266,6 +329,9 @@ def _run(
                                 "error": f"{type(exc).__name__}: {str(exc)[:400]}",
                             }
                         )
+            page.wait_for_timeout(250)
+            active_trigger = "settle"
+            execution_observed = _client_side_execution_observed(dialogs, page_errors)
             result.update(
                 {
                     "ok": True,
@@ -297,6 +363,10 @@ def _run(
                     "cookie_jar": jar,
                     "session_readings": _cookie_security_readings(cookies),
                     "evaluations": evaluations[:20],
+                    "dialogs": dialogs[:20],
+                    "console_events": console_events[:30],
+                    "page_errors": page_errors[:20],
+                    "execution_observed": execution_observed,
                 }
             )
             if screenshot:

@@ -396,7 +396,7 @@ def plan_worker_submissions(
             continue
         metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         run_id = str(task.get("host_run_id") or "")
-        if metadata.get("host_stage_run_agent") and run_id:
+        if (metadata.get("target_agent_task") or metadata.get("host_stage_run_agent")) and run_id:
             # 1.3A: the persistent run-agent task is the only executable Host
             # stage unit; node tasks are UI projections and create no demand.
             run_demand.add(run_id)
@@ -404,7 +404,7 @@ def plan_worker_submissions(
             # Legacy node tasks still create demand while a run agent does not
             # exist yet (migration safety), but never in parallel with one.
             run_demand.add(run_id)
-        elif not metadata.get("host_stage_node"):
+        elif not (metadata.get("target_phase") or metadata.get("host_stage_node")):
             worker_kind = str(task.get("worker_kind") or "")
             graph_node_id = str(metadata.get("graph_node_id") or "")
             if worker_kind == "host_handoff" or graph_node_id == "decide":
@@ -575,8 +575,6 @@ class AgentWorkerDaemon:
         #: engagement id -> (seconds, executed nodes, tasks created) of the last advance, so an
         #: operator can tell a slow graph from a stuck one without reading the log.
         self._advance_last_cost: dict[str, tuple[float, int, int]] = {}
-        self._last_idle_host_advance_at: dict[str, float] = {}
-        self._last_idle_host_terminal_at: dict[str, float] = {}
         self._last_worker_completion_at: dict[str, float] = {}
         self._last_progress_watchdog_at: dict[str, float] = {}
         self._last_idle_failed_advance_at: dict[str, float] = {}
@@ -594,7 +592,6 @@ class AgentWorkerDaemon:
         # returned "completed with no executed nodes" are latched for the
         # daemon lifetime so a finished run is never re-advanced on later
         # polls (the old code retried every ~600s forever).
-        self._host_run_terminal_latched: set[str] = set()
         self._budget_paused_engagements: set[str] = set()
         # Finished engagements whose stale worker-pool pause was already cleared.
         # Engagements whose pool was already settled (turned off) after they
@@ -635,7 +632,6 @@ class AgentWorkerDaemon:
         # One post-restart sync per Host run. A ready run-agent can carry a
         # node identity from before the process restarted; claiming it before
         # LangGraph rematerializes the board executes the wrong node.
-        self._preclaim_host_synced: set[tuple[str, str]] = set()
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -1198,24 +1194,6 @@ class AgentWorkerDaemon:
                 for row in _rows_of(tasks)
                 if not str(row.get("host_run_id") or "") or str(row.get("host_run_id") or "") not in terminal_host_run_ids
             )
-        preclaim_sync = self._preclaim_sync_ready_host_run_agents(
-            client,
-            engagement_id=engagement_id,
-            tasks=tasks,
-        )
-        if preclaim_sync is False:
-            # A failed synchronization may still be running server-side after a
-            # client timeout. Claiming in the same poll recreates worker/graph
-            # overlap; the next poll retries the lightweight sync.
-            tasks = ()
-        elif preclaim_sync:
-            try:
-                snapshot = client.get_json(
-                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
-                )
-                tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
-            except Exception:  # noqa: BLE001 - claim the previously observed board.
-                pass
         if isinstance(tasks, list):
             report_writer_tasks = [
                 item for item in tasks if isinstance(item, dict) and _is_report_writer_task(item) and str(item.get("status") or "").lower() == "ready"
@@ -1237,7 +1215,10 @@ class AgentWorkerDaemon:
                 item
                 for item in tasks
                 if not _is_host_proof_task(item)
-                or bool((item.get("metadata") or {}).get("host_stage_run_agent"))
+                or bool(
+                    (item.get("metadata") or {}).get("target_agent_task")
+                    or (item.get("metadata") or {}).get("host_stage_run_agent")
+                )
             )
         # The pool owns "a generation is running or one is started", not the claim
         # path.  A fresh engagement with no claimable task used to depend on a claim
@@ -1555,58 +1536,6 @@ class AgentWorkerDaemon:
                 for future in self._engagement_futures.get(engagement_id, ())
             )
 
-    def _preclaim_sync_ready_host_run_agents(
-        self,
-        client: UrlLibJsonHttpClient,
-        *,
-        engagement_id: str,
-        tasks: Any,
-        sync_client: Any | None = None,
-    ) -> bool | None:
-        """Synchronize a ready Host run-agent once without executing graph nodes."""
-
-        if self._engagement_has_in_flight_worker(engagement_id):
-            return None
-        synced = False
-        failed = False
-        if sync_client is None:
-            sync_client = UrlLibJsonHttpClient(
-                self.config.control_plane_url,
-                timeout_seconds=self.config.http_timeout_seconds,
-                bearer_token=self.config.auth_bearer_token,
-            )
-        for row in _rows_of(tasks):
-            metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-            run_id = str(row.get("host_run_id") or "").strip()
-            if (
-                not bool(metadata.get("host_stage_run_agent"))
-                or str(row.get("status") or "").strip().lower() != "ready"
-                or not run_id
-            ):
-                continue
-            key = (engagement_id, run_id)
-            if key in self._preclaim_host_synced:
-                continue
-            self._preclaim_host_synced.add(key)
-            try:
-                sync_client.post_json(
-                    f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:sync-run-agent",
-                    {
-                        "actor_id": "embedded_agent_worker",
-                        "reason": "sync ready Host run agent before first claim after restart",
-                    },
-                )
-                synced = True
-            except Exception as exc:  # noqa: BLE001 - the normal claim path still runs.
-                self._preclaim_host_synced.discard(key)
-                failed = True
-                print(
-                    f"[daemon] preclaim-host-sync {engagement_id}/{run_id}: "
-                    f"{type(exc).__name__}: {exc}",
-                    flush=True,
-                )
-        return False if failed else (True if synced else None)
-
     def _advance_circuit_is_open(self, engagement_id: str) -> bool:
         """Whether this engagement's advance is currently held back.
 
@@ -1726,17 +1655,11 @@ class AgentWorkerDaemon:
         and the wall time is the reading the cadence has to live with.
         """
 
-        nodes = created = 0
+        nodes = 0
         if isinstance(response, dict):
             metrics = response.get("metrics") if isinstance(response.get("metrics"), dict) else {}
             nodes = int(metrics.get("executed_node_count") or metrics.get("node_count") or 0)
-            materializations = response.get("host_stage_materializations")
-            if isinstance(materializations, (list, tuple)):
-                created = sum(
-                    len(item.get("created_task_ids") or ())
-                    for item in materializations
-                    if isinstance(item, dict)
-                )
+        created = _graph_advance_created_task_count(response)
         self._advance_last_cost[engagement_id] = (elapsed_seconds, nodes, created)
         print(
             f"[daemon] advance {engagement_id}: {source} took {elapsed_seconds:.1f}s, "
@@ -2112,7 +2035,11 @@ class AgentWorkerDaemon:
                 else:
                     self._engagement_poll_interval[engagement_id] = self._escalated_idle_interval(engagement_id)
             self._set_state(
-                claimed_count=self._state_value("claimed_count") + sum(item.claimed_count for item in summaries),
+                # This is a current-poll ownership reading, not a lifetime
+                # counter.  Retaining every historical claim made a completed
+                # Stage-1 task look like a live stale claim and hid the fact
+                # that the next Host task was simply waiting for the next poll.
+                claimed_count=sum(item.claimed_count for item in summaries),
                 completed_count=self._state_value("completed_count") + sum(item.completed_count for item in summaries),
                 failed_count=self._state_value("failed_count") + sum(item.failed_count for item in summaries),
             )
@@ -2210,7 +2137,10 @@ class AgentWorkerDaemon:
                 for row in rows
                 if isinstance(row, dict)
                 and str(row.get("host_run_id") or "") == run_id
-                and bool((row.get("metadata") or {}).get("host_stage_run_agent"))
+                and bool(
+                    (row.get("metadata") or {}).get("target_agent_task")
+                    or (row.get("metadata") or {}).get("host_stage_run_agent")
+                )
             ),
             None,
         )
@@ -2771,163 +2701,6 @@ class AgentWorkerDaemon:
                     f"[daemon] progress-stalled release failed {task_id}: {type(exc).__name__}: {exc}",
                     flush=True,
                 )
-
-    def _continue_idle_host_graph(
-        self,
-        client: UrlLibJsonHttpClient,
-        *,
-        engagement_id: str,
-    ) -> None:
-        """Recover a parked Host LangGraph run (real-test finding).
-
-        The normal host advance runs only when a worker report is reaped in
-        the same poll.  If a run-agent completion lands without being reaped
-        (process restart between claim and report, report path that skipped the
-        summary), the Host subgraph stays parked at the completed node while
-        the global idle-advance loops the product graph forever.  This closes
-        that window: when a run agent is terminal, its lease is released, and
-        no Host graph task is active, ask the Host run to consume the node and
-        release its successor.  Debounced per run and latched when the run is
-        genuinely terminal so a finished run is not re-advanced every poll.
-        """
-        try:
-            snapshot = client.get_json(
-                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
-            )
-        except Exception:  # noqa: BLE001 - best-effort
-            return
-        rows = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
-        if not isinstance(rows, list):
-            return
-        terminal = {"completed", "failed", "cancelled"}
-        now = time.monotonic()
-        # run_agent_updated is an epoch timestamp; comparing it against
-        # monotonic time was always negative, so "completed long ago" never
-        # matched and finished runs were re-advanced on every poll cycle.
-        now_wall = time.time()
-        run_ids = {
-            str(row.get("host_run_id") or "")
-            for row in rows
-            if isinstance(row, dict)
-            and bool((row.get("metadata") or {}).get("host_stage_run_agent"))
-            and not bool((row.get("metadata") or {}).get("host_target_loop"))
-            and str(row.get("status") or "").strip().lower() in terminal
-            and str(row.get("host_run_id") or "").strip()
-        }
-        if run_ids:
-            terminal_run_ids = self._terminal_host_run_ids(
-                client,
-                engagement_id=engagement_id,
-                tasks=rows,
-            )
-            if terminal_run_ids:
-                # A terminal Host run is not "parked": its remaining runtime
-                # rows are historical projections.  Advancing it rebuilt the
-                # full framework state only to replay a consumed terminal
-                # node, which caused idle CPU work and RSS growth.
-                self._host_run_terminal_latched.update(
-                    run_ids.intersection(terminal_run_ids)
-                )
-                run_ids.difference_update(terminal_run_ids)
-        for run_id in sorted(run_ids):
-            if not run_id:
-                continue
-            if run_id in self._host_run_terminal_latched:
-                continue
-            # A run agent that completed long ago with no successor is a
-            # finished run, not a parked one; do not keep re-advancing it.
-            run_agent_updated = max(
-                (
-                    _rows_latest_activity([row])
-                    for row in rows
-                    if isinstance(row, dict)
-                    and str(row.get("host_run_id") or "") == run_id
-                    and bool((row.get("metadata") or {}).get("host_stage_run_agent"))
-                ),
-                default=0.0,
-            )
-            # ...but "long ago" is not the test: the Host stage's own node board decides
-            # whether anything is left.  A run whose spine is still planned/ready is not
-            # finished, however long its last run agent has been quiet.  Measured on the
-            # fourth acceptance run (2026-09-21): the subgraph was parked by a projection row
-            # for 15+ minutes, and by then this age rule had also started skipping it -- so
-            # the daemon could not recover a run that was still waiting on 12 nodes, and only
-            # an operator call moved it.
-            pending_nodes = [
-                row
-                for row in rows
-                if isinstance(row, dict)
-                and str(row.get("host_run_id") or "") == run_id
-                and bool((row.get("metadata") or {}).get("host_stage_node"))
-                and str(row.get("status") or "").strip().lower()
-                not in {"completed", "cancelled", "failed"}
-            ]
-            if run_agent_updated and now_wall - run_agent_updated > 900.0 and not pending_nodes:
-                continue
-            if run_agent_updated and now_wall - run_agent_updated > 900.0 and pending_nodes:
-                print(
-                    f"[daemon] idle-host-advance {engagement_id}/{run_id}: the last run agent "
-                    f"reported {int(now_wall - run_agent_updated)}s ago but "
-                    f"{len(pending_nodes)} node(s) are still open; advancing anyway",
-                    flush=True,
-                )
-            active = any(
-                isinstance(row, dict)
-                and str(row.get("host_run_id") or "") == run_id
-                and _is_host_graph_runtime_task(row)
-                # Only *real* work counts.  A node row is a projection of the host-stage
-                # framework state and nothing ever claims it, so counting it as active parks
-                # the subgraph forever: measured 2026-09-21 on the fourth acceptance run, the
-                # parked `host_context_bootstrap` projection sat `ready` while its run agent
-                # was `completed`, this test stayed true, and every global advance cost 3-4
-                # minutes and materialised nothing (tasks_created=0) -- the same lesson
-                # ``_kick_off_unstarted_pool_graph`` already carries for the derived
-                # supervisor row.
-                and not _is_projection_row(row)
-                and str(row.get("status") or "").strip().lower() in {"ready", "running", "waiting_user"}
-                for row in rows
-            )
-            if active:
-                continue
-            if now - self._last_idle_host_terminal_at.get(run_id, 0.0) < 600.0:
-                continue
-            if now - self._last_idle_host_advance_at.get(run_id, 0.0) < 20.0:
-                continue
-            self._last_idle_host_advance_at[run_id] = now
-            # One node per poll: consume the parked completed node and release
-            # exactly one successor, which the next poll claims as a normal
-            # run-agent.  Advancing further here would execute the successor
-            # without its LLM run agent.
-            try:
-                host_graph = _post_graph_run(
-                    client,
-                    f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
-                    {
-                        "actor_id": "embedded_agent_worker",
-                        "max_nodes": 2,
-                        "require_langgraph": True,
-                        "start_node": "auto",
-                        "include_completed": False,
-                        "include_terminal_nodes": True,
-                        "approved_gate_ids": [],
-                        "reason": "recover parked Host LangGraph after run-agent completion",
-                    },
-                    timeout_seconds=self.config.graph_advance_timeout_seconds,
-                )
-            except Exception as exc:  # noqa: BLE001 - best-effort
-                print(
-                    f"[daemon] idle-host-advance {engagement_id}/{run_id}: {type(exc).__name__}: {exc}",
-                    flush=True,
-                )
-                continue
-            metrics = host_graph.get("metrics") if isinstance(host_graph, dict) else None
-            executed = int((metrics or {}).get("executed_node_count") or 0) if isinstance(metrics, dict) else 0
-            if executed <= 0 and str(host_graph.get("status") or "") == "completed":
-                self._last_idle_host_terminal_at[run_id] = now
-                # The run graph is genuinely terminal: latch for the daemon
-                # lifetime so a finished run is never re-advanced again.
-                self._host_run_terminal_latched.add(run_id)
-
     def _kick_off_unstarted_pool_graph(
         self,
         client: UrlLibJsonHttpClient,
@@ -3025,18 +2798,7 @@ class AgentWorkerDaemon:
             return
         finally:
             self._note_graph_advance_finished(engagement_id)
-        created = 0
-        materializations = (
-            kickoff_response.get("host_stage_materializations")
-            if isinstance(kickoff_response, dict)
-            else None
-        )
-        if isinstance(materializations, list):
-            created = sum(
-                len(item.get("created_task_ids") or ())
-                for item in materializations
-                if isinstance(item, dict)
-            )
+        created = _graph_advance_created_task_count(kickoff_response)
         if created <= 0 and not any(
             str(row.get("status") or "").strip().lower() not in {"completed", "failed", "cancelled"}
             for row in _rows_of(rows)
@@ -3240,14 +3002,7 @@ class AgentWorkerDaemon:
         finally:
             self._note_graph_advance_finished(engagement_id)
         self._last_idle_graph_advance_at[engagement_id] = now
-        materializations = response.get("host_stage_materializations") if isinstance(response, dict) else ()
-        created = 0
-        if isinstance(materializations, list):
-            created = sum(
-                len(item.get("created_task_ids") or ())
-                for item in materializations
-                if isinstance(item, dict)
-            )
+        created = _graph_advance_created_task_count(response)
         # Materializing new tasks is the only real progress signal.  A graph
         # that keeps "executing" already-completed nodes is a no-op and must
         # fall back to the long cooldown instead of spinning every 15s.
@@ -4098,6 +3853,31 @@ def _rows_latest_activity(rows: list[dict[str, Any]]) -> float:
     return latest
 
 
+def _graph_advance_created_task_count(response: Any) -> int:
+    """Read durable task creation from the graph response, not a legacy sidecar."""
+
+    if not isinstance(response, dict):
+        return 0
+    graph_run = response.get("graph_run") if isinstance(response.get("graph_run"), dict) else {}
+    final_state = graph_run.get("final_state") if isinstance(graph_run.get("final_state"), dict) else {}
+    metric_sources = (
+        final_state.get("metrics"),
+        graph_run.get("metrics"),
+        response.get("metrics"),
+    )
+    for metrics in metric_sources:
+        if not isinstance(metrics, dict):
+            continue
+        for key in ("service_handler_created_task_count", "tasks_created"):
+            try:
+                value = int(metrics.get(key) or 0)
+            except (TypeError, ValueError):
+                value = 0
+            if value > 0:
+                return value
+    return 0
+
+
 def _budget_interrupt_reason(gate_reason: str) -> str:
     """The interrupt reason that matches the gate which tripped.
 
@@ -4251,10 +4031,10 @@ def _is_closure_task(task: dict[str, Any]) -> bool:
         "skill_loader",
     }:
         return True
-    if bool(metadata.get("host_stage_run_agent")):
+    if bool(metadata.get("target_agent_task") or metadata.get("host_stage_run_agent")):
         return bool(
             metadata.get("node_budget_recovery") is True
-            and str(metadata.get("host_stage_node") or "").strip()
+            and str(metadata.get("target_phase") or metadata.get("host_stage_node") or "").strip()
         )
     if bool(str(metadata.get("host_stage_node") or "").strip()):
         # Host stage nodes that are part of the closure (evidence judge and

@@ -161,6 +161,40 @@ def test_openai_compatible_applies_zhipu_reasoning_effort(monkeypatch) -> None:
     assert payloads[0]["reasoning_effort"] == "low"
 
 
+def test_openai_compatible_sends_json_object_response_format(monkeypatch) -> None:
+    import agent.llm.openai_compatible as compatible_module
+
+    payloads: list[dict] = []
+
+    def fake_post_json(url, payload, headers, **kwargs):
+        payloads.append(payload)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "{}"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        }
+
+    monkeypatch.setattr(compatible_module, "post_json", fake_post_json)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="openai_compatible",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-flash",
+            auth_env="",
+        )
+    )
+
+    provider.chat(
+        [{"role": "user", "content": "emit json"}],
+        temperature=0,
+        response_format={"type": "json_object"},
+    )
+
+    assert provider.supports_json_object is True
+    assert payloads[0]["response_format"] == {"type": "json_object"}
+
+
 def test_openai_compatible_chat_does_not_retry_client_error(monkeypatch) -> None:
     import agent.llm.openai_compatible as compatible_module
 

@@ -33,7 +33,6 @@ from .event_emitter import emit_control_plane_event
 from .context_planner import _required_tool_ids
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .retention import RetentionPolicy, run_retention
-from .auth import auth_required, auth_role, auth_token
 from .local_model_discovery import discover_local_openai_compatible_endpoints
 from .mission_identity import (
     graph_run_id_for,
@@ -105,7 +104,6 @@ def register_platform_routes(
     _complete_host_runtime_start_coordination_tasks: Any,
     _execute_engagement_agent_graph: Any,
     _require_admin: Any,
-    _run_host_stage_framework: Any,
     _tenant_owner_from_request: Any,
     active_config_snapshot_store: Any,
     active_host_scheduler: Any,
@@ -710,10 +708,3 @@ def register_platform_routes(
             raise ContractViolation(str(exc)) from exc
         _audit_governance("config.rolled_back", result)
         return result
-    @app.get("/auth/status")
-    def auth_status() -> dict[str, Any]:
-        return {
-            "auth_required": auth_required(),
-            "auth_token_configured": bool(auth_token()),
-            "role": auth_role(),
-        }

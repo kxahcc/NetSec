@@ -31,9 +31,19 @@ export default defineConfig({
               priority: 90,
             },
             {
-              name: "antd-x",
-              test: /[\\/]node_modules[\\/]@ant-design[\\/]x[\\/]/,
-              priority: 90,
+              name: "antd-x-conversation",
+              test: /[\\/]node_modules[\\/]@ant-design[\\/]x[\\/]es[\\/](bubble|sender|file-card|thought-chain|conversations|sources|prompts|think|actions|attachments)[\\/]/,
+              priority: 94,
+            },
+            {
+              name: "antd-x-code",
+              test: /[\\/]node_modules[\\/]@ant-design[\\/]x[\\/]es[\\/](code-highlighter|mermaid)[\\/]/,
+              priority: 93,
+            },
+            {
+              name: "antd-x-runtime",
+              test: /[\\/]node_modules[\\/]@ant-design[\\/]x[\\/]es[\\/](x-provider|theme|version|_util|locale|style|folder|suggestion|welcome|notification)[\\/]/,
+              priority: 92,
             },
             {
               name: "antd",

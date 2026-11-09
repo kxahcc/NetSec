@@ -26,13 +26,12 @@ from .engagement_lifecycle import engagement_cancelled
 from .event_emitter import emit_control_plane_event
 
 
-class TaskBoardExecutionAuthority:
-    """The current execution-authority adapter over the legacy task board.
+class AgentExecutionAuthority:
+    """The single execution-authority gate over the durable Agent runtime.
 
     HTTP routes must not sign, renew, release, or select leases themselves.
-    This adapter keeps the existing task-board behaviour in one place so P5 can
-    replace its internals with the LangGraph execution core without changing the
-    API contract.
+    This adapter centralizes claim, lease, cancel and ExecutionCore boundary
+    checks without introducing a second workflow runtime.
     """
 
     def __init__(
@@ -129,7 +128,7 @@ class TaskBoardExecutionAuthority:
     @staticmethod
     def _require_host_run_agent_checkpoint(task: AgentRuntimeTask) -> str:
         metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        if not bool(metadata.get("host_stage_run_agent")):
+        if not bool(metadata.get("target_agent_task") or metadata.get("host_stage_run_agent")):
             return ""
         # The persistent target loop persists its own typed state through the
         # target-loop checkpoint route.  It does not need a pre-existing legacy

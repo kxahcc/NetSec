@@ -1,6 +1,10 @@
 import type { Localizer } from "../../i18n";
 import type { ModelAgentRole, RoleModelProviderStatus } from "../../types";
 
+import {
+  MODEL_AGENT_ROLES,
+  MODEL_AGENT_ROLE_LABELS,
+} from "../../product/model-agent-roles";
 import { providerLabel } from "../../product/model-route";
 import { SETTINGS_ACTION_LABELS } from "./settings-action-codes";
 
@@ -26,16 +30,7 @@ export type ApiProviderPreset = {
   default_auth_env?: string | null;
 };
 
-export const MODEL_AGENT_ROLES: ModelAgentRole[] = [
-  "supervisor",
-  "web_asset_intelligence",
-  "host_pentest",
-  "knowledge",
-  "skill_distiller",
-  "skill_reviewer",
-  "evidence_judge",
-  "report_writer",
-];
+export { MODEL_AGENT_ROLES };
 
 export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   {
@@ -238,16 +233,7 @@ export const RISK_MODE_DESCRIPTION_KEYS: Record<string, string> = {
   open_mode: "settings.risk.open_mode.description",
 };
 
-export const ROLE_LABELS: Record<ModelAgentRole, string> = {
-  supervisor: "Supervisor",
-  web_asset_intelligence: "Web Asset Agent",
-  host_pentest: "Host Pentest Agent",
-  knowledge: "Knowledge",
-  skill_distiller: "Skill Distiller",
-  skill_reviewer: "Skill Reviewer",
-  evidence_judge: "Evidence Judge",
-  report_writer: "Report Writer",
-};
+export const ROLE_LABELS = MODEL_AGENT_ROLE_LABELS;
 
 export function roleLabel(role: ModelAgentRole, L: Localizer) {
   return L(`settings.role.${role}.label`);

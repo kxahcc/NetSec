@@ -32,14 +32,12 @@ def test_terminal_and_human_gate_nodes_do_not_wait_for_worker() -> None:
     assert 'node_id in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}' in APP
 
 
-def test_run_agent_sync_prefers_latest_host_stage_node() -> None:
+def test_projection_prefers_the_latest_host_stage_node_metadata() -> None:
     assert 'latest_host_stage_node' in APP
-    assert 'current_node = (' in APP
-    assert '"phase": current_node' in APP
-    assert '"host_stage_node": current_node' in APP
-    assert '"status": target_status' in APP
-    assert 'root_phase = str(' in APP
-    assert 'state.state.metadata.get("latest_host_stage_node")' in APP
+    assert 'state.metadata.get("latest_host_stage_node")' in APP
+    assert 'state.metadata.get("latest_host_stage_node_status")' in APP
+    assert '"latest_host_stage_node": latest_node_id' in APP
+    assert '"latest_host_stage_node_status": latest_node_status' in APP
 
 
 def test_run_agent_release_noops_when_persistent_run_agent_present() -> None:

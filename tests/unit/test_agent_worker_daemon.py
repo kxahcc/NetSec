@@ -56,8 +56,9 @@ def test_explicit_run_agent_recovery_is_closure_work() -> None:
         "status": "ready",
         "worker_kind": "host_pentest",
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "host_evidence_judge",
+            "target_agent_task": True,
+            "target_phase": "verify",
+            "host_target_loop": True,
         },
     }
 
@@ -331,70 +332,6 @@ def test_terminal_explicit_recovery_does_not_starve_active_runs() -> None:
     ]
 
 
-def test_ready_host_run_agent_is_synced_once_before_claim() -> None:
-    daemon = AgentWorkerDaemon(
-        AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test")
-    )
-    posts: list[tuple[str, dict[str, object]]] = []
-
-    class Client:
-        @staticmethod
-        def post_json(path: str, payload: dict[str, object]) -> dict[str, object]:
-            posts.append((path, payload))
-            return {}
-
-    tasks = (
-        {
-            "task_id": "run-agent",
-            "status": "ready",
-            "host_run_id": "host-run",
-            "metadata": {"host_stage_run_agent": True},
-        },
-    )
-
-    assert daemon._preclaim_sync_ready_host_run_agents(
-        Client(), engagement_id="eng-live", tasks=tasks, sync_client=Client()
-    ) is True
-    assert daemon._preclaim_sync_ready_host_run_agents(
-        Client(), engagement_id="eng-live", tasks=tasks, sync_client=Client()
-    ) is None
-    assert len(posts) == 1
-    assert posts[0][0] == "/engagements/eng-live/host-runs/host-run/agent-framework:sync-run-agent"
-    assert posts[0][1] == {
-        "actor_id": "embedded_agent_worker",
-        "reason": "sync ready Host run agent before first claim after restart",
-    }
-
-
-def test_failed_preclaim_host_sync_reports_unsafe_to_claim() -> None:
-    daemon = AgentWorkerDaemon(
-        AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test")
-    )
-
-    class FailingClient:
-        @staticmethod
-        def post_json(path: str, payload: dict[str, object]) -> dict[str, object]:
-            raise TimeoutError("graph still running")
-
-    tasks = (
-        {
-            "task_id": "run-agent",
-            "status": "ready",
-            "host_run_id": "host-run",
-            "metadata": {"host_stage_run_agent": True},
-        },
-    )
-    assert (
-        daemon._preclaim_sync_ready_host_run_agents(
-            FailingClient(),
-            engagement_id="eng-live",
-            tasks=tasks,
-            sync_client=FailingClient(),
-        )
-        is False
-    )
-
-
 def test_operator_review_phases_do_not_generate_daemon_demand() -> None:
     assert (
         _engagement_row_needs_polling(
@@ -553,113 +490,6 @@ def test_daemon_watchdog_releases_overdue_run_agent_lease() -> None:
     assert payload["status"] == "ready"
     assert payload["metadata"]["watchdog_reclaimed"] is True
 
-
-
-def test_daemon_idle_host_advance_recovers_parked_run() -> None:
-    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
-
-    posts: list[tuple[str, dict[str, object]]] = []
-
-    class _HostIdleClient:
-        def get_json(self, path: str) -> dict[str, object]:
-            if path.endswith("/agent-runtime?lightweight=1"):
-                return {
-                    "tasks": [
-                        {
-                            "task_id": "run-agent-1",
-                            "host_run_id": "host-run-1",
-                            "status": "completed",
-                            "metadata": {"host_stage_run_agent": True, "lease_status": "released"},
-                        }
-                    ]
-                }
-            raise AssertionError(path)
-
-        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
-            posts.append((path, payload))
-            return {"status": "waiting_worker", "metrics": {"executed_node_count": 1}}
-
-    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
-    daemon._continue_idle_host_graph(_HostIdleClient(), engagement_id="eng-parked-1")
-    assert len(posts) == 1
-    path, payload = posts[0]
-    assert path.endswith("/host-runs/host-run-1/agent-framework:run")
-    assert payload["start_node"] == "auto"
-    assert payload["include_terminal_nodes"] is True
-
-
-def test_daemon_idle_host_advance_skips_active_run() -> None:
-    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
-
-    class _ActiveClient:
-        def get_json(self, path: str) -> dict[str, object]:
-            if path.endswith("/agent-runtime?lightweight=1"):
-                return {
-                    "tasks": [
-                        {
-                            "task_id": "run-agent-1",
-                            "host_run_id": "host-run-1",
-                            "status": "completed",
-                            "metadata": {"host_stage_run_agent": True},
-                        },
-                        {
-                            "task_id": "run-agent-1-next",
-                            "host_run_id": "host-run-1",
-                            "status": "ready",
-                            "metadata": {"host_stage_run_agent": True, "host_stage_node": "web_access_validation"},
-                        },
-                    ]
-                }
-            raise AssertionError(path)
-
-        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
-            raise AssertionError("must not advance while a successor is ready")
-
-    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
-    daemon._continue_idle_host_graph(_ActiveClient(), engagement_id="eng-active-1")
-
-
-def test_daemon_idle_host_advance_never_replays_terminal_run() -> None:
-    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
-
-    class _TerminalClient:
-        def get_json(self, path: str) -> dict[str, object]:
-            if path.endswith("/agent-runtime?lightweight=1"):
-                return {
-                    "tasks": [
-                        {
-                            "task_id": "run-agent-1",
-                            "host_run_id": "host-run-cancelled",
-                            "status": "completed",
-                            "metadata": {"host_stage_run_agent": True},
-                        }
-                    ]
-                }
-            if path.endswith("/host-runs"):
-                return {
-                    "host_runs": [
-                        {
-                            "run_id": "host-run-cancelled",
-                            "status": "cancelled",
-                        }
-                    ]
-                }
-            raise AssertionError(path)
-
-        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
-            raise AssertionError(
-                "a terminal Host run must never be replayed by idle recovery"
-            )
-
-    daemon = AgentWorkerDaemon(
-        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000")
-    )
-    daemon._continue_idle_host_graph(
-        _TerminalClient(),
-        engagement_id="eng-terminal-1",
-    )
-
-    assert "host-run-cancelled" in daemon._host_run_terminal_latched
 
 
 def test_daemon_auto_retries_repairable_deferred_task() -> None:
@@ -1957,8 +1787,7 @@ def test_daemon_idle_global_graph_advance_closes_stalled_generation() -> None:
         def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
             posts.append((path, payload))
             return {
-                "metrics": {"executed_node_count": 0},
-                "host_stage_materializations": [],
+                "metrics": {"executed_node_count": 0, "tasks_created": 0},
             }
 
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
@@ -2204,13 +2033,11 @@ def test_a_second_kickoff_does_not_stack_on_a_running_advance() -> None:
 
 
 def test_every_driver_of_the_graph_asks_for_the_same_batch_size() -> None:
-    """One ledger, one advance at a time, one batch size -- for all three drivers.
+    """One ledger, one advance at a time, one batch size -- for every driver.
 
-    Measured on eng_accept_20260919_dvwa_full_r23: the pool kickoff asked for 8 nodes after
-    the first fix, while the completed-task continuation and the idle continuation still
-    asked for 24.  Those two are what the run's last generations came from, and 24 nodes of
-    in-process handlers at ~40s a model turn is over fifteen minutes -- longer than any
-    HTTP timeout the driver is willing to wait for.
+    The retired Host stage graph had a separate two-node continuation.  The
+    target loop owns its own durable session, so only the global graph drivers
+    may post a ``max_nodes`` batch and all of them must use the shared size.
     """
 
     import pathlib
@@ -2221,9 +2048,9 @@ def test_every_driver_of_the_graph_asks_for_the_same_batch_size() -> None:
     ).read_text(encoding="utf-8")
 
     literal_sizes = set(re.findall(r'"max_nodes":\s*(\d+)', source))
-    assert literal_sizes == {"2"}, (
-        "the full-graph advances must use _GRAPH_ADVANCE_MAX_NODES, not a literal: "
-        f"found {sorted(literal_sizes)} (2 is the Host subgraph's one-successor step)"
+    assert literal_sizes == set(), (
+        "graph advances must use _GRAPH_ADVANCE_MAX_NODES, not a literal: "
+        f"found {sorted(literal_sizes)}"
     )
     assert source.count('"max_nodes": _GRAPH_ADVANCE_MAX_NODES') == 3, (
         "three drivers post a full-graph advance (pool kickoff, completed-task "

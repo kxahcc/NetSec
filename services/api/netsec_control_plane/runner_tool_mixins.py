@@ -22,6 +22,23 @@ from .runner_helpers import (
 )
 
 
+def _normalize_http_request_object(value: Any) -> dict[str, Any]:
+    """Accept a direct HTTP request or the common tool/arguments envelope."""
+
+    if not isinstance(value, dict):
+        return {}
+    candidate: Any = value
+    for key in ("arguments", "request", "http_request"):
+        nested = candidate.get(key)
+        if isinstance(nested, dict):
+            candidate = nested
+            break
+    normalized = dict(candidate)
+    if not normalized.get("url") and normalized.get("target"):
+        normalized["url"] = normalized["target"]
+    return normalized
+
+
 def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
     """One line about a capability: what it is for, what it costs to use, where the schema is.
 
@@ -1321,10 +1338,21 @@ class _ToolInspectionMixin:
                 "external_mcp_server_count": len(catalog.get("external_mcp_servers") or []),
                 "catalog_warnings": catalog.get("warnings") or [],
             }
+            matched_ids = [
+                str(item.get("tool_id") or "").strip()
+                for item in results
+                if str(item.get("tool_id") or "").strip()
+            ]
             summary = _localized(
                 self.envelope,
-                f"Tool Runtime 权威目录检索返回 {len(results)} 项能力结果。",
-                f"Authoritative Tool Runtime search returned {len(results)} capability result(s).",
+                (
+                    f"Tool Runtime 权威目录检索返回 {len(results)} 项能力结果："
+                    f"{', '.join(matched_ids[:8])}。"
+                ),
+                (
+                    f"Authoritative Tool Runtime search returned {len(results)} "
+                    f"capability result(s): {', '.join(matched_ids[:8])}."
+                ),
             )
         return self._synthetic_result(
             tool_id=tool_id,
@@ -1654,29 +1682,22 @@ class _WebTrafficToolMixin:
         A model can promise to restore state later, but a promise is not a
         safety boundary. This workflow always runs the rollback request after
         the change request (and the optional readback), so a successful result
-        means both halves executed and both responses are available as evidence.
+        means change, readback and rollback all executed and are available as evidence.
         """
 
-        change = arguments.get("change")
-        rollback = arguments.get("rollback")
-        readback = arguments.get("readback")
-        if not isinstance(change, dict) or not isinstance(rollback, dict):
+        change = _normalize_http_request_object(arguments.get("change"))
+        rollback = _normalize_http_request_object(arguments.get("rollback"))
+        readback = _normalize_http_request_object(arguments.get("readback"))
+        if not change or not rollback or not readback:
             return self._synthetic_result(
                 tool_id="http_state_change_workflow",
                 status="invalid_arguments",
-                summary="http_state_change_workflow requires change and rollback request objects.",
-                stdout={"error": "change_and_rollback_required"},
-                stderr="change_and_rollback_required",
-                command=("web-traffic", "state-change-workflow", ""),
-                request_arguments=arguments,
-            )
-        if readback is not None and not isinstance(readback, dict):
-            return self._synthetic_result(
-                tool_id="http_state_change_workflow",
-                status="invalid_arguments",
-                summary="http_state_change_workflow readback must be a request object.",
-                stdout={"error": "readback_must_be_object"},
-                stderr="readback_must_be_object",
+                summary=(
+                    "http_state_change_workflow requires change, rollback and readback "
+                    "request objects; each may be direct or wrapped in arguments/request."
+                ),
+                stdout={"error": "change_rollback_and_readback_required"},
+                stderr="change_rollback_and_readback_required",
                 command=("web-traffic", "state-change-workflow", ""),
                 request_arguments=arguments,
             )
@@ -1696,9 +1717,7 @@ class _WebTrafficToolMixin:
         # transport success and every caller assertion on all three phases.
         change_result = self._call_http_replay(dict(change))
         rollback_result = self._call_http_replay(dict(rollback))
-        readback_result = (
-            self._call_http_replay(dict(readback)) if readback is not None else None
-        )
+        readback_result = self._call_http_replay(dict(readback))
 
         change_snapshot = _snapshot(change_result)
         rollback_snapshot = _snapshot(rollback_result)
@@ -1740,6 +1759,9 @@ class _WebTrafficToolMixin:
             "change": change_snapshot,
             "rollback": rollback_snapshot,
             "readback": readback_snapshot,
+            "change_transport_status": change_result.output.status,
+            "rollback_transport_status": rollback_result.output.status,
+            "readback_transport_status": readback_result.output.status,
             "rollback_attempted": True,
             "rollback_executed": rollback_executed,
             "rollback_verified": rollback_ok,

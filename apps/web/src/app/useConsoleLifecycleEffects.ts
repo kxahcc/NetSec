@@ -477,10 +477,13 @@ export function useConsoleLifecycleEffects({
   }, [runtimeWorkerPool]);
 
   useEffect(() => {
-    if (currentEngagementId && selectedHostRunId) {
+    const selectedRunBelongsToEngagement = hostRuns.some(
+      (run) => run.run_id === selectedHostRunId && run.engagement_id === currentEngagementId,
+    );
+    if (currentEngagementId && selectedHostRunId && selectedRunBelongsToEngagement) {
       void loadHostRunRecovery(currentEngagementId, selectedHostRunId);
     }
-  }, [currentEngagementId, selectedHostRunId]);
+  }, [currentEngagementId, hostRuns, selectedHostRunId]);
 
   useEffect(() => {
     if (!modelProvider) {

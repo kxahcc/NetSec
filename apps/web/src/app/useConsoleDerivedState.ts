@@ -4,7 +4,6 @@ import {
   DEFAULT_QUOTAS,
   artifactKindCounts,
   evidenceStageCounts,
-  hostStageProgressSummary,
   isDirectHostAsset,
   objectValue,
 } from "../app-support";
@@ -20,7 +19,7 @@ import type {
   HostRunEvidenceSyncResponse,
   HostRunRecoveryResponse,
   HostRunRecord,
-  HostStageFrameworkStateResponse,
+  HostTargetLoopStateResponse,
   MCPConnectorConfigResponse,
   ModelAgentRole,
   ModelProviderStatus,
@@ -44,7 +43,7 @@ export function useConsoleDerivedState({
   modelProvider,
   hostRuns,
   selectedHostRunId,
-  hostStageState,
+  hostTargetLoopState,
   evidenceRefs,
   hostEvidenceSyncs,
   selectedHostEvidenceSyncId,
@@ -76,7 +75,7 @@ export function useConsoleDerivedState({
   modelProvider: ModelProviderStatus | null;
   hostRuns: HostRunRecord[];
   selectedHostRunId: string;
-  hostStageState: HostStageFrameworkStateResponse | null;
+  hostTargetLoopState: HostTargetLoopStateResponse | null;
   evidenceRefs: EvidenceReference[];
   hostEvidenceSyncs: HostRunEvidenceSyncListResponse["syncs"];
   selectedHostEvidenceSyncId: string;
@@ -133,8 +132,14 @@ export function useConsoleDerivedState({
     [hostRuns, selectedHostRunId],
   );
   const selectedHostActionGateIds = useMemo(
-    () => hostStageState?.state?.pending_gate_ids || [],
-    [hostStageState],
+    () => {
+      const gate = objectValue(hostTargetLoopState?.state?.pending_gate) || {};
+      const gateId = String(
+        gate.action_request_id || gate.interrupt_id || gate.gate_type || "",
+      ).trim();
+      return gateId ? [gateId] : [];
+    },
+    [hostTargetLoopState],
   );
   const evidenceCounts = useMemo(() => evidenceStageCounts(evidenceRefs), [evidenceRefs]);
   const latestHostEvidenceSync = useMemo(() => hostEvidenceSyncs[0] || null, [hostEvidenceSyncs]);
@@ -240,10 +245,6 @@ export function useConsoleDerivedState({
     () => (selectedRuntimeTask ? objectValue(selectedRuntimeTask.metadata) : null),
     [selectedRuntimeTask],
   );
-  const selectedRuntimeTaskHostProgress = useMemo(
-    () => hostStageProgressSummary(selectedRuntimeTaskMetadata),
-    [selectedRuntimeTaskMetadata],
-  );
   const selectedMemoryItem = useMemo(
     () =>
       conversationMemory?.items?.find((item) => item.memory_id === selectedMemoryId) ||
@@ -287,7 +288,6 @@ export function useConsoleDerivedState({
     selectedRuntimeSession,
     selectedRuntimeSessionTaskId,
     selectedRuntimeTaskMetadata,
-    selectedRuntimeTaskHostProgress,
     selectedMemoryItem,
   };
 }

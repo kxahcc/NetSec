@@ -9,6 +9,7 @@ from agent.llm.base import LLMResult, extract_message_and_tool_calls, post_json
 class OllamaProvider:
     def __init__(self, config: LLMConfig) -> None:
         self.config = config
+        self.supports_json_object = True
 
     def chat(
         self,
@@ -16,6 +17,7 @@ class OllamaProvider:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
         tool_choice: str = "auto",
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResult:
         payload: dict[str, Any] = {
             "model": self.config.model,
@@ -27,6 +29,8 @@ class OllamaProvider:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
+        if response_format and str(response_format.get("type") or "") == "json_object":
+            payload["format"] = "json"
 
         url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
         raw = post_json(url, payload, headers={"Content-Type": "application/json", "Accept": "application/json"})

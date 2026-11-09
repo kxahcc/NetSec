@@ -9,7 +9,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
 
-from netsec_agent_framework.host_stage_graph import (  # noqa: E402
+from netsec_agent_framework.legacy_host_stage_graph import (  # noqa: E402
     _route_after_web_channel_review,
 )
 from netsec_control_plane.app_helpers import _host_stage_attack_channels  # noqa: E402

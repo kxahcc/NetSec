@@ -15,6 +15,7 @@ Two pins, each of which fails without its fix:
 from __future__ import annotations
 
 import netsec_control_plane.app as app_module
+from types import SimpleNamespace
 
 
 class _Event:
@@ -82,12 +83,100 @@ def test_a_new_event_re_opens_the_gate(monkeypatch) -> None:
     assert len(rebuilds) == 2, "a new event did not re-open the gate"
 
 
+def test_automatic_report_refresh_never_downgrades_a_model_report() -> None:
+    def report(*, risk: str, candidates: int, confirmed: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            executive_summary="factual summary",
+            sections=(
+                SimpleNamespace(
+                    section_id="summary",
+                    items=(
+                        {
+                            "highest_risk_level": risk,
+                            "candidate_finding_count": candidates,
+                            "confirmed_finding_count": confirmed,
+                        },
+                    ),
+                ),
+                SimpleNamespace(section_id="host_validation", items=(1,) * confirmed),
+                SimpleNamespace(section_id="web_findings", items=()),
+            ),
+        )
+
+    prior = report(risk="critical", candidates=9, confirmed=6)
+    live = report(risk="none", candidates=6, confirmed=0)
+
+    assert app_module._report_material_regresses(prior, live) is True
+    assert app_module._report_material_regresses(live, prior) is False
+
+
 class _Empty:
     missions: tuple[object, ...] = ()
 
 
+class _MissionReports:
+    missions = (
+        SimpleNamespace(
+            mission_id="mission-1",
+            primary_conversation_id="conversation-1",
+            report_status="draft",
+        ),
+    )
+
+
 class _NoRevisions:
     revisions: tuple[object, ...] = ()
+
+
+def test_project_draft_waits_for_terminal_host_evidence_sync(monkeypatch) -> None:
+    engagement = "eng-host-sync-gate"
+    store = _Store([_Event("ev_1", "host_run.running")])
+    runtime = _Runtime(store)
+    runtime.active_model_config_store = object()
+    runtime.active_settings = object()
+    live_metrics = {
+        "host_run_count": 1,
+        "terminal_host_run_count": 0,
+        "host_evidence_sync_count": 0,
+    }
+    drafts: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        app_module,
+        "current_mission_projection",
+        lambda *a, **k: _MissionReports(),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_report_lifecycle_projection",
+        lambda *a, **k: _NoRevisions(),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "current_engagement_report",
+        lambda *a, **k: SimpleNamespace(metrics=dict(live_metrics)),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_create_persisted_report_draft",
+        lambda report, **kwargs: drafts.append(kwargs),
+    )
+    app_module._report_draft_watermarks.pop(engagement, None)
+
+    app_module._maybe_auto_report_drafts(engagement, runtime=runtime)
+
+    assert drafts == []
+    assert engagement not in app_module._report_draft_watermarks
+
+    live_metrics.update(terminal_host_run_count=1, host_evidence_sync_count=0)
+    app_module._maybe_auto_report_drafts(engagement, runtime=runtime)
+    assert drafts == []
+
+    store.events.append(_Event("ev_2", "host_run.evidence_synced"))
+    live_metrics["host_evidence_sync_count"] = 1
+    app_module._maybe_auto_report_drafts(engagement, runtime=runtime)
+
+    assert len(drafts) == 1
+    assert app_module._report_draft_watermarks[engagement] == "ev_2"
 
 
 def _stub_maintenance(monkeypatch, rebuilds: list[str]) -> None:

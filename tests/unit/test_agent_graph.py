@@ -14,7 +14,7 @@ from netsec_control_plane.agent_runtime import (
     AgentRuntimeTask,
     AgentRuntimeTaskClaimRequest,
     AgentRuntimeTaskLeaseRequest,
-    MAX_HOST_STAGE_NODE_LEASES,
+    MAX_TARGET_PHASE_LEASES,
     claimable_task_from_snapshot,
     task_with_lease,
 )
@@ -525,14 +525,16 @@ def test_exhausted_contract_repair_is_not_claimable() -> None:
     assert claimed.task_id == "task.repair"
 
 
-def test_host_stage_node_lease_budget_is_persistent_and_blocks_reclaim() -> None:
+def test_target_phase_lease_budget_is_persistent_and_blocks_reclaim() -> None:
     task = _runtime_task(
         task_id="task.host-run",
         status="ready",
         metadata={
             "execution_owner": "agent_worker",
-            "host_stage_run_agent": True,
-            "host_stage_node": "l4_control_validation",
+            "target_agent_task": True,
+            "host_target_loop": True,
+            "agent_loop": "host_target_session_v1",
+            "target_phase": "l4_control_validation",
         },
     )
     lease_request = AgentRuntimeTaskLeaseRequest(
@@ -542,7 +544,7 @@ def test_host_stage_node_lease_budget_is_persistent_and_blocks_reclaim() -> None
         actor_id="test",
         note="lease budget test",
     )
-    for _ in range(MAX_HOST_STAGE_NODE_LEASES):
+    for _ in range(MAX_TARGET_PHASE_LEASES):
         task = task_with_lease(task, lease_request)
         task = task.model_copy(
             update={
@@ -555,8 +557,8 @@ def test_host_stage_node_lease_budget_is_persistent_and_blocks_reclaim() -> None
             }
         )
 
-    assert task.metadata["host_stage_node_lease_counts"] == {
-        "l4_control_validation": MAX_HOST_STAGE_NODE_LEASES
+    assert task.metadata["target_phase_lease_counts"] == {
+        "l4_control_validation": MAX_TARGET_PHASE_LEASES
     }
 
     claim = AgentRuntimeTaskClaimRequest(

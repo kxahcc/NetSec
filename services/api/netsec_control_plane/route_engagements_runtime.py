@@ -44,6 +44,7 @@ from .agent_runtime import (
     task_from_retry_request,
     sweep_expired_task_leases,
 )
+from .agent_task_contract import is_target_agent_task, target_task_phase
 from .agent_conversations import (
     AgentRuntimeSessionArchiveResponse,
 )
@@ -66,7 +67,7 @@ from .evidence_replay import (
     evidence_records_from_envelope,
 )
 from .engagement_lifecycle import engagement_cancelled
-from .execution_authority import TaskBoardExecutionAuthority
+from .execution_authority import AgentExecutionAuthority
 from .event_emitter import emit_control_plane_event
 from .payload_generator import (
     auto_learn_payload_candidates,
@@ -384,7 +385,7 @@ def register_engagement_agent_runtime_routes(
                 "host_run_cancelled: worker writes are closed for this Host run"
             )
 
-    execution_authority = TaskBoardExecutionAuthority(
+    execution_authority = AgentExecutionAuthority(
         store=active_store,
         snapshot_provider=current_engagement_agent_runtime,
         claim_lock=lambda engagement_id: _engagement_claim_lock(
@@ -1247,7 +1248,7 @@ def register_engagement_agent_runtime_routes(
         record_event: bool,
     ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
         task = _runtime_task_by_id(engagement_id, task_id)
-        if task.metadata.get("host_stage_run_agent"):
+        if is_target_agent_task(task):
             # The persistent run-agent changes node identity on the same task
             # id. A stale runtime snapshot must not hand the worker the prior
             # node's contract and tool catalog.
@@ -2026,11 +2027,7 @@ def register_engagement_agent_runtime_routes(
                 payload={
                     "schema_version": "netsec.agent_runtime_eval_report/1",
                     "task_id": task_id,
-                    "node_id": str(
-                        (task.metadata.get("host_stage_node") if isinstance(task.metadata, dict) else "")
-                        or task.worker_kind
-                        or ""
-                    ),
+                    "node_id": str(target_task_phase(task) or task.worker_kind or ""),
                     "worker_kind": task.worker_kind,
                     "turn_id": turn_id,
                     "verdict": str(eval_report.get("verdict") or "unproven").strip().lower(),
@@ -2077,7 +2074,7 @@ def register_engagement_agent_runtime_routes(
                 derived_refs,
             )
             if (
-                str(task.metadata.get("host_stage_node") or "") == "host_report_recovery"
+                target_task_phase(task) == "host_report_recovery"
                 and projected_report["status"] == "completed"
             ):
                 # The persisted draft is created only after the Host run reaches
@@ -2397,7 +2394,7 @@ def register_engagement_agent_runtime_routes(
             "task_id": task_id,
             "worker_kind": task.worker_kind,
             "agent_role": task.agent_role,
-            "node_id": str(task_metadata.get("host_stage_node") or task.worker_kind or ""),
+            "node_id": str(target_task_phase(task_metadata) or task.worker_kind or ""),
             "status": task.status,
             "objective": task.objective,
             "steps": [

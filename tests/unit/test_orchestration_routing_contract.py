@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HOST_GRAPH = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "host_stage_graph.py"
+HOST_GRAPH = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "legacy_host_stage_graph.py"
 BRIDGE = ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py"
 SEMANTICS = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "graph_semantics.py"
 GLOBAL_GRAPH = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "langgraph_backend.py"

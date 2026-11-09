@@ -14,9 +14,7 @@ import type {
   EngagementKnowledgeOnlineSearchResponse,
   HostRunEvidenceSyncResponse,
   HostRunRecoveryResponse,
-  HostStageFrameworkStateResponse,
-  HostStageMaterializeResponse,
-  HostStageRunResponse,
+  HostTargetLoopStateResponse,
   KnowledgeSearchHit,
   MCPConnectorProbeResponse,
   ModelProviderCheckResponse,
@@ -51,9 +49,7 @@ export function useConsoleEphemeralState() {
   const [proposalEvaluation, setProposalEvaluation] = useState<AgentProposalEvaluationResponse | null>(null);
   const [selectedHostEvidenceSyncDetail, setSelectedHostEvidenceSyncDetail] = useState<HostRunEvidenceSyncResponse | null>(null);
   const [hostRunRecovery, setHostRunRecovery] = useState<HostRunRecoveryResponse | null>(null);
-  const [hostStageState, setHostStageState] = useState<HostStageFrameworkStateResponse | null>(null);
-  const [lastHostStageMaterialize, setLastHostStageMaterialize] = useState<HostStageMaterializeResponse | null>(null);
-  const [lastHostStageRun, setLastHostStageRun] = useState<HostStageRunResponse | null>(null);
+  const [hostTargetLoopState, setHostTargetLoopState] = useState<HostTargetLoopStateResponse | null>(null);
   const [lastRuntimeTaskExecutionEnvelope, setLastRuntimeTaskExecutionEnvelope] = useState<AgentRuntimeTaskExecutionEnvelopeResponse | null>(null);
   const [lastRuntimeTaskToolLoop, setLastRuntimeTaskToolLoop] = useState<AgentToolLoopHistoryResponse | null>(null);
   const [agentActionRetryPreview, setAgentActionRetryPreview] = useState<AgentActionRetryPreviewResponse | null>(null);
@@ -76,9 +72,7 @@ export function useConsoleEphemeralState() {
     setProposalEvaluation(null);
     setSelectedHostEvidenceSyncDetail(null);
     setHostRunRecovery(null);
-    setHostStageState(null);
-    setLastHostStageMaterialize(null);
-    setLastHostStageRun(null);
+    setHostTargetLoopState(null);
     setLastRuntimeTaskExecutionEnvelope(null);
     setLastRuntimeTaskToolLoop(null);
     setAgentActionRetryPreview(null);
@@ -120,12 +114,8 @@ export function useConsoleEphemeralState() {
     setSelectedHostEvidenceSyncDetail,
     hostRunRecovery,
     setHostRunRecovery,
-    hostStageState,
-    setHostStageState,
-    lastHostStageMaterialize,
-    setLastHostStageMaterialize,
-    lastHostStageRun,
-    setLastHostStageRun,
+    hostTargetLoopState,
+    setHostTargetLoopState,
     lastRuntimeTaskExecutionEnvelope,
     setLastRuntimeTaskExecutionEnvelope,
     lastRuntimeTaskToolLoop,

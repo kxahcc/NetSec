@@ -654,6 +654,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           recoveryNotice: ctx.recoveryNotice,
           runAction,
         }}
+        coverageGaps={ctx.hostTargetLoopState?.state?.coverage_gaps || {}}
       />
     ),
     reports: (

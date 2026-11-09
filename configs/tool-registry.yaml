@@ -343,8 +343,9 @@ tools:
         required: true
       readback:
         type: object
-        description: Optional HTTP request that proves the restored state.
+        description: HTTP request that proves the restored state; required for durable changes.
         additionalProperties: true
+        required: true
       timeout_seconds: optional_integer
       reason: optional_string
     output_parser: http_response_summary

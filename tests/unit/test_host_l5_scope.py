@@ -44,14 +44,14 @@ def test_l5_requirement_uses_structural_lane_flags_not_labels() -> None:
     ]
 
 
-def test_l5_falls_back_to_the_class_lane_when_the_flag_is_absent() -> None:
+def test_l5_does_not_infer_depth_from_a_class_label_when_the_flag_is_absent() -> None:
     channels = (
         {"channel_id": "candidate:sqli", "category": "sqli"},
         {"channel_id": "candidate:cmdi", "category": "command_injection"},
         {"channel_id": "candidate:auth", "category": "auth"},
     )
 
-    assert _host_stage_workbench_impact_channels(channels) == ["candidate:cmdi"]
+    assert _host_stage_workbench_impact_channels(channels) == []
 
 
 def test_l4_requirement_is_separate_from_l5_requirement() -> None:

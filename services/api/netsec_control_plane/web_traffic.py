@@ -633,7 +633,12 @@ def url_allowed_by_scope(
         root_text = root.strip()
         if not root_text:
             continue
-        if "/" in root_text:
+        # A full URL contains slashes for its path, so it must be classified
+        # before the CIDR form.  The previous order sent every URL root through
+        # ip_network(), failed, and skipped it entirely.
+        if "://" in root_text:
+            root_text = urllib.parse.urlparse(root_text).hostname or root_text
+        elif "/" in root_text:
             try:
                 network = ipaddress.ip_network(root_text, strict=False)
                 address = ipaddress.ip_address(host)
@@ -642,8 +647,6 @@ def url_allowed_by_scope(
             if address in network:
                 return True
             continue
-        if "://" in root_text:
-            root_text = urllib.parse.urlparse(root_text).hostname or root_text
         root_hosts.append(root_text.lower().strip("."))
     return any(host == root_host or host.endswith("." + root_host) for root_host in root_hosts if root_host)
 

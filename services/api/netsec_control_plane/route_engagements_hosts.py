@@ -44,6 +44,7 @@ from .app_helpers import (
     _host_run_capability_probe_pass,
     _host_stage_attack_channels,
     _require_configured_model_role,
+    _stable_task_id,
     run_endpoint_coverage_closure,
 )
 from .app_models import (
@@ -431,7 +432,7 @@ def register_engagement_host_routes(
                 "cancelled": "record_host_target_cancellation",
                 "budget_exhausted": "record_host_target_budget_stop",
             }[node_id]
-        task_id = f"host_stage.{engagement_id}.{run_id}.run_agent"
+        task_id = _stable_task_id("host_target", engagement_id, run_id, "run_agent")
         emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",

@@ -29,7 +29,7 @@ for candidate in (ROOT / "services" / "api", ROOT / "services" / "agent-framewor
     if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
 
-from netsec_agent_framework.host_stage_graph import HostPentestStageState  # noqa: E402
+from netsec_agent_framework.legacy_host_stage_graph import HostPentestStageState  # noqa: E402
 from netsec_control_plane.app import (  # noqa: E402
     _host_stage_recorded_evidence_ids,
     _host_stage_runtime_task_specs,

@@ -172,6 +172,9 @@ class HostTargetSessionProjection(BaseModel):
     discovered_endpoint_count: int = 0
     visited_endpoint_count: int = 0
     unvisited_endpoint_count: int = 0
+    unresolved_coverage_requirement_count: int = 0
+    unresolved_surface_review_count: int = 0
+    uncovered_candidate_input_count: int = 0
     unresolved_durable_mutation_count: int = 0
     settlement_complete: bool = False
     settlement_debt_count: int = 0
@@ -317,6 +320,15 @@ def build_host_target_session_projection(
         unvisited_endpoint_count=int(
             coverage.get("unvisited_endpoint_count")
             or max(0, discovered_endpoint_count - visited_endpoint_count)
+        ),
+        unresolved_coverage_requirement_count=int(
+            settlement["counts"].get("unresolved_coverage_requirements") or 0
+        ),
+        unresolved_surface_review_count=int(
+            settlement["counts"].get("unresolved_surface_reviews") or 0
+        ),
+        uncovered_candidate_input_count=int(
+            settlement["counts"].get("uncovered_candidate_inputs") or 0
         ),
         unresolved_durable_mutation_count=int(
             settlement["counts"].get("unresolved_durable_mutations") or 0

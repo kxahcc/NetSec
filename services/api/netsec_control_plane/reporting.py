@@ -4841,6 +4841,7 @@ def _process_timeline_section(
         payload = event.payload if isinstance(event.payload, dict) else {}
         node = str(
             payload.get("entrypoint")
+            or payload.get("target_phase")
             or payload.get("host_stage_node")
             or payload.get("current_phase")
             or event_stage.get(event.event_type)

@@ -43,6 +43,10 @@ class FallbackLLMProvider:
         self.routes = tuple(routes)
         self.health_registry = health_registry
         self.config = getattr(routes[0].provider, "config", None)
+        self.supports_json_object = all(
+            bool(getattr(route.provider, "supports_json_object", False))
+            for route in routes
+        )
         self.last_route_metadata: dict[str, Any] = {}
 
     def chat(
@@ -51,6 +55,7 @@ class FallbackLLMProvider:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
         tool_choice: str = "auto",
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResult:
         failures: list[dict[str, Any]] = []
         last_error: Exception | None = None
@@ -73,12 +78,15 @@ class FallbackLLMProvider:
                 continue
             try:
                 started = time.monotonic()
-                result = route.provider.chat(
-                    messages=messages,
-                    tools=tools,
-                    temperature=temperature,
-                    tool_choice=tool_choice,
-                )
+                chat_arguments: dict[str, Any] = {
+                    "messages": messages,
+                    "tools": tools,
+                    "temperature": temperature,
+                    "tool_choice": tool_choice,
+                }
+                if response_format is not None:
+                    chat_arguments["response_format"] = response_format
+                result = route.provider.chat(**chat_arguments)
                 if self.health_registry is not None:
                     self.health_registry.record_result(
                         route.label,

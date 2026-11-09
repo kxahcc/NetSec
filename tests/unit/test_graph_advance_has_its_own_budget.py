@@ -152,7 +152,6 @@ def test_a_stopped_pool_never_reaches_the_advance_and_a_driving_pool_does() -> N
         daemon._watch_undrivable_closure_tasks = lambda *a, **k: None
         daemon._kick_off_unstarted_pool_graph = lambda *a, **k: None
         daemon._continue_authoritative_graphs = lambda *a, **k: calls.append("authoritative")
-        daemon._continue_idle_host_graph = lambda *a, **k: calls.append("host")
         daemon._continue_idle_global_graph = lambda *a, **k: calls.append("global")
         daemon._process_engagement_once(
             client,
@@ -192,7 +191,6 @@ def test_graph_kickoff_is_scheduled_without_blocking_claims(
     monkeypatch.setattr(daemon, "_watch_unclaimed_ready_tasks", lambda *a, **k: None)
     monkeypatch.setattr(daemon, "_watch_undrivable_closure_tasks", lambda *a, **k: None)
     monkeypatch.setattr(daemon, "_continue_authoritative_graphs", lambda *a, **k: None)
-    monkeypatch.setattr(daemon, "_continue_idle_host_graph", lambda *a, **k: None)
     monkeypatch.setattr(daemon, "_continue_idle_global_graph", lambda *a, **k: None)
 
     daemon._process_engagement_once(
@@ -248,8 +246,7 @@ def test_an_advance_reports_what_it_cost() -> None:
         source="idle",
         elapsed_seconds=123.8,
         response={
-            "metrics": {"executed_node_count": 3},
-            "host_stage_materializations": [{"created_task_ids": ["t1", "t2"]}],
+            "metrics": {"executed_node_count": 3, "tasks_created": 2},
         },
     )
     assert daemon._advance_last_cost["eng-x"] == (123.8, 3, 2)

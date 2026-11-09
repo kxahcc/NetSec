@@ -1,4 +1,5 @@
 param(
+    [string]$BaseUrl = "http://127.0.0.1:18000",
     [string]$LabBase = "http://192.168.78.1:9100",
     [string]$LabUser = "admin",
     [string]$LabPassword = "password",
@@ -7,7 +8,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$base = "http://127.0.0.1:18000"
+$base = $BaseUrl.TrimEnd("/")
 
 function Fail($message) {
     Write-Host "DVWA PRECHECK FAIL: $message"
@@ -49,7 +50,7 @@ if ($probe.Content -notmatch 'name=["'']user_token["'']') {
 
 try {
     Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements" -ContentType "application/json" `
-        -Body (@{ engagement_id = $ScratchEngagement; root_domains = @("192.168.78.1") } | ConvertTo-Json) | Out-Null
+        -Body (@{ engagement_id = $ScratchEngagement; root_urls = @($LabBase.TrimEnd('/') + '/'); risk_mode = "open_mode" } | ConvertTo-Json) | Out-Null
     $ingested = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements/$ScratchEngagement/assets:ingest" `
         -ContentType "application/json" `
         -Body (@{ discoveries = @(@{ asset_type = "url"; value = "$LabBase/"; source_id = "preflight"; source_type = "operator_manual" }) } | ConvertTo-Json -Depth 4)

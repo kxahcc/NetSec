@@ -15,7 +15,7 @@ from netsec_control_plane.app_helpers import (  # noqa: E402
     _host_interrupt_action_request,
     _latest_completed_run_agent_next_action,
 )
-from netsec_agent_framework.host_stage_graph import HostPentestStageState  # noqa: E402
+from netsec_agent_framework.legacy_host_stage_graph import HostPentestStageState  # noqa: E402
 
 
 def _request() -> ActionRequest:

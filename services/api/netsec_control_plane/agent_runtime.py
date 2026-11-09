@@ -12,6 +12,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from netsec_v2_contracts import AgentEvent, resource_read_rule
 
+from .agent_task_contract import (
+    LEGACY_PHASE_MODEL_CALLS_KEY,
+    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
+    TARGET_PHASE_MODEL_CALLS_KEY,
+    TARGET_PHASE_UNCACHED_TOKENS_KEY,
+    is_target_agent_task,
+    is_legacy_host_stage_task,
+    phase_lease_counts,
+    phase_lease_counts_key,
+    target_task_phase,
+)
 from .mission_identity import graph_run_id_for, mission_id_for, runtime_conversation_id, stage1_mission_id
 
 
@@ -19,8 +30,10 @@ _MISSING = object()
 _RUN_AGENT_USAGE_METADATA_KEYS = (
     "run_cumulative_llm_tokens",
     "run_cumulative_tool_calls",
-    "host_stage_node_model_call_count",
-    "host_stage_node_uncached_tokens",
+    TARGET_PHASE_MODEL_CALLS_KEY,
+    TARGET_PHASE_UNCACHED_TOKENS_KEY,
+    LEGACY_PHASE_MODEL_CALLS_KEY,
+    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
     "last_model_call_at",
     "tool_schema_hash",
 )
@@ -28,7 +41,7 @@ _RUN_AGENT_USAGE_METADATA_KEYS = (
 #: A Host node should not need a long chain of fresh leases to finish.  This cap
 #: is deliberately generous for legitimate retries, but stops a broken contract
 #: from rebuilding a 20k-token context dozens of times on the same node.
-MAX_HOST_STAGE_NODE_LEASES = 12
+MAX_TARGET_PHASE_LEASES = 12
 
 #: The step a derived task reports when the flow has no recommendation of its own.  It is a code
 #: the console phrases, not a platform-written sentence (ledger C.150 domain D1); the model gets
@@ -936,16 +949,12 @@ def task_with_lease(
         "lease_status": lease.status,
         "lease_note": request.note,
     }
-    if bool(task.metadata.get("host_stage_run_agent")):
-        node_id = str(task.metadata.get("host_stage_node") or "").strip()
+    if is_target_agent_task(task):
+        node_id = target_task_phase(task)
         if node_id:
-            lease_counts = (
-                dict(task.metadata.get("host_stage_node_lease_counts"))
-                if isinstance(task.metadata.get("host_stage_node_lease_counts"), dict)
-                else {}
-            )
+            lease_counts = phase_lease_counts(task)
             lease_counts[node_id] = int(lease_counts.get(node_id) or 0) + 1
-            metadata["host_stage_node_lease_counts"] = lease_counts
+            metadata[phase_lease_counts_key(task)] = lease_counts
     return task.model_copy(
         update={
             "status": task.status,
@@ -1257,6 +1266,9 @@ def claimable_task_from_snapshot(
     task_by_id = {task.task_id: task for task in snapshot.tasks}
     skipped: list[str] = []
     for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
+        if is_legacy_host_stage_task(task):
+            skipped.append(task.task_id)
+            continue
         if task.session_id in paused_session_ids or task.session_id in archived_session_ids:
             skipped.append(task.task_id)
             continue
@@ -1286,13 +1298,11 @@ def claimable_task_from_snapshot(
             skipped.append(task.task_id)
             continue
         if (
-            bool(task.metadata.get("host_stage_run_agent"))
+            is_target_agent_task(task)
             and int(
-                (task.metadata.get("host_stage_node_lease_counts") or {}).get(
-                    str(task.metadata.get("host_stage_node") or "")
-                )
+                phase_lease_counts(task).get(target_task_phase(task))
                 or 0
-            ) >= MAX_HOST_STAGE_NODE_LEASES
+            ) >= MAX_TARGET_PHASE_LEASES
         ):
             skipped.append(task.task_id)
             continue
@@ -1318,16 +1328,6 @@ def claimable_task_from_snapshot(
             skipped.append(task.task_id)
             continue
         if not _task_dependencies_satisfied(task, task_by_id):
-            skipped.append(task.task_id)
-            continue
-        if (
-            _host_stage_node_of(task) in _HOST_PROBE_NODES
-            and _web_branch_pending(snapshot)
-            and not bool(task.metadata.get("host_stage_run_agent"))
-        ):
-            # The web-branch ordering guard applies to individual node
-            # projections; the persistent run agent follows the LangGraph
-            # checkpoint, which already owns cross-branch ordering.
             skipped.append(task.task_id)
             continue
         if task.lease is not None and task.lease.status == "active":
@@ -1375,6 +1375,9 @@ def claimable_task_for_scheduler_tick(
             active_by_role[task.agent_role] = active_by_role.get(task.agent_role, 0) + 1
     skipped: list[str] = []
     for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
+        if is_legacy_host_stage_task(task):
+            skipped.append(task.task_id)
+            continue
         if task.session_id in paused_session_ids:
             skipped.append(task.task_id)
             continue
@@ -1390,13 +1393,11 @@ def claimable_task_for_scheduler_tick(
             skipped.append(task.task_id)
             continue
         if (
-            bool(task.metadata.get("host_stage_run_agent"))
+            is_target_agent_task(task)
             and int(
-                (task.metadata.get("host_stage_node_lease_counts") or {}).get(
-                    str(task.metadata.get("host_stage_node") or "")
-                )
+                phase_lease_counts(task).get(target_task_phase(task))
                 or 0
-            ) >= MAX_HOST_STAGE_NODE_LEASES
+            ) >= MAX_TARGET_PHASE_LEASES
         ):
             skipped.append(task.task_id)
             continue
@@ -1418,16 +1419,6 @@ def claimable_task_for_scheduler_tick(
             skipped.append(task.task_id)
             continue
         if not _task_dependencies_satisfied(task, task_by_id):
-            skipped.append(task.task_id)
-            continue
-        if (
-            _host_stage_node_of(task) in _HOST_PROBE_NODES
-            and _web_branch_pending(snapshot)
-            and not bool(task.metadata.get("host_stage_run_agent"))
-        ):
-            # The web-branch ordering guard applies to individual node
-            # projections; the persistent run agent follows the LangGraph
-            # checkpoint, which already owns cross-branch ordering.
             skipped.append(task.task_id)
             continue
         if task.lease is not None and task.lease.status == "active":
@@ -1459,48 +1450,6 @@ def claimable_task_for_scheduler_tick(
     return None, tuple(dict.fromkeys(skipped)), "no claimable runtime task matched scheduler policy"
 
 
-_WEB_BRANCH_NODES = frozenset(
-    {
-        "web_attack_channel_review",
-        "web_existence_validation",
-        "web_access_validation",
-    }
-)
-_HOST_PROBE_NODES = frozenset(
-    {
-        "l1_service_recheck",
-        "l2_hypothesis_generation",
-        "l3_safe_validation",
-    }
-)
-
-
-def _host_stage_node_of(task: AgentRuntimeTask) -> str:
-    metadata = task.metadata if isinstance(task.metadata, dict) else {}
-    return str(metadata.get("host_stage_node") or "")
-
-
-def _web_branch_pending(snapshot: AgentRuntimeSnapshot) -> bool:
-    """True when any Web-branch node is still uncompleted.
-
-    When a Web-branch node (channel review / existence / access) is ready or
-    running, Host-branch probe tasks must not claim the remaining worker
-    slots: otherwise the port-scan path starves the web-channel path and the
-    Web branch stalls for minutes.
-    """
-
-    for task in snapshot.tasks:
-        if _host_stage_node_of(task) in _WEB_BRANCH_NODES and task.status in {
-            "ready",
-            "running",
-            "waiting_agent",
-            "queued",
-            "leased",
-        }:
-            return True
-    return False
-
-
 def _task_dependencies_satisfied(
     task: AgentRuntimeTask,
     task_by_id: dict[str, AgentRuntimeTask],
@@ -1511,17 +1460,6 @@ def _task_dependencies_satisfied(
     retry successor as completion of that same logical prerequisite, while a
     fork remains an independent lineage and must not unblock the source path.
     """
-
-    # Host proof-loop tasks form a branching LangGraph. Their static
-    # dependencies describe possible lineage for the UI, not a conjunction of
-    # every branch that must execute. Once the authoritative graph explicitly
-    # releases one node, blockers and Human Gates remain enforced by the lease
-    # boundary, while optional unvisited branches must not keep it unclaimable.
-    if (
-        str(task.metadata.get("source") or "").strip() == "host_stage_langgraph_materializer"
-        and bool(task.metadata.get("graph_released"))
-    ):
-        return True
 
     for dependency_id in task.depends_on_task_ids:
         if not _task_or_retry_successor_completed(dependency_id, task_by_id, visited=set()):
@@ -1563,19 +1501,9 @@ def _task_or_retry_successor_completed(
 
 
 def _task_has_unresolved_langgraph_gate(task: AgentRuntimeTask) -> bool:
-    node_id = str(task.metadata.get("host_stage_node") or "").strip()
     gate_owned = bool(task.metadata.get("langgraph_gate_owned")) or bool(
         task.metadata.get("langgraph_gate_required")
     )
-    if not bool(task.metadata.get("host_stage_run_agent")):
-        # Node projections: gate nodes are owned by LangGraph unless the
-        # decision has already been consumed.
-        gate_owned = gate_owned or node_id in {
-            "host_high_risk_gate",
-            "l4_control_validation",
-            "l5_impact_validation",
-            "host_checkpoint_resume",
-        }
     # The persistent run agent's gate state is driven by the materializer
     # sync (waiting_user while a gate is pending, ready after approval), so a
     # node-name heuristic must not re-block it here.
@@ -2562,7 +2490,7 @@ def _reconcile_run_agent_usage_from_tool_loop_events(
             continue
         task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
         persistent_run_agent = bool(
-            task_metadata.get("host_stage_run_agent")
+            is_target_agent_task(task)
             or task_metadata.get("asm_depth_run_agent")
             or str(task_metadata.get("source") or "").strip().lower()
             == "agent_framework_service_handler"
@@ -2647,8 +2575,8 @@ def _apply_task_runtime_events(
             requested_status = str(update.get("status") or "")
             authoritative_rearm = (
                 str(event.payload.get("authority") or "")
-                == "control_plane_host_stage_sync"
-                and bool(current.metadata.get("host_stage_run_agent"))
+                in {"control_plane_host_stage_sync", "host_target_loop_materializer"}
+                and is_target_agent_task(current)
             )
             status = (
                 current.status

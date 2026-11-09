@@ -1,61 +1,3 @@
-export function hostNextActionTitle(
-  state: {
-    selectedHostRun: any;
-    hostStageState: any;
-    hostModelReady: boolean;
-    hasPendingGate: boolean;
-    proofLoopTasks: any[];
-  },
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
-): string {
-  if (!state.selectedHostRun) return L("generated.selectOrCreateAHostRun");
-  if (!state.hostModelReady) return L("generated.configureTheHostAgentModel");
-  if (!state.hostStageState) return L("generated.loadHostStageState");
-  if (state.selectedHostRun.status === "prepared") return L("generated.waitingForAgentRuntimeResume");
-  if (state.hasPendingGate) return L("generated.handleOperatorApproval");
-  if (!state.proofLoopTasks.length) return L("generated.materializeProofLoopTasks");
-  const status = String(state.hostStageState.state?.status || "").toLowerCase();
-  if (status === "completed" || status === "succeeded") return L("generated.reviewEvidenceAndReport");
-  if (["blocked", "deferred", "interrupted"].includes(status)) return L("generated.reviewBlockerAndRepair");
-  return L("generated.runTheHostAgent");
-}
-
-export function hostNextActionHint(
-  state: {
-    selectedHostRun: any;
-    hostStageState: any;
-    hostModelReady: boolean;
-    hasPendingGate: boolean;
-    currentNextAction: string;
-    proofLoopTasks: any[];
-  },
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
-): string {
-  if (!state.selectedHostRun) {
-    return L("generated.createAHostRunFromStage1AssetsOrSelectAPrepared");
-  }
-  if (!state.hostModelReady) {
-    return L("generated.youCanInspectHandoffEvidenceWithoutAModelButRealAgentExecution");
-  }
-  if (!state.hostStageState) {
-    return L("generated.reloadTheStageToLoadLanggraphProofLoopCheckpointsEvidenceAndPending");
-  }
-  if (state.selectedHostRun.status === "prepared") {
-    return L("generated.theHostMissionIsPreparedFromItsCheckpointAgentRuntimeWillContinue");
-  }
-  if (state.hasPendingGate) {
-    return L("generated.reviewTheRequestedActionTargetAndRiskBeforeApprovalRejectOrFork");
-  }
-  if (!state.proofLoopTasks.length) {
-    return L("generated.convertTheHostHandoffIntoRecoverableAndObservableProofLoopNodeTasks");
-  }
-  return compact(
-    state.currentNextAction ||
-      L("generated.letTheSupervisorContinueFromStateEvidenceKnowledgeSkillsAndToolObservations"),
-    210,
-  );
-}
-
 export function hostFailureSummary(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const raw = String(value || "").trim();
   const normalized = raw.toLowerCase();
@@ -339,4 +281,3 @@ export function streamLabel(
   };
   return labels[normalized] ? L(labels[normalized]) : normalized.replace(/[_-]/g, " ") || "-";
 }
-import { compact } from "../ui-format";

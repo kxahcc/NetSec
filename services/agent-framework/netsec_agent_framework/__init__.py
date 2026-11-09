@@ -2,24 +2,12 @@ from __future__ import annotations
 
 from .dependencies import detect_agent_framework_stack
 from .graph_spec import (
-    build_netsec_v2_migration_plan,
     canonical_graph_spec,
 )
 from .graph_semantics import MODEL_ROUTE_OUTCOMES
-from .host_stage_graph import (
-    HostPentestLangGraphState,
-    HostPentestStageState,
-    build_host_pentest_graph_spec,
-    compile_host_pentest_langgraph,
-    host_stage_state_to_langgraph_state,
-    host_stage_successor_node,
-    model_route_guidance,
-    model_route_non_overridable,
-    model_route_options,
-)
+from .host_target_loop import build_host_target_agent_loop_graph_spec
 from .models import (
     AgentFrameworkComponent,
-    AgentFrameworkMigrationPlan,
     AgentFrameworkStatus,
     AgentGraphEdge,
     AgentGraphNode,
@@ -126,7 +114,6 @@ from .mission import (
 
 __all__ = [
     "AgentFrameworkComponent",
-    "AgentFrameworkMigrationPlan",
     "AgentFrameworkStatus",
     "AgentGraphEdge",
     "AgentGraphNode",
@@ -179,15 +166,12 @@ __all__ = [
     "ToolRuntimeCallableGateway",
     "ExternalMCPToolGateway",
     "validate_tool_arguments",
-    "HostPentestLangGraphState",
-    "HostPentestStageState",
     "AgentFrameworkCheckpointPolicy",
     "AgentFrameworkHumanInterrupt",
     "AgentFrameworkStateLane",
     "NetSecAgentGlobalState",
     "canonical_graph_spec",
-    "build_host_pentest_graph_spec",
-    "build_netsec_v2_migration_plan",
+    "build_host_target_agent_loop_graph_spec",
     "build_default_langgraph_checkpointer",
     "default_checkpoint_policy",
     "default_human_interrupts",
@@ -208,11 +192,6 @@ __all__ = [
     "compact_agent_execution_envelope",
     "route_operator_intake",
     "global_state_to_langgraph_state",
-    "host_stage_state_to_langgraph_state",
-    "host_stage_successor_node",
-    "model_route_guidance",
-    "model_route_non_overridable",
-    "model_route_options",
     "langgraph_state_to_global_state",
     "run_netsec_v2_graph",
     "normalize_tool_gateway_result",

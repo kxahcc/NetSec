@@ -165,33 +165,6 @@ def test_cancelling_host_run_interrupts_and_releases_active_lease(monkeypatch) -
     assert release["reason"] == "operator cancelled Host run"
 
 
-def test_terminal_host_run_cannot_be_revived_by_run_agent_sync(monkeypatch) -> None:
-    class Store:
-        def get_host_run(self, engagement_id: str, run_id: str) -> SimpleNamespace:
-            return SimpleNamespace(status="cancelled")
-
-        def append_event(self, *args: object, **kwargs: object) -> AgentEvent:
-            raise AssertionError("terminal Host run must not append a run-agent update")
-
-    monkeypatch.setattr(
-        control_plane_app,
-        "_build_host_stage_framework_state",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("terminal Host run must not rebuild framework state")
-        ),
-    )
-
-    event = control_plane_app._sync_host_stage_run_agent_after_graph(
-        engagement_id="eng",
-        run_id="host-run",
-        actor_id="embedded_agent_worker",
-        active_model_config_store=None,
-        active_store=Store(),
-    )
-
-    assert event is None
-
-
 def test_late_worker_failure_report_rejection_preserves_cancelled_state() -> None:
     class Client:
         def get_json(self, path: str) -> dict[str, object]:

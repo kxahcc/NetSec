@@ -53,6 +53,7 @@ class RecordedReplayProvider:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
         tool_choice: str = "auto",
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResult:
         turn = self._next_matching_turn()
         available_tools = _available_tool_names(tools or [])

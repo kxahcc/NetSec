@@ -441,6 +441,73 @@ def test_host_resume_after_proof_handoff_does_not_reopen_proof_budget() -> None:
     assert saved["budget"]["settlement_mode"] is True
 
 
+def test_host_resume_resets_stale_contract_repair_generation() -> None:
+    terminal = HostTargetLoopState(
+        engagement_id="eng-r29-repair",
+        host_run_id="host-run-r29-repair",
+        target="http://target.test/",
+        turn_index=14,
+        terminal_status="budget_exhausted",
+        evidence_refs=["ev-keep"],
+        transcript=[
+            {"role": "assistant", "content": '{"decision":"execute_tools","tool_calls":[{"tool_id":"resource_read"}]}' },
+            {"role": "tool", "tool_call_id": "call-keep", "content": '{"status":"success"}' },
+            {
+                "role": "user",
+                "content": '{"kind":"host_target_contract_repair","error":"execute_tools requires at least one tool call"}',
+            },
+        ],
+        budget={
+            "tool_calls_used": 20,
+            "failure_reason": "contract_repair_loop_no_progress",
+            "exhausted_reason": "contract_repair_loop_no_progress",
+            "model_contract_failures": 2,
+            "consecutive_model_contract_failures": 3,
+            "model_contract_failure_signature": "execute_tools_without_calls",
+            "tool_action_contract_repair_attempts": 2,
+            "contract_repair_without_tools": True,
+            "contract_repair_ledger_fingerprint": "stale-ledger",
+            "contract_repair_cycles_without_ledger_progress": 3,
+            "coverage_disposition": "partial_after_contract_repair_no_ledger_progress",
+        },
+    )
+    saved: dict = {}
+    store = SimpleNamespace(
+        get_host_target_state=lambda _engagement, _run: terminal.model_dump(mode="json"),
+        save_host_target_state=lambda _engagement, _run, state: saved.update(state),
+    )
+
+    resumed = _reset_host_target_state_for_recovery(
+        engagement_id="eng-r29-repair",
+        record=SimpleNamespace(
+            run_id="host-run-r29-repair",
+            resume_checkpoint_id="checkpoint-repair",
+        ),
+        active_store=store,
+    )
+
+    assert resumed is not None
+    assert saved["terminal_status"] == ""
+    assert saved["evidence_refs"] == ["ev-keep"]
+    assert saved["transcript"][-1]["role"] == "tool"
+    assert saved["budget"]["tool_calls_used"] == 20
+    for key in (
+        "failure_reason",
+        "exhausted_reason",
+        "model_contract_failures",
+        "consecutive_model_contract_failures",
+        "model_contract_failure_signature",
+        "tool_action_contract_repair_attempts",
+        "contract_repair_without_tools",
+        "contract_repair_ledger_fingerprint",
+        "contract_repair_cycles_without_ledger_progress",
+        "coverage_disposition",
+    ):
+        assert key not in saved["budget"]
+    assert saved["context_metrics"][-1]["kind"] == "recovery_contract_repair_reset"
+    assert saved["context_metrics"][-1]["contract_repair_tail_removed"] == 1
+
+
 def test_host_resume_rearm_clears_stale_failure_blockers(monkeypatch) -> None:
     task = SimpleNamespace(
         task_id="task-host-run-agent",

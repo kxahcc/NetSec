@@ -78,16 +78,13 @@ export function useAgentFrameworkActions({
     })) as EngagementAgentGraphRunResponse;
     setLastAgentFrameworkRun(payload);
     setAgentFrameworkState(payload.state);
-    const hostStageSummary = payload.host_stage_materializations?.length
-      ? L("generated.hostStageBoardRunSTaskRefS", { value1: payload.host_stage_materializations.length, value2: countHostStageTaskRefs(
-            payload.host_stage_materializations,
-          ) })
-      : "";
     setAgentFrameworkNotice(
-      L("generated.productionGraph", { value3: compact(
+      L("generated.productionGraph", {
+        value3: compact(
           payload.graph_run.final_state.next_action,
           120,
-        ), value4: hostStageSummary }),
+        ),
+      }),
     );
     await refreshEngagement(engagementId, { silent: true });
   }
@@ -96,13 +93,4 @@ export function useAgentFrameworkActions({
     dryRunAgentFrameworkGraph,
     runAgentFrameworkGraph,
   };
-}
-
-function countHostStageTaskRefs(
-  materializations: EngagementAgentGraphRunResponse["host_stage_materializations"],
-) {
-  return (materializations || []).reduce(
-    (total, item) => total + item.created_task_ids.length + item.reused_task_ids.length,
-    0,
-  );
 }

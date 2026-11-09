@@ -105,6 +105,7 @@ class LiteLLMProvider:
 
     def __init__(self, config: LLMConfig) -> None:
         self.config = config
+        self.supports_json_object = True
 
     def chat(
         self,
@@ -112,6 +113,7 @@ class LiteLLMProvider:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
         tool_choice: str = "auto",
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResult:
         try:
             import litellm  # type: ignore[import-not-found]
@@ -139,6 +141,8 @@ class LiteLLMProvider:
         }
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
+        if response_format:
+            payload["response_format"] = dict(response_format)
         api_key = os.environ.get(self.config.auth_env) if self.config.auth_env else None
         if api_key:
             payload["api_key"] = api_key

@@ -53,17 +53,6 @@ export interface AgentFrameworkOverviewResponse {
   };
   graph: AgentGraphSpec;
   host_graph: AgentGraphSpec;
-  migration_plan: {
-    schema_version: string;
-    current_phase: string;
-    mandatory_direction: string;
-    keep_first_party: string[];
-    migrate_to_langgraph: string[];
-    migrate_to_langchain: string[];
-    host_stage_policy: string;
-    immediate_work_items: string[];
-    risks: string[];
-  };
 }
 
 export interface NetSecAgentGlobalState {
@@ -175,24 +164,12 @@ export interface EngagementAgentGraphRunHistoryResponse {
   metrics: Record<string, string | number | boolean>;
 }
 
-export interface HostStageMaterializationSummary {
-    schema_version: "netsec.host_stage_materialization/1";
-    run_id: string;
-    created_task_ids: string[];
-    reused_task_ids: string[];
-    agent_context_file: string;
-    host_stage_context_file: string;
-    agent_context_fingerprint: string;
-    node_task_count: number;
-}
-
 export interface EngagementAgentGraphRunResponse {
   schema_version: string;
   engagement_id: string;
   state: EngagementAgentFrameworkStateResponse;
   graph_run: AgentGraphRunResponse;
   event: AgentEvent;
-  host_stage_materializations: HostStageMaterializationSummary[];
 }
 
 export interface ConformanceCapability {

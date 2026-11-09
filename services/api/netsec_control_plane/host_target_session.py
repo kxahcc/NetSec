@@ -19,6 +19,7 @@ from netsec_v2_contracts import ContractViolation
 
 from .class_vocabulary import OBSERVATION_CATEGORIES, class_alias
 from .objective_scope import ObjectiveScope
+from .agent_task_contract import host_target_task_id
 
 
 HOST_TARGET_LOOP_EVENT_TYPES = {
@@ -591,9 +592,10 @@ def host_target_event_payload(
     if include_state:
         payload["state"] = state_document
     if node_id == "verify_claims":
-        payload["host_stage_node"] = "host_evidence_judge"
-        payload["task_id"] = (
-            f"host_stage.{state.engagement_id}.{state.host_run_id}.run_agent"
+        payload["target_phase"] = "verify"
+        payload["task_id"] = host_target_task_id(
+            state.engagement_id,
+            state.host_run_id,
         )
         payload["evidence_judgements"] = _host_judgement_rows(state)
     return payload

@@ -26,7 +26,7 @@ sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
 
 RUNTIME_PY = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_runtime.py"
-SETTINGS_TS = REPO_ROOT / "apps" / "web" / "src" / "features" / "settings" / "settings-support.ts"
+CONSOLE_ROLES_TS = REPO_ROOT / "apps" / "web" / "src" / "product" / "model-agent-roles.ts"
 RUNTIME_TS = REPO_ROOT / "apps" / "web" / "src" / "types" / "runtime.ts"
 CLI_PY = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "cli.py"
 
@@ -45,7 +45,7 @@ def _backend_roles() -> set[str]:
 
 
 def _console_roles() -> set[str]:
-    source = SETTINGS_TS.read_text(encoding="utf-8")
+    source = CONSOLE_ROLES_TS.read_text(encoding="utf-8")
     start = source.find("MODEL_AGENT_ROLES")
     assert start >= 0, "the console has no MODEL_AGENT_ROLES list"
     end = source.find("];", start)

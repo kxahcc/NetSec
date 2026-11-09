@@ -20,7 +20,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.host_stage_graph import build_host_pentest_graph_spec  # noqa: E402
+from netsec_agent_framework.legacy_host_stage_graph import build_host_pentest_graph_spec  # noqa: E402
 
 PRODUCER = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app_helpers.py"
 FUNCTION = "_host_stage_node_next_action"

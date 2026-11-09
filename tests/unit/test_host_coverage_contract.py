@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.host_coverage_contract import (  # noqa: E402
+    infer_mechanism_requirements,
+    proof_lane_contract,
+)
+
+
+def _classes(rows):
+    return {row["class"] for row in rows}
+
+
+def test_file_input_infers_upload_without_a_fixed_class_matrix() -> None:
+    rows = infer_mechanism_requirements(
+        (
+            {
+                "endpoint": "http://target.test/account",
+                "method": "POST",
+                "location": "multipart",
+                "name": "avatar",
+                "declared_type": "file",
+            },
+        )
+    )
+
+    assert _classes(rows) == {"file_upload"}
+    assert rows[0]["class_basis"] == "surface_semantics"
+    assert "readback" in rows[0]["evidence_shape"]
+
+
+def test_textarea_infers_xss_and_password_change_infers_csrf() -> None:
+    rows = infer_mechanism_requirements(
+        (
+            {
+                "endpoint": "http://target.test/guestbook",
+                "method": "POST",
+                "location": "body_form",
+                "name": "message",
+                "declared_type": "textarea",
+            },
+            {
+                "endpoint": "http://target.test/profile/password",
+                "method": "POST",
+                "location": "body_form",
+                "name": "password_new",
+                "declared_type": "password",
+            },
+        )
+    )
+
+    assert _classes(rows) == {"csrf", "xss"}
+
+
+def test_username_password_pair_infers_the_session_aware_auth_lane() -> None:
+    rows = infer_mechanism_requirements(
+        (
+            {
+                "endpoint": "http://target.test/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "username",
+                "declared_type": "text",
+            },
+            {
+                "endpoint": "http://target.test/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "password",
+                "declared_type": "password",
+            },
+        )
+    )
+
+    auth = next(row for row in rows if row["class"] == "auth")
+    assert auth["unit"]["name"] == "username"
+    assert "session-aware" in auth["why"]
+
+
+def test_path_redirect_sql_and_command_names_create_targeted_candidates() -> None:
+    rows = infer_mechanism_requirements(
+        (
+            {"endpoint": "http://target.test/show", "method": "GET", "location": "query", "name": "page"},
+            {"endpoint": "http://target.test/go", "method": "GET", "location": "query", "name": "next"},
+            {"endpoint": "http://target.test/items", "method": "GET", "location": "query", "name": "id"},
+            {"endpoint": "http://target.test/ping", "method": "POST", "location": "body_form", "name": "host"},
+        )
+    )
+
+    assert _classes(rows) == {
+        "path_traversal",
+        "open_redirect",
+        "ssrf",
+        "sqli",
+        "command_injection",
+    }
+
+
+def test_context_only_controls_do_not_create_mechanism_debt() -> None:
+    rows = infer_mechanism_requirements(
+        (
+            {
+                "endpoint": "http://target.test/form",
+                "method": "POST",
+                "location": "body_form",
+                "name": "csrf_token",
+                "declared_type": "hidden",
+                "is_token": True,
+            },
+            {
+                "endpoint": "http://target.test/form",
+                "method": "POST",
+                "location": "body_form",
+                "name": "submit",
+                "declared_type": "submit",
+            },
+        )
+    )
+
+    assert rows == []
+
+
+def test_semantics_cover_identity_template_ssrf_and_session_channels() -> None:
+    rows = infer_mechanism_requirements(
+        (
+            {
+                "endpoint": "http://target.test/account",
+                "method": "GET",
+                "location": "query",
+                "name": "account_id",
+            },
+            {
+                "endpoint": "http://target.test/render",
+                "method": "POST",
+                "location": "body_form",
+                "name": "template",
+            },
+            {
+                "endpoint": "http://target.test/fetch",
+                "method": "POST",
+                "location": "body_form",
+                "name": "callback",
+            },
+            {
+                "endpoint": "http://target.test/dashboard",
+                "method": "GET",
+                "location": "cookie",
+                "name": "session_id",
+            },
+        )
+    )
+
+    assert _classes(rows) == {
+        "access_control",
+        "path_traversal",
+        "ssti",
+        "open_redirect",
+        "ssrf",
+        "session_fixation",
+    }
+
+
+def test_xss_lane_requires_browser_execution_and_upload_requires_restoration() -> None:
+    xss = proof_lane_contract("stored_xss")
+    upload = proof_lane_contract("unrestricted_file_upload")
+
+    assert xss["class"] == "xss"
+    assert xss["browser_execution_required"] is True
+    assert "browser_verify" in xss["candidate_tools"]
+    assert upload["class"] == "file_upload"
+    assert upload["verified_change_readback_rollback_required"] is True
+    assert upload["candidate_tools"][0] == "http_state_change_workflow"
+
+
+def test_identity_and_session_lanes_name_their_effect_and_tools() -> None:
+    access = proof_lane_contract("access_control")
+    weak = proof_lane_contract("weak_session")
+
+    assert "differential" in access["evidence_shape"]
+    assert "http_replay_workflow" in access["candidate_tools"]
+    assert "accepted" in weak["evidence_shape"]
+    assert "browser_verify" in weak["candidate_tools"]

@@ -43,6 +43,18 @@ from netsec_web_intel_agent.web_surface import (
     is_actionable_web_candidate_finding,
     is_web_context_candidate_finding,
 )
+
+from .agent_task_contract import (
+    LEGACY_PHASE_MODEL_CALLS_KEY,
+    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
+    TARGET_PHASE_MODEL_CALLS_KEY,
+    TARGET_PHASE_UNCACHED_TOKENS_KEY,
+    is_target_agent_task,
+    phase_usage_key,
+    phase_usage_totals,
+    target_task_phase,
+    uses_target_task_contract,
+)
 from .claim_registry import (
     PROOF_CHANNEL_BINDING_KEYS,
     PROOF_OBJECT_KEYS,
@@ -362,8 +374,10 @@ MAX_HOST_STAGE_NODE_UNCACHED_TOKENS = 200_000
 _RUN_AGENT_USAGE_METADATA_KEYS = (
     "run_cumulative_llm_tokens",
     "run_cumulative_tool_calls",
-    "host_stage_node_model_call_count",
-    "host_stage_node_uncached_tokens",
+    TARGET_PHASE_MODEL_CALLS_KEY,
+    TARGET_PHASE_UNCACHED_TOKENS_KEY,
+    LEGACY_PHASE_MODEL_CALLS_KEY,
+    LEGACY_PHASE_UNCACHED_TOKENS_KEY,
     "last_model_call_at",
     "tool_schema_hash",
 )
@@ -391,7 +405,11 @@ def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
     if not isinstance(task, dict):
         return False
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    if metadata.get("host_stage_run_agent") or metadata.get("asm_depth_run_agent"):
+    if (
+        metadata.get("target_agent_task")
+        or metadata.get("host_stage_run_agent")
+        or metadata.get("asm_depth_run_agent")
+    ):
         return True
     return str(metadata.get("source") or "").strip().lower() == "agent_framework_service_handler"
 
@@ -460,26 +478,18 @@ def accumulate_run_agent_usage(
         merged["run_cumulative_tool_calls"] = (
             safe_int(task_metadata.get("run_cumulative_tool_calls"), default=0) + tool_call_count
         )
-    node_id = str(task_metadata.get("host_stage_node") or "").strip()
+    node_id = target_task_phase(task_metadata)
     if node_id and (model_call_count > 0 or uncached_tokens > 0):
-        call_counts = (
-            dict(task_metadata.get("host_stage_node_model_call_count"))
-            if isinstance(task_metadata.get("host_stage_node_model_call_count"), dict)
-            else {}
-        )
-        uncached_totals = (
-            dict(task_metadata.get("host_stage_node_uncached_tokens"))
-            if isinstance(task_metadata.get("host_stage_node_uncached_tokens"), dict)
-            else {}
-        )
+        call_counts = phase_usage_totals(task_metadata, "model_call_count")
+        uncached_totals = phase_usage_totals(task_metadata, "uncached_tokens")
         if model_call_count > 0 and not _is_bounded_contract_retry(metadata):
             call_counts[node_id] = safe_int(call_counts.get(node_id), default=0) + model_call_count
-            merged["host_stage_node_model_call_count"] = call_counts
+            merged[phase_usage_key(task_metadata, "model_call_count", for_write=True)] = call_counts
         if uncached_tokens > 0:
             uncached_totals[node_id] = (
                 safe_int(uncached_totals.get(node_id), default=0) + uncached_tokens
             )
-            merged["host_stage_node_uncached_tokens"] = uncached_totals
+            merged[phase_usage_key(task_metadata, "uncached_tokens", for_write=True)] = uncached_totals
     return merged
 
 
@@ -506,39 +516,34 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
     used_tools = safe_int(metadata.get("run_cumulative_tool_calls"), default=0)
     if per_claim_tools > 0 and used_tools >= per_claim_tools * RUN_AGENT_BUDGET_MULTIPLIER:
         return "run_tool_call_budget_exhausted"
-    node_id = str(metadata.get("host_stage_node") or "").strip()
+    node_id = target_task_phase(metadata)
     if node_id and not force_final_segment:
-        call_counts = (
-            metadata.get("host_stage_node_model_call_count")
-            if isinstance(metadata.get("host_stage_node_model_call_count"), dict)
-            else {}
+        budget_prefix = (
+            "target_phase" if uses_target_task_contract(task) else "host_stage_node"
         )
+        call_counts = phase_usage_totals(metadata, "model_call_count")
         recovery_baseline = safe_int(
             metadata.get("node_budget_recovery_baseline_call_count"),
             default=0,
         )
         explicit_node_recovery = (
             metadata.get("node_budget_recovery") is True
-            and str(metadata.get("host_stage_node") or "").strip() == node_id
+            and target_task_phase(metadata) == node_id
             and safe_int(call_counts.get(node_id), default=0)
             < recovery_baseline + 3
         )
-        uncached_totals = (
-            metadata.get("host_stage_node_uncached_tokens")
-            if isinstance(metadata.get("host_stage_node_uncached_tokens"), dict)
-            else {}
-        )
+        uncached_totals = phase_usage_totals(metadata, "uncached_tokens")
         if (
             not explicit_node_recovery
             and safe_int(call_counts.get(node_id), default=0) >= MAX_HOST_STAGE_NODE_MODEL_CALLS
         ):
-            return "host_stage_node_model_call_budget_exhausted"
+            return f"{budget_prefix}_model_call_budget_exhausted"
         if (
             not explicit_node_recovery
             and safe_int(uncached_totals.get(node_id), default=0)
             >= MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
         ):
-            return "host_stage_node_uncached_token_budget_exhausted"
+            return f"{budget_prefix}_uncached_token_budget_exhausted"
     return ""
 def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
     """Merge the profile token cap into the provider's per-run budget."""
@@ -2959,7 +2964,7 @@ def _direct_tool_names(
     )
 _NODE_BLOCKED_TOOL_PREFIXES = {key: tuple(values) for key, values in _TOOL_POLICY["node_blocked_tool_prefixes"].items()}
 def _node_blocked_tool_prefixes(task: dict[str, Any]) -> tuple[str, ...]:
-    node_id = str((task.get("metadata") or {}).get("host_stage_node") or "")
+    node_id = target_task_phase(task)
     return _NODE_BLOCKED_TOOL_PREFIXES.get(node_id, ())
 def _node_tool_discipline(task: dict[str, Any]) -> str:
     """Per-node tool discipline directive for Host Stage workers.
@@ -2969,7 +2974,7 @@ def _node_tool_discipline(task: dict[str, Any]) -> str:
     nodes to a handful of turns instead of long tool loops.
     """
 
-    node_id = str((task.get("metadata") or {}).get("host_stage_node") or "")
+    node_id = target_task_phase(task)
     disciplines = {
         "host_context_bootstrap": (
             "This node's deliverable is the bootstrap contract: load context, confirm the "
@@ -3058,7 +3063,7 @@ def _initial_messages_system(envelope: dict[str, Any], task: dict[str, Any]) -> 
     # Host Run 的 checkpoint/租约/滚动上下文，串行推进节点；节点任务只是
     # UI 投影。提示词必须把“编排者职责”显式交给模型，否则模型会把自己
     # 当成一次性节点执行者，遇到跨节点状态时过早收尾。
-    if bool((task.get("metadata") or {}).get("host_stage_run_agent")):
+    if is_target_agent_task(task):
         system = (
             system
             + "\n\n"
@@ -3279,7 +3284,7 @@ def _initial_messages_user_payload(
         "channel_journal": channel_journal_summary or {},
         **(
             {}
-            if bool((task.get("metadata") or {}).get("host_stage_run_agent"))
+            if is_target_agent_task(task)
             else {
                 "conversation_memory": _compact_memory_rows(
                     envelope.get("conversation_memory"),
@@ -4011,7 +4016,7 @@ def _initial_messages_parts_with_trim(
     # in the volatile tail. Tool intents duplicate the provider tool schema and
     # the channel journal duplicates the current-node transcript, so those two
     # remain excluded.
-    if bool((task.get("metadata") or {}).get("host_stage_run_agent")):
+    if is_target_agent_task(task):
         for key in ("tool_intents", "channel_journal"):
             user.pop(key, None)
     # Stable policy is identical for every worker of every role/node, so it is
@@ -10571,8 +10576,13 @@ def _stable_ref(prefix: str, envelope: dict[str, Any], task: dict[str, Any], nod
         return f"{namespace}:{prefix}:{digest}"
     return f"{prefix}:{digest}"
 def _agent_node_id(envelope: dict[str, Any], task: dict[str, Any]) -> str:
-    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    return str(envelope.get("node_id") or metadata.get("host_stage_node") or task.get("phase") or task.get("worker_kind") or "").strip()
+    return str(
+        envelope.get("node_id")
+        or target_task_phase(task)
+        or task.get("phase")
+        or task.get("worker_kind")
+        or ""
+    ).strip()
 def _dedupe_strings(values: Any) -> tuple[str, ...]:
     return dedupe_strings(_strings(values), as_tuple=True)
 def _parse_final_model_content(message: dict[str, Any]) -> dict[str, Any]:
@@ -10657,12 +10667,8 @@ def _contract_repair_tools_allowed(task_metadata: dict[str, Any]) -> bool:
     """
 
     if bool(task_metadata.get("node_budget_recovery")):
-        node_id = str(task_metadata.get("host_stage_node") or "")
-        call_counts = (
-            task_metadata.get("host_stage_node_model_call_count")
-            if isinstance(task_metadata.get("host_stage_node_model_call_count"), dict)
-            else {}
-        )
+        node_id = target_task_phase(task_metadata)
+        call_counts = phase_usage_totals(task_metadata, "model_call_count")
         baseline = safe_int(
             task_metadata.get("node_budget_recovery_baseline_call_count"), default=0
         )
@@ -11701,7 +11707,7 @@ def _recorded_replay_context(
         "agent_role": role,
         "worker_kind": str(task.get("worker_kind") or ""),
         "phase": str(task.get("phase") or envelope.get("node_phase") or ""),
-        "node_id": str(envelope.get("node_id") or metadata.get("host_stage_node") or task.get("worker_kind") or ""),
+        "node_id": str(envelope.get("node_id") or target_task_phase(metadata) or task.get("worker_kind") or ""),
         "node_title": str(envelope.get("node_title") or task.get("title") or ""),
         "target_asset_id": str(envelope.get("target_asset_id") or ",".join(str(item) for item in task.get("target_asset_ids") or ())),
         "target": json.dumps(target, ensure_ascii=False, default=str) if isinstance(target, (dict, list, tuple)) else str(target or ""),

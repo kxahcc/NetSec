@@ -429,7 +429,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
   agentFramework: () => requestJson("/agent-framework"),
-  agentFrameworkHostGraph: () => requestJson("/agent-framework/host-graph"),
+  agentFrameworkHostTargetGraph: () => requestJson("/agent-framework/host-target-graph"),
   channelJournal: (engagementId: string, missionId = "") =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal${
       missionId ? `?mission_id=${encodeURIComponent(missionId)}` : ""
@@ -1170,25 +1170,9 @@ export const api = {
       body: JSON.stringify(body),
     }),
   hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
-  hostStageFrameworkState: (engagementId: string, runId: string) =>
+  hostTargetLoopState: (engagementId: string, runId: string) =>
     requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/agent-framework/state`,
-    ),
-  materializeHostStageFrameworkTasks: (engagementId: string, runId: string, body: unknown) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/agent-framework:materialize`,
-      {
-        method: "POST",
-        body: JSON.stringify(body),
-      },
-    ),
-  runHostStageFramework: (engagementId: string, runId: string, body: unknown) =>
-    requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/agent-framework:run`,
-      {
-        method: "POST",
-        body: JSON.stringify(body),
-      },
+      `/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/target-loop/state`,
     ),
   previewHandoff: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/handoffs:preview`, {

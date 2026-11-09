@@ -1591,8 +1591,14 @@ def judge_node_judgements(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]
     """
 
     metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
-    node = str(metadata.get("host_stage_node") or body.get("host_stage_node") or "").strip().lower()
-    if node != "host_evidence_judge":
+    node = str(
+        metadata.get("target_phase")
+        or body.get("target_phase")
+        or metadata.get("host_stage_node")
+        or body.get("host_stage_node")
+        or ""
+    ).strip().lower()
+    if node not in {"verify", "host_evidence_judge"}:
         return ()
     rows: list[dict[str, Any]] = []
     for source in (body.get("channel_verdicts"), metadata.get("channel_verdicts")):
@@ -2026,7 +2032,10 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
         # It was already in the metadata; the ledger simply did not carry it.
         metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
         node_id = str(
-            metadata.get("host_stage_node")
+            metadata.get("target_phase")
+            or body.get("target_phase")
+            or payload.get("target_phase")
+            or metadata.get("host_stage_node")
             or body.get("host_stage_node")
             or payload.get("host_stage_node")
             or ""
