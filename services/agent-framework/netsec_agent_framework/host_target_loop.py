@@ -2790,6 +2790,11 @@ def _promote_evidence_backed_hypotheses(
             and payload.get("change_verified")
             and payload.get("readback_verified")
             and _workflow_cleanup_verified(payload)
+            and (
+                _upload_request_descriptor(arguments) is None
+                or "post_change_readback_verified" not in payload
+                or bool(payload.get("post_change_readback_verified"))
+            )
         ):
             change = arguments.get("change")
             change = dict(change) if isinstance(change, Mapping) else {}
@@ -3410,6 +3415,11 @@ def _record_typed_evidence_facts(
             and payload.get("change_verified")
             and payload.get("readback_verified")
             and _workflow_cleanup_verified(payload)
+            and (
+                _upload_request_descriptor(arguments) is None
+                or "post_change_readback_verified" not in payload
+                or bool(payload.get("post_change_readback_verified"))
+            )
         )
         if workflow_complete:
             change = arguments.get("change")

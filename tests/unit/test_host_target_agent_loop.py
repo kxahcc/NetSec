@@ -864,6 +864,7 @@ def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> N
             "change_verified": True,
             "readback_verified": True,
             "rollback_verified": True,
+            "post_change_readback_verified": False,
             "rollback_semantic_assertion_present": False,
             "readback_semantic_assertion_present": False,
         },
@@ -884,6 +885,7 @@ def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> N
                 **result,
                 "payload": {
                     **result["payload"],
+                    "post_change_readback_verified": True,
                     "rollback_semantic_assertion_present": True,
                 },
             },

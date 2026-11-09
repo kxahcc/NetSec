@@ -1688,6 +1688,9 @@ class _WebTrafficToolMixin:
         """
 
         change = _normalize_http_request_object(arguments.get("change"))
+        post_change_readback = _normalize_http_request_object(
+            arguments.get("post_change_readback")
+        )
         rollback = _normalize_http_request_object(arguments.get("rollback"))
         readback = _normalize_http_request_object(arguments.get("readback"))
         if not change or not rollback or not readback:
@@ -1784,18 +1787,30 @@ class _WebTrafficToolMixin:
 
         # A failed or timed-out change may still have reached the server.  Run the
         # compensation after every attempted change so safety does not depend on
-        # whether the first response was observable.  Success, however, requires
-        # transport success and every caller assertion on all three phases.
+        # whether the first response was observable.  Upload proof additionally
+        # needs a readback before compensation: after deletion, a 404 proves
+        # cleanup but can no longer prove that the uploaded artifact existed.
         change_result = _call_phase(change)
+        post_change_result = (
+            _call_phase(post_change_readback) if post_change_readback else None
+        )
         rollback_result = _call_phase(rollback)
         readback_result = _call_phase(readback)
 
         change_snapshot = _snapshot(change_result)
+        post_change_snapshot = (
+            _snapshot(post_change_result) if post_change_result is not None else None
+        )
         rollback_snapshot = _snapshot(rollback_result)
         readback_snapshot = (
             _snapshot(readback_result) if readback_result is not None else None
         )
         change_ok = _request_verified(change_result, change, change_snapshot)
+        post_change_ok = post_change_result is None or _request_verified(
+            post_change_result,
+            post_change_readback,
+            post_change_snapshot or {},
+        )
         rollback_ok = _request_verified(rollback_result, rollback, rollback_snapshot)
         readback_ok = readback_result is None or _request_verified(
             readback_result,
@@ -1808,6 +1823,14 @@ class _WebTrafficToolMixin:
             errors.append(
                 "change: "
                 + str(change_result.output.stderr or change_result.output.summary)
+            )
+        if not post_change_ok:
+            errors.append(
+                "post_change_readback: "
+                + str(
+                    post_change_result.output.stderr
+                    or post_change_result.output.summary
+                )
             )
         if not rollback_ok:
             errors.append(
@@ -1823,6 +1846,8 @@ class _WebTrafficToolMixin:
             stage = "rollback"
         elif not change_ok:
             stage = "change"
+        elif not post_change_ok:
+            stage = "post_change_readback"
         elif not readback_ok:
             stage = "readback"
         else:
@@ -1832,15 +1857,22 @@ class _WebTrafficToolMixin:
             "type": "http_state_change_workflow",
             "stage": stage,
             "change": change_snapshot,
+            "post_change_readback": post_change_snapshot,
             "rollback": rollback_snapshot,
             "readback": readback_snapshot,
             "change_transport_status": change_result.output.status,
+            "post_change_readback_transport_status": (
+                post_change_result.output.status
+                if post_change_result is not None
+                else ""
+            ),
             "rollback_transport_status": rollback_result.output.status,
             "readback_transport_status": readback_result.output.status,
             "rollback_attempted": True,
             "rollback_executed": rollback_executed,
             "rollback_verified": rollback_ok,
             "change_verified": change_ok,
+            "post_change_readback_verified": post_change_ok,
             "readback_verified": readback_ok,
             "change_semantic_assertion_present": bool(
                 change.get("assert_status")
@@ -1851,6 +1883,11 @@ class _WebTrafficToolMixin:
                 rollback.get("assert_status")
                 or rollback.get("assert_contains")
                 or rollback.get("assert_not_contains")
+            ),
+            "post_change_readback_semantic_assertion_present": bool(
+                post_change_readback.get("assert_status")
+                or post_change_readback.get("assert_contains")
+                or post_change_readback.get("assert_not_contains")
             ),
             "readback_semantic_assertion_present": bool(
                 readback.get("assert_status")
@@ -1867,6 +1904,7 @@ class _WebTrafficToolMixin:
                 }
                 for phase, request in (
                     ("change", change),
+                    ("post_change_readback", post_change_readback),
                     ("rollback", rollback),
                     ("readback", readback),
                 )

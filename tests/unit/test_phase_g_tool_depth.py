@@ -722,7 +722,7 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
         url = str(arguments.get("url") or "")
         if url.endswith("/upload"):
             status, body = 200, "UPLOAD_MARKER accepted"
-        elif url.endswith("/readback"):
+        elif url.endswith("/pre-readback"):
             status, body = 200, "UPLOAD_MARKER"
         else:
             status, body = 404, "Not Found"
@@ -750,13 +750,18 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
                 },
                 "assert_contains": ["UPLOAD_MARKER"],
             },
-            "readback": {
-                "url": "http://target.test/readback",
+            "post_change_readback": {
+                "url": "http://target.test/pre-readback",
                 "assert_status": 200,
                 "assert_contains": ["UPLOAD_MARKER"],
             },
             "rollback": {
                 "url": "http://target.test/cleanup",
+                "assert_status": 404,
+                "assert_not_contains": ["UPLOAD_MARKER"],
+            },
+            "readback": {
+                "url": "http://target.test/post-readback",
                 "assert_status": 404,
                 "assert_not_contains": ["UPLOAD_MARKER"],
             },
@@ -766,6 +771,7 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
     assert result.output.status == "success"
     payload = json.loads(result.output.stdout)
     assert payload["change_verified"] is True
+    assert payload["post_change_readback_verified"] is True
     assert payload["readback_verified"] is True
     assert payload["rollback_verified"] is True
     assert payload["rollback_semantic_assertion_present"] is True
@@ -773,6 +779,13 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
         "curl_http_probe",
         "curl_http_probe",
         "curl_http_probe",
+        "curl_http_probe",
+    ]
+    assert [arguments["url"] for _tool_id, arguments in calls] == [
+        "http://target.test/upload",
+        "http://target.test/pre-readback",
+        "http://target.test/cleanup",
+        "http://target.test/post-readback",
     ]
     assert calls[0][1]["multipart_file"]["filename"] == "probe.txt"
     assert "assert_contains" not in calls[0][1]
