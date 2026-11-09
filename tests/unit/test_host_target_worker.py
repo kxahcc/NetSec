@@ -24,6 +24,95 @@ from netsec_control_plane import agent_worker_runner  # noqa: E402
 from netsec_control_plane.host_target_session import _host_judgement_rows  # noqa: E402
 
 
+def test_text_protocol_tool_calls_become_executable_actions() -> None:
+    result = SimpleNamespace(
+        message={
+            "content": json.dumps(
+                {
+                    "decision": "execute_tools",
+                    "reason": "read the current target state",
+                    "tool_calls": [
+                        {
+                            "tool_id": "curl_http_probe",
+                            "arguments": {
+                                "url": "http://target.test/",
+                                "method": "GET",
+                            },
+                        }
+                    ],
+                }
+            )
+        },
+        tool_calls=(),
+        usage={"prompt_tokens": 10},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert decision["tool_calls"][0]["tool_id"] == "curl_http_probe"
+    assert decision["tool_calls"][0]["arguments"]["url"] == "http://target.test/"
+    assert decision["tool_calls"][0]["call_id"].startswith("host-call-")
+
+
+def test_text_protocol_function_call_alias_is_executable() -> None:
+    result = SimpleNamespace(
+        message={
+            "content": json.dumps(
+                {
+                    "actions": [
+                        {
+                            "function": {
+                                "name": "tool_search",
+                                "arguments": "{\"query\":\"command injection\"}",
+                            }
+                        }
+                    ]
+                }
+            )
+        },
+        tool_calls=(),
+        usage={},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert decision["tool_calls"][0]["tool_id"] == "tool_search"
+    assert decision["tool_calls"][0]["arguments"] == {
+        "query": "command injection"
+    }
+
+
+def test_recorded_session_is_attached_to_nested_http_workflow_requests() -> None:
+    arguments = {
+        "change": {
+            "url": "http://target.test/exec",
+            "method": "POST",
+            "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+        },
+        "rollback": {
+            "url": "http://target.test/exec",
+            "method": "GET",
+            "cookie": "explicit=1",
+        },
+    }
+
+    updated = host_target_worker._attach_cookie_header(
+        arguments,
+        "PHPSESSID=recorded; security=low",
+    )
+
+    assert updated["change"]["headers"]["Cookie"] == (
+        "PHPSESSID=recorded; security=low"
+    )
+    assert updated["rollback"]["cookie"] == "explicit=1"
+    assert "headers" not in updated["rollback"]
+    assert host_target_worker._tool_target_from_arguments(arguments) == (
+        "http://target.test/exec"
+    )
+
+
 def test_host_judgement_rows_use_canonical_observation_source() -> None:
     state = HostTargetLoopState(
         engagement_id="eng-source",

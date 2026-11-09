@@ -28,6 +28,10 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _tool_schema_fingerprint,
 )
 from netsec_control_plane.context_planner import _tool_preflight  # noqa: E402
+from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
+    _normalize_intruder_payloads,
+    _tool_schema_summary,
+)
 from netsec_control_plane.gate_timeout import (  # noqa: E402
     DEFAULT_GATE_AUTO_REJECT_SECONDS,
     DEFAULT_GATE_DEGRADE_SECONDS,
@@ -42,6 +46,32 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_intruder_payload_string_encodings_are_repaired_without_losing_bytes() -> None:
+    assert _normalize_intruder_payloads('["a", "b;id"]') == ["a", "b;id"]
+    assert _normalize_intruder_payloads("a\nb;id") == ["a", "b;id"]
+    assert _normalize_intruder_payloads("single;id") == ["single;id"]
+
+
+def test_tool_schema_summary_exposes_required_and_array_arguments() -> None:
+    summary = _tool_schema_summary(
+        {
+            "input_schema": {
+                "type": "object",
+                "required": ["url", "insertion_point", "payloads"],
+                "properties": {
+                    "url": {"type": "string"},
+                    "insertion_point": {"type": "string"},
+                    "payloads": {"type": "array"},
+                    "timeout_seconds": {"type": "integer"},
+                },
+            }
+        }
+    )
+
+    assert "required=insertion_point, payloads, url" in summary
+    assert "payloads*:array" in summary
 
 
 def test_target_shell_binary_routes_to_registered_tool() -> None:

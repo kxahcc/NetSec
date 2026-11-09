@@ -2231,6 +2231,17 @@ def _build_webshell_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     method = str(args.get("method") or "GET").upper()
     payload = str(args.get("payload") or "")
     command = ["curl", "-sS", "-i", "--max-time", "30", "-X", method, url]
+    headers = args.get("headers") or {}
+    if isinstance(headers, dict):
+        for key, value in headers.items():
+            command.extend(["-H", f"{key}: {value}"])
+    cookie = str(args.get("cookie") or "").strip()
+    if cookie:
+        command.extend(["-H", f"Cookie: {cookie}"])
+    cookie_jar = str(args.get("cookie_jar") or "").strip()
+    if cookie_jar:
+        _require_agent_cookie_jar_path(cookie_jar)
+        command.extend(["-b", cookie_jar])
     if payload:
         command.extend(["--data", payload])
     return CommandPlan(argv=command, display_argv=_redact_command_args(command, tool.policy))

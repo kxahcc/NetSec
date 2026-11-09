@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import hashlib
 import json
 import logging
@@ -11387,7 +11388,7 @@ def cache_operator_intake_plan(request: OperatorIntakeRequest, plan: OperatorInt
         ]
         for key in expired:
             operator_intake_plan_cache.pop(key, None)
-        while len(operator_intake_plan_cache) > 128:
+        while len(operator_intake_plan_cache) > 32:
             oldest = min(operator_intake_plan_cache, key=lambda key: operator_intake_plan_cache[key][0])
             operator_intake_plan_cache.pop(oldest, None)
 
@@ -11486,8 +11487,8 @@ def _runtime_task_light_by_id(engagement_id: str, task_id: str, *, active_model_
 
     def remember(value: AgentRuntimeTask) -> AgentRuntimeTask:
         _runtime_task_light_cache[cache_key] = (time.monotonic(), value)
-        if len(_runtime_task_light_cache) > 256:
-            for stale_key in list(_runtime_task_light_cache)[:128]:
+        if len(_runtime_task_light_cache) > 128:
+            for stale_key in list(_runtime_task_light_cache)[:64]:
                 _runtime_task_light_cache.pop(stale_key, None)
         return value
 
@@ -12136,6 +12137,8 @@ def _current_mission_projection(
     active_store,
     conversations_view_cache,
     missions_view_cache,
+    engagements_view_cache=None,
+    daemon_engagements_view_cache=None,
 ):
     engagement = active_store.get_engagement(engagement_id)
     assets = active_store.list_assets(engagement_id)
@@ -12182,6 +12185,10 @@ def _current_mission_projection(
     # immediately instead of lingering behind their TTL.
     conversations_view_cache.mark_stale()
     missions_view_cache.mark_stale()
+    if engagements_view_cache is not None:
+        engagements_view_cache.mark_stale()
+    if daemon_engagements_view_cache is not None:
+        daemon_engagements_view_cache.mark_stale()
     # Full ledger, not a fixed window: action requests, host-run gates and
     # missions created earlier than the last ~1000 events otherwise
     # silently vanish from the projection and cannot be decided/resumed
@@ -12209,13 +12216,22 @@ def _current_mission_projection(
         # the expensive projection cheap; callers that need raw events read
         # them from the store on the current request only.
         _mission_projection_cache[engagement_id] = (time.monotonic(), signature, projection)
-        if len(_mission_projection_cache) > 64:
-            for key in list(_mission_projection_cache)[:32]:
+        if len(_mission_projection_cache) > 16:
+            for key in list(_mission_projection_cache)[:8]:
                 _mission_projection_cache.pop(key, None)
     return projection, events if include_events else ()
 
 
-def current_mission_projection_with_events(engagement_id: str, *, active_model_config_store, active_store, conversations_view_cache, missions_view_cache):
+def current_mission_projection_with_events(
+    engagement_id: str,
+    *,
+    active_model_config_store,
+    active_store,
+    conversations_view_cache,
+    missions_view_cache,
+    engagements_view_cache=None,
+    daemon_engagements_view_cache=None,
+):
     return _current_mission_projection(
         engagement_id,
         include_events=True,
@@ -12223,6 +12239,8 @@ def current_mission_projection_with_events(engagement_id: str, *, active_model_c
         active_store=active_store,
         conversations_view_cache=conversations_view_cache,
         missions_view_cache=missions_view_cache,
+        engagements_view_cache=engagements_view_cache,
+        daemon_engagements_view_cache=daemon_engagements_view_cache,
     )
 
 
@@ -12234,6 +12252,10 @@ def current_mission_projection(engagement_id: str, *, runtime):
         active_store=runtime.active_store,
         conversations_view_cache=runtime.conversations_view_cache,
         missions_view_cache=runtime.missions_view_cache,
+        engagements_view_cache=getattr(runtime, "engagements_view_cache", None),
+        daemon_engagements_view_cache=getattr(
+            runtime, "daemon_engagements_view_cache", None
+        ),
     )
     return projection
 
@@ -13759,6 +13781,31 @@ def _host_target_report_readiness(
     return not open_ids, open_ids
 
 
+def _link_project_report_to_host_conversation(
+    report: Any,
+    *,
+    host_runs: Any,
+) -> Any:
+    """Expose the project aggregate on the terminal Host conversation."""
+
+    runs = sorted(
+        (row for row in host_runs or () if getattr(row, "mission_id", "")),
+        key=lambda row: getattr(row, "started_at", None)
+        or getattr(row, "created_at", None)
+        or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    if not runs or not hasattr(report, "model_copy"):
+        return report
+    host_run = runs[0]
+    return report.model_copy(
+        update={
+            "mission_id": str(getattr(host_run, "mission_id", "") or ""),
+            "conversation_id": str(getattr(host_run, "conversation_id", "") or ""),
+        }
+    )
+
+
 def _run_report_writer(
     engagement_id: str,
     actor_id: str = "system",
@@ -13929,6 +13976,14 @@ def _run_report_writer(
         engagement_id,
         response_language=response_language,
         report_kind="audit", runtime=runtime
+    )
+    results_report = _link_project_report_to_host_conversation(
+        results_report,
+        host_runs=host_runs,
+    )
+    audit_report = _link_project_report_to_host_conversation(
+        audit_report,
+        host_runs=host_runs,
     )
     # `regenerate` is an explicit request to author a fresh body. Reusing an
     # open draft merely because its factual source has not moved would make
@@ -14615,6 +14670,20 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                         )
                     except Exception:  # noqa: BLE001 - preserve the original failure
                         pass
+                # Report generation builds and discards a large dossier,
+                # markdown body and provider message graph.  Reclaim that cycle
+                # once the background writer exits instead of carrying it until
+                # an unrelated later allocation happens to trigger collection.
+                try:
+                    gc.collect()
+                    # glibc otherwise retains released report/knowledge arenas
+                    # as RSS even after the Python objects are unreachable.
+                    import ctypes
+
+                    libc = ctypes.CDLL("libc.so.6")
+                    libc.malloc_trim(0)
+                except Exception:  # noqa: BLE001 - cleanup is best-effort
+                    pass
 
         if watermark:
             # Latch on the watermark that authorised this launch, so the next advance of an
@@ -17498,7 +17567,7 @@ def _cached_runtime_task_agent_execution_envelope(
             # Eight concurrent workers need a small hot set, not a process-wide
             # archive of every task attempt.  Attempt keys change as tasks are
             # updated, so an oversized cache retains stale envelope payloads.
-            while len(runtime.task_execution_envelope_cache) > 64:
+            while len(runtime.task_execution_envelope_cache) > 16:
                 oldest = min(runtime.task_execution_envelope_cache, key=lambda key: runtime.task_execution_envelope_cache[key][0])
                 runtime.task_execution_envelope_cache.pop(oldest, None)
         return envelope_payload, context_fingerprint, warnings, False
@@ -22974,7 +23043,15 @@ def create_app(
         active_store=active_store,
         conversations_view_cache=conversations_view_cache,
         current_mission_projection=partial(current_mission_projection, runtime=runtime),
-        current_mission_projection_with_events=partial(current_mission_projection_with_events, active_model_config_store=active_model_config_store, active_store=active_store, conversations_view_cache=conversations_view_cache, missions_view_cache=missions_view_cache),
+        current_mission_projection_with_events=partial(
+            current_mission_projection_with_events,
+            active_model_config_store=active_model_config_store,
+            active_store=active_store,
+            conversations_view_cache=conversations_view_cache,
+            missions_view_cache=missions_view_cache,
+            engagements_view_cache=engagements_view_cache,
+            daemon_engagements_view_cache=daemon_engagements_view_cache,
+        ),
         fork_engagement_agent_runtime_session=fork_engagement_agent_runtime_session,
         locate_conversation=partial(locate_conversation, runtime=runtime),
         missions_view_cache=missions_view_cache,

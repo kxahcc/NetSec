@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -24,7 +25,41 @@ from netsec_control_plane.route_reports import (  # noqa: E402
     _with_report_currentness,
 )
 from netsec_control_plane.route_engagements_reports import _REPORT_READ_CACHE  # noqa: E402
-from netsec_control_plane.app import _report_snapshot_by_id  # noqa: E402
+from netsec_control_plane.app import (  # noqa: E402
+    _link_project_report_to_host_conversation,
+    _report_snapshot_by_id,
+)
+
+
+def test_project_report_links_to_terminal_host_conversation() -> None:
+    class Report:
+        mission_id = ""
+        conversation_id = ""
+
+        def model_copy(self, *, update: dict[str, str]):
+            clone = Report()
+            clone.mission_id = update["mission_id"]
+            clone.conversation_id = update["conversation_id"]
+            return clone
+
+    linked = _link_project_report_to_host_conversation(
+        Report(),
+        host_runs=(
+            SimpleNamespace(
+                mission_id="mission-host-old",
+                conversation_id="conversation-old",
+                started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            ),
+            SimpleNamespace(
+                mission_id="mission-host-new",
+                conversation_id="conversation-new",
+                started_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            ),
+        ),
+    )
+
+    assert linked.mission_id == "mission-host-new"
+    assert linked.conversation_id == "conversation-new"
 
 
 class CountingStore:

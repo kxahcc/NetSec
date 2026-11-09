@@ -717,7 +717,7 @@ def test_coverage_context_exposes_the_application_sized_frontier() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["unreviewed_input_units"]) == 12
+    assert len(context["unreviewed_input_units"]) == 6
     assert context["coverage_gaps"]["unreviewed_unit_count"] == 12
     assert "unreviewed_units" not in context["coverage_gaps"]
     assert {
@@ -725,7 +725,7 @@ def test_coverage_context_exposes_the_application_sized_frontier() -> None:
         for row in context["unreviewed_input_units"]
     } == {
         (f"http://target.test/item/{index}.php", f"p{index}")
-        for index in range(12)
+        for index in range(6)
     }
 
 
@@ -876,11 +876,13 @@ def test_one_million_token_window_batches_the_frontier_but_keeps_counts_complete
     context = json.loads(prompt.context_message["content"])
 
     assert context["input_point_count"] == 30
-    assert len(context["unreviewed_input_units"]) == 12
-    assert len(context["hypotheses"]) == 8
-    assert len(context["applicability_records"]) == 8
+    assert len(context["unreviewed_input_units"]) == 6
+    assert len(context["hypotheses"]) == 4
+    assert len(context["applicability_records"]) == 4
     assert len(context["target_state"]["observations"]) == 2
-    assert len(prompt.context_message["content"]) < 20_000
+    # Keep the volatile state tail small enough that the append-only
+    # system/scope/transcript prefix dominates provider prompt-cache credit.
+    assert len(prompt.context_message["content"]) < 12_000
 
 
 def test_unvisited_endpoint_context_exposes_a_short_application_inventory() -> None:
@@ -896,11 +898,11 @@ def test_unvisited_endpoint_context_exposes_a_short_application_inventory() -> N
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 12
+    assert len(context["discovered_endpoints"]) == 6
     assert context["unvisited_endpoint_count"] == 12
     assert {
         row["endpoint"] for row in context["discovered_endpoints"]
-        } == {row["endpoint"] for row in endpoints}
+        }.issubset({row["endpoint"] for row in endpoints})
 
 
 def test_visited_endpoint_without_a_review_is_still_on_the_review_frontier() -> None:
@@ -918,7 +920,7 @@ def test_visited_endpoint_without_a_review_is_still_on_the_review_frontier() -> 
     assert context["discovered_endpoints"][0]["endpoint"] == endpoint
 
 
-def test_unvisited_endpoint_context_is_capped_at_a_twelve_item_working_batch() -> None:
+def test_unvisited_endpoint_context_is_capped_at_a_six_item_working_batch() -> None:
     endpoints = [
         {"endpoint": f"http://target.test/route/{index}", "method": "GET"}
         for index in range(70)
@@ -931,7 +933,7 @@ def test_unvisited_endpoint_context_is_capped_at_a_twelve_item_working_batch() -
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["discovered_endpoints"]) == 12
+    assert len(context["discovered_endpoints"]) == 6
     assert context["unvisited_endpoint_count"] == 70
 
 
@@ -1149,13 +1151,13 @@ def test_large_obligation_and_surface_workboards_page_instead_of_vanishing() -> 
     assert context["open_obligation_count"] == 120
     assert len(context["open_obligation_ids"]) == 32
     assert context["obligation_window"] == {
-        "start": 12,
-        "returned": 12,
+            "start": 8,
+            "returned": 8,
         "total_open": 120,
         "has_more": True,
         "max_open_ids": 32,
     }
-    assert context["obligations"][0]["id"] == "open-012"
+    assert context["obligations"][0]["id"] == "open-008"
     surface_window = context["target_state"]["inventory_windows"][
         "candidate_surfaces"
     ]

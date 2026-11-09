@@ -109,6 +109,8 @@ def test_projection_recompute_marks_list_views_stale_instead_of_clearing_them() 
     ).read_text(encoding="utf-8")
     assert "conversations_view_cache.mark_stale()" in source
     assert "missions_view_cache.mark_stale()" in source
+    assert "engagements_view_cache.mark_stale()" in source
+    assert "daemon_engagements_view_cache.mark_stale()" in source
 
 
 def test_cold_start_warms_the_two_global_list_caches() -> None:

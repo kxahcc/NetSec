@@ -702,16 +702,15 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                     "target": row.get("target"),
                     "summary": row.get("summary"),
                     "evidence_refs": _string_values(row.get("evidence_refs"))[:4],
-                    "artifact_refs": row.get("artifact_refs") or {},
                 }
                 for row in priority_typed_evidence_facts(
                     state.evidence_facts,
-                    limit=24,
+                    limit=8,
                 )
                 if isinstance(row, Mapping)
             ],
             max_string=220,
-            max_items=24,
+            max_items=8,
         ),
         "recent_results": [
             _bounded_json_value(
@@ -762,7 +761,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "decision_guidance": (
             "Choose only from allowed_decisions. If settlement_complete is true, "
             "return finish. If coverage debt remains and no ready obligation exists, "
-            "return record_state with typed coverage rows; never submit an empty claim list."
+            "return record_state with typed coverage rows; never submit an empty claim list. "
+            "Do not resubmit claim_repair_deferred_obligation_ids with the same evidence; "
+            "continue other observed surfaces until the missing typed lane evidence exists."
         ),
         "budget": _bounded_json_value(
             model_visible_budget_snapshot(state.budget),
@@ -804,17 +805,17 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         "prerequisite_context": scale,
         "service_findings": scale,
         "attack_paths": scale,
-        "obligations": 12,
+        "obligations": 8,
         "terminal_obligations": 0,
         "evidence": 4,
-        "hypotheses": 8,
-        "candidate_inputs": 12,
-        "endpoints": 12,
-        "surface_reviews": 6,
-        "unreviewed": 12,
-        "context_only": 6,
-        "coverage": 12,
-        "applicability": 8,
+        "hypotheses": 4,
+        "candidate_inputs": 6,
+        "endpoints": 6,
+        "surface_reviews": 3,
+        "unreviewed": 6,
+        "context_only": 3,
+        "coverage": 6,
+        "applicability": 4,
         "memory": 2 * scale,
         "project_memory": 2 * scale,
         "skills": scale,

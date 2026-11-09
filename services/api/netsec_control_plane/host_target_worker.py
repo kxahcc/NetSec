@@ -740,7 +740,17 @@ def run_host_target_session(
         supports_cookie_jar = bool(
             {"load_cookie_jar_path", "cookie_jar_path"} & set(properties)
         )
-        if not supports_cookie and not supports_cookie_jar:
+        supports_headers = "headers" in properties
+        nested_http_arguments = any(
+            isinstance(effective_arguments.get(stage), Mapping)
+            for stage in ("change", "post_change_readback", "rollback", "readback")
+        )
+        if (
+            not supports_cookie
+            and not supports_cookie_jar
+            and not supports_headers
+            and not nested_http_arguments
+        ):
             return call
         sessions = refresh_browser_sessions()
         if sessions:
@@ -781,16 +791,20 @@ def run_host_target_session(
             except OSError:
                 return call
             effective_arguments["load_cookie_jar_path"] = str(cookie_jar_path)
-        else:
+        elif supports_cookie:
             headers = effective_arguments.get("headers")
             has_cookie_header = any(
                 str(key).lower() == "cookie"
                 for key in (headers.keys() if isinstance(headers, Mapping) else ())
             )
             explicit_cookie = str(effective_arguments.get("cookie") or "").strip()
-            if has_cookie_header or explicit_cookie:
-                return call
-            effective_arguments["cookie"] = cookie_header
+            if not has_cookie_header and not explicit_cookie:
+                effective_arguments["cookie"] = cookie_header
+        if supports_headers or nested_http_arguments:
+            effective_arguments = _attach_cookie_header(
+                effective_arguments,
+                cookie_header,
+            )
         call["arguments"] = (
             {
                 **dict(arguments),
@@ -1281,7 +1295,36 @@ def _tool_target_from_arguments(arguments: Mapping[str, Any]) -> str:
     values = arguments.get("urls_or_hosts")
     if isinstance(values, Sequence) and not isinstance(values, (str, bytes)):
         return str(next((item for item in values if str(item).strip()), ""))
+    for stage in ("change", "post_change_readback", "rollback", "readback"):
+        nested = arguments.get(stage)
+        if isinstance(nested, Mapping):
+            target = _tool_target_from_arguments(nested)
+            if target:
+                return target
     return ""
+
+
+def _attach_cookie_header(arguments: Mapping[str, Any], cookie_header: str) -> dict[str, Any]:
+    """Attach one recorded session to direct and nested HTTP request objects."""
+
+    updated = dict(arguments)
+    request_objects: list[dict[str, Any]] = [updated]
+    for stage in ("change", "post_change_readback", "rollback", "readback"):
+        request = updated.get(stage)
+        if not isinstance(request, Mapping):
+            continue
+        nested = dict(request)
+        updated[stage] = nested
+        request_objects.append(nested)
+    for request in request_objects:
+        headers = request.get("headers")
+        header_map = dict(headers) if isinstance(headers, Mapping) else {}
+        if any(str(key).lower() == "cookie" for key in header_map):
+            continue
+        if str(request.get("cookie") or "").strip():
+            continue
+        request["headers"] = {**header_map, "Cookie": cookie_header}
+    return updated
 
 
 def _safe_artifact_component(value: str, *, fallback: str) -> str:
@@ -1409,6 +1452,67 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     return max(24_000, min(48_000, int(budget * 0.05))) if budget else 24_000
 
 
+def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:
+    """Normalize common text-protocol tool-call envelopes.
+
+    DeepSeek occasionally emits a valid JSON decision whose ``tool_calls`` live
+    in message content while the provider-level ``tool_calls`` tuple is empty.
+    Treating that as "no tool call" forced three repair turns and replayed the
+    same stale decision.  Only mappings that carry a callable identity are
+    accepted; schema-like or prose-only entries remain ordinary content.
+    """
+
+    if isinstance(value, str):
+        parsed = _parse_json_value(value)
+        if parsed is None:
+            return []
+        return _content_tool_call_rows(parsed)
+    if isinstance(value, Mapping):
+        rows: list[dict[str, Any]] = []
+        nested = value.get("tool_calls")
+        if nested is not None and nested is not value:
+            rows.extend(_content_tool_call_rows(nested))
+        if rows:
+            return rows
+        function = value.get("function")
+        identity = (
+            value.get("tool_id")
+            or value.get("name")
+            or value.get("tool")
+            or (function.get("name") if isinstance(function, Mapping) else "")
+        )
+        has_arguments = any(
+            key in value for key in ("arguments", "input", "parameters")
+        ) or isinstance(function, Mapping)
+        if str(identity or "").strip() and has_arguments:
+            return [dict(value)]
+        return []
+    if isinstance(value, (list, tuple)):
+        rows: list[dict[str, Any]] = []
+        for item in value:
+            rows.extend(_content_tool_call_rows(item))
+        return rows
+    return []
+
+
+def _decision_tool_call_rows(decision: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return text-protocol action calls from a parsed model decision."""
+
+    for key in (
+        "tool_calls",
+        "tool_invocations",
+        "actions",
+        "calls",
+        "function_call",
+    ):
+        rows = _content_tool_call_rows(decision.get(key))
+        if rows:
+            return rows
+    # A bare text-protocol function call is still unambiguous when it carries
+    # both an identity and arguments.
+    return _content_tool_call_rows(decision)
+
+
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     message = getattr(result, "message", None)
     content = message.get("content", "") if isinstance(message, Mapping) else ""
@@ -1530,12 +1634,24 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     if not isinstance(parsed, Mapping):
         raise ValueError("Host target model did not return a JSON decision")
     decision = dict(parsed)
+    text_tool_calls = _decision_tool_call_rows(decision)
+    if text_tool_calls:
+        # Prefer a concrete action over a stale/missing decision label.  The
+        # provider may return a bare function-call object, an actions alias, or
+        # an execute_tools decision with tool_calls serialized inside content.
+        decision["decision"] = "execute_tools"
+        decision["tool_calls"] = [
+            _tool_call_from_provider(row) for row in text_tool_calls
+        ]
     decision["usage"] = dict(getattr(result, "usage", {}) or {})
     return decision
 
 
 def _tool_call_from_provider(call: Mapping[str, Any]) -> dict[str, Any]:
-    function_name = tool_call_function_name(dict(call)).strip()
+    function_name = (
+        tool_call_function_name(dict(call)).strip()
+        or str(call.get("tool_id") or call.get("tool") or "").strip()
+    )
     tool_id = internal_tool_id_from_function_name(function_name) or function_name
     if not tool_id:
         raise ValueError("Host target model tool call has no tool id")
@@ -1546,10 +1662,19 @@ def _tool_call_from_provider(call: Mapping[str, Any]) -> dict[str, Any]:
         # needs an id to pair the following tool row; synthesize one at the
         # adapter boundary instead of failing the entire target session.
         call_id = f"host-call-{uuid.uuid4().hex}"
+    arguments = tool_call_arguments(dict(call))
+    if not arguments:
+        direct_arguments = call.get("arguments", call.get("input", call.get("parameters")))
+        if isinstance(direct_arguments, Mapping):
+            arguments = dict(direct_arguments)
+        elif isinstance(direct_arguments, str) and direct_arguments.strip():
+            parsed_arguments = _parse_json_value(direct_arguments)
+            if isinstance(parsed_arguments, Mapping):
+                arguments = dict(parsed_arguments)
     return {
         "call_id": call_id,
         "tool_id": tool_id,
-        "arguments": tool_call_arguments(dict(call)),
+        "arguments": arguments,
     }
 
 

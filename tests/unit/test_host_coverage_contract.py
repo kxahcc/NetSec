@@ -233,3 +233,11 @@ def test_identity_and_session_lanes_name_their_effect_and_tools() -> None:
     assert "http_replay_workflow" in access["candidate_tools"]
     assert "accepted" in weak["evidence_shape"]
     assert "browser_verify" in weak["candidate_tools"]
+
+
+def test_command_injection_lane_names_registered_differential_tools() -> None:
+    command = proof_lane_contract("command_injection")
+
+    assert command["candidate_tools"][0] == "http_intruder"
+    assert "http_replay_workflow" in command["candidate_tools"]
+    assert "curl_http_probe" in command["candidate_tools"]

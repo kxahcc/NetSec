@@ -105,6 +105,21 @@ def test_template_store_roundtrip(tmp_path: Path) -> None:
     assert store.list_templates("eng-2") == ()
 
 
+def test_template_store_sets_content_type_for_body_encodings(tmp_path: Path) -> None:
+    store = WebTrafficStore(tmp_path / "web-traffic.json")
+    form = store.create_template(
+        "eng-1",
+        TemplateCreateRequest(
+            method="POST",
+            url="https://app.example.test/exec",
+            body="ip=127.0.0.1&Submit=Submit",
+            body_type="form",
+        ),
+    )
+
+    assert form.headers["Content-Type"] == "application/x-www-form-urlencoded"
+
+
 def test_build_request_substitutes_all_insertion_point_kinds() -> None:
     template = HttpRequestTemplate(
         template_id="t",
@@ -142,6 +157,24 @@ def test_build_request_substitutes_all_insertion_point_kinds() -> None:
     )
     url, _, _, _ = build_request(path_tpl, payload="a b", insertion_point="path")
     assert url == "https://app.example.test/download/a%20b"
+
+
+def test_build_request_accepts_body_parameter_alias_and_section_marker() -> None:
+    form = HttpRequestTemplate(
+        template_id="form-body-alias",
+        engagement_id="eng-1",
+        url="https://app.example.test/exec",
+        body="ip=§&Submit=Submit",
+        body_type="form",
+    )
+
+    _, _, _, body = build_request(
+        form,
+        payload="127.0.0.1;id",
+        insertion_point="body:ip",
+    )
+
+    assert body == "ip=127.0.0.1%3Bid&Submit=Submit"
 
 
 def test_build_request_materializes_cookie_field_into_the_cookie_header() -> None:

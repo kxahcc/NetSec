@@ -196,6 +196,12 @@ class WebTrafficStore:
         self._lock = threading.RLock()
 
     def create_template(self, engagement_id: str, request: TemplateCreateRequest) -> HttpRequestTemplate:
+        headers = dict(request.headers or {})
+        if not any(key.lower() == "content-type" for key in headers):
+            if request.body_type == "form":
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+            elif request.body_type == "json":
+                headers["Content-Type"] = "application/json"
         record = HttpRequestTemplate(
             template_id=f"template_{uuid4().hex[:16]}",
             engagement_id=engagement_id,
@@ -203,7 +209,7 @@ class WebTrafficStore:
             label=request.label.strip(),
             method=request.method,
             url=request.url.strip(),
-            headers=dict(request.headers or {}),
+            headers=headers,
             query_params={key: list(values) for key, values in (request.query_params or {}).items()},
             body=request.body,
             body_type=request.body_type,
@@ -412,6 +418,7 @@ def build_request(
     headers = dict(template.headers or {})
     query_params = {key: list(values) for key, values in (template.query_params or {}).items()}
     body = template.body
+    body_type = template.body_type
     if template.cookies:
         # ``cookies`` is a first-class field on the stored request.  Dropping it
         # here silently converted authenticated replays into fresh anonymous
@@ -439,7 +446,7 @@ def build_request(
             query_params[key] = [payload]
         else:
             query_params[key] = [payload]
-    elif kind == "form" and key:
+    elif (kind == "form" or (kind == "body" and body_type == "form")) and key:
         encoded = urllib.parse.parse_qsl(body, keep_blank_values=True)
         replaced = False
         rebuilt: list[tuple[str, str]] = []
@@ -447,12 +454,14 @@ def build_request(
             if name == key and not replaced:
                 rebuilt.append((name, payload))
                 replaced = True
+            elif value == "§":
+                rebuilt.append((name, payload))
             else:
                 rebuilt.append((name, value))
         if not replaced:
             rebuilt.append((key, payload))
         body = urllib.parse.urlencode(rebuilt)
-    elif kind == "json" and key:
+    elif (kind == "json" or (kind == "body" and body_type == "json")) and key:
         try:
             parsed = json.loads(body) if body.strip() else {}
         except ValueError:
@@ -467,7 +476,12 @@ def build_request(
     elif kind == "header" and key:
         headers[key] = payload
     elif kind == "body":
-        body = body.replace("{payload}", payload) if "{payload}" in body else payload
+        if "{payload}" in body:
+            body = body.replace("{payload}", payload)
+        elif "§" in body:
+            body = body.replace("§", payload)
+        else:
+            body = payload
     elif kind == "path":
         url = url.replace("{payload}", urllib.parse.quote(payload, safe=""))
     return url, headers, query_params, body

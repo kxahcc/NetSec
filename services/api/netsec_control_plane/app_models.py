@@ -2452,10 +2452,10 @@ class _AppScopedViewCache:
 
         threading.Thread(target=_run, name=f"view-refresh:{key[:24]}", daemon=True).start()
 
-    def set(self, key: str, value: Any, *, prune_to: int = 32) -> None:
+    def set(self, key: str, value: Any, *, prune_to: int = 16) -> None:
         with self._lock:
             self._keyed[key] = (time.monotonic(), value)
-            if len(self._keyed) > 64:
+            if len(self._keyed) > 32:
                 for stale in list(self._keyed)[:prune_to]:
                     self._keyed.pop(stale, None)
 

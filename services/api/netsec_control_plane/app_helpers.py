@@ -15251,7 +15251,7 @@ _live_report_cache: dict[str, tuple[float, str, EngagementReportResponse]] = {}
 
 _AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS = 15.0
 
-_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 30.0
+_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 10.0
 
 _mission_projection_cache: dict[str, tuple[float, str, Any]] = {}
 

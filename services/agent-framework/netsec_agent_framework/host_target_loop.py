@@ -104,6 +104,7 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
     }
 )
 _MAX_READ_RECEIPTS = 128
+_MAX_HOST_RESOURCE_READS = 48
 _MAX_TARGET_OBSERVATIONS = 64
 _MAX_HYPOTHESES = 128
 _MAX_MEMORY_ITEMS = 128
@@ -139,10 +140,15 @@ MODEL_VISIBLE_BUDGET_KEYS = (
     "engagement_uncached_remaining",
     "claim_uncached_remaining",
     "tool_calls_used",
+    "resource_reads_used",
+    "resource_reads_remaining",
     "target_unreachable_streak",
     "claim_repair_active",
     "claim_repair_tool_turns_remaining",
     "claim_repair_tool_calls_remaining",
+    "claim_repair_deferred_obligation_ids",
+    "claim_lane_cooldown_until_turn",
+    "claim_lane_deferred_reason",
     "settlement_mode",
     "max_settlement_turns",
     "proof_budget_handoff_done",
@@ -737,20 +743,41 @@ class HostTargetLoopRunner:
     def _tool_actions_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         self._remember(state)
         self.cancellation.raise_if_cancelled()
+        allowed_calls, blocked_calls = _bounded_resource_read_batch(
+            state,
+            state.pending_tool_calls,
+        )
         results = tuple(
             {
                 **dict(row),
                 "turn_index": state.turn_index,
             }
             for row in self.execute_tools(
-                tuple(state.pending_tool_calls),
+                tuple(allowed_calls),
                 state,
             )
             if isinstance(row, Mapping)
-        )
+        ) + tuple(blocked_calls)
         update = state.model_copy(deep=True)
         update.recent_results.extend(results)
         _record_read_receipts(update, results)
+        resource_reads = sum(
+            1
+            for row in results
+            if str(row.get("tool_id") or "") == "resource_read"
+            and str(row.get("status") or "").strip().lower()
+            in _TOOL_READ_COMPLETED_STATUSES
+        )
+        if resource_reads:
+            update.budget["resource_reads_used"] = (
+                _non_negative_int(update.budget.get("resource_reads_used"))
+                + resource_reads
+            )
+        update.budget["resource_reads_remaining"] = max(
+            0,
+            _MAX_HOST_RESOURCE_READS
+            - _non_negative_int(update.budget.get("resource_reads_used")),
+        )
         update.budget["tool_calls_used"] = (
             int(update.budget.get("tool_calls_used") or 0) + len(results)
         )
@@ -1026,6 +1053,66 @@ class HostTargetLoopRunner:
             consecutive > _MAX_MODEL_CONTRACT_REPAIRS
             or repair_loop_exhausted
         ):
+            if claim_repair_ids:
+                # A single claim whose proof lane is unavailable must not
+                # terminate the whole target session.  Keep it open as
+                # ``testing``, record the bounded cooldown, and let the model
+                # explore other observed inputs/endpoints.  New typed evidence
+                # can promote it back to ready_for_claim later.
+                for obligation_id in claim_repair_ids:
+                    row = update.obligations.get(obligation_id)
+                    if isinstance(row, dict):
+                        row["status"] = "testing"
+                        row["ready_for_claim"] = False
+                        row["claim_repair_deferred_at_turn"] = update.turn_index
+                        row["claim_repair_deferred_reason"] = _bounded_text(
+                            str(error),
+                            limit=600,
+                        )
+                update.budget["claim_repair_active"] = False
+                update.budget.pop("claim_repair_obligation_ids", None)
+                update.budget["claim_repair_tool_turns_remaining"] = 0
+                update.budget["claim_repair_tool_calls_remaining"] = 0
+                update.budget["claim_repair_deferred_obligation_ids"] = list(
+                    claim_repair_ids
+                )
+                update.budget["claim_lane_cooldown_until_turn"] = (
+                    update.turn_index + 4
+                )
+                update.budget["claim_lane_deferred_reason"] = _bounded_text(
+                    str(error),
+                    limit=600,
+                )
+                update.transcript.append(
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {
+                                "kind": "claim_lane_deferred",
+                                "obligation_ids": list(claim_repair_ids),
+                                "cooldown_until_turn": update.turn_index + 4,
+                                "instruction": (
+                                    "Do not resubmit these claims from the same evidence. "
+                                    "Continue other observed target surfaces and only retry "
+                                    "after producing the missing typed proof-lane evidence."
+                                ),
+                            },
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        ),
+                    }
+                )
+                update.memory.append(
+                    {
+                        "kind": "claim_repair_deferred",
+                        "obligation_ids": list(claim_repair_ids),
+                        "reason": "proof lane unavailable; preserve session breadth",
+                        "turn_index": update.turn_index,
+                    }
+                )
+                self._remember(update)
+                self._save_checkpoint(update, AGENT_TURN)
+                return update
             # Coverage bookkeeping must not turn an otherwise terminal proof
             # session into a runtime failure. Once every obligation has a
             # Judge-owned terminal state, exhaustion of a repair loop is a
@@ -1198,7 +1285,11 @@ class HostTargetLoopRunner:
                     + 1
                 )
                 update.budget["tool_action_contract_repair_attempts"] = tool_retry
-                if tool_retry >= 2:
+                # One failed native-tool attempt is enough to switch to the
+                # JSON-only repair lane.  Waiting for a second identical failure
+                # cost two extra 40K-token turns in R79 while the provider kept
+                # returning execute_tools without a callable body.
+                if tool_retry >= 1:
                     update.budget["contract_repair_without_tools"] = True
             else:
                 update.budget["contract_repair_without_tools"] = True
@@ -1934,6 +2025,55 @@ def host_tool_reuse_key(tool_id: str, arguments: Any) -> str:
         default=str,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _bounded_resource_read_batch(
+    state: HostTargetLoopState,
+    calls: Iterable[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Cap artifact reads across the whole Host session, not one worker claim."""
+
+    used = _non_negative_int(state.budget.get("resource_reads_used"))
+    remaining = max(0, _MAX_HOST_RESOURCE_READS - used)
+    allowed: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
+    for index, raw in enumerate(calls):
+        call = dict(raw)
+        if str(call.get("tool_id") or "") != "resource_read":
+            allowed.append(call)
+            continue
+        if remaining > 0:
+            remaining -= 1
+            allowed.append(call)
+            continue
+        call_id = str(call.get("call_id") or f"call-{index + 1}")
+        blocked.append(
+            {
+                "call_id": call_id,
+                "tool_id": "resource_read",
+                "status": "blocked",
+                "summary": (
+                    f"resource_read_budget_exhausted: used {used}/"
+                    f"{_MAX_HOST_RESOURCE_READS} artifact reads for this Host session. "
+                    "Use the typed evidence facts and artifact summaries already in state; "
+                    "continue target testing or submit a claim from existing refs."
+                ),
+                "payload": {
+                    "budget": _MAX_HOST_RESOURCE_READS,
+                    "used": used,
+                    "error": "resource_read_budget_exhausted",
+                },
+                "artifact_refs": {},
+                "evidence_refs": [],
+                "evidence_records": [],
+                "request_arguments": dict(call.get("arguments") or {}),
+                "envelope_id": "",
+                "envelope": {},
+                "error": "resource_read_budget_exhausted",
+                "duration_ms": 0,
+            }
+        )
+    return allowed, blocked
 
 
 def _read_receipt_epoch(state: HostTargetLoopState) -> int:
@@ -3310,6 +3450,38 @@ def _sensitive_surface_exposure(
     return None
 
 
+def _artifact_source_target(state: HostTargetLoopState, uri: Any) -> str:
+    """Resolve a resource-read artifact back to the target that produced it."""
+
+    wanted = str(uri or "").strip()
+    if not wanted:
+        return ""
+
+    def _matches(artifacts: Any) -> bool:
+        if not isinstance(artifacts, Mapping):
+            return False
+        return any(
+            str(value or "").strip() == wanted
+            or wanted.endswith(str(value or "").strip())
+            or str(value or "").strip().endswith(wanted)
+            for value in artifacts.values()
+            if str(value or "").strip()
+        )
+
+    for prior in reversed(state.recent_results):
+        if not isinstance(prior, Mapping) or not _matches(prior.get("artifact_refs")):
+            continue
+        arguments = prior.get("request_arguments")
+        if isinstance(arguments, Mapping):
+            target = str(arguments.get("url") or arguments.get("target") or "").strip()
+            if target:
+                return target
+    for fact in reversed(state.evidence_facts):
+        if isinstance(fact, Mapping) and _matches(fact.get("artifact_refs")):
+            return str(fact.get("target") or "").strip()
+    return ""
+
+
 def _record_typed_evidence_facts(
     state: HostTargetLoopState,
     results: Iterable[Mapping[str, Any]],
@@ -3332,7 +3504,13 @@ def _record_typed_evidence_facts(
             else {}
         )
         target = str(arguments.get("url") or arguments.get("target") or "").strip()
+        if not target and str(result.get("tool_id") or "") == "resource_read":
+            target = _artifact_source_target(state, arguments.get("uri"))
         summary = tool_result_summary(result, limit=3_000)
+        payload = _result_payload_mapping(result)
+        classification_text = "\n".join(
+            (summary, json.dumps(payload, ensure_ascii=False, default=str))
+        )[:20_000]
         evidence_refs = _string_values(
             result.get("evidence_refs") or result.get("evidence_ref")
         )
@@ -3346,31 +3524,30 @@ def _record_typed_evidence_facts(
             kinds.append(("http_response", f"HTTP {http_match.group(1)} from {target}"))
         if dynamic_source_target and re.search(
             r"You have an error in your SQL syntax|SQL syntax|MariaDB|mysql_fetch",
-            summary,
+            classification_text,
             re.I,
         ):
             kinds.append(("sql_error_signal", "Database error text was observed"))
         if dynamic_source_target and re.search(
-            r"uid=\d+\([^)]+\).*gid=\d+\(", summary
+            r"uid=\d+\([^)]+\).*gid=\d+\(", classification_text
         ):
             kinds.append(("command_output", "Target returned operating-system command output"))
-        if dynamic_source_target and "root:x:0:0:" in summary:
+        if dynamic_source_target and "root:x:0:0:" in classification_text:
             kinds.append(("file_readback", "Target returned known local file content"))
         if dynamic_source_target and re.search(
             r"<script[^>]*>.*alert\(|onerror\s*=|onload\s*=",
-            summary,
+            classification_text,
             re.I,
         ):
             kinds.append(("html_execution_sink", "Raw executable HTML markup was observed"))
         if dynamic_source_target and re.search(
-            r"document\.location|location\.href", summary, re.I
+            r"document\.location|location\.href", classification_text, re.I
         ) and re.search(
-            r"document\.write|innerHTML|outerHTML|eval\s*\(", summary, re.I
+            r"document\.write|innerHTML|outerHTML|eval\s*\(", classification_text, re.I
         ):
             kinds.append(("dom_source_sink", "A DOM source is connected to a script sink"))
-        if re.search(r"^Set-Cookie:|set-cookie:", summary, re.I | re.M):
+        if re.search(r"^Set-Cookie:|set-cookie:", classification_text, re.I | re.M):
             kinds.append(("cookie_set", "Target issued or changed a cookie"))
-        payload = _result_payload_mapping(result)
         if (
             str(result.get("tool_id") or "") == "http_replay_workflow"
             and bool(payload.get("evidence_ready"))
@@ -3381,6 +3558,29 @@ def _record_typed_evidence_facts(
                     "Control and modified requests produced a bound response differential",
                 )
             )
+        if str(result.get("tool_id") or "") == "http_intruder":
+            intruder_text = " ".join(
+                (
+                    summary,
+                    json.dumps(payload, ensure_ascii=False, default=str),
+                )
+            )
+            if bool(payload.get("evidence_ready")) or _non_negative_int(
+                payload.get("matched_count")
+            ):
+                kinds.append(
+                    (
+                        "http_differential",
+                        "Registered intruder control-vs-payload comparison produced a match",
+                    )
+                )
+            if re.search(r"uid=\d+\([^)]+\).*gid=\d+\(", intruder_text):
+                kinds.append(
+                    (
+                        "command_output",
+                        "Registered intruder response contained target-side command output",
+                    )
+                )
         if str(result.get("tool_id") or "") == "sqlmap_safe_probe":
             sqlmap_text = " ".join(
                 (

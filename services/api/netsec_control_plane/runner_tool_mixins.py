@@ -41,6 +41,36 @@ def _normalize_http_request_object(value: Any) -> dict[str, Any]:
     return normalized
 
 
+def _normalize_intruder_payloads(value: Any) -> list[str]:
+    """Accept the JSON-array contract and common string encodings.
+
+    OpenAI-compatible providers sometimes serialize an array-typed argument as
+    a JSON string or a newline-delimited string.  Rejecting the whole call as
+    "empty payloads" produced nine repeated failures in one Host session even
+    though every payload was present.  Payload bytes are preserved exactly;
+    only the transport encoding is repaired here.
+    """
+
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, (list, tuple)):
+            return [str(item) for item in parsed if str(item)]
+        return [line.strip() for line in text.splitlines() if line.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value if str(item)]
+    if isinstance(value, Mapping):
+        return [str(item) for item in value.values() if str(item)]
+    return [str(value)] if str(value).strip() else []
+
+
 def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
     """One line about a capability: what it is for, what it costs to use, where the schema is.
 
@@ -92,6 +122,32 @@ def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
         # Where to read the arguments before calling it.
         "schema": "tool_detail",
     }
+
+
+def _tool_schema_summary(row: Mapping[str, Any] | None) -> str:
+    """Compact call contract for a tool_detail result summary."""
+
+    if not isinstance(row, Mapping):
+        return ""
+    schema = row.get("input_schema")
+    if not isinstance(schema, Mapping):
+        return ""
+    properties = schema.get("properties")
+    properties = properties if isinstance(properties, Mapping) else {}
+    required = {
+        str(item)
+        for item in (schema.get("required") or ())
+        if str(item).strip()
+    }
+    if not properties:
+        return ""
+    fields = []
+    for name, spec in list(properties.items())[:24]:
+        kind = str(spec.get("type") or "") if isinstance(spec, Mapping) else ""
+        marker = "*" if name in required else ""
+        fields.append(f"{name}{marker}{':' + kind if kind else ''}")
+    required_text = ", ".join(sorted(required)) or "(none)"
+    return f"required={required_text}; arguments={', '.join(fields)}"
 
 
 _TOOL_SEARCH_STOPWORDS = frozenset(
@@ -1284,6 +1340,7 @@ class _ToolInspectionMixin:
                         }
                         status = "success"
             status = "success" if matched is not None else "invalid_arguments"
+            schema_summary = _tool_schema_summary(matched)
             payload = {
                 "type": "tool_detail_result",
                 "tool": matched,
@@ -1292,6 +1349,7 @@ class _ToolInspectionMixin:
                 "tool_id": (matched or {}).get("tool_id") if matched else arguments.get("tool_id"),
                 "input_schema": (matched or {}).get("input_schema"),
                 "arguments_schema": (matched or {}).get("input_schema"),
+                "schema_summary": schema_summary,
                 "catalog_warnings": catalog.get("warnings") or [],
             }
             summary = (
@@ -1307,6 +1365,9 @@ class _ToolInspectionMixin:
                     f"Tool capability {arguments.get('tool_id')} was not found in the current role/phase catalog.",
                 )
             )
+            if schema_summary:
+                summary = f"{summary} {schema_summary}"
+                payload["summary"] = summary
         else:
             query = str(arguments.get("query") or "").strip().lower()
             limit = max(1, min(30, int(arguments.get("limit") or 8)))
@@ -1928,8 +1989,8 @@ class _WebTrafficToolMixin:
             request_arguments=arguments,
         )
     def _call_http_intruder(self, arguments: dict[str, Any]) -> Any:
-        payloads = arguments.get("payloads")
-        if not isinstance(payloads, (list, tuple)) or not payloads:
+        payloads = _normalize_intruder_payloads(arguments.get("payloads"))
+        if not payloads:
             return self._synthetic_result(
                 tool_id="http_intruder",
                 status="invalid_arguments",
@@ -1958,6 +2019,10 @@ class _WebTrafficToolMixin:
                 command=("web-traffic", "intruder", ""),
                 request_arguments=arguments,
             )
+        body_type = str(arguments.get("body_type") or "none").strip().lower()
+        kind, separator, key = insertion_point.partition(":")
+        if separator and kind == "body" and key and body_type in {"form", "json"}:
+            insertion_point = f"{body_type}:{key}"
         template_id = self._ensure_web_traffic_template(arguments)
         if not template_id:
             return self._synthetic_result(

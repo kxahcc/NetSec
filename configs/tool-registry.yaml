@@ -336,6 +336,10 @@ tools:
         description: HTTP request that performs the bounded state change.
         additionalProperties: true
         required: true
+      post_change_readback:
+        type: object
+        description: HTTP request that proves the change took effect before rollback.
+        additionalProperties: true
       rollback:
         type: object
         description: HTTP request that restores the prior state; executed even when the change succeeds.
@@ -402,6 +406,9 @@ tools:
       url: url
       method: optional_http_method
       payload: optional_string
+      headers: optional_string_map
+      cookie: optional_string
+      cookie_jar: optional_string
     output_parser: generic_command_summary
     notes: Non-destructive webshell/command-channel probe via curl (POST/GET payload); verifies marker/echo behavior. Execution requires a human gate.
 

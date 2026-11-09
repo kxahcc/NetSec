@@ -49,6 +49,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_durable_mutation_outcome,
     _record_typed_evidence_facts,
     _record_target_reachability_outcomes,
+    _bounded_resource_read_batch,
     exploration_frontier,
     _canonical_endpoint,
     _normalize_report_fields,
@@ -89,6 +90,65 @@ def test_local_tool_paths_do_not_become_target_routes() -> None:
     assert _canonical_endpoint(
         "http://target.test/home/kali/.local/share/sqlmap/output/results.csv"
     ) == ""
+
+
+def test_resource_read_budget_is_enforced_for_the_whole_host_session() -> None:
+    state = _state(budget={"resource_reads_used": 48})
+
+    allowed, blocked = _bounded_resource_read_batch(
+        state,
+        (
+            {
+                "call_id": "call-read",
+                "tool_id": "resource_read",
+                "arguments": {"uri": "artifacts/evidence.txt", "mode": "full"},
+            },
+            {
+                "call_id": "call-curl",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/"},
+            },
+        ),
+    )
+
+    assert [row["call_id"] for row in allowed] == ["call-curl"]
+    assert blocked[0]["status"] == "blocked"
+    assert blocked[0]["error"] == "resource_read_budget_exhausted"
+
+
+def test_tool_actions_increment_session_resource_read_usage() -> None:
+    state = _state(
+        obligations={},
+        budget={"resource_reads_used": 3, "max_tool_calls": 10},
+        pending_tool_calls=[
+            {
+                "call_id": "call-read",
+                "tool_id": "resource_read",
+                "arguments": {"uri": "artifacts/evidence.txt", "mode": "full"},
+            }
+        ],
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda calls, _state: (
+            {
+                **dict(calls[0]),
+                "status": "success",
+                "summary": "resource read",
+                "payload": {},
+                "artifact_refs": {},
+                "evidence_refs": [],
+                "request_arguments": dict(calls[0]["arguments"]),
+            },
+        ),
+        verify_claims=lambda _claims, _state: (),
+    )
+
+    result = runner._tool_actions_node(state)
+    updated = HostTargetLoopState.model_validate(result)
+
+    assert updated.budget["resource_reads_used"] == 4
+    assert updated.budget["resource_reads_remaining"] == 44
     assert _canonical_endpoint(
         "http://target.test/home/kali/netsec/skills/example/SKILL.md"
     ) == ""
@@ -726,6 +786,50 @@ def test_tool_output_is_reduced_to_durable_typed_evidence_facts() -> None:
     assert state.evidence_facts[0]["evidence_refs"] == ["ev-sql-error"]
 
 
+def test_resource_read_inherits_the_artifact_target_for_typed_evidence() -> None:
+    artifact = "artifacts/run/evidence/exec-output.txt"
+    state = _state(
+        obligations={},
+        recent_results=[
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "request_arguments": {
+                    "url": "http://target.test/exec",
+                    "method": "POST",
+                    "body": "ip=127.0.0.1;id",
+                },
+                "artifact_refs": {"stdout": artifact},
+                "evidence_refs": ["ev-curl"],
+            }
+        ],
+    )
+
+    _record_typed_evidence_facts(
+        state,
+        (
+            {
+                "tool_id": "resource_read",
+                "status": "success",
+                "summary": "resource_read ok",
+                "request_arguments": {"uri": artifact, "mode": "grep"},
+                "payload": {
+                    "resource": {
+                        "text": "uid=33(www-data) gid=33(www-data)",
+                    }
+                },
+                "evidence_refs": ["ev-readback"],
+            },
+        ),
+    )
+
+    fact = next(
+        row for row in state.evidence_facts if row["kind"] == "command_output"
+    )
+    assert fact["target"] == "http://target.test/exec"
+    assert fact["evidence_refs"] == ["ev-readback"]
+
+
 def test_replay_differential_and_sqlmap_findings_become_typed_facts() -> None:
     state = _state(obligations={})
     _record_typed_evidence_facts(
@@ -756,6 +860,38 @@ def test_replay_differential_and_sqlmap_findings_become_typed_facts() -> None:
 
     kinds = {row["kind"] for row in state.evidence_facts}
     assert {"http_differential", "sql_injection_signal"} <= kinds
+
+
+def test_intruder_command_output_and_match_become_typed_facts() -> None:
+    state = _state(obligations={})
+    _record_typed_evidence_facts(
+        state,
+        (
+            {
+                "tool_id": "http_intruder",
+                "status": "success",
+                "summary": "intruder completed: 2 payloads, 1 matched",
+                "request_arguments": {
+                    "url": "http://target.test/exec",
+                    "method": "POST",
+                },
+                "payload": {
+                    "matched_count": 1,
+                    "matched_preview": [
+                        {
+                            "payload": "127.0.0.1;id",
+                            "response_preview": "uid=33(www-data) gid=33(www-data)",
+                        }
+                    ],
+                },
+                "evidence_refs": ["ev-intruder"],
+            },
+        ),
+    )
+
+    facts = {row["kind"]: row for row in state.evidence_facts}
+    assert facts["http_differential"]["evidence_refs"] == ["ev-intruder"]
+    assert facts["command_output"]["evidence_refs"] == ["ev-intruder"]
 
 
 def test_login_facts_require_an_established_session() -> None:
@@ -3380,6 +3516,7 @@ def test_contract_repair_cycle_without_ledger_progress_stops_partial() -> None:
     )
     assert state.terminal_status == ""
     assert state.budget["contract_repair_cycles_without_ledger_progress"] == 1
+    assert state.budget["contract_repair_without_tools"] is True
 
     state = runner._model_contract_repair_state(
         state,
@@ -3401,6 +3538,47 @@ def test_contract_repair_cycle_without_ledger_progress_stops_partial() -> None:
         "partial_after_contract_repair_no_ledger_progress"
     )
     assert state.memory[-1]["kind"] == "contract_repair_loop_stopped"
+
+
+def test_exhausted_claim_repair_defers_one_claim_without_killing_target_session() -> None:
+    obligation_id = "obligation:hyp-cmdi"
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "claim_class": "command_injection",
+                "target": "http://target.test/exec",
+                "method": "POST",
+                "parameter": "ip",
+                "status": "ready_for_claim",
+                "ready_for_claim": True,
+            }
+        },
+        budget={"consecutive_model_contract_failures": 3},
+    )
+
+    updated = runner._model_contract_repair_state(
+        state,
+        {},
+        ValueError(
+            "claim_lane_evidence_missing:"
+            f"{obligation_id}:command_injection_requires_command_output_or_bound_differential"
+        ),
+    )
+
+    assert updated.terminal_status == ""
+    assert updated.obligations[obligation_id]["status"] == "testing"
+    assert updated.obligations[obligation_id]["ready_for_claim"] is False
+    assert updated.budget["claim_repair_deferred_obligation_ids"] == [
+        obligation_id
+    ]
+    assert updated.budget["claim_repair_active"] is False
+    assert updated.memory[-1]["kind"] == "claim_repair_deferred"
 
 
 def test_empty_submit_claims_repair_names_the_typed_alternatives() -> None:
@@ -5845,11 +6023,9 @@ def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
     )
 
     assert result.status == "finished"
+    assert model_states[1].budget["contract_repair_without_tools"] is True
     if invalid_decision == "execute_tools":
-        assert "contract_repair_without_tools" not in model_states[1].budget
         assert model_states[1].budget["tool_action_contract_repair_attempts"] == 1
-    else:
-        assert model_states[1].budget["contract_repair_without_tools"] is True
     assert len(model_states) == 2
     assert result.state.budget["settlement_auto_finish_reason"] == (
         "canonical_frontier_clean_after_record_state"
