@@ -42,6 +42,7 @@ def _session(
     cookies: dict[str, str],
     headers: dict[str, str] | None = None,
     solved: bool = True,
+    authenticated: bool = False,
 ) -> BrowserSession:
     return BrowserSession(
         session_id=f"session-{target}",
@@ -53,6 +54,8 @@ def _session(
         user_agent="test",
         challenge_kind="cloudflare",
         challenge_solved=solved,
+        authenticated=authenticated,
+        last_verified_at=datetime.now(timezone.utc) if authenticated else None,
         source="browser_verify",
     )
 
@@ -70,6 +73,30 @@ def test_merge_browser_session_headers_reuses_solved_cookies_for_same_host() -> 
     merged = _merge_browser_session_headers(store, "eng-test", "http://challenge.test/login", {})
     assert merged["Cookie"] == "cf_clearance=abc123; session=xyz"
     assert merged["User-Agent"] == "test-browser"
+
+
+def test_merge_browser_session_headers_reuses_fresh_authenticated_login_session() -> None:
+    store = _FakeSessionStore(
+        [
+            _session(
+                target="http://target.test/login.php",
+                cookies={"PHPSESSID": "authenticated", "security": "low"},
+                headers={"User-Agent": "login-client"},
+                solved=False,
+                authenticated=True,
+            )
+        ]
+    )
+
+    merged = _merge_browser_session_headers(
+        store,
+        "eng-test",
+        "http://target.test/vulnerabilities/exec/",
+        {"Content-Type": "application/x-www-form-urlencoded"},
+    )
+
+    assert merged["Cookie"] == "PHPSESSID=authenticated; security=low"
+    assert merged["User-Agent"] == "login-client"
 
 
 def test_merge_browser_session_headers_does_not_override_explicit_cookie() -> None:

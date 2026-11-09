@@ -3400,11 +3400,32 @@ def _merge_browser_session_headers(
     headers = dict(base_headers or {})
     if headers.get("cookie") or headers.get("Cookie"):
         return headers
-    for session in store.list(engagement_id, solved_only=True):
-        if not session.cookies:
-            continue
-        if not _browser_session_matches_url(session, url):
-            continue
+    from .browser_sessions import authenticated_session_is_fresh
+
+    candidates = [
+        session
+        for session in store.list(engagement_id)
+        if session.cookies and _browser_session_matches_url(session, url)
+        and (
+            session.challenge_solved
+            or (
+                session.authenticated
+                and authenticated_session_is_fresh(session)
+            )
+        )
+    ]
+    candidates.sort(
+        key=lambda session: (
+            bool(session.authenticated)
+            and authenticated_session_is_fresh(session),
+            bool(session.challenge_solved),
+            getattr(session, "last_verified_at", None)
+            or getattr(session, "updated_at", None)
+            or getattr(session, "created_at", None),
+        ),
+        reverse=True,
+    )
+    for session in candidates:
         merged = {**dict(session.headers or {}), **headers}
         cookie_value = "; ".join(f"{name}={value}" for name, value in dict(session.cookies or {}).items())
         if cookie_value:
