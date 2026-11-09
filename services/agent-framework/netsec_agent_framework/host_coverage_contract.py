@@ -114,6 +114,7 @@ _EVIDENCE_SHAPES = {
     "weak_session": "predicted session identifier accepted by a protected target view",
     "default_credentials": "target accepts the configured/default credential and establishes a session",
     "auth": "authentication boundary change with a concrete before/after identity effect",
+    "brute_force": "bounded repeated credential attempts with distinguishable responses and no throttle/lockout, followed by an independently verified successful credential",
 }
 
 _CANDIDATE_TOOLS = {
@@ -126,6 +127,7 @@ _CANDIDATE_TOOLS = {
     "open_redirect": ("curl_http_probe",),
     "auth": ("web_login_form", "http_intruder", "browser_session_create"),
     "default_credentials": ("web_login_form", "http_intruder"),
+    "brute_force": ("hydra_wordlist_brute", "web_login_form", "http_intruder"),
     "ssrf": ("canary_http_callback", "curl_http_probe", "browser_verify"),
     "ssti": ("curl_http_probe", "http_intruder", "http_replay_workflow"),
     "access_control": ("curl_http_probe", "http_replay_workflow", "browser_verify"),

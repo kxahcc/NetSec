@@ -7,7 +7,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
-from netsec_agent_framework.host_coverage_contract import surface_frontier_priority  # noqa: E402
+from netsec_agent_framework.host_coverage_contract import (  # noqa: E402
+    proof_lane_contract,
+    surface_frontier_priority,
+)
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     unvisited_surface_endpoints,
@@ -70,3 +73,11 @@ def test_unreviewed_frontier_ranks_application_boundaries_without_dropping_unkno
         (row["frontier_priority"] for row in frontier),
         reverse=True,
     )
+
+
+def test_brute_force_flow_receives_specialist_capabilities() -> None:
+    contract = proof_lane_contract("brute_force")
+
+    assert contract["candidate_tools"][0] == "hydra_wordlist_brute"
+    assert "web_login_form" in contract["candidate_tools"]
+    assert "bounded repeated credential attempts" in contract["evidence_shape"]
