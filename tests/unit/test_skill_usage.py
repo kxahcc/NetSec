@@ -123,6 +123,27 @@ def test_unnamed_skill_load_is_not_counted_as_a_loaded_skill() -> None:
     assert "<skill_load>" not in usage["loaded"]
 
 
+def test_target_batch_skill_preview_is_parsed_as_a_named_skill() -> None:
+    usage = build_skill_usage(
+        (
+            _Event(
+                "host.tool_batch.completed",
+                {
+                    "recent_results": [
+                        {
+                            "tool_id": "skill_load",
+                            "request_arguments_preview": '{"name": "wstg-inpv-05"}',
+                        }
+                    ]
+                },
+            ),
+        )
+    )
+
+    assert usage["loaded"] == ["wstg-inpv-05"]
+    assert usage["loaded_count"] == 1
+
+
 def test_context_planner_seeded_skills_are_loaded_without_faking_tool_calls() -> None:
     usage = build_skill_usage(
         (

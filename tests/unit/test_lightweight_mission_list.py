@@ -225,7 +225,7 @@ def test_mission_runtime_skill_projection_accepts_documented_argument_shapes() -
                 "recent_results": [
                     {
                         "tool_id": "skill_load",
-                        "request_arguments": {"skill_name": "wstg-inpv-05"},
+                        "request_arguments_preview": '{"skill_name": "wstg-inpv-05"}',
                     },
                     {
                         "tool_id": "skill_load",

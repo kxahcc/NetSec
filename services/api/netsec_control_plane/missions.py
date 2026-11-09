@@ -653,8 +653,8 @@ def _runtime_loaded_skill_refs(events: tuple[AgentEvent, ...]) -> tuple[tuple[st
                         continue
                     arguments = (
                         result.get("request_arguments")
-                        if isinstance(result.get("request_arguments"), dict)
-                        else {}
+                        or result.get("request_arguments_preview")
+                        or {}
                     )
                     names = list(_skill_names_from_arguments(arguments))
                     loaded_skill = result.get("loaded_skill")

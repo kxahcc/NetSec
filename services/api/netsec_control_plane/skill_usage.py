@@ -115,7 +115,10 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
                 if tool_id not in _SKILL_TOOLS:
                     continue
                 calls += 1
-                name = _name_from_arguments(item.get("request_arguments"))
+                name = _name_from_arguments(
+                    item.get("request_arguments")
+                    or item.get("request_arguments_preview")
+                )
                 bucket = (
                     searched
                     if tool_id in SKILL_SEARCH_TOOLS
