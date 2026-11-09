@@ -8284,6 +8284,9 @@ def validate_agent_decision_turn(
             for row in update.surface_review_records
             if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
         }
+        rejected_reviews: list[dict[str, Any]] = []
+        rejected_error = ""
+        accepted_review = False
         for index, raw in enumerate(surface_review_updates[:_MAX_COVERAGE_RECORDS_PER_TURN]):
             if not isinstance(raw, Mapping):
                 continue
@@ -8298,21 +8301,39 @@ def validate_agent_decision_turn(
             evidence_refs = _string_values(raw.get("evidence_refs"))
             reason = str(raw.get("reason") or "").strip()
             if disposition not in _SURFACE_REVIEW_DISPOSITIONS:
-                raise ValueError(
+                rejected_reviews.append(
+                    {"index": index, "error": f"disposition:{disposition or '<empty>'}"}
+                )
+                rejected_error = rejected_error or (
                     "surface_review_disposition_invalid:"
                     f"{index}:{disposition or '<empty>'}"
                 )
+                continue
             if not endpoint or not basis or not reason:
-                raise ValueError(
+                rejected_reviews.append(
+                    {
+                        "index": index,
+                        "error": "incomplete",
+                        "endpoint": bool(endpoint),
+                        "basis": bool(basis),
+                        "reason": bool(reason),
+                    }
+                )
+                rejected_error = rejected_error or (
                     "surface_review_record_incomplete:"
                     f"{index}:endpoint={bool(endpoint)}:"
                     f"basis={bool(basis)}:reason={bool(reason)}"
                 )
+                continue
             if disposition == "tested" and not evidence_refs:
-                raise ValueError(
+                rejected_reviews.append(
+                    {"index": index, "error": "tested_without_evidence_refs"}
+                )
+                rejected_error = rejected_error or (
                     "surface_review_tested_requires_evidence_refs:"
                     f"{index}:{endpoint}"
                 )
+                continue
             reviews[(endpoint, method)] = {
                 "endpoint": endpoint,
                 "method": method,
@@ -8322,6 +8343,24 @@ def validate_agent_decision_turn(
                 "reason": reason,
                 "decided_by": "model",
             }
+            accepted_review = True
+        if rejected_reviews:
+            update.memory.append(
+                {
+                    "kind": "surface_review_rows_rejected",
+                    "rows": rejected_reviews[:10],
+                    "accepted_count": int(accepted_review),
+                    "turn_index": update.turn_index,
+                }
+            )
+            has_other_typed_coverage = bool(
+                input_unit_updates
+                or surface_endpoint_updates
+                or raw_applicability_for_gate
+                or hypothesis_updates
+            )
+            if not accepted_review and not has_other_typed_coverage:
+                raise ValueError(rejected_error)
         update.surface_review_records = list(reviews.values())[-_MAX_DISCOVERED_ENDPOINTS:]
     raw_applicability = turn.get("applicability_records")
     if isinstance(raw_applicability, list):

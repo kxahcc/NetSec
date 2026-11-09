@@ -4531,6 +4531,43 @@ def test_record_state_rejects_an_incomplete_surface_review_specifically() -> Non
         )
 
 
+def test_record_state_keeps_valid_surface_reviews_when_a_sibling_row_is_malformed() -> None:
+    state, condition = validate_agent_decision_turn(
+        _state(
+            obligations={},
+            discovered_endpoints=[
+                {"endpoint": "http://target.test/static", "method": "GET"},
+                {"endpoint": "http://target.test/other", "method": "GET"},
+            ],
+        ),
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/static",
+                    "method": "GET",
+                    "disposition": "not_applicable",
+                    "reason": "Malformed row without an observed basis.",
+                },
+                {
+                    "endpoint": "http://target.test/other",
+                    "method": "GET",
+                    "disposition": "not_applicable",
+                    "basis": ["baseline navigation"],
+                    "reason": "Static endpoint has no input channel.",
+                },
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert [row["endpoint"] for row in state.surface_review_records] == [
+        "http://target.test/other"
+    ]
+    assert state.memory[-1]["kind"] == "surface_review_rows_rejected"
+    assert state.memory[-1]["accepted_count"] == 1
+
+
 def test_open_proof_repair_keeps_tools_available_after_repeated_coverage() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},

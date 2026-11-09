@@ -37,6 +37,8 @@ def test_registry_tools_declare_capability_evidence_and_mutation_contracts() -> 
     assert state_change.mutates_target_state is True
     assert state_change.repeatable is False
     assert "state_change_readback" in state_change.evidence_shapes
+    assert state_change.input_schema["headers"] == "optional_string_map"
+    assert "headers" not in state_change.input_schema["readback"]
     assert canary.capabilities == ("callback.observe",)
     assert canary.evidence_shapes == ("callback",)
     assert canary.preconditions == ("registered_canary",)

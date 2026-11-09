@@ -350,7 +350,7 @@ tools:
         description: HTTP request that proves the restored state; required for durable changes.
         additionalProperties: true
         required: true
-        headers: optional_string_map
+      headers: optional_string_map
       timeout_seconds: optional_integer
       reason: optional_string
     output_parser: http_response_summary
