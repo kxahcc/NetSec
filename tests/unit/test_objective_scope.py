@@ -96,6 +96,29 @@ def test_general_assessment_does_not_treat_authorized_session_as_auth_scope() ->
     assert scope.completion_categories is None
 
 
+def test_authenticated_surfaces_are_context_not_auth_only_authorization() -> None:
+    scope = ObjectiveScope.parse(
+        "Discover the complete reachable web application surface, test sibling "
+        "and authenticated surfaces, continue beyond the first accepted finding, "
+        "and produce an evidence-backed report."
+    )
+
+    assert scope.explicit is False
+    assert scope.required_categories == set()
+    assert scope.execution_categories is None
+    assert scope.completion_categories is None
+
+
+def test_authenticated_session_can_be_a_prerequisite_for_another_requested_class() -> None:
+    scope = ObjectiveScope.parse(
+        "Use an authenticated session to test SQL injection with bound evidence."
+    )
+
+    assert scope.required_categories == {"sql_injection"}
+    assert "auth" not in scope.required_categories
+    assert scope.execution_categories == {"sqli"}
+
+
 def test_surface_names_are_not_misread_as_requested_vulnerability_classes() -> None:
     scope = ObjectiveScope.parse(
         "The login page, /upload/ endpoint and /exec/ route are in scope. "
