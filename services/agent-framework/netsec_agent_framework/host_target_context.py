@@ -168,11 +168,9 @@ class HostTargetPromptAssembler:
         raw_transcript = tuple(
             message for message in state.transcript if isinstance(message, Mapping)
         )
-        # A typed context tail must also become part of the next prompt's exact
-        # prefix. Removing it here made every turn diverge at the previous tail,
-        # limiting provider cache hits to only system/scope/history. The runner
-        # strips old snapshots once at invocation start, so keeping them inside
-        # one invocation is bounded and cache-correct.
+        # The current typed state is a provider-only tail for this request.
+        # Persisting every snapshot made the same workboard repeat linearly in
+        # later prompts; the transcript keeps only durable assistant/tool deltas.
         transcript = _provider_transcript(raw_transcript)
         context_payload = _current_turn_context(state)
         if settlement_only:

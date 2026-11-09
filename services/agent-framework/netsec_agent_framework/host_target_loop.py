@@ -13,7 +13,7 @@ import re
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
@@ -2922,6 +2922,36 @@ def _promote_evidence_backed_hypotheses(
                         "source_kind": "platform_evidence_promotion",
                     }
                 )
+        sensitive_surface = _sensitive_surface_exposure(
+            url=url,
+            method=method,
+            summary=summary,
+            payload=payload,
+        )
+        if sensitive_surface is not None:
+            claim_class, kind, why = sensitive_surface
+            candidates.append(
+                {
+                    "id": _promoted_hypothesis_id(kind, url, method, ""),
+                    "claim": why,
+                    "claim_class": claim_class,
+                    "target": url,
+                    "method": method,
+                    "parameter": "",
+                    "evidence_refs": evidence_refs,
+                    "evidence_criteria": [
+                        "the response is bound to the exact target endpoint",
+                        "the body contains configuration, source, directory or diagnostic detail that is not ordinary public navigation",
+                        "the exposure is available at the observed endpoint without inventing another target",
+                    ],
+                    "falsification_criteria": [
+                        "the body is only a login challenge, redirect notice or generic navigation page",
+                        "the claimed sensitive detail is absent from the recorded response artifact",
+                    ],
+                    "why": [why],
+                    "source_kind": "platform_evidence_promotion",
+                }
+            )
         session_readings = payload.get("session_readings")
         if dynamic_target and isinstance(session_readings, list):
             for session in session_readings[:8]:
@@ -3083,6 +3113,104 @@ def _request_input_parameter(arguments: Mapping[str, Any]) -> str:
     if isinstance(change, Mapping):
         return _request_input_parameter(change)
     return ""
+
+
+def _sensitive_surface_exposure(
+    *,
+    url: str,
+    method: str,
+    summary: str,
+    payload: Mapping[str, Any],
+) -> tuple[str, str, str] | None:
+    """Promote a configured/diagnostic HTTP surface only when its body proves it.
+
+    Reaching a sensitive-looking URL is not a finding. The promotion requires
+    response content that materially exposes deployment state, source/config
+    bytes, directory inventory or runtime diagnostics. The Judge still decides
+    the sensitivity and final verdict.
+    """
+
+    path = unquote(urlparse(str(url or "")).path).casefold()
+    body = "\n".join(
+        (
+            str(summary or ""),
+            json.dumps(payload, ensure_ascii=False, default=str)[:20_000],
+        )
+    ).casefold()
+    if not path or not body:
+        return None
+    if re.search(r"<title>\s*index of|directory listing for", body) and method == "GET":
+        return (
+            "info_disclosure",
+            "directory-listing",
+            "The target returned an autoindex/directory listing that can disclose stored files and application structure.",
+        )
+    if "ref: refs/heads/" in body or (path.endswith("/.git/head") and body.strip()):
+        return (
+            "info_disclosure",
+            "repository-metadata-exposure",
+            "The target returned repository metadata that can disclose source-control state and reachable branches.",
+        )
+    if any(token in path for token in ("/setup", "/install", "/installer")) and method == "GET":
+        if any(
+            token in body
+            for token in (
+                "database setup",
+                "create / reset database",
+                "setup check",
+                "reinstall",
+                "installation",
+                "configuration file",
+            )
+        ):
+            return (
+                "info_disclosure",
+                "setup-surface-exposure",
+                "An installation/setup surface returned operational setup or database configuration context without requiring an application session.",
+            )
+    if any(token in path for token in ("/phpinfo", "/server-status", "/actuator", "/metrics", "/debug")):
+        if any(
+            token in body
+            for token in (
+                "php version",
+                "server api",
+                "server version",
+                "total accesses",
+                '"status":"up"',
+                "# help",
+                "runtime metrics",
+                "debug information",
+            )
+        ):
+            return (
+                "info_disclosure",
+                "diagnostic-surface-exposure",
+                "A diagnostic or metrics surface returned runtime/deployment details that are not ordinary public application content.",
+            )
+    source_like_path = any(
+        token in path
+        for token in (".bak", ".dist", ".old", ".orig", ".save", ".swp", ".inc", "/config", "/source")
+    )
+    source_like_body = any(
+        token in body
+        for token in (
+            "<?php",
+            "db_password",
+            "db_user",
+            "database_host",
+            "secret_key",
+            "private key",
+            "root:x:0:0:",
+        )
+    )
+    if source_like_path and source_like_body:
+        claim_class = "exposed_config" if "/config" in path or ".inc" in path else "info_disclosure"
+        return (
+            claim_class,
+            "source-or-config-exposure",
+            "The target returned source/configuration bytes that expose implementation or deployment secrets.",
+        )
+    return None
 
 
 def _record_typed_evidence_facts(

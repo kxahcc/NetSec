@@ -541,7 +541,7 @@ def test_typed_proof_signals_automatically_open_relevant_candidates() -> None:
     assert "browser event" in " ".join(by_class["xss"]["evidence_criteria"])
 
 
-def test_static_source_files_do_not_become_sql_or_readback_evidence() -> None:
+def test_static_source_files_become_exposure_not_sql_or_readback_evidence() -> None:
     state = _state(obligations={})
     result = {
         "tool_id": "curl_http_probe",
@@ -560,8 +560,8 @@ def test_static_source_files_do_not_become_sql_or_readback_evidence() -> None:
     promoted = _promote_evidence_backed_hypotheses(state, (result,))
     _record_typed_evidence_facts(state, (result,))
 
-    assert promoted == []
-    assert state.hypotheses == []
+    assert [row["claim_class"] for row in promoted] == ["exposed_config"]
+    assert [row["claim_class"] for row in state.hypotheses] == ["exposed_config"]
     assert not any(
         row.get("kind") in {"sql_error_signal", "file_readback"}
         for row in state.evidence_facts

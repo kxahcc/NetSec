@@ -74,3 +74,56 @@ def test_verifier_injected_evaluate_dialog_does_not_promote_xss() -> None:
     )
 
     assert not [row for row in promoted if row.get("claim_class") == "xss"]
+
+
+def _http_result(url: str, body: str) -> dict:
+    return {
+        "call_id": "call-http-surface",
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": f"HTTP/1.1 200 OK\n{body}",
+        "request_arguments": {"url": url, "method": "GET"},
+        "evidence_refs": ["ev_http_surface"],
+        "payload": {"body": body},
+    }
+
+
+def test_setup_surface_with_database_context_becomes_an_information_disclosure_candidate() -> None:
+    state = _state()
+
+    promoted = _promote_evidence_backed_hypotheses(
+        state,
+        (
+            _http_result(
+                "http://target.test/setup.php",
+                "DVWA System Status\nDatabase Setup\nCreate / Reset Database\nSetup Check",
+            ),
+        ),
+    )
+
+    disclosure = [row for row in promoted if row.get("claim_class") == "info_disclosure"]
+    assert len(disclosure) == 1
+    assert "setup-surface-exposure" in disclosure[0]["id"]
+    assert disclosure[0]["evidence_refs"] == ["ev_http_surface"]
+
+
+def test_directory_listing_and_source_config_are_promoted_only_with_body_evidence() -> None:
+    state = _state()
+    promoted = _promote_evidence_backed_hypotheses(
+        state,
+        (
+            _http_result(
+                "http://target.test/uploads/",
+                "<title>Index of /uploads</title><a href='probe.txt'>probe.txt</a>",
+            ),
+            _http_result(
+                "http://target.test/config/config.inc.php.bak",
+                "<?php\ndefine('DB_USER', 'dvwa');\ndefine('DB_PASSWORD', 'secret');",
+            ),
+            _http_result("http://target.test/about", "About this application"),
+        ),
+    )
+
+    classes = {row["claim_class"] for row in promoted}
+    assert classes == {"info_disclosure", "exposed_config"}
+    assert not [row for row in promoted if row["target"].endswith("/about")]
