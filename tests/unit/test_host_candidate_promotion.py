@@ -127,3 +127,45 @@ def test_directory_listing_and_source_config_are_promoted_only_with_body_evidenc
     classes = {row["claim_class"] for row in promoted}
     assert classes == {"info_disclosure", "exposed_config"}
     assert not [row for row in promoted if row["target"].endswith("/about")]
+
+
+def test_repeated_unthrottled_login_attempts_open_a_brute_force_candidate() -> None:
+    result = {
+        "tool_id": "web_login_form",
+        "status": "success",
+        "summary": "login workflow completed",
+        "request_arguments": {"target": "http://target.test/login.php"},
+        "evidence_refs": ["ev-login-workflow"],
+        "payload": {
+            "attempted": [
+                {
+                    "username": "operator",
+                    "outcome": "failed",
+                    "reason": "login_form_still_served",
+                    "observations": {"page_signals": []},
+                },
+                {
+                    "username": "admin",
+                    "outcome": "failed",
+                    "reason": "login_form_still_served",
+                    "observations": {"page_signals": []},
+                },
+                {
+                    "username": "guest",
+                    "outcome": "failed",
+                    "reason": "login_form_still_served",
+                    "observations": {"page_signals": []},
+                },
+            ]
+        },
+    }
+
+    promoted = _promote_evidence_backed_hypotheses(_state(), (result,))
+    assert [row["claim_class"] for row in promoted] == ["brute_force"]
+
+    result["payload"]["attempted"][2]["observations"] = {
+        "http_status_is_throttle": True,
+        "page_signals": [{"marker": "rate limit"}],
+    }
+    promoted = _promote_evidence_backed_hypotheses(_state(), (result,))
+    assert not [row for row in promoted if row.get("claim_class") == "brute_force"]

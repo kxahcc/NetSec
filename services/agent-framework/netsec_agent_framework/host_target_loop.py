@@ -2922,6 +2922,60 @@ def _promote_evidence_backed_hypotheses(
                         "source_kind": "platform_evidence_promotion",
                     }
                 )
+        login_attempts = payload.get("attempted")
+        login_attempts = login_attempts if isinstance(login_attempts, list) else []
+        failed_attempts = [
+            row
+            for row in login_attempts
+            if isinstance(row, Mapping)
+            and str(row.get("outcome") or "").lower() in {"failed", "error"}
+        ]
+        throttle_markers: list[str] = []
+        for row in login_attempts:
+            observations = row.get("observations") if isinstance(row, Mapping) else None
+            if not isinstance(observations, Mapping):
+                continue
+            if bool(observations.get("http_status_is_throttle")):
+                throttle_markers.append("http_status_is_throttle")
+            for signal in observations.get("page_signals") or ():
+                if isinstance(signal, Mapping) and str(signal.get("marker") or "").strip():
+                    throttle_markers.append(str(signal.get("marker")))
+        if (
+            str(result.get("tool_id") or "") == "web_login_form"
+            and len(failed_attempts) >= 3
+            and not throttle_markers
+            and url
+        ):
+            candidates.append(
+                {
+                    "id": _promoted_hypothesis_id(
+                        "brute-force-oracle", url, method, ""
+                    ),
+                    "claim": (
+                        "The bounded login workflow accepted repeated failed credential "
+                        "attempts without recording a throttle or lockout response; the "
+                        "credential oracle and rate-limit boundary require independent judgement."
+                    ),
+                    "claim_class": "brute_force",
+                    "target": url,
+                    "method": method,
+                    "parameter": "",
+                    "evidence_refs": evidence_refs,
+                    "evidence_criteria": [
+                        "multiple bounded credential attempts are recorded at the exact target",
+                        "no attempt reports a throttle, lockout or challenge response",
+                        "the response gives a distinguishable credential-validity signal",
+                    ],
+                    "falsification_criteria": [
+                        "the target throttles or locks the login flow before meaningful enumeration",
+                        "all attempts are indistinguishable from a generic request failure",
+                    ],
+                    "why": [
+                        f"failed_login_attempts={len(failed_attempts)} without throttle evidence"
+                    ],
+                    "source_kind": "platform_evidence_promotion",
+                }
+            )
         sensitive_surface = _sensitive_surface_exposure(
             url=url,
             method=method,
