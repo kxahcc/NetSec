@@ -87,6 +87,7 @@ class EvidenceVerdict(DomainLedgerModel):
     proof_attempt_ids: tuple[str, ...] = Field(default_factory=tuple)
     claim_class: str = ""
     target: str = ""
+    parameter: str = ""
     status: str = "pending"
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     reason: str = ""
@@ -398,6 +399,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     raw.get("claim_class") or raw.get("class")
                 ),
                 target=_canonical_target(raw.get("target")),
+                parameter=str(
+                    raw.get("parameter") or raw.get("param") or ""
+                ).strip(),
                 status=status,
                 evidence_refs=evidence_refs,
                 reason=str(raw.get("reason") or ""),
@@ -439,12 +443,102 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             hypothesis_id=str(raw.get("hypothesis_id") or ""),
             claim_class=canonical_class_name(raw.get("class") or raw.get("claim_class")),
             target=_canonical_target(raw.get("target")),
+            parameter=str(
+                raw.get("parameter") or raw.get("param") or ""
+            ).strip(),
             status=status,
             evidence_refs=_strings(raw.get("evidence_refs") or raw.get("evidence_ref")),
             reason=str(raw.get("reason") or ""),
             missing=_strings(raw.get("missing")),
             decided_by="evidence_judge",
         )
+
+    canonical_verdicts: dict[str, EvidenceVerdict] = {}
+    hypotheses_by_id = {row.hypothesis_id: row for row in hypotheses}
+    for verdict in verdicts_by_obligation.values():
+        # A claim may pass through retries, task identities and multiple Judge
+        # submissions. Those are proof attempts, not independent security
+        # truths. Keep one canonical verdict per hypothesis and let the latest
+        # recorded terminal decision win (the obligation map is insertion
+        # ordered and Judge feedback is appended after it).
+        identity = verdict.hypothesis_id or verdict.verdict_id
+        hypothesis = hypotheses_by_id.get(verdict.hypothesis_id)
+        if hypothesis is not None:
+            verdict = verdict.model_copy(
+                update={
+                    "claim_class": verdict.claim_class or hypothesis.claim_class,
+                    "target": verdict.target or hypothesis.target,
+                    "parameter": verdict.parameter or hypothesis.parameter,
+                }
+            )
+        prior = canonical_verdicts.get(identity)
+        if prior is not None:
+            verdict = verdict.model_copy(
+                update={
+                    "claim_class": verdict.claim_class or prior.claim_class,
+                    "target": verdict.target or prior.target,
+                    "parameter": verdict.parameter or prior.parameter,
+                    "proof_attempt_ids": tuple(
+                        dict.fromkeys(
+                            (*prior.proof_attempt_ids, *verdict.proof_attempt_ids)
+                        )
+                    ),
+                }
+            )
+        canonical_verdicts[identity] = verdict
+    terminal_mechanisms = {
+        (
+            _canonical_target(verdict.target).casefold(),
+            verdict.claim_class,
+            verdict.parameter.casefold(),
+        )
+        for verdict in canonical_verdicts.values()
+        if verdict.claim_class
+        and verdict.status
+        in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    }
+    terminal_statuses = {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+        "closed",
+    }
+    terminal_rows = [
+        row
+        for row in getattr(state, "hypotheses", ()) or ()
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").strip().lower() in terminal_statuses
+    ]
+    terminal_rows.extend(
+        row
+        for row in obligations.values()
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").strip().lower() in terminal_statuses
+    )
+    terminal_input_keys: set[tuple[str, str, str, str]] = set()
+    terminal_endpoints: set[tuple[str, str]] = set()
+    input_keys = {
+        _surface_key(
+            row.get("endpoint"),
+            row.get("method"),
+            row.get("location"),
+            row.get("name"),
+        )
+        for row in getattr(state, "input_points", ()) or ()
+        if isinstance(row, Mapping)
+    }
+    for row in terminal_rows:
+        target = _canonical_target(row.get("target")).casefold()
+        method = str(row.get("method") or "GET").strip().upper()
+        name = str(row.get("parameter") or row.get("param") or "").strip().casefold()
+        if target:
+            terminal_endpoints.add((target, method))
+        if not target or not name:
+            continue
+        for key in input_keys:
+            if key[0].casefold() == target and key[3] == name:
+                terminal_input_keys.add(key)
 
     coverage_debt: list[CoverageDebt] = []
     guidance = getattr(state, "coverage_gaps", {}) or {}
@@ -460,6 +554,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 unit.get("location"),
                 unit.get("name"),
             )
+            mechanism_class = canonical_class_name(raw.get("class"))
+            if (
+                _canonical_target(target).casefold(),
+                mechanism_class,
+                key[3],
+            ) in terminal_mechanisms:
+                continue
             surface_id = (surface_ids_by_key.get(key) or [""])[0]
             coverage_debt.append(
                 CoverageDebt(
@@ -475,7 +576,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     kind="mechanism",
                     target=target,
                     surface_fact_id=surface_id,
-                    mechanism_class=canonical_class_name(raw.get("class")),
+                    mechanism_class=mechanism_class,
                     reason=str(raw.get("why") or raw.get("basis") or ""),
                     metadata={
                         "evidence_shape": raw.get("evidence_shape"),
@@ -492,6 +593,11 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 raw.get("location"),
                 raw.get("name"),
             )
+            if (
+                key in terminal_input_keys
+                or (key[0].casefold(), key[1]) in terminal_endpoints
+            ):
+                continue
             surface_id = (surface_ids_by_key.get(key) or [""])[0]
             coverage_debt.append(
                 CoverageDebt(
@@ -506,6 +612,8 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             if not isinstance(raw, Mapping):
                 continue
             key = _surface_key(raw.get("endpoint"), raw.get("method"), "", "")
+            if (key[0].casefold(), key[1]) in terminal_endpoints:
+                continue
             surface_id = (surface_ids_by_key.get(key) or [""])[0]
             coverage_debt.append(
                 CoverageDebt(
@@ -575,9 +683,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             sorted(attempts, key=lambda row: row.proof_attempt_id)
         ),
         evidence=tuple(sorted(evidence, key=lambda row: row.evidence_id)),
-        verdicts=tuple(
-            sorted(verdicts_by_obligation.values(), key=lambda row: row.verdict_id)
-        ),
+        verdicts=tuple(sorted(canonical_verdicts.values(), key=lambda row: row.verdict_id)),
         findings=tuple(sorted(findings, key=lambda row: row.finding_id)),
         coverage_debt=tuple(
             {row.debt_id: row for row in coverage_debt}.values()

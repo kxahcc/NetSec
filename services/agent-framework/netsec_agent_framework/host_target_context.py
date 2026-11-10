@@ -39,6 +39,7 @@ _SYSTEM_POLICY = (
     "Work one evidence-driven loop: observe, form a falsifiable hypothesis, choose the narrowest capable tool, inspect evidence, revise, and submit claims for independent verification. Scope and risk policy are hard boundaries. "
     "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference context, and tool_search/tool_detail/tool_call for execution capabilities not already resident. Use loaded skills while active, unload stale procedures, and cite skill, knowledge, MCP or history only when that source materially shaped the work; a namespaced value such as skill:wstg-injection is accepted and preserves the exact source. Record source_usage with claim_id=session when a source shaped the overall verification strategy; use a concrete claim id only when that claim materially depended on it. Knowledge never replaces target evidence. "
     "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If tool_search surfaced a callable tool whose capabilities match the named proof mechanism, call tool_detail on it and use it before treating curl or shell as the verifier. Treat uploads, profile/password changes, created records, deletes and other durable writes as transactions: use a bounded transactional workflow that performs change, readback and verified rollback in the same call. For multipart uploads, use the registered curl_http_probe multipart_file/multipart_fields contract; a shell upload is only a last-resort capability fallback. Its mutation still enters cleanup debt and cannot finish until restoration is verified. preserve rollback/restoration evidence and do not claim readiness or finish while cleanup is unresolved. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. Do not repeat already-read evidence unless a different extraction is required or fresh_observation=true is explicitly justified. Platform-provided artifact URIs are exact; never prepend a workspace root. "
+    "`frontier_capabilities` is a read-only discovery hint derived from the mechanisms currently live in this session. When it names a specialist verifier that is not yet in capability_shortlist, use tool_search with that exact tool id, inspect it with tool_detail, and choose it when its declared evidence contract fits. It is not a work order and does not constrain unknown mechanisms. "
     "The preceding one-shot curl-multipart fallback is superseded for Host proof lanes: use http_state_change_workflow for durable multipart writes; curl multipart is discovery only. "
     "For multipart upload proof, use http_state_change_workflow with multipart_file/multipart_fields in change, a post_change_readback that proves the artifact is accessible or executable, a rollback that asserts the artifact is gone (assert_status=404 or assert_not_contains of a unique marker), and a post-rollback readback confirming restoration. A one-shot multipart curl request is discovery only because it cannot close cleanup debt. "
     "auth_session_summary distinguishes a login-established authenticated session from pre-login or challenge cookies: when fresh_authenticated_session_count is greater than zero, reuse it and do not describe the target as lacking authentication; if only a stale authenticated session is recorded, verify it or perform a bounded re-login. Test authenticated and unauthenticated lanes deliberately. "
@@ -78,6 +79,10 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "basis,narrowed,reason}] where classes and narrowed are class-code lists, never booleans. "
     "In settlement, a class retained in classes must already have a terminal obligation for the "
     "same unit and class. First-time narrowing is invalid; leave it open and end partial. "
+    "Only unseen/unvisited endpoints (for example a GET page that was never requested) are "
+    "outside settlement closure scope; never fabricate a prior observation for them. "
+    "record_state may only close an already visited endpoint or an input unit present in the "
+    "pre-freeze frontier. Any remaining unvisited endpoint is explicit partial debt. "
     "Persist valid records in batches of up to 10 and only then call finish."
 )
 
@@ -695,6 +700,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_string=140,
             max_items=limits["capabilities"],
         ),
+        "frontier_capabilities": _bounded_json_value(
+            _frontier_capability_rows(state, limit=limits["frontier_capabilities"]),
+            max_string=140,
+            max_items=limits["frontier_capabilities"],
+        ),
         "source_usage": _bounded_json_value(
             [
                 _compact_source_usage(row)
@@ -802,6 +812,13 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "pending_gate": state.pending_gate,
     }
+    settlement_mode = bool(state.budget.get("settlement_mode"))
+    if settlement_mode:
+        return _bounded_turn_context(
+            payload,
+            max_chars=_SETTLEMENT_TURN_CONTEXT_MAX_CHARS,
+            list_limits=_SETTLEMENT_TURN_CONTEXT_LIST_LIMITS,
+        )
     return _bounded_turn_context(payload)
 
 
@@ -814,6 +831,7 @@ def _obligation_is_open(row: Mapping[str, Any]) -> bool:
 
 
 _TURN_CONTEXT_MAX_CHARS = 24_000
+_SETTLEMENT_TURN_CONTEXT_MAX_CHARS = 80_000
 
 # A target workboard is a decision surface, not an evidence archive.  These are
 # the executable frontier and durable references the model needs to choose the
@@ -843,6 +861,7 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "memory": 2,
     "project_memory": 2,
     "capability_shortlist": 4,
+    "frontier_capabilities": 6,
     "applicability_records": 4,
     "evidence_access": 3,
     "evidence_facts": 4,
@@ -850,6 +869,17 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "judge_feedback": 1,
     "subagents": 1,
     "subagent_messages": 1,
+}
+
+
+_SETTLEMENT_TURN_CONTEXT_LIST_LIMITS = {
+    **_TURN_CONTEXT_LIST_LIMITS,
+    "unreviewed": 48,
+    "endpoints": 48,
+    "surface_reviews": 48,
+    "context_only": 12,
+    "coverage": 32,
+    "applicability": 48,
 }
 
 
@@ -892,7 +922,12 @@ def _project_named_context_lists(
     return value
 
 
-def _bounded_turn_context(payload: Mapping[str, Any]) -> dict[str, Any]:
+def _bounded_turn_context(
+    payload: Mapping[str, Any],
+    *,
+    max_chars: int = _TURN_CONTEXT_MAX_CHARS,
+    list_limits: Mapping[str, int] | None = None,
+) -> dict[str, Any]:
     """Keep every prompt under a stable workboard budget.
 
     The full typed state is the authority.  This projection keeps the live
@@ -901,12 +936,13 @@ def _bounded_turn_context(payload: Mapping[str, Any]) -> dict[str, Any]:
     """
 
     serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
-    if len(serialized) <= _TURN_CONTEXT_MAX_CHARS:
+    if len(serialized) <= max_chars:
         return dict(payload)
+    list_limits = list_limits or _TURN_CONTEXT_LIST_LIMITS
     omitted: dict[str, int] = {}
     projected = _project_named_context_lists(
         payload,
-        limits=_TURN_CONTEXT_LIST_LIMITS,
+        limits=list_limits,
         omitted=omitted,
     )
     # If a state still exceeds the workboard budget, progressively shrink each
@@ -914,11 +950,11 @@ def _bounded_turn_context(payload: Mapping[str, Any]) -> dict[str, Any]:
     # participate in this second pass.
     for keep in (2, 1):
         serialized = json.dumps(projected, ensure_ascii=False, sort_keys=True, default=str)
-        if len(serialized) <= _TURN_CONTEXT_MAX_CHARS:
+        if len(serialized) <= max_chars:
             break
         tighter = {
             key: min(value, keep)
-            for key, value in _TURN_CONTEXT_LIST_LIMITS.items()
+            for key, value in list_limits.items()
         }
         projected = _project_named_context_lists(
             payload,
@@ -933,7 +969,7 @@ def _bounded_turn_context(payload: Mapping[str, Any]) -> dict[str, Any]:
         "full_source": "typed_state",
         "omitted_list_items": dict(sorted(omitted.items())),
         "serialized_chars": final_chars,
-        "max_chars": _TURN_CONTEXT_MAX_CHARS,
+        "max_chars": max_chars,
         "expand_via": "resource_read(netsec://current-context)",
     }
     return projected
@@ -955,6 +991,7 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
     # turn made the provider prompt grow past 200K tokens while adding no new
     # decision information.
     scale = 1
+    settlement = bool(state.budget.get("settlement_mode"))
     return {
         "observations": 2 * scale,
         "candidate_surfaces": 3 * scale,
@@ -967,12 +1004,12 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         "evidence": 4,
         "hypotheses": 4,
         "candidate_inputs": 6,
-        "endpoints": 6,
-        "surface_reviews": 3,
-        "unreviewed": 6,
+        "endpoints": 48 if settlement else 6,
+        "surface_reviews": 48 if settlement else 3,
+        "unreviewed": 48 if settlement else 6,
         "context_only": 3,
-        "coverage": 6,
-        "applicability": 4,
+        "coverage": 32 if settlement else 6,
+        "applicability": 48 if settlement else 4,
         "memory": 2 * scale,
         "project_memory": 2 * scale,
         "skills": scale,
@@ -981,6 +1018,7 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         # too narrow for a proof frontier that legitimately contained browser,
         # SQL, upload, state-change and replay capabilities at the same time.
         "capabilities": 6 * scale,
+        "frontier_capabilities": 6 * scale,
         "source_usage": scale,
         "recent_results": scale,
         "judge_feedback": scale,
@@ -1610,6 +1648,70 @@ def _compact_capability(row: Mapping[str, Any]) -> dict[str, Any]:
         "last_used_turn": int(row.get("last_used_turn") or 0),
         "relevant_classes": _strings(row.get("relevant_classes"))[:6],
     }
+
+
+def _frontier_capability_rows(
+    state: HostTargetLoopState,
+    *,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Expose specialist verifier handles for live mechanisms.
+
+    A previous tool search can be stale by the time the model forms a new
+    hypothesis.  These rows are only discovery hints: they name registered
+    candidate capabilities, not verdicts or mandatory lanes.  Unknown classes
+    simply fall back to the agent's own tool_search query.
+    """
+
+    shortlisted = {
+        str(row.get("tool_id") or "")
+        for row in state.tool_shortlist
+        if isinstance(row, Mapping) and str(row.get("tool_id") or "")
+    }
+    live_classes = {
+        canonical_class_name(row.get("class"))
+        for row in unresolved_coverage_requirements(state)
+        if isinstance(row, Mapping) and str(row.get("class") or "").strip()
+    }
+    live_classes.update(
+        canonical_class_name(
+            row.get("claim_class") or row.get("class") or row.get("category")
+        )
+        for row in state.obligations.values()
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").lower()
+        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+        and str(row.get("claim_class") or row.get("class") or "").strip()
+    )
+    live_classes.update(
+        canonical_class_name(row.get("claim_class") or row.get("class"))
+        for row in state.hypotheses
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").lower()
+        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+        and str(row.get("claim_class") or row.get("class") or "").strip()
+    )
+    rows: list[dict[str, Any]] = []
+    for class_name in sorted(live_classes):
+        contract = proof_lane_contract(class_name)
+        candidates = [
+            str(tool_id)
+            for tool_id in contract.get("candidate_tools") or ()
+            if str(tool_id) and str(tool_id) not in shortlisted
+        ]
+        if not candidates:
+            continue
+        rows.append(
+            {
+                "class": class_name,
+                "tool_ids": candidates[:4],
+                "evidence_shape": str(contract.get("evidence_shape") or "")[:180],
+                "generic_http_is_fallback_only": bool(
+                    contract.get("generic_http_is_fallback_only")
+                ),
+            }
+        )
+    return rows[:limit]
 
 
 def _ranked_capability_rows(

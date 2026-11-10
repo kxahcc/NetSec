@@ -35,6 +35,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     validate_agent_decision_turn,
     _merge_tool_shortlist,
     _merge_observed_surface,
+    _merge_successful_login_coverage,
+    _merge_successful_transaction_coverage,
     _merge_memory_update,
     _merge_subagent_result,
     _settlement_budget_reserve,
@@ -1040,6 +1042,218 @@ def test_login_facts_require_an_established_session() -> None:
     assert {
         row["kind"] for row in state.evidence_facts
     }.issuperset({"authentication_success", "credential_accepted"})
+
+
+def test_successful_login_persists_reviewed_form_units_after_recent_results_expire() -> None:
+    endpoint = "http://target.test/login.php"
+    state = _state(
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "username",
+                "declared_type": "text",
+            },
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "password",
+                "declared_type": "password",
+            },
+        ]
+    )
+    result = {
+        "tool_id": "web_login_form",
+        "status": "success",
+        "request_arguments": {"target": endpoint},
+        "payload": {"outcome": "established", "session_id": "browser-session-1"},
+        "evidence_refs": ["ev-login-established"],
+    }
+
+    _merge_successful_login_coverage(state, result)
+    state.recent_results = [{"tool_id": "curl_http_probe"} for _ in range(65)]
+
+    assert unreviewed_applicability_units(state) == []
+    assert {row["name"] for row in state.applicability_records} == {
+        "username",
+        "password",
+    }
+    assert state.applicability_records[0]["classes"] == ["auth"]
+    assert state.applicability_records[0]["basis"] == [
+        "successful_session_aware_form_login",
+        "ev-login-established",
+    ]
+    assert state.surface_review_records == [
+        {
+            "endpoint": endpoint,
+            "method": "POST",
+            "disposition": "tested",
+            "basis": ["successful_session_aware_form_login", "ev-login-established"],
+            "evidence_refs": ["ev-login-established"],
+            "reason": "successful session-aware form login",
+            "decided_by": "tool_effect",
+        }
+    ]
+
+
+def test_terminal_mechanism_closes_duplicate_review_and_method_variants() -> None:
+    endpoint = "http://target.test/vulnerabilities/item"
+    state = _state(
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+                "declared_type": "text",
+            }
+        ],
+        hypotheses=[
+            {
+                "id": "hyp-sqli",
+                "claim_class": "sqli",
+                "claim": "The id value reaches SQL.",
+                "target": endpoint,
+                "method": "GET",
+                "location": "query",
+                "parameter": "id",
+                "status": "accepted",
+                "evidence_refs": ["ev-sqli"],
+            }
+        ],
+        obligations={
+            "obligation:hypothesis:hyp-sqli": {
+                "id": "obligation:hypothesis:hyp-sqli",
+                "source_hypothesis_id": "hyp-sqli",
+                "claim_class": "sqli",
+                "target": endpoint,
+                "method": "POST",
+                "parameter": "id",
+                "status": "accepted",
+                "evidence_refs": ["ev-sqli"],
+            }
+        },
+    )
+
+    assert unreviewed_applicability_units(state) == []
+    assert unresolved_coverage_requirements(state) == []
+
+
+def test_accepted_hypothesis_closes_endpoint_surface_review_debt() -> None:
+    endpoint = "http://target.test/vulnerabilities/item"
+    state = _state(
+        discovered_endpoints=[{"endpoint": endpoint, "method": "GET"}],
+        visited_endpoints=[endpoint],
+        hypotheses=[
+            {
+                "id": "hyp-command",
+                "claim_class": "command_injection",
+                "claim": "The parameter reaches a command.",
+                "target": endpoint,
+                "method": "GET",
+                "location": "query",
+                "parameter": "ip",
+                "status": "accepted",
+                "evidence_refs": ["ev-command"],
+            }
+        ],
+        obligations={},
+    )
+
+    assert unreviewed_visited_endpoints(state) == []
+    assert unvisited_surface_endpoints(state) == []
+
+
+def test_rejected_form_login_does_not_claim_coverage() -> None:
+    endpoint = "http://target.test/login.php"
+    state = _state(
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "username",
+                "declared_type": "text",
+            }
+        ]
+    )
+    result = {
+        "tool_id": "web_login_form",
+        "status": "success",
+        "request_arguments": {"target": endpoint},
+        "payload": {"outcome": "failed"},
+        "evidence_refs": ["ev-login-failed"],
+    }
+
+    _merge_successful_login_coverage(state, result)
+
+    assert state.applicability_records == []
+    assert state.surface_review_records == []
+
+
+def test_successful_state_transaction_covers_the_whole_submitted_form() -> None:
+    endpoint = "http://target.test/vulnerabilities/password"
+    state = _state(
+        obligations={
+            "obligation:csrf": {
+                "id": "obligation:csrf",
+                "claim_class": "csrf",
+                "target": endpoint,
+                "method": "POST",
+                "parameter": "password_new",
+                "status": "accepted",
+                "evidence_refs": ["ev-state-change"],
+            }
+        },
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "password_new",
+                "declared_type": "password",
+            },
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "password_conf",
+                "declared_type": "password",
+            },
+        ]
+    )
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "request_arguments": {
+            "change": {
+                "url": endpoint,
+                "method": "POST",
+                "body_type": "form",
+                "body": "password_new=changed&password_conf=changed&Change=Change",
+            }
+        },
+        "payload": {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "rollback_verified": True,
+        },
+        "evidence_refs": ["ev-state-change"],
+    }
+
+    _merge_successful_transaction_coverage(state, result)
+
+    assert {row["name"] for row in state.applicability_records} == {
+        "password_new",
+        "password_conf",
+    }
+    assert all(
+        row["classes"] == ["csrf"] for row in state.applicability_records
+    )
+    assert unreviewed_applicability_units(state) == []
+    assert unresolved_coverage_requirements(state) == []
 
 
 def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:

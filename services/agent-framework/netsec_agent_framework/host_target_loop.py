@@ -13,7 +13,7 @@ import re
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, parse_qsl, unquote, urlparse
 
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
@@ -879,9 +879,11 @@ class HostTargetLoopRunner:
             _record_tool_usage(update, result)
             _merge_tool_shortlist(update, result)
             _record_durable_mutation_outcome(update, result)
+            _merge_successful_transaction_coverage(update, result)
             if _is_target_observation_result(result):
                 _merge_target_observations(update, result)
                 _merge_observed_surface(update, result)
+            _merge_successful_login_coverage(update, result)
         update.recent_results = [
             _compact_durable_tool_result(result)
             for result in update.recent_results[-_MAX_RECENT_RESULTS:]
@@ -7064,6 +7066,239 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
                     _record_visited_value(state, value)
 
 
+def _merge_successful_login_coverage(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    """Persist the coverage effect of a verified session-aware form login.
+
+    Success already proves that the form was exercised with the supplied
+    semantics.  Keeping that fact only in the bounded ``recent_results`` window
+    made the same login inputs reappear as unreviewed dozens of turns later.
+    This records only the transport/session fact; it neither decides that the
+    credentials are weak nor promotes an authentication finding.
+    """
+
+    if str(result.get("tool_id") or "") != "web_login_form":
+        return
+    if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+        return
+    payload = result.get("payload") if isinstance(result.get("payload"), Mapping) else {}
+    if (
+        str(payload.get("outcome") or "").strip().lower() != "established"
+        or not str(payload.get("session_id") or "").strip()
+    ):
+        return
+    arguments = (
+        result.get("request_arguments")
+        if isinstance(result.get("request_arguments"), Mapping)
+        else {}
+    )
+    endpoint = _canonical_endpoint(
+        arguments.get("target") or arguments.get("url") or arguments.get("endpoint")
+    )
+    if not endpoint:
+        return
+    evidence_refs = _string_values(result.get("evidence_refs"))
+    basis = tuple(dict.fromkeys(("successful_session_aware_form_login", *evidence_refs)))
+
+    applicability = {
+        _input_unit_key(row): dict(row)
+        for row in state.applicability_records
+        if isinstance(row, Mapping)
+    }
+    for raw in state.input_points:
+        if not isinstance(raw, Mapping):
+            continue
+        normalized = _normalize_input_point(raw)
+        if normalized is None:
+            continue
+        key = _input_unit_key(normalized)
+        if key[0] != endpoint or key[1] != "POST":
+            continue
+        prior = applicability.get(key, {})
+        applicability[key] = {
+            **prior,
+            "endpoint": key[0],
+            "method": key[1],
+            "location": key[2],
+            "name": key[3],
+            "classes": list(
+                dict.fromkeys(
+                    (*_string_values(prior.get("classes")), "auth")
+                )
+            ),
+            "basis": list(
+                dict.fromkeys((*_string_values(prior.get("basis")), *basis))
+            ),
+            "narrowed": _string_values(prior.get("narrowed")),
+            "reason": (
+                "A session-aware form login established an authenticated session; "
+                "the authentication boundary was exercised, while credential-strength "
+                "and authorization conclusions still require their own evidence."
+            ),
+            "decided_by": str(prior.get("decided_by") or "tool_effect"),
+        }
+    state.applicability_records = list(applicability.values())[-64:]
+
+    reviews = {
+        (
+            _canonical_endpoint(row.get("endpoint")),
+            str(row.get("method") or "GET").strip().upper(),
+        ): dict(row)
+        for row in state.surface_review_records
+        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+    }
+    reviews[(endpoint, "POST")] = {
+        "endpoint": endpoint,
+        "method": "POST",
+        "disposition": "tested",
+        "basis": list(basis),
+        "evidence_refs": list(evidence_refs),
+        "reason": "successful session-aware form login",
+        "decided_by": "tool_effect",
+    }
+    state.surface_review_records = list(reviews.values())[-_MAX_DISCOVERED_ENDPOINTS:]
+
+
+def _transaction_request_field_names(arguments: Mapping[str, Any]) -> set[str]:
+    """Extract form-field names exercised by a bounded state transaction."""
+
+    names: set[str] = set()
+
+    def collect(value: Any) -> None:
+        if isinstance(value, str):
+            names.update(
+                str(key)
+                for key, _raw in parse_qsl(value, keep_blank_values=True)
+                if str(key).strip()
+            )
+            return
+        if not isinstance(value, Mapping):
+            return
+        for key, nested in value.items():
+            normalized = str(key or "").strip().lower().replace("-", "_")
+            if normalized in {"url", "target", "endpoint", "uri"}:
+                names.update(
+                    str(name)
+                    for name, _raw in parse_qsl(
+                        urlparse(str(nested or "")).query,
+                        keep_blank_values=True,
+                    )
+                    if str(name).strip()
+                )
+            elif normalized in {
+                "body",
+                "body_form",
+                "fields",
+                "form",
+                "form_fields",
+                "multipart_fields",
+                "parameters",
+            }:
+                if isinstance(nested, Mapping):
+                    names.update(str(name) for name in nested if str(name).strip())
+                    for child in nested.values():
+                        collect(child)
+                else:
+                    collect(nested)
+            elif normalized in {
+                "change",
+                "readback",
+                "post_change_readback",
+                "rollback",
+                "requests",
+            }:
+                collect(nested)
+
+    collect(arguments)
+    return names
+
+
+def _merge_successful_transaction_coverage(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    """Persist form fields exercised by a successful bounded transaction."""
+
+    if str(result.get("tool_id") or "") != "http_state_change_workflow":
+        return
+    if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+        return
+    payload = result.get("payload") if isinstance(result.get("payload"), Mapping) else {}
+    arguments = _tool_request_arguments(result, payload)
+    change = arguments.get("change") if isinstance(arguments.get("change"), Mapping) else arguments
+    endpoint = _canonical_endpoint(
+        change.get("url") or change.get("target") or arguments.get("url") or state.target
+    )
+    if not endpoint:
+        return
+    field_names = _transaction_request_field_names(arguments)
+    if not field_names:
+        return
+    classes_by_unit: dict[tuple[str, str, str, str], set[str]] = {}
+    for row in infer_mechanism_requirements(state.input_points):
+        unit = row.get("unit") if isinstance(row.get("unit"), Mapping) else row
+        key = _input_unit_key(unit)
+        class_name = canonical_class_name(row.get("class"))
+        if (
+            all(key)
+            and key[0] == endpoint
+            and key[3] in field_names
+            and class_name
+        ):
+            classes_by_unit.setdefault(key, set()).add(class_name)
+    if not classes_by_unit:
+        return
+    evidence_refs = _string_values(result.get("evidence_refs"))
+    basis = tuple(dict.fromkeys(("successful_bounded_state_transaction", *evidence_refs)))
+    applicability = {
+        _input_unit_key(row): dict(row)
+        for row in state.applicability_records
+        if isinstance(row, Mapping)
+    }
+    for key, classes in classes_by_unit.items():
+        prior = applicability.get(key, {})
+        applicability[key] = {
+            **prior,
+            "endpoint": key[0],
+            "method": key[1],
+            "location": key[2],
+            "name": key[3],
+            "classes": list(
+                dict.fromkeys((*_string_values(prior.get("classes")), *sorted(classes)))
+            ),
+            "basis": list(dict.fromkeys((*_string_values(prior.get("basis")), *basis))),
+            "narrowed": _string_values(prior.get("narrowed")),
+            "reason": (
+                "A successful bounded change/readback/rollback transaction "
+                "exercised this form input in the same request."
+            ),
+            "decided_by": str(prior.get("decided_by") or "tool_effect"),
+        }
+    state.applicability_records = list(applicability.values())[-64:]
+
+    method = str(change.get("method") or "POST").strip().upper()
+    reviews = {
+        (
+            _canonical_endpoint(row.get("endpoint")),
+            str(row.get("method") or "GET").strip().upper(),
+        ): dict(row)
+        for row in state.surface_review_records
+        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+    }
+    reviews[(endpoint, method)] = {
+        "endpoint": endpoint,
+        "method": method,
+        "disposition": "tested",
+        "basis": list(basis),
+        "evidence_refs": list(evidence_refs),
+        "reason": "successful bounded state transaction",
+        "decided_by": "tool_effect",
+    }
+    state.surface_review_records = list(reviews.values())[-_MAX_DISCOVERED_ENDPOINTS:]
+
+
 def _result_contains_observed_content(result: Mapping[str, Any]) -> bool:
     """Whether a request returned content rather than only a redirect/error.
 
@@ -7120,6 +7355,60 @@ def _reviewed_applicability_keys(
         if classes or narrowed or reason:
             reviewed.add(key)
     return reviewed
+
+
+def _terminal_hypothesis_review_keys(
+    state: HostTargetLoopState,
+) -> tuple[
+    set[tuple[str, str, str, str]],
+    set[tuple[str, str]],
+]:
+    """Return input and endpoint identities actually tested by terminal work.
+
+    An accepted/refuted hypothesis is already stronger than an applicability
+    judgement: it carries a target-bound attempt and Judge outcome. Requiring
+    a second model-authored review of the same input created duplicate debt and
+    made the Agent re-test work it had already completed.
+    """
+
+    terminal = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    inputs: set[tuple[str, str, str, str]] = set()
+    endpoints: set[tuple[str, str]] = set()
+    for row in state.hypotheses:
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("status") or "").strip().lower() not in terminal:
+            continue
+        key = _input_unit_key(
+            {
+                "endpoint": row.get("target"),
+                "method": row.get("method"),
+                "location": row.get("location"),
+                "name": row.get("parameter") or row.get("param"),
+            }
+        )
+        if all(key):
+            inputs.add(key)
+        if key[0]:
+            endpoints.add((key[0], key[1]))
+    for row in state.obligations.values():
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("status") or "").strip().lower() not in terminal:
+            continue
+        key = _input_unit_key(
+            {
+                "endpoint": row.get("target"),
+                "method": row.get("method"),
+                "location": row.get("location"),
+                "name": row.get("parameter") or row.get("param"),
+            }
+        )
+        if all(key):
+            inputs.add(key)
+        if key[0]:
+            endpoints.add((key[0], key[1]))
+    return inputs, endpoints
 
 
 def unresolved_surface_reviews(
@@ -7295,6 +7584,7 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "not_attempted",
     }
     judged_surfaces: set[tuple[str, str, str, str]] = set()
+    judged_mechanisms: set[tuple[str, str, str]] = set()
     accepted_surface_evidence: dict[tuple[str, str, str], set[str]] = {}
     for obligation in state.obligations.values():
         if not isinstance(obligation, Mapping):
@@ -7309,6 +7599,9 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
         claim_class = canonical_class_name(obligation.get("claim_class"))
         if claim_class:
             judged_surfaces.add((*key, claim_class))
+            judged_mechanisms.add(
+                (_canonical_endpoint(key[0]), claim_class, key[2])
+            )
             if str(obligation.get("status") or "").strip().lower() == "accepted":
                 accepted_surface_evidence.setdefault(
                     (key[0], key[1], claim_class),
@@ -7419,6 +7712,16 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
         key = candidate["key"]
         class_name = candidate["class"]
         surface_key = _surface_key(key[0], key[1], key[3])
+        if (
+            _canonical_endpoint(key[0]),
+            class_name,
+            key[3],
+        ) in judged_mechanisms:
+            # Coverage is mechanism-level once a target/class has a terminal
+            # verdict. Retrying the same mechanism under another parameter or
+            # method spelling is duplicate work, not an independent obligation.
+            resolved_count += 1
+            continue
         if (*surface_key, class_name) in judged_surfaces:
             resolved_count += 1
             continue
@@ -7518,11 +7821,16 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
             inventory.setdefault(_input_unit_key(normalized), normalized)
 
     state.input_points = list(inventory.values())[-_MAX_INPUT_POINTS:]
-    reviewed = _reviewed_applicability_keys(state.applicability_records)
+    tested_inputs, tested_endpoints = _terminal_hypothesis_review_keys(state)
+    reviewed = _reviewed_applicability_keys(state.applicability_records) | tested_inputs
     remaining_units = [
         row
         for key, row in inventory.items()
-        if key not in reviewed and not context_only_input_reason(row)
+        if (
+            key not in reviewed
+            and (key[0], key[1]) not in tested_endpoints
+            and not context_only_input_reason(row)
+        )
     ]
     guidance["unreviewed_units"] = remaining_units[:40]
     guidance["unreviewed_unit_count"] = len(remaining_units)
@@ -7754,11 +8062,13 @@ def unreviewed_applicability_units(
             if normalized is not None:
                 inventory.setdefault(_input_unit_key(normalized), normalized)
     reviewed = _reviewed_applicability_keys(state.applicability_records)
+    tested_inputs, tested_endpoints = _terminal_hypothesis_review_keys(state)
+    reviewed |= tested_inputs
     unresolved: list[dict[str, Any]] = []
     for key, row in inventory.items():
         if context_only_input_reason(row):
             continue
-        if key not in reviewed:
+        if key not in reviewed and (key[0], key[1]) not in tested_endpoints:
             unresolved.append(
                 {
                     "endpoint": key[0],
@@ -7802,6 +8112,8 @@ def unvisited_surface_endpoints(
             or bool(_string_values(row.get("evidence_refs")))
         )
     }
+    _tested_inputs, tested_endpoints = _terminal_hypothesis_review_keys(state)
+    reviewed |= tested_endpoints
     root = _canonical_endpoint(state.target)
     visited = {
         endpoint
@@ -7885,6 +8197,12 @@ def unreviewed_visited_endpoints(
             str(row.get("disposition") or "").strip().lower() != "tested"
             or bool(_string_values(row.get("evidence_refs")))
         )
+    }
+    _tested_inputs, tested_endpoints = _terminal_hypothesis_review_keys(state)
+    reviewed |= {
+        endpoint
+        for endpoint, _method in tested_endpoints
+        if endpoint
     }
     root = _canonical_endpoint(state.target)
     rows: list[dict[str, Any]] = []

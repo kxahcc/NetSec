@@ -14913,6 +14913,23 @@ def _is_report_maintenance_event(event: Any) -> bool:
         return True
     if event_type.startswith("agent_runtime.report_writer_"):
         return True
+    # Runtime lifecycle is scheduler/execution plumbing, not report content.
+    # In particular, the host completion path emits a final task_updated after
+    # the writer has already launched; counting it produced a second writer for
+    # the same facts.  Model/tool/context events from any Agent are likewise
+    # accounting rows.  Real security facts arrive as host.*, evidence.*,
+    # judgement.*, worker_reported or explicit asset/finding events.
+    if event_type.startswith(
+        (
+            "agent_runtime.task_",
+            "agent_runtime.model_call_",
+            "agent_runtime.tool_",
+            "agent_runtime.context_",
+            "agent_runtime.scheduler_",
+            "agent_runtime.dispatch_",
+        )
+    ):
+        return True
     if event_type in _REPORT_WATERMARK_PLUMBING_EVENTS:
         return True
     payload = getattr(event, "payload", None)

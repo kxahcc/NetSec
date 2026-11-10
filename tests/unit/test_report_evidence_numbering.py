@@ -214,6 +214,20 @@ def test_a_citation_the_platform_does_not_know_is_not_vouched_for() -> None:
     assert "Evidence 18" not in rendered, rendered
 
 
+def test_evidence_index_only_lists_ids_the_body_actually_cites() -> None:
+    cited = "evidence_web_surface_run1_httpx_aabbccddeeff0011"
+    unused = "ev_tool_aabbccddeeff0011"
+    lines = ["The confirmed response is bound here.", "", f"Raw: {cited}"]
+    report = _report(number_map={cited: 7, unused: 8})
+
+    rendered = "\n".join(reporting._with_evidence_index(lines, report))
+
+    assert "Evidence 7" in rendered
+    assert cited in rendered
+    assert unused not in rendered
+    assert "Evidence 8" not in rendered
+
+
 def test_a_report_builds_when_the_flow_carries_no_metrics() -> None:
     """``channel_level_*`` defaults to the counts, never to ``None``.
 

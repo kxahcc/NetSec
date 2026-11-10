@@ -173,3 +173,67 @@ def test_unknown_mechanisms_are_preserved_without_a_fixed_class_matrix() -> None
         row.mechanism_class in {"ssti", "open_redirect"}
         for row in ledger.coverage_debt
     )
+
+
+def test_retry_identities_cannot_create_a_second_truth_or_resurrect_coverage() -> None:
+    state = _state()
+    target = state.target
+    state.obligations["obligation:retry:hyp-sqli"] = {
+        "id": "obligation:retry:hyp-sqli",
+        "source_hypothesis_id": "hyp-sqli",
+        "claim_class": "sqli",
+        "target": target,
+        "status": "refuted",
+        "evidence_refs": ["ev-proof"],
+        "reason": "A later retry was falsified by the same evidence.",
+        "decided_by": "evidence_judge",
+    }
+    state.coverage_gaps["unresolved_coverage_requirements"].append(
+        {
+            "unit": {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            },
+            "class": "sqli",
+            "basis": "surface_semantics_requires_proof_or_justified_narrowing",
+        }
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    sqli_verdicts = [row for row in ledger.verdicts if row.hypothesis_id == "hyp-sqli"]
+    assert len(sqli_verdicts) == 1
+    assert sqli_verdicts[0].status == "refuted"
+    assert not any(
+        row.mechanism_class == "sqli" and row.kind == "mechanism"
+        for row in ledger.coverage_debt
+    )
+
+
+def test_terminal_hypothesis_cannot_leave_surface_or_endpoint_debt_behind() -> None:
+    state = _state()
+    target = state.target
+    state.coverage_gaps["unreviewed_units"] = [
+        {
+            "endpoint": target,
+            "method": "GET",
+            "location": "query",
+            "name": "id",
+        }
+    ]
+    state.coverage_gaps["unvisited_endpoints"] = [
+        {"endpoint": target, "method": "GET"}
+    ]
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        row.kind == "surface_review" and row.target == target
+        for row in ledger.coverage_debt
+    )
+    assert not any(
+        row.kind == "endpoint_visit" and row.target == target
+        for row in ledger.coverage_debt
+    )

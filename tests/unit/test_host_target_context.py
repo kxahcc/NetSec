@@ -789,6 +789,68 @@ def test_capability_shortlist_prioritizes_the_live_proof_lane() -> None:
     assert "webshell_probe" in {row["tool_id"] for row in capabilities}
 
 
+def test_new_proof_frontier_exposes_specialist_discovery_hints() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            obligations={
+                "obligation:xss": {
+                    "id": "obligation:xss",
+                    "claim_class": "xss",
+                    "status": "testing",
+                }
+            },
+            tool_shortlist=[
+                {
+                    "tool_id": "curl_http_probe",
+                    "used_count": 12,
+                    "discovered_turn": 20,
+                }
+            ],
+        )
+    )
+    frontier = json.loads(prompt.context_message["content"])[
+        "frontier_capabilities"
+    ]
+
+    assert frontier == [
+        {
+            "class": "xss",
+            "tool_ids": [
+                "browser_verify",
+                "browser_session_observe",
+                "dalfox_xss_scan",
+            ],
+            "evidence_shape": (
+                "control/payload differential plus browser execution for "
+                "client-side sinks"
+            ),
+            "generic_http_is_fallback_only": True,
+        }
+    ]
+
+
+def test_settlement_prompt_exposes_the_complete_closure_frontier() -> None:
+    endpoints = [
+        f"http://target.test/observed/{index}.php"
+        for index in range(30)
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            turn_index=10,
+            visited_endpoints=endpoints,
+            budget={
+                "settlement_mode": True,
+                "max_turns": 6,
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["work_mode"] == "settlement"
+    assert len(context["unreviewed_visited_endpoints"]) == 30
+    assert len(prompt.context_message["content"]) < 80_000
+
+
 def test_evidence_access_carries_an_index_summary_not_only_an_id() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(

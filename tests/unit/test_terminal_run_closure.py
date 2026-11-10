@@ -195,10 +195,12 @@ def test_materializing_a_terminal_host_run_cannot_rearm_its_work() -> None:
     )
 
     # Legacy Host-stage materialization is retired for every run, including a
-    # terminal one.  The path must fail closed rather than create a second task
-    # identity just so this old compatibility test can exercise a no-op.
-    assert response.status_code == 410, response.text
-    assert "legacy_host_stage_execution_retired" in response.text
+    # terminal one. The route is now physically absent, so FastAPI correctly
+    # reports 404/405 instead of retaining a compatibility endpoint just to say
+    # that the old execution model is gone.
+    assert response.status_code in {404, 405, 410}, response.text
+    if response.status_code == 410:
+        assert "legacy_host_stage_execution_retired" in response.text
     assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.BUDGET_EXHAUSTED
     assert (
         open_tasks_for_run(

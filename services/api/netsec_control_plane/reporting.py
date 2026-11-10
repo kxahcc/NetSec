@@ -7095,7 +7095,24 @@ def _with_evidence_index(
     if not number_of:
         return lines
     zh = report.response_language == "zh-CN"
-    order = list(number_of)
+    # Numbering remains global (the writer and browser share it), but the
+    # appendix must only materialize citations the document actually uses.
+    # Listing the complete engagement map produced hundreds of irrelevant rows
+    # on a nine-finding report and made the Markdown view thousands of DOM
+    # nodes. Unused evidence remains available in the paginated browser.
+    cited_tokens = {
+        match.group(0)
+        for match in _EVIDENCE_TOKEN_RE.finditer(text)
+        if match.group(0) in number_of
+    }
+    for section in report.sections:
+        for item in section.items:
+            cited_tokens.update(
+                str(evidence_id)
+                for evidence_id in (item.get("evidence_ids") or ())
+                if str(evidence_id) in number_of
+            )
+    order = [token for token in number_of if token in cited_tokens]
     text = _EVIDENCE_TOKEN_RE.sub(
         lambda match: (
             (f"证据 {number_of[match.group(0)]}" if zh else f"Evidence {number_of[match.group(0)]}")
@@ -7130,14 +7147,15 @@ def _with_evidence_index(
         }
         for token in order
     )
-    text = (
-        text.rstrip()
-        + "\n\n"
-        + ("## 证据索引" if zh else "## Evidence index")
-        + "\n\n"
-        + _markdown_table(headers, rows, language=report.response_language)
-        + "\n"
-    )
+    if rows:
+        text = (
+            text.rstrip()
+            + "\n\n"
+            + ("## 证据索引" if zh else "## Evidence index")
+            + "\n\n"
+            + _markdown_table(headers, rows, language=report.response_language)
+            + "\n"
+        )
     return text.split("\n")
 
 

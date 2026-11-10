@@ -107,7 +107,7 @@ def test_completed_writer_watermark_survives_process_restart(monkeypatch) -> Non
     assert app_module._report_writer_watermarks[engagement] == "ev_1"
 
 
-def test_a_new_event_lets_the_next_launch_through(monkeypatch) -> None:
+def test_runtime_lifecycle_does_not_move_the_report_watermark(monkeypatch) -> None:
     engagement = "eng-writer-2"
     store = _Store()
     runtime = _Runtime(store)
@@ -117,9 +117,12 @@ def test_a_new_event_lets_the_next_launch_through(monkeypatch) -> None:
 
     app_module._enqueue_report_writer(engagement, runtime=runtime)
     store.events.append(_Event("agent_runtime.model_call_completed", "ev_2"))
+    store.events.append(_Event("agent_runtime.task_updated", "ev_3"))
     app_module._enqueue_report_writer(engagement, runtime=runtime)
 
-    assert len(_ThreadStub.launched) == 2, "a new event did not let the writer run again"
+    assert len(_ThreadStub.launched) == 1, (
+        "Agent runtime accounting re-triggered the report writer"
+    )
 
 
 def test_report_writer_model_usage_does_not_retrigger_itself(monkeypatch) -> None:
