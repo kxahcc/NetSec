@@ -11,6 +11,7 @@ from netsec_web_intel_agent.browser_verify import (  # noqa: E402
     _cookie_security_readings,
     _cookie_jar_payload,
     _load_cookie_jar,
+    _normalize_browser_script,
     _value_entropy_bits,
     _write_cookie_jar,
 )
@@ -39,6 +40,23 @@ def test_satisfied_target_state_assertion_is_execution_evidence() -> None:
         [],
         [],
     ) is True
+
+
+def test_concise_expect_and_direct_action_forms_are_normalized() -> None:
+    assert _normalize_browser_script(
+        {"expect": "document.title === 'MARKER'"}
+    ) == {
+        "actions": [
+            {"kind": "expect", "script": "document.title === 'MARKER'"}
+        ]
+    }
+    assert _normalize_browser_script(
+        {"kind": "expect", "script": "document.title === 'MARKER'"}
+    ) == {
+        "actions": [
+            {"kind": "expect", "script": "document.title === 'MARKER'"}
+        ]
+    }
 
 
 def test_cookie_jar_roundtrip_keeps_full_cookies(tmp_path: Path) -> None:

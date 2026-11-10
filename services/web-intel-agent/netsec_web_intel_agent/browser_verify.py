@@ -129,6 +129,31 @@ def _browser_execution_observed(
     )
 
 
+def _normalize_browser_script(script: object) -> dict:
+    """Accept concise model-authored action forms without losing semantics."""
+
+    if not isinstance(script, dict):
+        return {}
+    actions = script.get("actions")
+    if isinstance(actions, list):
+        return script
+    if script.get("kind"):
+        return {"actions": [dict(script)]}
+    if script.get("action"):
+        return script
+    expression = script.get("expect") or script.get("assert")
+    if expression:
+        return {
+            "actions": [
+                {
+                    "kind": "expect",
+                    "script": str(expression),
+                }
+            ]
+        }
+    return script
+
+
 def _write_cookie_jar(path: str, cookies: list[dict]) -> str:
     jar_path = Path(path).expanduser()
     jar_path.parent.mkdir(parents=True, exist_ok=True)
@@ -305,8 +330,7 @@ def _run(
             page.goto(url, timeout=30000, wait_until="domcontentloaded")
             evaluations: list[dict] = []
             execution_assertions: list[dict] = []
-            if not isinstance(script, dict):
-                script = {}
+            script = _normalize_browser_script(script)
             # Accept simple single-action forms the host model commonly emits
             # (e.g. {"action":"evaluate","expression":...} or
             # {"action":"click","selector":...}) in addition to the
