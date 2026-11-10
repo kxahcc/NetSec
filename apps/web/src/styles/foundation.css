@@ -2048,6 +2048,12 @@ h3 {
   line-height: 1.72;
 }
 
+.report-evidence-index {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(214, 224, 230, 0.76);
+}
+
 .report-markdown h1,
 .report-markdown h2,
 .report-markdown h3 {

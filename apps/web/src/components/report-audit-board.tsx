@@ -56,10 +56,17 @@ export function ReportPanel({
   const [exportError, setExportError] = useState("");
   const [exportNotice, setExportNotice] = useState("");
   const [exporting, setExporting] = useState("");
+  const [showEvidenceIndex, setShowEvidenceIndex] = useState(false);
+  useEffect(() => {
+    setShowEvidenceIndex(false);
+  }, [report?.report_id]);
   // A report is readable/exportable as soon as it has content.  The old gate
   // required a persisted `reportdoc_` revision, so the live report the operator
   // was looking at (a perfectly good document) had no export at all.
   const hasContent = Boolean(report && (report.markdown || (report.sections || []).length));
+  const reportMarkdown = report?.markdown
+    ? splitReportEvidenceIndex(linkEvidenceCitations(normalizeReportMarkdown(report.markdown, L)))
+    : null;
   const finalized = String(report?.lifecycle_status || "") === "final";
   const reportLanguage = String(report?.response_language || responseLanguage);
   const languageMismatch = Boolean(report) && reportLanguage !== responseLanguage;
@@ -205,7 +212,7 @@ export function ReportPanel({
             source={readingsMetrics ? "live" : "report"}
           />
           {hasContent ? (
-            report.markdown ? (
+            report.markdown && reportMarkdown ? (
               <article id="report-print-area" className="report-markdown">
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
@@ -230,8 +237,25 @@ export function ReportPanel({
                     },
                   }}
                 >
-                  {linkEvidenceCitations(normalizeReportMarkdown(report.markdown, L))}
+                  {reportMarkdown.body}
                 </ReactMarkdown>
+                {reportMarkdown.evidenceIndex ? (
+                  <div className="report-evidence-index">
+                    <Button
+                      size="small"
+                      onClick={() => setShowEvidenceIndex((visible) => !visible)}
+                    >
+                      {showEvidenceIndex
+                        ? L("generated.hideReportEvidenceIndex")
+                        : L("generated.showReportEvidenceIndex")}
+                    </Button>
+                    {showEvidenceIndex ? (
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {reportMarkdown.evidenceIndex}
+                      </ReactMarkdown>
+                    ) : null}
+                  </div>
+                ) : null}
               </article>
             ) : (
               // Sections exist but the narrative has not been written yet: the
@@ -260,6 +284,21 @@ export function ReportPanel({
       )}
     </Panel>
   );
+}
+
+
+export function splitReportEvidenceIndex(markdown: string): {
+  body: string;
+  evidenceIndex: string;
+} {
+  const match = /^##\s+(?:证据索引|Evidence index)\s*$/m.exec(markdown);
+  if (!match || match.index === undefined) {
+    return { body: markdown, evidenceIndex: "" };
+  }
+  return {
+    body: markdown.slice(0, match.index).trimEnd(),
+    evidenceIndex: markdown.slice(match.index).trim(),
+  };
 }
 
 
