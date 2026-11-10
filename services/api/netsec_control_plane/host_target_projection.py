@@ -212,7 +212,6 @@ def build_host_target_session_projection(
     if hasattr(risk_mode, "value"):
         risk_mode = str(risk_mode.value)
     event_rows = tuple(events)
-    effective_ledger = ledger or ledger_for_events_cached(engagement_id, event_rows)
     loop_state = (
         HostTargetLoopState.model_validate(dict(target_loop_state))
         if isinstance(target_loop_state, Mapping)
@@ -224,10 +223,19 @@ def build_host_target_session_projection(
             run_id=run_id,
         )
     )
+    # A persisted target session is the canonical workboard.  The legacy
+    # judgement ledger is only a bootstrap fallback for historical runs that
+    # predate a recoverable target state.
+    effective_ledger = (
+        None
+        if loop_state is not None
+        else ledger or ledger_for_events_cached(engagement_id, event_rows)
+    )
     obligations = _merge_target_state_obligations(
-        _host_obligations(
-            effective_ledger,
-            run_id=run_id,
+        (
+            _host_obligations(effective_ledger, run_id=run_id)
+            if effective_ledger is not None
+            else ()
         ),
         loop_state,
     )

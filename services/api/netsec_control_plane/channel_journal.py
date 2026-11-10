@@ -9,14 +9,14 @@ budget.
 
 This is the NetSec V2 adaptation of the Memory Subsystem + Task Difficulty
 Assessment (TDA) idea from PentestGPT v2, built on the platform's existing
-event-sourced control plane: tool-loop turns are projected here as attempt
-rows, and evidence verdicts are recorded as channel state transitions.
+event-sourced control plane. It is an attempt-history read model only. Security
+verdicts, completion and finding promotion belong to the obligation/domain
+ledger and Evidence Judge; this module must never become a second verdict store.
 """
 
 from __future__ import annotations
 
 import json
-import hashlib
 import threading
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
@@ -26,9 +26,6 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .workspace_state import normalize_evidence_ref_ids
-
-
 CHANNEL_JOURNAL_SCHEMA_VERSION = "netsec.channel_journal/1"
 DIFFICULTY_SCHEMA_VERSION = "netsec.difficulty_signals/1"
 
@@ -36,6 +33,21 @@ DEFAULT_MAX_ATTEMPTS = 16
 DEFAULT_MAX_TURNS = 28
 DEFAULT_CONTEXT_WINDOW_TURNS = 24
 MAX_ATTEMPTS_KEPT = 30
+
+
+def normalize_evidence_ref_ids(values: Any) -> tuple[str, ...]:
+    """Normalize evidence objects or ids into one stable id tuple."""
+
+    normalized: list[str] = []
+    for item in values or ():
+        if isinstance(item, Mapping):
+            candidate = str(item.get("evidence_id") or item.get("id") or "").strip()
+        else:
+            candidate = str(item or "").strip()
+        if not candidate or candidate.startswith("{"):
+            continue
+        normalized.append(candidate)
+    return tuple(dict.fromkeys(normalized))
 
 
 class ChannelAttempt(BaseModel):
@@ -319,82 +331,6 @@ class ChannelJournalStore:
             self._write(document.model_copy(update={"entries": tuple(rows)}))
             return updated
 
-    def set_verdict(
-        self,
-        engagement_id: str,
-        channel_id: str,
-        *,
-        verdict: Literal["unresolved", "confirmed", "refuted", "deferred"],
-        summary: str = "",
-        evidence_ref_ids: tuple[str, ...] = (),
-        source_turn_index: int = 0,
-        next_action: str = "",
-    ) -> ChannelEntry | None:
-        with self._lock:
-            entry = self.get(engagement_id, channel_id)
-            if entry is None:
-                return None
-            document = self._read()
-            rows = list(document.entries)
-            index = next(
-                i
-                for i, row in enumerate(rows)
-                if row.engagement_id == engagement_id and row.channel_id == channel_id
-            )
-            status_map: dict[str, str] = {
-                "confirmed": "validated",
-                "refuted": "rejected",
-                "deferred": "deferred",
-                "unresolved": "open",
-            }
-            supplied = normalize_evidence_ref_ids(evidence_ref_ids)
-            evidence = tuple(dict.fromkeys((*entry.evidence_ref_ids, *supplied)))[:32]
-            if verdict == "confirmed" and not supplied:
-                # The model recorded a verdict without repeating the evidence
-                # ids.  The channel's own attempts already carry the tool
-                # evidence that was executed against *this* channel, so bind
-                # that instead of leaving a confirmed verdict with no
-                # target-bound ref -- which the terminal-state projection
-                # correctly refuses to count (`confirmed_without_evidence_ref`,
-                # measured on eng_..r8: 13 confirmed L4/L5 channels downgraded to
-                # unresolved, so a run with readback proof reported 9 findings).
-                attempt_evidence = tuple(
-                    dict.fromkeys(
-                        ref
-                        for attempt in entry.attempts
-                        for ref in normalize_evidence_ref_ids(attempt.evidence_ref_ids)
-                    )
-                )
-                evidence = tuple(dict.fromkeys((*entry.evidence_ref_ids, *attempt_evidence)))[:32]
-            attempts = entry.attempts
-            verdict_attempt = ChannelAttempt(
-                attempt_id=(
-                    f"verdict_{source_turn_index}_"
-                    f"{hashlib.sha256(channel_id.encode('utf-8', errors='replace')).hexdigest()[:12]}"
-                ),
-                turn_index=source_turn_index,
-                tool_id="channel_assessment",
-                status="completed",
-                summary=(summary.strip() or f"verdict={verdict}")[:2000],
-                evidence_ref_ids=evidence_ref_ids,
-            )
-            if not any(item.attempt_id == verdict_attempt.attempt_id for item in attempts):
-                attempts = (*attempts, verdict_attempt)[-MAX_ATTEMPTS_KEPT:]
-            updated = entry.model_copy(
-                update={
-                    "verdict": verdict,
-                    "status": status_map[verdict],
-                    "evidence_ref_ids": evidence,
-                    "attempts": attempts,
-                    "next_action": (next_action.strip() or entry.next_action)[:2000],
-                    "updated_at": datetime.now(timezone.utc),
-                }
-            )
-            updated.recompute_difficulty()
-            rows[index] = updated
-            self._write(document.model_copy(update={"entries": tuple(rows)}))
-            return updated
-
     def set_next_action(self, engagement_id: str, channel_id: str, next_action: str) -> ChannelEntry | None:
         with self._lock:
             entry = self.get(engagement_id, channel_id)
@@ -439,10 +375,10 @@ class ChannelJournalStore:
         """Project one tool-loop turn into the channel journal.
 
         Every real tool envelope becomes an attempt row on its channel
-        (URL/finding when derivable, otherwise the host run).  A final
-        ``web_assessment_candidate.channel_verdicts`` block updates verdicts,
-        evidence refs and next actions.  Projection is best-effort and
-        idempotent: attempts are keyed by envelope id.
+        (URL/finding when derivable, otherwise the host run). Model-authored
+        ``channel_verdicts`` are deliberately ignored: the Judge and canonical
+        ledgers own verdicts. Projection is best-effort and idempotent: attempts
+        are keyed by envelope id.
 
         A channel's next action is the one the *model* stated for it, in that
         verdict, or the one an operator recorded against it.  The turn's own
@@ -489,49 +425,6 @@ class ChannelJournalStore:
                 duration_ms=_safe_int(envelope.get("duration_ms")),
             )
             updated = self.append_attempt(engagement_id, channel_id, attempt)
-            if updated is not None:
-                touched[channel_id] = updated
-        candidate = metadata.get("web_assessment_candidate")
-        verdicts = (
-            (candidate.get("channel_verdicts") or ())
-            if isinstance(candidate, dict) and isinstance(candidate.get("channel_verdicts"), (list, tuple))
-            else ()
-        )
-        for verdict in verdicts:
-            if not isinstance(verdict, dict):
-                continue
-            channel_id, kind, label, target, finding_id = _channel_identity_from_verdict(
-                verdict,
-                host_run_id=host_run_id,
-            )
-            if not channel_id:
-                continue
-            self.ensure(
-                engagement_id,
-                channel_id=channel_id,
-                kind=kind,
-                label=label,
-                target=target,
-                finding_id=finding_id,
-            )
-            verdict_value = str(verdict.get("verdict") or "unresolved").strip().lower()
-            if verdict_value not in {"confirmed", "refuted", "deferred", "unresolved"}:
-                verdict_value = "unresolved"
-            updated = self.set_verdict(
-                engagement_id,
-                channel_id,
-                verdict=verdict_value,  # type: ignore[arg-type]
-                summary=str(verdict.get("summary") or ""),
-                evidence_ref_ids=tuple(
-                    normalize_evidence_ref_ids(
-                        verdict.get("evidence_refs")
-                        or verdict.get("evidence_ref_ids")
-                        or ()
-                    )
-                ),
-                source_turn_index=turn_index,
-                next_action=str(verdict.get("next_action") or ""),
-            )
             if updated is not None:
                 touched[channel_id] = updated
         return tuple(touched.values())
@@ -754,6 +647,78 @@ def host_target_channel_entries(
             priority="high" if claim_class and claim_class not in {"target_review"} else "medium",
             attempts=tuple(attempts)[-30:],
             evidence_ref_ids=evidence_refs,
+        )
+        entry.recompute_difficulty()
+        entries.append(entry)
+    return tuple(entries)
+
+
+def obligation_channel_entries(
+    ledger: Any,
+    *,
+    engagement_id: str,
+    attempt_history: Iterable[ChannelEntry] = (),
+) -> tuple[ChannelEntry, ...]:
+    """Project the obligation ledger into the channel read model.
+
+    The obligation ledger is authoritative. A journal entry can contribute its
+    attempt history only when it has the exact same canonical channel id; the
+    journal's own status/verdict is never copied back into this projection.
+    """
+
+    attempts_by_channel = {
+        entry.channel_id: entry
+        for entry in attempt_history
+        if entry.engagement_id == engagement_id
+    }
+    entries: list[ChannelEntry] = []
+    records = getattr(ledger, "records", {}) if ledger is not None else {}
+    if not isinstance(records, Mapping):
+        return ()
+    for obligation_id, record in records.items():
+        key = getattr(record, "key", None)
+        if key is None:
+            continue
+        status_value = str(getattr(record, "status", "pending") or "pending").lower()
+        retry_open = bool(getattr(record, "retry_open", False))
+        if status_value == "accepted":
+            status, verdict = "validated", "confirmed"
+        elif status_value == "refuted":
+            status, verdict = "rejected", "refuted"
+        elif status_value in {"inconclusive", "not_attempted"} and not retry_open:
+            status, verdict = "deferred", "deferred"
+        elif status_value in {"testing", "in_progress", "running"} or retry_open:
+            status, verdict = "in_progress", "unresolved"
+        else:
+            status, verdict = "open", "unresolved"
+        domain = str(getattr(key, "domain", "") or "web")
+        claim_class = str(getattr(key, "claim_class", "") or "")
+        unit_id = str(getattr(key, "unit_id", "") or "")
+        name = str(getattr(key, "name", "") or "")
+        label_parts = [claim_class or "obligation", unit_id]
+        if name:
+            label_parts.append(name)
+        historical = attempts_by_channel.get(str(obligation_id))
+        evidence_refs = tuple(
+            normalize_evidence_ref_ids(getattr(record, "evidence_refs", ()))
+        )[:32]
+        entry = ChannelEntry(
+            channel_id=str(obligation_id),
+            engagement_id=engagement_id,
+            kind="web" if domain == "web" else "host",
+            label=" · ".join(part for part in label_parts if part)[:2048],
+            target=unit_id[:2048],
+            finding_id=(str(obligation_id) if status == "validated" else ""),
+            status=status,  # type: ignore[arg-type]
+            verdict=verdict,  # type: ignore[arg-type]
+            priority="high" if claim_class not in {"", "target_review"} else "medium",
+            attempts=tuple(getattr(historical, "attempts", ()) or ())[-30:],
+            evidence_ref_ids=evidence_refs,
+            next_action=(
+                str(getattr(historical, "next_action", "") or "")
+                if historical is not None
+                else ""
+            ),
         )
         entry.recompute_difficulty()
         entries.append(entry)

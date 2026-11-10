@@ -231,7 +231,6 @@ export function DeepTestPage({
   const [regressionCases, setRegressionCases] = useState<{ case_id: string; name: string; target: string }[]>([]);
   const [governanceMessage, setGovernanceMessage] = useState("");
   const [steerChannel, setSteerChannel] = useState("");
-  const [steerVerdict, setSteerVerdict] = useState("unresolved");
   const [steerNext, setSteerNext] = useState("");
   const [toolResult, setToolResult] = useState<Record<string, unknown> | null>(null);
   const [eventsCursor, setEventsCursor] = useState("");
@@ -443,7 +442,6 @@ export function DeepTestPage({
         actor_id: "operator",
         channel_id: steerChannel.trim(),
         kind: "web",
-        verdict: steerVerdict,
         next_action: steerNext,
       });
       setSteerNext("");
@@ -766,16 +764,6 @@ export function DeepTestPage({
             placeholder={L("generated.deepTestSteerChannelPlaceholder")}
             value={steerChannel}
             onChange={(event) => setSteerChannel(event.target.value)}
-          />
-          <Select
-            value={steerVerdict}
-            onChange={setSteerVerdict}
-            options={[
-              { value: "unresolved", label: L("generated.deepTestVerdictUnresolved") },
-              { value: "confirmed", label: L("generated.deepTestVerdictConfirmed") },
-              { value: "refuted", label: L("generated.deepTestVerdictRefuted") },
-              { value: "deferred", label: L("generated.deepTestVerdictDeferred") },
-            ]}
           />
           <Input
             placeholder={L("generated.deepTestNextActionPlaceholder")}

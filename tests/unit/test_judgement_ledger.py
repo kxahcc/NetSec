@@ -6,15 +6,14 @@ These pin the three properties the ledger exists for:
   name (rename invariance);
 * ``refuted`` needs a reproducible counterexample -- "tried, not reproduced" is
   ``inconclusive``, "never tried" is ``not_attempted``;
-* the report reads the ledger instead of inventing its own confirmation rule,
-  and rows the ledger never judged are counted as legacy inferences.
+* downstream obligation/domain projections consume the ledger instead of
+  inventing a second confirmation rule.
 """
 
 from __future__ import annotations
 
 import json
 
-from netsec_control_plane import reporting
 from netsec_agent_framework.host_target_loop import HostTargetLoopState
 from netsec_control_plane.host_target_session import host_target_event_payload
 from netsec_control_plane.judgement_ledger import (
@@ -39,20 +38,25 @@ from netsec_control_plane.judgement_ledger import (
 class _Event:
     """Minimal stand-in for an AgentEvent (only what the readers touch)."""
 
-    def __init__(self, event_type: str, payload: dict, created_at: str = "2026-09-15T00:00:00Z") -> None:
+    def __init__(
+        self, event_type: str, payload: dict, created_at: str = "2026-09-15T00:00:00Z"
+    ) -> None:
         self.event_type = event_type
         self.payload = payload
         self.created_at = created_at
 
 
 def test_target_review_identity_remains_coverage_even_if_verdict_says_finding() -> None:
-    assert infer_claim_kind(
-        {
-            "claim_id": "obligation:objective:target_review",
-            "claim_kind": "finding",
-            "class": "info_disclosure",
-        }
-    ) == "coverage"
+    assert (
+        infer_claim_kind(
+            {
+                "claim_id": "obligation:objective:target_review",
+                "claim_kind": "finding",
+                "class": "info_disclosure",
+            }
+        )
+        == "coverage"
+    )
 
 
 def test_persistent_host_target_judgements_enter_the_single_ledger() -> None:
@@ -177,9 +181,7 @@ def test_host_session_hypotheses_register_as_channels_before_a_verdict() -> None
         include_state=False,
     )
 
-    ledger = ledger_from_events(
-        (_Event("host.agent_turn.completed", payload),)
-    )
+    ledger = ledger_from_events((_Event("host.agent_turn.completed", payload),))
     record = ledger.record_for_claim("obligation:hypothesis:hyp-sqli")
 
     assert record is not None
@@ -352,43 +354,9 @@ def test_depth_comes_from_evidence_shape_not_reference_name() -> None:
     )
     record = low.record_for_evidence("ev_bound")
     assert record is not None
-    assert record.depth == DEPTH_L3, "a bound response cannot become L5 by being named so"
-
-
-def test_subagent_completion_finding_enters_the_ledger_as_model_authored() -> None:
-    finding = {
-        "channel": "path_traversal",
-        "url": "http://target.test/fi?page=/etc/hostname",
-        "method": "GET",
-        "param": "page",
-        "verdict": "confirmed",
-        "evidence_ref_ids": ["subagent:subagent_1:ev_readback"],
-        "evidence_shape": "readback",
-        "reason": "The hostname was read back from the response body.",
-    }
-    event = _Event(
-        "agent_graph.completed",
-        {
-            "agent_id": "subagent_1",
-            "task_id": "task.subagent_1",
-            "findings": ["evidence:" + json.dumps(finding, sort_keys=True)],
-        },
+    assert record.depth == DEPTH_L3, (
+        "a bound response cannot become L5 by being named so"
     )
-
-    ledger = ledger_from_events((event,))
-    record = ledger.records["subagent:subagent_1:path_traversal"]
-
-    assert record.status == STATUS_ACCEPTED
-    assert record.claim_kind == "finding"
-    assert record.claim_class == "path_traversal"
-    assert record.evidence_shapes == ("readback",)
-    assert record.evidence_refs == ("subagent:subagent_1:ev_readback",)
-    assert record.decided_by == "subagent"
-
-    report_rows = reporting._rows_for_ledger_only_claims((), (event,))
-    assert report_rows[0]["finding_id"] == "subagent:subagent_1:path_traversal"
-    assert report_rows[0]["status"] == "confirmed"
-    assert report_rows[0]["ledger_claim_kind"] == "finding"
 
 
 def test_subagent_completion_inherits_shape_from_its_evidence_judgement() -> None:
@@ -859,7 +827,9 @@ def test_applicability_records_land_in_the_same_ledger() -> None:
         },
         "evidence_judgements": [],
     }
-    ledger = ledger_from_events((_Event("agent_runtime.tool_loop_turn_recorded", payload),))
+    ledger = ledger_from_events(
+        (_Event("agent_runtime.tool_loop_turn_recorded", payload),)
+    )
     summary = summarize(ledger)
     assert summary["applicability_record_count"] == 1
     assert summary["model_authored_unit_count"] == 1
@@ -870,95 +840,6 @@ def test_applicability_records_land_in_the_same_ledger() -> None:
     )
     assert record.decided_by == "model"
     assert record.applicability["classes"] == ["sqli"]
-
-
-def test_report_rows_read_the_ledger_and_expose_legacy_rows() -> None:
-    judged = _turn(
-        evidence_ref="ev_judged",
-        judgements=[
-            {
-                "claim": "marker read back",
-                "evidence_ref": "ev_judged",
-                # F70: a published finding names the target it was judged
-                # against; without it the claim is accepted but unbound.
-                "target": "http://host/vuln.php?id=1",
-                "status": "confirmed",
-                "evidence_shape": "readback",
-                "category": "command_injection",
-                "cwe": "CWE-78",
-            }
-        ],
-    )
-    rows = reporting._host_validation_findings((judged,), ())
-    assert rows, "the turn should produce one Host validation row"
-    assert rows[0]["ledger_status"] == STATUS_ACCEPTED
-    assert rows[0]["ledger_claim_kind"] == "finding"
-    assert reporting._host_finding_verification(rows[0]) == (True, "")
-
-
-def test_confirmed_observation_is_not_a_finding() -> None:
-    """Findings and observations never share a count (review 07)."""
-
-    observed = _turn(
-        evidence_ref="ev_obs",
-        judgements=[
-            {
-                "claim": "the target is reachable and serves a web application",
-                "evidence_ref": "ev_obs",
-                "status": "confirmed",
-                "evidence_shape": "response_bound",
-                "information_source": "observation",
-            }
-        ],
-    )
-    rows = reporting._host_validation_findings((observed,), ())
-    assert rows
-    assert rows[0]["ledger_claim_kind"] == "observation"
-    verified, reason = reporting._host_finding_verification(rows[0])
-    assert verified is False
-    assert reason == "observation_not_finding"
-
-
-def test_an_accepted_observation_cannot_be_promoted_by_the_rows_own_class() -> None:
-    """r20 (2026-09-16): the report published five confirmed rows the ledger never accepted.
-
-    The ledger held zero accepted *finding* claims while the report showed five
-    confirmed findings, because a row whose accepted record was an *observation*
-    was promoted by the class text on the row itself.  That is one fact with two
-    criteria -- and it put unbacked confirmations into the deliverable.  Only the
-    ledger's claim kind decides; the counters
-    (``ledger_kind_upgraded_by_row_class_count``) stay in the metrics at 0 so a
-    regression is visible.
-    """
-
-    row = {
-        "title": "read back from the parameter",
-        "evidence_refs": ["ev_x"],
-        "proof_refs": ["l5/impact/x"],
-        "category": "sqli",
-        "risk_level": "high",
-        "ledger_status": "accepted",
-        "ledger_claim_kind": "observation",
-    }
-    assert reporting._host_finding_verification(row) == (False, "observation_not_finding")
-
-    # A judgement that really is a finding still confirms.
-    row["ledger_claim_kind"] = "finding"
-    assert reporting._host_finding_verification(row) == (True, "")
-
-
-def test_unjudged_legacy_rows_need_a_stable_identity() -> None:
-
-    unjudged = _turn(ref_id="l4/control/proof-2", evidence_ref="ev_unjudged")
-    legacy_rows = reporting._host_validation_findings((unjudged,), ())
-    assert legacy_rows
-    assert legacy_rows[0]["ledger_status"] == "", "no judgement means the ledger has no verdict"
-    # A proof name alone is no longer a publishable finding identity.  The
-    # producer must bind class, endpoint, method, parameter, and evidence.
-    assert reporting._host_finding_verification(legacy_rows[0]) == (
-        False,
-        "finding_identity_unbound",
-    )
 
 
 def test_ledger_summary_reports_counts_and_missing_reasons() -> None:
@@ -993,91 +874,6 @@ def test_ledger_summary_reports_counts_and_missing_reasons() -> None:
     assert summary["accepted_claim_count"] == 1
     assert summary["needs_evidence_claim_count"] == 1
     assert summary["missing_reasons"]["baseline_pair"] == 1
-
-
-def test_channel_terminal_state_follows_the_ledger() -> None:
-    """The channel projection must read the ledger, not its own bookkeeping."""
-
-    from netsec_control_plane.workspace_state import VALIDATION_NONE, Channel, WorkspaceState
-    from netsec_control_plane.workspace_state_engine import (
-        CONFIRMED_TERMINAL,
-        UNRESOLVED_TERMINAL,
-        channel_terminal_states,
-        check_completion,
-        load_definitions,
-    )
-
-    state = WorkspaceState(
-        engagement_id="eng-test",
-        channels={
-            "chan-1": Channel(
-                channel_id="chan-1",
-                category="sqli",
-                status="candidate",
-                evidence_refs=["ev_chan"],
-                validation_depth=VALIDATION_NONE,
-            )
-        },
-    )
-    definitions = load_definitions()
-
-    accepted = ledger_from_events(
-        (
-            _turn(
-                evidence_ref="ev_chan",
-                judgements=[
-                    {
-                        "claim": "row read back from the parameter",
-                        "evidence_ref": "ev_chan",
-                        # F70: bound findings carry the target they were judged
-                        # against; an unbound accepted claim may not confirm.
-                        "target": "http://host/vuln.php?id=1",
-                        "status": "confirmed",
-                        "evidence_shape": "readback",
-                        "category": "sqli",
-                    }
-                ],
-            ),
-        )
-    )
-    view = channel_terminal_states(state, definitions, ledger=accepted)
-    row = view["channels"][0]
-    assert row["terminal_state"] == CONFIRMED_TERMINAL
-    assert row["verdict_source"] == "ledger"
-    assert view["legacy_channel_verdict_count"] == 0
-    assert check_completion(state, definitions, ledger=accepted) == (True, ())
-
-    pending = ledger_from_events(
-        (
-            _turn(
-                evidence_ref="ev_chan",
-                judgements=[
-                    {
-                        "claim": "row read back from the parameter",
-                        "evidence_ref": "ev_chan",
-                        "status": "needs_evidence",
-                        "category": "sqli",
-                        "missing": ["baseline_pair"],
-                        # F62: the row states why it is not accepted; without this
-                        # the ledger (correctly) also marks it ``reason_unstated``,
-                        # which this test is not about.
-                        "reason": "the readback was captured but the 404 baseline pair is missing",
-                    }
-                ],
-            ),
-        )
-    )
-    pending_view = channel_terminal_states(state, definitions, ledger=pending)
-    pending_row = pending_view["channels"][0]
-    assert pending_row["terminal_state"] == UNRESOLVED_TERMINAL
-    assert pending_row["terminal_reason"].startswith("ledger_needs_evidence")
-    ready, blockers = check_completion(state, definitions, ledger=pending)
-    assert ready is False
-    assert blockers[0]["reason"] == "ledger_needs_evidence"
-    assert blockers[0]["missing"] == ["baseline_pair"]
-
-
-# ---- openings enter the ledger too (review 01 decision 5) ------------------
 
 
 def _registration_turn(
@@ -1158,7 +954,9 @@ def test_a_verdict_wins_over_a_later_opening() -> None:
                 # registration declares the target, and the verdict inherits it
                 # (identity is one space) -- so this fixture carries the shape a
                 # real producer records instead of an unbound one.
-                work_orders=[{"id": "work_order:wo-1", "channel_url": "http://host/login"}],
+                work_orders=[
+                    {"id": "work_order:wo-1", "channel_url": "http://host/login"}
+                ],
                 judgements=[
                     {
                         "channel_id": "work_order:wo-1",
@@ -1349,7 +1147,11 @@ def test_a_class_our_vocabulary_does_not_know_is_still_a_finding() -> None:
         (
             _registration_turn(
                 work_orders=[
-                    {"id": "wo-2", "category": "http_request_smuggling", "url": "http://h/b"}
+                    {
+                        "id": "wo-2",
+                        "category": "http_request_smuggling",
+                        "url": "http://h/b",
+                    }
                 ]
             ),
             _Event(
@@ -1390,54 +1192,6 @@ def test_a_surface_descriptor_is_still_an_observation() -> None:
     assert infer_claim_kind({"category": "http_request_smuggling"}) == "finding"
 
 
-def test_channel_terminal_states_separates_openings_from_verdicts() -> None:
-    from netsec_control_plane.workspace_state import (
-        Channel,
-        VALIDATION_NONE,
-        WorkspaceState,
-    )
-    from netsec_control_plane.workspace_state_engine import (
-        UNRESOLVED_TERMINAL,
-        channel_terminal_states,
-        load_definitions,
-    )
-
-    state = WorkspaceState(
-        engagement_id="eng-test",
-        channels={
-            "work_order:wo-1": Channel(
-                channel_id="work_order:wo-1",
-                category="unclassified",
-                status="candidate",
-                validation_depth=VALIDATION_NONE,
-            )
-        },
-    )
-    ledger = ledger_from_events(
-        (
-            _registration_turn(
-                refs={"work_order_refs": ["work_order:wo-1"]},
-                work_orders=[
-                    {
-                        "id": "work_order:wo-1",
-                        "channel_url": "http://host/target",
-                        "channel_type": "unclassified",
-                    }
-                ],
-            ),
-        )
-    )
-    view = channel_terminal_states(state, load_definitions(), ledger=ledger)
-    row = view["channels"][0]
-    assert row["terminal_state"] == UNRESOLVED_TERMINAL
-    assert row["verdict_source"] == "registration"
-    assert row["ledger_record_missing"] is False
-    assert row["terminal_reason"].startswith("registered_unjudged")
-    assert view["channels_without_ledger_record"] == 0
-    assert view["channels_registered_unjudged"] == 1
-    assert view["ledger_judged_channel_count"] == 0
-
-
 def test_a_family_only_counts_as_a_class_when_it_names_one() -> None:
     """r12/r13 (2026-09-16): work orders carried ``family`` ("login-interface /
     auth") and no ``category``, so every registered channel stayed
@@ -1451,7 +1205,11 @@ def test_a_family_only_counts_as_a_class_when_it_names_one() -> None:
     facts = declared_claim_facts(
         {
             "work_orders": [
-                {"work_order_id": "wo_class", "family": "sqli", "target": "http://h/item?id=1"},
+                {
+                    "work_order_id": "wo_class",
+                    "family": "sqli",
+                    "target": "http://h/item?id=1",
+                },
                 {
                     "work_order_id": "wo_surface",
                     "family": "login-interface / auth",
@@ -1498,12 +1256,16 @@ def test_a_work_order_id_merges_into_the_finding_it_references() -> None:
     }
 
     facts = declared_claim_facts(body)
-    assert set(facts) == {"finding_httpx_login-interface_70fc"}, "one identity per channel"
+    assert set(facts) == {"finding_httpx_login-interface_70fc"}, (
+        "one identity per channel"
+    )
     assert facts["finding_httpx_login-interface_70fc"]["category"] == "login_interface"
 
     rows = channel_registrations(body)
     assert [row["claim_id"] for row in rows] == ["finding_httpx_login-interface_70fc"]
-    assert rows[0]["category"] == "login_interface", "the class travels with the channel"
+    assert rows[0]["category"] == "login_interface", (
+        "the class travels with the channel"
+    )
 
 
 def test_a_declared_class_is_never_gated_by_our_word_list() -> None:
@@ -1559,7 +1321,10 @@ def test_a_pipe_joined_channel_label_still_binds_to_the_channel() -> None:
     a real evidence_ref.  The identity is the first segment; the rest are facts.
     """
 
-    from netsec_control_plane.claim_registry import declared_verdicts, split_channel_label
+    from netsec_control_plane.claim_registry import (
+        declared_verdicts,
+        split_channel_label,
+    )
 
     assert split_channel_label("finding_x|login-interface|login_form") == (
         "finding_x",
@@ -1669,7 +1434,9 @@ def test_one_channel_keeps_one_name_when_the_payload_declares_both() -> None:
                 {
                     "task_id": "task-host",
                     "metadata": {
-                        "declared_claim_objects": declared["metadata"]["declared_claim_objects"],
+                        "declared_claim_objects": declared["metadata"][
+                            "declared_claim_objects"
+                        ],
                         "evidence_judgements": [
                             {
                                 "claim_id": "candidate:asm-technology-94247a25f524",
@@ -1688,5 +1455,7 @@ def test_one_channel_keeps_one_name_when_the_payload_declares_both() -> None:
 
     assert "web_existence:setup-php-200" not in ledger.records
     record = ledger.records["candidate:asm-technology-94247a25f524"]
-    assert record.status != STATUS_NOT_ATTEMPTED, "the verdict must not be lost behind the opening"
+    assert record.status != STATUS_NOT_ATTEMPTED, (
+        "the verdict must not be lost behind the opening"
+    )
     assert summarize(ledger)["registered_unjudged_claim_count"] == 0

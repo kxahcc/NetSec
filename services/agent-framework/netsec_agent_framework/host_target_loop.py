@@ -111,6 +111,7 @@ _MAX_READ_RECEIPTS = 128
 _MAX_HOST_RESOURCE_READS = 48
 _MAX_TARGET_OBSERVATIONS = 64
 _MAX_HYPOTHESES = 128
+_MAX_OBLIGATIONS = 256
 _MAX_MEMORY_ITEMS = 128
 _MAX_SUBAGENT_MESSAGES = 128
 _MAX_EVIDENCE_INDEX = 512
@@ -1614,6 +1615,9 @@ class HostTargetLoopRunner:
             row["missing"] = _string_values(verdict.get("missing"))
             row["reason"] = str(verdict.get("reason") or "")
             row["retry_open"] = status == "needs_evidence"
+            row["judged_turn_index"] = update.turn_index
+            if status == "accepted":
+                row["evidence_turn_index"] = update.turn_index
             # Preserve the canonical evidence contract with the verdict. The
             # final ledger rebuilds records from the latest Host obligations,
             # so dropping evidence_shape here made an accepted live verdict
@@ -1927,17 +1931,15 @@ class HostTargetLoopRunner:
         }
         if in_granted_tail and not safety_handoff:
             return
-        last_promotion_turn = _non_negative_int(
-            state.budget.get("last_evidence_promotion_turn")
-        )
-        tail_baseline_promotion_turn = _non_negative_int(
-            state.budget.get("proof_tail_baseline_promotion_turn")
+        last_evidence_turn = _latest_accepted_evidence_turn(state)
+        tail_baseline_evidence_turn = _non_negative_int(
+            state.budget.get("proof_tail_baseline_evidence_turn")
         )
         if (
             not safety_handoff
             and proof_tail_segments > 0
             and proof_tail_segments < _MAX_PROOF_TAIL_SEGMENTS
-            and last_promotion_turn > tail_baseline_promotion_turn
+            and last_evidence_turn > tail_baseline_evidence_turn
         ):
             # New target-bound evidence arrived inside the first bounded tail.
             # Grant one more explicit segment instead of silently converting
@@ -1947,17 +1949,17 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
             state.budget["proof_tail_segments"] = next_segment
             state.budget["proof_tail_granted_turn"] = state.turn_index
-            state.budget["proof_tail_baseline_promotion_turn"] = last_promotion_turn
+            state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
             state.budget["proof_tail_reason"] = (
-                "new_evidence_candidate_during_proof_tail"
+                "accepted_evidence_during_proof_tail"
             )
             state.memory.append(
                 {
                     "kind": "proof_tail_granted",
                     "segment": next_segment,
                     "turns": _PROOF_TAIL_TURNS,
-                    "reason": "new evidence appeared during the bounded proof tail",
+                    "reason": "accepted evidence appeared during the bounded proof tail",
                     "turn_index": state.turn_index,
                 }
             )
@@ -1968,8 +1970,8 @@ class HostTargetLoopRunner:
             and proof_tail_segments == 0
             and proof_limit > 0
             and _non_negative_int(state.turn_index) >= proof_limit
-            and last_promotion_turn > 0
-            and last_promotion_turn
+            and last_evidence_turn > 0
+            and last_evidence_turn
             >= max(0, proof_limit - min(4, self.max_settlement_turns))
         ):
             tail_turns = min(
@@ -1980,14 +1982,14 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_turns"] = tail_turns
             state.budget["proof_tail_segments"] = 1
             state.budget["proof_tail_granted_turn"] = state.turn_index
-            state.budget["proof_tail_baseline_promotion_turn"] = last_promotion_turn
+            state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
-            state.budget["proof_tail_reason"] = "new_evidence_candidate_before_settlement"
+            state.budget["proof_tail_reason"] = "accepted_evidence_before_settlement"
             state.memory.append(
                 {
                     "kind": "proof_tail_granted",
                     "turns": tail_turns,
-                    "reason": "new evidence candidate must be proved before coverage settlement",
+                    "reason": "accepted evidence opened work that must close before settlement",
                     "turn_index": state.turn_index,
                 }
             )
@@ -2605,6 +2607,32 @@ def _non_negative_int(value: Any) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _latest_accepted_evidence_turn(state: HostTargetLoopState) -> int:
+    """Latest Judge turn that accepted target-bound evidence on a finding.
+
+    This replaces the retired platform promotion timestamp: accepted state and
+    its turn index now live on the canonical obligation row itself.
+    """
+
+    turns: list[int] = []
+    for row in state.obligations.values():
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("status") or "").strip().lower() != "accepted":
+            continue
+        if not _string_values(row.get("evidence_refs")):
+            continue
+        claim_kind = str(row.get("claim_kind") or "finding").strip().lower()
+        if claim_kind != "finding":
+            continue
+        turn = _non_negative_int(
+            row.get("evidence_turn_index") or row.get("judged_turn_index")
+        )
+        if turn > 0:
+            turns.append(turn)
+    return max(turns, default=0)
 
 
 def _settlement_budget_reserve(
@@ -4067,6 +4095,31 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
             ),
             "status": model_status,
         }
+
+    _bound_obligations(state)
+
+
+def _bound_obligations(state: HostTargetLoopState) -> None:
+    """Keep all live/finding obligations and a recent terminal tail."""
+
+    rows = list(state.obligations.items())
+    if len(rows) <= _MAX_OBLIGATIONS:
+        return
+    terminal = {"refuted", "inconclusive", "not_attempted", "closed"}
+    protected = [
+        item
+        for item in rows
+        if str(item[1].get("status") or "").lower() not in terminal
+        or (
+            str(item[1].get("claim_kind") or "").lower() == "finding"
+            and str(item[1].get("status") or "").lower() == "accepted"
+        )
+    ]
+    ordinary_terminal = [item for item in rows if item not in protected]
+    remaining = max(0, _MAX_OBLIGATIONS - len(protected))
+    state.obligations = dict(protected + ordinary_terminal[-remaining:])
+
+
 def _model_contract_failure_signature(error: str) -> str:
     """Collapse instance ids while keeping the malformed-decision class stable."""
 

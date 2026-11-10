@@ -60,6 +60,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _normalize_report_fields,
     _tool_transcript_messages,
     _resolve_obligation_reference,
+    _bound_obligations,
     ensure_hypothesis_obligations,
 )
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
@@ -80,6 +81,40 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_obligation_memory_is_bounded_without_dropping_live_or_finding_work() -> None:
+    obligations = {
+        "obligation:open": {
+            "id": "obligation:open",
+            "status": "testing",
+            "claim_kind": "hypothesis",
+        },
+        "obligation:finding": {
+            "id": "obligation:finding",
+            "status": "accepted",
+            "claim_kind": "finding",
+        },
+    }
+    obligations.update(
+        {
+            f"obligation:terminal:{index}": {
+                "id": f"obligation:terminal:{index}",
+                "status": "not_attempted",
+                "claim_kind": "hypothesis",
+            }
+            for index in range(400)
+        }
+    )
+    state = _state(obligations=obligations)
+
+    _bound_obligations(state)
+
+    assert len(state.obligations) == 256
+    assert "obligation:open" in state.obligations
+    assert "obligation:finding" in state.obligations
+    assert "obligation:terminal:399" in state.obligations
+    assert "obligation:terminal:0" not in state.obligations
 
 
 def test_target_session_identity_cannot_change_mid_run() -> None:
@@ -4443,10 +4478,17 @@ def test_new_evidence_at_the_proof_boundary_gets_one_bounded_proof_tail() -> Non
     )
     state = _state(
         turn_index=2,
-        budget={
-            "max_turns": 2,
-            "last_evidence_promotion_turn": 2,
+        obligations={
+            "obligation:accepted": {
+                "id": "obligation:accepted",
+                "status": "accepted",
+                "claim_kind": "finding",
+                "evidence_refs": ["ev-accepted"],
+                "judged_turn_index": 2,
+                "evidence_turn_index": 2,
+            }
         },
+        budget={"max_turns": 2},
     )
 
     runner._enter_settlement_after_proof_budget(state)
@@ -4477,22 +4519,30 @@ def test_new_evidence_during_proof_tail_gets_one_final_bounded_segment() -> None
     )
     state = _state(
         turn_index=2,
-        budget={
-            "max_turns": 2,
-            "last_evidence_promotion_turn": 2,
+        obligations={
+            "obligation:accepted": {
+                "id": "obligation:accepted",
+                "status": "accepted",
+                "claim_kind": "finding",
+                "evidence_refs": ["ev-accepted"],
+                "judged_turn_index": 2,
+                "evidence_turn_index": 2,
+            }
         },
+        budget={"max_turns": 2},
     )
     runner._enter_settlement_after_proof_budget(state)
     assert state.budget["proof_tail_segments"] == 1
 
     state.turn_index = 14
-    state.budget["last_evidence_promotion_turn"] = 10
+    state.obligations["obligation:accepted"]["evidence_turn_index"] = 10
+    state.obligations["obligation:accepted"]["judged_turn_index"] = 10
     runner._enter_settlement_after_proof_budget(state)
 
     assert state.budget["proof_tail_segments"] == 2
     assert state.budget["proof_tail_end_turn"] == 26
     assert state.budget["proof_tail_reason"] == (
-        "new_evidence_candidate_during_proof_tail"
+        "accepted_evidence_during_proof_tail"
     )
     assert state.budget.get("settlement_mode") is not True
 
@@ -4514,17 +4564,24 @@ def test_recent_evidence_shortly_before_the_boundary_still_gets_a_proof_tail() -
     )
     state = _state(
         turn_index=10,
-        budget={
-            "max_turns": 10,
-            "last_evidence_promotion_turn": 7,
+        obligations={
+            "obligation:accepted": {
+                "id": "obligation:accepted",
+                "status": "accepted",
+                "claim_kind": "finding",
+                "evidence_refs": ["ev-accepted"],
+                "judged_turn_index": 7,
+                "evidence_turn_index": 7,
+            }
         },
+        budget={"max_turns": 10},
     )
 
     runner._enter_settlement_after_proof_budget(state)
 
     assert state.budget.get("settlement_mode") is not True
     assert state.budget["proof_tail_used"] is True
-    assert state.budget["proof_tail_reason"] == "new_evidence_candidate_before_settlement"
+    assert state.budget["proof_tail_reason"] == "accepted_evidence_before_settlement"
 
 
 def test_budget_handoff_converts_a_late_tool_decision_into_settlement() -> None:
@@ -5897,6 +5954,8 @@ def test_shadow_runner_completes_tool_claim_verify_loop() -> None:
     assert result.state.turn_index == 3
     assert result.state.evidence_refs == ["ev_tool"]
     assert result.state.obligations["obligation:custom"]["status"] == "accepted"
+    assert result.state.obligations["obligation:custom"]["judged_turn_index"] == 2
+    assert result.state.obligations["obligation:custom"]["evidence_turn_index"] == 2
 
 
 def test_host_loop_executes_and_attributes_skill_knowledge_and_mcp_sources() -> None:
@@ -6469,6 +6528,9 @@ def test_last_proof_claim_finishes_when_coverage_was_recorded_before_freeze() ->
     assert result.status == "finished"
     assert len(model_states) == 1
     assert result.state.obligations["obligation:r52-style-final-claim"]["status"] == "accepted"
+    assert result.state.obligations["obligation:r52-style-final-claim"][
+        "evidence_turn_index"
+    ] == 1
     assert result.state.applicability_records[0]["narrowed"] == []
 
 

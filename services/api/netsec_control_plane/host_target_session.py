@@ -615,6 +615,31 @@ def host_target_event_payload(
             ),
         },
     }
+    if node_id not in {
+        "initialize",
+        "agent_turn",
+        "verify_claims",
+        "finish",
+        "cancelled",
+        "budget_exhausted",
+        "gate_resolved",
+    }:
+        # Tool batches are audit deltas, not another copy of the workboard.
+        # Repeating all hypotheses, obligations, debt and ledger arrays on every
+        # tool event made the durable event log grow with the square of the run.
+        for key in (
+            "hypotheses",
+            "obligations",
+            "input_points",
+            "discovered_endpoints",
+            "visited_endpoints",
+            "surface_review_records",
+            "durable_mutations",
+            "coverage_debt",
+            "domain_verdicts",
+            "domain_findings",
+        ):
+            payload[key] = []
     if node_id in {
         "verify_claims",
         "finish",

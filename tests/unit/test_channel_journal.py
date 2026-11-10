@@ -8,10 +8,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.channel_journal import (  # noqa: E402
     ChannelAttempt,
+    ChannelEntry,
     ChannelJournalStore,
     host_target_channel_entries,
     journal_summary_payload,
     merge_channel_entries,
+    obligation_channel_entries,
+)
+from netsec_control_plane.obligations import (  # noqa: E402
+    ObligationKey,
+    ObligationLedger,
+    ObligationRecord,
 )
 
 
@@ -40,28 +47,36 @@ def test_channel_journal_store_roundtrip_and_difficulty(tmp_path: Path) -> None:
             summary="blocked by WAF challenge",
         ),
     )
-    store.set_verdict(
+    store.append_attempt(
         "eng-1",
         entry.channel_id,
-        verdict="confirmed",
-        evidence_ref_ids=("ev:1", "ev:2", "ev:3"),
-        source_turn_index=2,
-        next_action="run authenticated IDOR check",
+        ChannelAttempt(
+            attempt_id="attempt_2",
+            turn_index=2,
+            tool_id="sqlmap_safe_probe",
+            status="completed",
+            evidence_ref_ids=("ev:1", "ev:2", "ev:3"),
+        ),
+    )
+    store.set_next_action(
+        "eng-1",
+        entry.channel_id,
+        "run authenticated IDOR check",
     )
 
     listed = store.list("eng-1")
     assert len(listed) == 1
     updated = listed[0]
-    assert updated.status == "validated"
-    assert updated.verdict == "confirmed"
+    assert updated.status == "in_progress"
+    assert updated.verdict == "unresolved"
     assert updated.next_action == "run authenticated IDOR check"
-    assert len(updated.attempts) == 2  # one tool attempt + one verdict record
+    assert len(updated.attempts) == 2
     assert updated.evidence_ref_ids == ("ev:1", "ev:2", "ev:3")
     assert updated.dominant_failure_mode == "waf_blocked"
     assert updated.failure_modes == {"waf_blocked": 1}
     assert updated.correlation_group == "app.example.test"
-    assert updated.difficulty.evidence_confidence == 1.0
-    assert updated.difficulty.historical_success == 1.0
+    assert updated.difficulty.evidence_confidence > 0.0
+    assert updated.difficulty.historical_success == 0.5
     assert updated.difficulty.tractability == "high"
 
 
@@ -196,10 +211,12 @@ def test_channel_journal_projects_tool_loop_turn_idempotently(tmp_path: Path) ->
     entry = store.get("eng-1", "https://app.example.test/api/login")
     assert entry is not None
     assert entry.kind == "web"
-    assert entry.verdict == "confirmed"
-    assert entry.status == "validated"
-    assert len(entry.attempts) == 2
-    assert entry.next_action == "escalate to PoC"
+    # Model-authored channel_verdicts are not a verdict authority: the journal
+    # records the tool attempt, while the Judge/canonical ledger owns status.
+    assert entry.verdict == "unresolved"
+    assert entry.status == "in_progress"
+    assert len(entry.attempts) == 1
+    assert entry.next_action == ""
 
     # Replaying the same turn must not duplicate attempts or evidence.
     store.project_tool_loop_turn(
@@ -213,7 +230,7 @@ def test_channel_journal_projects_tool_loop_turn_idempotently(tmp_path: Path) ->
         summary="probe executed",
     )
     entry = store.get("eng-1", "https://app.example.test/api/login")
-    assert entry is not None and len(entry.attempts) == 2
+    assert entry is not None and len(entry.attempts) == 1
 
 
 def test_a_tool_loop_turn_does_not_invent_a_channel_next_action(tmp_path: Path) -> None:
@@ -285,7 +302,6 @@ def test_a_channel_entry_carries_its_attempts_and_no_separate_count(tmp_path: Pa
     assert len(payload["attempts"]) == 2
     assert "attempt_count" not in payload
 
-    # The model's own verdict for the channel is still what the field carries.
     store.project_tool_loop_turn(
         "eng-1",
         task={"task_id": "task-1", "host_run_id": "hr-1"},
@@ -306,9 +322,60 @@ def test_a_channel_entry_carries_its_attempts_and_no_separate_count(tmp_path: Pa
         status="running",
         summary="loop",
     )
-    entry = store.get("eng-1", "https://app.example.test/api/login")
-    assert entry is not None
-    assert entry.next_action == "replay with an authenticated session"
+    # A verdict-only projection cannot mint a channel or change a verdict. The
+    # canonical obligation ledger creates channel identities; this store only
+    # holds real tool attempts and explicit operator steering.
+    assert store.get("eng-1", "https://app.example.test/api/login") is None
+
+
+def test_obligation_channel_projection_is_the_single_verdict_authority() -> None:
+    key = ObligationKey.build(
+        domain="web",
+        unit_kind="input",
+        claim_class="sqli",
+        endpoint="https://app.example.test/item",
+        method="GET",
+        location="query",
+        name="id",
+    )
+    obligation_id = "obligation:web:input:https://app.example.test/item:GET:query:id:sqli"
+    ledger = ObligationLedger(
+        records={
+            obligation_id: ObligationRecord(
+                obligation_id=obligation_id,
+                key=key,
+                status="accepted",
+                evidence_refs=("ev-readback",),
+            )
+        }
+    )
+    history = ChannelEntry(
+        channel_id=obligation_id,
+        engagement_id="eng-1",
+        kind="web",
+        target="https://app.example.test/item",
+        attempts=(
+            ChannelAttempt(
+                attempt_id="attempt-1",
+                tool_id="sqlmap_safe_probe",
+                status="completed",
+                evidence_ref_ids=("ev-readback",),
+            ),
+        ),
+    )
+
+    entries = obligation_channel_entries(
+        ledger,
+        engagement_id="eng-1",
+        attempt_history=(history,),
+    )
+
+    assert len(entries) == 1
+    assert entries[0].channel_id == obligation_id
+    assert entries[0].status == "validated"
+    assert entries[0].verdict == "confirmed"
+    assert entries[0].evidence_ref_ids == ("ev-readback",)
+    assert len(entries[0].attempts) == 1
 
 
 def test_channel_journal_prune_drops_deleted_engagements_only(tmp_path: Path) -> None:

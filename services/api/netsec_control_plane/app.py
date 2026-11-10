@@ -315,7 +315,7 @@ from .reporting import (
     apply_report_narrative,
     apply_report_finding_texts,
     build_engagement_report,
-    build_report_writer_workspace_context,
+    build_report_writer_context,
     _latest_host_obligation_rows,
     create_report_draft,
     evidence_number_map_for,
@@ -2064,65 +2064,23 @@ def _zh_report_stage_label(node: str) -> str:
     lowered = value.lower().replace("_", " ").replace("-", " ")
     return lowered[:1].upper() + lowered[1:] if lowered else "未知阶段"
 
-def _workspace_state_readable(workspace: dict[str, Any], *, include_details: bool = False) -> dict[str, Any]:
-    readable: dict[str, Any] = {
-        "当前阶段": str(workspace.get("phase") or ""),
-        "覆盖深度": str(workspace.get("coverage_depth") or ""),
-        "渠道总数": int(workspace.get("channel_count") or 0),
-        "终态渠道数": int(workspace.get("terminal_channel_count") or 0),
-        "未裁定渠道数": int(workspace.get("candidate_channel_count") or 0),
-        "证据事实数": int(workspace.get("evidence_count") or 0),
-        "证据裁判投影数": int(workspace.get("evidence_judgement_count") or 0),
+def _report_context_readable(context: dict[str, Any]) -> dict[str, Any]:
+    context = context if isinstance(context, dict) else {}
+    snapshot = context.get("host_report_snapshot") or {}
+    counts = snapshot.get("counts") if isinstance(snapshot, dict) else {}
+    closing = context.get("obligation_close") or {}
+    summary = closing.get("summary") if isinstance(closing, dict) else {}
+    return {
+        "目标": str(snapshot.get("host_run_id") or ""),
+        "确认发现数": int((counts or {}).get("confirmed_finding_count") or 0),
+        "覆盖债务数": int((counts or {}).get("coverage_debt_count") or 0),
+        "机制假设数": int((counts or {}).get("mechanism_hypothesis_count") or 0),
+        "证明尝试数": int((counts or {}).get("proof_attempt_count") or 0),
+        "证据数": int((counts or {}).get("evidence_count") or 0),
+        "义务总数": int((summary or {}).get("obligation_total") or 0),
+        "未结义务数": int((summary or {}).get("open_obligation_count") or 0),
+        "收口就绪": bool(closing.get("ready")) if isinstance(closing, dict) else False,
     }
-    coverage = workspace.get("coverage_readings") if isinstance(workspace.get("coverage_readings"), dict) else {}
-    if coverage:
-        # The ledger's own totals and the Host run's own completion reading, labelled the way
-        # the report writes them.  Without these the writer saw counts of channels and evidence
-        # and concluded "the run completed, nothing is queued" for a run that had skipped its
-        # validation spine and left 155 obligations undecided (measured on the fourth
-        # acceptance run, 2026-09-21).
-        readable["覆盖读数"] = {
-            "义务总数": coverage.get("obligation_total"),
-            "未结义务数": coverage.get("obligation_open_count"),
-            "义务终态率": coverage.get("obligation_terminal_rate"),
-            "义务终态分布": coverage.get("obligation_terminal_by_status") or {},
-            "主机运行已执行节点数": coverage.get("host_run_executed_node_count"),
-            "主机运行跳过节点数": coverage.get("host_run_skipped_node_count"),
-            "主机运行跳过节点": coverage.get("host_run_skipped_nodes") or [],
-            "主机运行完成时未结义务数": coverage.get("host_run_open_obligation_count"),
-            "Host 目标终态": coverage.get("host_target_terminal_status"),
-            "Host 回合数": coverage.get("host_target_turn_count"),
-            "Host 模型调用数": coverage.get("host_target_model_call_count"),
-            "Host 工具调用数": coverage.get("host_target_tool_call_count"),
-        }
-    if include_details:
-        readable["未裁定渠道"] = workspace.get("unadjudicated_channels") or []
-        # Same rule as the scope block: an internal id or field name in the dossier is what the
-        # model quotes back into the report body (C.50).
-        evidence_rows = workspace.get("evidence") if isinstance(workspace.get("evidence"), list) else []
-        readable["证据事实摘要"] = [
-            {
-                "证据编号": str(row.get("evidence_id") or row.get("证据编号") or ""),
-                "工具": str(row.get("tool_id") or ""),
-                "目标": str(row.get("target") or ""),
-                "摘要": str(row.get("summary") or "")[:260],
-                "绑定关系": str(row.get("binding") or ""),
-            }
-            for row in evidence_rows
-            if isinstance(row, dict)
-        ]
-        readable["证据裁判摘要"] = [
-            {
-                "证据编号": str(row.get("evidence_id") or ""),
-                "判定": str(row.get("status") or ""),
-                "验证深度": str(row.get("validation_depth") or ""),
-                "依据": str(row.get("reason") or "")[:200],
-            }
-            for row in (workspace.get("judgement_summary") or [])
-            if isinstance(row, dict)
-        ]
-    return readable
-
 def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) -> EngagementReportResponse:
     # The document's title and executive summary are platform facts: they come
     # from the scope snapshot, not from prose.  This function used to *derive*
@@ -6366,10 +6324,9 @@ def current_engagement_agent_runtime(
                 watermark=str(getattr(rebuild_events[-1], "event_id", "") or ""),
                 current_phase=result.current_phase,
             )
-    # Released/expired rows are durable audit history.  They are not the
-    # task's current lease, and re-attaching them here recreated a lease after
-    # retry had explicitly superseded the source task.  Only an active lease can
-    # repair a projection that missed the corresponding lease event.
+    # Task lifecycle comes from the event reducer; lease ownership comes from the
+    # row-locked lease authority.  Only active lease rows are attached, so a
+    # released/expired lease cannot resurrect through this read model.
     leases = {
         task_id: lease
         for task_id, lease in active_store.list_runtime_leases(
@@ -6978,7 +6935,7 @@ def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
         },
         "判定反馈": judgements,
         "执行时间线": list(dossier.get("timeline_rows") or [])[:30],
-        "工作台状态": _workspace_state_readable(dossier.get("workspace_state") or {}),
+        "报告事实": _report_context_readable(dossier.get("report_context") or {}),
     }
 
 
@@ -7091,9 +7048,8 @@ def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             for item in agent_actions
         ],
         "审计事件数": int(metrics.get("event_count") or 0),
-        "工作台状态": _workspace_state_readable(
-            dossier.get("workspace_state") or {},
-            include_details=True,
+        "报告事实": _report_context_readable(
+            dossier.get("report_context") or {},
         ),
     }
 
@@ -13639,33 +13595,11 @@ def _report_writer_dossier(
         "evidence_rows": _audit_items("host_evidence"),
         "agent_action_rows": _audit_items("agent_actions"),
         "audit_event_rows": _audit_items("audit"),
-        "workspace_state": build_report_writer_workspace_context(
+        "report_context": build_report_writer_context(
             engagement_id,
             runtime.active_store.list_events(engagement_id),
         ),
     }
-
-
-def _host_report_recovery_completed(event_dicts: list[dict[str, Any]]) -> bool:
-    """Whether the Host graph itself published a terminal recovery result."""
-
-    for event in event_dicts:
-        if str(event.get("event_type") or "") not in {
-            "agent_runtime.host_stage_node_executed",
-            "agent_framework.service_handler_executed",
-            "agent_runtime.worker_reported",
-            "agent_runtime.observation_feedback_recorded",
-        }:
-            continue
-        payload = event.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        metadata = payload.get("metadata")
-        node_id = str(payload.get("node_id") or (metadata.get("host_stage_node") if isinstance(metadata, dict) else "") or "")
-        status = str(payload.get("status") or "").lower()
-        if node_id == "host_report_recovery" and status == "completed":
-            return True
-    return False
 
 
 def _current_open_report_at_source(
@@ -13854,6 +13788,39 @@ def _resolve_engagement_report_language(
     return default_language
 
 
+def _obligation_close_advisory(
+    engagement_id: str,
+    event_dicts: tuple[dict[str, Any], ...],
+    *,
+    runtime,
+) -> dict[str, Any]:
+    """Completion is read from the five-role obligation ledger, once."""
+
+    from .obligation_runtime import close_state, obligation_ledger_from_events
+    from .objective_scope import ObjectiveScope, scope_obligation_ledger
+
+    ledger = obligation_ledger_from_events(event_dicts)
+    scope_snapshot = runtime.active_store.get_engagement(
+        engagement_id
+    ).scope_snapshot
+    scoped = scope_obligation_ledger(
+        ledger,
+        ObjectiveScope.parse(getattr(scope_snapshot, "objectives", "")),
+    )
+    closing = close_state(scoped)
+    return {
+        **closing,
+        "blockers": [
+            str(
+                gap.get("obligation_id")
+                or (gap.get("missing") or ["obligations_empty"])[0]
+            )
+            for gap in closing.get("gaps") or ()
+        ],
+        "registration_problems": [],
+    }
+
+
 def _run_report_writer(
     engagement_id: str,
     actor_id: str = "system",
@@ -13875,15 +13842,14 @@ def _run_report_writer(
     )
     if normal_terminal:
         try:
-            from .workspace_state_engine import load_definitions, workspace_completion_advisory
-
             events = runtime.active_store.list_events(engagement_id)
-            event_dicts: list[dict[str, Any]] = []
+            event_rows: list[dict[str, Any]] = []
             for event in events:
                 if hasattr(event, "model_dump"):
-                    event_dicts.append(event.model_dump(mode="json"))
+                    event_rows.append(event.model_dump(mode="json"))
                 elif isinstance(event, dict):
-                    event_dicts.append(dict(event))
+                    event_rows.append(dict(event))
+            event_dicts = tuple(event_rows)
             host_readiness = _host_target_report_readiness(event_dicts)
             if host_readiness is not None:
                 ready, open_host_ids = host_readiness
@@ -13901,7 +13867,11 @@ def _run_report_writer(
                 # may silently verify or use to block the Host result.
                 advisory = {"ready": True, "blockers": [], "registration_problems": []}
             else:
-                advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
+                advisory = _obligation_close_advisory(
+                    engagement_id,
+                    event_dicts,
+                    runtime=runtime,
+                )
             if not advisory["ready"] and advisory.get("registration_problems"):
                 return {
                     "status": "blocked",
@@ -13911,30 +13881,32 @@ def _run_report_writer(
                     "blockers": [str(item or "model_channel_without_identity") for item in advisory["registration_problems"]],
                 }
             if not advisory["ready"]:
-                judge_visits = sum(
-                    1
-                    for event in event_dicts
-                    if (
-                        str(event.get("event_type") or "")
-                        in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
-                        and isinstance(event.get("payload"), dict)
-                        and str(event.get("payload", {}).get("node_id") or "") == "host_evidence_judge"
-                    )
-                )
-                if judge_visits < 3 and not _host_report_recovery_completed(event_dicts):
-                    return {
-                        "status": "blocked",
-                        "engagement_id": engagement_id,
-                        "reason": "completion_invariant_not_met",
-                        "retryable": False,
-                        "blockers": [str(item.get("channel_id") or "") for item in advisory["blockers"][:20]],
-                    }
-        except Exception:  # noqa: BLE001 - projection failure must not block reporting.
-            pass
+                return {
+                    "status": "blocked",
+                    "engagement_id": engagement_id,
+                    "reason": "completion_invariant_not_met",
+                    "retryable": False,
+                    "blockers": list(advisory["blockers"][:20]),
+                }
+        except Exception as exc:  # noqa: BLE001 - fail closed on unknown completion
+            return {
+                "status": "blocked",
+                "engagement_id": engagement_id,
+                "reason": "completion_projection_failed",
+                "retryable": True,
+                "blockers": [
+                    f"completion_projection_failed:{type(exc).__name__}"
+                ],
+            }
     if not regenerate:
         existing = runtime.active_store.list_events(engagement_id)
         if any(
-            str(event.event_type or "") == "agent_runtime.report_writer_completed"
+            str(
+                event.get("event_type")
+                if isinstance(event, Mapping)
+                else getattr(event, "event_type", "")
+            )
+            == "agent_runtime.report_writer_completed"
             for event in existing
         ):
             _complete_report_writer_visibility_tasks(

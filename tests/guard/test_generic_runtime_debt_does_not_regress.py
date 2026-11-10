@@ -158,7 +158,20 @@ def test_host_reports_freeze_one_canonical_snapshot() -> None:
     assert 'payload["report_snapshot"] = report_snapshot.model_dump(mode="json")' in session
     assert 'readings["host_report_snapshot"]' in reporting
     assert "canonical_host_authority" in reporting
-    assert "if not canonical_host_authority:" in reporting
+    assert "if canonical_host_authority:" in reporting
+    assert '"source": "host_report_snapshot"' in reporting
+
+
+def test_proof_tail_reads_canonical_judge_evidence_not_a_retired_promotion_key() -> None:
+    host_loop = _source(
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+    )
+
+    assert "last_evidence_promotion_turn" not in host_loop
+    assert "proof_tail_baseline_promotion_turn" not in host_loop
+    assert "def _latest_accepted_evidence_turn(" in host_loop
+    assert 'row["evidence_turn_index"] = update.turn_index' in host_loop
+    assert 'state.budget["proof_tail_baseline_evidence_turn"]' in host_loop
 
 
 def test_worker_pool_http_retry_uses_tenacity() -> None:
@@ -169,6 +182,87 @@ def test_worker_pool_http_retry_uses_tenacity() -> None:
     assert "retry_if_exception" in runner
     assert "sleep=time.sleep" in runner
     assert "tenacity" in requirements
+
+
+def test_scheduler_does_not_mint_retry_tasks() -> None:
+    daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
+
+    assert "_auto_retry_repairable_tasks" not in daemon
+    assert ":retry" not in daemon
+    assert "Automatic repair retry" not in daemon
+
+
+def test_report_writer_does_not_read_legacy_workspace_state() -> None:
+    reporting = _source("services/api/netsec_control_plane/reporting.py")
+    app = _source("services/api/netsec_control_plane/app.py")
+
+    assert "build_report_writer_workspace_context" not in reporting
+    assert "build_report_writer_workspace_context" not in app
+    assert "workspace_only" not in reporting
+    assert "workspace_validation_findings" not in reporting
+    assert '"workspace_state":' not in app
+    assert '"report_context": build_report_writer_context(' in app
+
+
+def test_retired_workspace_state_modules_cannot_be_reimported() -> None:
+    retired = {
+        "workspace_state",
+        "workspace_state_engine",
+        "host_phase_policy",
+        "evidence_promotion",
+        "legacy_workspace_projector",
+    }
+    for filename in retired:
+        assert not (
+            ROOT / "services" / "api" / "netsec_control_plane" / f"{filename}.py"
+        ).exists()
+
+    offenders: list[str] = []
+    for path in (ROOT / "services").rglob("*.py"):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            imported: tuple[str, ...] = ()
+            if isinstance(node, ast.ImportFrom):
+                imported = (str(node.module or ""),)
+            elif isinstance(node, ast.Import):
+                imported = tuple(alias.name for alias in node.names)
+            if any(name.rsplit(".", 1)[-1] in retired for name in imported):
+                offenders.append(str(path.relative_to(ROOT)))
+                break
+
+    assert offenders == []
+
+
+def test_channel_journal_is_attempt_history_not_a_verdict_authority() -> None:
+    journal = _source("services/api/netsec_control_plane/channel_journal.py")
+    projection = _source("services/api/netsec_control_plane/channel_projection.py")
+    route = _source(
+        "services/api/netsec_control_plane/route_engagements_channel_journal.py"
+    )
+    runner = _source("services/api/netsec_control_plane/agent_worker_runner.py")
+    helpers = _source("services/api/netsec_control_plane/runner_helpers.py")
+    graph_routes = _source(
+        "services/api/netsec_control_plane/route_engagements_misc.py"
+    )
+    deep_test_ui = _source("apps/web/src/features/deeptest/DeepTestPage.tsx")
+
+    assert "Model-authored\n        ``channel_verdicts`` are deliberately ignored" in journal
+    assert "def obligation_channel_entries(" in journal
+    assert "def set_verdict(" not in journal
+    assert "obligation_ledger_from_events" in projection
+    assert 'return merged, "obligation_ledger"' in projection
+    assert "Channel journal cannot record a security verdict" in route
+    assert "set_verdict(" not in _source(
+        "services/api/netsec_control_plane/route_engagements_api_contracts.py"
+    )
+    assert "channel_journal_summary" not in runner
+    assert "channel_journal_summary" not in helpers
+    assert "canonical_channel_entries(" in graph_routes
+    assert "merge_channel_entries(\n                persisted_entries" not in graph_routes
+    assert "steerVerdict" not in deep_test_ui
 
 
 def test_legacy_agent_runtime_source_is_retired() -> None:

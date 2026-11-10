@@ -212,7 +212,7 @@ def test_target_session_projects_live_surface_coverage() -> None:
 
     assert projection.input_point_count == 1
     assert projection.unreviewed_input_unit_count == 1
-    assert projection.discovered_endpoint_count == 2
+    assert projection.discovered_endpoint_count == 3
     assert projection.visited_endpoint_count == 1
     assert projection.unvisited_endpoint_count == 2
     assert projection.settlement_debt_count == 4
@@ -288,7 +288,7 @@ def test_target_session_reprojects_stale_context_and_tool_paths() -> None:
     )
 
     assert projection.unreviewed_input_unit_count == 1
-    assert projection.discovered_endpoint_count == 2
+    assert projection.discovered_endpoint_count == 3
     assert projection.visited_endpoint_count == 1
     assert projection.unvisited_endpoint_count == 2
 

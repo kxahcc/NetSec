@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import pytest
-
-pytestmark = pytest.mark.slow
-
 import json
 import hashlib
+import threading
 import sys
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
@@ -49,7 +46,7 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_control_plane import agent_worker_runner as agent_worker_runner_module  # noqa: E402
-from netsec_control_plane.app_helpers import _approved_host_gate_ids_from_action_request
+from netsec_control_plane.app_helpers import _approved_host_gate_ids_from_action_request  # noqa: E402
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
     _auto_resolve_candidate_assets,
     _engagement_has_probing_web_assets,
@@ -113,6 +110,8 @@ from netsec_v2_contracts import (  # noqa: E402
     WebServiceObservation,
     WebSurface,
 )
+
+pytestmark = pytest.mark.slow
 
 
 def test_agent_worker_retries_transient_context_assembly_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1666,109 +1665,6 @@ def _write_agent_worker_test_config(tmp_path: Path, *, name: str) -> Path:
         encoding="utf-8",
     )
     return config_path
-
-
-def _run_host_stage_recorded_replay(
-    client: TestClient,
-    tmp_path: Path,
-    *,
-    engagement_id: str,
-    run_id: str,
-    node_id: str,
-    final_content: dict,
-    first_tool_query: str = "host proof-loop context",
-    max_turns: int = 2,
-) -> tuple[dict, dict, dict, dict, list[dict]]:
-    _ensure_host_runtime_started_for_replay(
-        client,
-        engagement_id=engagement_id,
-        run_id=run_id,
-    )
-    task = _materialize_isolated_host_stage_task(
-        client,
-        engagement_id=engagement_id,
-        run_id=run_id,
-        node_id=node_id,
-        reason=f"unit test Host {node_id} recorded replay materialize",
-        input_evidence_refs=list(final_content.get("evidence_ref_ids") or []),
-    )
-    replay_path = tmp_path / f"{node_id}_replay.json"
-    turns: list[dict] = []
-    if first_tool_query:
-        turns.append(
-            {
-                "match": {
-                    "agent_role": "host_pentest",
-                    "worker_kind": "host_pentest",
-                    "node_id": node_id,
-                },
-                "content": f"Replay Host {node_id}: inspect tools and focused context before final response.",
-                "tool_calls": [
-                    {
-                        "id": f"{node_id}-replay-tool-search",
-                        "tool_id": "tool_search",
-                        "arguments": {
-                            "query": first_tool_query,
-                            "phase": "{phase}",
-                            "limit": 5,
-                            "reason": f"Select bounded Host {node_id} context before finalizing.",
-                        },
-                    }
-                ],
-                "usage": {"prompt_tokens": 480, "completion_tokens": 96},
-            }
-        )
-    turns.append(
-        {
-            "content": final_content,
-            "usage": {"prompt_tokens": 640, "completion_tokens": 180},
-        }
-    )
-    replay_path.write_text(
-        json.dumps(
-            {
-                "schema_version": "netsec.recorded_llm_replay/1",
-                "name": f"host_{node_id}_replay",
-                "turns": turns,
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    http = _TestClientJsonHttp(client)
-    summary = run_agent_worker_runner(
-        AgentWorkerRunnerConfig(
-            control_plane_url="http://testserver",
-            engagement_id=engagement_id,
-            actor_id=f"{node_id}_replay_worker",
-            runner_id=f"{node_id}-replay-runner",
-            config_path=str(_write_agent_worker_test_config(tmp_path, name=f"{node_id}-worker")),
-            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
-            max_tasks=1,
-            max_turns_per_task=max_turns,
-            execute_tools=False,
-            dry_run_llm=False,
-            recorded_llm_path=str(replay_path),
-            agent_roles=("host_pentest",),
-            worker_kinds=("host_pentest",),
-            host_run_id=run_id,
-            include_waiting_user=True,
-            interval_seconds=0,
-            heartbeat_enabled=True,
-            reason=f"unit Host {node_id} recorded Agent worker replay",
-        ),
-        client=http,
-    )
-    state = client.get(f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state").json()
-    history = client.get(f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop").json()
-    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
-    progress_events = [
-        event
-        for event in events
-        if event["event_type"] == "agent_runtime.host_stage_tool_loop_progress"
-        and event["payload"].get("host_stage_node") == node_id
-    ]
-    return task, summary.as_dict(), state, history, progress_events
 
 
 def test_recorded_replay_inherits_multi_turn_match_scope_across_agent_lanes(tmp_path: Path) -> None:
@@ -3601,7 +3497,6 @@ def test_engagement_graph_leaves_host_handoff_for_production_agent_worker() -> N
         assert graph_run["status"] == "blocked"
         pytest.skip("LangGraph stack is required for the post-handoff runtime assertion")
 
-    runtime = client.get("/engagements/eng-framework-post-handoff-1/agent-runtime").json()
     handoff_task_events = [
         event
         for event in events
@@ -5857,6 +5752,9 @@ def test_agent_worker_tool_message_exposes_runtime_observation_evidence_refs(tmp
     }
     runtime.envelope = {"risk_mode": "open_mode", "response_language": "en-US"}
     runtime.session = SimpleNamespace(record_event=lambda *_args, **_kwargs: None)
+    runtime._shared_lock = threading.RLock()
+    runtime._policy_blocked_tool_attempts = {}
+    runtime._policy_blocked_tool_replacements = {}
     runtime._call_tool_runtime = lambda _tool_id, _arguments: SimpleNamespace(
         raw={"isError": False},
         output=output,
@@ -6206,6 +6104,9 @@ def test_recorded_host_fixture_uses_real_tool_envelope_and_task_evidence_context
     }
     runtime.envelope = {"risk_mode": "open_mode", "response_language": "zh-CN"}
     runtime.session = SimpleNamespace(record_event=lambda *_args, **_kwargs: None)
+    runtime._shared_lock = threading.RLock()
+    runtime._policy_blocked_tool_attempts = {}
+    runtime._policy_blocked_tool_replacements = {}
     runtime._call_tool_runtime = lambda _tool_id, _arguments: SimpleNamespace(
         raw={"isError": False},
         output=output,
@@ -8967,6 +8868,9 @@ def test_run_report_writer_completion_gate_blocks_incomplete_coverage() -> None:
         active_store=SimpleNamespace(
             list_host_runs=lambda eng: [host_run],
             list_events=lambda eng: list(events),
+            get_engagement=lambda eng: SimpleNamespace(
+                scope_snapshot=SimpleNamespace(objectives="")
+            ),
         )
     )
     result = _run_report_writer("eng-gate-b2", runtime=runtime)
@@ -8974,27 +8878,6 @@ def test_run_report_writer_completion_gate_blocks_incomplete_coverage() -> None:
     assert result["retryable"] is False
     assert result["reason"] == "completion_invariant_not_met"
     assert result["blockers"]
-
-
-def test_report_writer_allows_partial_result_after_recovery_completes() -> None:
-    from netsec_control_plane.app import _host_report_recovery_completed
-
-    assert _host_report_recovery_completed(
-        [
-            {
-                "event_type": "agent_runtime.host_stage_node_executed",
-                "payload": {"node_id": "host_report_recovery", "status": "completed"},
-            }
-        ]
-    )
-    assert not _host_report_recovery_completed(
-        [
-            {
-                "event_type": "agent_runtime.host_stage_node_executed",
-                "payload": {"node_id": "host_evidence_judge", "status": "completed"},
-            }
-        ]
-    )
 
 
 def test_observation_updates_as_list_does_not_crash_final_response_normalization() -> None:

@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.app import (  # noqa: E402
     _readable_results_dossier,
     _readable_scope,
-    _workspace_state_readable,
+    _report_context_readable,
 )
 
 #: Field names the reader must never meet.  A name here reaching a report is the defect.
@@ -67,26 +67,21 @@ def _dossier() -> dict:
         "aggregated_stats": {},
         "audit_metrics": {},
         "timeline_rows": [],
-        "workspace_state": {
-            "phase": "web_surface_assessment",
-            "channel_count": 3,
-            "terminal_channel_count": 1,
-            "candidate_channel_count": 2,
-            "evidence_count": 4,
-            "evidence_judgement_count": 2,
-            "unadjudicated_channels": [],
-            "evidence": [
-                {
-                    "evidence_id": "ev_tool_abc",
-                    "tool_id": "curl_http_probe",
-                    "target": "http://192.168.78.1:9100/login.php",
-                    "summary": "HTTP 200 with a login form",
-                    "binding": "url",
-                }
-            ],
-            "judgement_summary": [
-                {"evidence_id": "ev_tool_abc", "status": "accepted", "validation_depth": "readback", "reason": "response body"}
-            ],
+        "report_context": {
+            "host_report_snapshot": {
+                "host_run_id": "host-r22",
+                "counts": {
+                    "confirmed_finding_count": 2,
+                    "mechanism_hypothesis_count": 3,
+                    "proof_attempt_count": 4,
+                    "evidence_count": 4,
+                    "coverage_debt_count": 2,
+                },
+            },
+            "obligation_close": {
+                "ready": False,
+                "summary": {"obligation_total": 9, "open_obligation_count": 2},
+            },
         },
     }
 
@@ -101,8 +96,9 @@ def test_the_readable_dossier_carries_no_field_names() -> None:
     assert scope["风险模式"] == "完全放开模式"
     assert scope["配额上限"]["被动候选资产上限"] == 10000
     assert scope["凭据条数"] == 0
-    detailed = _workspace_state_readable(_dossier()["workspace_state"], include_details=True)
-    assert detailed["证据事实摘要"][0]["证据编号"] == "ev_tool_abc"
+    detailed = _report_context_readable(_dossier()["report_context"])
+    assert detailed["确认发现数"] == 2
+    assert detailed["覆盖债务数"] == 2
     assert "evidence_id" not in json.dumps(detailed, ensure_ascii=False)
 
 
@@ -125,31 +121,13 @@ def test_the_results_prompt_forbids_platform_field_names() -> None:
 def test_the_writer_sees_the_coverage_it_must_state() -> None:
     """The dossier carried channels and evidence but not what the ledger still owed."""
 
-    workspace = {
-        "phase": "host_run_review",
-        "coverage_depth": "standard",
-        "channel_count": 1,
-        "terminal_channel_count": 0,
-        "candidate_channel_count": 1,
-        "evidence_count": 1,
-        "evidence_judgement_count": 1,
-        "coverage_readings": {
-            "obligation_total": 232,
-            "obligation_open_count": 155,
-            "obligation_terminal_rate": 0.33,
-            "obligation_terminal_by_status": {"accepted": 61, "not_attempted": 12},
-            "host_run_executed_node_count": 5,
-            "host_run_skipped_node_count": 11,
-            "host_run_skipped_nodes": ["l3_safe_validation"],
-            "host_run_open_obligation_count": 155,
-        },
-    }
+    context = _dossier()["report_context"]
 
-    readable = _workspace_state_readable(workspace)
+    readable = _report_context_readable(context)
 
-    assert readable["覆盖读数"]["未结义务数"] == 155
-    assert readable["覆盖读数"]["主机运行跳过节点数"] == 11
-    assert readable["覆盖读数"]["义务终态率"] == 0.33
+    assert readable["未结义务数"] == 2
+    assert readable["义务总数"] == 9
+    assert readable["收口就绪"] is False
     blob = json.dumps(readable, ensure_ascii=False)
     assert "obligation_open_count" not in blob, "an internal field name reached the model again"
 

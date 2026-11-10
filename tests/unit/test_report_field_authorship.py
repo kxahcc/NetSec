@@ -25,9 +25,9 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane import reporting  # noqa: E402
 from netsec_control_plane.reporting import (  # noqa: E402
     ReportSection,
+    _canonical_domain_finding_rows,
     _recorded_input_points,
     _host_finding_row,
-    _enrich_host_validation_with_model_report_fields,
     _markdown_findings_blocks,
     summarize_report_field_authorship,
 )
@@ -89,7 +89,10 @@ def test_the_row_publishes_the_models_rating_not_a_class_baseline() -> None:
     stated = _host_finding_row(
         _host_row(
             risk_level="high",
-            cvss={"score": 9.8, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"},
+            cvss={
+                "score": 9.8,
+                "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            },
         ),
         "zh-CN",
     )
@@ -104,7 +107,9 @@ def test_the_row_publishes_the_models_rating_not_a_class_baseline() -> None:
 
 def test_the_row_publishes_the_models_impact_and_remediation() -> None:
     stated = _host_finding_row(
-        _host_row(impact="An attacker reads any row.", remediation="Use bound parameters."),
+        _host_row(
+            impact="An attacker reads any row.", remediation="Use bound parameters."
+        ),
         "zh-CN",
     )
     assert stated["impact"] == "An attacker reads any row."
@@ -145,16 +150,19 @@ def test_host_obligation_report_fields_survive_into_the_finding_row() -> None:
             ]
         },
     )
-    rows = _enrich_host_validation_with_model_report_fields(
-        (
-            _host_row(
-                finding_id="obligation:hyp-1",
-                category="sqli",
-                risk_level="",
-            ),
+    finding = {
+        **_host_row(
+            finding_id="obligation:hyp-1",
+            category="sqli",
+            risk_level="",
         ),
-        (event,),
-    )
+        **event.payload["obligations"][0]["report_fields"],
+        "claim_class": "sqli",
+        "target": "http://target/item",
+        "method": "POST",
+        "parameter": "item",
+    }
+    rows = _canonical_domain_finding_rows((finding,))
 
     published = _host_finding_row(rows[0], "zh-CN")
 
@@ -204,9 +212,7 @@ def test_the_rendered_block_says_a_field_is_unstated_instead_of_inventing_it() -
         section_id="vulnerability_findings",
         title="Vulnerability findings",
         summary="",
-        items=(
-            _host_finding_row(_host_row(cwe="CWE-89", risk_level="high"), "zh-CN"),
-        ),
+        items=(_host_finding_row(_host_row(cwe="CWE-89", risk_level="high"), "zh-CN"),),
     )
     rendered = "\n".join(_markdown_findings_blocks(section, response_language="zh-CN"))
     assert "CWE-89" in rendered
@@ -220,18 +226,25 @@ def test_authorship_of_every_content_field_is_counted() -> None:
             risk_level="high",
             impact="An attacker reads any row.",
             remediation="Use bound parameters.",
-            cvss={"score": 9.8, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"},
+            cvss={
+                "score": 9.8,
+                "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            },
         ),
         "zh-CN",
     )
-    silent = _host_finding_row(_host_row(finding_id="finding-2", cwe="", risk_level=""), "zh-CN")
+    silent = _host_finding_row(
+        _host_row(finding_id="finding-2", cwe="", risk_level=""), "zh-CN"
+    )
     readout = summarize_report_field_authorship((stated, silent))
 
     assert readout["report_fields_from_platform_count"] == 0
     assert readout["cwe"]["model"] == 1 and readout["cwe"]["unstated"] == 1
     assert readout["cvss"]["model"] == 1 and readout["cvss"]["unstated"] == 1
     assert readout["impact"]["model"] == 1 and readout["impact"]["unstated"] == 1
-    assert readout["remediation"]["model"] == 1 and readout["remediation"]["unstated"] == 1
+    assert (
+        readout["remediation"]["model"] == 1 and readout["remediation"]["unstated"] == 1
+    )
     assert readout["severity"]["model"] == 1 and readout["severity"]["unstated"] == 1
 
 
@@ -244,15 +257,3 @@ def test_the_shipped_metric_reports_the_same_authorship() -> None:
     assert "summarize_report_field_authorship" in source
     assert "report_field_authored_by" in source
     assert "report_fields_from_platform_count" in source
-
-
-def test_ledger_only_rows_are_enriched_after_the_ledger_adds_them() -> None:
-    import inspect
-
-    source = inspect.getsource(reporting.build_engagement_report)
-    ledger_rows_at = source.index("*_rows_for_ledger_only_claims")
-    report_fields_at = source.rindex(
-        "_enrich_host_validation_with_model_report_fields"
-    )
-
-    assert report_fields_at > ledger_rows_at

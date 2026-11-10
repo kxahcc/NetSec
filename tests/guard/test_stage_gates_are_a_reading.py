@@ -24,7 +24,7 @@ SKIP_DIRS = frozenset(
 #: Modules that decide a verdict or a run's completion.
 DECISION_MODULES = (
     "judgement_ledger.py",
-    "workspace_state_engine.py",
+    "domain_ledger.py",
     "finalize_gate.py",
     "obligations.py",
 )

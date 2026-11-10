@@ -548,6 +548,9 @@ def test_host_event_payload_is_bounded_and_hides_internal_read_receipts() -> Non
     assert "read_receipts" not in payload["budget"]
     assert "payload" not in payload["recent_results"][0]
     assert len(payload["recent_results"][0]["request_arguments_preview"]) <= 600
+    assert payload["obligations"] == []
+    assert payload["domain_findings"] == []
+    assert "report_snapshot" not in payload
 
 
 def test_host_event_freezes_the_canonical_report_snapshot() -> None:

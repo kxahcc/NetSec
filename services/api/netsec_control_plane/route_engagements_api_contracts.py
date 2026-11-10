@@ -1,18 +1,21 @@
 from __future__ import annotations
-from __future__ import annotations
-from .event_emitter import emit_control_plane_event
 
 from typing import Any
+
 from fastapi import Query
+
 from netsec_v2_contracts import (
     ContractViolation,
 )
+
 from .api_contracts import (
     ApiContract,
     ApiContractImportRequest,
     ApiContractListResponse,
     plan_api_workorders,
 )
+from .channel_journal import ChannelAttempt
+from .event_emitter import emit_control_plane_event
 # NOTE: no names from the wildcard imports are used by this module.
 
 
@@ -100,13 +103,20 @@ def register_engagement_api_contract_routes(
                 finding_id=order.work_order_id,
                 priority=order.priority,  # type: ignore[arg-type]
             )
-            active_channel_journal_store.set_verdict(
+            active_channel_journal_store.append_attempt(
                 engagement_id,
                 channel.channel_id,
-                verdict="unresolved",
-                summary="; ".join(order.test_plan),
-                source_turn_index=0,
-                next_action=order.next_action,
+                ChannelAttempt(
+                    attempt_id=f"api_workorder:{order.work_order_id}:planned",
+                    tool_id="api_contract_planner",
+                    status="completed",
+                    summary="; ".join(order.test_plan)[:2000],
+                ),
+            )
+            active_channel_journal_store.set_next_action(
+                engagement_id,
+                channel.channel_id,
+                order.next_action,
             )
             projected.append(channel.channel_id)
         emit_control_plane_event(active_store,

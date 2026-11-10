@@ -5,18 +5,11 @@ from __future__ import annotations
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.reporting import (  # noqa: E402
-    _dedupe_host_validation_findings,
-    _host_finding_verification,
-    _host_validation_findings,
-    report_ledger_consistency,
-)
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _host_stage_refs_from_events,
     _ref_strings,
@@ -160,7 +153,9 @@ def test_command_primitive_proof_aliases_survive_normalization() -> None:
     assert state.status == "completed"
 
 
-def test_command_primitive_alias_normalization_does_not_resolve_missing_evidence() -> None:
+def test_command_primitive_alias_normalization_does_not_resolve_missing_evidence() -> (
+    None
+):
     parsed = {
         "status": "completed",
         "proofs": [
@@ -329,12 +324,15 @@ def test_final_response_carries_the_normalized_downgrade_action() -> None:
         task={"task_id": "task", "worker_kind": "host_pentest"},
     )
 
-    assert "downgrade_to_evidence_only:candidate:login:reason=attribution is not closed" in normalized[
-        "repair_actions"
-    ]
+    assert (
+        "downgrade_to_evidence_only:candidate:login:reason=attribution is not closed"
+        in normalized["repair_actions"]
+    )
 
 
-def test_string_chosen_action_downgrade_uses_model_declared_observation_target() -> None:
+def test_string_chosen_action_downgrade_uses_model_declared_observation_target() -> (
+    None
+):
     parsed = {
         "chosen_action": "downgrade_to_evidence_only",
         "thought_summary": "attribution is not closed",
@@ -360,9 +358,10 @@ def test_string_chosen_action_downgrade_uses_model_declared_observation_target()
     }
     _normalize_chosen_action_downgrade(parsed, envelope=envelope)
 
-    assert "downgrade_to_evidence_only:candidate:login:reason=attribution is not closed" in parsed[
-        "repair_actions"
-    ]
+    assert (
+        "downgrade_to_evidence_only:candidate:login:reason=attribution is not closed"
+        in parsed["repair_actions"]
+    )
 
 
 def test_top_level_decision_downgrade_is_recognized() -> None:
@@ -392,9 +391,10 @@ def test_top_level_decision_downgrade_is_recognized() -> None:
     }
     _normalize_chosen_action_downgrade(parsed, envelope=envelope)
 
-    assert "downgrade_to_evidence_only:candidate:login:reason=control delta is absent" in parsed[
-        "repair_actions"
-    ]
+    assert (
+        "downgrade_to_evidence_only:candidate:login:reason=control delta is absent"
+        in parsed["repair_actions"]
+    )
 
 
 def test_l4_real_shape_probe_ref_and_evidence_envelope_survive_normalization() -> None:
@@ -561,7 +561,10 @@ def test_surface_pseudo_class_cannot_be_a_proof_identity() -> None:
     )
 
     assert state.status == "deferred"
-    assert "proof_class" in state.failure_attribution["proof_identity_problems"][0]["missing"]
+    assert (
+        "proof_class"
+        in state.failure_attribution["proof_identity_problems"][0]["missing"]
+    )
 
 
 def test_l3_cannot_promote_an_unvalidated_observation_envelope() -> None:
@@ -700,7 +703,10 @@ def test_novel_class_requires_an_explicit_mechanism() -> None:
         evidence_ref_ids={"ev_novel"},
     )
     assert state.status == "deferred"
-    assert "proof_mechanism" in state.failure_attribution["proof_identity_problems"][0]["missing"]
+    assert (
+        "proof_mechanism"
+        in state.failure_attribution["proof_identity_problems"][0]["missing"]
+    )
 
     state = _FinalResponseState(
         status="completed",
@@ -763,7 +769,12 @@ def test_a_proof_ref_without_a_complete_declared_object_is_rejected() -> None:
 
     assert state.status == "deferred"
     missing = set(state.failure_attribution["proof_identity_problems"][0]["missing"])
-    assert {"proof_class", "proof_endpoint", "proof_method", "proof_parameter"} <= missing
+    assert {
+        "proof_class",
+        "proof_endpoint",
+        "proof_method",
+        "proof_parameter",
+    } <= missing
 
 
 def test_proof_identity_normalizes_declared_class_spellings() -> None:
@@ -815,9 +826,7 @@ def test_proof_identity_normalizes_declared_class_spellings() -> None:
         state,
         node_id="l3_safe_validation",
         parsed=parsed,
-        structured_refs={
-            "l3_candidate_refs": ("l3_cve", "l3_default_creds", "l3_xss")
-        },
+        structured_refs={"l3_candidate_refs": ("l3_cve", "l3_default_creds", "l3_xss")},
         envelope={"response_language": "en-US"},
         evidence_ref_ids={"ev_cve", "ev_credentials", "ev_xss"},
     )
@@ -953,12 +962,15 @@ def test_confirmed_verdict_covers_context_channel_without_promoting_it() -> None
         task={"task_id": "task", "worker_kind": "host_pentest"},
     )
 
-    assert _l3_coverage_problems(
-        envelope,
-        parsed,
-        refs,
-        [],
-    ) == []
+    assert (
+        _l3_coverage_problems(
+            envelope,
+            parsed,
+            refs,
+            [],
+        )
+        == []
+    )
     assert refs.get("l3_candidate_refs", ()) == ()
     assert parsed.get("l3_candidates") is None
 
@@ -1112,215 +1124,3 @@ def test_l3_candidate_and_judgement_rows_are_joined_by_exact_identity() -> None:
         evidence_ref_ids={"ev_sqli", "ev_bak"},
     )
     assert state.status == "completed"
-
-
-def test_l4_and_l5_merge_into_one_target_bound_finding() -> None:
-    sqli_endpoint = "http://target.test/vulnerabilities/sqli/"
-    events = (
-        AgentEventView(
-            event_id="evt_l4",
-            event_type="agent_runtime.tool_loop_turn_recorded",
-            actor="host",
-            created_at=datetime.now(timezone.utc),
-            payload={
-                "task_id": "task.host",
-                "status": "completed",
-                "summary": "Differential SQL response proves controlled id input.",
-                "metadata": {
-                    "l4_control_refs": ["l4_sqli"],
-                    "evidence_ref_ids": ["ev_l4"],
-                    "evidence_refs": [
-                        {
-                            "evidence_id": "ev_l4_full",
-                            "artifact_uri": "artifacts/evidence/l4.json",
-                            "target_binding": {"url": "http://target.test/vulnerabilities/sqli/"},
-                        }
-                    ],
-                    "declared_claim_objects": [
-                        {
-                            "id": "l4_sqli",
-                            "candidate_ref": "candidate_sqli",
-                            "class": "sql_injection",
-                            "url": sqli_endpoint,
-                            "method": "GET",
-                            "parameter": "id",
-                            "evidence_ref": "ev_l4",
-                        }
-                    ],
-                },
-            },
-        ),
-        AgentEventView(
-            event_id="evt_l5",
-            event_type="agent_runtime.tool_loop_turn_recorded",
-            actor="host",
-            created_at=datetime.now(timezone.utc),
-            payload={
-                "task_id": "task.host",
-                "status": "completed",
-                "summary": "UNION readback returns the database version.",
-                "metadata": {
-                    "l5_impact_refs": ["l5_sqli"],
-                    "evidence_ref_ids": ["ev_l5"],
-                    "declared_claim_objects": [
-                        {
-                            "id": "l5_sqli",
-                            "candidate_ref": "candidate_sqli",
-                            "class": "sql_injection",
-                            "url": sqli_endpoint,
-                            "method": "GET",
-                            "parameter": "id",
-                            "evidence_ref": "ev_l5",
-                        }
-                    ],
-                },
-            },
-        ),
-    )
-    wrong_candidate = SimpleNamespace(
-        finding_id="candidate_login",
-        title="Default credentials",
-        category="auth",
-        severity_signal="high",
-        url="http://target.test/login.php",
-        param="username/password",
-        method="POST",
-    )
-
-    rows = _host_validation_findings(events, candidate_findings=(wrong_candidate,))
-
-    assert len(rows) == 1
-    row = rows[0]
-    assert row["target"] == sqli_endpoint
-    assert row["param"] == "id"
-    assert row["method"] == "GET"
-    assert row["proof_refs"] == ["l4_sqli", "l5_sqli"]
-    assert row["evidence_refs"] == ["ev_l4", "ev_l4_full", "ev_l5"]
-    assert all(not str(item).startswith("{") for item in row["evidence_refs"])
-    assert row["finding_id"].startswith("obligation:web:input:")
-    assert row["title"] != "Default credentials"
-    assert _host_finding_verification(row) == (True, "")
-
-
-def test_sparse_l5_merges_by_candidate_identity() -> None:
-    endpoint = "http://target.test/vulnerabilities/sqli/"
-    events = (
-        AgentEventView(
-            event_id="evt_l4_sparse",
-            event_type="agent_runtime.tool_loop_turn_recorded",
-            actor="host",
-            created_at=datetime.now(timezone.utc),
-            payload={
-                "task_id": "task.host",
-                "status": "completed",
-                "summary": "Differential SQL response proves controlled id input.",
-                "metadata": {
-                    "l4_control_refs": ["l4_sqli"],
-                    "evidence_ref_ids": ["ev_l4"],
-                    "declared_claim_objects": [
-                        {
-                            "id": "l4_sqli",
-                            "channel_finding_id": "candidate_sqli",
-                            "class": "sql_injection",
-                            "endpoint": endpoint,
-                            "method": "GET",
-                            "parameter": "id",
-                            "evidence_ref": "ev_l4",
-                        }
-                    ],
-                },
-            },
-        ),
-        AgentEventView(
-            event_id="evt_l5_sparse",
-            event_type="agent_runtime.tool_loop_turn_recorded",
-            actor="host",
-            created_at=datetime.now(timezone.utc),
-            payload={
-                "task_id": "task.host",
-                "status": "completed",
-                "summary": "UNION readback returns the database version.",
-                "metadata": {
-                    "l5_impact_refs": ["l5_sqli"],
-                    "evidence_ref_ids": ["ev_l5"],
-                    "declared_claim_objects": [
-                        {
-                            "id": "l5_sqli",
-                            "channel_finding_id": "candidate_sqli",
-                            "note": "Database rows were read back.",
-                        }
-                    ],
-                },
-            },
-        ),
-    )
-
-    rows = _host_validation_findings(events)
-
-    assert len(rows) == 1
-    assert rows[0]["proof_refs"] == ["l4_sqli", "l5_sqli"]
-    assert rows[0]["target"] == endpoint
-    assert rows[0]["param"] == "id"
-    assert rows[0]["candidate_ref"] == "candidate_sqli"
-
-
-def test_deduped_finding_preserves_all_covered_ledger_claims() -> None:
-    endpoint = "http://target.test/vulnerabilities/sqli/"
-    rows = _dedupe_host_validation_findings(
-        (
-            {
-                "finding_id": "obligation_sqli",
-                "candidate_ref": "candidate_sqli",
-                "category": "sqli",
-                "target": endpoint,
-                "method": "GET",
-                "param": "id",
-                "proof_refs": ["l4_sqli"],
-                "evidence_refs": ["ev_l4"],
-                "ledger_claim_id": "obligation_sqli",
-            },
-            {
-                "finding_id": "candidate_sqli",
-                "category": "sqli",
-                "target": "http://target.test/",
-                "proof_refs": ["l5_sqli"],
-                "evidence_refs": ["ev_l5"],
-                "ledger_claim_id": "candidate_sqli",
-            },
-        )
-    )
-
-    assert len(rows) == 1
-    assert rows[0]["ledger_claim_ids"] == ["obligation_sqli", "candidate_sqli"]
-    assert set(rows[0]["proof_refs"]) == {"l4_sqli", "l5_sqli"}
-    consistency = report_ledger_consistency(
-        confirmed_rows=rows,
-        accepted_finding_claim_ids=("obligation_sqli", "candidate_sqli"),
-    )
-    assert consistency["report_ledger_confirmed_row_count"] == 1
-    assert consistency["report_ledger_covered_claim_count"] == 2
-    assert consistency["report_ledger_consistent"] is True
-
-
-def test_unbound_proof_ref_cannot_become_a_confirmed_finding() -> None:
-    events = (
-        AgentEventView(
-            event_id="evt_unbound",
-            event_type="agent_runtime.tool_loop_turn_recorded",
-            actor="host",
-            created_at=datetime.now(timezone.utc),
-            payload={
-                "task_id": "task.host",
-                "status": "completed",
-                "summary": "A proof ref without a declared vulnerability object.",
-                "metadata": {
-                    "l4_control_refs": ["l4_unknown"],
-                    "evidence_ref_ids": ["ev_unbound"],
-                },
-            },
-        ),
-    )
-    rows = _host_validation_findings(events)
-
-    assert rows[0]["identity_binding_gap"] == "proof_identity_object_missing"
-    assert _host_finding_verification(rows[0]) == (False, "finding_identity_unbound")

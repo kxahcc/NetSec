@@ -333,6 +333,23 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         surface_ids_by_key.setdefault(key, []).append(surface_id)
         return surface_id
 
+    target_endpoint = _canonical_target(getattr(state, "target", ""))
+    if target_endpoint:
+        add_surface(
+            kind="endpoint",
+            target=target_endpoint,
+            method="GET",
+            review_status=(
+                "visited"
+                if target_endpoint
+                in {
+                    _canonical_target(item)
+                    for item in getattr(state, "visited_endpoints", ()) or ()
+                }
+                else "discovered"
+            ),
+        )
+
     for raw in getattr(state, "input_points", ()) or ():
         if not isinstance(raw, Mapping):
             continue

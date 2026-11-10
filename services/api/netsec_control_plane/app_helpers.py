@@ -8374,8 +8374,6 @@ def _distill_evidence_learned_pass(
 ) -> tuple[int, AgentEvent | None]:
     """Distill confirmed findings into learned CVE/pattern and payload
     candidates (evidence -> review -> learned -> reuse). Idempotent per run."""
-    from .reporting import _host_validation_findings
-
     if not force and any(
         str(ev.event_type or "") == "agent_runtime.evidence_learning_distilled" and ev.run_id == host_run.run_id
         for ev in events
@@ -8397,13 +8395,11 @@ def _distill_evidence_learned_pass(
     # validation rows).  It used to also read a pattern table's rows, which let
     # unproven readbacks seed "learned" payload/CVE candidates.
     #
-    # "What the evidence pipeline confirmed" is the *ledger's* answer, not one lane's row
-    # shape: measured on the first full acceptance run, ``_host_validation_findings``
-    # returned 0 rows while the ledger held four accepted findings, so the distiller
-    # reported "nothing to distil" about a run that had confirmed SQL injection and
-    # information disclosure.  The ledger is the single source the report already reads.
+    # "What the evidence pipeline confirmed" is the ledger's answer, not one
+    # lane's row shape. A retired report projector once returned zero rows while
+    # the ledger held four accepted findings, so distillation claimed there was
+    # nothing to learn. The canonical ledger remains the source this reads.
     findings = _distillable_confirmed_findings(events)
-    host_rows = len(_host_validation_findings(events))
     technologies: list[str] = []
     try:
         for svc in (getattr(getattr(host_run, "handoff", None), "service_findings", None) or ()):
@@ -8467,7 +8463,7 @@ def _distill_evidence_learned_pass(
             "confirmed_finding_count": len(findings),
             # The row count the distiller actually read (this Host run) and the
             # engagement-level accepted findings the report publishes.
-            "host_confirmed_row_count": host_rows,
+            "host_confirmed_row_count": len(findings),
             "engagement_accepted_finding_count": ledger_accepted_findings,
             "technology_count": len(technologies),
             # I6.5: the payload half of learning is the model's reading of the recorded

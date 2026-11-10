@@ -259,7 +259,17 @@ def test_a_report_builds_when_the_flow_carries_no_metrics() -> None:
     assert isinstance(report.metrics["channel_level_candidate_count"], int)
 
 
-def test_legacy_host_events_still_use_canonical_findings_without_snapshot() -> None:
+def test_legacy_host_events_still_use_canonical_findings_without_snapshot(
+    monkeypatch,
+) -> None:
+    def _forbidden(*_args, **_kwargs):
+        raise AssertionError("canonical Host report recalculated a legacy projection")
+
+    monkeypatch.setattr(
+        reporting,
+        "ledger_for_events_cached",
+        _forbidden,
+    )
     class _Flow:
         def model_dump(self, mode: str = "json") -> dict:
             return {}

@@ -14,20 +14,23 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
 from .class_vocabulary import class_alias
-from .workspace_state import WorkspaceState, apply_event
 
 
 _TERMINAL_STATUSES = frozenset({"confirmed", "refuted", "degraded"})
 
+
 def _fanout_channel_key(category: str, channel_id: str) -> str:
     return f"{category}:{channel_id}"
 
-FANOUT_VALIDATION_NODES = frozenset({
-    "l3_safe_validation",
-    "command_primitive_verification",
-    "l4_control_validation",
-    "l5_impact_validation",
-})
+
+FANOUT_VALIDATION_NODES = frozenset(
+    {
+        "l3_safe_validation",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
+)
 
 
 def is_fanout_worthy_category(category: str) -> bool:
@@ -47,7 +50,9 @@ def dispatched_fanout_categories(events: Sequence[Mapping[str, Any]]) -> frozens
         payload = event.get("payload") if isinstance(event, Mapping) else None
         if not isinstance(payload, dict):
             continue
-        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        metadata = (
+            payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        )
         if str(metadata.get("spawn_reason") or "") == "coverage_fanout":
             group = str(metadata.get("subagent_parallel_group") or "").strip()
             if group:
@@ -146,31 +151,6 @@ class SubagentFanoutPolicy:
         )
 
 
-def should_fan_out(
-    state: WorkspaceState,
-    *,
-    policy: SubagentFanoutPolicy,
-    dispatched_categories: frozenset[str] = frozenset(),
-) -> bool:
-    """Return whether deterministic coverage fan-out should run.
-
-    Fan-out is a passive coverage accelerator: it only triggers when enough
-    attack channels remain unadjudicated and not already fanned-out. It is not
-    a second execution path; the caller still dispatches through the old spawn
-    route.
-    """
-    if policy.min_channels < 1:
-        return False
-    unresolved = [
-        channel
-        for channel in state.channels.values()
-        if channel.status not in _TERMINAL_STATUSES
-        and is_fanout_worthy_category(channel.category or "")
-        and _fanout_channel_key(channel.category or "", channel.channel_id) not in dispatched_categories
-    ]
-    return len(unresolved) >= policy.min_channels
-
-
 def build_subagent_fanout_requests(
     engagement_id: str,
     events: Sequence[Mapping[str, Any]],
@@ -182,30 +162,38 @@ def build_subagent_fanout_requests(
     risk_mode: str = "",
     actor_id: str = "",
 ) -> tuple[dict[str, Any], ...]:
-    """Project workspace state and build ready-to-POST fan-out requests.
+    """Project the obligation ledger and build ready-to-POST fan-out requests.
 
     This is the control-plane-side dispatch contract: it turns an event stream
     into ``/agents`` spawn payloads when coverage invariants trigger. It
     performs no HTTP and no thread creation; the runtime posts each payload
     through the existing agent_spawn route.
     """
-    from .workspace_state_engine import build_workspace_state_from_events  # noqa: PLC0415
+    from .obligation_runtime import obligation_ledger_from_events  # noqa: PLC0415
 
-    state = build_workspace_state_from_events(engagement_id, events)
-    dispatched_categories = dispatched_fanout_categories(events)
-    if not should_fan_out(state, policy=policy, dispatched_categories=dispatched_categories):
-        return ()
-    groups = partition_channels(state, max_groups=policy.max_groups, dispatched_categories=dispatched_categories)
-    plan = build_subagent_spawn_plan(groups, profile_resolver=profile_resolver)
-    return tuple(
-        spec.to_spawn_request(
-            parent_agent_id=parent_agent_id,
-            scope_snapshot_id=scope_snapshot_id,
-            risk_mode=risk_mode,
-            actor_id=actor_id,
-            spawn_reason="coverage_fanout",
-        )
-        for spec in plan
+    ledger = obligation_ledger_from_events(tuple(events))
+    channels = tuple(
+        {
+            "finding_id": record.obligation_id,
+            "channel_id": record.obligation_id,
+            "category": record.key.claim_class,
+            "target": record.key.unit_id,
+            "method": record.key.method,
+            "parameter": record.key.name,
+            "evidence_refs": list(record.evidence_refs),
+        }
+        for record in ledger.records.values()
+        if not record.terminal and is_fanout_worthy_category(record.key.claim_class)
+    )
+    return build_subagent_fanout_requests_from_channels(
+        channels,
+        policy=policy,
+        profile_resolver=profile_resolver,
+        dispatched_categories=dispatched_fanout_categories(events),
+        parent_agent_id=parent_agent_id,
+        scope_snapshot_id=scope_snapshot_id,
+        risk_mode=risk_mode,
+        actor_id=actor_id,
     )
 
 
@@ -240,7 +228,10 @@ def build_subagent_fanout_requests_from_channels(
         if not isinstance(channel, Mapping):
             continue
         channel_id = str(
-            channel.get("finding_id") or channel.get("channel_id") or channel.get("id") or ""
+            channel.get("finding_id")
+            or channel.get("channel_id")
+            or channel.get("id")
+            or ""
         ).strip()
         if channel_id:
             channel_details[channel_id] = channel
@@ -261,29 +252,6 @@ def build_subagent_fanout_requests_from_channels(
     )
 
 
-def partition_channels(
-    state: WorkspaceState,
-    *,
-    max_groups: int = 4,
-    dispatched_categories: frozenset[str] = frozenset(),
-) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    groups: dict[str, list[str]] = {}
-    for channel in state.channels.values():
-        if channel.status in _TERMINAL_STATUSES:
-            continue
-        category = channel.category or "other"
-        if not is_fanout_worthy_category(category):
-            continue
-        channel_key = _fanout_channel_key(category, channel.channel_id)
-        if channel_key in dispatched_categories:
-            continue
-        groups.setdefault(category, []).append(channel.channel_id)
-    ordered = sorted(groups.items(), key=lambda item: -len(item[1]))
-    if max_groups and len(ordered) > max_groups:
-        ordered = ordered[:max_groups]
-    return tuple((category, tuple(ids)) for category, ids in ordered)
-
-
 def partition_channel_dicts(
     channels: Sequence[Mapping[str, Any]],
     *,
@@ -301,12 +269,18 @@ def partition_channel_dicts(
         if not isinstance(channel, Mapping):
             continue
         category = str(channel.get("category") or "").strip()
-        if allowed_categories is not None and class_alias(category) not in allowed_categories:
+        if (
+            allowed_categories is not None
+            and class_alias(category) not in allowed_categories
+        ):
             continue
         if not is_fanout_worthy_category(category):
             continue
         channel_id = str(
-            channel.get("finding_id") or channel.get("channel_id") or channel.get("id") or ""
+            channel.get("finding_id")
+            or channel.get("channel_id")
+            or channel.get("id")
+            or ""
         ).strip()
         if not channel_id:
             continue
@@ -373,27 +347,3 @@ def build_subagent_spawn_plan(
                 )
             )
     return tuple(specs)
-
-
-def merge_subagent_results(
-    state: WorkspaceState,
-    results: Sequence[Mapping[str, Any]],
-) -> WorkspaceState:
-    """Fold subagent results back through the same event-sourced write path.
-
-    This does not add a runner: each result is applied via ``apply_event`` so
-    channel/finding/evidence updates use the same transition rules and the same
-    ``WorkspaceState.journal`` as the single-state-machine projection. Results
-    that are not well-formed events are ignored; illegal transitions are
-    rejected by ``apply_event`` instead of being written to the journal.
-    """
-    merged = state
-    for result in results:
-        if not isinstance(result, Mapping):
-            continue
-        event_type = str(result.get("event_type") or "")
-        payload = result.get("payload")
-        if not event_type or not isinstance(payload, dict):
-            continue
-        merged = apply_event(merged, {"event_type": event_type, "payload": payload})
-    return merged

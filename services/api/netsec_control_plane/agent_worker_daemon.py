@@ -25,7 +25,6 @@ from .agent_runtime_config import load_agent_runtime_limits
 from .agent_interrupts import signal_agent_task_interrupt
 from .agent_runtime import _current_utc_time
 from .agent_task_contract import is_retired_execution_task
-from .runner_helpers import is_persistent_run_agent
 from .runtime_status import release_process_memory
 from .worker_pool_runner import UrlLibJsonHttpClient
 
@@ -333,27 +332,6 @@ def _retry_chain_rows(rows: list[dict[str, Any]], task_id: str) -> tuple[dict[st
     return tuple(family.values())
 
 
-def _worker_stopped_deferral(task: dict[str, Any]) -> bool:
-    """A deferred task interrupted by a worker/daemon stop is a crash artifact.
-
-    The task itself did not fail: a restart killed the model stream mid-turn.
-    Leaving it deferred parks the node forever; promoting it back to ready
-    lets a fresh worker claim it without consuming an extra retry slot.
-    """
-
-    if str(task.get("status") or "").strip().lower() != "deferred":
-        return False
-    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    blockers = tuple(
-        str(item).strip().lower()
-        for item in (*task.get("blockers", ()), *metadata.get("blockers", ()))
-        if str(item).strip()
-    )
-    return "worker_stopped" in blockers or "worker_stopped" == str(
-        metadata.get("interrupt_reason") or ""
-    ).strip().lower()
-
-
 def _chain_has_active_member(chain: tuple[dict[str, Any], ...]) -> bool:
     active_statuses = {"ready", "running", "leased", "claimed", "queued", "started"}
     return any(
@@ -610,9 +588,8 @@ class AgentWorkerDaemon:
         # them the daemon says so instead of leaving "deferred" to read as
         # "in progress".
         self._undrivable_closure_warned: dict[str, tuple[str, ...]] = {}
-        # Per closure task: "" -> annotated -> retried -> blocked.  Keeps the
-        # bounded response to "no driver" idempotent across polls.
-        self._closure_driver_stage: dict[str, dict[str, str]] = {}
+        # A closure task with no driver is marked blocked, never retried or
+        # re-materialized. The warning set keeps that bounded response idempotent.
         self._UNCLAIMED_READY_WATCHDOG_SECONDS = 180.0
         # Deterministic per-channel subagent fan-out throttle.  The plan itself
         # is idempotent (dispatched categories are read back from the events),
@@ -1244,8 +1221,9 @@ class AgentWorkerDaemon:
             )
         except Exception:  # noqa: BLE001 - reap is best-effort per poll.
             pass
-        if not structurally_finished:
-            self._auto_retry_repairable_tasks(client, engagement_id=engagement_id, tasks=tasks)
+        # Retry is owned by the active workflow (LangGraph node re-arm or the
+        # worker's bounded in-place contract repair).  The scheduler must not
+        # mint a second task identity for the same failure.
         (
             max_tasks,
             max_parallel,
@@ -2185,270 +2163,6 @@ class AgentWorkerDaemon:
         cache[engagement_id] = (is_open, now)
         return is_open
 
-    def _auto_retry_repairable_tasks(
-        self,
-        client: UrlLibJsonHttpClient,
-        *,
-        engagement_id: str,
-        tasks: Any,
-    ) -> None:
-        """Automatically retry repairable deferred/failed tasks.
-
-        A deferred/failed task whose repair path is internal (structured-output
-        contract retry, evidence gap, transient tooling) must not wait for a
-        human to click retry.  The daemon creates a bounded retry successor the
-        same way an operator "continue" would, capped at three automatic
-        attempts.  Operator gates (pause, mode-change request, agent message)
-        are never retried automatically.
-        """
-
-        rows = [item for item in tasks if isinstance(item, dict)] if isinstance(tasks, (list, tuple)) else []
-        if not rows:
-            return
-        retry_eligible = (
-            "deferred",
-            "failed",
-        )
-        # A ``blocked`` task is retried only in autonomous modes: nobody is
-        # watching, so a blocker that is neither an operator gate nor a budget
-        # stop is by definition a system-repairable gap.  Leaving it parked is
-        # what produced an operator-facing repair card on the r10 acceptance run
-        # for a subagent lane whose only real problem was a missing tool gate.
-        autonomous_mode: list[bool | None] = [None]
-
-        def _autonomous() -> bool:
-            if autonomous_mode[0] is None:
-                autonomous_mode[0] = self._engagement_is_autonomous_mode(client, engagement_id)
-            return bool(autonomous_mode[0])
-
-        finalized_roots: set[str] = set()
-        for task in rows:
-            status = str(task.get("status") or "").strip().lower()
-            if status == "blocked":
-                if not _autonomous():
-                    continue
-            elif status not in retry_eligible:
-                continue
-            task_id = str(task.get("task_id") or "").strip()
-            if not task_id:
-                continue
-            metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-            if (
-                str(metadata.get("source") or "").strip().lower()
-                == "derived_projection"
-                or str(metadata.get("execution_owner") or "").strip().lower()
-                == "projection_only"
-            ):
-                # Projection rows are read models.  Retrying them minted a new
-                # successor of a row no worker can ever execute (r32 produced
-                # four supervisor retries in under a minute after a Host
-                # failure), and those retries looked like live backlog forever.
-                continue
-            # A persistent run-agent is a durable identity, not a generic
-            # worker row. Minting a retry successor creates a second runnable
-            # identity for the same logical node; the claim path then has to
-            # guess which row owns execution and the successor starts with a
-            # cold provider cache. The worker already performs in-place
-            # contract retries, and the graph re-arms this same task after
-            # repair/reflection. Do not branch it here.
-            if is_persistent_run_agent(task):
-                continue
-            if metadata.get("host_stage_node") or task_id.startswith("host_stage."):
-                # Per-node Host rows are visibility projections behind the one
-                # persistent run-agent.  Branching one creates a second runnable
-                # identity for the same graph node (observed live as a ready
-                # retry task beside the leased run-agent).
-                continue
-            blockers = tuple(
-                str(item).strip().lower()
-                for item in (*task.get("blockers", ()), *metadata.get("blockers", ()))
-                if str(item).strip()
-            )
-            # A worker_stopped deferral is a restart artifact, not a task
-            # failure.  Promote it back to ready so the next poll claims it
-            # again; this does not consume a retry slot.
-            if _worker_stopped_deferral(task):
-                try:
-                    client.post_json(
-                        f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:update",
-                        {
-                            "actor_id": "embedded_agent_worker",
-                            "status": "ready",
-                            "summary": "Worker stopped while the task was leased; promoting the deferred task back to ready for a fresh claim.",
-                            "clear_blockers": True,
-                            "metadata": {"worker_stopped_promoted_to_ready": True},
-                        },
-                    )
-                except Exception:  # noqa: BLE001 - one promotion failure must not break the poll.
-                    pass
-                continue
-            attempt = safe_int(task.get("attempt"), default=1)
-            chain = _retry_chain_rows(rows, task_id)
-            chain_max_attempt = max(
-                (safe_int(item.get("attempt"), default=1) for item in chain),
-                default=attempt,
-            )
-            if chain_max_attempt >= 4:
-                # The retry budget is exhausted for the whole chain.  Marking
-                # every deferred/failed member as failed (terminal) stops the
-                # daemon from spawning an unbounded successor loop and lets
-                # the graph handler advance with the terminal outcome.
-                if not _chain_has_active_member(chain):
-                    root_id = _retry_root_id(rows, task_id)
-                    if root_id in finalized_roots:
-                        continue
-                    finalized_roots.add(root_id)
-                    for item in chain:
-                        item_status = str(item.get("status") or "").strip().lower()
-                        # Only parked (deferred) members need a terminal write;
-                        # already-failed members are terminal and would only
-                        # create noisy no-op updates on every poll.
-                        if item_status != "deferred":
-                            continue
-                        try:
-                            autonomous = self._engagement_is_autonomous_mode(client, engagement_id)
-                            body: dict[str, Any] = {
-                                "actor_id": "embedded_agent_worker",
-                                "status": "failed",
-                                "summary": "Automatic retry budget exhausted; task finalized as failed so the graph can proceed.",
-                                "blockers": ["automatic_retries_exhausted"],
-                                "metadata": {"automatic_retries_exhausted": True},
-                            }
-                            if autonomous:
-                                # Nobody is watching: close the channel as
-                                # unresolved (auditable) rather than parking an
-                                # operator-facing repair card that no one will
-                                # act on.  The reason travels in the summary and
-                                # in metadata, so it is not a silent pass.
-                                body = {
-                                    "actor_id": "embedded_agent_worker",
-                                    "status": "completed",
-                                    "summary": (
-                                        "Automatic retry budget exhausted; channel closed as unresolved "
-                                        "(open mode: no operator action is expected). Trigger: automatic_retries_exhausted."
-                                    ),
-                                    "clear_blockers": True,
-                                    "metadata": {
-                                        "automatic_retries_exhausted": True,
-                                        "contained_as_unresolved": True,
-                                    },
-                                }
-                            client.post_json(
-                                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(str(item.get('task_id') or ''), safe='')}:update",
-                                body,
-                            )
-                        except Exception:  # noqa: BLE001 - one finalization failure must not break the poll.
-                            continue
-                continue
-            repair_actions = tuple(
-                str(item).strip()
-                for item in metadata.get("repair_actions", ())
-                if str(item).strip()
-            )
-            operator_gated = any(
-                marker in blockers
-                for marker in (
-                    "operator_pause",
-                    "mode_change_request_pending",
-                    "agent_message",
-                    "agent_stopped",
-                    "waiting_user",
-                )
-            )
-            failure_category = str(metadata.get("failure_category") or "").strip().lower()
-            worker_kind = str(
-                task.get("worker_kind")
-                or task.get("agent_role")
-                or ""
-            ).strip().lower()
-            report_semantic_block = worker_kind == "report_writer" and (
-                failure_category
-                in {
-                    "coverage_empty",
-                    "completion_invariant_not_met",
-                    "model_channel_without_identity",
-                }
-                or bool(
-                    {
-                        "coverage_empty",
-                        "completion_invariant_not_met",
-                        "model_channel_without_identity",
-                    }.intersection(blockers)
-                )
-            )
-            explicitly_non_retryable = metadata.get("retryable") is False
-            # 2.3: budget exhaustion is a hard stop, never an auto-retry.  A
-            # subagent that spent its turn/token/wall-clock/TTL budget must
-            # fail with a structured report to the parent; re-running it would
-            # only burn more budget and hide the resource problem.  Blockers
-            # are checked in addition to failure_category because several
-            # budget branches carry the blocker without a category field.
-            non_retryable_blocker = any(
-                marker in blockers
-                for marker in (
-                    "llm_token_budget_exhausted",
-                    "tool_wall_clock_exceeded",
-                    "tool_call_budget_exceeded",
-                    "subagent_ttl_exceeded",
-                    "max_turns_reached",
-                    "task_wall_clock",
-                )
-            )
-            non_retryable_failure = failure_category in {
-                "operator_gate",
-                "human_gate",
-                "gave_up_without_plan",
-                "max_turns_reached",
-                "task_wall_clock",
-                "tool_wall_clock_exceeded",
-                "token_budget_exhausted",
-                "tool_budget_exhausted",
-                "tool_call_budget_exceeded",
-                "subagent_budget_exhausted",
-            }
-            if (
-                operator_gated
-                or non_retryable_failure
-                or non_retryable_blocker
-                or report_semantic_block
-                or explicitly_non_retryable
-            ):
-                continue
-            # Never stack retry generations: a source task may have at most
-            # one non-terminal descendant. Counting only ready/running allowed
-            # a deferred descendant (which was not ready/running) to be
-            # ignored, so the daemon created a new successor every poll and a
-            # single failing node ballooned into 20+ retry tasks. Deferred and
-            # failed descendants also block a new creation; the worker's
-            # in-place contract retry handles recoverable failures, and this
-            # daemon retry is the one-shot fallback.
-            active_successor = any(
-                isinstance(item, dict)
-                and str(item.get("source_task_id") or "") == task_id
-                and str(item.get("status") or "").strip().lower() not in {"cancelled", "completed"}
-                for item in rows
-            )
-            if active_successor:
-                continue
-            try:
-                client.post_json(
-                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:retry",
-                    {
-                        "actor_id": "embedded_agent_worker",
-                        "branch_mode": "retry",
-                        "status": "ready",
-                        "reason": "Automatic repair retry for a repairable runtime task.",
-                        "metadata": {
-                            "automatic_retry": True,
-                            "retry_count": attempt,
-                            "repair_actions": list(repair_actions),
-                            "source_status": status,
-                        },
-                    },
-                )
-            except Exception:  # noqa: BLE001 - one retry failure must not break the poll.
-                continue
-
     def _run_single_worker(
         self,
         client: UrlLibJsonHttpClient,
@@ -3196,7 +2910,7 @@ class AgentWorkerDaemon:
         project whose pool is disabled or paused, nothing drives it, and a
         ``deferred`` task then reads as "in progress" forever -- measured r13
         (2026-09-16): ``host_report_recovery`` sat deferred with the reason
-        "Automatic repair retry for a repairable runtime task" while no poll
+        an old scheduler-generated retry reason while no poll
         could ever pick it up.  The daemon already re-claims every poll, so the
         actionable value is the diagnosis: name the task and what would resume
         it, instead of leaving an unexplained pending state on the board.
@@ -3207,7 +2921,6 @@ class AgentWorkerDaemon:
             # An enabled, unpaused pool is itself the driver.
             return
         pending: list[str] = []
-        pending_metadata: dict[str, dict] = {}
         for row in _rows_of(tasks):
             if not isinstance(row, dict) or not _is_closure_task(row):
                 continue
@@ -3224,19 +2937,12 @@ class AgentWorkerDaemon:
             task_id = str(row.get("task_id") or "")
             if task_id:
                 pending.append(task_id)
-                metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-                pending_metadata[task_id] = metadata
         pending_ids = tuple(sorted(pending))
         if not pending_ids:
             self._undrivable_closure_warned.pop(engagement_id, None)
             return
-        # Staged, bounded response: name it once, then drive it once, then record
-        # it as a blocker.  "未决不得静默" does not mean "silently retry forever":
-        # the retry is one bounded attempt (the completion chain writes the
-        # report, so leaving it pending is worse), and a task that is still
-        # undrivable afterwards becomes an explicit blocker rather than a state
-        # that reads as "in progress".
-        stages = self._closure_driver_stage.setdefault(engagement_id, {})
+        # A disabled/paused pool has no execution authority.  Record the missing
+        # driver as a blocker once; never mint a retry task or generation.
         if self._undrivable_closure_warned.get(engagement_id) != pending_ids:
             self._undrivable_closure_warned[engagement_id] = pending_ids
             print(
@@ -3253,85 +2959,13 @@ class AgentWorkerDaemon:
                         ),
                         {
                             "actor_id": "embedded_agent_worker",
-                            "status": None,
-                            # A code the console phrases; the daemon's own log line above keeps
-                            # the diagnosis for the operator who is reading logs.
-                            "next_action": "awaiting_worker_pool_driver",
+                            "status": "blocked",
+                            "blockers": ["awaiting_worker_pool_driver"],
+                            "next_action": "worker_pool_driver_blocked",
                         },
                     )
-                    stages[task_id] = "annotated"
                 except Exception:  # noqa: BLE001 - diagnosis must not break the poll.
                     continue
-            return
-        for task_id in pending_ids[:5]:
-            stage = stages.get(task_id, "")
-            if stage == "blocked":
-                continue
-            if stage == "annotated":
-                # a task that is *itself* an automatic retry has already had
-                # its one bounded attempt -- retrying it again is how the chain
-                # forked 168 ``retry.report_writer.*`` tasks on r21.  Mark it
-                # undrivable instead of minting generation N+1.
-                if bool(pending_metadata.get(task_id, {}).get("automatic_retry")):
-                    try:
-                        client.post_json(
-                            (
-                                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/"
-                                f"tasks/{quote(task_id, safe='')}:update"
-                            ),
-                            {
-                                "actor_id": "embedded_agent_worker",
-                                "status": "blocked",
-                                "blockers": ["automatic_retry_already_attempted"],
-                                "summary": (
-                                    "Automatic retry already attempted and the task is still "
-                                    "undriven; waiting for an operator or a pool."
-                                ),
-                            },
-                        )
-                    except Exception:  # noqa: BLE001 - diagnosis must not break the poll
-                        continue
-                    stages[task_id] = "blocked"
-                    continue
-                # One bounded automatic attempt: the closure chain is what writes
-                # the report, so an undriven one is worth one retry.
-                try:
-                    client.post_json(
-                        (
-                            f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/"
-                            f"tasks/{quote(task_id, safe='')}:retry"
-                        ),
-                        {
-                            "actor_id": "embedded_agent_worker",
-                            "branch_mode": "retry",
-                            "status": "ready",
-                            "reason": "closure task had no driver; one automatic attempt",
-                            "metadata": {"automatic_retry": True, "closure_chain": True},
-                        },
-                    )
-                except Exception:  # noqa: BLE001
-                    continue
-                stages[task_id] = "retried"
-                continue
-            # Already retried and still undrivable: stop pretending it is running.
-            try:
-                client.post_json(
-                    (
-                        f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/"
-                        f"tasks/{quote(task_id, safe='')}:update"
-                    ),
-                    {
-                        "actor_id": "embedded_agent_worker",
-                        "status": "blocked",
-                        "blockers": ["awaiting_driver_after_retry"],
-                        # Same shape as the annotation above: the blocker names the state, the
-                        # console says what to do about it.
-                        "next_action": "worker_pool_driver_blocked",
-                    },
-                )
-            except Exception:  # noqa: BLE001
-                continue
-            stages[task_id] = "blocked"
 
     def _open_obligation_count(self, client: Any, engagement_id: str) -> tuple[int, str]:
         """How many obligations the ledger still owes, and why it could not be read.

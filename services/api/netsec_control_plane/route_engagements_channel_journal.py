@@ -1,27 +1,27 @@
 from __future__ import annotations
-from __future__ import annotations
-from .event_emitter import emit_control_plane_event
 
 import threading
+from typing import Any
+
 from fastapi import Query
+
 from netsec_v2_contracts import (
     ContractViolation,
 )
+
 from .channel_journal import (
+    ChannelAttempt,
     ChannelJournalEntryResponse,
     ChannelJournalListResponse,
     ChannelJournalRecordRequest,
     ChannelJournalRecordResponse,
     journal_summary_payload,
-    merge_channel_entries,
 )
-from .host_target_projection import host_target_channel_entries_for_engagement
+from .channel_projection import canonical_channel_entries
+from .event_emitter import emit_control_plane_event
 from .learning_loop import (
     DEFAULT_SKILL_CATALOG,
 )
-
-from typing import Any
-# NOTE: no names from the wildcard imports are used by this module.
 
 
 
@@ -43,22 +43,11 @@ def register_engagement_channel_journal_routes(
         mission_id: str = Query(default=""),
     ) -> ChannelJournalListResponse:
         active_store.get_engagement(engagement_id)
-        host_entries = host_target_channel_entries_for_engagement(
+        merged, authority = canonical_channel_entries(
             active_store,
             engagement_id,
+            journal_store=active_channel_journal_store,
             mission_id=mission_id,
-        )
-        persisted_entries = active_channel_journal_store.list(engagement_id)
-        if mission_id:
-            host_channel_ids = {entry.channel_id for entry in host_entries}
-            persisted_entries = tuple(
-                entry
-                for entry in persisted_entries
-                if entry.channel_id in host_channel_ids
-            )
-        merged = merge_channel_entries(
-            persisted_entries,
-            host_entries,
         )
         entries = tuple(
             entry
@@ -66,14 +55,16 @@ def register_engagement_channel_journal_routes(
             if (kind is None or entry.kind == kind)
             and (status is None or entry.status == status)
         )
+        summary = journal_summary_payload(
+            entries,
+            skill_catalog=DEFAULT_SKILL_CATALOG,
+        )
+        summary["authority"] = authority
         return ChannelJournalListResponse(
             engagement_id=engagement_id,
             entries=tuple(entry.model_dump(mode="json") for entry in entries),
             count=len(entries),
-            summary=journal_summary_payload(
-                entries,
-                skill_catalog=DEFAULT_SKILL_CATALOG,
-            ),
+            summary=summary,
         )
     @app.get(
         "/engagements/{engagement_id}/channel-journal/{channel_id}",
@@ -81,7 +72,17 @@ def register_engagement_channel_journal_routes(
     )
     def get_channel_journal_entry(engagement_id: str, channel_id: str) -> ChannelJournalEntryResponse:
         active_store.get_engagement(engagement_id)
-        entry = active_channel_journal_store.get(engagement_id, channel_id)
+        entries, _authority = canonical_channel_entries(
+            active_store,
+            engagement_id,
+            journal_store=active_channel_journal_store,
+        )
+        entry = next(
+            (item for item in entries if item.channel_id == channel_id),
+            None,
+        )
+        if entry is None:
+            entry = active_channel_journal_store.get(engagement_id, channel_id)
         if entry is None:
             raise ContractViolation("channel journal entry not found")
         return ChannelJournalEntryResponse(
@@ -97,6 +98,11 @@ def register_engagement_channel_journal_routes(
         request: ChannelJournalRecordRequest,
     ) -> ChannelJournalRecordResponse:
         active_store.get_engagement(engagement_id)
+        if request.verdict != "unresolved":
+            raise ContractViolation(
+                "Channel journal cannot record a security verdict; submit evidence "
+                "through the canonical obligation and Evidence Judge path"
+            )
         entry = active_channel_journal_store.ensure(
             engagement_id,
             channel_id=request.channel_id,
@@ -106,13 +112,21 @@ def register_engagement_channel_journal_routes(
             finding_id=request.finding_id,
             priority=request.priority,
         )
-        updated = active_channel_journal_store.set_verdict(
+        attempt = ChannelAttempt(
+            attempt_id=f"operator_steering:{entry.channel_id}:{request.summary}:{request.next_action}",
+            tool_id="operator_steering",
+            status="completed",
+            summary=(request.summary or request.next_action or "operator steering")[:2000],
+        )
+        active_channel_journal_store.append_attempt(
             engagement_id,
             entry.channel_id,
-            verdict=request.verdict,
-            summary=request.summary,
-            evidence_ref_ids=request.evidence_ref_ids,
-            next_action=request.next_action,
+            attempt,
+        )
+        updated = active_channel_journal_store.set_next_action(
+            engagement_id,
+            entry.channel_id,
+            request.next_action,
         )
         final = updated or entry
         emit_control_plane_event(active_store,
@@ -125,8 +139,7 @@ def register_engagement_channel_journal_routes(
                 "kind": final.kind,
                 "target": final.target,
                 "finding_id": final.finding_id,
-                "verdict": final.verdict,
-                "status": final.status,
+                "authority": "attempt_history_only",
                 "attempt_count": len(final.attempts),
                 "next_action": final.next_action,
             },

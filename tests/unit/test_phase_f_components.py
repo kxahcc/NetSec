@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 from netsec_control_plane import create_app  # noqa: E402
 from netsec_control_plane.agent_graph import AgentGraphAgentCreateRequest  # noqa: E402
-from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     AgentWorkerRunnerConfig,
     _apply_subagent_budget_to_config,
@@ -723,53 +722,6 @@ def test_subagent_runtime_failure_reports_to_parent() -> None:
     assert completed_events[0]["payload"]["failure_meta"]["subagent_budget_exceeded"] is True
 
 
-def test_daemon_does_not_auto_retry_budget_failures() -> None:
-    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://cp"))
-
-    class FakeClient:
-        def __init__(self) -> None:
-            self.posts: list[tuple[str, dict]] = []
-
-        def post_json(self, path: str, payload: dict) -> dict:
-            self.posts.append((path, payload))
-            return {"result": {"ok": True}}
-
-        def get_json(self, path: str) -> dict:
-            return {}
-
-    fake = FakeClient()
-    budget_failed = [
-        {
-            "task_id": "t-budget",
-            "status": "failed",
-            "attempt": 1,
-            "blockers": ["subagent_ttl_exceeded"],
-            "metadata": {"failure_category": "subagent_budget_exhausted", "repair_actions": []},
-        },
-        {
-            "task_id": "t-token",
-            "status": "deferred",
-            "attempt": 1,
-            "blockers": ["llm_token_budget_exhausted"],
-            "metadata": {"failure_category": "token_budget_exhausted", "repair_actions": []},
-        },
-    ]
-    daemon._auto_retry_repairable_tasks(fake, engagement_id="eng", tasks=budget_failed)
-    assert fake.posts == []
-
-    repairable = [
-        {
-            "task_id": "t-repairable",
-            "status": "failed",
-            "attempt": 1,
-            "blockers": [],
-            "metadata": {"failure_category": "evidence_gap", "repair_actions": ["rebind_evidence"]},
-        }
-    ]
-    daemon._auto_retry_repairable_tasks(fake, engagement_id="eng", tasks=repairable)
-    assert any(path.endswith(":retry") for path, _ in fake.posts)
-
-
 def test_subagent_evidence_namespace_scopes_refs() -> None:
     envelope = {"engagement_id": "eng", "run_id": "run"}
     task = {"task_id": "task.child", "metadata": {"evidence_namespace": "subagent:subagent_abc"}}
@@ -1013,7 +965,10 @@ def test_run_agent_system_prompt_includes_orchestrator_contract() -> None:
 
     run_agent = _initial_messages(
         envelope=envelope,
-        task={"worker_kind": "host_pentest", "metadata": {"host_stage_run_agent": True}},
+        task={
+            "worker_kind": "host_pentest",
+            "metadata": {"target_agent_task": True, "host_target_loop": True},
+        },
     )
     content = run_agent[0]["content"]
     assert "persistent Run Agent (bounded orchestrator)" in content

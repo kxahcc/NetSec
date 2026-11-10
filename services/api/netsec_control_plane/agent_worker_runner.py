@@ -893,28 +893,6 @@ def _run_claimed_task_with_context_retry(
         raise
 
 
-def _fetch_channel_journal_summary(
-    client: JsonHttpClient,
-    engagement_id: str,
-) -> dict[str, Any]:
-    """Best-effort compact channel-state summary for the worker prompt.
-
-    Journaling is a planning aid: any failure here simply yields an empty
-    summary and the worker proceeds with its ordinary context.
-    """
-
-    try:
-        payload = client.get_json(
-            f"/engagements/{quote(engagement_id, safe='')}/channel-journal"
-        )
-    except Exception:  # noqa: BLE001 - channel journal summary is best-effort.
-        return {}
-    if not isinstance(payload, dict):
-        return {}
-    summary = payload.get("summary")
-    return summary if isinstance(summary, dict) else {}
-
-
 _PERSISTED_TRANSCRIPT_KEY = "persisted_tool_loop_transcript"
 _PERSISTED_TRANSCRIPT_NODE_KEY = "persisted_tool_loop_target_phase"
 _LEGACY_PERSISTED_TRANSCRIPT_NODE_KEY = "persisted_tool_loop_host_stage_node"
@@ -1569,13 +1547,11 @@ def _assemble_claimed_task_messages_and_tools(
         cap=64,
     )
     test_identity_summaries = runtime.fetch_test_identity_summaries()
-    channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
     messages, dynamic_messages, prompt_trim = _initial_messages_parts_with_trim(
         envelope=envelope,
         task=task,
         direct_tool_names=direct_tool_names,
         test_identities=test_identity_summaries,
-        channel_journal_summary=channel_journal_summary,
     )
     if _agent_inbox_messages_from_task(task):
         _clear_agent_inbox(client, config, task_path=task_path, task=task)

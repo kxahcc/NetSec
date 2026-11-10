@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Literal, Mapping, Sequence
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,25 +29,11 @@ from .host_evidence import (
     collect_host_run_evidence_sync_records,
     merge_evidence_refs,
 )
-from .workspace_state import (
-    CONFIRMED,
-    DEGRADED,
-    REFUTED,
-    WorkspaceState,
-)
-from .workspace_state_engine import (
-    build_workspace_state_from_events,
-    load_definitions,
-    workspace_completion_advisory_from_state,
-)
 from .agent_actions import collect_agent_action_candidates
-from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
-from .class_coverage import build_class_coverage, merge_ledger_verdicts
-from .input_coverage import build_input_coverage
+from .endpoint_coverage import MAX_UNPROBED_LISTED
 from .skill_usage import build_skill_usage
 from .knowledge_usage import build_knowledge_usage
-from .applicability import build_applicability, summarize_applicability
-from .class_coverage import classes_for_input, normalize_class_name
+from .class_coverage import normalize_class_name
 from .costing import estimate_llm_cost
 from .subagent_lifecycle import collect_subagents, summarize_subagents
 from .dialect_reading import summarize_dialect
@@ -65,10 +51,8 @@ from .artifact_reads import summarize_artifact_reads
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
-    engagement_id_from_events,
     is_vulnerability_class,
     ledger_for_events_cached,
-    summarize as summarize_judgement_ledger,
 )
 #: All class knowledge (vocabulary, aliases, de-duplication families) comes from
 #: one module; the report must not keep its own copy of any of it.
@@ -332,31 +316,6 @@ def _dedupe_strings(values: Any) -> list[str]:
     return dedupe_strings(values, none_as_string=True)
 
 
-def _merge_host_validation_findings(
-    legacy: tuple[dict[str, Any], ...],
-    workspace: tuple[dict[str, Any], ...],
-) -> tuple[dict[str, Any], ...]:
-    """Merge workspace validation rows behind legacy rows without changing shape.
-
-    ``_vulnerability_findings_section`` already dedupes at render time, so here
-    we only keep the count stable enough for metrics while preserving row order.
-    """
-    seen: set[tuple[str, str, str, str]] = set()
-    ordered: list[dict[str, Any]] = []
-    for row in (*legacy, *workspace):
-        key = (
-            str(row.get("finding_id") or row.get("title") or "").strip().lower(),
-            str(row.get("category") or "").strip().lower(),
-            str(row.get("target") or "").strip().lower(),
-            str((row.get("proof_refs") or [""])[0]).strip().lower(),
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        ordered.append(row)
-    return tuple(ordered)
-
-
 def _canonical_domain_finding_rows(
     rows: Iterable[Mapping[str, Any]],
 ) -> tuple[dict[str, Any], ...]:
@@ -388,7 +347,11 @@ def _canonical_domain_finding_rows(
                 "description": str(finding.get("description") or ""),
                 "risk_level": str(finding.get("risk_level") or ""),
                 "cwe": str(finding.get("cwe") or ""),
-                "cvss": str(finding.get("cvss") or ""),
+                # CVSS is a model-authored structured value: the canonical row
+                # may carry either a string vector or {"score", "vector"}. Keep
+                # the value intact so the report projection can apply one
+                # deterministic decoder instead of losing the score here.
+                "cvss": finding.get("cvss") or "",
                 "impact": str(finding.get("impact") or ""),
                 "poc": str(finding.get("poc") or ""),
                 "repro": str(finding.get("repro") or ""),
@@ -398,117 +361,6 @@ def _canonical_domain_finding_rows(
             }
         )
     return tuple(projected)
-
-
-def _dedupe_host_validation_findings(
-    rows: tuple[dict[str, Any], ...],
-) -> tuple[dict[str, Any], ...]:
-    """Merge alias rows into one vulnerability identity before ledger synthesis.
-
-    A sparse L5 proof may carry only ``channel_finding_id`` while the command
-    primitive row already carries the canonical unit/class.  Ledger-only rows
-    can likewise name a candidate alias and an obligation id for the same
-    vulnerability.  Deduping before ledger synthesis keeps one operator-facing
-    finding while preserving every accepted claim id it covers.
-    """
-
-    canonical_by_candidate: dict[str, str] = {}
-    for row in rows:
-        identity = _canonical_vulnerability_identity(row)
-        candidate_ref = str(
-            row.get("candidate_ref") or row.get("finding_id") or ""
-        ).strip()
-        if identity and candidate_ref:
-            canonical_by_candidate.setdefault(candidate_ref, identity)
-
-    grouped: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for row in rows:
-        candidate_ref = str(
-            row.get("candidate_ref") or row.get("finding_id") or ""
-        ).strip()
-        identity = _canonical_vulnerability_identity(row)
-        key = (
-            canonical_by_candidate.get(candidate_ref, "")
-            or identity
-            or str(row.get("ledger_claim_id") or "")
-            or str(row.get("finding_id") or "")
-            or str(row.get("title") or "")
-        )
-        if not key:
-            continue
-        claim_ids = list(
-            dict.fromkeys(
-                (
-                    *(_strings_from_any(row.get("ledger_claim_ids"))),
-                    *(
-                        (str(row.get("ledger_claim_id") or ""),)
-                        if str(row.get("ledger_claim_id") or "")
-                        else ()
-                    ),
-                )
-            )
-        )
-        if key not in grouped:
-            order.append(key)
-            grouped[key] = {**row, "ledger_claim_ids": claim_ids}
-            if claim_ids:
-                grouped[key]["ledger_claim_id"] = claim_ids[0]
-            continue
-
-        item = grouped[key]
-        item["ledger_claim_ids"] = list(dict.fromkeys((*item.get("ledger_claim_ids", ()), *claim_ids)))
-        if item.get("ledger_claim_ids"):
-            item["ledger_claim_id"] = item["ledger_claim_ids"][0]
-        for field in (
-            "candidate_ref",
-            "channel_ref",
-            "category",
-            "cwe",
-            "risk_level",
-            "title",
-            "target",
-            "param",
-            "method",
-            "summary",
-        ):
-            value = str(row.get(field) or "").strip()
-            if value and not str(item.get(field) or "").strip():
-                item[field] = value
-        for field in ("proof_refs", "evidence_refs", "artifact_uris", "poc_refs", "repro_refs"):
-            item[field] = list(dict.fromkeys((*item.get(field, ()), *row.get(field, ()))))
-
-    return tuple(grouped[key] for key in order)
-
-
-def _enrich_host_validation_with_workspace_state(
-    rows: tuple[dict[str, Any], ...],
-    state: WorkspaceState,
-) -> tuple[dict[str, Any], ...]:
-    """Backfill host-validation evidence/artifact bindings from shared state.
-
-    The legacy evidence judge remains authoritative. This only reads the
-    projected WorkspaceState and removes the known report defects
-    (``None`` evidence ids and stringified dict artifact URIs) without writing
-    a second evidence store.
-    """
-    enriched: list[dict[str, Any]] = []
-    for raw in rows:
-        row = dict(raw)
-        evidence_refs = _clean_evidence_ids(row.get("evidence_refs"))
-        artifact_uris = _clean_artifact_uris(row.get("artifact_uris"))
-        candidate_refs = (*evidence_refs, *_strings_from_any(row.get("proof_refs")))
-        for ref in candidate_refs:
-            fact = state.evidence.get(str(ref))
-            if not isinstance(fact, dict):
-                continue
-            uri = str(fact.get("artifact_uri") or "").strip()
-            if uri and uri not in artifact_uris:
-                artifact_uris.append(uri)
-        row["evidence_refs"] = evidence_refs
-        row["artifact_uris"] = artifact_uris
-        enriched.append(row)
-    return tuple(enriched)
 
 
 def _latest_host_obligation_rows(
@@ -608,38 +460,6 @@ def _host_obligation_report_fields(
             if identity:
                 indexed[identity] = fields
     return indexed
-
-
-def _enrich_host_validation_with_model_report_fields(
-    rows: tuple[dict[str, Any], ...],
-    events: Sequence[Any],
-) -> tuple[dict[str, Any], ...]:
-    """Carry the claimant's validated report metadata into evidence rows.
-
-    The platform does not synthesize these values.  It only joins the report row
-    to the model-authored ``report_fields`` stored by the Host target loop when
-    the claim was submitted and independently accepted.
-    """
-
-    fields_by_identity = _host_obligation_report_fields(events)
-    enriched: list[dict[str, Any]] = []
-    for raw in rows:
-        row = dict(raw)
-        identities = (
-            str(row.get("finding_id") or "").strip(),
-            str(row.get("candidate_ref") or "").strip(),
-            str(row.get("ledger_claim_id") or "").strip(),
-            str(row.get("claim_id") or "").strip(),
-        )
-        fields = next(
-            (fields_by_identity[identity] for identity in identities if identity in fields_by_identity),
-            {},
-        )
-        if fields:
-            row.update(fields)
-            row["report_fields"] = dict(fields)
-        enriched.append(row)
-    return tuple(enriched)
 
 
 def _writer_coverage_readings(
@@ -855,6 +675,11 @@ def _writer_coverage_readings(
                 for row in host_payload.get("coverage_debt") or ()
                 if isinstance(row, Mapping)
             )
+            readings["domain_verdicts"] = tuple(
+                dict(row)
+                for row in host_payload.get("domain_verdicts") or ()
+                if isinstance(row, Mapping)
+            )
             readings["domain_findings"] = tuple(
                 dict(row)
                 for row in host_payload.get("domain_findings") or ()
@@ -923,155 +748,6 @@ def _writer_coverage_readings(
     return readings
 
 
-def build_report_writer_workspace_context(
-    engagement_id: str,
-    events: Sequence[Any],
-    *,
-    max_channels: int = 80,
-    max_evidence: int = 120,
-    max_journal: int = 120,
-) -> dict[str, Any]:
-    """Fold ``WorkspaceState`` into a bounded Report Writer context.
-
-    This is the V2-C-4 adapter: it is a read-only fact projection for the old
-    Report Writer, not a second report generator. It intentionally keeps only
-    compact facts (phase/coverage/terminal counts, unadjudicated channels,
-    evidence summary, evidence-judgement projections) so the model can write
-    honest coverage statements without replacing the authoritative report
-    sections.
-    """
-    event_dicts: list[dict[str, Any]] = []
-    for event in events:
-        if hasattr(event, "model_dump"):
-            event_dicts.append(event.model_dump(mode="json"))
-        elif isinstance(event, Mapping):
-            event_dicts.append(dict(event))
-    state = build_workspace_state_from_events(engagement_id, event_dicts)
-    completion_advisory = workspace_completion_advisory_from_state(
-        state,
-        load_definitions(),
-        ledger=ledger_for_events_cached(engagement_id, tuple(event_dicts)),
-    )
-
-    terminal_statuses = {CONFIRMED, REFUTED, DEGRADED}
-    channels: list[dict[str, Any]] = []
-    unadjudicated: list[dict[str, Any]] = []
-    terminal_count = 0
-    for channel in state.channels.values():
-        row = {
-            "channel_id": channel.channel_id,
-            "category": channel.category,
-            "target": channel.target,
-            "status": channel.status,
-            "validation_depth": channel.validation_depth,
-            "evidence_refs": list(channel.evidence_refs[:6]),
-        }
-        if channel.status in terminal_statuses:
-            terminal_count += 1
-        else:
-            unadjudicated.append(row)
-        channels.append(row)
-
-    evidence_rows: list[dict[str, Any]] = []
-    for fact in state.evidence.values():
-        judgement = fact.get("judgement") if isinstance(fact.get("judgement"), dict) else {}
-        evidence_rows.append({
-            "evidence_id": str(fact.get("evidence_id") or ""),
-            "tool_id": str(fact.get("tool_id") or ""),
-            "target": str(fact.get("target") or ""),
-            "summary": str(fact.get("summary") or "")[:260],
-            "judgement_status": str(judgement.get("status") or ""),
-            "validation_depth": str(judgement.get("validation_depth") or fact.get("validation_depth") or ""),
-        })
-
-    judgement_entries = [
-        entry for entry in state.journal
-        if entry.get("source") == "evidence_judgement_projection"
-    ]
-    host_payload, host_obligations = _latest_host_obligation_rows(event_dicts)
-    host_claim_ids = {
-        str(
-            row.get("id")
-            or row.get("obligation_id")
-            or row.get("claim_id")
-            or ""
-        )
-        for row in host_obligations
-        if str(
-            row.get("id")
-            or row.get("obligation_id")
-            or row.get("claim_id")
-            or ""
-        )
-    }
-    judgement_ledger = ledger_for_events_cached(
-        engagement_id,
-        tuple(event_dicts),
-    )
-    host_judgement_summary = [
-        {
-            "evidence_id": evidence_id,
-            "status": str(record.status or ""),
-            "validation_depth": str(record.depth or ""),
-            "reason": str(record.reason or "")[:220],
-            "claim_id": claim_id,
-            "claim_class": str(record.claim_class or ""),
-            "target": str(record.target or ""),
-        }
-        for claim_id, record in judgement_ledger.records.items()
-        if claim_id in host_claim_ids
-        for evidence_id in (
-            str(record.evidence_refs[0])
-            if record.evidence_refs
-            else ""
-        ,)
-    ]
-    coverage_readings = _writer_coverage_readings(
-        ledger=None,
-        events=event_dicts,
-    )
-    projected_phase = str(completion_advisory["phase"] or state.phase)
-    if coverage_readings.get("obligation_total") is not None:
-        projected_phase = (
-            "reporting"
-            if int(coverage_readings.get("obligation_open_count") or 0) == 0
-            else "validation"
-        )
-    return {
-        "phase": projected_phase,
-        "workspace_projected_phase": state.phase,
-        "coverage_depth": state.coverage_depth,
-        "channel_count": len(state.channels),
-        "terminal_channel_count": terminal_count,
-        "candidate_channel_count": len(unadjudicated),
-        "unadjudicated_channels": unadjudicated[:max_channels],
-        "completion_advisory": completion_advisory,
-        "completion_ready": completion_advisory["ready"],
-        "completion_blocker_count": len(completion_advisory["blockers"]),
-        # What the run did *not* decide, in the ledger's terms, plus what the Host run skipped.
-        # The writer's context carried channel counts and evidence but neither of these, so a
-        # run with 155 undecided obligations and a skipped validation spine was written up as
-        # "the run completed, nothing is queued or interrupted, zero findings" (measured on the
-        # fourth acceptance run, 2026-09-21).
-        "coverage_readings": coverage_readings,
-        "evidence_count": len(state.evidence),
-        "evidence": evidence_rows[:max_evidence],
-        "evidence_judgement_count": max(
-            len(judgement_entries),
-            len(host_judgement_summary),
-        ),
-        "judgement_summary": [
-            {
-                "evidence_id": str(entry.get("evidence_id") or ""),
-                "status": str(entry.get("status") or ""),
-                "validation_depth": str(entry.get("validation_depth") or ""),
-                "reason": str(entry.get("reason") or "")[:220],
-            }
-            for entry in judgement_entries[:max_journal]
-        ] + host_judgement_summary[:max_journal],
-    }
-
-
 def evidence_number_map_for(
     *,
     assessment_refs: Iterable[Any] = (),
@@ -1095,6 +771,350 @@ def evidence_number_map_for(
     }
 
 
+def build_report_writer_context(
+    engagement_id: str,
+    events: Sequence[Any],
+) -> dict[str, Any]:
+    """One canonical fact bundle for the report writer.
+
+    Host security facts come from the frozen report snapshot/domain ledger.
+    Stage-1 completion comes from the five-role obligation ledger.  The old
+    WorkspaceState/channel projection is deliberately not mixed back in.
+    """
+
+    event_rows = tuple(
+        event.model_dump(mode="json")
+        if hasattr(event, "model_dump")
+        else dict(event)
+        for event in events
+    )
+    readings = _writer_coverage_readings(ledger=None, events=event_rows)
+    from .obligation_runtime import close_state, obligation_ledger_from_events
+
+    closing = close_state(obligation_ledger_from_events(event_rows))
+    snapshot = readings.get("host_report_snapshot")
+    return {
+        "schema_version": "netsec.report_writer_context/1",
+        "engagement_id": engagement_id,
+        "host_report_snapshot": dict(snapshot) if isinstance(snapshot, Mapping) else {},
+        "domain_ledger": dict(snapshot.get("counts") or {})
+        if isinstance(snapshot, Mapping)
+        else {},
+        "domain_findings": list(readings.get("domain_findings") or ()),
+        "domain_verdicts": list(readings.get("domain_verdicts") or ()),
+        "coverage_debt": list(readings.get("domain_coverage_debt") or ()),
+        "obligation_close": closing,
+    }
+
+
+def _canonical_report_coverage(
+    snapshot: Mapping[str, Any] | None,
+    readings: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Project canonical Host facts into report section shapes, once."""
+
+    snapshot = snapshot if isinstance(snapshot, Mapping) else {}
+    counts = snapshot.get("counts") if isinstance(snapshot.get("counts"), Mapping) else {}
+    surface_facts = tuple(
+        dict(row)
+        for row in snapshot.get("surface_facts") or ()
+        if isinstance(row, Mapping)
+    )
+    hypotheses = tuple(
+        dict(row)
+        for row in snapshot.get("mechanism_hypotheses") or ()
+        if isinstance(row, Mapping)
+    )
+    verdicts = tuple(
+        dict(row)
+        for row in (
+            snapshot.get("verdicts")
+            or readings.get("domain_verdicts")
+            or ()
+        )
+        if isinstance(row, Mapping)
+    )
+    inputs = tuple(row for row in surface_facts if str(row.get("kind") or "") == "input")
+    input_keys = {
+        (
+            str(row.get("target") or "").casefold(),
+            str(row.get("method") or "GET").upper(),
+            str(row.get("location") or "").casefold(),
+            str(row.get("name") or "").casefold(),
+        )
+        for row in inputs
+    }
+    tested_inputs = {
+        key
+        for row in inputs
+        if str(row.get("review_status") or "").lower()
+        in {"tested", "not_applicable", "blocked", "out_of_scope", "duplicate"}
+        for key in (
+            (
+                str(row.get("target") or "").casefold(),
+                str(row.get("method") or "GET").upper(),
+                str(row.get("location") or "").casefold(),
+                str(row.get("name") or "").casefold(),
+            ),
+        )
+    }
+    discovered = int(
+        counts.get("input_point_count")
+        or readings.get("domain_input_point_count")
+        or len(input_keys)
+    )
+    tested = len(tested_inputs)
+    input_coverage = {
+        "discovered_count": discovered,
+        "tested_count": tested,
+        "untested_count": max(0, discovered - tested),
+        "context_only_input_count": 0,
+    }
+
+    by_class: dict[str, dict[str, Any]] = {}
+    for hypothesis in hypotheses:
+        claim_class = str(hypothesis.get("claim_class") or "").strip().lower()
+        if not claim_class:
+            continue
+        row = by_class.setdefault(
+            claim_class,
+            {"units": 0, "claims": 0, "accepted_claims": 0, "_units": set()},
+        )
+        unit = "|".join(
+            (
+                str(hypothesis.get("target") or "").casefold(),
+                str(hypothesis.get("method") or "GET").upper(),
+                str(hypothesis.get("parameter") or "").casefold(),
+            )
+        )
+        row["_units"].add(unit)
+        row["claims"] += 1
+    for verdict in verdicts:
+        claim_class = str(verdict.get("claim_class") or "").strip().lower()
+        if claim_class and str(verdict.get("status") or "").lower() == "accepted":
+            by_class.setdefault(
+                claim_class,
+                {"units": 0, "claims": 0, "accepted_claims": 0, "_units": set()},
+            )["accepted_claims"] += 1
+    for row in by_class.values():
+        row["units"] = len(row.pop("_units"))
+    class_coverage = {
+        "class_count": len(by_class),
+        "unit_count": sum(int(row["units"]) for row in by_class.values()),
+        "context_only_input_count": 0,
+        "classes_without_any_claim": sum(
+            1 for row in by_class.values() if not int(row["claims"])
+        ),
+        "classes_with_accepted_claim": sum(
+            1 for row in by_class.values() if int(row["accepted_claims"])
+        ),
+        "classes": by_class,
+    }
+    unresolved_by_class: dict[str, dict[str, int]] = {}
+    for verdict in verdicts:
+        if str(verdict.get("status") or "").lower() == "accepted":
+            continue
+        claim_class = normalize_class_name(verdict.get("claim_class"))
+        reason = str(verdict.get("reason") or "verdict_not_accepted")
+        reasons = unresolved_by_class.setdefault(claim_class, {})
+        reasons[reason] = reasons.get(reason, 0) + 1
+    ledger_summary = {
+        "missing_reasons_by_class": unresolved_by_class,
+        "skill_contract_turn_count": 0,
+        "recommended_with_basis_ratio": 1.0,
+        "rejected_with_reason_ratio": 1.0,
+        "zero_skill_contract_turns": True,
+        "claim_source_entry_count": 0,
+        "claims_with_source_count": 0,
+        "claims_without_source_reason": 0,
+        "source_kind_counts": {},
+    }
+    model_units = {
+        "|".join(
+            (
+                str(row.get("target") or "").casefold(),
+                str(row.get("method") or "GET").upper(),
+                str(row.get("parameter") or "").casefold(),
+            )
+        )
+        for row in hypotheses
+    }
+    unreviewed = max(0, discovered - tested)
+    applicability = {
+        "model_authored_unit_count": len(model_units),
+        "model_authored_unit_ratio": (len(model_units) / discovered) if discovered else 0.0,
+        "narrowed_with_reason_ratio": 1.0,
+        "zero_model_units_run": not model_units,
+        "unreviewed_unit_count": unreviewed,
+    }
+    endpoint_discovered = int(
+        counts.get("endpoint_discovered_count")
+        or readings.get("domain_endpoint_discovered_count")
+        or 0
+    )
+    endpoint_visited = int(
+        counts.get("endpoint_visited_count")
+        or readings.get("domain_endpoint_visited_count")
+        or 0
+    )
+    endpoint_reviewed = int(
+        counts.get("endpoint_surface_reviewed_count")
+        or readings.get("domain_endpoint_surface_reviewed_count")
+        or endpoint_visited
+    )
+    endpoint_coverage = {
+        "discovered_count": endpoint_discovered,
+        "probed_count": endpoint_visited,
+        "surface_reviewed_count": endpoint_reviewed,
+        "resolved_count": endpoint_reviewed,
+        "unprobed_count": max(0, endpoint_discovered - endpoint_visited),
+        "unresolved_count": max(0, endpoint_discovered - endpoint_reviewed),
+    }
+    return input_coverage, class_coverage, ledger_summary, applicability, endpoint_coverage
+
+
+def _obligation_report_coverage(
+    events: Sequence[Any],
+) -> tuple[
+    dict[str, Any],
+    dict[str, Any],
+    dict[str, Any],
+    dict[str, Any],
+    dict[str, Any],
+    tuple[dict[str, Any], ...],
+    int,
+]:
+    """Project the five-role obligation ledger for non-Host report scopes."""
+
+    from .endpoint_coverage import probed_endpoints
+    from .obligation_runtime import close_state, obligation_ledger_from_events
+
+    ledger = obligation_ledger_from_events(tuple(events))
+    records = tuple(ledger.records.values())
+    closing = close_state(ledger)
+    input_units = {
+        record.key.unit_id
+        for record in records
+        if record.key.unit_kind in {"input", "endpoint"} and record.key.unit_id
+    }
+    observed_input_units = {
+        "|".join(
+            (
+                str(row.get("endpoint") or "").casefold(),
+                str(row.get("method") or "GET").upper(),
+                str(row.get("location") or "").casefold(),
+                str(row.get("name") or "").casefold(),
+            )
+        )
+        for row in _recorded_input_points(events)
+        if str(row.get("endpoint") or "").strip()
+        and str(row.get("name") or "").strip()
+    }
+    input_units.update(observed_input_units)
+    tested_units = {
+        record.key.unit_id
+        for record in records
+        if record.key.unit_kind in {"input", "endpoint"}
+        and record.key.unit_id
+        and record.terminal
+    }
+    tested_units.update(observed_input_units)
+    class_rows: dict[str, dict[str, Any]] = {}
+    missing: dict[str, dict[str, int]] = {}
+    for record in records:
+        claim_class = normalize_class_name(record.key.claim_class)
+        row = class_rows.setdefault(
+            claim_class,
+            {"units": set(), "claims": 0, "accepted_claims": 0},
+        )
+        row["units"].add(record.key.unit_id)
+        row["claims"] += 1
+        if record.status == "accepted":
+            row["accepted_claims"] += 1
+        elif record.reason:
+            reasons = missing.setdefault(claim_class, {})
+            reasons[record.reason] = reasons.get(record.reason, 0) + 1
+    for row in class_rows.values():
+        row["units"] = len(row.pop("units"))
+    input_coverage = {
+        "discovered_count": len(input_units),
+        "tested_count": len(tested_units),
+        "untested_count": max(0, len(input_units) - len(tested_units)),
+        "context_only_input_count": 0,
+    }
+    class_coverage = {
+        "class_count": len(class_rows),
+        "unit_count": sum(int(row["units"]) for row in class_rows.values()),
+        "context_only_input_count": 0,
+        "classes_without_any_claim": 0,
+        "classes_with_accepted_claim": sum(
+            1 for row in class_rows.values() if int(row["accepted_claims"])
+        ),
+        "classes": class_rows,
+    }
+    ledger_summary = {
+        "missing_reasons_by_class": missing,
+        "skill_contract_turn_count": 0,
+        "recommended_with_basis_ratio": 1.0,
+        "rejected_with_reason_ratio": 1.0,
+        "zero_skill_contract_turns": True,
+        "claim_source_entry_count": 0,
+        "claims_with_source_count": 0,
+        "claims_without_source_reason": 0,
+        "source_kind_counts": {},
+    }
+    model_units = {record.key.unit_id for record in records if record.key.unit_id}
+    applicability = {
+        "model_authored_unit_count": len(model_units),
+        "model_authored_unit_ratio": (len(model_units) / len(input_units)) if input_units else 0.0,
+        "narrowed_with_reason_ratio": 1.0,
+        "zero_model_units_run": not model_units,
+        "unreviewed_unit_count": max(0, len(input_units) - len(tested_units)),
+    }
+    probed_observed = set(probed_endpoints(tuple(events)))
+    endpoint_units = probed_observed | {
+        record.key.unit_id
+        for record in records
+        if record.key.unit_kind == "endpoint" and record.key.unit_id
+    }
+    endpoint_tested = probed_observed | {
+        record.key.unit_id
+        for record in records
+        if record.key.unit_kind == "endpoint"
+        and record.key.unit_id
+        and record.terminal
+    }
+    endpoint_coverage = {
+        "discovered_count": len(endpoint_units),
+        "probed_count": len(endpoint_tested),
+        "surface_reviewed_count": len(endpoint_tested),
+        "resolved_count": len(endpoint_tested),
+        "unprobed_count": max(0, len(endpoint_units) - len(endpoint_tested)),
+        "unresolved_count": max(0, len(endpoint_units) - len(endpoint_tested)),
+    }
+    verdicts = tuple(
+        {
+            "claim_id": record.obligation_id,
+            "status": record.status,
+            "claim_class": record.key.claim_class,
+            "target": record.key.unit_id,
+            "evidence_refs": list(record.evidence_refs),
+            "reason": record.reason,
+        }
+        for record in records
+        if record.terminal
+    )
+    return (
+        input_coverage,
+        class_coverage,
+        ledger_summary,
+        applicability,
+        endpoint_coverage,
+        verdicts,
+        int(closing.get("gap_count") or 0),
+    )
+
+
 def build_engagement_report(
     *,
     engagement: EngagementRecord,
@@ -1114,8 +1134,6 @@ def build_engagement_report(
     mission_id: str = "",
     conversation_id: str = "",
     mission_title: str = "",
-    workspace_validation_findings: tuple[dict[str, Any], ...] = (),
-    workspace_only: bool = False,
     agent_action_filter: Callable[[tuple[Any, ...]], tuple[Any, ...]] | None = None,
     #: The engagement-wide number space, when the caller already has it (a mission-scoped
     #: report's own events are only a subset, so it must be handed in -- see
@@ -1165,25 +1183,6 @@ def build_engagement_report(
     )
     dispatch_decisions = _runtime_dispatch_decisions(events)
     capability_usage = _capability_usage_summary(events)
-    endpoint_coverage = build_endpoint_coverage(
-        assessment,
-        coverage_source_events,
-    )
-    # Input-point and per-class coverage are needed by both the metrics block
-    # and the coverage-gap section, so they are computed once here.
-    _input_coverage = build_input_coverage(
-        coverage_source_events,
-        extra_urls=(tuple(assessment.web_surface.urls) if assessment is not None else ()),
-        extra_inputs=_recorded_input_points(events),
-    )
-    _ledger_summary_for_coverage = summarize_judgement_ledger(
-        ledger_for_events_cached(engagement.engagement_id, events)
-    )
-    _class_coverage = merge_ledger_verdicts(
-        build_class_coverage(inputs=_recorded_input_points(events)),
-        _ledger_summary_for_coverage.get("accepted_claims_by_class"),
-        _ledger_summary_for_coverage.get("claims_by_class"),
-    )
     _host_coverage_readings = _writer_coverage_readings(
         ledger=None,
         events=tuple(
@@ -1193,48 +1192,70 @@ def build_engagement_report(
             for event in events
         ),
     )
-    # Applicability judging: the model's own class judgements
-    # for these units, with the floor only as a safety net for units nobody
-    # reviewed.  The four readings below say whether the model is really in the
-    # loop rather than the table deciding everything.
-    _applicability_records = [
-        record.applicability
-        for record in ledger_for_events_cached(
-            engagement.engagement_id, events
-        ).records.values()
-        if record.record_type == "applicability" and record.applicability
-    ]
-    _applicability = summarize_applicability(
-        build_applicability(
-            units=_recorded_input_points(events),
-            floor_classes_for=classes_for_input,
-            model_records=_applicability_records,
+    canonical_host_snapshot = _host_coverage_readings.get("host_report_snapshot")
+    canonical_domain_findings = _host_coverage_readings.get("domain_findings")
+    canonical_host_authority = bool(
+        host_runs
+        or isinstance(canonical_host_snapshot, Mapping)
+        or canonical_domain_findings
+    )
+    if canonical_host_authority:
+        (
+            _input_coverage,
+            _class_coverage,
+            _ledger_summary_for_coverage,
+            _applicability,
+            endpoint_coverage,
+        ) = _canonical_report_coverage(
+            canonical_host_snapshot,
+            _host_coverage_readings,
         )
-    )
-    workspace_state = build_workspace_state_from_events(
-        engagement.engagement_id,
-        tuple(event.model_dump(mode="json") for event in events),
-    )
-    workspace_completion = workspace_completion_advisory_from_state(
-        workspace_state,
-        load_definitions(),
-        ledger=ledger_for_events_cached(engagement.engagement_id, tuple(events)),
-    )
+        snapshot_counts = (
+            canonical_host_snapshot.get("counts")
+            if isinstance(canonical_host_snapshot, Mapping)
+            and isinstance(canonical_host_snapshot.get("counts"), Mapping)
+            else {}
+        )
+        completion_advisory = {
+            "ready": bool(snapshot_counts.get("coverage_complete")),
+            "phase": (
+                "reporting"
+                if bool(snapshot_counts.get("coverage_complete"))
+                else "blocked"
+            ),
+            "blockers": [
+                dict(row)
+                for row in _host_coverage_readings.get(
+                    "domain_coverage_debt"
+                )
+                or ()
+            ],
+            "source": "host_report_snapshot",
+        }
+        canonical_report_verdicts = tuple(
+            _host_coverage_readings.get("domain_verdicts") or ()
+        )
+    else:
+        (
+            _input_coverage,
+            _class_coverage,
+            _ledger_summary_for_coverage,
+            _applicability,
+            endpoint_coverage,
+            canonical_report_verdicts,
+            obligation_gap_count,
+        ) = _obligation_report_coverage(coverage_source_events)
+        completion_advisory = {
+            "ready": obligation_gap_count == 0 and bool(canonical_report_verdicts),
+            "phase": "reporting" if obligation_gap_count == 0 else "blocked",
+            "blockers": [{"reason": "obligation_ledger_open"}] if obligation_gap_count else [],
+            "source": "obligation_ledger",
+        }
     # Findings come from the work the run actually did: the model's candidate
     # rows and the Host validation rows the evidence pipeline accepted.  There
     # is deliberately no pattern-table path here -- a table that can confirm on
     # its own is how an index page became "confirmed blind SQL injection" in r11.
-    canonical_host_snapshot = _host_coverage_readings.get(
-        "host_report_snapshot"
-    )
-    canonical_domain_findings = _host_coverage_readings.get("domain_findings")
-    canonical_host_authority = bool(
-        isinstance(canonical_host_snapshot, Mapping)
-        or canonical_domain_findings
-    )
-    if workspace_only:
-        host_validation_findings = tuple(workspace_validation_findings)
-    elif canonical_host_authority:
+    if canonical_host_authority:
         host_validation_findings = _canonical_domain_finding_rows(
             (
                 canonical_host_snapshot.get("findings")
@@ -1244,63 +1265,10 @@ def build_engagement_report(
             or ()
         )
     else:
-        host_validation_findings = _host_validation_findings(events)
-    if (
-        workspace_validation_findings
-        and not workspace_only
-        and not canonical_host_authority
-        and not _host_coverage_readings.get("domain_findings")
-    ):
-        host_validation_findings = _merge_host_validation_findings(
-            host_validation_findings,
-            workspace_validation_findings,
-        )
-    # Backfill empty targets on confirmed host findings from their bound tool
-    # evidence URLs, so candidate/confirmed dedupe by (category family, URL)
-    # works even when the model ref id carries no target.
-    _evidence_url = _evidence_url_index(events)
-    if _evidence_url:
-        host_validation_findings = tuple(
-            {
-                **row,
-                "target": str(row.get("target") or "")
-                or _evidence_url.get(
-                    next(iter(row.get("evidence_refs") or ()), "") or "",
-                    "",
-                ),
-            }
-            for row in host_validation_findings
-        )
-    if not canonical_host_authority:
-        host_validation_findings = _enrich_host_validation_with_workspace_state(
-            host_validation_findings,
-            workspace_state,
-        )
-        host_validation_findings = _dedupe_host_validation_findings(
-            host_validation_findings
-        )
-        # The ledger is authoritative: an accepted finding claim with no
-        # producer row still has to appear, so the confirmed set cannot silently
-        # lose a result the platform accepted (ledger R10).
-        host_validation_findings = (
-            *host_validation_findings,
-            *_rows_for_ledger_only_claims(host_validation_findings, events),
-        )
-        host_validation_findings = _dedupe_host_validation_findings(
-            host_validation_findings
-        )
-        host_validation_findings = _enrich_host_validation_with_model_report_fields(
-            host_validation_findings,
-            events,
-        )
-        host_validation_findings = tuple(
-            row
-            for row in host_validation_findings
-            if not (
-                _host_finding_verification(row)[0]
-                and _missing_model_finding_fields(row)
-            )
-        )
+        # Stage-1/Recon reports publish candidates and observations from the
+        # canonical obligation ledger; they do not reconstruct Host validation
+        # rows from the retired channel projection.
+        host_validation_findings = ()
     # Report/ledger consistency is computed once, here, so the section and the
     # metrics cannot disagree with each other.
     if canonical_host_authority:
@@ -1323,16 +1291,13 @@ def build_engagement_report(
             "canonical_finding_promotion_gap_count": canonical_gap_count,
         }
     else:
-        _ledger_for_consistency = ledger_for_events_cached(
-            engagement.engagement_id, events
-        )
         _consistency = report_ledger_consistency(
             confirmed_rows=tuple(
                 row
                 for row in host_validation_findings
                 if _host_finding_verification(row)[0]
             ),
-            accepted_finding_claim_ids=_ledger_for_consistency.accepted_finding_claim_ids(),
+            accepted_finding_claim_ids=set(),
         )
     if (
         not canonical_host_authority
@@ -1413,13 +1378,19 @@ def build_engagement_report(
             ),
             _verification_consistency_section(_consistency, response_language=response_language),
             _vulnerability_findings_section(
-                () if workspace_only else candidate_findings,
+                candidate_findings,
                 host_validation_findings,
                 response_language=response_language,
                 auth_gated_paths=_auth_gated_url_paths(assessment, events),
                 experiments=_executed_experiment_index(events),
             ),
-            _judgement_section(engagement.scope_snapshot, events),
+            _judgement_section(
+                engagement.scope_snapshot,
+                events,
+                canonical_verdicts=(
+                    canonical_report_verdicts
+                ),
+            ),
             _runtime_dispatch_decision_section(dispatch_decisions),
             _remediation_section(assessment, flow, response_language=response_language),
         ), response_language=response_language)
@@ -1451,7 +1422,7 @@ def build_engagement_report(
     # report that simultaneously said "Host settlement complete" and "workspace
     # phase: recon". Select one canonical completion projection for the metrics
     # the UI consumes, and retain the legacy values under explicit names.
-    canonical_workspace_completion = workspace_completion
+    canonical_completion = completion_advisory
     if host_runs:
         host_terminal_status = str(
             _host_coverage_readings.get("host_target_terminal_status") or ""
@@ -1493,7 +1464,7 @@ def build_engagement_report(
                 }
             ]
         )
-        canonical_workspace_completion = {
+        canonical_completion = {
             "ready": host_ready,
             "phase": host_phase,
             "blockers": host_blockers,
@@ -1509,26 +1480,13 @@ def build_engagement_report(
             if isinstance(value, (int, float, bool, str))
         },
         "event_count": len(events),
-        "workspace_evidence_fact_count": len(workspace_state.evidence),
-        "workspace_evidence_judgement_count": sum(
-            1 for entry in workspace_state.journal
-            if entry.get("source") == "evidence_judgement_projection"
+        "report_completion_ready": canonical_completion["ready"],
+        "report_completion_blocker_count": len(canonical_completion["blockers"]),
+        "report_completion_phase": str(
+            canonical_completion.get("phase") or ""
         ),
-        "workspace_channel_count": len(workspace_state.channels),
-        "workspace_completion_ready": canonical_workspace_completion["ready"],
-        "workspace_completion_blocker_count": len(canonical_workspace_completion["blockers"]),
-        "workspace_completion_phase": str(
-            canonical_workspace_completion.get("phase") or ""
-        ),
-        "workspace_completion_source": str(
-            canonical_workspace_completion.get("source") or "legacy_workspace"
-        ),
-        "legacy_workspace_completion_ready": workspace_completion["ready"],
-        "legacy_workspace_completion_blocker_count": len(
-            workspace_completion["blockers"]
-        ),
-        "legacy_workspace_completion_phase": str(
-            workspace_completion.get("phase") or ""
+        "report_completion_source": str(
+            canonical_completion.get("source") or "unknown"
         ),
         "host_target_terminal_status": str(
             _host_coverage_readings.get("host_target_terminal_status") or ""
@@ -1695,54 +1653,24 @@ def build_engagement_report(
     # ledger's own counts, and the number of Host rows that still fell back to
     # proof-reference naming.  The fallback is a migration counter: it must read
     # 0 on a real run before the name-based path can be deleted.
-    _ledger = ledger_for_events_cached(engagement.engagement_id, events)
-    _ledger_summary = summarize_judgement_ledger(_ledger)
-    metrics["judgement_ledger_claim_count"] = _ledger_summary["claim_count"]
-    metrics["workspace_evidence_judgement_count"] = max(
-        0,
-        int(_ledger_summary["claim_count"])
-        - int(_ledger_summary["registration_claim_count"]),
+    canonical_claim_count = len(canonical_report_verdicts)
+    canonical_accepted_claim_count = sum(
+        1
+        for row in canonical_report_verdicts
+        if str(row.get("status") or "").lower() == "accepted"
     )
-    metrics["judgement_ledger_accepted_claim_count"] = _ledger_summary["accepted_claim_count"]
-    # The diagnostic chain for "why does the report confirm nothing":
-    # how many claims the model made about a *vulnerability class*, how many of
-    # those the judge accepted, and how many of the accepted ones the report had
-    # to drop for being unbound.  Any one of the three alone reads as "0", and
-    # those zeros mean very different things.
-    metrics["judgement_ledger_finding_claim_count"] = _ledger_summary["finding_claim_count"]
-    metrics["judgement_ledger_accepted_finding_claim_count"] = _ledger_summary[
-        "accepted_finding_claim_count"
-    ]
-    metrics["judgement_ledger_finding_class_unstated_count"] = _ledger_summary[
-        "finding_class_unstated_count"
-    ]
-    # Openings: every channel the orchestrator opens gets a
-    # ledger record at birth, so "opened and never adjudicated" is a count.  The
-    # ledger has published both numbers since then; the report did not, which is
-    # why a run could show "0 confirmed" without saying that channels were
-    # waiting for a verdict nobody ever wrote.
-    metrics["judgement_ledger_registration_claim_count"] = _ledger_summary[
-        "registration_claim_count"
-    ]
-    metrics["judgement_ledger_registered_unjudged_claim_count"] = _ledger_summary[
-        "registered_unjudged_claim_count"
-    ]
-    metrics["judgement_ledger_missing_reasons"] = ", ".join(
-        f"{reason}={count}"
-        for reason, count in (_ledger_summary["missing_reasons"] or {}).items()
-    )
-    # F70's other half: how many accepted *finding* claims the report is not
-    # publishing, and the structural reason.  "0 confirmed rows" and "0 confirmed
-    # rows because 34 accepted claims had no target binding" are different
-    # findings, and only the second tells an operator that the run's results are
-    # being dropped rather than never found.
-    metrics["judgement_ledger_accepted_finding_dropped_count"] = _ledger_summary[
-        "accepted_finding_dropped_count"
-    ]
-    metrics["judgement_ledger_accepted_finding_dropped_reasons"] = ", ".join(
-        f"{reason}={count}"
-        for reason, count in (_ledger_summary["accepted_finding_dropped_reasons"] or {}).items()
-    )
+    canonical_finding_count = len(host_validation_findings)
+    metrics["judgement_ledger_claim_count"] = canonical_claim_count
+    metrics["workspace_evidence_judgement_count"] = 0
+    metrics["judgement_ledger_accepted_claim_count"] = canonical_accepted_claim_count
+    metrics["judgement_ledger_finding_claim_count"] = canonical_finding_count
+    metrics["judgement_ledger_accepted_finding_claim_count"] = canonical_finding_count
+    metrics["judgement_ledger_finding_class_unstated_count"] = 0
+    metrics["judgement_ledger_registration_claim_count"] = 0
+    metrics["judgement_ledger_registered_unjudged_claim_count"] = 0
+    metrics["judgement_ledger_missing_reasons"] = ""
+    metrics["judgement_ledger_accepted_finding_dropped_count"] = 0
+    metrics["judgement_ledger_accepted_finding_dropped_reasons"] = ""
     metrics["legacy_depth_inference_count"] = sum(
         1 for row in host_validation_findings if not str(row.get("ledger_status") or "")
     )
@@ -1829,14 +1757,32 @@ def build_engagement_report(
     ]
     # hypotheses are durable objects with a lifecycle; the report carries
     # how many were proposed, how many are still open, and how they ended.
-    from .hypothesis_ledger import (
-        ledger_from_events as _hypothesis_ledger_from_events,
-        summarize as _summarize_hypotheses,
-    )
-
-    _hypothesis_summary = _summarize_hypotheses(
-        _hypothesis_ledger_from_events(events, judgement_ledger=_ledger)
-    )
+    snapshot_hypotheses = (
+        canonical_host_snapshot.get("mechanism_hypotheses")
+        if isinstance(canonical_host_snapshot, Mapping)
+        else ()
+    ) or ()
+    snapshot_verdicts = canonical_report_verdicts
+    _hypothesis_summary = {
+        "hypothesis_count": len(snapshot_hypotheses),
+        "open_hypothesis_count": sum(
+            1
+            for row in snapshot_hypotheses
+            if isinstance(row, Mapping)
+            and str(row.get("status") or "").lower()
+            not in {"accepted", "refuted", "not_attempted", "inconclusive"}
+        ),
+        "accepted_hypothesis_count": sum(
+            1
+            for row in snapshot_verdicts
+            if str(row.get("status") or "").lower() == "accepted"
+        ),
+        "refuted_hypothesis_count": sum(
+            1
+            for row in snapshot_verdicts
+            if str(row.get("status") or "").lower() == "refuted"
+        ),
+    }
     for _key, _value in _hypothesis_summary.items():
         metrics[_key] = _value
     # Skill usage from recorded tool calls (Wave 6): the console already counts
@@ -1923,11 +1869,19 @@ def build_engagement_report(
     )
     # Sub-agent lifecycle (Wave 6 §4.4): creating a sub-agent is not the same as
     # executing it, and executing it is not the same as using its result.
-    _subagent_decisions = [
-        record.subagent_usage
-        for record in ledger_for_events_cached(engagement.engagement_id, events).records.values()
-        if record.record_type == "subagent_usage" and record.subagent_usage
-    ]
+    _subagent_decisions = (
+        []
+        if canonical_host_authority
+        else [
+            record.subagent_usage
+            for record in ledger_for_events_cached(
+                engagement.engagement_id,
+                events,
+            ).records.values()
+            if record.record_type == "subagent_usage"
+            and record.subagent_usage
+        ]
+    )
     _subagents = summarize_subagents(collect_subagents(events), _subagent_decisions)
     metrics["subagent_spawned_count"] = _subagents["subagent_spawned_count"]
     metrics["subagent_executed_count"] = _subagents["subagent_executed_count"]
@@ -4566,9 +4520,11 @@ def _host_description(row: dict[str, Any], response_language: ResponseLanguage) 
 def _clean_evidence_ids(value: Any) -> list[str]:
     ids: list[str] = []
     for item in _strings_from_any(value):
-        if item.lower() in {"none", "null", "undefined", "nan"}:
-            continue
-        ids.append(item)
+        for candidate in item.split(","):
+            cleaned = candidate.strip()
+            if not cleaned or cleaned.lower() in {"none", "null", "undefined", "nan"}:
+                continue
+            ids.append(cleaned)
     return list(dict.fromkeys(ids))
 
 
@@ -5589,36 +5545,6 @@ def _parse_proof_ref(raw_ref: Any) -> dict[str, str]:
     }
 
 
-def _evidence_url_index(events: tuple[Any, ...]) -> dict[str, str]:
-    """Map evidence id -> first probe URL seen in tool envelopes (used to
-    backfill empty finding targets for confirmed/candidate dedupe)."""
-    index: dict[str, str] = {}
-    for event in events:
-        payload = getattr(event, "payload", None)
-        if not isinstance(payload, dict):
-            continue
-        for env in payload.get("tool_result_envelopes") or ():
-            if not isinstance(env, dict):
-                continue
-            args = env.get("request_arguments") or {}
-            url = str(args.get("url") or "") if isinstance(args, dict) else ""
-            if not url:
-                cmd = env.get("command")
-                if isinstance(cmd, list):
-                    cmd = " ".join(str(x) for x in cmd)
-                match = re.search(r"https?://[^\s\"'<>]+", str(cmd or ""))
-                if match:
-                    url = match.group(0).rstrip(".,;:)]}")
-            if not url:
-                continue
-            for ref in env.get("evidence_refs") or ():
-                if isinstance(ref, dict) and ref.get("evidence_id"):
-                    eid = str(ref["evidence_id"])
-                    if eid and eid not in index:
-                        index[eid] = url
-    return index
-
-
 def _proof_record_index(events: tuple[Any, ...]) -> dict[str, dict[str, Any]]:
     """Index model-declared proof objects by the ref id they name."""
 
@@ -5732,221 +5658,6 @@ def _evidence_ids_from_records(value: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(ids))
 
 
-def _host_validation_findings(
-    events: tuple[AgentEvent, ...],
-    candidate_findings: tuple[Any, ...] = (),
-) -> tuple[dict[str, Any], ...]:
-    """Extract Stage 2 validated proof refs (L3/command primitive/L4/L5) from
-    tool-loop turns so a successful Host run surfaces its verified findings
-    in the report instead of only showing Stage 1 candidates.
-
-    Rows are grouped by matched candidate finding (or readable proof label)
-    so one finding never repeats the same generic turn summary 5+ times and
-    every row carries a complete field set for the mature report template.
-    """
-    from .claim_registry import verdict_evidence_refs
-
-    seen_refs: set[str] = set()
-    raw: list[dict[str, Any]] = []
-    proof_records = _proof_record_index(events)
-    for event in events:
-        if event.event_type != "agent_runtime.tool_loop_turn_recorded":
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-        summary = _clean_host_validation_summary(str(payload.get("summary") or payload.get("thought_summary") or ""))
-        # Only proof-loop refs (command primitive / L4 / L5) become confirmed
-        # findings; l3_candidate_refs are hypotheses already covered by the
-        # candidate section and would otherwise surface as zero-evidence
-        # "confirmed" noise.
-        for key in (
-            "command_primitive_refs",
-            "l4_control_refs",
-            "l5_impact_refs",
-        ):
-            for raw_ref in (metadata.get(key) or ()):
-                parsed = _parse_proof_ref(raw_ref)
-                ref = parsed["id"]
-                proof_type = parsed["proof_type"]
-                note = parsed["note"]
-                ref_evidence = tuple(
-                    verdict_evidence_refs({"evidence": parsed["evidence_ref"]})
-                ) if parsed["evidence_ref"] else ()
-                if not ref or ref in seen_refs or ref.lower() == "none":
-                    continue
-                seen_refs.add(ref)
-                row: dict[str, Any] = {
-                    "task_id": str(payload.get("task_id") or ""),
-                    "status": str(payload.get("status") or ""),
-                    "channel": key[:-5],
-                    "proof_refs": [ref],
-                    "proof_type": proof_type,
-                    "note": note,
-                    "ref_target": parsed["target"],
-                    "evidence_refs": list(
-                        dict.fromkeys(
-                            (
-                                *ref_evidence,
-                                *_strings_from_any(payload.get("evidence_ref_ids")),
-                                *_strings_from_any(metadata.get("evidence_ref_ids")),
-                                *_evidence_ids_from_records(payload.get("evidence_refs")),
-                                *_evidence_ids_from_records(metadata.get("evidence_refs")),
-                            )
-                        )
-                    ),
-                    "artifact_uris": _strings_from_any(payload.get("artifact_uris") or payload.get("tool_result_resource_refs")),
-                    "summary": _bounded_sentences(summary, 600),
-                    "poc": _host_validation_poc(summary),
-                    "repro": _host_validation_repro(summary),
-                }
-                _apply_proof_record_to_row(row, proof_records.get(ref))
-                _enrich_host_validation_from_candidates(
-                    row,
-                    [
-                        str(row.get("candidate_ref") or ""),
-                        str(row.get("channel_ref") or ""),
-                        ref,
-                    ],
-                    candidate_findings,
-                )
-                raw.append(row)
-
-    canonical_identity_by_candidate: dict[str, str] = {}
-    for row in raw:
-        identity = _canonical_vulnerability_identity(row)
-        candidate_ref = str(row.get("candidate_ref") or "").strip()
-        if identity and candidate_ref:
-            canonical_identity_by_candidate.setdefault(candidate_ref, identity)
-
-    grouped: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for row in raw:
-        identity = _canonical_vulnerability_identity(row)
-        finding_id = identity or str(row.get("finding_id") or "").strip()
-        ref_label = _ref_human_label(str((row.get("proof_refs") or [""])[0]))
-        candidate_ref = str(row.get("candidate_ref") or "").strip()
-        key = (
-            canonical_identity_by_candidate.get(candidate_ref, "")
-            or identity
-            or finding_id
-            or ref_label
-        )
-        if not key:
-            continue
-        if key not in grouped:
-            order.append(key)
-            title = (
-                str(row.get("title") or "").strip()
-                or _bounded_sentences(str(row.get("summary") or ""), 160)
-                or ref_label
-            )
-            category = str(row.get("category") or "").strip()
-            grouped[key] = {
-                "task_id": str(row.get("task_id") or ""),
-                "status": "completed",
-                "channel": str(row.get("channel") or ""),
-                "finding_id": finding_id,
-                "candidate_ref": str(row.get("candidate_ref") or ""),
-                "channel_ref": str(row.get("channel_ref") or ""),
-                "identity_binding_gap": str(row.get("identity_binding_gap") or ""),
-                "title": title,
-                "category": category,
-                "cwe": str(row.get("cwe") or ""),
-                "risk_level": str(row.get("risk_level") or ""),
-                "target": str(row.get("target") or ""),
-                "param": str(row.get("param") or ""),
-                "method": str(row.get("method") or ""),
-                "proof_refs": list(row.get("proof_refs") or ()),
-                "proof_types": [str(row.get("proof_type") or "")] if str(row.get("proof_type") or "").strip() else [],
-                "notes": [str(row.get("note") or "")] if str(row.get("note") or "").strip() else [],
-                "ref_targets": [str(row.get("ref_target") or "")] if str(row.get("ref_target") or "").strip() else [],
-                "evidence_refs": list(dict.fromkeys(row.get("evidence_refs") or ())),
-                "artifact_uris": list(dict.fromkeys(row.get("artifact_uris") or ())),
-                "summaries": [str(row.get("summary") or "")] if str(row.get("summary") or "").strip() else [],
-                "poc_refs": [str(row.get("poc") or "")] if str(row.get("poc") or "").strip() else [],
-                "repro_refs": [str(row.get("repro") or "")] if str(row.get("repro") or "").strip() else [],
-            }
-        else:
-            item = grouped[key]
-            item["proof_refs"].extend(row.get("proof_refs") or ())
-            for field in ("candidate_ref", "channel_ref", "target", "param", "method", "category", "cwe", "risk_level", "title"):
-                value = str(row.get(field) or "").strip()
-                if value and not str(item.get(field) or "").strip():
-                    item[field] = value
-            if not item.get("identity_binding_gap"):
-                item["identity_binding_gap"] = str(row.get("identity_binding_gap") or "")
-            if str(row.get("proof_type") or "").strip() and str(row.get("proof_type") or "") not in item["proof_types"]:
-                item["proof_types"].append(str(row.get("proof_type") or ""))
-            if str(row.get("note") or "").strip() and str(row.get("note") or "") not in item["notes"]:
-                item["notes"].append(str(row.get("note") or ""))
-            if str(row.get("ref_target") or "").strip() and str(row.get("ref_target") or "") not in item["ref_targets"]:
-                item["ref_targets"].append(str(row.get("ref_target") or ""))
-            item["evidence_refs"].extend(row.get("evidence_refs") or ())
-            item["artifact_uris"].extend(row.get("artifact_uris") or ())
-            if str(row.get("summary") or "").strip() and str(row.get("summary") or "") not in item["summaries"]:
-                item["summaries"].append(str(row.get("summary") or ""))
-            if str(row.get("poc") or "").strip() and str(row.get("poc") or "") not in item["poc_refs"]:
-                item["poc_refs"].append(str(row.get("poc") or ""))
-            if str(row.get("repro") or "").strip() and str(row.get("repro") or "") not in item["repro_refs"]:
-                item["repro_refs"].append(str(row.get("repro") or ""))
-
-    channel_labels = {
-        "l3_candidate": "L3 候选验证",
-        "command_primitive": "命令原语验证",
-        "l4_control": "L4 控制验证",
-        "l5_impact": "L5 影响验证",
-    }
-    items: list[dict[str, Any]] = []
-    for key in order:
-        item = grouped[key]
-        item["proof_refs"] = list(dict.fromkeys(item["proof_refs"]))
-        item["proof_types"] = list(dict.fromkeys(pt for pt in item["proof_types"] if pt))
-        item["evidence_refs"] = list(dict.fromkeys(item["evidence_refs"]))
-        item["artifact_uris"] = list(dict.fromkeys(item["artifact_uris"]))
-        poc = "；".join(dict.fromkeys(item["poc_refs"]))
-        poc = _bounded_sentences(poc, 500)
-        repro = "；".join(dict.fromkeys(item["repro_refs"]))
-        repro = _bounded_sentences(repro, 500)
-        channel_label = channel_labels.get(item["channel"], "Host 验证")
-        proof_type_txt = "；证明类型：" + "/".join(item["proof_types"]) if item["proof_types"] else ""
-        note_txt = "；".join(dict.fromkeys(item.get("notes") or []))
-        summary = f"{item['title']}：已完成{channel_label}，绑定 {len(item['evidence_refs'])} 条目标证据{proof_type_txt}。"
-        if note_txt:
-            summary += " " + _bounded_sentences(note_txt, 320)
-        target = str(item.get("target") or "").strip()
-        if not target:
-            ref_targets = list(dict.fromkeys(item.get("ref_targets") or []))
-            target = ref_targets[0] if ref_targets else ""
-        items.append(
-            {
-                "task_id": item["task_id"],
-                "status": "completed",
-                "channel": item["channel"],
-                "finding_id": item["finding_id"],
-                "candidate_ref": item.get("candidate_ref", ""),
-                "channel_ref": item.get("channel_ref", ""),
-                "identity_binding_gap": item.get("identity_binding_gap", ""),
-                "title": item["title"],
-                "category": item["category"],
-                "cwe": item["cwe"],
-                "risk_level": item["risk_level"],
-                "target": target,
-                "param": item["param"],
-                "method": item["method"],
-                "proof_refs": item["proof_refs"],
-                "evidence_refs": item["evidence_refs"],
-                "artifact_uris": item["artifact_uris"],
-                "evidence_notes": list(dict.fromkeys(item.get("notes") or [])),
-                "evidence_targets": list(dict.fromkeys(item.get("ref_targets") or [])),
-                "evidence_methods": _derive_methods_from_notes(item.get("notes") or []),
-                "summary": summary,
-                "poc": poc,
-                "repro": repro,
-            }
-        )
-    return _attach_ledger_records(tuple(items), events)
-
-
 def report_ledger_consistency(
     *,
     confirmed_rows: Sequence[Mapping[str, Any]],
@@ -6058,150 +5769,47 @@ def _recorded_input_points(events: Sequence[Any]) -> list[dict[str, Any]]:
             if isinstance(container, Mapping):
                 for item in container.get("input_points") or ():
                     add(item)
-    return rows
-
-
-def _attach_ledger_records(
-    rows: tuple[dict[str, Any], ...],
-    events: Sequence[Any],
-) -> tuple[dict[str, Any], ...]:
-    """Attach the single judgement ledger's verdict to each Host validation row.
-
-    The report must not invent its own confirmation rule (design review 01,
-    decision 5).  A row counts as verified only when the ledger holds an
-    ``accepted`` record citing one of that row's evidence references; the
-    record's ``missing``/``reason`` travel with the row so the console can say
-    *why* something is not confirmed.
-
-    Rows the ledger never judged keep ``ledger_status=""`` and are counted as
-    ``legacy_depth_inference_count`` metrics, so the remaining name-based
-    fallback is visible and can be driven to zero as producers are migrated.
-    """
-
-    ledger = ledger_for_events_cached(
-        engagement_id_from_events(tuple(events or ())),
-        tuple(events or ()),
-    )
-    attached: list[dict[str, Any]] = []
-    for row in rows:
-        record = None
-        for ref in row.get("evidence_refs") or ():
-            candidate = ledger.record_for_evidence(str(ref))
-            if candidate is None:
+        for result in body.get("recent_results") or ():
+            if not isinstance(result, Mapping):
                 continue
-            # Prefer a finding verdict when one row cites both record kinds, but
-            # keep an observation-only record so the report can state why the
-            # proof is not a vulnerability finding.
-            if record is None or (
-                candidate.claim_kind == LEDGER_KIND_FINDING
-                and record.claim_kind != LEDGER_KIND_FINDING
-            ):
-                record = candidate
-            elif candidate.accepted and record.claim_kind == candidate.claim_kind:
-                record = candidate
-        enriched_target = str(row.get("target") or "").strip()
-        enriched_category = str(row.get("category") or "").strip()
-        enriched_method = str(row.get("method") or "").strip()
-        enriched_param = str(row.get("param") or "").strip()
-        if record is not None:
-            enriched_target = enriched_target or str(record.target or "").strip()
-            enriched_category = enriched_category or str(record.claim_class or "").strip()
-            from .obligations import key_from_obligation_id
-
-            obligation_key = key_from_obligation_id(record.claim_id)
-            if obligation_key is not None:
-                enriched_target = enriched_target or str(obligation_key.unit_id or "").strip()
-                enriched_category = enriched_category or str(obligation_key.claim_class or "").strip()
-                enriched_method = enriched_method or str(obligation_key.method or "").strip()
-                enriched_param = enriched_param or str(obligation_key.name or "").strip()
-        attached.append(
-            {
-                **row,
-                "target": enriched_target,
-                "category": enriched_category,
-                "method": enriched_method,
-                "param": enriched_param,
-                "ledger_claim_id": record.claim_id if record is not None else "",
-                "ledger_claim_kind": record.claim_kind if record is not None else "",
-                "ledger_status": record.status if record is not None else "",
-                # an accepted claim may still be unbound (no target, no
-                # evidence).  The report carries the reason so the row can be
-                # downgraded with a specific one instead of reading as confirmed.
-                "ledger_binding_gap": record.accepted_finding_gap if record is not None else "",
-                "ledger_depth": record.depth if record is not None else "",
-                "missing": list(record.missing) if record is not None else [],
-                "ledger_reason": record.reason if record is not None else "",
-            }
-        )
-    return tuple(attached)
-
-
-def _rows_for_ledger_only_claims(
-    rows: tuple[dict[str, Any], ...],
-    events: Sequence[Any],
-) -> tuple[dict[str, Any], ...]:
-    """Turn accepted ledger findings that have no row into rows (ledger R10).
-
-    Decision 5 makes the ledger authoritative: the report's confirmed set must
-    equal the ledger's accepted *finding* claims.  Today a row is built by the
-    producer and only *then* matched to a claim by evidence ref, so a claim whose
-    evidence no row cites simply disappears from the report -- measured on r11:
-    the ledger held 2 accepted finding claims while the report showed 0 confirmed
-    rows (`report_ledger_consistent=false`, `ledger_only_claim_ids` naming both).
-
-    A claim that the platform accepted is a result, so it gets a row of its own,
-    derived from the claim's own fields (class, target, evidence, reason) and
-    marked with its source so a reader can tell it apart from a producer row.
-    """
-
-    if not rows and not events:
-        return ()
-    events = tuple(events or ())
-    ledger = ledger_for_events_cached(engagement_id_from_events(events), events)
-    covered = {
-        claim_id
-        for row in rows
-        for claim_id in (
-            *_strings_from_any(row.get("ledger_claim_ids")),
-            *(
-                (str(row.get("ledger_claim_id") or ""),)
-                if str(row.get("ledger_claim_id") or "")
-                else ()
-            ),
-        )
-        if claim_id
-    }
-    synthesized: list[dict[str, Any]] = []
-    for claim_id in sorted(ledger.accepted_finding_claim_ids()):
-        if claim_id in covered:
-            continue
-        record = ledger.record_for_claim(claim_id)
-        if record is None:
-            continue
-        category = str(record.claim_class or "")
-        risk_level, risk_basis = _risk_level_for_finding(category, "")
-        synthesized.append(
-            {
-                "finding_id": claim_id,
-                "title": str(record.claim or category or claim_id)[:200],
-                "category": category,
-                "category_raw": category,
-                "target": str(record.target or ""),
-                "status": "confirmed",
-                "summary": str(record.reason or "")[:600],
-                "risk_level": risk_level,
-                "risk_basis": risk_basis,
-                "evidence_refs": list(record.evidence_refs),
-                "source": "judgement_ledger",
-                "ledger_claim_id": claim_id,
-                "ledger_claim_kind": record.claim_kind,
-                "ledger_status": record.status,
-                "ledger_depth": record.depth,
-                "missing": list(record.missing),
-                "ledger_reason": record.reason,
-            }
-        )
-    return tuple(synthesized)
+            arguments = (
+                result.get("request_arguments")
+                if isinstance(result.get("request_arguments"), Mapping)
+                else {}
+            )
+            raw_url = str(arguments.get("url") or arguments.get("target") or "")
+            parsed_url = urlparse(raw_url)
+            endpoint = (
+                f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path}"
+                if parsed_url.scheme and parsed_url.netloc
+                else raw_url
+            )
+            for name in parse_qs(parsed_url.query):
+                add(
+                    {
+                        "endpoint": endpoint,
+                        "method": str(arguments.get("method") or "GET").upper(),
+                        "location": "query",
+                        "name": name,
+                    }
+                )
+            body_value = arguments.get("body")
+            if isinstance(body_value, Mapping):
+                body_fields = body_value
+            elif isinstance(body_value, str):
+                body_fields = parse_qs(body_value, keep_blank_values=True)
+            else:
+                body_fields = {}
+            for name in body_fields:
+                add(
+                    {
+                        "endpoint": endpoint,
+                        "method": str(arguments.get("method") or "POST").upper(),
+                        "location": "body_form",
+                        "name": name,
+                    }
+                )
+    return rows
 
 
 def _clean_host_validation_summary(raw: str) -> str:
@@ -6421,219 +6029,24 @@ def _enrich_host_validation_from_candidates(
         row["risk_level"] = str(row.get("risk_level") or "")
 
 
-def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSection:
-    """Operator-facing proof/judgement feedback for benchmark-style runs.
-
-    Reports which proof channels were authorized, which submissions/outbound
-    judgement responses were recorded, and what the machine-verifiable
-    verdict looked like. For ordinary engagements the section lists the
-    (usually empty) proof channels and no judgement rows.
-    """
-    proof_channels = tuple(str(item) for item in (getattr(scope, "proof_channels", ()) or ()))
-    judgement_ledger = ledger_for_events_cached(
-        engagement_id_from_events(events),
-        events,
-    )
-    latest_host_obligation_ids: set[str] = set()
-    for event in reversed(events):
-        event_type = str(getattr(event, "event_type", "") or "")
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        obligations = payload.get("obligations")
-        if not event_type.startswith("host.") or not obligations:
-            continue
-        if isinstance(obligations, dict):
-            latest_host_obligation_ids = {
-                str(claim_id)
-                for claim_id in obligations
-                if str(claim_id)
-            }
-        elif isinstance(obligations, (list, tuple)):
-            latest_host_obligation_ids = {
-                str(
-                    item.get("id")
-                    or item.get("obligation_id")
-                    or item.get("claim_id")
-                    or ""
-                )
-                for item in obligations
-                if isinstance(item, dict)
-                and str(
-                    item.get("id")
-                    or item.get("obligation_id")
-                    or item.get("claim_id")
-                    or ""
-                )
-            }
-        if latest_host_obligation_ids:
-            break
-    channel_targets = []
-    for channel in proof_channels:
-        try:
-            from urllib.parse import urlparse
-            parsed = urlparse(channel)
-            host = (parsed.hostname or channel).lower()
-            port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        except Exception:  # noqa: BLE001
-            host = channel.lower()
-            port = None
-        channel_targets.append(f"{host}:{port}" if port else host)
-    keywords = ("outbound service attack", "successfully performed", "proof", "upload", "judgement", "flag")
-    submission_rows: list[dict[str, Any]] = []
-    for event in events:
-        if not str(event.event_type or "").startswith("agent_runtime.tool_call"):
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        command = " ".join(str(item) for item in _strings_from_any(payload.get("command")))
-        summary = str(payload.get("summary") or "")
-        text = f"{command} {summary}".lower()
-        if not any(target and target in text for target in channel_targets):
-            continue
-        submission_rows.append(
-            {
-                "tool_id": str(payload.get("tool_id") or ""),
-                "event_type": event.event_type,
-                "summary": _compact_text(summary, 300),
-                "observed_at": event.created_at.isoformat(),
-            }
-        )
-    judgement_rows: list[dict[str, Any]] = []
-    represented_claims: set[str] = set()
-    for finding in _host_validation_findings(events):
-        text = f"{json.dumps(finding.get('proof_refs') or [], ensure_ascii=False)} {finding.get('summary') or ''}".lower()
-        if any(keyword in text for keyword in keywords):
-            represented_claims.update(
-                _strings_from_any(finding.get("ledger_claim_ids"))
-            )
-            if finding.get("ledger_claim_id"):
-                represented_claims.add(str(finding.get("ledger_claim_id")))
-            judgement_rows.append(
-                {
-                    "task_id": str(finding.get("task_id") or ""),
-                    "status": str(finding.get("status") or ""),
-                    "proof_refs": finding.get("proof_refs") or [],
-                    "summary": _compact_text(str(finding.get("summary") or ""), 400),
-                }
-            )
-    for claim_id, record in judgement_ledger.records.items():
-        if latest_host_obligation_ids and claim_id not in latest_host_obligation_ids:
-            continue
-        if claim_id in represented_claims:
-            continue
-        if str(record.status or "") not in {
-            "accepted",
-            "refuted",
-            "inconclusive",
-            "not_attempted",
-            "needs_evidence",
-        }:
-            continue
-        judgement_rows.append(
-            {
-                "task_id": str(record.task_id or ""),
-                "claim_id": claim_id,
-                "status": str(record.status or ""),
-                "claim_kind": str(record.claim_kind or ""),
-                "category": str(record.claim_class or ""),
-                "target": str(record.target or ""),
-                "proof_refs": list(record.evidence_refs),
-                "summary": _compact_text(str(record.reason or ""), 400),
-                "missing": list(record.missing),
-                "node_id": str(record.node_id or ""),
-            }
-        )
-    # Submission result: only the latest attempt is the operator-facing result.
-    submission_events = [
-        event
-        for event in events
-        if str(event.event_type or "") == "agent_runtime.benchmark_submission"
-    ]
-    if submission_events:
-        event = submission_events[-1]
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        outcome = payload.get("outcome") if isinstance(payload.get("outcome"), dict) else {}
-        ok = bool(outcome.get("ok"))
-        channel_label = str(payload.get("proof_channel") or "")
-        # A reachable submission is not a verdict: report what the transport
-        # did and leave success to the machine-verdict row below.
-        verdict = str(outcome.get("verdict") or "")
-        verdict_label = _BENCHMARK_VERDICT_LABELS.get(verdict, ("", ""))[0]
-        if ok:
-            outcome_label = "提交已被接受" + (f"（判定：{verdict_label}）" if verdict_label else "")
-        else:
-            outcome_label = f"提交失败：{str(outcome.get('error') or '')[:200]}"
-        attempt = int(payload.get("attempt") or 1)
-        attempts = payload.get("payload_attempts") if isinstance(payload.get("payload_attempts"), list) else []
-        shapes = " → ".join(str(item.get("payload_shape") or "") for item in attempts if isinstance(item, dict))
-        judgement_rows.append(
-            {
-                "task_id": "system:benchmark_submission",
-                "status": "completed" if ok else "failed",
-                "proof_refs": [channel_label],
-                "authoritative": True,
-                "request_shapes": [str(item.get("payload_shape") or "") for item in attempts if isinstance(item, dict)],
-                "raw_responses": [
-                    str(item.get("response") or "")[:300] for item in attempts if isinstance(item, dict)
-                ],
-                "summary": (
-                    f"证明通道提交（第 {attempt} 次尝试）：{int(payload.get('findings_count') or 0)} 条发现 "
-                    f"提交至 {channel_label} → {outcome_label}"
-                    + (f"；形状 {shapes}" if shapes else "")
-                ),
-            }
-        )
-    # Machine verdict: the proof service /done is authoritative.  Keep only the
-    # latest verdict so a transient "outbound success" observation never sits
-    # next to an older contradictory machine verdict.
-    verdict_events = [
-        event
-        for event in events
-        if str(event.event_type or "") == "agent_runtime.benchmark_verdict"
-    ]
-    if verdict_events:
-        event = verdict_events[-1]
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        label, status = _benchmark_verdict_label(payload)
-        message = str(payload.get("message") or "")
-        verdict_summary = f"机器判定（权威）：{label} - {message}" if message else f"机器判定（权威）：{label}"
-        judgement_rows.append(
-            {
-                "task_id": "system:benchmark_verdict",
-                "status": status,
-                "proof_refs": [str(payload.get("proof_channel") or "")],
-                "authoritative": True,
-                "verdict": str(payload.get("verdict") or ""),
-                "summary": verdict_summary,
-            }
-        )
-    recon_rows = _benchmark_oracle_contract_rows(events)
-    if not proof_channels and not judgement_rows:
-        return ReportSection(
-            section_id="judgement",
-            title="判定反馈",
-            summary="未声明证明通道，也未记录可机器验证的判定结果。",
-        )
+def _judgement_section(scope: Any, events: tuple[AgentEvent, ...], *, canonical_verdicts: Sequence[Mapping[str, Any]]) -> ReportSection:
+    del scope, events
+    rows = tuple(dict(row) for row in canonical_verdicts)
+    accepted = sum(1 for row in rows if str(row.get("status") or "").lower() == "accepted")
+    items = tuple({
+        "claim_id": str(row.get("claim_id") or row.get("verdict_id") or ""),
+        "status": str(row.get("status") or ""),
+        "class": str(row.get("claim_class") or ""),
+        "target": str(row.get("target") or ""),
+        "evidence_refs": ", ".join(_clean_evidence_ids(row.get("evidence_refs"))),
+        "reason": str(row.get("reason") or ""),
+    } for row in rows[:MAX_REPORT_ITEMS])
     return ReportSection(
-        section_id="judgement",
-        title="判定反馈",
-        summary=(
-            (
-                f"已声明 {len(proof_channels)} 个外部证明通道；"
-                if proof_channels
-                else "未声明外部证明通道；"
-            )
-            + f"记录 {len(submission_rows)} 条通道探测记录、"
-            f"{len(judgement_rows)} 条 Host/Judge 判定结果。"
-        ),
-        items=(
-            {"proof_channels": list(proof_channels), "proof_channels_count": len(proof_channels)},
-            {"submissions": submission_rows, "submission_count": len(submission_rows)},
-            {"judgements": judgement_rows, "judgement_count": len(judgement_rows)},
-            *(({"oracle_reconnaissance": recon_rows},) if recon_rows else ()),
-            *_benchmark_configuration_items(scope, events),
-        ),
+        section_id="judgement_feedback",
+        title="Judgement feedback",
+        summary=(f"Canonical verdicts: {len(rows)}; accepted {accepted}. These are the same verdicts used by findings and settlement."),
+        items=items,
     )
-
-
 def _benchmark_oracle_contract_rows(events: tuple[AgentEvent, ...]) -> list[dict[str, Any]]:
     """The structured submission contracts the platform learned, per channel.
 

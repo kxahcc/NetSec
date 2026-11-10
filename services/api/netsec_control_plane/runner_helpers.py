@@ -3130,7 +3130,6 @@ def _initial_messages_user_payload(
     task: dict[str, Any],
     direct_tool_names: tuple[str, ...],
     test_identities: tuple[dict[str, Any], ...],
-    channel_journal_summary: dict[str, Any] | None,
     required_keys: tuple[str, ...],
     worker_kind_hint: str,
     tool_catalog_refreshed: bool,
@@ -3213,7 +3212,6 @@ def _initial_messages_user_payload(
             else {}
         ),
         "test_identities": list(test_identities),
-        "channel_journal": channel_journal_summary or {},
         **(
             {}
             if is_target_agent_task(task)
@@ -3289,13 +3287,6 @@ def _initial_messages_user_payload(
                 "test_identity_read(label=...); the credential/session material is written to a run-local artifact "
                 "and must be read with resource_read before constructing the authenticated request. Use identities "
                 "only against approved targets and never repeat secret values in evidence, reports or chat."
-            ),
-            "channel_journal_policy": (
-                "channel_journal summarizes what has already been tried on each attack channel "
-                "(attempt counts, evidence refs, verdict, difficulty). Use it to avoid repeating failed "
-                "probes, to prioritize high-confidence channels, and to abandon low/intractable branches "
-                "in favor of alternatives. Do not re-run a channel attempt that already produced the same "
-                "failed result unless the tool, payload or evidence standard changed."
             ),
             "browser_session_policy": (
                 "Persistent browser sessions survive across channels: browser_session_list finds an "
@@ -3897,7 +3888,6 @@ def _initial_messages_parts(
     task: dict[str, Any],
     direct_tool_names: tuple[str, ...] = (),
     test_identities: tuple[dict[str, Any], ...] = (),
-    channel_journal_summary: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Backward-compatible split (stable prefix, dynamic suffix).
 
@@ -3910,7 +3900,6 @@ def _initial_messages_parts(
         task=task,
         direct_tool_names=direct_tool_names,
         test_identities=test_identities,
-        channel_journal_summary=channel_journal_summary,
     )
     return stable, dynamic
 
@@ -3921,7 +3910,6 @@ def _initial_messages_parts_with_trim(
     task: dict[str, Any],
     direct_tool_names: tuple[str, ...] = (),
     test_identities: tuple[dict[str, Any], ...] = (),
-    channel_journal_summary: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     system = _initial_messages_system(envelope, task)
     (
@@ -3935,7 +3923,6 @@ def _initial_messages_parts_with_trim(
         task,
         direct_tool_names,
         test_identities,
-        channel_journal_summary,
         required_keys,
         worker_kind_hint,
         tool_catalog_refreshed,
@@ -3944,11 +3931,11 @@ def _initial_messages_parts_with_trim(
     # The run-agent transcript is authoritative for work already performed, but
     # node-scoped state pointers and deferred resource URIs are still required:
     # they are the compact handoff into the next node and are deliberately kept
-    # in the volatile tail. Tool intents duplicate the provider tool schema and
-    # the channel journal duplicates the current-node transcript, so those two
-    # remain excluded.
+    # in the volatile tail. Tool intents duplicate the provider tool schema, so
+    # they remain excluded. Channel state is not injected here at all: the
+    # obligation/domain ledger owns verdicts and completion.
     if is_target_agent_task(task):
-        for key in ("tool_intents", "channel_journal"):
+        for key in ("tool_intents",):
             user.pop(key, None)
     # Stable policy is identical for every worker of every role/node, so it is
     # emitted as its own prefix message (after the system prompt, before the
@@ -4253,7 +4240,6 @@ def _initial_messages(
     task: dict[str, Any],
     direct_tool_names: tuple[str, ...] = (),
     test_identities: tuple[dict[str, Any], ...] = (),
-    channel_journal_summary: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Backward-compatible combined message list (stable prefix + dynamic suffix)."""
     stable, dynamic = _initial_messages_parts(
@@ -4261,7 +4247,6 @@ def _initial_messages(
         task=task,
         direct_tool_names=direct_tool_names,
         test_identities=test_identities,
-        channel_journal_summary=channel_journal_summary,
     )
     return [*stable, *dynamic]
 

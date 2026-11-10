@@ -622,9 +622,6 @@ def register_engagement_host_routes(
         state_reconciled = state.terminal_status != original_terminal_status
         if loop_status == "finished" and state.terminal_status != "finished":
             raise ContractViolation("Host target loop cannot finish from a non-terminal state")
-        settlement = settlement_reading(state)
-        if loop_status == "finished" and settlement["open_obligation_ids"]:
-            raise ContractViolation("Host target loop has open required obligations")
         coverage_disposition = str(
             state.budget.get("coverage_disposition") or ""
         ).strip()
@@ -643,6 +640,9 @@ def register_engagement_host_routes(
                 "Host target loop cannot finish with a partial coverage disposition; "
                 "report budget_exhausted instead"
             )
+        settlement = settlement_reading(state)
+        if loop_status == "finished" and settlement["open_obligation_ids"]:
+            raise ContractViolation("Host target loop has open required obligations")
         if (
             loop_status == "finished"
             and not partial_coverage

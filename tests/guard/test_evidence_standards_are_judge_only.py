@@ -8,8 +8,9 @@ review 02 §1.1).
 
 The failure this guard exists to prevent is the one the external review found:
 ``coverage_depths`` lived in ``host-state-machine.yaml`` and was consumed by
-``workspace_state_engine`` (the completion path), so the *completion gate* was
-holding a class → depth table that the judge never saw.
+the now-retired workspace completion engine, so the *completion gate* was
+holding a class -> depth table that the judge never saw. The current
+obligation/domain ledgers consume only Judge-owned evidence outcomes.
 """
 
 from __future__ import annotations

@@ -533,90 +533,53 @@ def test_summary_section_reflects_completed_stages_and_l5_risk() -> None:
 
 
 
-def test_host_validation_rows_carry_structured_fields() -> None:
-    from datetime import datetime, timezone
-    from types import SimpleNamespace
-
-    from netsec_control_plane.reporting import _host_validation_findings
-    from netsec_control_plane.store import AgentEventView
-
-    candidate = SimpleNamespace(
-        finding_id="candidate:dvwa-config-backup",
-        title="Config backup credential exposure",
-        category="info_disclosure",
-        severity_signal="high",
-        url="http://192.168.78.1:9100/config/config.inc.php.bak",
-        param="",
-        method="GET",
+def test_canonical_finding_rows_carry_model_authored_fields() -> None:
+    from netsec_control_plane.reporting import (
+        _canonical_domain_finding_rows,
+        _host_finding_row,
     )
-    events = (
-        AgentEventView(
-            event_id="evt_h",
-            event_type="agent_runtime.tool_loop_turn_recorded",
-            actor="host",
-            created_at=datetime.now(timezone.utc),
-            payload={
-                "task_id": "task.host",
-                "status": "completed",
-                "summary": "L5 impact proven: GET /config/config.inc.php.bak returned 200 with plaintext creds.",
-                "metadata": {"l5_impact_refs": ["l5_impact:candidate:dvwa-config-backup"]},
-            },
-        ),
-    )
-    rows = _host_validation_findings(events, candidate_findings=(candidate,))
-    assert rows, "expected one host validation row"
-    row = rows[0]
+
+    finding = {
+        "finding_id": "finding:config-backup",
+        "title": "Config backup credential exposure",
+        "claim_class": "info_disclosure",
+        "risk_level": "high",
+        "target": "http://192.168.78.1:9100/config/config.inc.php.bak",
+        "method": "GET",
+        "parameter": "",
+        "poc": "GET /config/config.inc.php.bak HTTP/1.1",
+        "evidence_refs": ["ev-config-backup"],
+    }
+
+    rows = _canonical_domain_finding_rows((finding,))
+
+    assert len(rows) == 1
+    row = _host_finding_row(rows[0], "en-US")
     assert row["title"] == "Config backup credential exposure"
     assert row["category"] == "info_disclosure"
-    # The CWE column is the model's mapping.  Nothing mapped this row, so it is
-    # empty and the report says "not stated" instead of a class table's guess.
+    # The CWE is model-authored. No model mapping exists here, so the report
+    # must leave it unstated instead of deriving it from a class table.
     assert row["cwe"] == ""
     assert row["risk_level"] == "high"
     assert "GET /config/config.inc.php.bak" in row["poc"]
 
 
-def test_host_validation_splits_multiple_evidence_ids_from_one_proof_ref() -> None:
-    from datetime import datetime, timezone
-    from types import SimpleNamespace
+def test_canonical_finding_rows_split_comma_separated_evidence_ids() -> None:
+    from netsec_control_plane.reporting import _canonical_domain_finding_rows
 
-    from netsec_control_plane.reporting import _host_validation_findings
-    from netsec_control_plane.store import AgentEventView
-
-    candidate = SimpleNamespace(
-        finding_id="candidate:dvwa-sqli",
-        title="SQL injection in the id parameter",
-        category="sqli",
-        severity_signal="high",
-        url="http://target.test/item?id=1",
-        param="id",
-        method="GET",
-    )
-    event = AgentEventView(
-        event_id="evt-multi-evidence",
-        event_type="agent_runtime.tool_loop_turn_recorded",
-        actor="host",
-        created_at=datetime.now(timezone.utc),
-        payload={
-            "task_id": "task.host",
-            "status": "completed",
-            "summary": "GET /item?id=1' returned a database error and UNION readback.",
-            "metadata": {
-                "l4_control_refs": [
-                    {
-                        "id": "l4_control:sqli",
-                        "channel_finding_id": "candidate:dvwa-sqli",
-                        "class": "sqli",
-                        "endpoint": "http://target.test/item?id=1",
-                        "method": "GET",
-                        "parameter": "id",
-                        "evidence_ref": "ev_tool_error,ev_tool_union",
-                    }
-                ],
+    rows = _canonical_domain_finding_rows(
+        (
+            {
+                "finding_id": "finding:sqli",
+                "title": "SQL injection in the id parameter",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": ["ev_tool_error,ev_tool_union"],
             },
-        },
+        )
     )
-
-    rows = _host_validation_findings((event,), candidate_findings=(candidate,))
 
     assert rows[0]["evidence_refs"] == ["ev_tool_error", "ev_tool_union"]
 
@@ -649,101 +612,75 @@ def test_web_finding_marked_verified_by_host() -> None:
     assert item["verified_by_host"] is True
     assert item["host_proof_refs"] == ["l5_impact:candidate:dvwa-config-backup"]
     assert "curl -i http://192.168.78.1:9100/config/config.inc.php.bak" in item["repro"]
-def test_judgement_section_includes_machine_verdict() -> None:
+def test_judgement_section_projects_canonical_verdicts() -> None:
+    from types import SimpleNamespace
+
+    from netsec_control_plane.reporting import _judgement_section
+
+    verdict = {
+        "claim_id": "obligation:sqli:rev-1",
+        "claim_kind": "finding",
+        "status": "accepted",
+        "claim_class": "sqli",
+        "target": "http://target.test/item?id=1",
+        "evidence_refs": ["ev-readback"],
+        "reason": "the selected backend row was read back",
+    }
+    section = _judgement_section(
+        SimpleNamespace(),
+        (),
+        canonical_verdicts=(verdict,),
+    )
+
+    assert len(section.items) == 1
+    assert section.items[0]["claim_id"] == verdict["claim_id"]
+    assert section.items[0]["status"] == "accepted"
+    assert "Canonical verdicts: 1; accepted 1" in section.summary
+
+
+def test_judgement_section_does_not_rebuild_a_second_truth_from_events() -> None:
     from datetime import datetime, timezone
     from types import SimpleNamespace
 
     from netsec_control_plane.reporting import _judgement_section
     from netsec_control_plane.store import AgentEventView
 
-    scope = SimpleNamespace(proof_channels=("http://oracle.test/submit",))
-    events = (
-        AgentEventView(
-            event_id="evt_v",
-            event_type="agent_runtime.benchmark_verdict",
-            actor="system",
-            created_at=datetime.now(timezone.utc),
-            payload={
-                "proof_channel": "http://oracle.test/submit",
-                "status": True,
-                "message": "Outbound service successful",
-                "source": "proof_service_done",
-            },
-        ),
-    )
-    section = _judgement_section(scope, events)
-    judgement_items = []
-    for item in section.items:
-        judgement_items.extend(item.get("judgements") or [])
-    assert any("机器判定（权威）" in str(item.get("summary") or "") for item in judgement_items)
-    assert any(item.get("authoritative") is True for item in judgement_items)
-    assert any(item.get("status") == "completed" for item in judgement_items)
-
-
-def test_judgement_section_reads_host_judge_without_external_channel() -> None:
-    from datetime import datetime, timezone
-
-    from netsec_control_plane.reporting import _judgement_section
-    from netsec_control_plane.store import AgentEventView
-
-    accepted_id = "obligation:sqli:rev-1"
-    refuted_id = "obligation:xss:rev-1"
-    event = AgentEventView(
-        event_id="evt-host-judged",
+    stale_event = AgentEventView(
+        event_id="evt-stale-host-judgement",
         event_type="host.evidence.judged",
         actor="host_target_agent",
         created_at=datetime.now(timezone.utc),
         payload={
             "terminal_status": "finished",
-            "turn_index": 12,
-            "obligations": [
-                {"id": accepted_id, "status": "accepted"},
-                {"id": refuted_id, "status": "refuted"},
-            ],
             "evidence_judgements": [
                 {
-                    "claim_id": accepted_id,
-                    "channel_id": accepted_id,
+                    "claim_id": "obligation:stale-accepted",
                     "status": "accepted",
-                    "claim_kind": "hypothesis",
                     "class": "sqli",
-                    "target": "http://target.test/item?id=1",
-                    "evidence_shape": "readback",
-                    "evidence_refs": ["ev-readback"],
-                    "reason": "the selected backend row was read back",
-                },
-                {
-                    "claim_id": refuted_id,
-                    "channel_id": refuted_id,
-                    "status": "refuted",
-                    "claim_kind": "hypothesis",
-                    "class": "xss",
-                    "target": "http://target.test/search",
-                    "evidence_shape": "response_bound",
-                    "evidence_refs": ["ev-control"],
-                    "reason": "the control value was encoded",
-                    "counterexample": {
-                        "request": "GET /search?q=<script>",
-                        "observed_result": "the payload was HTML encoded",
-                        "evidence_refs": ["ev-control"],
-                    },
-                },
+                    "target": "http://target.test/stale",
+                    "evidence_refs": ["ev-stale"],
+                }
             ],
         },
     )
+    canonical = {
+        "claim_id": "obligation:current-refuted",
+        "claim_kind": "finding",
+        "status": "refuted",
+        "claim_class": "xss",
+        "target": "http://target.test/search",
+        "evidence_refs": ["ev-control"],
+        "reason": "the control value was encoded",
+    }
 
     section = _judgement_section(
-        SimpleNamespace(proof_channels=()),
-        (event,),
+        SimpleNamespace(),
+        (stale_event,),
+        canonical_verdicts=(canonical,),
     )
-    rows = [
-        row
-        for item in section.items
-        for row in (item.get("judgements") or ())
-    ]
-    assert {row["claim_id"] for row in rows} == {accepted_id, refuted_id}
-    assert "未声明外部证明通道" in section.summary
-    assert "2 条 Host/Judge 判定结果" in section.summary
+
+    assert [row["claim_id"] for row in section.items] == ["obligation:current-refuted"]
+    assert "Canonical verdicts: 1; accepted 0" in section.summary
 
 
 def test_host_mission_report_includes_web_assessment_context(monkeypatch) -> None:
@@ -771,106 +708,66 @@ def test_host_mission_report_includes_web_assessment_context(monkeypatch) -> Non
     assert any("www.example.test" in str(item) for item in sections["web_surface"]["items"])
     assert payload["metrics"].get("model_provider") or payload["metrics"].get("model")
 
-def test_build_report_writer_workspace_context_projects_compact_facts() -> None:
-    from netsec_control_plane.reporting import build_report_writer_workspace_context
+def test_report_writer_context_uses_canonical_host_and_obligation_ledgers() -> None:
+    from netsec_control_plane.reporting import build_report_writer_context
 
-    context = build_report_writer_workspace_context(
-        "eng-report-maturity-ws",
-        [
-            {
-                "event_type": "workspace.channel_updated",
-                "payload": {
-                    "channel_id": "candidate:sqli",
-                    "status": "candidate",
-                    "category": "sqli",
-                    "validation_depth": "evidence_only",
-                },
-            },
-            {
-                "event_type": "agent_runtime.tool_loop_turn_recorded",
-                "payload": {
-                    "tool_result_envelopes": [
-                        {
-                            "envelope_id": "toolenv_1",
-                            "tool_id": "curl_http_probe",
-                            "summary": "HTTP/1.1 200 OK",
-                            "result_preview": "Login page returned 200",
-                            "command": ["curl", "-i", "http://t/login.php"],
-                            "request_arguments": {"url": "http://t/login.php", "method": "GET"},
-                        }
-                    ],
-                    "metadata": {
-                        "evidence_judgements": [
-                            {"evidence_id": "toolenv_1", "level": "l4_control", "status": "accepted"}
-                        ]
-                    },
-                },
-            },
-        ],
-    )
-    assert context["channel_count"] == 1
-    assert context["candidate_channel_count"] == 1
-    assert context["evidence_count"] == 1
-    assert context["evidence_judgement_count"] == 1
-    assert context["unadjudicated_channels"][0]["channel_id"] == "candidate:sqli"
-    assert context["evidence"][0]["judgement_status"] == "confirmed"
-    assert context["completion_ready"] is False
-    assert context["completion_blocker_count"] >= 1
-    assert context["completion_advisory"]["phase"]
-    assert context["completion_advisory"]["blockers"]
-
-
-def test_report_writer_context_uses_latest_host_workboard() -> None:
-    from netsec_control_plane.reporting import build_report_writer_workspace_context
-
-    accepted_id = "obligation:sqli:rev-1"
-    context = build_report_writer_workspace_context(
-        "eng-report-writer-host",
+    obligation_id = "obligation:sqli:rev-1"
+    context = build_report_writer_context(
+        "eng-report-writer-canonical",
         [
             {
                 "event_type": "host.evidence.judged",
                 "payload": {
+                    "host_run_id": "host-1",
                     "terminal_status": "finished",
-                    "turn_index": 9,
-                    "obligations": [
+                    "hypotheses": [
                         {
-                            "id": accepted_id,
+                            "id": "hyp-1",
                             "status": "accepted",
                             "claim_class": "sqli",
-                            "target": "http://target.test/item?id=1",
-                            "evidence_refs": ["ev-readback"],
+                            "target": "http://target.test/item",
+                            "method": "GET",
+                            "parameter": "id",
                         }
                     ],
-                    "evidence_judgements": [
+                    "obligations": [
                         {
-                            "claim_id": accepted_id,
-                            "channel_id": accepted_id,
+                            "id": obligation_id,
                             "status": "accepted",
-                            "claim_kind": "hypothesis",
-                            "class": "sqli",
-                            "target": "http://target.test/item?id=1",
-                            "evidence_shape": "readback",
-                            "evidence_refs": ["ev-readback"],
-                            "reason": "the backend row was read back",
+                            "claim_kind": "finding",
+                            "claim_class": "sqli",
+                            "target": "http://target.test/item",
                         }
                     ],
-                    "model_usage": {"calls": 4},
-                    "budget": {"tool_calls_used": 7},
+                    "report_snapshot": {
+                        "schema_version": "netsec.host_report_snapshot/1",
+                        "host_run_id": "host-1",
+                        "counts": {
+                            "finding_count": 1,
+                            "confirmed_finding_count": 1,
+                            "coverage_debt_count": 0,
+                            "coverage_complete": True,
+                        },
+                        "findings": [
+                            {
+                                "finding_id": "finding-1",
+                                "title": "SQL injection",
+                                "target": "http://target.test/item",
+                            }
+                        ],
+                        "verdicts": [],
+                        "coverage_debt": [],
+                    },
                 },
             }
         ],
     )
 
-    assert context["phase"] != "recon"
-    assert context["completion_ready"] is True
-    assert context["coverage_readings"]["obligation_total"] == 1
-    assert context["coverage_readings"]["obligation_open_count"] == 0
-    assert context["coverage_readings"]["obligation_terminal_rate"] == 1.0
-    assert context["coverage_readings"]["host_target_terminal_status"] == "finished"
-    assert context["coverage_readings"]["host_target_model_call_count"] == 4
-    assert context["coverage_readings"]["host_target_tool_call_count"] == 7
-    assert context["evidence_judgement_count"] == 1
-    assert context["judgement_summary"][0]["claim_id"] == accepted_id
+    assert context["host_report_snapshot"]["host_run_id"] == "host-1"
+    assert context["domain_ledger"]["finding_count"] == 1
+    assert context["domain_findings"][0]["finding_id"] == "finding-1"
+    assert "summary" in context["obligation_close"]
+    assert "workspace_state" not in context
 
 
 def test_subagent_fanout_plan_endpoint_is_available_and_disabled_by_default() -> None:
