@@ -205,7 +205,10 @@ def test_retry_identities_cannot_create_a_second_truth_or_resurrect_coverage() -
 
     sqli_verdicts = [row for row in ledger.verdicts if row.hypothesis_id == "hyp-sqli"]
     assert len(sqli_verdicts) == 1
-    assert sqli_verdicts[0].status == "refuted"
+    # A retry alias is not a second truth.  A later refuted duplicate cannot
+    # overwrite the accepted finding already established for the same domain
+    # hypothesis; challenging it requires an explicit evidence-backed review.
+    assert sqli_verdicts[0].status == "accepted"
     assert not any(
         row.mechanism_class == "sqli" and row.kind == "mechanism"
         for row in ledger.coverage_debt
