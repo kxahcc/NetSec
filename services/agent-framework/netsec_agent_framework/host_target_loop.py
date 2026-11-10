@@ -242,6 +242,8 @@ _TARGET_UNREACHABLE_SETTLEMENT_THRESHOLD = 2
 # same no-progress repair repeated until the session failed.
 _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 4
+_PROOF_TAIL_TURNS = 12
+_MAX_PROOF_TAIL_SEGMENTS = 2
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 2_000
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
@@ -1827,28 +1829,76 @@ class HostTargetLoopRunner:
     ) -> None:
         proof_limit = _non_negative_int(state.budget.get("max_turns"))
         proof_tail_turns = _non_negative_int(state.budget.get("proof_tail_turns"))
-        in_granted_tail = bool(state.budget.get("proof_tail_used")) and proof_tail_turns > 0
+        proof_tail_end = _non_negative_int(state.budget.get("proof_tail_end_turn"))
+        proof_tail_segments = _non_negative_int(
+            state.budget.get("proof_tail_segments")
+        )
+        in_granted_tail = (
+            bool(state.budget.get("proof_tail_used"))
+            and proof_tail_turns > 0
+            and _non_negative_int(state.turn_index) < proof_tail_end
+        )
         safety_handoff = force and reason not in {
             "",
             "proof_turn_budget_exhausted",
         }
         if in_granted_tail and not safety_handoff:
-            tail_limit = self.max_turns + proof_tail_turns
-            if _non_negative_int(state.turn_index) < tail_limit:
-                return
+            return
+        last_promotion_turn = _non_negative_int(
+            state.budget.get("last_evidence_promotion_turn")
+        )
+        tail_baseline_promotion_turn = _non_negative_int(
+            state.budget.get("proof_tail_baseline_promotion_turn")
+        )
+        if (
+            not safety_handoff
+            and proof_tail_segments > 0
+            and proof_tail_segments < _MAX_PROOF_TAIL_SEGMENTS
+            and last_promotion_turn > tail_baseline_promotion_turn
+        ):
+            # New target-bound evidence arrived inside the first bounded tail.
+            # Grant one more explicit segment instead of silently converting
+            # that newly opened work into settlement debt.
+            next_segment = proof_tail_segments + 1
+            state.budget["proof_tail_used"] = True
+            state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
+            state.budget["proof_tail_segments"] = next_segment
+            state.budget["proof_tail_granted_turn"] = state.turn_index
+            state.budget["proof_tail_baseline_promotion_turn"] = last_promotion_turn
+            state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
+            state.budget["proof_tail_reason"] = (
+                "new_evidence_candidate_during_proof_tail"
+            )
+            state.memory.append(
+                {
+                    "kind": "proof_tail_granted",
+                    "segment": next_segment,
+                    "turns": _PROOF_TAIL_TURNS,
+                    "reason": "new evidence appeared during the bounded proof tail",
+                    "turn_index": state.turn_index,
+                }
+            )
+            return
         if (
             not safety_handoff
             and not in_granted_tail
+            and proof_tail_segments == 0
             and proof_limit > 0
             and _non_negative_int(state.turn_index) >= proof_limit
-            and _non_negative_int(state.budget.get("last_evidence_promotion_turn")) > 0
-            and _non_negative_int(state.budget.get("last_evidence_promotion_turn"))
+            and last_promotion_turn > 0
+            and last_promotion_turn
             >= max(0, proof_limit - min(4, self.max_settlement_turns))
         ):
-            tail_turns = max(3, min(8, self.max_settlement_turns * 2))
+            tail_turns = min(
+                _PROOF_TAIL_TURNS,
+                max(3, self.max_settlement_turns * 2),
+            )
             state.budget["proof_tail_used"] = True
             state.budget["proof_tail_turns"] = tail_turns
+            state.budget["proof_tail_segments"] = 1
             state.budget["proof_tail_granted_turn"] = state.turn_index
+            state.budget["proof_tail_baseline_promotion_turn"] = last_promotion_turn
+            state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
             state.budget["proof_tail_reason"] = "new_evidence_candidate_before_settlement"
             state.memory.append(
                 {
@@ -1894,7 +1944,10 @@ class HostTargetLoopRunner:
             )
         if bool(state.budget.get("proof_budget_handoff_done")):
             return
-        state.budget["proof_budget_handoff_turn"] = proof_limit
+        state.budget["proof_budget_handoff_turn"] = max(
+            proof_limit,
+            _non_negative_int(state.turn_index),
+        )
         state.budget["proof_budget_handoff_reason"] = (
             reason or "proof_turn_budget_exhausted"
         )
@@ -1946,7 +1999,10 @@ class HostTargetLoopRunner:
                 state.budget.get("proof_budget_handoff_turn")
             ) or self.max_turns
             return proof_limit + self.max_settlement_turns
-        return self.max_turns + _non_negative_int(state.budget.get("proof_tail_turns"))
+        return max(
+            self.max_turns + _non_negative_int(state.budget.get("proof_tail_turns")),
+            _non_negative_int(state.budget.get("proof_tail_end_turn")),
+        )
 
     def _budget_handoff_reason(self, state: HostTargetLoopState) -> str:
         """Return when proof work must stop, leaving room for settlement."""
