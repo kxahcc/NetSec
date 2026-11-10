@@ -9448,14 +9448,6 @@ _HOST_STAGE_NODE_NO_PROGRESS_DOWNGRADE_SECONDS = 600.0
 
 
 
-def _host_stage_run_agent_report(payload: Mapping[str, Any]) -> bool:
-    """Whether this worker report is the Host stage run agent's own node result."""
-
-    return str(payload.get("task_id") or "").rsplit(".", 1)[-1] == "run_agent"
-
-
-
-
 def _engagement_open_obligation_count(engagement_id: str, *, runtime) -> int:
     """How many in-scope obligations this engagement still owes (0 when unreadable)."""
 
@@ -10085,7 +10077,7 @@ def _complete_host_runtime_start_coordination_tasks(
 
 
 
-def _host_stage_run_agent_task(engagement_id: str, run_id: str, *, active_model_config_store, active_store) -> AgentRuntimeTask | None:
+def _host_target_run_agent_task(engagement_id: str, run_id: str, *, active_model_config_store, active_store) -> AgentRuntimeTask | None:
     try:
         snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
     except Exception:  # noqa: BLE001 - best-effort projection helper.
@@ -10094,10 +10086,7 @@ def _host_stage_run_agent_task(engagement_id: str, run_id: str, *, active_model_
         task
         for task in snapshot.tasks
         if task.host_run_id == run_id
-        and (
-            bool(task.metadata.get("target_agent_task"))
-            or bool(task.metadata.get("host_stage_run_agent"))
-        )
+        and bool(task.metadata.get("target_agent_task"))
     ]
     if not candidates:
         return None
@@ -10129,7 +10118,7 @@ def _rearm_host_target_run_agent(
         HostRunStatus.PREPARED,
     }:
         return None
-    task = _host_stage_run_agent_task(
+    task = _host_target_run_agent_task(
         engagement_id,
         record.run_id,
         active_model_config_store=active_model_config_store,

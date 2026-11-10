@@ -209,6 +209,23 @@ export interface HostTargetLoopStateResponse {
         source?: string;
       }
     >;
+    domain_ledger?: {
+      surface_fact_count?: number;
+      mechanism_hypothesis_count?: number;
+      proof_attempt_count?: number;
+      evidence_count?: number;
+      verdict_count?: number;
+      finding_count?: number;
+      coverage_debt_count?: number;
+      coverage_complete?: boolean;
+    };
+    coverage_debt?: Array<{
+      debt_id: string;
+      kind: string;
+      target: string;
+      class: string;
+      reason: string;
+    }>;
     pending_gate: Record<string, unknown>;
     coverage_gaps?: Record<string, unknown>;
   };

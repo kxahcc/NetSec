@@ -1002,9 +1002,11 @@ class HostTargetLoopRunner:
                     ):
                         record["agent_read"] = True
         _record_typed_evidence_facts(update, results)
-        promoted = _promote_evidence_backed_hypotheses(update, results)
-        if promoted:
-            _synchronize_coverage_guidance(update)
+        # Tool output is evidence, not a vulnerability decision. The model sees
+        # typed facts and recent results and remains the only writer of
+        # MechanismHypothesis records. Platform-side automatic promotion made
+        # the control plane invent mechanism claims from heuristics, which is
+        # precisely the ownership violation this loop must not reintroduce.
         _trim_evidence_index(update)
         update.pending_tool_calls = []
         update.loop_condition = ""

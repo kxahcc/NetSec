@@ -513,7 +513,7 @@ def test_host_resume_rearm_clears_stale_failure_blockers(monkeypatch) -> None:
         task_id="task-host-run-agent",
         status="blocked",
         metadata={
-            "host_stage_run_agent": True,
+            "target_agent_task": True,
             "host_target_loop": True,
             "host_target_loop_status": "failed",
             "failure_category": "model_contract_repair_exhausted",
@@ -526,7 +526,7 @@ def test_host_resume_rearm_clears_stale_failure_blockers(monkeypatch) -> None:
     captured: dict = {}
 
     monkeypatch.setattr(
-        "netsec_control_plane.app._host_stage_run_agent_task",
+        "netsec_control_plane.app._host_target_run_agent_task",
         lambda *_args, **_kwargs: task,
     )
     monkeypatch.setattr(
@@ -562,7 +562,7 @@ def test_host_resume_rearm_clears_a_stale_released_lease(monkeypatch) -> None:
         task_id="task-host-run-agent",
         status="ready",
         metadata={
-            "host_stage_run_agent": True,
+            "target_agent_task": True,
             "host_target_loop": True,
             "host_target_loop_status": "",
         },
@@ -574,7 +574,7 @@ def test_host_resume_rearm_clears_a_stale_released_lease(monkeypatch) -> None:
     captured: dict = {}
 
     monkeypatch.setattr(
-        "netsec_control_plane.app._host_stage_run_agent_task",
+        "netsec_control_plane.app._host_target_run_agent_task",
         lambda *_args, **_kwargs: task,
     )
     monkeypatch.setattr(

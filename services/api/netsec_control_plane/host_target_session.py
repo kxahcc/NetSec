@@ -14,6 +14,7 @@ from netsec_agent_framework.host_target_loop import (
     settlement_reading,
     tool_result_summary,
 )
+from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 from agent.core.redaction import redact_secrets
 from netsec_v2_contracts import ContractViolation
 
@@ -515,6 +516,7 @@ def host_target_event_payload(
     include_state: bool = True,
 ) -> dict[str, Any]:
     state_document = state.model_dump(mode="json")
+    domain_ledger = build_canonical_domain_ledger(state)
     settlement = settlement_reading(state)
     recent_results = state.recent_results[-12:]
     if node_id == "tool_actions":
@@ -566,6 +568,7 @@ def host_target_event_payload(
         "recent_results": [_event_tool_result(result) for result in recent_results],
         "context_metrics": state.context_metrics[-8:],
         "model_usage": dict(state.model_usage),
+        "domain_ledger": domain_ledger.summary(),
         "budget": model_visible_budget_snapshot(state.budget),
         "metadata": {
             "applicability_records": list(state.applicability_records),

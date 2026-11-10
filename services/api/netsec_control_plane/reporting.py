@@ -677,6 +677,33 @@ def _writer_coverage_readings(
                 if isinstance(item, Mapping)
             )
         )
+        domain_ledger = (
+            host_payload.get("domain_ledger")
+            if isinstance(host_payload.get("domain_ledger"), Mapping)
+            else {}
+        )
+        if domain_ledger:
+            readings["domain_surface_fact_count"] = int(
+                domain_ledger.get("surface_fact_count") or 0
+            )
+            readings["domain_mechanism_hypothesis_count"] = int(
+                domain_ledger.get("mechanism_hypothesis_count") or 0
+            )
+            readings["domain_proof_attempt_count"] = int(
+                domain_ledger.get("proof_attempt_count") or 0
+            )
+            readings["domain_evidence_count"] = int(
+                domain_ledger.get("evidence_count") or 0
+            )
+            readings["domain_verdict_count"] = int(
+                domain_ledger.get("verdict_count") or 0
+            )
+            readings["domain_finding_count"] = int(
+                domain_ledger.get("finding_count") or 0
+            )
+            readings["domain_coverage_debt_count"] = int(
+                domain_ledger.get("coverage_debt_count") or 0
+            )
     if not readings.get("host_target_terminal_status"):
         # A failed persistent target loop does not emit host.session.finished:
         # the failure is terminalised on the runtime task and host-run record.
@@ -1295,10 +1322,36 @@ def build_engagement_report(
         "host_target_tool_call_count": int(
             _host_coverage_readings.get("host_target_tool_call_count") or 0
         ),
+        "domain_surface_fact_count": int(
+            _host_coverage_readings.get("domain_surface_fact_count") or 0
+        ),
+        "domain_mechanism_hypothesis_count": int(
+            _host_coverage_readings.get("domain_mechanism_hypothesis_count") or 0
+        ),
+        "domain_proof_attempt_count": int(
+            _host_coverage_readings.get("domain_proof_attempt_count") or 0
+        ),
+        "domain_evidence_count": int(
+            _host_coverage_readings.get("domain_evidence_count") or 0
+        ),
+        "domain_verdict_count": int(
+            _host_coverage_readings.get("domain_verdict_count") or 0
+        ),
+        "domain_finding_count": int(
+            _host_coverage_readings.get("domain_finding_count") or 0
+        ),
+        "domain_coverage_debt_count": int(
+            _host_coverage_readings.get("domain_coverage_debt_count") or 0
+        ),
         "host_evidence_sync_count": len(host_evidence_syncs),
         "host_evidence_ref_count": len(host_evidence_refs),
         "evidence_ref_count": len(all_evidence_refs),
         "host_validation_finding_count": len(host_validation_findings),
+        "domain_ledger_finding_agreement": int(
+            "domain_finding_count" in _host_coverage_readings
+            and int(_host_coverage_readings.get("domain_finding_count") or 0)
+            == len(host_validation_findings)
+        ),
         "agent_action_count": len(agent_actions),
         "agent_action_recorded_count": len(agent_action_candidates),
         "agent_action_awaiting_user_count": _agent_action_status_count(agent_actions, "awaiting_user"),
@@ -7394,6 +7447,14 @@ _FIELD_LABELS: dict[str, str] = {
     "event_id": "Event reference",
     "event_type": "Event",
     "evidence_ref_count": "Evidence references",
+    "domain_surface_fact_count": "Canonical surface facts",
+    "domain_mechanism_hypothesis_count": "Canonical mechanism hypotheses",
+    "domain_proof_attempt_count": "Canonical proof attempts",
+    "domain_evidence_count": "Canonical evidence records",
+    "domain_verdict_count": "Canonical verdicts",
+    "domain_finding_count": "Canonical findings",
+    "domain_coverage_debt_count": "Canonical coverage debt",
+    "domain_ledger_finding_agreement": "Canonical/report finding agreement",
     "execution_requested": "Execution requested",
     "failed_calls": "Failed calls",
     "llm_budget_remaining_tokens": "Budget remaining",
@@ -7512,6 +7573,14 @@ _FIELD_LABELS_ZH: dict[str, str] = {
     "event_id": "事件引用",
     "event_type": "事件",
     "evidence_ref_count": "证据引用数",
+    "domain_surface_fact_count": "规范表面事实数",
+    "domain_mechanism_hypothesis_count": "规范机制假设数",
+    "domain_proof_attempt_count": "规范证明尝试数",
+    "domain_evidence_count": "规范证据数",
+    "domain_verdict_count": "规范判定数",
+    "domain_finding_count": "规范发现数",
+    "domain_coverage_debt_count": "规范覆盖债务数",
+    "domain_ledger_finding_agreement": "规范账本与报告发现一致",
     "execution_requested": "已请求执行",
     "failed_calls": "失败调用",
     "llm_budget_remaining_tokens": "预算剩余 token",

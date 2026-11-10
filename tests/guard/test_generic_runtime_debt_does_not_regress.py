@@ -117,6 +117,23 @@ def test_category_fanout_plan_is_not_auto_dispatched() -> None:
     assert calls == []
 
 
+def test_platform_does_not_promote_tool_output_into_vulnerability_hypotheses() -> None:
+    host_loop = _source(
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py"
+    )
+
+    assert "_promote_evidence_backed_hypotheses(update, results)" not in host_loop
+    assert "Tool output is evidence, not a vulnerability decision" in host_loop
+
+
+def test_retired_host_stage_tasks_can_never_generate_worker_demand() -> None:
+    daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
+
+    assert "if is_retired_execution_task(task):" in daemon
+    assert 'elif metadata.get("host_stage_node") and run_id:' not in daemon
+    assert 'if metadata.get("target_agent_task") and run_id:' in daemon
+
+
 def test_generic_parallel_tool_batching_uses_langgraph_tool_node() -> None:
     helper = _source("services/agent-framework/netsec_agent_framework/sdk_tool_execution.py")
     worker = _source("services/api/netsec_control_plane/agent_worker_runner.py")

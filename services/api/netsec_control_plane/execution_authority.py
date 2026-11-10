@@ -22,6 +22,7 @@ from .agent_runtime import (
     task_with_release,
 )
 from .agent_interrupts import signal_agent_task_interrupt
+from .agent_task_contract import is_retired_execution_task
 from .engagement_lifecycle import engagement_cancelled
 from .event_emitter import emit_control_plane_event
 
@@ -255,6 +256,11 @@ class AgentExecutionAuthority:
                     skipped_task_ids=skipped_task_ids,
                     reason=reason,
                     snapshot=snapshot,
+                )
+            if is_retired_execution_task(task):
+                raise ContractViolation(
+                    "retired_host_stage_task_cannot_be_claimed: "
+                    "only target_agent_task work may acquire a Host execution lease"
                 )
             core_status = self._execution_core_status(task)
             self._require_core_claimable(task, core_status)

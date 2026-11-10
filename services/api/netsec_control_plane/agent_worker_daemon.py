@@ -24,6 +24,7 @@ from .agent_worker_runner import (
 from .agent_runtime_config import load_agent_runtime_limits
 from .agent_interrupts import signal_agent_task_interrupt
 from .agent_runtime import _current_utc_time
+from .agent_task_contract import is_retired_execution_task
 from .runner_helpers import is_persistent_run_agent
 from .runtime_status import release_process_memory
 from .worker_pool_runner import UrlLibJsonHttpClient
@@ -133,6 +134,8 @@ def _is_real_ready_task(task: Any) -> bool:
     if not isinstance(task, dict):
         return False
     if str(task.get("status") or "") != "ready":
+        return False
+    if is_retired_execution_task(task):
         return False
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     if str(metadata.get("source") or "").strip().lower() == "derived_projection":
@@ -396,15 +399,11 @@ def plan_worker_submissions(
             continue
         metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         run_id = str(task.get("host_run_id") or "")
-        if (metadata.get("target_agent_task") or metadata.get("host_stage_run_agent")) and run_id:
+        if metadata.get("target_agent_task") and run_id:
             # 1.3A: the persistent run-agent task is the only executable Host
             # stage unit; node tasks are UI projections and create no demand.
             run_demand.add(run_id)
-        elif metadata.get("host_stage_node") and run_id:
-            # Legacy node tasks still create demand while a run agent does not
-            # exist yet (migration safety), but never in parallel with one.
-            run_demand.add(run_id)
-        elif not (metadata.get("target_phase") or metadata.get("host_stage_node")):
+        elif not metadata.get("target_phase"):
             worker_kind = str(task.get("worker_kind") or "")
             graph_node_id = str(metadata.get("graph_node_id") or "")
             if worker_kind == "host_handoff" or graph_node_id == "decide":
@@ -4123,15 +4122,7 @@ def _runtime_task_metadata(task: dict[str, Any]) -> dict[str, Any]:
 
 
 def _is_host_graph_runtime_task(task: dict[str, Any]) -> bool:
-    metadata = _runtime_task_metadata(task)
-    if metadata.get("host_target_loop"):
-        return False
-    if bool(str(metadata.get("host_stage_node") or "").strip()):
-        return True
-    # 1.3A: the run-agent task reports with host_stage_node mirroring the
-    # current node, but recognize the task kind itself so graph continuation
-    # survives even if a report lost the node mirror.
-    return bool(metadata.get("host_stage_run_agent") and str(task.get("host_run_id") or "").strip())
+    return False
 
 
 def _is_global_graph_runtime_task(task: dict[str, Any]) -> bool:

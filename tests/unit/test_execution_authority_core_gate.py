@@ -210,6 +210,35 @@ def test_claim_records_inactive_core_status() -> None:
     assert response.event.payload["execution_core"]["active"] is False
 
 
+def test_retired_host_stage_task_cannot_acquire_a_lease() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-retired-host-stage", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={
+            "task_id": "host_stage.retired",
+            "metadata": {
+                "host_stage_run_agent": True,
+                "host_stage_node": "l3_safe_validation",
+            },
+        }
+    )
+    authority = _authority(
+        store,
+        _snapshot(engagement.engagement_id, task),
+        FakeExecutionCoreRegistry(None),
+    )
+
+    response = authority.claim_next(engagement.engagement_id, _claim_request())
+
+    assert response.claimed is False
+    assert response.task is None
+    assert task.task_id not in {
+        item.task_id for item in response.snapshot.tasks if item.lease is not None
+    }
+
+
 def test_task_cancel_cancels_the_owning_execution_core() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(

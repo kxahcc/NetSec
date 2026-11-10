@@ -30,6 +30,7 @@ from netsec_agent_framework.host_target_loop import (
     reconcile_host_terminal_outcome,
     settlement_reading,
 )
+from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 from .recovery import build_host_run_recovery_response
 from .capability_probe_executor import discover_cookie_jars, discover_credentials
 from .subagent_parallel import (
@@ -252,6 +253,8 @@ def register_engagement_host_routes(
         state = state.model_copy(deep=True)
         _synchronize_coverage_guidance(state)
         state_payload = state.model_dump(mode="json")
+        canonical_ledger = build_canonical_domain_ledger(state)
+        state_payload["domain_ledger"] = canonical_ledger.model_dump(mode="json")
         if compact:
             # Console projections need gate, budget and coverage readings, not
             # transcripts/evidence bodies. The full state remains available by
@@ -274,8 +277,10 @@ def register_engagement_host_routes(
                     "pending_gate",
                     "coverage_gaps",
                     "tool_usage",
+                    "domain_ledger",
                 )
             }
+            state_payload["domain_ledger"] = canonical_ledger.summary()
             state_payload["evidence_ref_count"] = len(state.evidence_refs)
             state_payload["hypothesis_count"] = len(state.hypotheses)
             state_payload["obligation_count"] = len(state.obligations)

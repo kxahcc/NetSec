@@ -73,9 +73,11 @@ def test_host_stage_metadata_has_no_dead_skip_flags() -> None:
     assert "skip_agent_action_candidate" not in app
 
 
-def test_host_stage_execution_patch_preserves_attack_channels() -> None:
-    app = _read("services/api/netsec_control_plane/app.py")
-    assert '"attack_channels": [dict(item) for item in state.attack_channels]' in app
+def test_target_loop_preserves_stage1_attack_surfaces() -> None:
+    session = _read("services/api/netsec_control_plane/host_target_session.py")
+    assert "candidate_surfaces" in session
+    assert '"hypotheses": state.hypotheses[-32:]' in session
+    assert '"domain_ledger": domain_ledger.summary()' in session
 
 
 def test_global_host_pentest_waits_for_terminal_host_runs() -> None:
@@ -92,33 +94,27 @@ def test_worker_pool_defaults_leave_capacity_for_host_run() -> None:
     assert 'max_active_leases: int = Field(default=8, ge=1, le=64)' in models
 
 
-def test_web_validation_has_repair_budget_escape() -> None:
-    app = _read("services/api/netsec_control_plane/app.py")
-    assert 'web_repair_budget_exceeded' in app
-    assert 'coverage_downgraded' in app
-    assert '"web_attack_channel_review"' in app
-    assert 'web_repair_budget_exceeded and not web_refs:' in app
-    assert 'downgrade_web_validation_to_evidence_only' in app
-    assert 'generic_proof_repair_budget_exceeded' in app
-    assert 'downgrade_proof_node_to_evidence_only' in app
-    assert 'terminal_markers' in app
-    assert 'evidence_judge_repair_budget_exceeded' in app
-    assert 'coverage_unresolved_after_repair_budget' in app
-    assert '_host_stage_node_failed_repair_visits' in app
-    assert '"host_report_recovery"' in app
-    assert '"host_repair_reflection"' in app
+def test_target_loop_has_bounded_repair_and_proof_tail() -> None:
+    loop = _read("services/agent-framework/netsec_agent_framework/host_target_loop.py")
+    assert "_PROOF_TAIL_TURNS" in loop
+    assert "_MAX_PROOF_TAIL_SEGMENTS" in loop
+    assert "claim_lane_evidence_missing" in loop
+    assert "proof_budget_exhausted_before_required_lane_evidence" in loop
+    assert "settlement_contract_repair_exhausted" in loop
 
 
-def test_run_agent_status_does_not_complete_while_node_pending() -> None:
-    helpers = _read("services/api/netsec_control_plane/app_helpers.py")
-    assert 'latest_node_status != "completed"' in helpers
+def test_target_loop_terminal_state_is_projected_exactly() -> None:
+    runtime = _read("services/api/netsec_control_plane/agent_runtime.py")
+    assert 'status = "budget_exhausted"' in runtime
+    assert "_runtime_lifecycle_violations(" in runtime
 
 
 def test_worker_plan_prioritizes_host_run_agent() -> None:
     daemon = _read("services/api/netsec_control_plane/agent_worker_daemon.py")
     assert 'base_capacity = max(0, max_parallel - active_lane_count - len(active_run_ids))' in daemon
     assert 'max_workers=max(4, max_parallel + 2)' in daemon
-    assert 'host_stage_run_agent' in daemon
+    assert 'metadata.get("target_agent_task")' in daemon
+    assert "is_retired_execution_task(task)" in daemon
 
 
 def test_service_handler_turn_cap_is_bounded() -> None:

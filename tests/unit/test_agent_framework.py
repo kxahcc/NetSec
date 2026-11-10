@@ -4153,6 +4153,9 @@ def test_host_start_gate_activates_one_persistent_target_session(
     assert "transcript" not in compact_state
     assert "evidence_facts" not in compact_state
     assert compact_state["evidence_ref_count"] == len(loop_state["evidence_refs"])
+    assert compact_state["domain_ledger"]["schema_version"] == "netsec.domain_ledger/1"
+    assert len(loop_state["domain_ledger"]["surface_facts"]) >= 1
+    assert loop_state["domain_ledger"]["findings"] == []
     loop_state["loop_condition"] = "human_gate"
     loop_state["pending_gate"] = {
         "gate_type": "host_target_policy_gate",

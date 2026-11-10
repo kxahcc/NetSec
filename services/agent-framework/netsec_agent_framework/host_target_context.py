@@ -31,6 +31,7 @@ from .host_target_loop import (
     unvisited_surface_endpoints,
 )
 from .host_coverage_contract import proof_lane_contract
+from .domain_ledger import build_canonical_domain_ledger
 
 
 _SYSTEM_POLICY = (
@@ -424,6 +425,7 @@ def _provider_calls_from_decision_content(content: Any) -> list[dict[str, Any]]:
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     limits = _context_limits(state)
     settlement = settlement_reading(state)
+    domain_ledger = build_canonical_domain_ledger(state)
     obligations = _obligation_context(
         state,
         open_window=limits["obligations"],
@@ -703,6 +705,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "source_kinds": ["skill", "knowledge", "online_search", "external_mcp", "experience"],
         "capability_attribution": _capability_attribution(state),
+        "domain_ledger": domain_ledger.summary(),
+        "coverage_debt": [
+            {
+                "debt_id": debt.debt_id,
+                "kind": debt.kind,
+                "target": debt.target,
+                "class": debt.mechanism_class,
+                "reason": debt.reason,
+            }
+            for debt in domain_ledger.coverage_debt[: limits["coverage"]]
+        ],
         "evidence_ref_count": len(set(state.evidence_refs)),
         "evidence_access": [
             {

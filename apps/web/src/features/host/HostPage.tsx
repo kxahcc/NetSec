@@ -33,6 +33,8 @@ export function HostPage({
   onSelectEngagement,
   engagementId,
   coverageGaps,
+  domainLedger,
+  coverageDebt,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
@@ -53,6 +55,15 @@ export function HostPage({
   onSelectEngagement: (engagementId: string) => void;
   engagementId: string;
   coverageGaps: Record<string, unknown>;
+  domainLedger?: {
+    surface_fact_count?: number;
+    mechanism_hypothesis_count?: number;
+    proof_attempt_count?: number;
+    evidence_count?: number;
+    finding_count?: number;
+    coverage_debt_count?: number;
+  };
+  coverageDebt: Array<{ debt_id: string; kind: string; target: string; class: string; reason: string }>;
 }) {
   const count = (key: string) => {
     const value = Number(coverageGaps[key] || 0);
@@ -133,6 +144,16 @@ export function HostPage({
           <span>{L("hostCoverage.candidates")} <strong>{candidates}</strong></span>
           <span>{L("hostCoverage.mutations")} <strong>{openWrites}</strong></span>
         </div>
+        {domainLedger ? (
+          <div className="host-evidence-summary" aria-label="canonical-domain-ledger">
+            <span>{L("hostCoverage.surfaceFacts")} <strong>{domainLedger.surface_fact_count || 0}</strong></span>
+            <span>{L("hostCoverage.hypotheses")} <strong>{domainLedger.mechanism_hypothesis_count || 0}</strong></span>
+            <span>{L("hostCoverage.proofAttempts")} <strong>{domainLedger.proof_attempt_count || 0}</strong></span>
+            <span>{L("hostCoverage.canonicalEvidence")} <strong>{domainLedger.evidence_count || 0}</strong></span>
+            <span>{L("hostCoverage.findings")} <strong>{domainLedger.finding_count || 0}</strong></span>
+            <span>{L("hostCoverage.coverageDebt")} <strong>{domainLedger.coverage_debt_count ?? coverageDebt.length}</strong></span>
+          </div>
+        ) : null}
         <Alert
           showIcon
           type={proofIncomplete ? "warning" : "success"}

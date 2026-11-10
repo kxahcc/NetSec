@@ -655,6 +655,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           runAction,
         }}
         coverageGaps={ctx.hostTargetLoopState?.state?.coverage_gaps || {}}
+        domainLedger={ctx.hostTargetLoopState?.state?.domain_ledger}
+        coverageDebt={ctx.hostTargetLoopState?.state?.coverage_debt || []}
       />
     ),
     reports: (
