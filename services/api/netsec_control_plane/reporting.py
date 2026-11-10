@@ -1227,16 +1227,21 @@ def build_engagement_report(
     canonical_host_snapshot = _host_coverage_readings.get(
         "host_report_snapshot"
     )
-    canonical_host_authority = isinstance(canonical_host_snapshot, Mapping)
+    canonical_domain_findings = _host_coverage_readings.get("domain_findings")
+    canonical_host_authority = bool(
+        isinstance(canonical_host_snapshot, Mapping)
+        or canonical_domain_findings
+    )
     if workspace_only:
         host_validation_findings = tuple(workspace_validation_findings)
     elif canonical_host_authority:
         host_validation_findings = _canonical_domain_finding_rows(
-            canonical_host_snapshot.get("findings") or ()
-        )
-    elif _host_coverage_readings.get("domain_findings"):
-        host_validation_findings = _canonical_domain_finding_rows(
-            _host_coverage_readings.get("domain_findings") or ()
+            (
+                canonical_host_snapshot.get("findings")
+                if isinstance(canonical_host_snapshot, Mapping)
+                else canonical_domain_findings
+            )
+            or ()
         )
     else:
         host_validation_findings = _host_validation_findings(events)

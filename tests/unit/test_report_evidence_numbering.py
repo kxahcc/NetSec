@@ -259,6 +259,72 @@ def test_a_report_builds_when_the_flow_carries_no_metrics() -> None:
     assert isinstance(report.metrics["channel_level_candidate_count"], int)
 
 
+def test_legacy_host_events_still_use_canonical_findings_without_snapshot() -> None:
+    class _Flow:
+        def model_dump(self, mode: str = "json") -> dict:
+            return {}
+
+    store, engagement_id = _store_with_evidence()
+    finding = {
+        "finding_id": "finding-canonical",
+        "hypothesis_id": "hyp-canonical",
+        "claim_class": "sqli",
+        "target": "http://target.test/item",
+        "method": "GET",
+        "parameter": "id",
+        "title": "SQL injection",
+        "description": "The id parameter reaches SQL.",
+        "risk_level": "high",
+        "impact": "Database data is readable.",
+        "poc": "GET /item?id=1%27",
+        "remediation": "Use parameterized queries.",
+        "evidence_refs": [REAL_ID],
+    }
+    event = AgentEvent(
+        event_id="evt-legacy-canonical-host",
+        engagement_id=engagement_id,
+        event_type="host.session.finished",
+        actor="test",
+        run_id="host-legacy",
+        payload={
+            "host_run_id": "host-legacy",
+            "terminal_status": "completed",
+            "obligations": {
+                "obligation-canonical": {
+                    "id": "obligation-canonical",
+                    "status": "accepted",
+                    "claim_kind": "finding",
+                    "claim_class": "sqli",
+                }
+            },
+            "domain_ledger": {
+                "finding_count": 1,
+                "coverage_debt_count": 0,
+                "finding_contract_debt_count": 0,
+                "accepted_verdict_without_finding_count": 0,
+                "finding_without_accepted_verdict_count": 0,
+            },
+            "domain_findings": [finding],
+        },
+    )
+
+    report = reporting.build_engagement_report(
+        engagement=store.get_engagement(engagement_id),
+        assets=(),
+        assessment=None,
+        host_runs=(),
+        events=(event,),
+        coverage_events=(event,),
+        flow_state=_Flow(),
+        response_language="en-US",
+    )
+
+    assert report.metrics["confirmed_finding_count"] == 1
+    assert report.metrics["domain_finding_count"] == 1
+    assert report.metrics["host_validation_finding_count"] == 1
+    assert report.metrics["domain_ledger_finding_agreement"] == 1
+
+
 def test_mission_report_can_read_coverage_from_the_engagement_scope() -> None:
     class _Flow:
         def model_dump(self, mode: str = "json") -> dict:
