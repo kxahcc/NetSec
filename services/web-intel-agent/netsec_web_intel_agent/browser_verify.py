@@ -117,6 +117,18 @@ def _client_side_execution_observed(
     )
 
 
+def _browser_execution_observed(
+    execution_assertions: list[dict],
+    dialogs: list[dict],
+    page_errors: list[dict],
+) -> bool:
+    """Combine target-state assertions with page-emitted browser signals."""
+
+    return bool(execution_assertions) or _client_side_execution_observed(
+        dialogs, page_errors
+    )
+
+
 def _write_cookie_jar(path: str, cookies: list[dict]) -> str:
     jar_path = Path(path).expanduser()
     jar_path.parent.mkdir(parents=True, exist_ok=True)
@@ -292,6 +304,7 @@ def _run(
             page.on("pageerror", _record_page_error)
             page.goto(url, timeout=30000, wait_until="domcontentloaded")
             evaluations: list[dict] = []
+            execution_assertions: list[dict] = []
             if not isinstance(script, dict):
                 script = {}
             # Accept simple single-action forms the host model commonly emits
@@ -302,6 +315,8 @@ def _run(
                 kind = str(script.get("action") or "").strip()
                 item: dict = {"kind": kind}
                 if kind == "evaluate":
+                    item["script"] = script.get("expression") or script.get("script") or ""
+                elif kind == "expect":
                     item["script"] = script.get("expression") or script.get("script") or ""
                 else:
                     item["selector"] = script.get("selector") or ""
@@ -337,6 +352,35 @@ def _run(
                                 "error": f"{type(exc).__name__}: {str(exc)[:400]}",
                             }
                         )
+                elif kind == "expect":
+                    expression = str(action.get("script", ""))
+                    try:
+                        evaluated = page.evaluate(expression)
+                        satisfied = bool(evaluated)
+                        evaluations.append(
+                            {
+                                "kind": "expect",
+                                "script": expression[:500],
+                                "result": str(evaluated)[:2000],
+                                "satisfied": satisfied,
+                            }
+                        )
+                        if satisfied:
+                            execution_assertions.append(
+                                {
+                                    "script": expression[:500],
+                                    "trigger": active_trigger,
+                                }
+                            )
+                    except Exception as exc:  # noqa: BLE001 - report JS failures to the agent
+                        evaluations.append(
+                            {
+                                "kind": "expect",
+                                "script": expression[:500],
+                                "error": f"{type(exc).__name__}: {str(exc)[:400]}",
+                                "satisfied": False,
+                            }
+                        )
             page.wait_for_timeout(250)
             active_trigger = "settle"
             try:
@@ -357,7 +401,11 @@ def _run(
                 forms = []
             if not isinstance(forms, list):
                 forms = []
-            execution_observed = _client_side_execution_observed(dialogs, page_errors)
+            execution_observed = _browser_execution_observed(
+                execution_assertions,
+                dialogs,
+                page_errors,
+            )
             result.update(
                 {
                     "ok": True,
@@ -390,6 +438,7 @@ def _run(
                     "cookie_jar": jar,
                     "session_readings": _cookie_security_readings(cookies),
                     "evaluations": evaluations[:20],
+                    "execution_assertions": execution_assertions[:20],
                     "dialogs": dialogs[:20],
                     "console_events": console_events[:30],
                     "page_errors": page_errors[:20],

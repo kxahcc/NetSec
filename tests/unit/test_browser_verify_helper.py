@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 
 from netsec_web_intel_agent.browser_verify import (  # noqa: E402
+    _browser_execution_observed,
     _client_side_execution_observed,
     _cookie_security_readings,
     _cookie_jar_payload,
@@ -29,6 +30,15 @@ def test_client_side_execution_needs_a_page_emitted_event() -> None:
         [{"type": "alert", "trigger": "evaluate"}],
         [{"message": "ReferenceError: verifier", "trigger": "evaluate"}],
     ) is False
+
+
+def test_satisfied_target_state_assertion_is_execution_evidence() -> None:
+    assert _browser_execution_observed([], [], []) is False
+    assert _browser_execution_observed(
+        [{"script": "document.title === 'DOMXSS_MARKER'"}],
+        [],
+        [],
+    ) is True
 
 
 def test_cookie_jar_roundtrip_keeps_full_cookies(tmp_path: Path) -> None:
