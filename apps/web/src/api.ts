@@ -1172,7 +1172,7 @@ export const api = {
   hostRuns: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/host-runs`),
   hostTargetLoopState: (engagementId: string, runId: string) =>
     requestJson(
-      `/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/target-loop/state`,
+      `/engagements/${encodeURIComponent(engagementId)}/host-runs/${encodeURIComponent(runId)}/target-loop/state?compact=true`,
     ),
   previewHandoff: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/handoffs:preview`, {

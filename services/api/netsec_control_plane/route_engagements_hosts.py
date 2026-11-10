@@ -221,6 +221,7 @@ def register_engagement_host_routes(
     def get_host_target_loop_state(
         engagement_id: str,
         run_id: str,
+        compact: bool = Query(default=False),
     ) -> dict[str, Any]:
         record = active_store.get_host_run(engagement_id, run_id)
         stored = active_store.get_host_target_state(engagement_id, run_id)
@@ -250,12 +251,44 @@ def register_engagement_host_routes(
         # snapshots must not reappear in the cockpit.
         state = state.model_copy(deep=True)
         _synchronize_coverage_guidance(state)
+        state_payload = state.model_dump(mode="json")
+        if compact:
+            # Console projections need gate, budget and coverage readings, not
+            # transcripts/evidence bodies. The full state remains available by
+            # omitting ``compact`` for recovery and diagnosis views.
+            state_payload = {
+                key: state_payload.get(key)
+                for key in (
+                    "engagement_id",
+                    "mission_id",
+                    "host_run_id",
+                    "target",
+                    "scope_snapshot_id",
+                    "risk_mode",
+                    "phase_label",
+                    "turn_index",
+                    "loop_condition",
+                    "terminal_status",
+                    "budget",
+                    "model_usage",
+                    "pending_gate",
+                    "coverage_gaps",
+                    "tool_usage",
+                )
+            }
+            state_payload["evidence_ref_count"] = len(state.evidence_refs)
+            state_payload["hypothesis_count"] = len(state.hypotheses)
+            state_payload["obligation_count"] = len(state.obligations)
+            state_payload["input_point_count"] = len(state.input_points)
+            state_payload["discovered_endpoint_count"] = len(
+                state.discovered_endpoints
+            )
         return {
             "schema_version": "netsec.host_target_loop_state/1",
             "engagement_id": engagement_id,
             "run_id": run_id,
             "source": source,
-            "state": state.model_dump(mode="json"),
+            "state": state_payload,
         }
 
     @app.post(

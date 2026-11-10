@@ -1070,6 +1070,10 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
                 "status": "success",
                 "summary": "change, readback and rollback verified",
                 "request_arguments": {
+                    "truncated_arguments_json": '{"change":{"url":"http://target.test/upload"',
+                    "original_chars": 2200,
+                },
+                "payload": {
                     "change": {
                         "url": "http://target.test/upload",
                         "method": "POST",
@@ -1078,9 +1082,7 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
                             "filename": "marker.txt",
                             "content": "marker",
                         },
-                    }
-                },
-                "payload": {
+                    },
                     "change_verified": True,
                     "readback_verified": True,
                     "rollback_verified": True,
