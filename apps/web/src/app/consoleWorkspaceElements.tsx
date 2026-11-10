@@ -163,6 +163,11 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           hostScopeMission.host_run_ids.includes(run.run_id),
         )
       : activeMissionHostRuns;
+  const selectedHostLoopState =
+    ctx.hostTargetLoopState?.state &&
+    ctx.selectedHostRun?.run_id === ctx.hostTargetLoopState.state.host_run_id
+      ? ctx.hostTargetLoopState
+      : null;
   const pendingHostActionGateIds = ctx.actionRequests
     .filter(
       (request) =>
@@ -654,9 +659,10 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           recoveryNotice: ctx.recoveryNotice,
           runAction,
         }}
-        coverageGaps={ctx.hostTargetLoopState?.state?.coverage_gaps || {}}
-        domainLedger={ctx.hostTargetLoopState?.state?.domain_ledger}
-        coverageDebt={ctx.hostTargetLoopState?.state?.coverage_debt || []}
+        coverageGaps={selectedHostLoopState?.state.coverage_gaps || {}}
+        domainLedger={selectedHostLoopState?.state.domain_ledger}
+        coverageDebt={selectedHostLoopState?.state.coverage_debt || []}
+        coverageStateAvailable={Boolean(selectedHostLoopState?.state)}
       />
     ),
     reports: (

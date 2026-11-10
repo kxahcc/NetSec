@@ -1203,7 +1203,11 @@ def register_engagement_agent_runtime_routes(
     ) -> AgentRuntimeWorkerPoolRunnerListResponse:
         active_store.get_engagement(engagement_id)
         runners = _collect_worker_pool_runners(
-            active_store.list_events(engagement_id),
+            active_store.list_recent_events(
+                engagement_id,
+                limit=500,
+                event_type_prefix="agent_runtime.worker_pool_runner_",
+            ),
             stale_after_seconds=stale_after_seconds,
             limit=limit,
         )

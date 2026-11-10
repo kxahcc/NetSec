@@ -21,6 +21,7 @@ from netsec_v2_contracts import ContractViolation
 from .class_vocabulary import OBSERVATION_CATEGORIES, class_alias
 from .objective_scope import ObjectiveScope
 from .agent_task_contract import host_target_task_id
+from .host_report_snapshot import build_host_report_snapshot
 
 
 HOST_TARGET_LOOP_EVENT_TYPES = {
@@ -492,6 +493,14 @@ def _event_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         rendered_arguments = str(arguments or "")
     if len(rendered_arguments) > 600:
         rendered_arguments = rendered_arguments[:585] + " ...[truncated]"
+    envelope = result.get("envelope")
+    projected_envelope: dict[str, Any] = {}
+    if isinstance(envelope, Mapping):
+        # Keep the signed envelope intact for evidence collection.  It is
+        # already a bounded model-facing summary and remains far smaller than
+        # raw stdout.  Replacing it with only envelope_id caused the report to
+        # publish host_evidence_ref_count=0 while findings cited real evidence.
+        projected_envelope = dict(envelope)
     return {
         "call_id": str(result.get("call_id") or ""),
         "tool_id": str(result.get("tool_id") or ""),
@@ -503,6 +512,7 @@ def _event_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(result.get("artifact_refs"), Mapping)
         else {},
         "envelope_id": str(result.get("envelope_id") or ""),
+        "envelope": projected_envelope,
         "duration_ms": result.get("duration_ms"),
         "turn_index": result.get("turn_index"),
         "error": str(result.get("error") or "")[:400],
@@ -517,6 +527,7 @@ def host_target_event_payload(
 ) -> dict[str, Any]:
     state_document = state.model_dump(mode="json")
     domain_ledger = build_canonical_domain_ledger(state)
+    report_snapshot = build_host_report_snapshot(state, domain_ledger)
     settlement = settlement_reading(state)
     recent_results = state.recent_results[-12:]
     if node_id == "tool_actions":
@@ -569,6 +580,18 @@ def host_target_event_payload(
         "context_metrics": state.context_metrics[-8:],
         "model_usage": dict(state.model_usage),
         "domain_ledger": domain_ledger.summary(),
+        "coverage_debt": [
+            debt.model_dump(mode="json")
+            for debt in domain_ledger.coverage_debt[:96]
+        ],
+        "domain_verdicts": [
+            verdict.model_dump(mode="json")
+            for verdict in domain_ledger.verdicts[:96]
+        ],
+        "domain_findings": [
+            finding.model_dump(mode="json")
+            for finding in domain_ledger.findings[:96]
+        ],
         "budget": model_visible_budget_snapshot(state.budget),
         "metadata": {
             "applicability_records": list(state.applicability_records),
@@ -592,6 +615,15 @@ def host_target_event_payload(
             ),
         },
     }
+    if node_id in {
+        "verify_claims",
+        "finish",
+        "cancelled",
+        "budget_exhausted",
+    }:
+        # Report truth is frozen at meaningful report boundaries, not copied
+        # into every high-frequency agent/tool event.
+        payload["report_snapshot"] = report_snapshot.model_dump(mode="json")
     if include_state:
         payload["state"] = state_document
     if node_id == "verify_claims":

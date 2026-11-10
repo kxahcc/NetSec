@@ -154,6 +154,16 @@ class _BatchedSchemaProvider:
                     "- **修复建议**：按事实修复。"
                 )
             raw_content = "\n\n".join(entries)
+        elif "全部叙述章节" in prompt:
+            raw_content = json.dumps(
+                {
+                    "bodies": {
+                        label: "这是由模型撰写的章节正文。"
+                        for label in facts
+                    }
+                },
+                ensure_ascii=False,
+            )
         else:
             raw_content = json.dumps(
                 {"body": "这是由模型撰写的章节正文。"},
@@ -431,7 +441,7 @@ def test_any_section_denying_self_assessment_is_retried_when_confirmations_exist
     assert any("不自行评级" in gap for gap in gaps)
 
 
-def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
+def test_narrative_batch_is_given_every_section_and_truth_fact() -> None:
     dossier = _dossier(confirmed=1, candidates=1, observations=3)
     dossier["verified_findings"][0].update(
         {
@@ -451,16 +461,17 @@ def test_sections_validated_for_truth_are_given_those_truth_facts() -> None:
     _report_writer_full_markdown(provider, dossier, "results", "zh-CN")
 
     prompts = [str(call[-1].get("content") or "") for call in provider.calls]
+    prompt = next(prompt for prompt in prompts if "全部叙述章节" in prompt)
     for section in ("执行摘要", "范围与授权", "测试方法与限制", "判定反馈", "修复建议汇总"):
-        prompt = next(prompt for prompt in prompts if f"只完成报告的“{section}”部分" in prompt)
-        assert "项目任务目标" in prompt
-        assert "确认发现数" in prompt
-        assert "PoC状态" in prompt
-        assert "执行时间线" in prompt
-        assert "硬性事实锁定" in prompt
+        assert section in prompt
+    assert "项目任务目标" in prompt
+    assert "确认发现数" in prompt
+    assert "PoC状态" in prompt
+    assert "执行时间线" in prompt
+    assert "硬性事实锁定" in prompt
 
 
-def test_only_the_contradictory_report_section_is_retried() -> None:
+def test_one_contradictory_narrative_retries_the_structured_batch() -> None:
     class _BadScopeOnceProvider(_BatchedSchemaProvider):
         def __init__(self) -> None:
             super().__init__()
@@ -469,14 +480,20 @@ def test_only_the_contradictory_report_section_is_retried() -> None:
         def chat(self, messages, temperature=0.1):  # noqa: ANN001
             prompt = str(messages[-1].get("content") or "")
             result = super().chat(messages, temperature=temperature)
-            if "只完成报告的“范围与授权”部分" in prompt and self.bad_scope_responses == 0:
+            if "全部叙述章节" in prompt and self.bad_scope_responses == 0:
                 self.bad_scope_responses += 1
+                facts = json.JSONDecoder().raw_decode(
+                    prompt.split("事实：\n", 1)[1].lstrip()
+                )[0]
+                bodies = {
+                    label: "这是由模型撰写的章节正文。"
+                    for label in facts
+                }
+                bodies["范围与授权"] = (
+                    "项目任务目标未提供。所提供背景信息中未包含已确认的漏洞结论。"
+                )
                 result.message["content"] = json.dumps(
-                    {
-                        "body": (
-                            "项目任务目标未提供。所提供背景信息中未包含已确认的漏洞结论。"
-                        )
-                    },
+                    {"bodies": bodies},
                     ensure_ascii=False,
                 )
             return result
@@ -497,7 +514,7 @@ def test_only_the_contradictory_report_section_is_retried() -> None:
     scope_prompts = [
         str(call[-1].get("content") or "")
         for call in provider.calls
-        if "只完成报告的“范围与授权”部分" in str(call[-1].get("content") or "")
+        if "全部叙述章节" in str(call[-1].get("content") or "")
     ]
     assert len(scope_prompts) == 2
     assert "上一轮输出不合格" in scope_prompts[1]
@@ -636,11 +653,11 @@ def test_large_report_is_composed_from_bounded_section_and_row_calls() -> None:
 
     assert "<!-- coverage: confirmed=3 candidate=12 -->" in markdown
     assert markdown.count("#### ") == 15
-    # five narrative sections, two confirmed batches, and three candidate
-    # batches.
+    # All narrative sections share one structured call, while findings remain
+    # bounded: two confirmed batches and three candidate batches.
     # Structured observations are projected from recorded facts without a
     # model round trip.
-    assert len(provider.calls) == 10
+    assert len(provider.calls) == 6
 
 
 def test_exhausted_section_is_retried_instead_of_aborting_the_report() -> None:

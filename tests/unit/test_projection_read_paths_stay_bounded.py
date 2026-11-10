@@ -191,8 +191,9 @@ def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
         "/engagements/eng-report-read-cache/report?language=en-US&view=latest"
     )
     assert fallback.status_code == 200, fallback.text
-    assert fallback.json()["response_language"] == "zh-CN"
-    assert fallback.json()["report_id"] == first.json()["report_id"]
+    assert fallback.json()["response_language"] == "en-US"
+    assert fallback.json()["report_id"] != first.json()["report_id"]
+    full_reads_after_fallback = store.full_event_reads
 
     store.append_event(
         "eng-report-read-cache",
@@ -205,7 +206,7 @@ def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
     )
     assert third.status_code == 200, third.text
     assert third.json()["report_id"] == first.json()["report_id"]
-    assert store.full_event_reads == full_reads_after_first
+    assert store.full_event_reads == full_reads_after_fallback
 
     second_draft = client.post(
         "/engagements/eng-report-read-cache/reports:draft",
@@ -219,7 +220,7 @@ def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
     assert refreshed.json()["report_id"] != first.json()["report_id"]
 
 
-def test_report_lifecycle_list_falls_back_to_the_available_language() -> None:
+def test_report_lifecycle_list_does_not_return_the_wrong_requested_language() -> None:
     engagement_id = "eng-report-language-fallback"
     store = CountingStore()
     store.create_engagement(
@@ -243,8 +244,7 @@ def test_report_lifecycle_list_falls_back_to_the_available_language() -> None:
 
     assert lifecycle.status_code == 200, lifecycle.text
     revisions = lifecycle.json()["revisions"]
-    assert [item["report_id"] for item in revisions] == [draft.json()["report_id"]]
-    assert revisions[0]["response_language"] == "zh-CN"
+    assert revisions == []
 
 
 def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:

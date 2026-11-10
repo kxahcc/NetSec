@@ -34,6 +34,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reconcile_host_terminal_outcome,
     validate_agent_decision_turn,
     _merge_tool_shortlist,
+    _merge_source_shortlist,
     _merge_observed_surface,
     _merge_successful_login_coverage,
     _merge_successful_transaction_coverage,
@@ -45,7 +46,6 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _contract_repair_correction,
     _append_coverage_closure_checkpoint,
     _append_coverage_lane_checkpoint,
-    _promote_evidence_backed_hypotheses,
     _append_exploration_switch_checkpoint,
     _surface_focus_from_turn,
     _input_unit_key,
@@ -94,6 +94,117 @@ def test_target_session_identity_cannot_change_mid_run() -> None:
     state.target = "http://target.test/"
     _bind_target_session_identity(state)
     assert state.budget["session_identity_fingerprint"] == original_fingerprint
+
+
+def test_claim_reference_cannot_bind_a_finding_to_the_target_review_obligation() -> None:
+    state = _state(
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_class": "target_review",
+                "claim_kind": "coverage",
+                "target": "http://target.test/",
+                "method": "GET",
+                "status": "testing",
+            },
+            "obligation:hypothesis:hyp-sqli": {
+                "id": "obligation:hypothesis:hyp-sqli",
+                "source_hypothesis_id": "hyp-sqli",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-proof"],
+            },
+        }
+    )
+    claim = {
+        "obligation_id": "obligation:objective:target_review",
+        "claim_kind": "finding",
+        "claim_class": "sqli",
+        "target": "http://target.test/item",
+        "method": "GET",
+        "parameter": "id",
+    }
+
+    assert _resolve_obligation_reference(
+        state,
+        claim["obligation_id"],
+        claim,
+    ) == ""
+
+
+def test_claim_batch_cannot_replace_ready_findings_with_a_coverage_claim() -> None:
+    state = _state(
+        obligations={
+            "obligation:hypothesis:hyp-sqli": {
+                "id": "obligation:hypothesis:hyp-sqli",
+                "source_hypothesis_id": "hyp-sqli",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-proof"],
+            },
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_class": "target_review",
+                "claim_kind": "coverage",
+                "target": "http://target.test/",
+                "method": "GET",
+                "status": "testing",
+            },
+        }
+    )
+
+    with pytest.raises(ValueError, match="submit_claims_cannot_preempt_ready_findings"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:objective:target_review",
+                        "claim_kind": "coverage",
+                        "claim_class": "target_review",
+                        "target": "http://target.test/",
+                        "evidence_ref": "ev-review",
+                    }
+                ],
+            },
+        )
+
+
+def test_target_unreachable_has_a_hard_settlement_model_call_cap() -> None:
+    calls: list[int] = []
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: calls.append(1) or {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=8,
+        max_settlement_turns=16,
+    )
+    state = _state(
+        budget={
+            "settlement_mode": True,
+            "target_unreachable": True,
+            "proof_budget_handoff_reason": "target_unreachable",
+            "settlement_model_calls_used": 4,
+            "settlement_model_call_limit": 4,
+        }
+    )
+
+    updated = HostTargetLoopState.model_validate(runner._agent_turn_node(state))
+
+    assert calls == []
+    assert updated.terminal_status == "budget_exhausted"
+    assert updated.budget["coverage_disposition"] == (
+        "partial_after_settlement_model_call_limit"
+    )
 
 
 def _sqli_proof_fact(target: str, evidence_ref: str) -> dict:
@@ -420,6 +531,8 @@ def test_transactional_mutation_requires_change_readback_and_verified_rollback()
                 "rollback_verified": True,
                 "readback_verified": True,
                 "change_verified": True,
+                "rollback_semantic_assertion_present": True,
+                "readback_semantic_assertion_present": True,
             },
         },
     )
@@ -553,153 +666,7 @@ def test_target_review_closes_only_when_the_coverage_frontier_is_clean() -> None
     assert review["resolved_by"] == "coverage_frontier_complete"
 
 
-def test_upload_evidence_automatically_opens_file_upload_obligation() -> None:
-    state = _state(obligations={})
-    promoted = _promote_evidence_backed_hypotheses(
-        state,
-        (
-            {
-                "tool_id": "curl_http_probe",
-                "status": "success",
-                "summary": "HTTP/1.1 200 OK\nuploaded successfully",
-                "request_arguments": {
-                    "url": "http://target.test/upload.php",
-                    "method": "POST",
-                    "multipart_file": {
-                        "name": "uploaded",
-                        "filename": "probe.php",
-                        "content_type": "application/x-php",
-                        "content": "<?php echo 'PROBE_OK'; ?>",
-                    },
-                },
-                "evidence_refs": ["ev-upload-write"],
-            },
-        ),
-    )
-
-    assert len(promoted) == 1
-    hypothesis = promoted[0]
-    assert hypothesis["claim_class"] == "file_upload"
-    assert state.hypotheses[0]["id"] == hypothesis["id"]
-    assert any(
-        row.get("source_hypothesis_id") == hypothesis["id"]
-        and row.get("claim_class") == "file_upload"
-        for row in state.obligations.values()
-    )
-
-
-def test_dom_source_and_sink_automatically_open_browser_xss_obligation() -> None:
-    state = _state(obligations={})
-    promoted = _promote_evidence_backed_hypotheses(
-        state,
-        (
-            {
-                "tool_id": "curl_http_probe",
-                "status": "success",
-                "summary": (
-                    "<script>var lang = document.location.href.substring(1);"
-                    "document.write(lang);</script>"
-                ),
-                "request_arguments": {
-                    "url": "http://target.test/page?default=English",
-                    "method": "GET",
-                },
-                "evidence_refs": ["ev-dom-source-sink"],
-            },
-        ),
-    )
-
-    assert len(promoted) == 1
-    assert promoted[0]["claim_class"] == "xss"
-    assert promoted[0]["parameter"] == "default"
-
-
-def test_typed_proof_signals_automatically_open_relevant_candidates() -> None:
-    state = _state(obligations={})
-    promoted = _promote_evidence_backed_hypotheses(
-        state,
-        (
-            {
-                "tool_id": "curl_http_probe",
-                "status": "success",
-                "summary": "HTTP/1.1 500 Error\nYou have an error in your SQL syntax",
-                "request_arguments": {
-                    "url": "http://target.test/item?id=1%27",
-                    "method": "GET",
-                },
-                "evidence_refs": ["ev-sql"],
-            },
-            {
-                "tool_id": "curl_http_probe",
-                "status": "success",
-                "summary": "uid=33(www-data) gid=33(www-data) groups=33(www-data)",
-                "request_arguments": {
-                    "url": "http://target.test/ping",
-                    "method": "POST",
-                    "body": "ip=127.0.0.1%3Bid&Submit=Submit",
-                },
-                "evidence_refs": ["ev-command"],
-            },
-            {
-                "tool_id": "curl_http_probe",
-                "status": "success",
-                "summary": "root:x:0:0:root:/root:/bin/bash",
-                "request_arguments": {
-                    "url": "http://target.test/read?page=../../etc/passwd",
-                    "method": "GET",
-                },
-                "evidence_refs": ["ev-file"],
-            },
-            {
-                "tool_id": "browser_verify",
-                "status": "success",
-                "summary": "browser command completed",
-                "request_arguments": {
-                    "url": "http://target.test/search?q=marker",
-                    "method": "GET",
-                },
-                "payload": {
-                    "execution_observed": True,
-                        "dialogs": [
-                            {
-                                "type": "alert",
-                                "message": "marker",
-                                "trigger": "action:1:click",
-                            }
-                        ],
-                    "session_readings": [
-                        {
-                            "name": "PHPSESSID",
-                            "session_like": True,
-                            "entropy_bits": 12.5,
-                            "unique_char_count": 3,
-                            "value_length": 8,
-                        }
-                    ],
-                },
-                "evidence_refs": ["ev-browser-execution"],
-            },
-        ),
-    )
-
-    by_class = {row["claim_class"]: row for row in promoted}
-    assert set(by_class) == {
-        "sqli",
-        "command_injection",
-        "path_traversal",
-        "xss",
-        "weak_session",
-    }
-    assert by_class["sqli"]["parameter"] == "id"
-    assert by_class["command_injection"]["parameter"] == "ip"
-    assert by_class["path_traversal"]["parameter"] == "page"
-    assert by_class["xss"]["parameter"] == "q"
-    assert by_class["weak_session"]["parameter"] == "PHPSESSID"
-    assert state.budget["last_evidence_promotion_turn"] == state.turn_index
-    assert "browser event" in " ".join(by_class["xss"]["evidence_criteria"])
-
-
-def test_static_source_files_become_exposure_not_sql_or_readback_evidence() -> None:
+def test_static_source_files_do_not_become_sql_or_readback_evidence() -> None:
     state = _state(obligations={})
     result = {
         "tool_id": "curl_http_probe",
@@ -715,11 +682,9 @@ def test_static_source_files_become_exposure_not_sql_or_readback_evidence() -> N
         "evidence_refs": ["ev-static-source"],
     }
 
-    promoted = _promote_evidence_backed_hypotheses(state, (result,))
     _record_typed_evidence_facts(state, (result,))
 
-    assert [row["claim_class"] for row in promoted] == ["exposed_config"]
-    assert [row["claim_class"] for row in state.hypotheses] == ["exposed_config"]
+    assert state.hypotheses == []
     assert not any(
         row.get("kind") in {"sql_error_signal", "file_readback"}
         for row in state.evidence_facts
@@ -745,81 +710,6 @@ def test_claim_report_fields_are_compact_before_durable_storage() -> None:
     assert len(fields["poc"]) <= 1_400
     assert len(fields["repro"]) <= 1_400
     assert len(fields["remediation"]) <= 800
-
-
-def test_promoter_merges_new_evidence_without_duplicating_a_semantic_candidate() -> None:
-    state = _state(
-        turn_index=7,
-        hypotheses=[
-            {
-                "id": "existing-sqli",
-                "claim": "SQL input may alter the query",
-                "claim_class": "sqli",
-                "target": "http://target.test/item?id=1",
-                "method": "GET",
-                "parameter": "id",
-                "status": "testing",
-                "evidence_refs": ["ev-first"],
-            }
-        ],
-    )
-    promoted = _promote_evidence_backed_hypotheses(
-        state,
-        (
-            {
-                "tool_id": "curl_http_probe",
-                "status": "success",
-                "summary": "SQL syntax error from MariaDB",
-                "request_arguments": {
-                    "url": "http://target.test/item?id=1%27",
-                    "method": "GET",
-                },
-                "evidence_refs": ["ev-second"],
-            },
-        ),
-    )
-
-    assert promoted == []
-    assert len(state.hypotheses) == 1
-    assert state.hypotheses[0]["evidence_refs"] == ["ev-first", "ev-second"]
-    assert state.hypotheses[0]["last_evidence_turn"] == 7
-    assert state.memory[-1]["evidence_merged_count"] == 1
-
-
-def test_promoter_preserves_late_evidence_without_reopening_a_terminal_verdict() -> None:
-    state = _state(
-        hypotheses=[
-            {
-                "id": "refuted-sqli",
-                "claim": "SQL input may alter the query",
-                "claim_class": "sqli",
-                "target": "http://target.test/item?id=1",
-                "method": "GET",
-                "parameter": "id",
-                "status": "refuted",
-                "evidence_refs": ["ev-first"],
-            }
-        ]
-    )
-    promoted = _promote_evidence_backed_hypotheses(
-        state,
-        (
-            {
-                "tool_id": "curl_http_probe",
-                "status": "success",
-                "summary": "SQL syntax error from MariaDB",
-                "request_arguments": {
-                    "url": "http://target.test/item?id=1%27",
-                    "method": "GET",
-                },
-                "evidence_refs": ["ev-late"],
-            },
-        ),
-    )
-
-    assert promoted == []
-    assert state.hypotheses[0]["status"] == "refuted"
-    assert state.hypotheses[0]["post_terminal_evidence_refs"] == ["ev-late"]
 
 
 def test_execute_tools_label_with_only_a_hypothesis_payload_becomes_record_state() -> None:
@@ -1300,6 +1190,9 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
                     "change_verified": True,
                     "readback_verified": True,
                     "rollback_verified": True,
+                        "post_change_readback_verified": True,
+                        "rollback_semantic_assertion_present": True,
+                        "readback_semantic_assertion_present": True,
                 },
                 "evidence_refs": ["ev-upload-transaction"],
             },
@@ -1357,6 +1250,7 @@ def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> N
                     **result["payload"],
                     "post_change_readback_verified": True,
                     "rollback_semantic_assertion_present": True,
+                    "readback_semantic_assertion_present": True,
                 },
             },
         ),
@@ -1366,40 +1260,48 @@ def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> N
     }
 
 
-def test_tokenless_password_state_change_automatically_opens_csrf_obligation() -> None:
-    state = _state(obligations={})
-    promoted = _promote_evidence_backed_hypotheses(
-        state,
-        (
-            {
-                "tool_id": "http_state_change_workflow",
-                "status": "success",
-                "summary": "change and rollback verified",
-                "request_arguments": {
-                    "change": {
-                        "url": "http://target.test/password",
-                        "method": "POST",
-                        "body": "password_new=probe&password_conf=probe",
-                    },
-                    "rollback": {
-                        "url": "http://target.test/password",
-                        "method": "POST",
-                        "body": "password_new=original&password_conf=original",
-                    },
+def test_failed_upload_cleanup_keeps_exploit_proof_and_separate_cleanup_debt() -> None:
+    url = "http://target.test/upload.php"
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "failed",
+        "summary": "upload marker was executed; cleanup could not be verified",
+        "request_arguments": {
+            "change": {
+                "url": url,
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "marker.php",
+                    "content": "<?php echo 'CHAIN_MARKER'; ?>",
                 },
-                "payload": {
-                    "change_verified": True,
-                    "rollback_verified": True,
-                    "readback_verified": True,
-                },
-                "evidence_refs": ["ev-csrf-state-change"],
             },
-        ),
-    )
+            "rollback": {
+                "url": "http://target.test/uploads/marker.php",
+                "method": "DELETE",
+            },
+        },
+        "payload": {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "readback_verified": False,
+            "rollback_verified": False,
+            "rollback_semantic_assertion_present": False,
+            "readback_semantic_assertion_present": False,
+        },
+        "evidence_refs": ["ev-upload-proof", "ev-cleanup-failed"],
+    }
+    state = _state(obligations={})
 
-    assert len(promoted) == 1
-    assert promoted[0]["claim_class"] == "csrf"
-    assert promoted[0]["target"] == "http://target.test/password"
+    _record_typed_evidence_facts(state, (result,))
+    _record_durable_mutation_outcome(state, result)
+
+    fact_kinds = {row["kind"] for row in state.evidence_facts}
+    assert {"upload_acceptance", "upload_readback"} <= fact_kinds
+    assert "upload_cleanup_verified" not in fact_kinds
+    assert state.hypotheses == []
+    assert state.durable_mutations[-1]["cleanup_status"] == "unresolved"
+    assert state.durable_mutations[-1]["change_verified"] is True
 
 
 def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() -> None:
@@ -1425,20 +1327,16 @@ def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() ->
             "readback_verified": True,
             "rollback_verified": True,
             "rollback_semantic_assertion_present": True,
+            "readback_semantic_assertion_present": True,
         },
         "evidence_refs": ["ev-csrf-transaction"],
     }
     state = _state(obligations={})
 
     _record_typed_evidence_facts(state, (result,))
-    promoted = _promote_evidence_backed_hypotheses(state, (result,))
 
     assert any(row["kind"] == "csrf_state_change" for row in state.evidence_facts)
-    assert any(row["claim_class"] == "csrf" for row in promoted)
-    assert any(
-        row["claim_class"] == "csrf" and row["target"] == url
-        for row in state.hypotheses
-    )
+    assert state.hypotheses == []
 
 
 def test_csrf_claim_requires_the_transaction_lane_evidence() -> None:
@@ -1507,6 +1405,8 @@ def test_xss_claim_requires_browser_execution_not_reflection() -> None:
         "obligation_id": "obligation:xss",
         "claim_class": "xss",
         "target": "http://target.test/search",
+        "method": "GET",
+        "parameter": "q",
         "evidence_refs": ["ev-reflection"],
     }
 
@@ -1631,6 +1531,121 @@ def test_claim_without_id_binds_to_the_single_ready_obligation() -> None:
     )
 
 
+def test_claim_without_an_existing_obligation_materializes_one() -> None:
+    state = _state(obligations={})
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "claim_id": "claim-auto-materialize",
+                    "claim": "The generated endpoint returns attacker-controlled content.",
+                    "claim_class": "content_spoofing",
+                    "target": "http://target.test/generated",
+                    "method": "GET",
+                    "evidence_refs": ["ev-generated"],
+                    "report_fields": {
+                        "title": "Generated endpoint content spoofing",
+                        "description": "The generated endpoint returned the attacker marker.",
+                        "risk_level": "medium",
+                        "impact": "The response can be influenced by an attacker.",
+                        "poc": "GET /generated with the marker.",
+                        "remediation": "Validate and encode generated content.",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    obligation_id = updated.claim_submissions[0]["obligation_id"]
+    assert obligation_id in updated.obligations
+    assert updated.obligations[obligation_id]["claim_class"] == "content_spoofing"
+    assert updated.obligations[obligation_id]["target"] == "http://target.test/generated"
+
+
+def test_duplicate_claims_in_one_batch_are_merged_not_repaired() -> None:
+    state = _state(
+        obligations={
+            "obligation:duplicate": {
+                "id": "obligation:duplicate",
+                "claim_class": "target_specific_abuse",
+                "claim_kind": "testing",
+                "target": "http://target.test/input",
+                "status": "testing",
+            }
+        }
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:duplicate",
+                    "evidence_refs": ["ev-one"],
+                },
+                {
+                    "obligation_id": "obligation:duplicate",
+                    "evidence_refs": ["ev-two"],
+                },
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert len(updated.claim_submissions) == 1
+    assert updated.claim_submissions[0]["evidence_refs"] == ["ev-one", "ev-two"]
+    assert any(
+        row.get("kind") == "duplicate_claim_submission_merged"
+        for row in updated.memory
+    )
+
+
+def test_refutation_claim_accepts_target_bound_control_evidence() -> None:
+    state = _state(
+        obligations={
+            "obligation:refute-xss": {
+                "id": "obligation:refute-xss",
+                "claim_class": "xss",
+                "claim_kind": "testing",
+                "claim": "The reflected value is not executable in a browser.",
+                "target": "http://target.test/search",
+                "method": "GET",
+                "parameter": "q",
+                "status": "testing",
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "target": "http://target.test/search",
+                "evidence_refs": ["ev-control"],
+            }
+        ],
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:refute-xss",
+                    "claim_goal": "refute",
+                    "evidence_refs": ["ev-control"],
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.claim_submissions[0]["claim_goal"] == "refute"
+
+
 def test_semantically_duplicate_claim_is_merged_without_another_judge() -> None:
     state = _state(
         obligations={
@@ -1682,7 +1697,7 @@ def test_semantically_duplicate_claim_is_merged_without_another_judge() -> None:
     assert any(row.get("kind") == "duplicate_claim_merged" for row in updated.memory)
 
 
-def test_upload_claim_requires_acceptance_readback_and_cleanup() -> None:
+def test_upload_claim_requires_acceptance_and_independent_readback() -> None:
     state = _state(
         evidence_facts=[
             {
@@ -1695,6 +1710,8 @@ def test_upload_claim_requires_acceptance_readback_and_cleanup() -> None:
             "obligation:upload": {
                 "id": "obligation:upload",
                 "claim_class": "file_upload",
+                "class": "file_upload",
+                "claim_kind": "finding",
                 "target": "http://target.test/upload",
                 "method": "POST",
                 "parameter": "file",
@@ -1706,10 +1723,20 @@ def test_upload_claim_requires_acceptance_readback_and_cleanup() -> None:
         "obligation_id": "obligation:upload",
         "claim_class": "file_upload",
         "target": "http://target.test/upload",
+        "method": "POST",
+        "parameter": "file",
         "evidence_refs": ["ev-upload"],
+        "report_fields": {
+            "title": "File upload execution",
+            "description": "The target accepted and independently served an attacker file.",
+            "risk_level": "high",
+            "impact": "The uploaded server-side file was available for execution.",
+            "poc": "POST a marker file and GET its returned location.",
+            "remediation": "Reject executable uploads and serve user content outside the web root.",
+        },
     }
 
-    with pytest.raises(ValueError, match="file_upload_requires_acceptance_readback"):
+    with pytest.raises(ValueError, match="file_upload_requires_acceptance"):
         validate_agent_decision_turn(
             state,
             {"decision": "submit_claims", "claim_submissions": [claim]},
@@ -1722,11 +1749,6 @@ def test_upload_claim_requires_acceptance_readback_and_cleanup() -> None:
                 "target": "http://target.test/upload",
                 "evidence_refs": ["ev-upload"],
             },
-            {
-                "kind": "upload_cleanup_verified",
-                "target": "http://target.test/upload",
-                "evidence_refs": ["ev-upload"],
-            },
         )
     )
     updated, condition = validate_agent_decision_turn(
@@ -1736,6 +1758,10 @@ def test_upload_claim_requires_acceptance_readback_and_cleanup() -> None:
 
     assert condition == "submit_claims"
     assert updated.claim_submissions[0]["obligation_id"] == "obligation:upload"
+    assert not any(
+        row.get("kind") == "upload_cleanup_verified"
+        for row in updated.evidence_facts
+    )
 
 
 def test_local_shell_multipart_is_recorded_but_requires_structured_verification() -> None:
@@ -1792,6 +1818,8 @@ def test_verified_cleanup_removes_disposable_endpoint_from_coverage_debt() -> No
                 "change_verified": True,
                 "readback_verified": True,
                 "rollback_verified": True,
+                    "rollback_semantic_assertion_present": True,
+                    "readback_semantic_assertion_present": True,
             },
         },
     )
@@ -2983,7 +3011,8 @@ def test_blocked_surface_review_remains_incomplete_coverage() -> None:
     )
     reading = settlement_reading(state)
     assert reading["complete"] is False
-    assert reading["counts"]["unresolved_surface_reviews"] == 1
+    assert reading["counts"]["endpoint_visit"] == 1
+    assert reading["canonical_coverage"]["endpoint_visit_debt_count"] == 1
 
 
 def test_surface_review_without_observed_basis_does_not_close_the_endpoint() -> None:
@@ -4300,7 +4329,7 @@ def test_settlement_cannot_create_first_time_narrowing() -> None:
         )
 
 
-def test_settlement_cannot_create_first_time_surface_or_mechanism_records() -> None:
+def test_settlement_can_review_an_already_visited_surface_but_cannot_invent_input_review() -> None:
     unit = {
         "endpoint": "http://target.test/search",
         "method": "GET",
@@ -4314,23 +4343,23 @@ def test_settlement_cannot_create_first_time_surface_or_mechanism_records() -> N
         visited_endpoints=[unit["endpoint"]],
     )
 
-    with pytest.raises(ValueError, match="settlement_surface_review_requires_prior_observation"):
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "record_state",
-                "surface_review_records": [
-                    {
-                        "endpoint": unit["endpoint"],
-                        "method": "GET",
-                        "disposition": "tested",
-                        "basis": ["the page was fetched"],
-                        "evidence_refs": ["ev-page"],
-                        "reason": "This judgment was never persisted before settlement.",
-                    }
-                ],
-            },
-        )
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": unit["endpoint"],
+                    "method": "GET",
+                    "disposition": "tested",
+                    "basis": ["the page was fetched"],
+                    "evidence_refs": ["ev-page"],
+                    "reason": "The earlier observation was reviewed before settlement.",
+                }
+            ],
+        },
+    )
+    assert updated.surface_review_records[0]["endpoint"] == unit["endpoint"]
 
     with pytest.raises(ValueError, match="settlement_applicability_requires_prior_review"):
         validate_agent_decision_turn(
@@ -6000,6 +6029,37 @@ def test_host_loop_executes_and_attributes_skill_knowledge_and_mcp_sources() -> 
     }
 
 
+def test_skill_discovery_survives_transcript_compaction_and_is_visible_in_context() -> None:
+    state = _state()
+    _merge_source_shortlist(
+        state,
+        {
+            "tool_id": "skill_search",
+            "status": "completed",
+            "payload": {
+                "query": "stateful Web proof",
+                "results": [
+                    {
+                        "name": "stateful-web-proof",
+                        "summary": "Use bounded change, readback and restore.",
+                        "score": 42,
+                        "tags": ["web", "transaction"],
+                    }
+                ],
+            },
+        },
+    )
+
+    context = json.loads(
+        HostTargetPromptAssembler()(state).context_message["content"]
+    )
+
+    assert state.source_shortlist[0]["name"] == "stateful-web-proof"
+    assert state.source_shortlist[0]["loaded"] is False
+    assert context["source_shortlist"][0]["name"] == "stateful-web-proof"
+    assert context["source_shortlist"][0]["loaded"] is False
+
+
 def test_judge_evidence_shape_is_preserved_on_the_obligation_ledger() -> None:
     turns = iter(
         (
@@ -6009,6 +6069,14 @@ def test_judge_evidence_shape_is_preserved_on_the_obligation_ledger() -> None:
                     {
                         "obligation_id": "obligation:custom",
                         "evidence_refs": ["ev-readback"],
+                        "report_fields": {
+                            "title": "Target-specific abuse",
+                            "description": "The target returned the exact readback marker.",
+                            "risk_level": "medium",
+                            "impact": "The caller can read the target-controlled marker.",
+                            "poc": "Request the bound target and compare the marker.",
+                            "remediation": "Remove the unsafe target-specific behavior.",
+                        },
                     }
                 ],
             },

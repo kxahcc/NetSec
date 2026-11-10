@@ -300,6 +300,19 @@ def build_host_target_session_projection(
         if effective_loop_state is not None
         else {"complete": False, "debt_count": 0, "counts": {}}
     )
+    canonical = (
+        settlement.get("canonical_coverage")
+        if isinstance(settlement.get("canonical_coverage"), Mapping)
+        else {}
+    )
+    if canonical:
+        input_point_count = int(canonical.get("input_point_count") or 0)
+        discovered_endpoint_count = int(
+            canonical.get("endpoint_discovered_count") or 0
+        )
+        visited_endpoint_count = int(
+            canonical.get("endpoint_visited_count") or 0
+        )
     return HostTargetSessionProjection(
         engagement_id=engagement_id,
         host_run_id=run_id,
@@ -312,26 +325,36 @@ def build_host_target_session_projection(
         accepted_finding_count=len(accepted),
         open_obligation_count=len(open_obligations),
         input_point_count=input_point_count,
-        unreviewed_input_unit_count=int(
-            coverage.get("unreviewed_unit_count") or 0
+        unreviewed_input_unit_count=(
+            int(canonical.get("input_review_debt_count") or 0)
+            if canonical
+            else int(coverage.get("unreviewed_unit_count") or 0)
         ),
         discovered_endpoint_count=discovered_endpoint_count,
         visited_endpoint_count=visited_endpoint_count,
-        unvisited_endpoint_count=int(
-            coverage.get("unvisited_endpoint_count")
-            or max(0, discovered_endpoint_count - visited_endpoint_count)
+        unvisited_endpoint_count=(
+            int(canonical.get("endpoint_unvisited_count") or 0)
+            if canonical
+            else int(
+                coverage.get("unvisited_endpoint_count")
+                or max(0, discovered_endpoint_count - visited_endpoint_count)
+            )
         ),
-        unresolved_coverage_requirement_count=int(
-            settlement["counts"].get("unresolved_coverage_requirements") or 0
+        unresolved_coverage_requirement_count=(
+            int(canonical.get("mechanism_debt_count") or 0)
+            if canonical
+            else int(settlement["counts"].get("mechanism") or 0)
         ),
-        unresolved_surface_review_count=int(
-            settlement["counts"].get("unresolved_surface_reviews") or 0
+        unresolved_surface_review_count=(
+            int(canonical.get("surface_review_debt_count") or 0)
+            if canonical
+            else int(settlement["counts"].get("surface_review") or 0)
         ),
-        uncovered_candidate_input_count=int(
-            settlement["counts"].get("uncovered_candidate_inputs") or 0
-        ),
-        unresolved_durable_mutation_count=int(
-            settlement["counts"].get("unresolved_durable_mutations") or 0
+        uncovered_candidate_input_count=0,
+        unresolved_durable_mutation_count=(
+            int(canonical.get("mutation_debt_count") or 0)
+            if canonical
+            else int(settlement["counts"].get("mutation") or 0)
         ),
         settlement_complete=bool(settlement["complete"]),
         settlement_debt_count=int(settlement["debt_count"]),

@@ -61,21 +61,23 @@ export function useHostRecoveryActions({
       return;
     }
     setHostRunRecovery(null);
-    setHostTargetLoopState(null);
     setRecoveryNotice(L("generated.loadingRecoveryStateFor", { value1: runId }));
     const [payload, targetLoopPayload] = await Promise.all([
       safe(api.hostRunRecovery(engagementId, runId) as Promise<{ recovery: HostRunRecoveryResponse }>),
       safe(api.hostTargetLoopState(engagementId, runId) as Promise<HostTargetLoopStateResponse>),
     ]);
+    if (targetLoopPayload) {
+      // Recovery details and the canonical target-loop state are independent
+      // projections. A slow/broken recovery endpoint must not erase coverage
+      // facts that were fetched successfully.
+      setHostTargetLoopState(targetLoopPayload);
+    }
     if (!payload?.recovery) {
       setHostRunRecovery(null);
       setRecoveryNotice(L("generated.recoveryStateIsNotAvailableFor", { value1: runId }));
       return;
     }
     setHostRunRecovery(payload.recovery);
-    if (targetLoopPayload) {
-      setHostTargetLoopState(targetLoopPayload);
-    }
     setRecoveryNotice(
       payload.recovery.session_available
         ? L("generated.recoveryLoadedFor", { value1: runId })

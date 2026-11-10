@@ -124,7 +124,7 @@ _LOW_VALUE_SEGMENTS = frozenset(
 )
 
 _EVIDENCE_SHAPES = {
-    "file_upload": "accepted write + independent readback/execution + verified restoration",
+    "file_upload": "accepted write + independent readback/execution; cleanup is tracked as separate operational debt",
     "xss": "control/payload differential plus browser execution for client-side sinks",
     "path_traversal": "control selector versus traversal selector with file-content readback",
     "open_redirect": "control destination versus external destination response behavior",

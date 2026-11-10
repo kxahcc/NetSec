@@ -548,3 +548,27 @@ def test_host_event_payload_is_bounded_and_hides_internal_read_receipts() -> Non
     assert "read_receipts" not in payload["budget"]
     assert "payload" not in payload["recent_results"][0]
     assert len(payload["recent_results"][0]["request_arguments_preview"]) <= 600
+
+
+def test_host_event_freezes_the_canonical_report_snapshot() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-snapshot",
+        host_run_id="host-snapshot",
+        target="http://target.test/",
+        turn_index=3,
+        budget={"tool_calls_used": 2, "target_unreachable": False},
+    )
+
+    payload = host_target_event_payload(
+        state,
+        node_id="finish",
+        include_state=False,
+    )
+
+    snapshot = payload["report_snapshot"]
+    assert snapshot["schema_version"] == "netsec.host_report_snapshot/1"
+    assert snapshot["host_run_id"] == "host-snapshot"
+    assert snapshot["findings"] == []
+    assert snapshot["counts"]["confirmed_finding_count"] == 0
+    assert snapshot["counts"]["finding_count"] == 0
+    assert snapshot["usage"]["turn_index"] == 3

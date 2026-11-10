@@ -10,6 +10,7 @@ be reported explicitly.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -142,6 +143,35 @@ def test_evidence_backed_surface_review_resolves_an_unprobed_endpoint() -> None:
     assert [canonical_endpoint(item) for item in coverage["unresolved"]] == [
         "http://app.test:8080/"
     ]
+
+
+def test_host_tool_batch_preview_counts_as_a_real_request() -> None:
+    assessment = _assessment(observed_paths=("/vulnerabilities/sqli/", "/a/"))
+    events = (
+        SimpleNamespace(
+            event_type="host.tool_batch.completed",
+            payload={
+                "recent_results": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "status": "completed",
+                        "request_arguments_preview": json.dumps(
+                            {
+                                "url": "http://app.test:8080/vulnerabilities/sqli/?id=1"
+                            }
+                        ),
+                    }
+                ]
+            },
+        ),
+    )
+
+    coverage = build_endpoint_coverage(assessment, events=events)
+
+    assert coverage["probed_count"] == 1
+    assert "http://app.test:8080/vulnerabilities/sqli" not in {
+        canonical_endpoint(item) for item in coverage["unprobed"]
+    }
 
 
 def test_tool_output_links_are_discovered_endpoints() -> None:

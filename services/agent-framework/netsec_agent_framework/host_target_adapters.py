@@ -10,13 +10,13 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol, TypedDict
 
 from agent.core.tool_call import parse_tool_arguments_lenient
 
 from .checkpoints import durable_checkpointer
 from .execution_core import LangGraphExecutionCore
+from .sdk_tool_execution import execute_call_batch_with_tool_node
 from .host_target_loop import (
     _MAX_TOOL_CALLS_PER_TURN,
     HostTargetLoopState,
@@ -175,42 +175,44 @@ class HostToolGatewayAdapter:
             and all(self.parallel_safe(call) for _index, call in normalized_calls)
         ):
             executable_calls, duplicate_of = self._dedupe_batch_reads(normalized_calls)
-            with ThreadPoolExecutor(
-                max_workers=min(self.max_workers, max(1, len(executable_calls))),
-                thread_name_prefix="host-target-tools",
-            ) as pool:
-                futures = [
-                    pool.submit(
-                        self._execute_or_reuse,
+            outcomes, _paired_tool_call_ids = execute_call_batch_with_tool_node(
+                tuple(
+                    lambda index=index, call=call: self._execute_or_reuse(
                         call,
                         index,
                         state,
                     )
                     for index, call in executable_calls
-                ]
-                collected: list[tuple[int, dict[str, Any]]] = []
-                for (index, _call), future in zip(executable_calls, futures):
-                    try:
-                        collected.append((index, future.result()))
-                    except ExecutionCancelledError:
-                        break
-                by_index = {index: result for index, result in collected}
-                for duplicate_index, primary_index in duplicate_of.items():
-                    primary = by_index.get(primary_index)
-                    if primary is None:
-                        continue
-                    call = next(
-                        item
-                        for idx, item in normalized_calls
-                        if idx == duplicate_index
+                ),
+                max_concurrency=min(
+                    self.max_workers,
+                    max(1, len(executable_calls)),
+                ),
+            )
+            collected = []
+            for (index, _call), outcome in zip(executable_calls, outcomes):
+                if isinstance(outcome, ExecutionCancelledError):
+                    raise outcome
+                if isinstance(outcome, Exception):
+                    raise outcome
+                collected.append((index, outcome))
+            by_index = {index: result for index, result in collected}
+            for duplicate_index, primary_index in duplicate_of.items():
+                primary = by_index.get(primary_index)
+                if primary is None:
+                    continue
+                call = next(
+                    item
+                    for idx, item in normalized_calls
+                    if idx == duplicate_index
+                )
+                collected.append(
+                    (
+                        duplicate_index,
+                        self._reuse_batch_result(primary, call, duplicate_index),
                     )
-                    collected.append(
-                        (
-                            duplicate_index,
-                            self._reuse_batch_result(primary, call, duplicate_index),
-                        )
-                    )
-                results = collected
+                )
+            results = collected
         else:
             collected: list[tuple[int, dict[str, Any]]] = []
             batch_seen: dict[str, tuple[int, dict[str, Any]]] = {}

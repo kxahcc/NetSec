@@ -357,6 +357,49 @@ def _merge_host_validation_findings(
     return tuple(ordered)
 
 
+def _canonical_domain_finding_rows(
+    rows: Iterable[Mapping[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    """Project canonical ledger findings into the report row contract."""
+
+    projected: list[dict[str, Any]] = []
+    for finding in rows:
+        finding_id = str(finding.get("finding_id") or "").strip()
+        title = str(finding.get("title") or "").strip()
+        target = str(finding.get("target") or "").strip()
+        if not finding_id or not title or not target:
+            continue
+        evidence_refs = _clean_evidence_ids(finding.get("evidence_refs"))
+        projected.append(
+            {
+                "finding_id": finding_id,
+                "candidate_ref": finding_id,
+                "ledger_claim_id": str(finding.get("hypothesis_id") or ""),
+                "ledger_status": LEDGER_STATUS_ACCEPTED,
+                "ledger_claim_kind": LEDGER_KIND_FINDING,
+                "status": "confirmed",
+                "channel": "l5_impact",
+                "proof_refs": [f"l5_impact:{finding_id}"],
+                "category": str(finding.get("claim_class") or ""),
+                "target": target,
+                "method": str(finding.get("method") or "GET"),
+                "param": str(finding.get("parameter") or ""),
+                "title": title,
+                "description": str(finding.get("description") or ""),
+                "risk_level": str(finding.get("risk_level") or ""),
+                "cwe": str(finding.get("cwe") or ""),
+                "cvss": str(finding.get("cvss") or ""),
+                "impact": str(finding.get("impact") or ""),
+                "poc": str(finding.get("poc") or ""),
+                "repro": str(finding.get("repro") or ""),
+                "remediation": str(finding.get("remediation") or ""),
+                "evidence_refs": list(evidence_refs),
+                "evidence_ids": list(evidence_refs),
+            }
+        )
+    return tuple(projected)
+
+
 def _dedupe_host_validation_findings(
     rows: tuple[dict[str, Any], ...],
 ) -> tuple[dict[str, Any], ...]:
@@ -473,6 +516,7 @@ def _latest_host_obligation_rows(
 ) -> tuple[Mapping[str, Any], tuple[Mapping[str, Any], ...]]:
     """The newest durable Host workboard carried by the event stream."""
 
+    fallback: tuple[Mapping[str, Any], tuple[Mapping[str, Any], ...]] | None = None
     for event in reversed(events):
         if isinstance(event, Mapping):
             event_type = str(event.get("event_type") or "")
@@ -497,9 +541,14 @@ def _latest_host_obligation_rows(
             )
         else:
             rows = ()
-        if rows:
-            return payload, rows
-    return {}, ()
+        if not rows:
+            continue
+        candidate = (payload, rows)
+        if fallback is None:
+            fallback = candidate
+        if isinstance(payload.get("report_snapshot"), Mapping):
+            return candidate
+    return fallback or ({}, ())
 
 
 def _model_report_fields(value: Any) -> dict[str, Any]:
@@ -682,7 +731,82 @@ def _writer_coverage_readings(
             if isinstance(host_payload.get("domain_ledger"), Mapping)
             else {}
         )
-        if domain_ledger:
+        report_snapshot = (
+            host_payload.get("report_snapshot")
+            if isinstance(host_payload.get("report_snapshot"), Mapping)
+            else {}
+        )
+        if report_snapshot:
+            # The Host checkpoint froze the canonical ledger once.  Reports may
+            # not re-count workspace, Judgement, or legacy producer rows next
+            # to this snapshot; every security reading below comes from the
+            # same finding collection.
+            snapshot_counts = (
+                report_snapshot.get("counts")
+                if isinstance(report_snapshot.get("counts"), Mapping)
+                else {}
+            )
+            readings["host_report_snapshot"] = dict(report_snapshot)
+            readings["host_settlement_debt_count"] = int(
+                snapshot_counts.get("coverage_debt_count") or 0
+            )
+            readings["host_settlement_complete"] = bool(
+                snapshot_counts.get("coverage_complete")
+            )
+            for key in (
+                "surface_fact_count",
+                "mechanism_hypothesis_count",
+                "proof_attempt_count",
+                "evidence_count",
+                "verdict_count",
+                "finding_count",
+                "input_point_count",
+                "endpoint_discovered_count",
+                "endpoint_visited_count",
+                "endpoint_unvisited_count",
+                "mechanism_debt_count",
+                "surface_review_debt_count",
+                "input_review_debt_count",
+                "visited_endpoint_review_debt_count",
+                "endpoint_visit_debt_count",
+                "proof_debt_count",
+                "mutation_debt_count",
+                "finding_contract_debt_count",
+                "accepted_verdict_count",
+                "accepted_verdict_without_finding_count",
+                "finding_without_accepted_verdict_count",
+            ):
+                if key in snapshot_counts:
+                    readings[f"domain_{key}"] = int(snapshot_counts.get(key) or 0)
+            readings["domain_coverage_debt_count"] = int(
+                snapshot_counts.get("coverage_debt_count") or 0
+            )
+            readings["domain_coverage_debt_by_kind"] = dict(
+                snapshot_counts.get("coverage_debt_by_kind") or {}
+            )
+            readings["domain_coverage_debt"] = tuple(
+                dict(row)
+                for row in report_snapshot.get("coverage_debt") or ()
+                if isinstance(row, Mapping)
+            )
+            readings["domain_findings"] = tuple(
+                dict(row)
+                for row in report_snapshot.get("findings") or ()
+                if isinstance(row, Mapping)
+            )
+            readings["domain_verdicts"] = tuple(
+                dict(row)
+                for row in report_snapshot.get("verdicts") or ()
+                if isinstance(row, Mapping)
+            )
+        if domain_ledger and not report_snapshot:
+            canonical_debt_count = int(
+                domain_ledger.get("coverage_debt_count") or 0
+            )
+            readings["host_settlement_debt_count"] = canonical_debt_count
+            readings["host_settlement_complete"] = bool(
+                domain_ledger.get("coverage_complete")
+            )
             readings["domain_surface_fact_count"] = int(
                 domain_ledger.get("surface_fact_count") or 0
             )
@@ -703,6 +827,38 @@ def _writer_coverage_readings(
             )
             readings["domain_coverage_debt_count"] = int(
                 domain_ledger.get("coverage_debt_count") or 0
+            )
+            for key in (
+                "input_point_count",
+                "endpoint_discovered_count",
+                "endpoint_visited_count",
+                "endpoint_unvisited_count",
+                "mechanism_debt_count",
+                "surface_review_debt_count",
+                "input_review_debt_count",
+                "visited_endpoint_review_debt_count",
+                "endpoint_visit_debt_count",
+                "proof_debt_count",
+                "mutation_debt_count",
+                "finding_contract_debt_count",
+                "accepted_verdict_count",
+                "accepted_verdict_without_finding_count",
+                "finding_without_accepted_verdict_count",
+            ):
+                if key in domain_ledger:
+                    readings[f"domain_{key}"] = int(domain_ledger.get(key) or 0)
+            readings["domain_coverage_debt_by_kind"] = dict(
+                domain_ledger.get("coverage_debt_by_kind") or {}
+            )
+            readings["domain_coverage_debt"] = tuple(
+                dict(row)
+                for row in host_payload.get("coverage_debt") or ()
+                if isinstance(row, Mapping)
+            )
+            readings["domain_findings"] = tuple(
+                dict(row)
+                for row in host_payload.get("domain_findings") or ()
+                if isinstance(row, Mapping)
             )
     if not readings.get("host_target_terminal_status"):
         # A failed persistent target loop does not emit host.session.finished:
@@ -1028,6 +1184,15 @@ def build_engagement_report(
         _ledger_summary_for_coverage.get("accepted_claims_by_class"),
         _ledger_summary_for_coverage.get("claims_by_class"),
     )
+    _host_coverage_readings = _writer_coverage_readings(
+        ledger=None,
+        events=tuple(
+            event.model_dump(mode="json")
+            if hasattr(event, "model_dump")
+            else dict(event)
+            for event in events
+        ),
+    )
     # Applicability judging: the model's own class judgements
     # for these units, with the floor only as a safety net for units nobody
     # reviewed.  The four readings below say whether the model is really in the
@@ -1059,11 +1224,28 @@ def build_engagement_report(
     # rows and the Host validation rows the evidence pipeline accepted.  There
     # is deliberately no pattern-table path here -- a table that can confirm on
     # its own is how an index page became "confirmed blind SQL injection" in r11.
+    canonical_host_snapshot = _host_coverage_readings.get(
+        "host_report_snapshot"
+    )
+    canonical_host_authority = isinstance(canonical_host_snapshot, Mapping)
     if workspace_only:
         host_validation_findings = tuple(workspace_validation_findings)
+    elif canonical_host_authority:
+        host_validation_findings = _canonical_domain_finding_rows(
+            canonical_host_snapshot.get("findings") or ()
+        )
+    elif _host_coverage_readings.get("domain_findings"):
+        host_validation_findings = _canonical_domain_finding_rows(
+            _host_coverage_readings.get("domain_findings") or ()
+        )
     else:
         host_validation_findings = _host_validation_findings(events)
-    if workspace_validation_findings and not workspace_only:
+    if (
+        workspace_validation_findings
+        and not workspace_only
+        and not canonical_host_authority
+        and not _host_coverage_readings.get("domain_findings")
+    ):
         host_validation_findings = _merge_host_validation_findings(
             host_validation_findings,
             workspace_validation_findings,
@@ -1084,54 +1266,97 @@ def build_engagement_report(
             }
             for row in host_validation_findings
         )
-    host_validation_findings = _enrich_host_validation_with_workspace_state(
-        host_validation_findings,
-        workspace_state,
-    )
-    host_validation_findings = _dedupe_host_validation_findings(
-        host_validation_findings
-    )
-    # The ledger is authoritative: an accepted finding claim with no
-    # producer row still has to appear, so the confirmed set cannot silently lose
-    # a result the platform accepted (ledger R10).
-    host_validation_findings = (
-        *host_validation_findings,
-        *_rows_for_ledger_only_claims(host_validation_findings, events),
-    )
-    host_validation_findings = _dedupe_host_validation_findings(
-        host_validation_findings
-    )
-    # Ledger-only rows are synthesized from accepted claims *after* producer
-    # rows are assembled.  Inject the claimant's model-authored report_fields
-    # only after that synthesis and final de-duplication, otherwise every row
-    # whose authoritative identity came from the ledger loses severity, impact,
-    # PoC, remediation and CVSS even though the claim carried them.
-    host_validation_findings = _enrich_host_validation_with_model_report_fields(
-        host_validation_findings,
-        events,
-    )
-    # An accepted coverage claim is not a vulnerability result.  The objective
-    # target-review row is deliberately allowed through the ledger, but it must
-    # not enter the confirmed-finding count or the summary just because the
-    # Judge accepted the review.  Require the model-authored finding fields
-    # promised by the claim contract before a verified row is publishable.
-    host_validation_findings = tuple(
-        row
-        for row in host_validation_findings
-        if not (
-            _host_finding_verification(row)[0]
-            and _missing_model_finding_fields(row)
+    if not canonical_host_authority:
+        host_validation_findings = _enrich_host_validation_with_workspace_state(
+            host_validation_findings,
+            workspace_state,
         )
-    )
-    # Report/ledger consistency (ledger R10) is computed once, here, so the
-    # section and the metrics cannot disagree with each other.
-    _ledger_for_consistency = ledger_for_events_cached(engagement.engagement_id, events)
-    _consistency = report_ledger_consistency(
-        confirmed_rows=tuple(
-            row for row in host_validation_findings if _host_finding_verification(row)[0]
-        ),
-        accepted_finding_claim_ids=_ledger_for_consistency.accepted_finding_claim_ids(),
-    )
+        host_validation_findings = _dedupe_host_validation_findings(
+            host_validation_findings
+        )
+        # The ledger is authoritative: an accepted finding claim with no
+        # producer row still has to appear, so the confirmed set cannot silently
+        # lose a result the platform accepted (ledger R10).
+        host_validation_findings = (
+            *host_validation_findings,
+            *_rows_for_ledger_only_claims(host_validation_findings, events),
+        )
+        host_validation_findings = _dedupe_host_validation_findings(
+            host_validation_findings
+        )
+        host_validation_findings = _enrich_host_validation_with_model_report_fields(
+            host_validation_findings,
+            events,
+        )
+        host_validation_findings = tuple(
+            row
+            for row in host_validation_findings
+            if not (
+                _host_finding_verification(row)[0]
+                and _missing_model_finding_fields(row)
+            )
+        )
+    # Report/ledger consistency is computed once, here, so the section and the
+    # metrics cannot disagree with each other.
+    if canonical_host_authority:
+        canonical_confirmed = len(host_validation_findings)
+        canonical_gap_count = sum(
+            int(_host_coverage_readings.get(key) or 0)
+            for key in (
+                "domain_finding_contract_debt_count",
+                "domain_accepted_verdict_without_finding_count",
+                "domain_finding_without_accepted_verdict_count",
+            )
+        )
+        _consistency = {
+            "report_ledger_consistent": bool(
+                canonical_confirmed
+                == int(_host_coverage_readings.get("domain_finding_count") or 0)
+                and canonical_gap_count == 0
+            ),
+            "canonical_confirmed_finding_count": canonical_confirmed,
+            "canonical_finding_promotion_gap_count": canonical_gap_count,
+        }
+    else:
+        _ledger_for_consistency = ledger_for_events_cached(
+            engagement.engagement_id, events
+        )
+        _consistency = report_ledger_consistency(
+            confirmed_rows=tuple(
+                row
+                for row in host_validation_findings
+                if _host_finding_verification(row)[0]
+            ),
+            accepted_finding_claim_ids=_ledger_for_consistency.accepted_finding_claim_ids(),
+        )
+    if (
+        not canonical_host_authority
+        and int(_host_coverage_readings.get("domain_finding_count") or 0)
+    ):
+        canonical_confirmed = sum(
+            1
+            for row in host_validation_findings
+            if _host_finding_verification(row)[0]
+        )
+        canonical_gap_count = sum(
+            int(_host_coverage_readings.get(key) or 0)
+            for key in (
+                "domain_finding_contract_debt_count",
+                "domain_accepted_verdict_without_finding_count",
+                "domain_finding_without_accepted_verdict_count",
+            )
+        )
+        _consistency = {
+            **_consistency,
+            "report_ledger_consistent": bool(
+                _consistency.get("report_ledger_consistent")
+                and canonical_confirmed
+                == int(_host_coverage_readings.get("domain_finding_count") or 0)
+                and canonical_gap_count == 0
+            ),
+            "canonical_confirmed_finding_count": canonical_confirmed,
+            "canonical_finding_promotion_gap_count": canonical_gap_count,
+        }
     stage_reports_section = (
         _stage_reports_section(child_mission_reports, response_language=response_language)
         if report_level == "project" and child_mission_reports
@@ -1165,6 +1390,20 @@ def build_engagement_report(
                 class_coverage=_class_coverage,
                 auth_state=_auth_state,
                 ledger_summary=_ledger_summary_for_coverage,
+                canonical_coverage={
+                    "input_point_count": _host_coverage_readings.get(
+                        "domain_input_point_count", 0
+                    ),
+                    "endpoint_discovered_count": _host_coverage_readings.get(
+                        "domain_endpoint_discovered_count", 0
+                    ),
+                    "endpoint_visited_count": _host_coverage_readings.get(
+                        "domain_endpoint_visited_count", 0
+                    ),
+                },
+                canonical_coverage_debt=tuple(
+                    _host_coverage_readings.get("domain_coverage_debt") or ()
+                ),
                 response_language=response_language,
             ),
             _verification_consistency_section(_consistency, response_language=response_language),
@@ -1179,15 +1418,6 @@ def build_engagement_report(
             _runtime_dispatch_decision_section(dispatch_decisions),
             _remediation_section(assessment, flow, response_language=response_language),
         ), response_language=response_language)
-    _host_coverage_readings = _writer_coverage_readings(
-        ledger=None,
-        events=tuple(
-            event.model_dump(mode="json")
-            if hasattr(event, "model_dump")
-            else dict(event)
-            for event in events
-        ),
-    )
     if host_runs:
         latest_host_run = max(
             host_runs,
@@ -1340,6 +1570,48 @@ def build_engagement_report(
         "domain_finding_count": int(
             _host_coverage_readings.get("domain_finding_count") or 0
         ),
+        "domain_input_point_count": int(
+            _host_coverage_readings.get("domain_input_point_count") or 0
+        ),
+        "domain_endpoint_discovered_count": int(
+            _host_coverage_readings.get("domain_endpoint_discovered_count") or 0
+        ),
+        "domain_endpoint_visited_count": int(
+            _host_coverage_readings.get("domain_endpoint_visited_count") or 0
+        ),
+        "domain_endpoint_unvisited_count": int(
+            _host_coverage_readings.get("domain_endpoint_unvisited_count") or 0
+        ),
+        "domain_mechanism_debt_count": int(
+            _host_coverage_readings.get("domain_mechanism_debt_count") or 0
+        ),
+        "domain_surface_review_debt_count": int(
+            _host_coverage_readings.get("domain_surface_review_debt_count") or 0
+        ),
+        "domain_endpoint_visit_debt_count": int(
+            _host_coverage_readings.get("domain_endpoint_visit_debt_count") or 0
+        ),
+        "domain_mutation_debt_count": int(
+            _host_coverage_readings.get("domain_mutation_debt_count") or 0
+        ),
+        "domain_finding_contract_debt_count": int(
+            _host_coverage_readings.get("domain_finding_contract_debt_count") or 0
+        ),
+        "domain_accepted_verdict_count": int(
+            _host_coverage_readings.get("domain_accepted_verdict_count") or 0
+        ),
+        "domain_accepted_verdict_without_finding_count": int(
+            _host_coverage_readings.get(
+                "domain_accepted_verdict_without_finding_count"
+            )
+            or 0
+        ),
+        "domain_finding_without_accepted_verdict_count": int(
+            _host_coverage_readings.get(
+                "domain_finding_without_accepted_verdict_count"
+            )
+            or 0
+        ),
         "domain_coverage_debt_count": int(
             _host_coverage_readings.get("domain_coverage_debt_count") or 0
         ),
@@ -1351,6 +1623,27 @@ def build_engagement_report(
             "domain_finding_count" in _host_coverage_readings
             and int(_host_coverage_readings.get("domain_finding_count") or 0)
             == len(host_validation_findings)
+            and int(
+                _host_coverage_readings.get(
+                    "domain_finding_contract_debt_count"
+                )
+                or 0
+            )
+            == 0
+            and int(
+                _host_coverage_readings.get(
+                    "domain_accepted_verdict_without_finding_count"
+                )
+                or 0
+            )
+            == 0
+            and int(
+                _host_coverage_readings.get(
+                    "domain_finding_without_accepted_verdict_count"
+                )
+                or 0
+            )
+            == 0
         ),
         "agent_action_count": len(agent_actions),
         "agent_action_recorded_count": len(agent_action_candidates),
@@ -2899,11 +3192,22 @@ def _verification_consistency_section(
     ledger = int(consistency.get("ledger_accepted_finding_claim_count") or 0)
     unmatched = int(consistency.get("report_ledger_unmatched_row_count") or 0)
     ledger_only = int(consistency.get("report_ledger_ledger_only_claim_count") or 0)
+    canonical_rows = int(
+        consistency.get("canonical_confirmed_finding_count") or rows
+    )
+    promotion_gaps = int(
+        consistency.get("canonical_finding_promotion_gap_count") or 0
+    )
     consistent = bool(consistency.get("report_ledger_consistent"))
     summary = (
         (
             f"确认行 {rows} 条，判定台账已接受发现 {ledger} 条——"
             + ("两者一致。" if consistent else f"**尚不一致**：未匹配行 {unmatched}，台账独有 {ledger_only}。")
+            + (
+                f" 规范账本确认 {canonical_rows} 条；裁决到发现提升缺口 {promotion_gaps} 条。"
+                if promotion_gaps
+                else f" 规范账本确认 {canonical_rows} 条。"
+            )
             + " 观测（攻击面事实）不计入发现；只有台账接受的发现才算确认。"
             + (" 本报告为**零发现报告**：请结合『覆盖缺口』章节看『测了什么、还缺什么』，不要理解为『没有风险』。"
                if rows == 0 else "")
@@ -2912,6 +3216,11 @@ def _verification_consistency_section(
         else (
             f"{rows} confirmed row(s) vs {ledger} ledger-accepted finding(s) -- "
             + ("they agree." if consistent else f"**not yet equal**: unmatched rows {unmatched}, ledger-only {ledger_only}.")
+            + (
+                f" Canonical confirmed rows: {canonical_rows}; accepted-verdict promotion gaps: {promotion_gaps}."
+                if promotion_gaps
+                else f" Canonical confirmed rows: {canonical_rows}."
+            )
             + " Observations (surface facts) never count as findings; only ledger-accepted findings do."
             + (" This is a **zero-finding report**: read it together with the coverage-gap section"
                " ('what was tested, what is still missing'), not as 'no risk'."
@@ -2925,6 +3234,18 @@ def _verification_consistency_section(
             "detail": "" if consistent else (str(consistency.get("report_ledger_unmatched_claim_ids") or "")),
         }
     ]
+    if promotion_gaps:
+        items.append(
+            {
+                "metric": "canonical_finding_promotion_gap_count",
+                "value": promotion_gaps,
+                "detail": (
+                    "accepted verdicts without a model-authored finding row"
+                    if not zh
+                    else "已接受裁决缺少模型撰写的 finding 行"
+                ),
+            }
+        )
     if not consistent:
         items.append(
             {
@@ -3088,6 +3409,8 @@ def _coverage_gap_section(
     class_coverage: Mapping[str, Any],
     auth_state: Mapping[str, Any] | None = None,
     ledger_summary: Mapping[str, Any] | None = None,
+    canonical_coverage: Mapping[str, Any] | None = None,
+    canonical_coverage_debt: Sequence[Mapping[str, Any]] = (),
     response_language: ResponseLanguage = "en-US",
 ) -> ReportSection:
     """What we *could* have tested and never did.
@@ -3111,6 +3434,27 @@ def _coverage_gap_section(
         }
         for class_name, row in classes.items()
     ]
+    canonical = dict(canonical_coverage or {})
+    canonical_debt = tuple(
+        dict(row) for row in canonical_coverage_debt if isinstance(row, Mapping)
+    )
+    if canonical_debt:
+        rows = [
+            {
+                "class": str(
+                    row.get("mechanism_class") or row.get("kind") or "coverage"
+                ),
+                "units": 1,
+                "claims": 0,
+                "accepted_claims": 0,
+                "status": "untried",
+                "detail": (
+                    f"{row.get('target') or 'target'}: "
+                    f"{row.get('reason') or row.get('kind') or 'open coverage debt'}"
+                ),
+            }
+            for row in canonical_debt
+        ]
     # a face nobody could enter is not "untried", it is *blocked*.
     # r22 recorded `auth_session_unavailable` while every module sat behind the
     # login and the report still read as ordinary pending work.
@@ -3177,23 +3521,41 @@ def _coverage_gap_section(
         )
 
     rows.sort(key=lambda row: (row["claims"], -row["units"], row["class"]))
-    summary = (
-        (
+    if canonical:
+        summary = (
+            (
+                f"规范覆盖债务 {len(canonical_debt)} 项；输入点 "
+                f"{canonical.get('input_point_count', 0)} 个，端点已访问 "
+                f"{canonical.get('endpoint_visited_count', 0)}/"
+                f"{canonical.get('endpoint_discovered_count', 0)}。"
+            )
+            if zh
+            else (
+                f"Canonical coverage debt: {len(canonical_debt)} item(s); input points "
+                f"{canonical.get('input_point_count', 0)}, endpoints visited "
+                f"{canonical.get('endpoint_visited_count', 0)}/"
+                f"{canonical.get('endpoint_discovered_count', 0)}."
+            )
+        )
+    else:
+        summary = (
+            ((
             f"覆盖单元 {class_coverage.get('unit_count', 0)} 个（{class_coverage.get('class_count', 0)} 个适用类别）；"
             f"其中 {len(untried)} 个类别**从未被尝试**。输入点：发现 "
             f"{input_coverage.get('discovered_count', 0)}，已喂值 {input_coverage.get('tested_count', 0)}，"
             f"未喂值 {input_coverage.get('untested_count', 0)}。"
-        )
-        if zh
-        else (
+            )
+            if zh
+            else (
             f"{class_coverage.get('unit_count', 0)} coverage unit(s) across "
             f"{class_coverage.get('class_count', 0)} applicable class(es); "
             f"{len(untried)} class(es) were never attempted. Input points: "
             f"{input_coverage.get('discovered_count', 0)} discovered, "
             f"{input_coverage.get('tested_count', 0)} exercised, "
             f"{input_coverage.get('untested_count', 0)} never exercised."
+            )
         )
-    )
+        )
     if auth_blocked:
         summary = (
             summary
@@ -3344,6 +3706,39 @@ def _risk_level_for_finding(category: Any, severity_signal: Any) -> tuple[str, s
     return "unstated", "severity_unstated"
 
 
+def _is_report_maintenance_event(event: Any) -> bool:
+    """Whether an event is report machinery rather than a reportable fact."""
+
+    event_type = str(
+        event.get("event_type")
+        if isinstance(event, Mapping)
+        else getattr(event, "event_type", "")
+    )
+    if event_type.startswith(("report.", "agent_runtime.report_writer_")):
+        return True
+    payload = (
+        event.get("payload")
+        if isinstance(event, Mapping)
+        else getattr(event, "payload", None)
+    )
+    if not isinstance(payload, Mapping):
+        return False
+    task_id = str(payload.get("task_id") or "").strip()
+    if task_id.startswith("task.report.writer.") or task_id == "control_plane_hook.report_writer":
+        return True
+    if str(payload.get("worker_kind") or "").strip() == "report_writer":
+        return True
+    task = payload.get("task")
+    if isinstance(task, Mapping):
+        metadata = task.get("metadata")
+        if str(task.get("task_id") or "").startswith("task.report.writer."):
+            return True
+        if isinstance(metadata, Mapping) and metadata.get("report_writer"):
+            return True
+    update = payload.get("update")
+    return isinstance(update, Mapping) and bool(update.get("report_writer_completed"))
+
+
 def _report_partial_state(
     host_runs: tuple[Any, ...],
     events: Sequence[Any],
@@ -3486,7 +3881,9 @@ def _report_partial_state(
     return {
         "is_partial": bool(reasons),
         "partial_reason": "; ".join(reasons)[:400],
-        "covered_event_count": len(tuple(events or ())),
+        "covered_event_count": sum(
+            1 for event in events or () if not _is_report_maintenance_event(event)
+        ),
     }
 
 

@@ -13,6 +13,11 @@ cd /home/kali/netsec
 export NETSEC_V2_AGENT_WORKER_EXECUTION_MODE="${NETSEC_V2_AGENT_WORKER_EXECUTION_MODE:-execution}"
 export NETSEC_LLM_REQUEST_TIMEOUT_SECONDS="${NETSEC_LLM_REQUEST_TIMEOUT_SECONDS:-120}"
 export NETSEC_LLM_REQUEST_RETRIES="${NETSEC_LLM_REQUEST_RETRIES:-1}"
+# glibc creates one malloc arena per CPU by default. Long Agent runs allocate large
+# tool/report buffers from many worker threads; dozens of arenas then retain freed
+# pages as process RSS. Keep the arena count small and return trim pages eagerly.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-131072}"
 # Canonical tool location, shared by the registry and every subprocess.
 # `agent/core/tool_discovery._augmented_path_env()` appends ``~/.local/bin`` and
 # ``~/go/bin`` for *lookups* only ("used for resolution, not written into the

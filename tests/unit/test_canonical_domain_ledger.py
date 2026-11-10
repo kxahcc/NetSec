@@ -237,3 +237,119 @@ def test_terminal_hypothesis_cannot_leave_surface_or_endpoint_debt_behind() -> N
         row.kind == "endpoint_visit" and row.target == target
         for row in ledger.coverage_debt
     )
+def test_accepted_finding_without_report_fields_is_explicit_debt() -> None:
+    state = _state()
+    obligation = state.obligations["obligation:hypothesis:hyp-sqli"]
+    obligation["claim_kind"] = "finding"
+    obligation.pop("report_fields", None)
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert ledger.findings == ()
+    assert any(debt.kind == "finding_contract" for debt in ledger.coverage_debt)
+    assert ledger.summary()["accepted_verdict_without_finding_count"] == 1
+
+
+def test_duplicate_not_attempted_obligation_cannot_override_accepted_verdict() -> None:
+    state = _state()
+    state.obligations["obligation:hypothesis:hyp-sqli:duplicate"] = {
+        "id": "obligation:hypothesis:hyp-sqli:duplicate",
+        "source_hypothesis_id": "hyp-sqli",
+        "claim_class": "sqli",
+        "target": "http://target.test/item",
+        "status": "not_attempted",
+        "duplicate_of": "obligation:hypothesis:hyp-sqli",
+        "reason": "semantic duplicate",
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+    verdict = next(
+        row for row in ledger.verdicts if row.hypothesis_id == "hyp-sqli"
+    )
+
+    assert verdict.status == "accepted"
+    assert len(ledger.findings) == 1
+
+
+def test_accepted_observation_is_not_a_finding_even_with_report_fields() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="https://target.test",
+        obligations={
+            "ob-observe": {
+                "status": "accepted",
+                "claim_id": "claim-observe",
+                "claim_kind": "observation",
+                "target": "https://target.test/login",
+                "method": "GET",
+                "claim_class": "technology",
+                "report_fields": {
+                    "title": "Apache exposed",
+                    "description": "Server banner names Apache",
+                },
+            }
+        },
+        evidence_index={
+            "ev-1": {
+                "tool_id": "curl_http_probe",
+                "target_binding": {"url": "https://target.test/login"},
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    summary = ledger.summary()
+
+    assert ledger.findings == ()
+    assert summary["accepted_verdict_count"] == 1
+    assert summary["accepted_finding_verdict_count"] == 0
+    assert summary["accepted_verdict_without_finding_count"] == 0
+    assert summary["finding_contract_debt_count"] == 0
+
+
+def test_visited_endpoint_without_review_is_in_canonical_debt() -> None:
+    state = _state()
+    state.coverage_gaps = {
+        **state.coverage_gaps,
+        "unreviewed_visited_endpoints": [
+            {"endpoint": "http://target.test/item", "method": "GET"}
+        ],
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert any(
+        debt.kind == "surface_review"
+        and debt.target == "http://target.test/item"
+        for debt in ledger.coverage_debt
+    )
+
+
+def test_terminal_surface_review_updates_the_canonical_visited_reading() -> None:
+    state = _state()
+    state.coverage_gaps = {
+        **state.coverage_gaps,
+        "unreviewed_visited_endpoints": [],
+    }
+    state.surface_review_records = [
+        {
+            "endpoint": "http://target.test/item",
+            "method": "GET",
+            "disposition": "tested",
+            "basis": ["ev-proof"],
+            "evidence_refs": ["ev-proof"],
+            "reason": "The observed endpoint semantics were reviewed.",
+        }
+    ]
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert ledger.coverage_summary()["endpoint_surface_reviewed_count"] == 1
+    surface = next(
+        row
+        for row in ledger.surface_facts
+        if row.kind == "endpoint" and row.target == "http://target.test/item"
+    )
+    assert surface.review_status == "tested"
+    assert surface.metadata["review_decider"] in {"", None}

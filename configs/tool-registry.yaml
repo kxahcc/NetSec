@@ -1568,9 +1568,8 @@ tools:
     timeout_seconds: 30
     input_schema:
       name: skill_name
-    notes: "Load the full body of a selected skill into the current execution context. Required after skill_search/skill_suggest selects a skill that governs the next target-facing step (for example WSTG procedure, credential-leak search, CAPTCHA handling)."
+    notes: "Load the full body of a selected skill into the current execution context. Required after skill_search/skill_suggest selects a skill that governs the next target-facing step (for example WSTG procedure, credential-leak search, CAPTCHA handling). Loaded skills guide reasoning but do not bypass scope, policy, fresh evidence, or gates."
     output_parser: skill_load_parser
-    notes: Internal memory load. Loaded skills guide reasoning but do not bypass scope, policy, fresh evidence, or gates.
 
   - id: skill_unload
     binary: internal

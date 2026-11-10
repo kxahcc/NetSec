@@ -6424,32 +6424,10 @@ def _resolve_report_view(
 
     selected = _selected_for_document(live_report.document_id)
     if selected is None:
-        # The UI requests a language-specific document id.  A project may have a
-        # persisted deliverable in the other supported language but no revision
-        # in the requested one; falling through to a live machine summary there
-        # hides the only model-authored report.  Exact-language wins whenever it
-        # exists; otherwise choose the newest persisted revision across languages.
-        fallback_documents = [
-            report_document_id(
-                live_report.engagement_id,
-                live_report.mission_id,
-                live_report.conversation_id,
-                response_language=candidate_language,
-                report_kind=live_report.report_kind,
-            )
-            for candidate_language in ("zh-CN", "en-US")
-            if candidate_language != live_report.response_language
-        ]
-        fallback = [
-            candidate
-            for document_id in fallback_documents
-            if (candidate := _selected_for_document(document_id)) is not None
-        ]
-        selected = max(
-            fallback,
-            key=lambda item: (item.revision, item.created_at, item.report_id),
-            default=None,
-        )
+        # Never return a persisted report in another language as if it matched
+        # the explicit request.  The live projection below renders the same
+        # canonical facts in the requested language.
+        selected = None
     if selected is None:
         if view == "latest":
             return live_report
@@ -8782,7 +8760,7 @@ def _report_writer_full_markdown(
                 feedback = last_error
         raise ValueError(f"{label}连续 {attempts} 次未通过：{last_error}")
 
-    def _narrative_body(label: str, instructions: str, facts: dict[str, Any]) -> str:
+    def _validate_narrative_text(label: str, body: str) -> str:
         truth_lock: list[str] = []
         if confirmed_total > 0:
             truth_lock.append(
@@ -8801,31 +8779,48 @@ def _report_writer_full_markdown(
             truth_lock.append(
                 "执行时间线事实已提供；不得写成时间线缺失。"
             )
+        body = _check_fragment(body, label=label)
+        semantic_gaps = _report_semantic_gaps(
+            body,
+            confirmed_total=confirmed_total,
+            has_operator_objective=(
+                has_operator_objective
+                and label in {"执行摘要", "范围与授权", "测试方法与限制"}
+            ),
+            has_poc=(
+                has_poc
+                and label in {"执行摘要", "测试方法与限制"}
+            ),
+            has_timeline=(has_timeline and label == "测试方法与限制"),
+        )
+        if semantic_gaps:
+            raise ValueError("；".join(semantic_gaps))
+        return body
+
+    def _narrative_body(label: str, instructions: str, facts: dict[str, Any]) -> str:
+        truth_lock: list[str] = []
+        if confirmed_total > 0:
+            truth_lock.append(
+                f"已确认发现共 {confirmed_total} 条，任何章节都不得改写成 0 条或“没有确认结论”。"
+            )
+        if has_operator_objective:
+            truth_lock.append(
+                "项目 operator objective 已提供；可以把单任务范围描述为未细化，"
+                "但不得改写成项目任务目标缺失。"
+            )
+        if has_poc:
+            truth_lock.append(
+                "已确认发现包含 PoC 资料；不得写成全报告没有 PoC 或未提供 PoC。"
+            )
+        if has_timeline:
+            truth_lock.append("执行时间线事实已提供；不得写成时间线缺失。")
+
         def _validate_narrative(raw: str) -> str:
             payload = _json_body(raw)
-            body = _check_fragment(str(payload.get("body") or ""), label=label)
-            semantic_gaps = _report_semantic_gaps(
-                body,
-                confirmed_total=confirmed_total,
-                has_operator_objective=(
-                    has_operator_objective
-                    and label in {"执行摘要", "范围与授权", "测试方法与限制"}
-                ),
-                has_poc=(
-                    has_poc
-                    and label in {"执行摘要", "测试方法与限制"}
-                ),
-                has_timeline=(
-                    has_timeline and label == "测试方法与限制"
-                ),
+            return _validate_narrative_text(
+                label,
+                str(payload.get("body") or ""),
             )
-            if semantic_gaps:
-                # The whole-report guard runs after assembly. Validating each
-                # fragment here makes the component retry only the section that
-                # made a false statement, with the exact contradiction as
-                # feedback, instead of discarding five otherwise valid calls.
-                raise ValueError("；".join(semantic_gaps))
-            return body
 
         return _component(
             label=label,
@@ -8842,6 +8837,73 @@ def _report_writer_full_markdown(
             facts=facts,
             validator=_validate_narrative,
             attempts=3,
+        )
+
+    def _narrative_bodies(
+        sections: list[tuple[str, str, dict[str, Any]]],
+    ) -> dict[str, str]:
+        """Generate all narrative sections in one cacheable structured call."""
+
+        if len(sections) == 1:
+            label, instructions, facts = sections[0]
+            return {label: _narrative_body(label, instructions, facts)}
+        labels = [label for label, _instructions, _facts in sections]
+        truth_lock: list[str] = []
+        if confirmed_total > 0:
+            truth_lock.append(
+                f"已确认发现共 {confirmed_total} 条，任何章节都不得改写成 0 条或“没有确认结论”。"
+            )
+        if has_operator_objective:
+            truth_lock.append(
+                "项目 operator objective 已提供；不得改写成项目任务目标缺失。"
+            )
+        if has_poc:
+            truth_lock.append("已确认发现包含 PoC 资料；不得写成未提供 PoC。")
+        if has_timeline:
+            truth_lock.append("执行时间线事实已提供；不得写成时间线缺失。")
+
+        def _validate(raw: str) -> dict[str, str]:
+            payload = _json_body(raw)
+            raw_bodies = payload.get("bodies")
+            if not isinstance(raw_bodies, Mapping):
+                raise ValueError("叙述批次缺少 bodies 对象")
+            missing = [label for label in labels if label not in raw_bodies]
+            if missing:
+                raise ValueError("叙述批次缺少章节：" + "、".join(missing))
+            return {
+                label: _validate_narrative_text(
+                    label,
+                    str(raw_bodies.get(label) or ""),
+                )
+                for label in labels
+            }
+
+        section_facts = {
+            label: {
+                "写作要求": instructions,
+                "事实": facts,
+            }
+            for label, instructions, facts in sections
+        }
+        return _component(
+            label="全部叙述章节",
+            instructions=(
+                "一次性完成以下所有章节的正文："
+                + "、".join(labels)
+                + "。各章节相互独立，不得遗漏或合并。"
+                "不要输出任何一级/二级 Markdown 标题。"
+                "返回 JSON：{\"bodies\":{"
+                + ",".join(json.dumps(label, ensure_ascii=False) + ":\"...\"" for label in labels)
+                + "}}。每个正文控制在 1600 个中文字符以内。"
+                + (
+                    "\n\n硬性事实锁定：\n- " + "\n- ".join(truth_lock)
+                    if truth_lock
+                    else ""
+                )
+            ),
+            facts=section_facts,
+            validator=_validate,
+            attempts=2,
         )
 
     def _parallel_ordered(
@@ -9248,15 +9310,7 @@ def _report_writer_full_markdown(
                 )
                 for name, instructions, facts in sections
             ]
-            bodies = dict(
-                _parallel_ordered(
-                    list(sections),
-                    lambda section: (
-                        section[0],
-                        _narrative_body(section[0], section[1], section[2]),
-                    ),
-                )
-            )
+            bodies = _narrative_bodies(list(sections))
             observation_lines = [
                 "| "
                 + " | ".join(
@@ -9337,15 +9391,9 @@ def _report_writer_full_markdown(
         project = str(dossier.get("project_name") or audit_facts.get("项目名") or "安全评估项目").strip()
         title_suffix = "过程审计报告" if zh else "Process Audit Report"
         pieces = [f"# {project} {title_suffix}", ""]
-        audit_bodies = _parallel_ordered(
-            list(audit_sections),
-            lambda section: _narrative_body(section[0], section[1], section[2]),
-        )
-        for (heading, _instructions, _facts), body in zip(
-            audit_sections,
-            audit_bodies,
-            strict=True,
-        ):
+        audit_bodies = _narrative_bodies(list(audit_sections))
+        for heading, _instructions, _facts in audit_sections:
+            body = audit_bodies[heading]
             pieces.extend([f"## {heading}", body, ""])
         return "\n".join(pieces).strip()
 
@@ -13717,12 +13765,102 @@ def _link_project_report_to_host_conversation(
     )
 
 
+def _resolve_engagement_report_language(
+    engagement_id: str,
+    *,
+    runtime,
+    fallback: str = "",
+) -> str:
+    """Resolve the operator-owned language once for every report artifact.
+
+    The global report setting is only a default.  An engagement that recorded
+    its language in operator intake must not silently generate or serve a
+    report in a different language.
+    """
+
+    default_language = normalize_response_language(
+        fallback or _load_report_language(),
+    )
+    event_types = ("engagement.created", "operator_intake.committed")
+    read_by_types = getattr(runtime.active_store, "list_events_by_types", None)
+    if callable(read_by_types):
+        try:
+            events = tuple(read_by_types(engagement_id, event_types))
+        except Exception:  # noqa: BLE001 - language must not block maintenance
+            events = ()
+    else:
+        list_events = getattr(runtime.active_store, "list_events", None)
+        events = (
+            tuple(list_events(engagement_id))
+            if callable(list_events)
+            else ()
+        )
+
+    def _language_from_payload(payload: Any) -> str:
+        if not isinstance(payload, Mapping):
+            return ""
+        direct = str(payload.get("response_language") or "").strip()
+        if direct:
+            return normalize_response_language(direct, default=default_language)
+        plan = payload.get("plan")
+        if isinstance(plan, Mapping):
+            runtime_config = plan.get("runtime_config")
+            if isinstance(runtime_config, Mapping):
+                value = str(
+                    runtime_config.get("response_language") or ""
+                ).strip()
+                if value:
+                    return normalize_response_language(
+                        value,
+                        default=default_language,
+                    )
+            agent_defaults = plan.get("agent_context_defaults")
+            if isinstance(agent_defaults, Mapping):
+                value = str(
+                    agent_defaults.get("response_language") or ""
+                ).strip()
+                if value:
+                    return normalize_response_language(
+                        value,
+                        default=default_language,
+                    )
+        return ""
+
+    # Intake is the latest explicit operator-owned language decision.  The
+    # engagement creation record is the fallback when intake predates language
+    # persistence.
+    ordered = sorted(
+        enumerate(events),
+        key=lambda item: (
+            str(
+                item[1].get("event_type")
+                if isinstance(item[1], Mapping)
+                else getattr(item[1], "event_type", "")
+            )
+            == "operator_intake.committed",
+            item[0],
+        ),
+        reverse=True,
+    )
+    for _index, event in ordered:
+        payload = (
+            event.get("payload")
+            if isinstance(event, Mapping)
+            else getattr(event, "payload", None)
+        )
+        resolved = _language_from_payload(payload)
+        if resolved:
+            return resolved
+    return default_language
+
+
 def _run_report_writer(
     engagement_id: str,
     actor_id: str = "system",
     *,
     regenerate: bool = False,
     include_missions: bool = True,
+    content_watermark: str = "",
     runtime,
 ) -> dict[str, Any]:
     """Run the report-writing stage: LLM generates mature Chinese reports
@@ -13832,7 +13970,10 @@ def _run_report_writer(
         print(f"[report-writer] model config unavailable: {type(exc).__name__}: {exc}", flush=True)
         return {"status": "skipped_no_model", "engagement_id": engagement_id}
 
-    response_language = _load_report_language()
+    response_language = _resolve_engagement_report_language(
+        engagement_id,
+        runtime=runtime,
+    )
     _benchmark_proof_submission(engagement_id, actor_id=actor_id, runtime=runtime)
     dossier = _report_writer_dossier(engagement_id, response_language, runtime=runtime)
     results_report = current_engagement_report(
@@ -14136,10 +14277,8 @@ def _run_report_writer(
         "audit_report_id": audit_draft.report_id if audit_draft is not None else "",
         "mission_report_ids": mission_report_ids,
         "language": response_language,
-        "content_watermark": _report_draft_watermark(
-            engagement_id,
-            runtime=runtime,
-        ),
+        "content_watermark": content_watermark
+        or _report_draft_watermark(engagement_id, runtime=runtime),
     }
     if not has_results_report:
         emit_control_plane_event(runtime.active_store,
@@ -14460,6 +14599,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                         actor_id=actor_id,
                         include_missions=False,
                         regenerate=regenerate,
+                        content_watermark=watermark,
                         runtime=runtime,
                     )
                 status = str((result or {}).get("status") or "")
@@ -14726,6 +14866,10 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
     can only change when a non-report event arrives, so the gate is the newest event that is
     not one of this maintenance's own writes.
     """
+    response_language = _resolve_engagement_report_language(
+        engagement_id,
+        runtime=runtime,
+    )
     watermark = _report_draft_watermark(engagement_id, runtime=runtime)
     if watermark and _report_draft_watermarks.get(engagement_id) == watermark:
         return
@@ -14738,7 +14882,7 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
                 engagement_id=engagement_id,
                 mission_id=mission.mission_id,
                 conversation_id=conversation_id,
-                document_id=report_document_id(engagement_id, mission.mission_id, conversation_id, _load_report_language()),
+                document_id=report_document_id(engagement_id, mission.mission_id, conversation_id, response_language),
                 active_store=runtime.active_store,
             )
             open_revisions = tuple(item for item in lifecycle.revisions if item.status in {"draft", "in_review"})
@@ -14751,7 +14895,7 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
                 live_refresh = current_mission_report(
                     mission.mission_id,
                     conversation_id=conversation_id,
-                    response_language=_load_report_language(), runtime=runtime
+                    response_language=response_language, runtime=runtime
                 )
                 if _report_result_signature(prior) == _report_result_signature(live_refresh):
                     continue
@@ -14795,7 +14939,7 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
             live = current_mission_report(
                 mission.mission_id,
                 conversation_id=conversation_id,
-                response_language=_load_report_language(), runtime=runtime
+                response_language=response_language, runtime=runtime
             )
             _create_persisted_report_draft(
                 live,
@@ -14811,14 +14955,14 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
             engagement_id=engagement_id,
             mission_id="",
             conversation_id="",
-            document_id=report_document_id(engagement_id, "", "", _load_report_language()),
+            document_id=report_document_id(engagement_id, "", "", response_language),
             active_store=runtime.active_store,
         )
         open_project_revisions = tuple(item for item in project_lifecycle.revisions if item.status in {"draft", "in_review"})
         project_in_place = False
         if open_project_revisions:
             prior = _report_snapshot_by_id(open_project_revisions[0].report_id, active_store=runtime.active_store)
-            live = current_engagement_report(engagement_id, response_language=_load_report_language(), runtime=runtime)
+            live = current_engagement_report(engagement_id, response_language=response_language, runtime=runtime)
             if _report_result_signature(prior) == _report_result_signature(live):
                 return
             if _report_material_regresses(prior, live):
@@ -14835,7 +14979,7 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
             child_reports = sum(1 for mission in projection.missions if mission.report_status)
             if child_reports == 0:
                 return
-            live = current_engagement_report(engagement_id, response_language=_load_report_language(), runtime=runtime)
+            live = current_engagement_report(engagement_id, response_language=response_language, runtime=runtime)
         metrics = live.metrics if isinstance(live.metrics, dict) else {}
         host_run_count = int(metrics.get("host_run_count") or 0)
         terminal_host_run_count = int(metrics.get("terminal_host_run_count") or 0)
@@ -14880,7 +15024,7 @@ def _report_draft_watermark(engagement_id: str, *, runtime) -> str:
     """
 
     try:
-        recent = runtime.active_store.list_recent_events(engagement_id, limit=12)
+        recent = runtime.active_store.list_recent_events(engagement_id, limit=256)
     except Exception:  # noqa: BLE001 - an unreadable feed must not block the advance
         return ""
     # ``list_recent_events`` returns oldest -> newest (it reverses the descending query), so
@@ -17773,279 +17917,6 @@ def _host_stage_owed_validation_node(
             continue
         return "" if node_id in completed_nodes else node_id
     return ""
-
-
-def _host_report_recovery_completion_gate(
-    *,
-    engagement_id: str,
-    run_id: str,
-    node_id: str,
-    actor_id: str,
-    stage_state: Any,
-    context_summary: dict[str, Any],
-    emit: Any,
-    runtime: Any,
-) -> Any | None:
-    """V2-D B1: completion invariant is a hard gate before Host finalize.
-
-    ``host_report_recovery`` is the legacy terminal/finalize node. Before it
-    emits ``completed``, project the legacy event stream into WorkspaceState and
-    require ``check_completion`` to be satisfied. The B4 escape hatch still
-    wins: if the evidence judge already exhausted its repair budget, finalize
-    with unresolved channels recorded. A projection failure must never hard-fail
-    the terminal node.
-    """
-    # A0 model-registration problems are hard constraints even on aborted/operator
-    # paths.  Coverage gating still applies only to the normal evidence-accepted
-    # path, so transient blockers are checked after the advisory is projected.
-    events = runtime.active_store.list_events(engagement_id)
-    event_dicts: list[dict[str, Any]] = []
-    for event in events:
-        if hasattr(event, "model_dump"):
-            event_dicts.append(event.model_dump(mode="json"))
-        elif isinstance(event, dict):
-            event_dicts.append(dict(event))
-    try:
-        from .workspace_state_engine import load_definitions, workspace_completion_advisory
-        from .obligation_runtime import close_state, obligation_ledger_from_events
-
-        scope = ObjectiveScope.parse(
-            (getattr(stage_state, "metadata", None) or {}).get("scope_objectives")
-        )
-        allowed_categories = scope.completion_categories
-        advisory = workspace_completion_advisory(
-            engagement_id,
-            event_dicts,
-            load_definitions(),
-            allowed_categories=allowed_categories,
-        )
-        scoped_close = close_state(
-            scope_obligation_ledger(
-                obligation_ledger_from_events(event_dicts),
-                scope,
-            )
-        )
-    except Exception as exc:  # noqa: BLE001 - projection failure must block finalize, not bypass coverage.
-        return emit(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            node_id=node_id,
-            actor_id=actor_id,
-            status="deferred",
-            summary="Workspace completion projection failed; Host finalize is blocked until the projection is repaired.",
-            next_action="inspect_projection_before_report_recovery",
-            blockers=("workspace_completion_projection_failed",),
-            evidence_refs=stage_state.evidence_refs,
-            metrics=context_summary,
-            metadata={"failure_category": "workspace_completion_projection_failed", "projection_error": str(exc)[:800]},
-        )
-    if advisory.get("registration_problems"):
-        return emit(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            node_id=node_id,
-            actor_id=actor_id,
-            status="deferred",
-            summary="Model registered a channel without an identity/evidence ref; resolve the phantom channel before finalizing.",
-            next_action="bind_or_drop_model_channel",
-            blockers=("model_channel_without_identity",),
-            evidence_refs=stage_state.evidence_refs,
-            metrics={**context_summary, "registration_problem_count": len(advisory["registration_problems"])},
-            metadata={"failure_category": "model_channel_without_identity", "registration_problems": advisory["registration_problems"]},
-        )
-    # P2: channel terminal-state invariant.  Every opened validation channel
-    # must resolve to confirmed / refuted / unresolved(+reason) before the run
-    # may report; a channel that produced no verdict at all is the gap that let
-    # 32 candidate channels stand against 11 evidence refs.
-    terminal_states = (
-        advisory.get("channel_terminal_states")
-        if isinstance(advisory.get("channel_terminal_states"), dict)
-        else {}
-    )
-    audit_store = getattr(runtime, "active_store", None)
-    if terminal_states and audit_store is not None:
-        # Record the consistency check itself so the run's history answers
-        # "how many channels reached which verdict" without re-deriving it.
-        try:
-            emit_control_plane_event(audit_store,
-                engagement_id,
-                event_type="agent_runtime.channel_terminal_states_recorded",
-                actor=str(actor_id or "system"),
-                run_id=run_id,
-                payload=_channel_terminal_states_record(terminal_states, node_id=node_id),
-            )
-        except Exception:  # noqa: BLE001 - the audit record must not block the gate.
-            logger.exception("could not record channel terminal states")
-    if int(terminal_states.get("missing_terminal_state_count") or 0) > 0:
-        return emit(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            node_id=node_id,
-            actor_id=actor_id,
-            status="deferred",
-            summary="Channels without a terminal state block the Host finalize.",
-            next_action="give_every_channel_a_verdict",
-            blockers=("channel_terminal_state_missing",),
-            evidence_refs=stage_state.evidence_refs,
-            metrics={
-                **context_summary,
-                "missing_terminal_state_count": int(
-                    terminal_states.get("missing_terminal_state_count") or 0
-                ),
-            },
-            metadata={
-                "failure_category": "channel_terminal_state_missing",
-                "missing_terminal_state": list(
-                    terminal_states.get("missing_terminal_state") or ()
-                )[:20],
-            },
-        )
-    # Runtime cancellation and an explicit operator rejection end the run; a
-    # repair-budget/coverage downgrade does not.  Those softer escapes used to
-    # skip validation entirely, then terminal closure cancelled the unvisited
-    # L1-L5 tasks and published a "succeeded" Host run with zero tests.
-    hard_terminal_bypass_tokens = {
-        "host_runtime_failed",
-        "host_runtime_cancelled",
-        "operator_rejected_or_paused",
-    }
-    if any(
-        any(token in str(blocker or "").lower() for token in hard_terminal_bypass_tokens)
-        for blocker in (getattr(stage_state, "blockers", None) or ())
-    ):
-        return None
-    completed_nodes = _completed_host_nodes(event_dicts)
-    owed_validation_node = _host_stage_owed_validation_node(
-        stage_state,
-        completed_nodes=completed_nodes,
-    )
-    if owed_validation_node:
-        return emit(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            node_id=node_id,
-            actor_id=actor_id,
-            status="deferred",
-            summary=(
-                "Host report recovery cannot downgrade channels before the validation "
-                f"stage `{owed_validation_node}` has run."
-            ),
-            next_action="run_owed_validation_node",
-            blockers=(f"{owed_validation_node}_not_executed",),
-            evidence_refs=stage_state.evidence_refs,
-            metrics=context_summary,
-            metadata={
-                "failure_category": "validation_stage_missing",
-                "owed_validation_node": owed_validation_node,
-            },
-        )
-    # After the required validation stages have actually run, an exhausted repair
-    # budget may publish an honest downgraded result.
-    if any(
-        any(token in str(blocker or "").lower() for token in {"repair_budget_exhausted", "coverage_downgraded"})
-        for blocker in (getattr(stage_state, "blockers", None) or ())
-    ):
-        return None
-    if scoped_close.get("ready") or advisory.get("ready"):
-        return None
-    if any(
-        str(blocker.get("channel_id") or "") == "coverage_empty"
-        for blocker in advisory["blockers"]
-    ):
-        return emit(
-            engagement_id=engagement_id,
-            run_id=run_id,
-            node_id=node_id,
-            actor_id=actor_id,
-            status="deferred",
-            summary="Host coverage is empty; report recovery cannot finalize until an attack surface is produced.",
-            next_action="produce_attack_channels",
-            blockers=("coverage_empty",),
-            evidence_refs=stage_state.evidence_refs,
-            metrics={**context_summary, "completion_blocker_count": len(advisory["blockers"])},
-            metadata={
-                "failure_category": "coverage_empty",
-                "unadjudicated_channels": [str(item.get("channel_id") or "") for item in advisory["blockers"][:20]],
-            },
-        )
-    judge_visits = sum(
-        1
-        for event in event_dicts
-        if str(event.get("event_type") or "")
-        in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
-        and isinstance(event.get("payload"), dict)
-        and str(event.get("payload", {}).get("node_id") or "") == "host_evidence_judge"
-    )
-    if judge_visits >= 3:
-        return None
-    return emit(
-        engagement_id=engagement_id,
-        run_id=run_id,
-        node_id=node_id,
-        actor_id=actor_id,
-        status="deferred",
-        summary="Host completion invariant not met: unadjudicated channels remain before finalize.",
-        next_action="resolve_channels_before_finalize",
-        blockers=("completion_invariant_not_met",),
-        evidence_refs=stage_state.evidence_refs,
-        metrics={**context_summary, "completion_blocker_count": len(advisory["blockers"])},
-        metadata={
-            "failure_category": "coverage_incomplete",
-            "unadjudicated_channels": [str(item.get("channel_id") or "") for item in advisory["blockers"][:20]],
-        },
-    )
-
-
-_HOST_REAL_PROGRESS_EARLY_RETURN_NODES = frozenset({
-    "web_attack_channel_review",
-    "web_existence_validation",
-    "web_access_validation",
-    "l1_service_recheck",
-    "l2_hypothesis_generation",
-    "l3_safe_validation",
-    "poc_strategy_selection",
-    "command_primitive_verification",
-    "l4_control_validation",
-    "l5_impact_validation",
-    "host_evidence_judge",
-    "host_repair_reflection",
-})
-
-_HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET = frozenset({
-    "l1_service_recheck",
-    "l2_hypothesis_generation",
-    "l3_safe_validation",
-    "poc_strategy_selection",
-    "command_primitive_verification",
-    "host_repair_reflection",
-    "host_report_recovery",
-})
-
-
-# Runaway backstops for the nodes that re-entered without advancing on r11
-# (web review chain) and for the judge that routes repairs back into it.  The
-# budget is deliberately generous: the entry-point fix removes the root cause, so
-# this only has to stop a pathological run, never truncate a legitimate path
-# (r10 legitimately executed l4/l5 six times each, so those stay unbounded).
-_HOST_STAGE_NODE_VISIT_BUDGETS: dict[str, int] = {
-    "web_attack_channel_review": 6,
-    "web_existence_validation": 6,
-    "web_access_validation": 6,
-    "host_evidence_judge": 6,
-    "host_report_recovery": 3,
-}
-
-# Nodes whose repetition is the product (they wait for an operator or a
-# checkpoint), so repetition must never be read as a loop.
-_HOST_STAGE_REPEATABLE_WAIT_NODES = frozenset(
-    {"host_high_risk_gate", "host_checkpoint_resume"}
-)
-
-
-
-
-
-
 
 
 def _host_run_completion_outcome(

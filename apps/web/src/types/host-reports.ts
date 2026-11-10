@@ -218,6 +218,17 @@ export interface HostTargetLoopStateResponse {
       finding_count?: number;
       coverage_debt_count?: number;
       coverage_complete?: boolean;
+      input_point_count?: number;
+      endpoint_discovered_count?: number;
+      endpoint_visited_count?: number;
+      endpoint_unvisited_count?: number;
+      mechanism_debt_count?: number;
+      surface_review_debt_count?: number;
+      endpoint_visit_debt_count?: number;
+      proof_debt_count?: number;
+      mutation_debt_count?: number;
+      finding_contract_debt_count?: number;
+      coverage_debt_by_kind?: Record<string, number>;
     };
     coverage_debt?: Array<{
       debt_id: string;
@@ -226,6 +237,8 @@ export interface HostTargetLoopStateResponse {
       class: string;
       reason: string;
     }>;
+    domain_verdicts?: Array<Record<string, unknown>>;
+    domain_findings?: Array<Record<string, unknown>>;
     pending_gate: Record<string, unknown>;
     coverage_gaps?: Record<string, unknown>;
   };

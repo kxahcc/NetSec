@@ -7,7 +7,10 @@ remaining differences are named instead of invisible.
 from __future__ import annotations
 
 from netsec_control_plane.reporting import report_ledger_consistency
-from netsec_control_plane.reporting import _verification_consistency_section
+from netsec_control_plane.reporting import (
+    _verification_consistency_section,
+    _writer_coverage_readings,
+)
 
 
 def test_matching_row_and_claim_is_consistent() -> None:
@@ -59,3 +62,48 @@ def test_consistency_section_states_the_difference() -> None:
     )
     ok_section = _verification_consistency_section(consistent, response_language="en-US")
     assert "they agree" in ok_section.summary
+
+
+def test_host_report_snapshot_is_the_single_report_finding_authority() -> None:
+    finding = {
+        "finding_id": "finding-canonical",
+        "title": "Canonical finding",
+        "target": "http://target.test/item",
+        "claim_class": "sqli",
+    }
+    event = {
+        "event_type": "host.session.finished",
+        "payload": {
+            "obligations": [{"id": "obligation-1", "status": "accepted"}],
+            "terminal_status": "completed",
+            "domain_ledger": {
+                "finding_count": 9,
+                "coverage_debt_count": 99,
+            },
+            # This legacy collection intentionally disagrees.  A canonical
+            # snapshot must win without merging either list.
+            "domain_findings": [finding, {**finding, "finding_id": "legacy"}],
+            "report_snapshot": {
+                "host_run_id": "host-1",
+                "counts": {
+                    "finding_count": 1,
+                    "confirmed_finding_count": 1,
+                    "coverage_debt_count": 4,
+                    "coverage_complete": False,
+                    "accepted_verdict_without_finding_count": 0,
+                    "finding_without_accepted_verdict_count": 0,
+                    "finding_contract_debt_count": 0,
+                },
+                "findings": [finding],
+                "verdicts": [],
+                "coverage_debt": [],
+            },
+        },
+    }
+
+    readings = _writer_coverage_readings(ledger=None, events=(event,))
+
+    assert readings["domain_finding_count"] == 1
+    assert readings["domain_coverage_debt_count"] == 4
+    assert readings["domain_findings"] == (finding,)
+    assert readings["host_report_snapshot"]["host_run_id"] == "host-1"

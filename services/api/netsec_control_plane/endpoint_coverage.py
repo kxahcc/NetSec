@@ -85,6 +85,7 @@ _TARGET_STRING_KEYS = frozenset(
         "argv",
         "arguments",
         "arguments_preview",
+        "request_arguments_preview",
         "input",
         "stdin",
     }

@@ -35,6 +35,7 @@ export function HostPage({
   coverageGaps,
   domainLedger,
   coverageDebt,
+  coverageStateAvailable,
 }: {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
@@ -62,8 +63,17 @@ export function HostPage({
     evidence_count?: number;
     finding_count?: number;
     coverage_debt_count?: number;
+    input_point_count?: number;
+    endpoint_discovered_count?: number;
+    endpoint_visited_count?: number;
+    mechanism_debt_count?: number;
+    surface_review_debt_count?: number;
+    endpoint_visit_debt_count?: number;
+    mutation_debt_count?: number;
+    finding_contract_debt_count?: number;
   };
   coverageDebt: Array<{ debt_id: string; kind: string; target: string; class: string; reason: string }>;
+  coverageStateAvailable: boolean;
 }) {
   const count = (key: string) => {
     const value = Number(coverageGaps[key] || 0);
@@ -76,7 +86,25 @@ export function HostPage({
   const blockedSurfaces = count("unresolved_surface_review_count");
   const candidates = count("uncovered_candidate_input_count");
   const openWrites = count("unresolved_durable_mutation_count");
-  const proofIncomplete = Boolean(openMechanismCount || blockedSurfaces || candidates || openWrites);
+  const proofStateAvailable = coverageStateAvailable && (
+    Boolean(domainLedger) || Object.keys(coverageGaps).length > 0
+  );
+  const canonicalCount = (key: keyof NonNullable<typeof domainLedger>) => {
+    const value = domainLedger?.[key];
+    return typeof value === "number" ? value : undefined;
+  };
+  const visitedEndpoints = canonicalCount("endpoint_visited_count") ?? count("visited_endpoint_count");
+  const discoveredEndpoints = canonicalCount("endpoint_discovered_count") ?? count("discovered_endpoint_count");
+  const inputPoints = canonicalCount("input_point_count") ?? count("input_point_count");
+  const mechanismDebt = canonicalCount("mechanism_debt_count") ?? openMechanismCount;
+  const surfaceDebt = canonicalCount("surface_review_debt_count") ?? blockedSurfaces;
+  const mutationDebt = canonicalCount("mutation_debt_count") ?? openWrites;
+  const findingContractDebt = canonicalCount("finding_contract_debt_count") ?? 0;
+  const proofNotStarted = hostRunCount === 0;
+  const proofIncomplete = proofStateAvailable && Boolean(
+    mechanismDebt || surfaceDebt || candidates || mutationDebt || findingContractDebt,
+  );
+  const display = (value: number | undefined) => proofStateAvailable && value !== undefined ? String(value) : "—";
   return (
     <>
       <TaskScopeSwitcher
@@ -137,12 +165,12 @@ export function HostPage({
       >
         <p className="muted">{L("hostCoverage.hint")}</p>
         <div className="host-evidence-summary">
-          <span>{L("hostCoverage.visited")} <strong>{count("visited_endpoint_count")}/{count("discovered_endpoint_count")}</strong></span>
-          <span>{L("hostCoverage.inputs")} <strong>{count("input_point_count")}</strong></span>
-          <span>{L("hostCoverage.mechanisms")} <strong>{openMechanismCount}</strong></span>
-          <span>{L("hostCoverage.blocked")} <strong>{blockedSurfaces}</strong></span>
-          <span>{L("hostCoverage.candidates")} <strong>{candidates}</strong></span>
-          <span>{L("hostCoverage.mutations")} <strong>{openWrites}</strong></span>
+          <span>{L("hostCoverage.visited")} <strong>{display(visitedEndpoints)}/{display(discoveredEndpoints)}</strong></span>
+          <span>{L("hostCoverage.inputs")} <strong>{display(inputPoints)}</strong></span>
+          <span>{L("hostCoverage.mechanisms")} <strong>{display(mechanismDebt)}</strong></span>
+          <span>{L("hostCoverage.blocked")} <strong>{display(surfaceDebt)}</strong></span>
+          <span>{L("hostCoverage.candidates")} <strong>{display(candidates)}</strong></span>
+          <span>{L("hostCoverage.mutations")} <strong>{display(mutationDebt)}</strong></span>
         </div>
         {domainLedger ? (
           <div className="host-evidence-summary" aria-label="canonical-domain-ledger">
@@ -156,11 +184,25 @@ export function HostPage({
         ) : null}
         <Alert
           showIcon
-          type={proofIncomplete ? "warning" : "success"}
-          message={L(proofIncomplete ? "hostCoverage.open" : "hostCoverage.clean")}
+          type={proofNotStarted || !proofStateAvailable ? "info" : proofIncomplete ? "warning" : "success"}
+          message={L(
+            proofNotStarted
+              ? "hostCoverage.notStarted"
+              : !proofStateAvailable
+                ? "hostCoverage.unavailable"
+                : proofIncomplete
+                  ? "hostCoverage.open"
+                  : "hostCoverage.clean",
+          )}
           description={L(
-            proofIncomplete ? "hostCoverage.openDetail" : "hostCoverage.cleanDetail",
-            { value1: openMechanismCount, value2: blockedSurfaces, value3: candidates + openWrites },
+            proofNotStarted
+              ? "hostCoverage.notStartedDetail"
+              : !proofStateAvailable
+                ? "hostCoverage.unavailableDetail"
+                : proofIncomplete
+                  ? "hostCoverage.openDetail"
+                  : "hostCoverage.cleanDetail",
+            { value1: mechanismDebt, value2: surfaceDebt, value3: candidates + mutationDebt + findingContractDebt },
           )}
         />
         {unresolvedMechanisms.length ? (

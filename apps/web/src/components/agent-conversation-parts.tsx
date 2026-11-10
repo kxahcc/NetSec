@@ -615,7 +615,7 @@ export function SubagentCard({
   if (role) meta.push(<Tag key="role">{role}</Tag>);
   if (phase) meta.push(<Tag key="phase" color="processing">{phase}</Tag>);
   if (toolBudget > 0) meta.push(<Tag key="budget">{L("conv.subagent.budgetValue", { count: toolBudget })}</Tag>);
-  if (evidenceCount > 0) meta.push(<Tag key="evidence">{L("generated.evidence")} {evidenceCount}</Tag>);
+  if (evidenceCount > 0) meta.push(<Tag key="evidence">{L("conv.subagent.evidenceRefs")} {evidenceCount}</Tag>);
   if (parentLabel) meta.push(<Tag key="parent">{L("conv.subagent.parent")}: {parentLabel}</Tag>);
   return (
     <div className="conv-subagent-card">

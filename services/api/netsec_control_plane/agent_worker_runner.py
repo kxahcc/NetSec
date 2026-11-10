@@ -1930,7 +1930,11 @@ def _recovery_claim_turn_cap(task_metadata: dict[str, Any], default_cap: int) ->
     return default_cap
 
 
-def _host_target_loop_task_status(loop_status: str) -> str:
+def _host_target_loop_task_status(
+    loop_status: str,
+    *,
+    risk_mode: str = "",
+) -> str:
     """Project the Host loop outcome onto the runtime task vocabulary.
 
     ``budget_exhausted`` is an operator decision point with retained evidence,
@@ -1943,7 +1947,11 @@ def _host_target_loop_task_status(loop_status: str) -> str:
         "finished": "completed",
         "waiting_gate": "waiting_user",
         "waiting_subagent": "waiting_agent",
-        "budget_exhausted": "waiting_user",
+        "budget_exhausted": (
+            "completed"
+            if str(risk_mode or "").strip().lower() == "open_mode"
+            else "waiting_user"
+        ),
         "cancelled": "cancelled",
         "failed": "failed",
     }.get(str(loop_status or ""), "failed")
@@ -2181,7 +2189,10 @@ def _run_claimed_task_impl(
             if host_transient_retry
             else "deferred"
             if host_provider_paused
-            else _host_target_loop_task_status(loop_result.status)
+            else _host_target_loop_task_status(
+                loop_result.status,
+                risk_mode=str(loop_result.state.risk_mode or ""),
+            )
         )
         next_action = {
             "finished": "host_target_loop_finished",

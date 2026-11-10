@@ -84,8 +84,17 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
         "skill_unload",
         "run_history_search",
         "curl_http_probe",
+        "cve_lookup",
         "http_state_change_workflow",
+        # These are the first-choice evidence producers for the core Web
+        # mechanisms. Keeping them resident avoids an extra search/detail round
+        # trip on every run while remaining stable, cacheable prompt prefixes.
+        "sqlmap_safe_probe",
+        "browser_verify",
+        "http_intruder",
+        "web_login_form",
         "agent_spawn",
+        "agent_view_graph",
         "agent_wait",
         "agent_send_message",
         "agent_stop",
@@ -1441,13 +1450,12 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Bound Host history without resetting the provider cache every few turns."""
 
     budget = _non_negative_int(context_budget)
-    # R80 showed that a 45K-token ceiling compacted 23 times in 112 turns.  The
-    # Agent had a 900K-token window, so those rewrites were not protecting a
-    # real capacity limit; they were replacing an otherwise append-only, highly
-    # cacheable prefix.  Keep a 20% working window (24K-180K tokens) and compact
-    # to one quarter when full.  This still leaves 80% of the provider window
-    # free for the freshly assembled workboard and output.
-    return max(24_000, min(180_000, int(budget * 0.20))) if budget else 24_000
+    # R87's largest prompt was about 159K tokens in a 900K-token window.  A
+    # small transcript ceiling therefore compacted an otherwise append-only
+    # history repeatedly and invalidated the provider cache suffix.  Trigger
+    # near the safe working limit, but compact deeply to one tenth so the next
+    # compaction is rare.  Typed state and artifact handles remain authoritative.
+    return max(160_000, min(540_000, int(budget * 0.60))) if budget else 540_000
 
 
 def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:

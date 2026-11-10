@@ -456,15 +456,7 @@ def register_engagement_report_routes(
     ) -> EngagementReportResponse:
         response_language = normalize_response_language(language)
         document_id = report_document_id(engagement_id, response_language=response_language, report_kind=kind)
-        fallback_document_ids = frozenset(
-            report_document_id(
-                engagement_id,
-                response_language=candidate_language,
-                report_kind=kind,
-            )
-            for candidate_language in ("zh-CN", "en-US")
-            if candidate_language != response_language
-        )
+        fallback_document_ids: frozenset[str] = frozenset()
         cache_key: tuple[str, str, str, str, tuple[int, str, int, str] | None] | None = None
         events: tuple[Any, ...] | None = None
         if view != "live":
@@ -511,54 +503,11 @@ def register_engagement_report_routes(
                     if cache_key is not None:
                         _cache_report_read(cache_key, resolved)
                     return resolved
-            # The console requests one language at a time, but a project may
-            # have a persisted report in the other supported language.  Falling
-            # through to a newly built live report hid that deliverable and
-            # changed its language/report_id under the operator.  Use the other
-            # language's latest persisted revision only when this language has
-            # no matching revision.
-            fallback_reports: list[EngagementReportResponse] = []
-            for fallback_document_id in fallback_document_ids:
-                fallback_projection = project_report_lifecycle(
-                    events,
-                    engagement_id=engagement_id,
-                    document_id=fallback_document_id,
-                )
-                fallback_selected = (
-                    fallback_projection.latest_final
-                    if view == "final"
-                    else fallback_projection.latest
-                )
-                if fallback_selected is None:
-                    continue
-                fallback_payload = lifecycle_report_payload(
-                    events,
-                    fallback_selected.report_id,
-                )
-                if fallback_payload is None:
-                    continue
-                fallback_report = EngagementReportResponse.model_validate(
-                    readable_report_payload(fallback_payload)
-                )
-                fallback_reports.append(
-                    with_report_currentness(
-                        active_store,
-                        fallback_report,
-                        lifecycle_events=events,
-                    )
-                )
-            if fallback_reports:
-                resolved = max(
-                    fallback_reports,
-                    key=lambda item: (
-                        item.generated_at,
-                        item.revision,
-                        item.report_id,
-                    ),
-                )
-                if cache_key is not None:
-                    _cache_report_read(cache_key, resolved)
-                return resolved
+            # A persisted report in another language is not a valid answer to
+            # an explicitly requested language.  Fall through to the live
+            # projection, which renders the same canonical facts in the
+            # requested language, instead of changing language and document
+            # identity behind the operator's back.
         live = current_engagement_report(
             engagement_id,
             response_language=response_language,

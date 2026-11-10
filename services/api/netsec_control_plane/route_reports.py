@@ -76,17 +76,12 @@ def register_reports_routes(
             for revision in projection.revisions
             if _matches_requested_kind(revision)
         )
-        # The live report endpoint falls back to the actual available
-        # revision when no document exists in the requested UI language.  The
-        # lifecycle list must use the same rule; otherwise switching the UI
-        # language makes a real report disappear even though its actual
-        # language, title and revision are still valid.
         requested_language = tuple(
             revision
             for revision in matching_kind
             if _matches_requested_language(revision)
         )
-        revisions = requested_language or matching_kind
+        revisions = requested_language if response_language else matching_kind
         active = tuple(
             revision for revision in revisions if revision.status not in {"superseded", "deleted"}
         )

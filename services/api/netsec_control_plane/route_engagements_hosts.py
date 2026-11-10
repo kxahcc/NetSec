@@ -31,6 +31,7 @@ from netsec_agent_framework.host_target_loop import (
     settlement_reading,
 )
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
+from .host_report_snapshot import build_host_report_snapshot
 from .recovery import build_host_run_recovery_response
 from .capability_probe_executor import discover_cookie_jars, discover_credentials
 from .subagent_parallel import (
@@ -271,6 +272,8 @@ def register_engagement_host_routes(
         state_payload = state.model_dump(mode="json")
         canonical_ledger = build_canonical_domain_ledger(state)
         state_payload["domain_ledger"] = canonical_ledger.model_dump(mode="json")
+        report_snapshot = build_host_report_snapshot(state, canonical_ledger)
+        state_payload["report_snapshot"] = report_snapshot.model_dump(mode="json")
         if compact:
             # Console projections need gate, budget and coverage readings, not
             # transcripts/evidence bodies. The full state remains available by
@@ -292,11 +295,16 @@ def register_engagement_host_routes(
                     "model_usage",
                     "pending_gate",
                     "coverage_gaps",
+                    "coverage_debt",
+                    "domain_verdicts",
+                    "domain_findings",
                     "tool_usage",
                     "domain_ledger",
+                    "report_snapshot",
                 )
             }
             state_payload["domain_ledger"] = canonical_ledger.summary()
+            state_payload["report_snapshot"] = report_snapshot.model_dump(mode="json")
             state_payload["evidence_ref_count"] = len(state.evidence_refs)
             state_payload["hypothesis_count"] = len(state.hypotheses)
             state_payload["obligation_count"] = len(state.obligations)
@@ -658,19 +666,6 @@ def register_engagement_host_routes(
             run_id,
             state.model_dump(mode="json"),
         )
-        if loop_status in {"finished", "budget_exhausted"}:
-            # The legacy graph only ran its final endpoint sweep inside the
-            # report-recovery node. A budget stop bypasses that node, leaving
-            # late form/action URLs discovered by the last proof turns
-            # permanently "discovered but never requested". This is a bounded
-            # HTTP coverage step, not another model/tool proof loop, so it must
-            # still run before the target-loop outcome freezes the report.
-            _close_terminal_host_endpoint_coverage(
-                active_store,
-                engagement_id=engagement_id,
-                run_id=run_id,
-                state=state,
-            )
         updated = active_host_scheduler.complete_host_run(
             engagement_id,
             run_id,
@@ -683,6 +678,24 @@ def register_engagement_host_routes(
             },
             outcome=outcome,
         )
+        if loop_status in {"finished", "budget_exhausted"}:
+            # Publish the terminal run before the bounded endpoint sweep. The
+            # sweep can take minutes on a real target and previously made an
+            # already-decided Host loop appear to remain `running`/`waiting_user`.
+            # It still completes before evidence sync/report creation.
+            try:
+                _close_terminal_host_endpoint_coverage(
+                    active_store,
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    state=state,
+                )
+            except Exception as exc:  # noqa: BLE001 - terminal completion is authoritative
+                print(
+                    f"[host-target-loop] terminal endpoint coverage failed for "
+                    f"{run_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
         if state_reconciled:
             reconciled_payload = host_target_event_payload(
                 state,

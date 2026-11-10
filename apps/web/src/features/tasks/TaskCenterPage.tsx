@@ -147,6 +147,9 @@ export function TaskCenterPage({
   const catalogSyncing = !engagementCatalogLoaded || !missionsLoaded;
   const projectSearchText = projectSearch.trim().toLowerCase();
   const missionSearchText = missionSearch.trim().toLowerCase();
+  const hasProjectFilter = Boolean(projectSearchText)
+    || missionTypeFilter !== "all"
+    || missionStatusFilter !== "all";
   const leftProjects = engagements.filter((project) => {
     if (missionTypeFilter !== "all" && missionTypeFilter !== "proj") {
       if (
@@ -194,6 +197,9 @@ export function TaskCenterPage({
   const visibleProjectLimit = Math.max(projectVisibleLimit, activeProjectIndex + 1);
   const visibleProjects = leftProjects.slice(0, visibleProjectLimit);
   const activeProject = engagements.find((engagement) => engagement.engagement_id === activeProjectId) || null;
+  const activeProjectAllMissions = activeProject
+    ? missions.filter((mission) => mission.engagement_id === activeProject.engagement_id)
+    : [];
   const activeProjectMissions = activeProject
     ? missions.filter(
         (mission) =>
@@ -518,7 +524,11 @@ export function TaskCenterPage({
               </div>
             ) : (
               <Empty>
-                {catalogSyncing ? L("generated.syncingProjectCatalog") : L("generated.noProjectsYet")}
+                {catalogSyncing
+                  ? L("generated.syncingProjectCatalog")
+                  : hasProjectFilter
+                    ? L("scope.noMatchingProjects")
+                    : L("generated.noProjectsYet")}
               </Empty>
             )}
           </div>
@@ -536,8 +546,8 @@ export function TaskCenterPage({
                         </Tooltip>
                       </Space>
                       <Space size={12} wrap className="mission-card-meta" style={{ marginTop: 6 }}>
-                        <Badge tone={runtimeTaskTone(projectStatus(activeProjectMissions, activeProject))}>
-                          {projectStatusLabel(projectStatus(activeProjectMissions, activeProject), L)}
+                        <Badge tone={runtimeTaskTone(projectStatus(activeProjectAllMissions, activeProject))}>
+                          {projectStatusLabel(projectStatus(activeProjectAllMissions, activeProject), L)}
                         </Badge>
                         <Badge tone="neutral">{riskModeLabel(activeProject.scope_snapshot?.risk_mode)}</Badge>
                         {Boolean(activeProject.scope_snapshot?.benchmark_mode) ? <Badge tone="warn">Benchmark</Badge> : null}
@@ -699,7 +709,11 @@ export function TaskCenterPage({
                       );
                     })
                   ) : (
-                    <Empty>{L("generated.noMissionsYetEnterAnAuthorizedDomainUrlCidrIpOrPort")}</Empty>
+                    <Empty>
+                      {activeProjectAllMissions.length
+                        ? L("task.noMatchingMissions")
+                        : L("generated.noMissionsYetEnterAnAuthorizedDomainUrlCidrIpOrPort")}
+                    </Empty>
                   )}
                 </div>
               </>

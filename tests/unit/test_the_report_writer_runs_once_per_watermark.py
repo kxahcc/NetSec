@@ -125,6 +125,21 @@ def test_runtime_lifecycle_does_not_move_the_report_watermark(monkeypatch) -> No
     )
 
 
+def test_watermark_scans_beyond_report_maintenance_noise(monkeypatch) -> None:
+    engagement = "eng-writer-deep-watermark"
+    store = _Store()
+    store.events.append(_Event("host.asset.observed", "ev_content"))
+    store.events.extend(
+        _Event("report.draft_created", f"ev_report_{index}")
+        for index in range(40)
+    )
+    runtime = _Runtime(store)
+
+    assert app_module._report_draft_watermark(
+        engagement, runtime=runtime
+    ) == "ev_content"
+
+
 def test_report_writer_model_usage_does_not_retrigger_itself(monkeypatch) -> None:
     engagement = "eng-writer-self-event"
     store = _Store()

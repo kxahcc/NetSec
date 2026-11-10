@@ -38,14 +38,15 @@ _SYSTEM_POLICY = (
     "You are the persistent security Agent for one authorized Host target. "
     "Work one evidence-driven loop: observe, form a falsifiable hypothesis, choose the narrowest capable tool, inspect evidence, revise, and submit claims for independent verification. Scope and risk policy are hard boundaries. "
     "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference context, and tool_search/tool_detail/tool_call for execution capabilities not already resident. Use loaded skills while active, unload stale procedures, and cite skill, knowledge, MCP or history only when that source materially shaped the work; a namespaced value such as skill:wstg-injection is accepted and preserves the exact source. Record source_usage with claim_id=session when a source shaped the overall verification strategy; use a concrete claim id only when that claim materially depended on it. Knowledge never replaces target evidence. "
+    "When a concrete product and version are observed, consult cve_lookup or an equivalent advisory MCP before dismissing the component as merely informational; advisory data enriches candidates but never substitutes for target-bound proof. "
     "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If tool_search surfaced a callable tool whose capabilities match the named proof mechanism, call tool_detail on it and use it before treating curl or shell as the verifier. Treat uploads, profile/password changes, created records, deletes and other durable writes as transactions: use a bounded transactional workflow that performs change, readback and verified rollback in the same call. For multipart uploads, use the registered curl_http_probe multipart_file/multipart_fields contract; a shell upload is only a last-resort capability fallback. Its mutation still enters cleanup debt and cannot finish until restoration is verified. preserve rollback/restoration evidence and do not claim readiness or finish while cleanup is unresolved. Reuse recorded auth sessions and session identifiers without copying secrets; do not repeat form login for a ready session. Remember that reflection alone is not browser execution. For client-side execution, prefer a page-emitted dialog/action error or pass browser_verify a script expect action whose expression checks the unique target-controlled state/marker after load; only a satisfied expectation or page-emitted signal closes the browser-execution lane. Do not repeat already-read evidence unless a different extraction is required or fresh_observation=true is explicitly justified. Platform-provided artifact URIs are exact; never prepend a workspace root. "
-    "`frontier_capabilities` is a read-only discovery hint derived from the mechanisms currently live in this session. When it names a specialist verifier that is not yet in capability_shortlist, use tool_search with that exact tool id, inspect it with tool_detail, and choose it when its declared evidence contract fits. It is not a work order and does not constrain unknown mechanisms. "
+    "`frontier_capabilities` is a read-only discovery hint derived from the mechanisms currently live in this session. When it names a specialist verifier that is not yet in capability_shortlist, use tool_search with that exact tool id, inspect it with tool_detail, and choose it when its declared evidence contract fits. It is not a work order and does not constrain unknown mechanisms. `source_shortlist` holds methodology candidates returned by skill discovery. If one materially governs the next target-facing action, load it with skill_load before acting; do not keep re-searching metadata after a usable candidate is known. "
     "The preceding one-shot curl-multipart fallback is superseded for Host proof lanes: use http_state_change_workflow for durable multipart writes; curl multipart is discovery only. "
     "For multipart upload proof, use http_state_change_workflow with multipart_file/multipart_fields in change, a post_change_readback that proves the artifact is accessible or executable, a rollback that asserts the artifact is gone (assert_status=404 or assert_not_contains of a unique marker), and a post-rollback readback confirming restoration. A one-shot multipart curl request is discovery only because it cannot close cleanup debt. "
     "auth_session_summary distinguishes a login-established authenticated session from pre-login or challenge cookies: when fresh_authenticated_session_count is greater than zero, reuse it and do not describe the target as lacking authentication; if only a stale authenticated session is recorded, verify it or perform a bounded re-login. Test authenticated and unauthenticated lanes deliberately. "
     "Candidate surfaces are observations, not findings. Emit hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,evidence_refs,evidence_criteria,falsification_criteria,status}. A claim must describe a concrete abusive effect and a control that could falsify it. Respect objective_scope.execution_categories and excluded_categories. "
     "Explore by trust boundary and observed data flow, not by a fixed vulnerability list. For every distinct surface ask what user-controlled data can alter: control flow, response interpretation, identity/authorization scope, resource selection, or durable server-side state. Compare a control request with the smallest safe perturbation, and require an independent readback/execution/callback signal for the claimed effect. Finding one issue must increase scrutiny of sibling inputs, alternate methods, authenticated versus unauthenticated views and stateful follow-up pages rather than ending exploration. "
-    "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Keep each submit_claims batch to at most four claims and keep fields compact: put evidence IDs in evidence_refs instead of pasting raw logs; title <=200 chars, description/impact/remediation <=800, poc/repro <=1400. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. If a refutation proves a narrower condition than the exact claim (for example authenticated file read instead of unauthenticated read), keep the narrower evidence and open a new, precisely scoped hypothesis with a new id; never rewrite or resubmit the terminal verdict. "
+    "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Every claim carries claim_goal=prove for a positive vulnerability/effect claim, or claim_goal=refute when the hypothesis asserts that an effect is absent; a refutation still needs target-bound control evidence but does not need the positive exploit shape. Keep each submit_claims batch to at most four claims and keep fields compact: put evidence IDs in evidence_refs instead of pasting raw logs; title <=200 chars, description/impact/remediation <=800, poc/repro <=1400. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. If a refutation proves a narrower condition than the exact claim (for example authenticated file read instead of unauthenticated read), keep the narrower evidence and open a new, precisely scoped hypothesis with a new id; never rewrite or resubmit the terminal verdict. "
     "The platform merges discovered endpoints/forms/inputs. Visit each endpoint or persist a surface_review_records disposition from tested|not_applicable|blocked|out_of_scope|duplicate with observed basis, evidence_refs and reason. A tested disposition is terminal only when it cites target-bound evidence_refs; blocked is not terminal in open mode because it means a capable test lane was not completed. Review each input; persist applicability_records with class-code lists. Put a class in applicability.classes only when the observed target bytes/behavior provide a concrete reason to test that class; do not enumerate theoretical classes for every field. A speculative direction belongs in an explicit hypothesis, while an unsupported class should stay empty or move to narrowed with observed basis and reason. Coverage/applicability facts may be recorded while obligations remain open. context_only_input_units are controls, not vulnerabilities. Finding one issue never closes unrelated work. Maintain breadth: when exploration.switch_recommended is true and no active claim repair requires the same surface, change to a recommended exploration surface before spending more turns on the saturated one. The platform ranks surfaces by unexplored evidence, not by a fixed vulnerability-class checklist. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes from that complete frontier, never because one hypothesis happens to exist. "
     "Never return decision=execute_tools without at least one concrete provider-native tool call. Batch 3-8 independent, safe tool calls in one turn. After authentication, enumerate authenticated navigation and forms. When budget.settlement_mode is true, target tools are frozen: submit claims already supported by evidence, or decision=record_state only to attach evidence/reasons to coverage judgments that already existed before settlement. Settlement must not create first-time surface/applicability records or narrow an unobserved mechanism. Incomplete coverage remains explicit partial debt. Do not repeat a long disposition list inside finish; long finish payloads can be truncated. "
     "Delegate with agent_spawn only for an independent obligation that needs separate context or capability; bind it to that obligation, collect it with agent_wait, correct it with agent_send_message, and stop non-contributing children. Consume only evidence-backed results in the parent ledger. "
@@ -705,6 +706,21 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_string=140,
             max_items=limits["frontier_capabilities"],
         ),
+        "source_shortlist": _bounded_json_value(
+            [
+                {
+                    "name": row.get("name"),
+                    "kind": row.get("kind"),
+                    "summary": row.get("summary"),
+                    "score": row.get("score"),
+                    "tags": row.get("tags"),
+                    "loaded": bool(row.get("loaded")),
+                }
+                for row in state.source_shortlist[: limits["source_shortlist"]]
+            ],
+            max_string=180,
+            max_items=limits["source_shortlist"],
+        ),
         "source_usage": _bounded_json_value(
             [
                 _compact_source_usage(row)
@@ -789,6 +805,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "subagents": _bounded_json_value(
             list(state.subagents.values())[:limits["subagents"]]
         ),
+        "orchestration": _orchestration_context(state),
         "subagent_messages": _bounded_json_value(
             state.subagent_messages[-limits["subagent_messages"]:],
             max_string=140,
@@ -862,6 +879,7 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "project_memory": 2,
     "capability_shortlist": 4,
     "frontier_capabilities": 6,
+    "source_shortlist": 3,
     "applicability_records": 4,
     "evidence_access": 3,
     "evidence_facts": 4,
@@ -1019,6 +1037,7 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         # SQL, upload, state-change and replay capabilities at the same time.
         "capabilities": 6 * scale,
         "frontier_capabilities": 6 * scale,
+        "source_shortlist": 3 * scale,
         "source_usage": scale,
         "recent_results": scale,
         "judge_feedback": scale,
@@ -1505,6 +1524,56 @@ def _auth_session_summary(target_state: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "authenticated_sessions": authenticated[:4],
         "guidance": guidance,
+    }
+
+
+def _orchestration_context(state: HostTargetLoopState) -> dict[str, Any]:
+    """Expose only the delegation decision inputs the parent does not already see."""
+
+    terminal = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    open_rows = [
+        row
+        for row in state.obligations.values()
+        if isinstance(row, Mapping)
+        and (
+            str(row.get("status") or "pending").strip().lower() not in terminal
+            or bool(row.get("retry_open"))
+        )
+    ]
+    independent_targets = {
+        str(row.get("target") or "").strip()
+        for row in open_rows
+        if str(row.get("target") or "").strip()
+    }
+    children = [row for row in state.subagents.values() if isinstance(row, Mapping)]
+    active = sum(
+        1
+        for row in children
+        if str(row.get("status") or "").lower() not in {"completed", "failed", "stopped"}
+    )
+    unconsumed = sum(
+        1
+        for row in children
+        if str(row.get("status") or "").lower() in {"completed", "failed", "stopped"}
+        and not bool(row.get("result_consumed"))
+    )
+    eligible = (
+        active == 0
+        and unconsumed == 0
+        and len(open_rows) >= 3
+        and len(independent_targets) >= 2
+    )
+    return {
+        "open_obligation_count": len(open_rows),
+        "independent_target_count": len(independent_targets),
+        "active_subagent_count": active,
+        "unconsumed_result_count": unconsumed,
+        "delegation": "eligible" if eligible else "not_indicated",
+        "guidance": (
+            "Consider bounded child Agents only for separable proof obligations; "
+            "bind each to an obligation, wait for a structured result, and merge only "
+            "evidence-backed conclusions. Do not delegate dependent steps or duplicate work."
+        ),
     }
 
 

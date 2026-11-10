@@ -122,7 +122,8 @@ def test_platform_does_not_promote_tool_output_into_vulnerability_hypotheses() -
         "services/agent-framework/netsec_agent_framework/host_target_loop.py"
     )
 
-    assert "_promote_evidence_backed_hypotheses(update, results)" not in host_loop
+    assert "def _promote_evidence_backed_hypotheses" not in host_loop
+    assert "_promote_evidence_backed_hypotheses" not in host_loop
     assert "Tool output is evidence, not a vulnerability decision" in host_loop
 
 
@@ -137,11 +138,27 @@ def test_retired_host_stage_tasks_can_never_generate_worker_demand() -> None:
 def test_generic_parallel_tool_batching_uses_langgraph_tool_node() -> None:
     helper = _source("services/agent-framework/netsec_agent_framework/sdk_tool_execution.py")
     worker = _source("services/api/netsec_control_plane/agent_worker_runner.py")
+    host_adapter = _source(
+        "services/agent-framework/netsec_agent_framework/host_target_adapters.py"
+    )
 
     assert "ToolNode" in helper
     assert "StateGraph(MessagesState)" in helper
     assert "execute_call_batch_with_tool_node" in worker
+    assert "execute_call_batch_with_tool_node" in host_adapter
     assert "ThreadPoolExecutor" not in worker
+    assert "ThreadPoolExecutor" not in host_adapter
+
+
+def test_host_reports_freeze_one_canonical_snapshot() -> None:
+    session = _source("services/api/netsec_control_plane/host_target_session.py")
+    reporting = _source("services/api/netsec_control_plane/reporting.py")
+
+    assert "build_host_report_snapshot(state, domain_ledger)" in session
+    assert 'payload["report_snapshot"] = report_snapshot.model_dump(mode="json")' in session
+    assert 'readings["host_report_snapshot"]' in reporting
+    assert "canonical_host_authority" in reporting
+    assert "if not canonical_host_authority:" in reporting
 
 
 def test_worker_pool_http_retry_uses_tenacity() -> None:

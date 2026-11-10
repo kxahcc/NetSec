@@ -42,7 +42,7 @@ class _Runtime:
 def test_the_watermark_ignores_the_maintenance_own_writes() -> None:
     store = _Store(
         [
-            _Event("ev_1", "agent_runtime.task_updated"),
+            _Event("ev_1", "host.asset.observed"),
             _Event("ev_2", "report.draft_created"),
             _Event("ev_3", "report.superseded"),
         ]
@@ -52,7 +52,7 @@ def test_the_watermark_ignores_the_maintenance_own_writes() -> None:
 
 def test_an_unchanged_stream_returns_before_the_rebuild(monkeypatch) -> None:
     engagement = "eng-x"
-    store = _Store([_Event("ev_1", "agent_runtime.task_updated")])
+    store = _Store([_Event("ev_1", "host.asset.observed")])
     runtime = _Runtime(store)
     rebuilds: list[str] = []
     _stub_maintenance(monkeypatch, rebuilds)
@@ -70,14 +70,14 @@ def test_an_unchanged_stream_returns_before_the_rebuild(monkeypatch) -> None:
 
 def test_a_new_event_re_opens_the_gate(monkeypatch) -> None:
     engagement = "eng-y"
-    store = _Store([_Event("ev_1", "agent_runtime.task_updated")])
+    store = _Store([_Event("ev_1", "host.asset.observed")])
     runtime = _Runtime(store)
     rebuilds: list[str] = []
     _stub_maintenance(monkeypatch, rebuilds)
     app_module._report_draft_watermarks.pop(engagement, None)
 
     app_module._maybe_auto_report_drafts(engagement, runtime=runtime)
-    store.events.append(_Event("ev_2", "agent_runtime.model_call_completed"))
+    store.events.append(_Event("ev_2", "host.evidence.recorded"))
     app_module._maybe_auto_report_drafts(engagement, runtime=runtime)
 
     assert len(rebuilds) == 2, "a new event did not re-open the gate"

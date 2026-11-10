@@ -84,15 +84,19 @@ class DomainEvidence(DomainLedgerModel):
 class EvidenceVerdict(DomainLedgerModel):
     verdict_id: str
     hypothesis_id: str = ""
+    claim_id: str = ""
+    claim_kind: str = ""
     proof_attempt_ids: tuple[str, ...] = Field(default_factory=tuple)
     claim_class: str = ""
     target: str = ""
+    method: str = ""
     parameter: str = ""
     status: str = "pending"
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     reason: str = ""
     missing: tuple[str, ...] = Field(default_factory=tuple)
     decided_by: str = ""
+    report_fields: dict[str, Any] = Field(default_factory=dict)
 
 
 class Finding(DomainLedgerModel):
@@ -101,11 +105,16 @@ class Finding(DomainLedgerModel):
     verdict_id: str = ""
     claim_class: str = ""
     target: str = ""
+    method: str = ""
+    parameter: str = ""
     title: str = ""
     description: str = ""
     risk_level: str = ""
+    cwe: str = ""
+    cvss: str = ""
     impact: str = ""
     poc: str = ""
+    repro: str = ""
     remediation: str = ""
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
 
@@ -136,22 +145,110 @@ class CanonicalDomainLedger(DomainLedgerModel):
     findings: tuple[Finding, ...] = Field(default_factory=tuple)
     coverage_debt: tuple[CoverageDebt, ...] = Field(default_factory=tuple)
 
+    def coverage_summary(self) -> dict[str, Any]:
+        """One set of coverage readings shared by Host, API, report and UI."""
+
+        debt_by_kind: dict[str, int] = {}
+        for debt in self.coverage_debt:
+            debt_by_kind[debt.kind] = debt_by_kind.get(debt.kind, 0) + 1
+        input_keys = {
+            (row.target.casefold(), row.method, row.location.casefold(), row.name.casefold())
+            for row in self.surface_facts
+            if row.kind == "input"
+        }
+        endpoint_keys = {
+            (row.target.casefold(), row.method)
+            for row in self.surface_facts
+            if row.kind in {"endpoint", "candidate_surface"} and row.target
+        }
+        reviewed_endpoint_keys = {
+            (row.target.casefold(), row.method)
+            for row in self.surface_facts
+            if row.kind in {"endpoint", "candidate_surface"}
+            and row.target
+            and row.review_status
+            in {"tested", "not_applicable", "blocked", "out_of_scope", "duplicate"}
+        }
+        visited_endpoint_keys = {
+            (row.target.casefold(), row.method)
+            for row in self.surface_facts
+            if row.kind in {"endpoint", "candidate_surface"}
+            and row.target
+            and row.review_status in {"visited", "tested"}
+        }
+        return {
+            "surface_fact_count": len(self.surface_facts),
+            "input_point_count": len(input_keys),
+            "endpoint_discovered_count": len(endpoint_keys),
+            "endpoint_visited_count": len(visited_endpoint_keys),
+            "endpoint_surface_reviewed_count": len(reviewed_endpoint_keys),
+            "endpoint_unvisited_count": max(0, len(endpoint_keys) - len(visited_endpoint_keys)),
+            "mechanism_debt_count": debt_by_kind.get("mechanism", 0),
+            "surface_review_debt_count": debt_by_kind.get("surface_review", 0),
+            "input_review_debt_count": sum(
+                1
+                for row in self.coverage_debt
+                if row.kind == "surface_review"
+                and row.metadata.get("basis") == "unreviewed_input"
+            ),
+            "visited_endpoint_review_debt_count": sum(
+                1
+                for row in self.coverage_debt
+                if row.kind == "surface_review"
+                and row.metadata.get("basis") == "visited_without_terminal_review"
+            ),
+            "endpoint_visit_debt_count": debt_by_kind.get("endpoint_visit", 0),
+            "proof_debt_count": debt_by_kind.get("proof", 0),
+            "mutation_debt_count": debt_by_kind.get("mutation", 0),
+            "finding_contract_debt_count": debt_by_kind.get("finding_contract", 0),
+            "target_unreachable_debt_count": debt_by_kind.get("target_unreachable", 0),
+            "coverage_debt_by_kind": dict(sorted(debt_by_kind.items())),
+        }
+
     def summary(self) -> dict[str, Any]:
         verdict_counts: dict[str, int] = {}
         for verdict in self.verdicts:
             verdict_counts[verdict.status] = verdict_counts.get(verdict.status, 0) + 1
+        coverage = self.coverage_summary()
+        accepted_finding_verdict_ids = {
+            verdict.verdict_id
+            for verdict in self.verdicts
+            if verdict.status == "accepted"
+            and (
+                verdict.claim_kind == "finding"
+                or (not verdict.claim_kind and bool(verdict.report_fields))
+            )
+        }
+        finding_verdict_ids = {
+            finding.verdict_id
+            for finding in self.findings
+            if finding.verdict_id
+        }
         return {
             "schema_version": self.schema_version,
             "revision": self.revision,
-            "surface_fact_count": len(self.surface_facts),
+            "surface_fact_count": coverage["surface_fact_count"],
             "mechanism_hypothesis_count": len(self.mechanism_hypotheses),
             "proof_attempt_count": len(self.proof_attempts),
             "evidence_count": len(self.evidence),
             "verdict_count": len(self.verdicts),
             "finding_count": len(self.findings),
+            "accepted_verdict_count": sum(
+                1 for verdict in self.verdicts if verdict.status == "accepted"
+            ),
+            "accepted_finding_verdict_count": len(
+                accepted_finding_verdict_ids
+            ),
+            "accepted_verdict_without_finding_count": len(
+                accepted_finding_verdict_ids - finding_verdict_ids
+            ),
+            "finding_without_accepted_verdict_count": len(
+                finding_verdict_ids - accepted_finding_verdict_ids
+            ),
             "coverage_debt_count": len(self.coverage_debt),
             "verdict_status_counts": dict(sorted(verdict_counts.items())),
             "coverage_complete": not self.coverage_debt,
+            **coverage,
         }
 
 
@@ -168,6 +265,14 @@ def _strings(value: Any) -> tuple[str, ...]:
             str(item).strip() for item in (value or ()) if str(item).strip()
         )
     )
+
+
+def _mapping_copy(value: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        str(key): item
+        for key, item in value.items()
+        if str(key).strip()
+    }
 
 
 def _canonical_target(value: Any) -> str:
@@ -286,6 +391,29 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             method="GET",
             review_status="visited",
         )
+    for raw in getattr(state, "surface_review_records", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        disposition = str(raw.get("disposition") or "").strip().lower()
+        if disposition not in {
+            "tested",
+            "not_applicable",
+            "blocked",
+            "out_of_scope",
+            "duplicate",
+        }:
+            continue
+        add_surface(
+            kind="endpoint",
+            target=raw.get("endpoint"),
+            method=raw.get("method") or "GET",
+            review_status=disposition,
+            evidence_refs=raw.get("evidence_refs") or raw.get("basis"),
+            metadata={
+                "review_reason": raw.get("reason"),
+                "review_decider": raw.get("decided_by"),
+            },
+        )
 
     hypotheses: list[MechanismHypothesis] = []
     for raw in getattr(state, "hypotheses", ()) or ():
@@ -348,7 +476,6 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
 
     attempts: list[ProofAttempt] = []
     verdicts_by_obligation: dict[str, EvidenceVerdict] = {}
-    findings: list[Finding] = []
     obligations = getattr(state, "obligations", {}) or {}
     for obligation_id, raw in obligations.items():
         if not isinstance(raw, Mapping):
@@ -391,14 +518,18 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         )
         status = str(raw.get("status") or "").strip().lower()
         if status in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}:
+            report_fields = raw.get("report_fields")
             verdicts_by_obligation[obligation_id] = EvidenceVerdict(
                 verdict_id=_stable_id("verdict", obligation_id),
                 hypothesis_id=hypothesis_id,
+                claim_id=str(raw.get("claim_id") or "").strip(),
+                claim_kind=str(raw.get("claim_kind") or raw.get("kind") or "").strip().lower(),
                 proof_attempt_ids=(_stable_id("proof", obligation_id),),
                 claim_class=canonical_class_name(
                     raw.get("claim_class") or raw.get("class")
                 ),
                 target=_canonical_target(raw.get("target")),
+                method=str(raw.get("method") or "GET").upper(),
                 parameter=str(
                     raw.get("parameter") or raw.get("param") or ""
                 ).strip(),
@@ -407,42 +538,54 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 reason=str(raw.get("reason") or ""),
                 missing=_strings(raw.get("missing")),
                 decided_by=str(raw.get("decided_by") or ""),
-            )
-        report_fields = raw.get("report_fields")
-        if status == "accepted" and isinstance(report_fields, Mapping):
-            findings.append(
-                Finding(
-                    finding_id=_stable_id("finding", obligation_id),
-                    hypothesis_id=hypothesis_id,
-                    verdict_id=_stable_id("verdict", obligation_id),
-                    claim_class=canonical_class_name(
-                        raw.get("claim_class") or raw.get("class")
-                    ),
-                    target=_canonical_target(raw.get("target")),
-                    title=str(report_fields.get("title") or raw.get("claim") or ""),
-                    description=str(report_fields.get("description") or ""),
-                    risk_level=str(report_fields.get("risk_level") or ""),
-                    impact=str(report_fields.get("impact") or ""),
-                    poc=str(report_fields.get("poc") or ""),
-                    remediation=str(report_fields.get("remediation") or ""),
-                    evidence_refs=evidence_refs,
-                )
+                report_fields=(
+                    _mapping_copy(report_fields)
+                    if isinstance(report_fields, Mapping)
+                    else {}
+                ),
             )
 
     for raw in getattr(state, "judge_feedback", ()) or ():
         if not isinstance(raw, Mapping):
             continue
         obligation_id = str(raw.get("obligation_id") or raw.get("claim_id") or "").strip()
-        if not obligation_id or obligation_id in verdicts_by_obligation:
+        if not obligation_id:
             continue
         status = str(raw.get("status") or raw.get("verdict") or "").strip().lower()
         if not status:
             continue
+        report_fields = raw.get("report_fields")
+        existing = verdicts_by_obligation.get(obligation_id)
+        if existing is not None:
+            verdicts_by_obligation[obligation_id] = existing.model_copy(
+                update={
+                    "claim_id": existing.claim_id or str(raw.get("claim_id") or "").strip(),
+                    "claim_kind": existing.claim_kind
+                    or str(raw.get("claim_kind") or raw.get("kind") or "").strip().lower(),
+                    "evidence_refs": tuple(
+                        dict.fromkeys(
+                            (*existing.evidence_refs, *_strings(raw.get("evidence_refs") or raw.get("evidence_ref")))
+                        )
+                    ),
+                    "report_fields": {
+                        **existing.report_fields,
+                        **(
+                            _mapping_copy(report_fields)
+                            if isinstance(report_fields, Mapping)
+                            else {}
+                        ),
+                    },
+                }
+            )
+            continue
         verdicts_by_obligation[obligation_id] = EvidenceVerdict(
             verdict_id=_stable_id("verdict", obligation_id),
             hypothesis_id=str(raw.get("hypothesis_id") or ""),
+            claim_id=str(raw.get("claim_id") or "").strip(),
+            claim_kind=str(raw.get("claim_kind") or raw.get("kind") or "").strip().lower(),
             claim_class=canonical_class_name(raw.get("class") or raw.get("claim_class")),
             target=_canonical_target(raw.get("target")),
+            method=str(raw.get("method") or "GET").upper(),
             parameter=str(
                 raw.get("parameter") or raw.get("param") or ""
             ).strip(),
@@ -451,10 +594,22 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             reason=str(raw.get("reason") or ""),
             missing=_strings(raw.get("missing")),
             decided_by="evidence_judge",
+            report_fields=(
+                _mapping_copy(report_fields)
+                if isinstance(report_fields, Mapping)
+                else {}
+            ),
         )
 
     canonical_verdicts: dict[str, EvidenceVerdict] = {}
     hypotheses_by_id = {row.hypothesis_id: row for row in hypotheses}
+    status_priority = {
+        "accepted": 5,
+        "refuted": 4,
+        "inconclusive": 3,
+        "not_attempted": 2,
+        "closed": 1,
+    }
     for verdict in verdicts_by_obligation.values():
         # A claim may pass through retries, task identities and multiple Judge
         # submissions. Those are proof attempts, not independent security
@@ -468,24 +623,120 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 update={
                     "claim_class": verdict.claim_class or hypothesis.claim_class,
                     "target": verdict.target or hypothesis.target,
+                    "method": verdict.method or hypothesis.method,
                     "parameter": verdict.parameter or hypothesis.parameter,
                 }
             )
         prior = canonical_verdicts.get(identity)
         if prior is not None:
-            verdict = verdict.model_copy(
+            winner, loser = (
+                (prior, verdict)
+                if status_priority.get(prior.status, 0)
+                >= status_priority.get(verdict.status, 0)
+                else (verdict, prior)
+            )
+            verdict = winner.model_copy(
                 update={
-                    "claim_class": verdict.claim_class or prior.claim_class,
-                    "target": verdict.target or prior.target,
-                    "parameter": verdict.parameter or prior.parameter,
+                    "claim_class": winner.claim_class or loser.claim_class,
+                    "target": winner.target or loser.target,
+                    "method": winner.method or loser.method,
+                    "parameter": winner.parameter or loser.parameter,
+                    "claim_id": winner.claim_id or loser.claim_id,
+                    "claim_kind": winner.claim_kind or loser.claim_kind,
                     "proof_attempt_ids": tuple(
                         dict.fromkeys(
-                            (*prior.proof_attempt_ids, *verdict.proof_attempt_ids)
+                            (*winner.proof_attempt_ids, *loser.proof_attempt_ids)
                         )
                     ),
+                    "evidence_refs": tuple(
+                        dict.fromkeys(
+                            (*winner.evidence_refs, *loser.evidence_refs)
+                        )
+                    ),
+                    "report_fields": {
+                        **loser.report_fields,
+                        **winner.report_fields,
+                    },
                 }
             )
         canonical_verdicts[identity] = verdict
+
+    report_fields_by_hypothesis: dict[str, dict[str, Any]] = {}
+    for raw in obligations.values():
+        if not isinstance(raw, Mapping):
+            continue
+        hypothesis_id = str(
+            raw.get("source_hypothesis_id")
+            or raw.get("hypothesis_id")
+            or ""
+        ).strip()
+        report_fields = raw.get("report_fields")
+        if hypothesis_id and isinstance(report_fields, Mapping):
+            report_fields_by_hypothesis[hypothesis_id] = {
+                **report_fields_by_hypothesis.get(hypothesis_id, {}),
+                **_mapping_copy(report_fields),
+            }
+
+    findings: list[Finding] = []
+    finding_contract_debts: list[CoverageDebt] = []
+    finding_identities: set[tuple[str, str, str]] = set()
+    for identity, verdict in canonical_verdicts.items():
+        if (
+            verdict.status != "accepted"
+            or not verdict.claim_class
+            or not (
+                verdict.claim_kind == "finding"
+                or (not verdict.claim_kind and bool(verdict.report_fields))
+            )
+        ):
+            continue
+        report_fields = {
+            **report_fields_by_hypothesis.get(verdict.hypothesis_id, {}),
+            **verdict.report_fields,
+        }
+        finding_identity = (
+            verdict.claim_class,
+            _canonical_target(verdict.target).casefold(),
+            verdict.parameter.casefold(),
+        )
+        if not report_fields:
+            finding_contract_debts.append(
+                CoverageDebt(
+                    debt_id=_stable_id("debt", "finding_contract", *finding_identity),
+                    kind="finding_contract",
+                    target=verdict.target,
+                    hypothesis_id=verdict.hypothesis_id,
+                    mechanism_class=verdict.claim_class,
+                    reason="accepted verdict has no model-authored report_fields",
+                )
+            )
+            continue
+        if not report_fields:
+            continue
+        if finding_identity in finding_identities:
+            continue
+        finding_identities.add(finding_identity)
+        findings.append(
+            Finding(
+                finding_id=_stable_id("finding", *finding_identity),
+                hypothesis_id=verdict.hypothesis_id,
+                verdict_id=verdict.verdict_id,
+                claim_class=verdict.claim_class,
+                target=_canonical_target(verdict.target),
+                method=verdict.method or "GET",
+                parameter=verdict.parameter,
+                title=str(report_fields.get("title") or ""),
+                description=str(report_fields.get("description") or ""),
+                risk_level=str(report_fields.get("risk_level") or ""),
+                cwe=str(report_fields.get("cwe") or ""),
+                cvss=str(report_fields.get("cvss") or ""),
+                impact=str(report_fields.get("impact") or ""),
+                poc=str(report_fields.get("poc") or ""),
+                repro=str(report_fields.get("repro") or ""),
+                remediation=str(report_fields.get("remediation") or ""),
+                evidence_refs=verdict.evidence_refs,
+            )
+        )
     terminal_mechanisms = {
         (
             _canonical_target(verdict.target).casefold(),
@@ -606,6 +857,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     target=key[0],
                     surface_fact_id=surface_id,
                     reason="input semantics have not been reviewed",
+                    metadata={"basis": "unreviewed_input"},
                 )
             )
         for raw in guidance.get("unvisited_endpoints") or ():
@@ -624,6 +876,49 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     reason="discovered endpoint has not been visited or dispositioned",
                 )
             )
+        for raw in guidance.get("unreviewed_visited_endpoints") or ():
+            if not isinstance(raw, Mapping):
+                continue
+            key = _surface_key(raw.get("endpoint"), raw.get("method"), "", "")
+            surface_id = (surface_ids_by_key.get(key) or [""])[0]
+            coverage_debt.append(
+                CoverageDebt(
+                    debt_id=_stable_id("debt", "surface_review", *key),
+                    kind="surface_review",
+                    target=key[0],
+                    surface_fact_id=surface_id,
+                    reason=str(
+                        raw.get("reason") or "visited endpoint has no terminal review"
+                    ),
+                    metadata={"basis": "visited_without_terminal_review"},
+                )
+            )
+    for raw in getattr(state, "durable_mutations", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        if str(raw.get("cleanup_status") or "").lower() == "verified":
+            continue
+        mutation_id = str(raw.get("mutation_id") or "").strip()
+        coverage_debt.append(
+            CoverageDebt(
+                debt_id=_stable_id("debt", "mutation", mutation_id or raw),
+                kind="mutation",
+                target=_canonical_target(
+                    next(iter(raw.get("endpoints") or ()), "")
+                ),
+                reason="durable mutation has not been verified as restored",
+                metadata={"mutation_id": mutation_id},
+            )
+        )
+    if bool((getattr(state, "budget", {}) or {}).get("target_unreachable")):
+        coverage_debt.append(
+            CoverageDebt(
+                debt_id=_stable_id("debt", "target_unreachable", state.target),
+                kind="target_unreachable",
+                target=_canonical_target(state.target),
+                reason="target was unreachable at the terminal boundary",
+            )
+        )
     for obligation_id, raw in obligations.items():
         if not isinstance(raw, Mapping):
             continue
@@ -686,7 +981,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         verdicts=tuple(sorted(canonical_verdicts.values(), key=lambda row: row.verdict_id)),
         findings=tuple(sorted(findings, key=lambda row: row.finding_id)),
         coverage_debt=tuple(
-            {row.debt_id: row for row in coverage_debt}.values()
+            {
+                row.debt_id: row
+                for row in (*coverage_debt, *finding_contract_debts)
+            }.values()
         ),
     )
 

@@ -281,6 +281,7 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
     tools = (
         {"function": {"name": "tool_search", "parameters": {}}},
         {"function": {"name": "curl_http_probe", "parameters": {}}},
+            {"function": {"name": "cve_lookup", "parameters": {}}},
         {"function": {"name": "skill_search", "parameters": {}}},
         {"function": {"name": "sqlmap_safe_probe", "parameters": {}}},
         {"function": {"name": "external_mcp:cve:get_cve", "parameters": {}}},
@@ -292,12 +293,14 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
     assert [row["function"]["name"] for row in selected] == [
         "tool_search",
         "curl_http_probe",
+        "cve_lookup",
         "skill_search",
+        "sqlmap_safe_probe",
         "external_mcp:cve:get_cve",
     ]
     # The direct curl capability is carried so the Host policy can name the
     # session-aware HTTP fallback it expects without relying on dynamic dispatch.
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 17
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 23
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
@@ -311,10 +314,8 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "http_state_change_workflow",
     } <= host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert "curl_http_probe" in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
-    assert not {
-        "browser_verify",
-        "kali_bash_exec",
-    } & host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
+    assert "browser_verify" in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
+    assert "kali_bash_exec" not in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
 
 
 def test_host_proof_turn_budget_keeps_the_acceptance_floor() -> None:
@@ -626,12 +627,11 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 
 def test_host_transcript_budget_is_bounded_independently_of_the_model_window() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 24_000
-    assert host_target_worker._host_transcript_token_limit(450_000) == 90_000
-    assert host_target_worker._host_transcript_token_limit(900_000) == 180_000
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 180_000
-    assert host_target_worker._host_transcript_token_limit(24_000) == 24_000
-    assert host_target_worker._host_transcript_token_limit(None) == 24_000
+    assert host_target_worker._host_transcript_token_limit(117_964) == 160_000
+    assert host_target_worker._host_transcript_token_limit(450_000) == 270_000
+    assert host_target_worker._host_transcript_token_limit(900_000) == 540_000
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 540_000
+    assert host_target_worker._host_transcript_token_limit(None) == 540_000
 
 
 def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
@@ -882,7 +882,20 @@ def test_superseded_duplicate_never_terminalizes_the_host_run() -> None:
 
 
 def test_budget_exhausted_is_an_operator_decision_not_a_runtime_failure() -> None:
-    assert agent_worker_runner._host_target_loop_task_status("budget_exhausted") == "waiting_user"
+    assert (
+        agent_worker_runner._host_target_loop_task_status(
+            "budget_exhausted",
+            risk_mode="open_mode",
+        )
+        == "completed"
+    )
+    assert (
+        agent_worker_runner._host_target_loop_task_status(
+            "budget_exhausted",
+            risk_mode="safe_mode",
+        )
+        == "waiting_user"
+    )
     assert agent_worker_runner._host_target_loop_task_status("failed") == "failed"
     assert agent_worker_runner._host_target_loop_task_status("finished") == "completed"
 
