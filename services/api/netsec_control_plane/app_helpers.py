@@ -1188,6 +1188,7 @@ def run_endpoint_coverage_closure(
         )
     return {
         "probed_endpoint_count": len(targets),
+        "probed_targets": list(targets),
         "unprobed_before": int(coverage.get("unprobed_count") or 0),
         "asset_id": asset.asset_id,
         "command_failure_count": len(probe_run.command_failures),

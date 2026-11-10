@@ -146,6 +146,7 @@ def _close_terminal_host_endpoint_coverage(
     *,
     engagement_id: str,
     run_id: str,
+    state: HostTargetLoopState | None = None,
 ) -> dict[str, Any]:
     """Run the bounded endpoint sweep for a terminal target-level Host run."""
 
@@ -155,6 +156,21 @@ def _close_terminal_host_endpoint_coverage(
             engagement_id=engagement_id,
             actor="host_target_agent",
         )
+        if state is not None:
+            probed_targets = [
+                str(target).strip()
+                for target in closure.get("probed_targets") or ()
+                if str(target).strip()
+            ]
+            if probed_targets:
+                state.visited_endpoints = list(
+                    dict.fromkeys((*state.visited_endpoints, *probed_targets))
+                )[-4096:]
+                store.save_host_target_state(
+                    engagement_id,
+                    run_id,
+                    state.model_dump(mode="json"),
+                )
         if int(closure.get("probed_endpoint_count") or 0):
             print(
                 f"[host-target-loop] terminal endpoint closure probed "
@@ -540,10 +556,19 @@ def register_engagement_host_routes(
                     flush=True,
                 )
             if record.status.value in {"succeeded", "budget_exhausted"}:
+                stored_terminal_state = active_store.get_host_target_state(
+                    engagement_id,
+                    run_id,
+                )
                 _close_terminal_host_endpoint_coverage(
                     active_store,
                     engagement_id=engagement_id,
                     run_id=run_id,
+                    state=(
+                        HostTargetLoopState.model_validate(dict(stored_terminal_state))
+                        if isinstance(stored_terminal_state, Mapping)
+                        else None
+                    ),
                 )
             try:
                 recovery = build_host_run_recovery_response(
@@ -644,6 +669,7 @@ def register_engagement_host_routes(
                 active_store,
                 engagement_id=engagement_id,
                 run_id=run_id,
+                state=state,
             )
         updated = active_host_scheduler.complete_host_run(
             engagement_id,
