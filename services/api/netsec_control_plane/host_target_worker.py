@@ -52,6 +52,7 @@ from .judgement_ledger import (
     canonicalize_judgement_item,
 )
 from .runner_helpers import _prompt_prefix_diagnostics, prompt_segment_names
+from .runtime_status import process_memory_snapshot, release_process_memory
 from .shape_vocabulary import (
     CUSTOM_SHAPE_PLACEHOLDER,
     EVIDENCE_SHAPE_NAMES,
@@ -478,10 +479,10 @@ def run_host_target_session(
         fallback=max_turns,
     )
     if _non_negative_int(state.budget.get("transcript_max_tokens")) <= 0:
-        # Prompt caching is prefix-based.  Keep a bounded 24K-48K token
-        # transcript working set, compact it to one quarter when full, and
-        # retain the volatile typed-state snapshots in append-only history
-        # between compactions so the provider cache prefix remains intact.
+        # Prompt caching is prefix-based. Keep durable assistant/tool deltas in
+        # a bounded 16K-32K token working set and compact to one tenth when full.
+        # The typed workboard is a provider-only tail; replaying old snapshots
+        # added no new facts and made each later request linearly larger.
         state.budget["transcript_max_tokens"] = _host_transcript_token_limit(
             state.budget.get("context_budget_tokens")
         )
@@ -1021,6 +1022,21 @@ def run_host_target_session(
             },
         )
 
+    maintenance_samples: list[dict[str, int | bool | str]] = []
+
+    def maintain_memory(_current: HostTargetLoopState) -> None:
+        before = process_memory_snapshot()
+        after = release_process_memory()
+        maintenance_samples.append(
+            {
+                "turn_index": int(_current.turn_index),
+                "rss_before_bytes": int(before.get("rss_bytes") or 0),
+                "rss_after_bytes": int(after.get("rss_bytes") or 0),
+                "peak_rss_bytes": int(after.get("peak_rss_bytes") or 0),
+                "malloc_trimmed": bool(after.get("malloc_trimmed")),
+            }
+        )
+
     runner = HostTargetLoopRunner(
         model_turn=model_turn,
         execute_tools=execute_tools,
@@ -1029,8 +1045,30 @@ def run_host_target_session(
         max_settlement_turns=16,
         checkpoint=checkpoint,
         cancellation=cancellation,
+        maintenance_callback=maintain_memory,
     )
-    return runner.run(state)
+    result: HostTargetLoopResult | None = None
+    try:
+        result = runner.run(state)
+        return result
+    finally:
+        final_memory = release_process_memory()
+        if result is not None:
+            result.state.context_metrics.append(
+                {
+                    "kind": "host_process_memory",
+                    "periodic_samples": list(maintenance_samples[-8:]),
+                    "final_rss_bytes": int(
+                        final_memory.get("rss_bytes") or 0
+                    ),
+                    "final_peak_rss_bytes": int(
+                        final_memory.get("peak_rss_bytes") or 0
+                    ),
+                    "malloc_trimmed": bool(
+                        final_memory.get("malloc_trimmed")
+                    ),
+                }
+            )
 
 
 def _record_target_model_call(
@@ -1451,9 +1489,9 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
 
     budget = _non_negative_int(context_budget)
     # A large provider window is not a reason to replay a 200K-token transcript
-    # on every turn.  Keep the append-only working set in a 48K-96K token band;
-    # typed state and artifact handles remain authoritative after compaction.
-    return max(48_000, min(96_000, int(budget * 0.12))) if budget else 96_000
+    # on every turn. Keep durable assistant/tool deltas in a 16K-32K token band;
+    # typed facts and evidence pointers are authoritative across compaction.
+    return max(16_000, min(32_000, int(budget * 0.04))) if budget else 32_000
 
 
 def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:

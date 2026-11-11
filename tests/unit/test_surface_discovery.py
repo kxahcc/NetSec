@@ -155,6 +155,68 @@ def test_json_escaped_html_does_not_create_quote_shaped_surface_objects() -> Non
     assert not any("\\" in value or '"' in value for value in endpoints | names)
 
 
+def test_a_reflected_url_payload_is_not_promoted_to_a_discovered_endpoint() -> None:
+    reflected = "http://target.test/vulnerabilities/csp/cspmark7q"
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {
+                "url": (
+                    "http://target.test/vulnerabilities/csp/"
+                    "?include=http%3A%2F%2Ftarget.test%2Fvulnerabilities%2Fcsp%2Fcspmark7q"
+                ),
+            },
+            "evidence_refs": ["ev-csp"],
+            "payload": {"output": f"<pre>{reflected}</pre>"},
+        },
+        target="http://target.test/",
+    )
+
+    assert not any(
+        row["endpoint"].endswith("/cspmark7q")
+        for row in found["discovered_endpoints"]
+    )
+
+
+def test_a_non_reflected_absolute_api_url_remains_a_surface_fact() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {"url": "http://target.test/"},
+            "evidence_refs": ["ev-api"],
+            "payload": {"output": "API documentation: http://target.test/api/v1/status"},
+        },
+        target="http://target.test/",
+    )
+
+    assert any(
+        row["endpoint"] == "http://target.test/api/v1/status"
+        for row in found["discovered_endpoints"]
+    )
+
+
+def test_a_short_controlled_value_does_not_hide_a_longer_real_url() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {
+                "url": "http://target.test/?status=status",
+            },
+            "evidence_refs": ["ev-status"],
+            "payload": {"output": "API documentation: http://target.test/api/status"},
+        },
+        target="http://target.test/",
+    )
+
+    assert any(
+        row["endpoint"] == "http://target.test/api/status"
+        for row in found["discovered_endpoints"]
+    )
+
+
 def test_local_artifact_paths_do_not_become_target_endpoints() -> None:
     found = discover_surface_observations(
         {

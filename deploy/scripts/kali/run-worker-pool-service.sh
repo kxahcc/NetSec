@@ -11,6 +11,10 @@ REASON="${NETSEC_V2_WORKER_POOL_REASON:-systemd worker-pool runner tick}"
 
 cd "$REPO"
 
+# Keep allocator fragmentation bounded in the long-lived worker-pool process.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-131072}"
+
 # User-level Kali tools (amass v3.23.0, ProjectDiscovery binaries, etc.) live
 # in ~/.local/bin and must shadow the /usr/bin wrapper scripts.  Interactive
 # shells get this from ~/.bashrc; systemd/manual services set it explicitly.

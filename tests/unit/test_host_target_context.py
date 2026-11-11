@@ -511,6 +511,33 @@ def test_model_turn_preserves_the_stable_prefix_and_replaces_the_state_tail() ->
     assert assistant["tool_calls"][0]["id"] == second_state.pending_tool_calls[0]["call_id"]
     assert assistant["tool_calls"][0]["function"]["name"] == "curl_http_probe"
 
+
+def test_old_state_snapshots_are_never_replayed_as_provider_history() -> None:
+    state = _state(
+        transcript=[
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "current_target_state",
+                        "turn_index": 1,
+                        "large_snapshot": "x" * 20_000,
+                    }
+                ),
+            },
+            {"role": "assistant", "content": '{"decision":"record_state"}'},
+        ]
+    )
+
+    prompt = HostTargetPromptAssembler()(state)
+
+    assert prompt.segment_metrics["transient_contexts_omitted"] == 1
+    assert all(
+        "large_snapshot" not in str(message.get("content") or "")
+        for message in prompt.messages
+    )
+
+
 def test_transcript_compaction_keeps_durable_workboard_and_evidence() -> None:
     state = _state(
         hypotheses=[{"id": "hyp-durable", "claim": "candidate"}],
@@ -837,7 +864,10 @@ def test_settlement_prompt_exposes_the_complete_closure_frontier() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(
             turn_index=10,
-            visited_endpoints=endpoints,
+            discovered_endpoints=[
+                {"endpoint": endpoint, "method": "GET"}
+                for endpoint in endpoints
+            ],
             budget={
                 "settlement_mode": True,
                 "max_turns": 6,
@@ -847,7 +877,8 @@ def test_settlement_prompt_exposes_the_complete_closure_frontier() -> None:
     context = json.loads(prompt.context_message["content"])
 
     assert context["work_mode"] == "settlement"
-    assert len(context["unreviewed_visited_endpoints"]) == 30
+    assert context["unvisited_endpoint_count"] == 30
+    assert len(context["discovered_endpoints"]) == 30
     assert len(prompt.context_message["content"]) < 80_000
 
 
@@ -951,29 +982,34 @@ def test_coverage_context_exposes_the_application_sized_frontier() -> None:
 
 
 def test_coverage_context_keeps_mechanism_units_and_executable_lane_contracts() -> None:
-    requirements = []
+    units = []
     for claim_class, endpoint, name in (
         ("xss", "http://target.test/comment", "body"),
         ("file_upload", "http://target.test/upload", "uploaded"),
         ("csrf", "http://target.test/password", "password_new"),
     ):
-        requirements.append(
+        units.append(
             {
-                "class": claim_class,
-                "class_basis": "surface_semantics_requires_proof_or_justified_narrowing",
-                "unit": {
-                    "endpoint": endpoint,
-                    "method": "POST",
-                    "location": "body_form",
-                    "name": name,
-                },
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": name,
+                "classes": [claim_class],
+                "basis": ["ev-observed-semantics"],
+                "narrowed": [],
+                "reason": "The observed unit supports this mechanism.",
             }
         )
     context = json.loads(
         HostTargetPromptAssembler()(
             _state(
-                input_points=[row["unit"] for row in requirements],
-                coverage_gaps={"coverage_requirements": requirements},
+                input_points=units,
+                applicability_records=units,
+                coverage_gaps={
+                    "unreviewed_units": [],
+                    "unreviewed_unit_count": 0,
+                    "coverage_requirements": [],
+                },
             )
         ).context_message["content"]
     )
@@ -986,6 +1022,55 @@ def test_coverage_context_keeps_mechanism_units_and_executable_lane_contracts() 
         row["class"] for row in gaps["proof_lane_contracts"]
     }
     assert {"xss", "file_upload", "csrf"} <= lane_classes
+
+
+def test_coverage_frontier_groups_shared_mechanism_units_without_losing_parameters() -> None:
+    endpoint = "http://target.test/profile"
+    units = [
+        {
+            "endpoint": endpoint,
+            "method": "POST",
+            "location": "body_form",
+            "name": name,
+        }
+        for name in ("display_name", "bio")
+    ]
+    context = json.loads(
+        HostTargetPromptAssembler()(
+            _state(
+                input_points=units,
+                applicability_records=[
+                    {
+                        **unit,
+                        "classes": ["cross_context_rendering"],
+                        "basis": ["ev-profile-form"],
+                        "narrowed": [],
+                        "reason": "Both fields reach the same persisted rendering path.",
+                    }
+                    for unit in units
+                ],
+                coverage_gaps={
+                    "unreviewed_units": [],
+                    "unreviewed_unit_count": 0,
+                    "coverage_requirements": [],
+                },
+            )
+        ).context_message["content"]
+    )
+
+    frontier = [
+        row
+        for row in context["coverage_gaps"]["unresolved_coverage_requirements"]
+        if row["class"] == "cross_context_rendering"
+    ]
+    assert len(frontier) == 1
+    assert frontier[0]["unit_count"] == 2
+    assert {unit["name"] for unit in frontier[0]["units"]} == {
+        "display_name",
+        "bio",
+    }
+    assert context["coverage_gaps"]["unresolved_coverage_requirement_count"] == 2
+    assert context["coverage_gaps"]["unresolved_mechanism_group_count"] == 1
 
 
 def test_context_exposes_a_model_owned_breadth_queue() -> None:
@@ -1164,7 +1249,7 @@ def test_unvisited_endpoint_context_exposes_a_short_application_inventory() -> N
         }.issubset({row["endpoint"] for row in endpoints})
 
 
-def test_visited_endpoint_without_a_review_is_still_on_the_review_frontier() -> None:
+def test_visited_endpoint_is_not_resurrected_as_a_static_surface_debt() -> None:
     endpoint = "http://target.test/visited"
     prompt = HostTargetPromptAssembler()(
         _state(
@@ -1176,8 +1261,8 @@ def test_visited_endpoint_without_a_review_is_still_on_the_review_frontier() -> 
     context = json.loads(prompt.context_message["content"])
 
     assert context["unvisited_endpoint_count"] == 0
-    assert context["unreviewed_visited_endpoint_count"] == 1
-    assert context["unreviewed_visited_endpoints"][0]["endpoint"] == endpoint
+    assert context["unreviewed_visited_endpoint_count"] == 0
+    assert context["unreviewed_visited_endpoints"] == []
 
 
 def test_unvisited_endpoint_context_is_capped_at_a_six_item_working_batch() -> None:
@@ -1534,7 +1619,7 @@ def test_assistant_tool_call_without_all_results_is_omitted() -> None:
     )
 
 
-def test_runner_persists_one_provider_state_snapshot_for_cache_continuity() -> None:
+def test_runner_keeps_the_typed_state_out_of_durable_provider_history() -> None:
     adapter = HostTargetPromptModelAdapter(
         lambda _messages, _tools: {"decision": "finish"}
     )
@@ -1567,7 +1652,7 @@ def test_runner_persists_one_provider_state_snapshot_for_cache_continuity() -> N
         for row in result.state.transcript
         if isinstance(row.get("content"), str)
         and row["content"].startswith("{")
-    ) == 1
+    ) == 0
     assert result.state.context_metrics[-1]["kind"] == "host_target_prompt"
 
 

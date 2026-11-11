@@ -21,7 +21,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.parse import parse_qs, urljoin, urlparse, urlunparse
 
 from netsec_web_intel_agent.surface_inputs import (
     MAX_HTML_PARSE_CHARS,
@@ -227,6 +227,54 @@ def _request_url(arguments: Mapping[str, Any]) -> str:
     return ""
 
 
+def _request_controlled_strings(arguments: Mapping[str, Any]) -> tuple[str, ...]:
+    """Strings sent to the target that must never become discovered surface.
+
+    A reflected payload that contains ``https://target/...`` is evidence about
+    the input, not a new target endpoint. Only inspect values the caller put
+    into the request; ordinary response links remain valid discoveries.
+    """
+
+    collected: list[str] = []
+    url = _request_url(arguments)
+    if url:
+        try:
+            parsed = urlparse(url)
+            for values in parse_qs(parsed.query, keep_blank_values=True).values():
+                collected.extend(values)
+        except ValueError:
+            pass
+    for key in (
+        "data",
+        "body",
+        "json",
+        "form",
+        "fields",
+        "payload",
+        "headers",
+        "cookies",
+    ):
+        value = arguments.get(key)
+        for item in _iter_strings(value):
+            collected.append(item)
+    return tuple(
+        dict.fromkeys(
+            item.strip()
+            for item in collected
+            if len(item.strip()) >= 6
+        )
+    )
+
+
+def _is_request_echo(candidate: str, controlled: tuple[str, ...]) -> bool:
+    candidate_key = candidate.casefold().rstrip("/")
+    for value in controlled:
+        value_key = value.casefold().replace("\\/", "/").rstrip("/")
+        if candidate_key and candidate_key in value_key:
+            return True
+    return False
+
+
 def _accepts_relative_routes(tool_id: str) -> bool:
     """Only HTTP/browser/document tools may interpret relative link text.
 
@@ -340,17 +388,19 @@ def discover_surface_observations(
         parser.feed(text)
     except Exception:  # noqa: BLE001 - malformed target HTML is still an observation
         pass
+    structured_links = {(str(value), True) for value in parser.links if str(value)}
     raw_links = [
-        *parser.links,
-        *(_URL_RE.findall(text) or ()),
-        *(_QUOTED_ROUTE_RE.findall(text) or ()),
+        *structured_links,
+        *((str(value), False) for value in (_URL_RE.findall(text) or ())),
+        *((str(value), False) for value in (_QUOTED_ROUTE_RE.findall(text) or ())),
     ]
+    controlled = _request_controlled_strings(arguments)
     tool_id = str(result.get("tool_id") or "")
     accepts_relative = _accepts_relative_routes(tool_id)
     endpoints_by_url: dict[str, dict[str, Any]] = {}
     absolute_input_urls: list[str] = []
     absolute_inventory_urls: list[str] = [request_url] if request_url else []
-    for raw in raw_links:
+    for raw, structured in raw_links:
         text_value = str(raw or "").strip().strip("\"'").rstrip(".,:;")
         if not accepts_relative and not _ABSOLUTE_HTTP_RE.match(text_value):
             continue
@@ -367,6 +417,7 @@ def discover_surface_observations(
             or not _same_origin(endpoint, target)
             or _is_static_path(endpoint)
             or _ends_session(endpoint)
+            or (not structured and _is_request_echo(text_value, controlled))
         ):
             continue
         absolute = urljoin(base_url, text_value)

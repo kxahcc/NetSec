@@ -171,8 +171,16 @@ def test_claim_reference_cannot_bind_a_finding_to_the_target_review_obligation()
     ) == ""
 
 
-def test_claim_batch_cannot_replace_ready_findings_with_a_coverage_claim() -> None:
+def test_coverage_claim_is_deferred_when_a_ready_finding_exists() -> None:
     state = _state(
+        evidence_facts=[
+            {
+                "kind": "http_differential",
+                "target": "http://target.test/item",
+                "summary": "Control and payload responses differ.",
+                "evidence_refs": ["ev-proof"],
+            }
+        ],
         obligations={
             "obligation:hypothesis:hyp-sqli": {
                 "id": "obligation:hypothesis:hyp-sqli",
@@ -184,6 +192,14 @@ def test_claim_batch_cannot_replace_ready_findings_with_a_coverage_claim() -> No
                 "parameter": "id",
                 "status": "ready_for_claim",
                 "evidence_refs": ["ev-proof"],
+                "report_fields": {
+                    "title": "SQL injection",
+                    "risk_level": "high",
+                    "impact": "Database readback",
+                    "poc": "id=payload",
+                    "remediation": "Parameterize the query.",
+                    "description": "The id input reaches SQL.",
+                },
             },
             "obligation:objective:target_review": {
                 "id": "obligation:objective:target_review",
@@ -196,22 +212,83 @@ def test_claim_batch_cannot_replace_ready_findings_with_a_coverage_claim() -> No
         }
     )
 
-    with pytest.raises(ValueError, match="submit_claims_cannot_preempt_ready_findings"):
-        validate_agent_decision_turn(
-            state,
+    update, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:objective:target_review",
+                    "claim_kind": "coverage",
+                    "claim_class": "target_review",
+                    "target": "http://target.test/",
+                    "evidence_ref": "ev-review",
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert [
+        claim["obligation_id"] for claim in update.claim_submissions
+    ] == ["obligation:hypothesis:hyp-sqli"]
+    assert update.budget["coverage_claim_deferred_for_ready_findings"] == [
+        "obligation:hypothesis:hyp-sqli"
+    ]
+    assert any(
+        row.get("kind") == "coverage_claim_deferred_for_ready_findings"
+        for row in update.memory
+    )
+
+
+def test_host_runner_invokes_bounded_memory_maintenance_every_ten_turns() -> None:
+    maintenance_turns: list[int] = []
+    calls = 0
+
+    def model_turn(_state):
+        nonlocal calls
+        calls += 1
+        if calls >= 11:
+            return {"decision": "finish"}
+        return {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": f"memory-call-{calls}",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": f"http://target.test/health?n={calls}"},
+                }
+            ],
+        }
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda calls, _state: tuple(
             {
-                "decision": "submit_claims",
-                "claim_submissions": [
-                    {
-                        "obligation_id": "obligation:objective:target_review",
-                        "claim_kind": "coverage",
-                        "claim_class": "target_review",
-                        "target": "http://target.test/",
-                        "evidence_ref": "ev-review",
-                    }
-                ],
-            },
+                "call_id": str(call.get("call_id") or ""),
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "HTTP/1.1 200 OK",
+            }
+            for call in calls
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=20,
+        maintenance_callback=lambda current: maintenance_turns.append(
+            current.turn_index
+        ),
+    )
+
+    result = runner.run(
+        _state(
+            obligations={},
+            input_points=[],
+            discovered_endpoints=[],
         )
+    )
+
+    assert result.status == "finished"
+    assert maintenance_turns == [10]
 
 
 def test_target_unreachable_has_a_hard_settlement_model_call_cap() -> None:
@@ -2837,7 +2914,7 @@ def test_repeated_turns_keep_only_one_volatile_state_snapshot() -> None:
     )
 
 
-def test_host_turns_keep_the_provider_prompt_append_only_for_cache_reuse() -> None:
+def test_host_turns_keep_durable_history_append_only_without_replaying_state_tails() -> None:
     assembler = HostTargetPromptAssembler()
     prompts: list[tuple[dict[str, Any], ...]] = []
     calls = 0
@@ -2884,8 +2961,10 @@ def test_host_turns_keep_the_provider_prompt_append_only_for_cache_reuse() -> No
 
     assert result.status == "finished", result.reason
     assert len(prompts) == 2
-    assert prompts[1][: len(prompts[0])] == prompts[0]
-    assert any(
+    # The volatile state tail is regenerated, while all durable history before
+    # it remains a byte-stable provider prefix.
+    assert prompts[1][: len(prompts[0]) - 1] == prompts[0][:-1]
+    assert not any(
         row.get("role") == "user"
         and json.loads(str(row.get("content") or "{}")).get("kind")
         == "current_target_state"
@@ -2942,7 +3021,7 @@ def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:
     assert rejection["remaining_coverage_requirements"][0]["class"] == "open_redirect"
     assert {
         row["class"] for row in rejection["remaining_coverage_requirements"]
-        } == {"open_redirect", "ssrf"}
+            } == {"open_redirect"}
     assert rejection["unreviewed_applicability_units"][0]["name"] == "next"
 
 
@@ -3019,7 +3098,7 @@ def test_finish_rejects_model_applicable_class_without_a_verdict() -> None:
     assert requirement["evidence_shape"]
 
 
-def test_visiting_a_discovered_endpoint_without_a_review_remains_coverage_debt() -> None:
+def test_visiting_a_static_discovered_endpoint_is_an_observation() -> None:
     state = _state(
         obligations={},
         discovered_endpoints=[
@@ -3033,9 +3112,7 @@ def test_visiting_a_discovered_endpoint_without_a_review_remains_coverage_debt()
     )
 
     assert unvisited_surface_endpoints(state) == []
-    assert unreviewed_visited_endpoints(state)[0]["endpoint"].endswith(
-        "/vulnerabilities/sqli"
-    )
+    assert unreviewed_visited_endpoints(state) == []
 
 
 def test_blocked_surface_review_remains_incomplete_coverage() -> None:
@@ -3221,6 +3298,47 @@ def test_an_unknown_class_enters_proof_work_only_when_the_model_hypothesises_it(
     )
 
 
+def test_surface_hints_do_not_create_a_fixed_class_completion_matrix() -> None:
+    unit = {
+        "endpoint": "http://target.test/item",
+        "method": "GET",
+        "location": "query",
+        "name": "id",
+    }
+    state = _state(
+        obligations={},
+        input_points=[unit],
+        coverage_gaps={
+            "unreviewed_units": [unit],
+            "coverage_requirements": [],
+        },
+    )
+
+    # A database-shaped parameter is a useful hint, but the platform does not
+    # turn the hint into a mandatory SQLi work item. The input review is the
+    # real obligation; the model chooses which mechanism, including unknown ones.
+    assert unresolved_coverage_requirements(state) == []
+    assert [
+        (row["endpoint"], row["method"], row["location"], row["name"])
+        for row in unreviewed_applicability_units(state)
+    ] == [(unit["endpoint"], unit["method"], unit["location"], unit["name"])]
+
+    state.applicability_records = [
+        {
+            **unit,
+            "classes": [],
+            "narrowed": [],
+            "basis": ["The control accepts an opaque lookup key."],
+            "reason": "No target-observed mechanism is currently supported.",
+            "decided_by": "model",
+        }
+    ]
+    state.coverage_gaps["unreviewed_units"] = []
+
+    assert unresolved_coverage_requirements(state) == []
+    assert unreviewed_applicability_units(state) == []
+
+
 def test_same_surface_class_evidence_can_close_an_equivalent_reviewed_unit() -> None:
     endpoint = "http://target.test/xss_s"
     accepted = {
@@ -3368,7 +3486,7 @@ def test_tool_result_surface_inventory_is_merged_in_one_turn() -> None:
     )
     assert result.state.coverage_gaps["unreviewed_unit_count"] == 1
     assert result.state.coverage_gaps["unvisited_endpoint_count"] == 1
-    assert result.state.coverage_gaps["unreviewed_visited_endpoint_count"] == 1
+    assert result.state.coverage_gaps["unreviewed_visited_endpoint_count"] == 0
 
 
 def test_redirect_to_login_is_not_a_content_visit() -> None:

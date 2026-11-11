@@ -215,8 +215,12 @@ def test_target_session_projects_live_surface_coverage() -> None:
     assert projection.discovered_endpoint_count == 3
     assert projection.visited_endpoint_count == 1
     assert projection.unvisited_endpoint_count == 2
-    assert projection.settlement_debt_count == 4
-    assert projection.unresolved_coverage_requirement_count == 1
+    # A successful page visit is a surface observation, not an extra
+    # model-authored disposition debt.
+    assert projection.settlement_debt_count == 2
+    # The id parameter is a reviewable input; it is not automatically a SQLi
+    # mechanism obligation before the model records an applicability judgement.
+    assert projection.unresolved_coverage_requirement_count == 0
     assert projection.settlement_complete is False
     assert projection.settlement_debt_count >= 2
 

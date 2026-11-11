@@ -16,6 +16,11 @@ REASON="${NETSEC_V2_AGENT_WORKER_REASON:-systemd agent worker tool-loop}"
 
 cd "$REPO"
 
+# Long Agent sessions allocate large tool/report buffers from multiple threads.
+# Bound glibc arenas so freed pages can be returned instead of inflating RSS.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-131072}"
+
 # User-level Kali tools (amass v3.23.0, ProjectDiscovery binaries, etc.) live
 # in ~/.local/bin and must shadow the /usr/bin wrapper scripts.  Interactive
 # shells get this from ~/.bashrc; systemd/manual services set it explicitly.

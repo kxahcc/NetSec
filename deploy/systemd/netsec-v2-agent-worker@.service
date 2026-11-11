@@ -8,6 +8,8 @@ Wants=network-online.target
 Type=simple
 Environment=NETSEC_V2_REPO=%h/netsec
 Environment=PATH=%h/.local/bin:%h/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_TRIM_THRESHOLD_=131072
 EnvironmentFile=-%h/.config/netsec-agent/v2-agent-worker/%i.env
 WorkingDirectory=%h/netsec
 ExecStart=/usr/bin/env bash %h/netsec/deploy/scripts/kali/run-agent-worker-service.sh %i

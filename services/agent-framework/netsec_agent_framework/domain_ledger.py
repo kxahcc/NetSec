@@ -847,6 +847,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 terminal_input_keys.add(key)
 
     coverage_debt: list[CoverageDebt] = []
+    mechanism_groups: dict[tuple[str, str, str], dict[str, Any]] = {}
     guidance = getattr(state, "coverage_gaps", {}) or {}
     if isinstance(guidance, Mapping):
         for raw in guidance.get("unresolved_coverage_requirements") or ():
@@ -868,28 +869,30 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             ) in terminal_mechanisms:
                 continue
             surface_id = (surface_ids_by_key.get(key) or [""])[0]
-            coverage_debt.append(
-                CoverageDebt(
-                    debt_id=_stable_id(
-                        "debt",
-                        "mechanism",
-                        target,
-                        key[1],
-                        key[2],
-                        key[3],
-                        raw.get("class"),
-                    ),
-                    kind="mechanism",
-                    target=target,
-                    surface_fact_id=surface_id,
-                    mechanism_class=mechanism_class,
-                    reason=str(raw.get("why") or raw.get("basis") or ""),
-                    metadata={
-                        "evidence_shape": raw.get("evidence_shape"),
-                        "basis": raw.get("basis"),
-                    },
-                )
+            group_key = (target.casefold(), key[1], mechanism_class)
+            group = mechanism_groups.setdefault(
+                group_key,
+                {
+                    "target": target,
+                    "method": key[1],
+                    "mechanism_class": mechanism_class,
+                    "surface_fact_ids": [],
+                    "units": [],
+                    "basis": [],
+                    "evidence_shape": [],
+                },
             )
+            group["surface_fact_ids"].append(surface_id)
+            group["units"].append(
+                {
+                    "endpoint": target,
+                    "method": key[1],
+                    "location": key[2],
+                    "name": key[3],
+                }
+            )
+            group["basis"].append(str(raw.get("basis") or ""))
+            group["evidence_shape"].append(str(raw.get("evidence_shape") or ""))
         for raw in guidance.get("unreviewed_units") or ():
             if not isinstance(raw, Mapping):
                 continue
@@ -931,23 +934,43 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     reason="discovered endpoint has not been visited or dispositioned",
                 )
             )
-        for raw in guidance.get("unreviewed_visited_endpoints") or ():
-            if not isinstance(raw, Mapping):
-                continue
-            key = _surface_key(raw.get("endpoint"), raw.get("method"), "", "")
-            surface_id = (surface_ids_by_key.get(key) or [""])[0]
-            coverage_debt.append(
-                CoverageDebt(
-                    debt_id=_stable_id("debt", "surface_review", *key),
-                    kind="surface_review",
-                    target=key[0],
-                    surface_fact_id=surface_id,
-                    reason=str(
-                        raw.get("reason") or "visited endpoint has no terminal review"
+    for group in mechanism_groups.values():
+        units = list(
+            {
+                (row["method"], row["location"], row["name"]): row
+                for row in group["units"]
+            }.values()
+        )
+        coverage_debt.append(
+            CoverageDebt(
+                debt_id=_stable_id(
+                    "debt",
+                    "mechanism",
+                    group["target"],
+                    group["method"],
+                    group["mechanism_class"],
+                ),
+                kind="mechanism",
+                target=group["target"],
+                surface_fact_id=next(
+                    (item for item in group["surface_fact_ids"] if item),
+                    "",
+                ),
+                mechanism_class=group["mechanism_class"],
+                reason="; ".join(
+                    dict.fromkeys(item for item in group["basis"] if item)
+                ),
+                metadata={
+                    "units": units,
+                    "unit_count": len(units),
+                    "evidence_shapes": list(
+                        dict.fromkeys(
+                            item for item in group["evidence_shape"] if item
+                        )
                     ),
-                    metadata={"basis": "visited_without_terminal_review"},
-                )
+                },
             )
+        )
     for raw in getattr(state, "durable_mutations", ()) or ():
         if not isinstance(raw, Mapping):
             continue

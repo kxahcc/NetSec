@@ -627,11 +627,11 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 
 def test_host_transcript_budget_is_bounded_independently_of_the_model_window() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 48_000
-    assert host_target_worker._host_transcript_token_limit(450_000) == 54_000
-    assert host_target_worker._host_transcript_token_limit(900_000) == 96_000
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 96_000
-    assert host_target_worker._host_transcript_token_limit(None) == 96_000
+    assert host_target_worker._host_transcript_token_limit(117_964) == 16_000
+    assert host_target_worker._host_transcript_token_limit(450_000) == 18_000
+    assert host_target_worker._host_transcript_token_limit(900_000) == 32_000
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 32_000
+    assert host_target_worker._host_transcript_token_limit(None) == 32_000
 
 
 def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:

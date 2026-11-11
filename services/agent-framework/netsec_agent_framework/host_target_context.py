@@ -30,7 +30,7 @@ from .host_target_loop import (
     unreviewed_visited_endpoints,
     unvisited_surface_endpoints,
 )
-from .host_coverage_contract import proof_lane_contract
+from .host_coverage_contract import infer_mechanism_requirements, proof_lane_contract
 from .domain_ledger import build_canonical_domain_ledger
 
 
@@ -179,12 +179,19 @@ class HostTargetPromptAssembler:
                 default=str,
             ),
         }
-        raw_transcript = tuple(
-            message for message in state.transcript if isinstance(message, Mapping)
-        )
-        # The current typed state is a provider-only tail for this request.
-        # Persisting every snapshot made the same workboard repeat linearly in
-        # later prompts; the transcript keeps only durable assistant/tool deltas.
+        raw_transcript: list[Mapping[str, Any]] = []
+        omitted_transient_contexts = 0
+        for message in state.transcript:
+            if not isinstance(message, Mapping):
+                continue
+            if _is_transient_target_context(message):
+                # The typed state tail describes the current turn, not history.
+                # Keeping every previous snapshot made the same workboard grow
+                # linearly in the provider prompt. Old checkpoints can still
+                # contain these rows, so filter them at the provider boundary.
+                omitted_transient_contexts += 1
+                continue
+            raw_transcript.append(message)
         transcript = _provider_transcript(raw_transcript)
         context_payload = _current_turn_context(state)
         if settlement_only:
@@ -243,7 +250,7 @@ class HostTargetPromptAssembler:
             "stable_prefix_chars": len(json.dumps(stable_prefix, ensure_ascii=False)),
             "transcript_messages": len(transcript),
             "transcript_chars": len(json.dumps(transcript, ensure_ascii=False)),
-            "transient_contexts_omitted": 0,
+            "transient_contexts_omitted": omitted_transient_contexts,
             "context_chars": len(context_message["content"]),
             "tool_count": len(prompt_tools),
             "tool_schema_chars": len(
@@ -336,10 +343,6 @@ def _provider_transcript(messages: Iterable[Mapping[str, Any]]) -> tuple[dict[st
     recovered_rows: list[dict[str, Any]] = []
     for message in messages:
         row = _provider_message(message)
-        # Keep context snapshots in the append-only transcript for the lifetime
-        # of one invocation.  They are what makes each provider request a strict
-        # prefix of the next one; HostTargetLoopRunner removes old snapshots at
-        # invocation/resume boundaries, and transcript compaction bounds them.
         role = str(row.get("role") or "")
         if role == "assistant" and not row.get("tool_calls"):
             recovered = _provider_calls_from_decision_content(row.get("content"))
@@ -429,6 +432,81 @@ def _provider_calls_from_decision_content(content: Any) -> list[dict[str, Any]]:
         return []
 
 
+def _group_unresolved_coverage_requirements(
+    rows: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Group unit/class debt into executable endpoint/mechanism work.
+
+    The finish gate remains unit- and class-precise. The model-facing frontier
+    groups the same facts by endpoint, method and mechanism so ten parameters on
+    one mechanism are one decision with ten concrete units, not ten duplicate
+    work orders. A one-unit group keeps the unit fields at the top level for
+    compatibility with model-authored applicability and claim references.
+    """
+
+    groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
+        endpoint = str(unit.get("endpoint") or "").strip()
+        method = str(unit.get("method") or "GET").strip().upper()
+        claim_class = str(raw.get("class") or "").strip()
+        if not endpoint or not claim_class:
+            continue
+        key = (endpoint.casefold(), method, claim_class)
+        group = groups.setdefault(
+            key,
+            {
+                "endpoint": endpoint,
+                "method": method,
+                "class": claim_class,
+                "units": [],
+                "basis": [],
+                "evidence_shape": [],
+                "why": [],
+            },
+        )
+        group["units"].append(
+            {
+                "location": str(unit.get("location") or "").strip().lower(),
+                "name": str(unit.get("name") or "").strip(),
+            }
+        )
+        for field in ("basis", "evidence_shape", "why"):
+            value = raw.get(field)
+            if isinstance(value, Mapping):
+                value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            text = str(value or "").strip()
+            if text:
+                group[field].append(text)
+    grouped: list[dict[str, Any]] = []
+    for group in groups.values():
+        units = list(
+            {
+                (row["location"], row["name"]): row
+                for row in group["units"]
+            }.values()
+        )
+        basis = list(dict.fromkeys(group["basis"]))
+        evidence_shapes = list(dict.fromkeys(group["evidence_shape"]))
+        explanations = list(dict.fromkeys(group["why"]))
+        normalized = {
+            **group,
+            "units": units,
+            "unit_count": len(units),
+            "basis": basis[0] if len(basis) == 1 else basis,
+            "evidence_shape": (
+                evidence_shapes[0] if len(evidence_shapes) == 1 else evidence_shapes
+            ),
+            "why": explanations[0] if len(explanations) == 1 else explanations,
+        }
+        if len(units) == 1:
+            normalized.update(units[0])
+        grouped.append(normalized)
+    return grouped
+
+
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     limits = _context_limits(state)
     settlement = settlement_reading(state)
@@ -479,6 +557,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
     ][-limits["hypotheses"]:]
     derived_coverage_requirements = unresolved_coverage_requirements(state)
+    grouped_coverage_requirements = _group_unresolved_coverage_requirements(
+        derived_coverage_requirements
+    )
     unreviewed_units = unreviewed_applicability_units(state)
     unreviewed_count = len(unreviewed_applicability_units(state, limit=None))
     # The live frontier below is the only copy of unreviewed units,
@@ -500,24 +581,33 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["class_floor_policy"] = (
         "excluded_from_host_decisions; derive hypotheses from observed target behavior"
     )
+    coverage_context["mechanism_hints"] = [
+        {
+            "class": str(row.get("class") or ""),
+            "unit": dict(row.get("unit") or {}),
+            "why": str(row.get("why") or ""),
+            "evidence_shape": str(row.get("evidence_shape") or ""),
+        }
+        for row in infer_mechanism_requirements(state.input_points)[:8]
+        if isinstance(row, Mapping)
+    ]
+    coverage_context["mechanism_hint_policy"] = (
+        "optional explored-surface hints; adopt, replace or ignore them based on "
+        "target behavior, and preserve model-authored unknown mechanisms"
+    )
     # The finish gate derives unresolved obligations from the latest
     # applicability records and Judge verdicts.  Keep that derived frontier in
     # the same model-visible ledger; showing only Stage-1's original
     # ``coverage_requirement_count`` let a model see zero while the gate still
     # held fifteen live unit/class requirements open.
-    coverage_context["unresolved_coverage_requirements"] = [
-        {
-            **dict(row.get("unit") or {}),
-            "class": str(row.get("class") or ""),
-            "basis": row.get("basis") or "",
-            "evidence_shape": row.get("evidence_shape") or "",
-            "why": row.get("why") or "",
-        }
-        for row in derived_coverage_requirements[:limits["coverage"]]
-        if isinstance(row, Mapping)
-    ]
+    coverage_context["unresolved_coverage_requirements"] = (
+        grouped_coverage_requirements[: limits["coverage"]]
+    )
     coverage_context["unresolved_coverage_requirement_count"] = len(
         derived_coverage_requirements
+    )
+    coverage_context["unresolved_mechanism_group_count"] = len(
+        grouped_coverage_requirements
     )
     unresolved_review_rows = unresolved_surface_reviews(state, limit=None)
     coverage_context["unresolved_surface_reviews"] = unresolved_review_rows[:limits["coverage"]]
@@ -656,7 +746,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             # could alphabetically discard proof_lane_contracts or the concrete
             # unresolved unit list while still reporting a debt count, leaving
             # the model with a warning but no executable lane to address it.
-            max_items=max(16, limits["coverage"]),
+            max_items=max(32, limits["coverage"]),
         ),
         "applicability_records": _bounded_json_value(
             [
@@ -848,8 +938,8 @@ def _obligation_is_open(row: Mapping[str, Any]) -> bool:
     )
 
 
-_TURN_CONTEXT_MAX_CHARS = 24_000
-_SETTLEMENT_TURN_CONTEXT_MAX_CHARS = 80_000
+_TURN_CONTEXT_MAX_CHARS = 16_000
+_SETTLEMENT_TURN_CONTEXT_MAX_CHARS = 48_000
 
 # A target workboard is a decision surface, not an evidence archive.  These are
 # the executable frontier and durable references the model needs to choose the
@@ -1650,7 +1740,7 @@ def _bounded_json_value(
 ) -> Any:
     """Bound volatile context without changing its type or key identity."""
 
-    if depth >= 4:
+    if depth >= 6:
         return "[truncated: nesting limit]"
     if isinstance(value, str):
         return value if len(value) <= max_string else value[: max_string - 15] + " ...[truncated]"

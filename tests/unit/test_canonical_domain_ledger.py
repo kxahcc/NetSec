@@ -175,6 +175,47 @@ def test_unknown_mechanisms_are_preserved_without_a_fixed_class_matrix() -> None
     )
 
 
+def test_shared_mechanism_debt_is_one_group_and_retains_every_unit() -> None:
+    state = _state()
+    target = state.target
+    state.coverage_gaps["unresolved_coverage_requirements"] = [
+        {
+            "unit": {
+                "endpoint": target,
+                "method": "GET",
+                "location": location,
+                "name": name,
+            },
+            "class": "novel-state-corruption",
+            "basis": "same observed state-transition mechanism",
+        }
+        for location, name in (
+            ("query", "id"),
+            ("query", "sort"),
+            ("body_form", "mode"),
+        )
+    ]
+
+    ledger = build_canonical_domain_ledger(state)
+    debts = [
+        row
+        for row in ledger.coverage_debt
+        if row.kind == "mechanism"
+        and row.mechanism_class == "novel_state_corruption"
+    ]
+
+    assert len(debts) == 1
+    assert debts[0].metadata["unit_count"] == 3
+    assert {
+        (unit["location"], unit["name"])
+        for unit in debts[0].metadata["units"]
+    } == {
+        ("query", "id"),
+        ("query", "sort"),
+        ("body_form", "mode"),
+    }
+
+
 def test_retry_identities_cannot_create_a_second_truth_or_resurrect_coverage() -> None:
     state = _state()
     target = state.target
@@ -368,7 +409,7 @@ def test_resource_level_finding_deduplicates_synthetic_path_parameters() -> None
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
 
 
-def test_visited_endpoint_without_review_is_in_canonical_debt() -> None:
+def test_visited_static_endpoint_is_an_observation_not_bookkeeping_debt() -> None:
     state = _state()
     state.coverage_gaps = {
         **state.coverage_gaps,
@@ -379,9 +420,10 @@ def test_visited_endpoint_without_review_is_in_canonical_debt() -> None:
 
     ledger = build_canonical_domain_ledger(state)
 
-    assert any(
+    assert not any(
         debt.kind == "surface_review"
         and debt.target == "http://target.test/item"
+        and debt.metadata.get("basis") == "visited_without_terminal_review"
         for debt in ledger.coverage_debt
     )
 

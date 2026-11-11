@@ -564,26 +564,6 @@ def _bind_target_session_identity(state: HostTargetLoopState) -> None:
     state.budget["session_identity"] = identity
 
 
-def _retain_prompt_context_message(
-    state: HostTargetLoopState,
-    turn: Mapping[str, Any],
-) -> None:
-    """Retain the exact state tail sent to the provider.
-
-    The prompt is intentionally assembled from a stable prefix plus a fresh
-    typed-state tail.  That tail must also become part of the append-only
-    transcript; otherwise the next request removes a message the provider
-    already cached and invalidates the entire suffix after system/scope.  On
-    resume, ``run`` removes these per-invocation snapshots once so durable
-    typed state remains the only authority.
-    """
-
-    context = turn.get("_host_target_context_message")
-    if not _is_transient_target_context_message(context):
-        return
-    state.transcript.append(dict(context))
-
-
 class HostTargetLoopRunner:
     """LangGraph runtime for one persistent Host target session.
 
@@ -603,6 +583,7 @@ class HostTargetLoopRunner:
         checkpoint: CheckpointCallback | None = None,
         cancellation: ExecutionCancellation | None = None,
         checkpointer: Any | None = None,
+        maintenance_callback: Callable[[HostTargetLoopState], None] | None = None,
     ) -> None:
         self.model_turn = model_turn
         self.execute_tools = execute_tools
@@ -610,6 +591,7 @@ class HostTargetLoopRunner:
         self.max_turns = max(1, int(max_turns))
         self.max_settlement_turns = max(0, int(max_settlement_turns))
         self.checkpoint = checkpoint
+        self.maintenance_callback = maintenance_callback
         self.cancellation = cancellation or ExecutionCancellation()
         self.graph = self._compile_graph(checkpointer)
         self._checkpointer = checkpointer
@@ -802,7 +784,6 @@ class HostTargetLoopRunner:
             self._remember(update)
             self._save_checkpoint(update, AGENT_TURN)
             return update.model_dump(mode="json")
-        _retain_prompt_context_message(state, turn)
         if self.cancellation.cancelled:
             update = state.model_copy(deep=True)
             update.turn_index += 1
@@ -1867,6 +1848,12 @@ class HostTargetLoopRunner:
         return AGENT_TURN
 
     def _route_from_agent_turn(self, state: HostTargetLoopState) -> str:
+        if (
+            self.maintenance_callback is not None
+            and state.turn_index > 0
+            and state.turn_index % 10 == 0
+        ):
+            self.maintenance_callback(state)
         if state.terminal_status == "budget_exhausted":
             return "budget_exhausted"
         if state.loop_condition == FINISH:
@@ -6706,7 +6693,11 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     }
     candidates: list[dict[str, Any]] = []
     seen_classes: set[str] = set()
-    for row in unresolved_coverage_requirements(state):
+    observed_rows = [
+        *infer_mechanism_requirements(state.input_points),
+        *unresolved_coverage_requirements(state),
+    ]
+    for row in observed_rows:
         if not isinstance(row, Mapping):
             continue
         class_name = canonical_class_name(row.get("class"))
@@ -7605,23 +7596,6 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
                 "origin": "coverage_requirement",
             },
         )
-    for raw in infer_mechanism_requirements(state.input_points):
-        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
-        class_name = canonical_class_name(raw.get("class"))
-        key = _input_unit_key(unit)
-        if not all(key) or not class_name or class_name in _NON_CLAIM_COVERAGE_CLASSES:
-            continue
-        identity = (*key, class_name)
-        candidates.setdefault(
-            identity,
-            {
-                "class": class_name,
-                "key": key,
-                "origin": "surface_semantics",
-                "evidence_shape": str(raw.get("evidence_shape") or ""),
-                "why": str(raw.get("why") or ""),
-            },
-        )
     # Applicability is a model-authored statement about what may be worth
     # testing, not a verdict.  If the model keeps a class applicable on a unit,
     # it must either create a Judge-verifiable claim/hypothesis or explicitly
@@ -7713,13 +7687,10 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
                 "location": key[2],
                 "name": key[3],
             },
+            "evidence_shape": proof_lane_contract(class_name).get("evidence_shape", ""),
         }
         if candidate.get("origin") == "model_applicability":
             row["basis"] = "model_applicability_requires_verdict_or_narrowing"
-        elif candidate.get("origin") == "surface_semantics":
-            row["basis"] = "surface_semantics_requires_proof_or_justified_narrowing"
-            row["evidence_shape"] = str(candidate.get("evidence_shape") or "")
-            row["why"] = str(candidate.get("why") or "")
         unresolved.append(row)
 
     total_count = len(candidates)
@@ -7853,9 +7824,13 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
     unvisited_live = unvisited_surface_endpoints(state, limit=None)
     guidance["unvisited_endpoints"] = unvisited_live[:64]
     guidance["unvisited_endpoint_count"] = len(unvisited_live)
-    unreviewed_visited = unreviewed_visited_endpoints(state, limit=None)
-    guidance["unreviewed_visited_endpoints"] = unreviewed_visited[:64]
-    guidance["unreviewed_visited_endpoint_count"] = len(unreviewed_visited)
+    # A successful GET plus recorded bytes is already a surface observation.
+    # It is not a security-test debt merely because no worker hand-wrote a
+    # disposition for a static page. Input-bearing endpoints remain covered by
+    # unreviewed_units, and explicit blocked/duplicate reviews remain covered by
+    # unresolved_surface_reviews.
+    guidance["unreviewed_visited_endpoints"] = []
+    guidance["unreviewed_visited_endpoint_count"] = 0
 
     objective = state.objective_scope if isinstance(state.objective_scope, Mapping) else {}
     non_claim_classes = {
@@ -7927,7 +7902,6 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
     unresolved_classes = unresolved_coverage_requirements(state)
     unreviewed_units = unreviewed_applicability_units(state, limit=None)
     unvisited_endpoints = unvisited_surface_endpoints(state, limit=None)
-    unreviewed_visited = unreviewed_visited_endpoints(state, limit=None)
     unresolved_reviews = unresolved_surface_reviews(state, limit=None)
     uncovered_inputs = uncovered_candidate_inputs(state)
     open_hypotheses = [
@@ -7941,7 +7915,6 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
         "unresolved_mechanisms": len(unresolved_classes),
         "unreviewed_inputs": len(unreviewed_units),
         "unvisited_endpoints": len(unvisited_endpoints),
-        "unreviewed_visited_endpoints": len(unreviewed_visited),
         "blocked_surface_reviews": len(unresolved_reviews),
         "unproven_candidate_inputs": len(uncovered_inputs),
         "open_hypotheses": len(open_hypotheses),
@@ -8128,44 +8101,17 @@ def unreviewed_visited_endpoints(
     *,
     limit: int | None = 64,
 ) -> list[dict[str, Any]]:
-    """Visited endpoints that still lack a terminal, evidence-backed review.
+    """Compatibility reading; a successful visit is already an observation.
 
-    ``unvisited`` answers whether a URL was requested.  It must not answer
-    whether the resulting bytes were understood.  Keeping those readings
-    separate prevents a transport probe from silently closing endpoint review
-    while preserving the simpler discovered-minus-visited metric used by the
-    acceptance scorecard.
+    Static page review used to become a mandatory model-authored disposition,
+    which turned dozens of known pages into bookkeeping debt. Input-bearing
+    endpoints are still tracked unit-by-unit and explicit blocked reviews still
+    remain debts. Keep this function for old callers without letting its old
+    semantics create completion gates.
     """
 
-    reviewed = {
-        _canonical_endpoint(row.get("endpoint"))
-        for row in state.surface_review_records
-        if isinstance(row, Mapping)
-        and _canonical_endpoint(row.get("endpoint"))
-        and _string_values(row.get("basis"))
-        and str(row.get("disposition") or "").strip().lower()
-        in _TERMINAL_SURFACE_REVIEW_DISPOSITIONS
-        and (
-            str(row.get("disposition") or "").strip().lower() != "tested"
-            or bool(_string_values(row.get("evidence_refs")))
-        )
-    }
-    _tested_inputs, tested_endpoints = _terminal_hypothesis_review_keys(state)
-    reviewed |= {
-        endpoint
-        for endpoint, _method in tested_endpoints
-        if endpoint
-    }
-    root = _canonical_endpoint(state.target)
-    rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for value in state.visited_endpoints:
-        endpoint = _canonical_endpoint(value)
-        if not endpoint or endpoint == root or endpoint in reviewed or endpoint in seen:
-            continue
-        seen.add(endpoint)
-        rows.append({"endpoint": endpoint, "method": "GET", "reason": "visited_without_terminal_review"})
-    return rows if limit is None else rows[: max(0, limit)]
+    _ = (state, limit)
+    return []
 
 
 def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
@@ -8339,10 +8285,10 @@ def validate_agent_decision_turn(
     coverage_ledger_before = _coverage_ledger_signature(update)
     typed_work_ledger_before = _typed_work_ledger_signature(update)
     coverage_gap_count_before = _remaining_coverage_gap_count(update)
-    # The current typed state is a bounded tail.  The runner retains each tail
-    # in append-only provider history for cache-prefix continuity; transcript
-    # compaction keeps that history bounded and the typed state remains the
-    # authority after resume.
+    # The current typed state is a bounded provider-only tail. Only durable
+    # assistant decisions and tool deltas enter append-only history; retaining
+    # every full state snapshot made later prompts repeat the same workboard and
+    # grow without adding decision information.
     update.turn_index += 1
     settlement_mode = bool(state.budget.get("settlement_mode"))
     no_tool_repair = bool(state.budget.get("contract_repair_without_tools"))
@@ -9175,9 +9121,64 @@ def validate_agent_decision_turn(
             for row in claims
         )
         if coverage_only_batch and ready_finding_obligations:
-            raise ValueError(
-                "submit_claims_cannot_preempt_ready_findings:"
-                + ",".join(sorted(ready_finding_obligations))
+            deferred_ids = sorted(ready_finding_obligations)
+            claims = [
+                {
+                    "obligation_id": obligation_id,
+                    "claim_kind": "finding",
+                    "claim_class": str(
+                        update.obligations[obligation_id].get("claim_class")
+                        or update.obligations[obligation_id].get("class")
+                        or ""
+                    ),
+                    "target": str(
+                        update.obligations[obligation_id].get("target") or ""
+                    ),
+                    "method": str(
+                        update.obligations[obligation_id].get("method") or "GET"
+                    ),
+                    "parameter": str(
+                        update.obligations[obligation_id].get("parameter") or ""
+                    ),
+                    "claim_goal": "prove",
+                    "evidence_refs": _string_values(
+                        update.obligations[obligation_id].get("evidence_refs")
+                    ),
+                    "report_fields": dict(
+                        update.obligations[obligation_id].get("report_fields")
+                        or {}
+                    ),
+                }
+                for obligation_id in deferred_ids
+            ]
+            update.budget["coverage_claim_deferred_for_ready_findings"] = list(
+                deferred_ids
+            )
+            update.transcript.append(
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "kind": "coverage_claim_deferred_for_ready_findings",
+                            "ready_finding_obligation_ids": deferred_ids,
+                            "instruction": (
+                                "Coverage-only claims were deferred. The platform "
+                                "advanced the already-ready finding obligations from "
+                                "their typed evidence so the Judge can settle them; the "
+                                "live coverage frontier remains unchanged."
+                            ),
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
+            update.memory.append(
+                {
+                    "kind": "coverage_claim_deferred_for_ready_findings",
+                    "obligation_ids": list(deferred_ids),
+                    "turn_index": update.turn_index,
+                }
             )
         claim_obligations: set[str] = set()
         accepted_semantic_claims = {
