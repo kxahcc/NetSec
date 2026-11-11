@@ -616,8 +616,120 @@ def test_read_only_tool_result_is_reused_unless_fresh_observation_is_requested()
 
     assert reused["status"] == "reused_prior_result"
     assert reused["reused_from_call_id"] == "call-1"
+    assert reused["observation_control"]["reused_prior_result"] is True
     assert refreshed["status"] == "success"
+    assert refreshed["observation_control"]["reuse_policy"] == "refresh"
     assert execution_count == 2
+
+
+def test_identical_safe_reads_in_one_batch_are_deduped_even_when_marked_fresh() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.executions = 0
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.executions += 1
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"status": 200},
+                evidence_refs=("ev-batch",),
+                evidence_records=(
+                    {
+                        "evidence_id": "ev-batch",
+                        "artifact_uri": "/tmp/ev-batch.json",
+                        "artifact_hash": "sha256:batch",
+                    },
+                ),
+                request_arguments=dict(arguments),
+                envelope={"envelope_id": "toolenv-batch"},
+            )
+
+    gateway = Gateway()
+    adapter = HostToolGatewayAdapter(
+        gateway,
+        parallel_safe=lambda call: not bool(
+            call.get("fresh_observation")
+            or (call.get("arguments") or {}).get("fresh_observation")
+        ),
+    )
+    arguments = {
+        "url": "http://target.test/item",
+        "fresh_observation": True,
+    }
+
+    results = adapter(
+        (
+            {
+                "call_id": "fresh-1",
+                "tool_id": "curl_http_probe",
+                "fresh_observation": True,
+                "arguments": arguments,
+            },
+            {
+                "call_id": "fresh-2",
+                "tool_id": "curl_http_probe",
+                "fresh_observation": True,
+                "arguments": arguments,
+            },
+        ),
+        _state(),
+    )
+
+    assert gateway.executions == 1
+    assert results[0]["status"] == "success"
+    assert results[1]["status"] == "reused_prior_result"
+    assert results[1]["reused_from_call_id"] == "fresh-1"
+
+
+def test_identical_post_calls_are_never_deduped_as_reads() -> None:
+    class Gateway:
+        def __init__(self) -> None:
+            self.executions = 0
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.executions += 1
+            evidence_id = f"ev-post-{self.executions}"
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"status": 200},
+                evidence_refs=(evidence_id,),
+                evidence_records=(
+                    {
+                        "evidence_id": evidence_id,
+                        "artifact_uri": f"/tmp/{evidence_id}.json",
+                        "artifact_hash": "sha256:post",
+                    },
+                ),
+                request_arguments=dict(arguments),
+                envelope={"envelope_id": f"toolenv-{evidence_id}"},
+            )
+
+    gateway = Gateway()
+    adapter = HostToolGatewayAdapter(
+        gateway,
+        parallel_safe=lambda _call: True,
+    )
+    call = {
+        "tool_id": "curl_http_probe",
+        "arguments": {
+            "method": "POST",
+            "url": "http://target.test/item",
+            "body": "id=1",
+        },
+    }
+
+    results = adapter(
+        (
+            {**call, "call_id": "post-1"},
+            {**call, "call_id": "post-2"},
+        ),
+        _state(),
+    )
+
+    assert gateway.executions == 2
+    assert [result["status"] for result in results] == ["success", "success"]
 
 
 def test_read_only_reuse_ignores_platform_metadata_and_model_narration() -> None:

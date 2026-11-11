@@ -283,6 +283,41 @@ def test_tool_metric_reads_compact_request_argument_previews() -> None:
     assert stats["duplicate_ratio"] == 0.0
 
 
+def test_explicit_fresh_observation_is_not_counted_as_an_accidental_duplicate() -> None:
+    arguments = json.dumps({"url": "http://target.test/item"})
+    events = [
+        {
+            "event_type": "host.tool_batch.completed",
+            "payload": {
+                "recent_results": [
+                    {
+                        "call_id": "initial",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                        "request_arguments_preview": arguments,
+                    },
+                    {
+                        "call_id": "refresh",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                        "request_arguments_preview": arguments,
+                        "observation_control": {
+                            "fresh_observation": True,
+                            "reuse_policy": "refresh",
+                        },
+                    },
+                ]
+            },
+        }
+    ]
+
+    stats = scorecard._event_tool_stats(events)
+
+    assert stats["identified_calls"] == 1
+    assert stats["intentional_refresh_calls"] == 1
+    assert stats["duplicate_calls"] == 0
+
+
 def test_host_memory_readings_measure_periodic_growth_not_peak() -> None:
     readings = scorecard._host_memory_readings(
         {

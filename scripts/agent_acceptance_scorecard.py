@@ -263,6 +263,8 @@ def _event_tool_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
     invalid_arguments = 0
     failures = 0
     unknown_identity_calls = 0
+    reused_result_calls = 0
+    intentional_refresh_calls = 0
     fingerprints: Counter[tuple[str, str]] = Counter()
     seen_call_ids: set[str] = set()
     ignored_duplicate_tools = {
@@ -299,11 +301,23 @@ def _event_tool_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
             calls += 1
             status = str(row.get("status") or "").strip().lower()
             tool_id = str(row.get("tool_id") or "").strip()
+            observation_control = _as_mapping(row.get("observation_control"))
             if status == "invalid_arguments":
                 invalid_arguments += 1
             if status in {"failed", "error"}:
                 failures += 1
             if tool_id and tool_id not in ignored_duplicate_tools:
+                if status == "reused_prior_result" or bool(
+                    observation_control.get("reused_prior_result")
+                ):
+                    reused_result_calls += 1
+                    continue
+                if bool(observation_control.get("fresh_observation")) or (
+                    str(observation_control.get("reuse_policy") or "").strip().lower()
+                    == "refresh"
+                ):
+                    intentional_refresh_calls += 1
+                    continue
                 identity = str(row.get("argument_fingerprint") or "").strip()
                 if not identity:
                     arguments = _json_mapping(
@@ -332,6 +346,8 @@ def _event_tool_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
         "duplicate_calls": duplicate_calls,
         "identified_calls": identified_calls,
         "unknown_identity_calls": unknown_identity_calls,
+        "reused_result_calls": reused_result_calls,
+        "intentional_refresh_calls": intentional_refresh_calls,
         "duplicate_ratio": _ratio(duplicate_calls, identified_calls),
     }
 
@@ -1150,9 +1166,10 @@ def evaluate_scorecard(
         precision=0,
     )
     identified_calls = _as_int(tool_stats.get("identified_calls"))
-    total_calls = _as_int(tool_stats.get("calls"))
-    identity_coverage = _ratio(identified_calls, total_calls)
-    if total_calls and identity_coverage < 0.80:
+    unknown_identity_calls = _as_int(tool_stats.get("unknown_identity_calls"))
+    eligible_calls = identified_calls + unknown_identity_calls
+    identity_coverage = _ratio(identified_calls, eligible_calls)
+    if eligible_calls and identity_coverage < 0.80:
         add(
             "J07",
             "J",
@@ -1161,7 +1178,7 @@ def evaluate_scorecard(
                 "duplicate_ratio": tool_stats["duplicate_ratio"],
                 "identity_coverage": round(identity_coverage, 4),
                 "identified_calls": identified_calls,
-                "total_calls": total_calls,
+                "eligible_calls": eligible_calls,
             },
             {
                 "duplicate_ratio": f"<={thresholds['max_duplicate_call_ratio']}",

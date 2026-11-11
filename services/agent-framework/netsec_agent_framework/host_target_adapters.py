@@ -246,12 +246,47 @@ class HostToolGatewayAdapter:
         )
 
     def _batch_reuse_key(self, call: Mapping[str, Any]) -> str:
-        if not self._can_reuse_call(call):
+        if not self._state_neutral_read_call(call):
+            return ""
+        probe_call = dict(call)
+        probe_call["fresh_observation"] = False
+        arguments = call.get("arguments")
+        if isinstance(arguments, Mapping):
+            probe_call["arguments"] = {
+                **dict(arguments),
+                "fresh_observation": False,
+            }
+        # Two identical read-only calls in one batch cannot observe a state
+        # transition caused by the other: they are either parallel or execute
+        # back-to-back before the model can mutate the target. Deduplicate that
+        # batch even when the model requested a refresh, while cross-turn
+        # refreshes remain an explicit observation choice.
+        if not (
+            self.parallel_safe is not None
+            and self.parallel_safe(probe_call)
+            and str(call.get("reuse_policy") or "reuse_read_only") != "refresh"
+        ):
             return ""
         return host_tool_reuse_key(
             str(call.get("tool_id") or ""),
             call.get("arguments"),
         )
+
+    @staticmethod
+    def _observation_control(call: Mapping[str, Any]) -> dict[str, Any]:
+        arguments = call.get("arguments")
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+        return {
+            "fresh_observation": bool(
+                call.get("fresh_observation")
+                or arguments.get("fresh_observation")
+            ),
+            "reuse_policy": str(
+                call.get("reuse_policy")
+                or arguments.get("reuse_policy")
+                or "reuse_read_only"
+            ),
+        }
 
     def _dedupe_batch_reads(
         self,
@@ -290,6 +325,10 @@ class HostToolGatewayAdapter:
             "status": status,
             "reused_from_call_id": str(prior.get("call_id") or ""),
             "duration_ms": 0,
+            "observation_control": {
+                **self._observation_control(call),
+                "reused_prior_result": True,
+            },
         }
         with self._lock:
             self.calls.append(
@@ -311,7 +350,10 @@ class HostToolGatewayAdapter:
         can_reuse = self._can_reuse_call(call)
         prior = self._prior_successful_result(state, call) if can_reuse else None
         if prior is None:
-            return self._execute_one(call, index)
+            return {
+                **self._execute_one(call, index),
+                "observation_control": self._observation_control(call),
+            }
         reused = {
             **prior,
             "call_id": str(
@@ -320,6 +362,10 @@ class HostToolGatewayAdapter:
             "status": "reused_prior_result",
             "reused_from_call_id": str(prior.get("call_id") or ""),
             "duration_ms": 0,
+            "observation_control": {
+                **self._observation_control(call),
+                "reused_prior_result": True,
+            },
         }
         with self._lock:
             self.calls.append(
@@ -334,11 +380,26 @@ class HostToolGatewayAdapter:
 
     def _can_reuse_call(self, call: Mapping[str, Any]) -> bool:
         return bool(
+            self._state_neutral_read_call(call)
+            and
             self.parallel_safe is not None
             and self.parallel_safe(call)
             and str(call.get("reuse_policy") or "reuse_read_only") != "refresh"
             and not bool(call.get("fresh_observation"))
         )
+
+    @staticmethod
+    def _state_neutral_read_call(call: Mapping[str, Any]) -> bool:
+        """Curl reuse/dedup is limited to methods that do not write target state."""
+
+        if str(call.get("tool_id") or "") != "curl_http_probe":
+            return True
+        arguments = call.get("arguments")
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+        return str(arguments.get("method") or "GET").strip().upper() in {
+            "GET",
+            "HEAD",
+        }
 
     @staticmethod
     def _prior_successful_result(
@@ -771,6 +832,11 @@ class HostTargetTransitionEventSink:
                     "argument_fingerprint": host_tool_reuse_key(
                         str(result.get("tool_id") or ""),
                         result.get("request_arguments") or {},
+                    ),
+                    "observation_control": (
+                        dict(result.get("observation_control") or {})
+                        if isinstance(result.get("observation_control"), Mapping)
+                        else {}
                     ),
                     "evidence_refs": list(result.get("evidence_refs") or ())[:24],
                     "envelope_id": str(result.get("envelope_id") or ""),

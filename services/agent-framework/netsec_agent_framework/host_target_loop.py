@@ -191,6 +191,7 @@ _READ_RECEIPT_TOOL_IDS = frozenset(
         "skill_suggest",
         "skill_chain",
         "skill_load",
+        "curl_http_probe",
     }
 )
 
@@ -2370,7 +2371,7 @@ def host_read_receipt_for(
     """
 
     normalized_tool = str(tool_id or "").strip()
-    if normalized_tool not in _READ_RECEIPT_TOOL_IDS:
+    if not _read_receipt_eligible(normalized_tool, arguments):
         return None
     ledger = state.budget.get("read_receipts")
     if not isinstance(ledger, Mapping):
@@ -2382,6 +2383,22 @@ def host_read_receipt_for(
         return None
     receipt = items.get(host_tool_reuse_key(normalized_tool, arguments))
     return dict(receipt) if isinstance(receipt, Mapping) else None
+
+
+def _read_receipt_eligible(tool_id: str, arguments: Any) -> bool:
+    """Whether an exact prior read can be reused without losing proof value.
+
+    Curl is a transport wrapper, so receipts are limited to state-neutral GET
+    and HEAD observations. Mutating POST/PUT/PATCH/DELETE calls and browser
+    execution always require a fresh action.
+    """
+
+    if tool_id not in _READ_RECEIPT_TOOL_IDS:
+        return False
+    if tool_id != "curl_http_probe":
+        return True
+    args = arguments if isinstance(arguments, Mapping) else {}
+    return str(args.get("method") or "GET").strip().upper() in {"GET", "HEAD"}
 
 
 def _record_read_receipts(
@@ -2401,13 +2418,13 @@ def _record_read_receipts(
         items = dict(previous["items"])
     for result in results:
         tool_id = str(result.get("tool_id") or "").strip()
-        if tool_id not in _READ_RECEIPT_TOOL_IDS:
+        arguments = result.get("request_arguments")
+        if not _read_receipt_eligible(tool_id, arguments):
             continue
         if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES | {
             "reused_prior_result"
         }:
             continue
-        arguments = result.get("request_arguments")
         key = host_tool_reuse_key(tool_id, arguments)
         artifact_refs = result.get("artifact_refs")
         items[key] = {

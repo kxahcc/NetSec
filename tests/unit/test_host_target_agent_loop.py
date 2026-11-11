@@ -52,6 +52,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _update_surface_focus,
     _record_durable_mutation_outcome,
     _record_typed_evidence_facts,
+    _record_read_receipts,
     _record_target_reachability_outcomes,
     _bounded_resource_read_batch,
     exploration_frontier,
@@ -62,6 +63,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _resolve_obligation_reference,
     _bound_obligations,
     ensure_hypothesis_obligations,
+    host_read_receipt_for,
 )
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 
@@ -81,6 +83,52 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_exact_get_receipts_survive_the_recent_result_tail_but_posts_do_not() -> None:
+    state = _state()
+    get_result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "call_id": "get-1",
+        "request_arguments": {
+            "method": "GET",
+            "url": "http://target.test/item?id=1",
+        },
+        "summary": "HTTP/1.1 200 OK",
+        "evidence_refs": ["ev-get"],
+        "artifact_refs": {"workflow_stdout": "artifacts/get.json"},
+        "turn_index": 1,
+    }
+    post_result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "call_id": "post-1",
+        "request_arguments": {
+            "method": "POST",
+            "url": "http://target.test/item",
+            "body": "id=1",
+        },
+        "summary": "HTTP/1.1 200 OK",
+        "evidence_refs": ["ev-post"],
+        "turn_index": 1,
+    }
+
+    _record_read_receipts(state, (get_result, post_result))
+
+    get_receipt = host_read_receipt_for(
+        state,
+        "curl_http_probe",
+        get_result["request_arguments"],
+    )
+    post_receipt = host_read_receipt_for(
+        state,
+        "curl_http_probe",
+        post_result["request_arguments"],
+    )
+    assert get_receipt is not None
+    assert get_receipt["call_id"] == "get-1"
+    assert post_receipt is None
 
 
 def test_obligation_memory_is_bounded_without_dropping_live_or_finding_work() -> None:
