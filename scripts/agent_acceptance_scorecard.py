@@ -763,10 +763,14 @@ def evaluate_scorecard(
         minimum(
             "E01",
             "E",
-            "每次能力搜索产生实际执行",
+            "能力搜索转化诊断",
             discovery_conversion,
             0.25,
-            diagnosis="搜索没有形成足够的可执行能力转化",
+            blocking=False,
+            diagnosis=(
+                "搜索是可选决策点；resident/direct 能力已完成工作时，检索后合理放弃"
+                "候选不应作为阻断失败。该读数只用于诊断检索排序与查询意图。"
+            ),
         )
         if metrics.get("tool_discovery_conversion_ratio") is not None:
             minimum(
