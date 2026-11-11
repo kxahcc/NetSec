@@ -210,19 +210,30 @@ class CanonicalDomainLedger(DomainLedgerModel):
         for verdict in self.verdicts:
             verdict_counts[verdict.status] = verdict_counts.get(verdict.status, 0) + 1
         coverage = self.coverage_summary()
-        accepted_finding_verdict_ids = {
-            verdict.verdict_id
+        accepted_finding_verdicts = [
+            verdict
             for verdict in self.verdicts
             if verdict.status == "accepted"
             and (
                 verdict.claim_kind == "finding"
                 or (not verdict.claim_kind and bool(verdict.report_fields))
             )
+        ]
+        accepted_finding_identities = {
+            (
+                verdict.claim_class,
+                _canonical_target(verdict.target).casefold(),
+                _finding_parameter(verdict.claim_class, verdict.parameter).casefold(),
+            )
+            for verdict in accepted_finding_verdicts
         }
-        finding_verdict_ids = {
-            finding.verdict_id
+        finding_identities = {
+            (
+                finding.claim_class,
+                _canonical_target(finding.target).casefold(),
+                finding.parameter.casefold(),
+            )
             for finding in self.findings
-            if finding.verdict_id
         }
         return {
             "schema_version": self.schema_version,
@@ -236,14 +247,12 @@ class CanonicalDomainLedger(DomainLedgerModel):
             "accepted_verdict_count": sum(
                 1 for verdict in self.verdicts if verdict.status == "accepted"
             ),
-            "accepted_finding_verdict_count": len(
-                accepted_finding_verdict_ids
-            ),
+            "accepted_finding_verdict_count": len(accepted_finding_verdicts),
             "accepted_verdict_without_finding_count": len(
-                accepted_finding_verdict_ids - finding_verdict_ids
+                accepted_finding_identities - finding_identities
             ),
             "finding_without_accepted_verdict_count": len(
-                finding_verdict_ids - accepted_finding_verdict_ids
+                finding_identities - accepted_finding_identities
             ),
             "coverage_debt_count": len(self.coverage_debt),
             "verdict_status_counts": dict(sorted(verdict_counts.items())),

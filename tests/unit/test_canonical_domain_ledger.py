@@ -365,6 +365,7 @@ def test_resource_level_finding_deduplicates_synthetic_path_parameters() -> None
     assert len(ledger.findings) == 1
     assert ledger.findings[0].claim_class == "info_disclosure"
     assert ledger.findings[0].parameter == ""
+    assert ledger.summary()["accepted_verdict_without_finding_count"] == 0
 
 
 def test_visited_endpoint_without_review_is_in_canonical_debt() -> None:
