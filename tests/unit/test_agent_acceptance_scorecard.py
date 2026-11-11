@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 
@@ -105,3 +106,203 @@ def test_confirmed_findings_take_cvss_from_the_model_authored_report() -> None:
 
     assert [row["cvss_score"] for row in findings] == [8.8, 7.5]
     assert all(str(row["cvss_vector"]).startswith("CVSS:3.1/") for row in findings)
+
+
+def test_canonical_host_ledger_overrides_stale_report_metrics() -> None:
+    state = scorecard.HostTargetLoopState(
+        engagement_id="eng-scorecard-canonical",
+        host_run_id="host-scorecard",
+        target="http://target.test/",
+        hypotheses=[
+            {
+                "id": "hyp-sqli",
+                "claim": "The id input reaches SQL.",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "accepted",
+                "evidence_refs": ["ev-proof"],
+            },
+            {
+                "id": "hyp-open",
+                "claim": "A second mechanism remains open.",
+                "claim_class": "xss",
+                "target": "http://target.test/comment",
+                "method": "POST",
+                "parameter": "body",
+                "status": "testing",
+            },
+        ],
+        obligations={
+            "obligation:hyp-sqli": {
+                "id": "obligation:hyp-sqli",
+                "source_hypothesis_id": "hyp-sqli",
+                "claim_class": "sqli",
+                "claim_kind": "finding",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "accepted",
+                "evidence_refs": ["ev-proof"],
+                "report_fields": {
+                    "title": "SQL injection",
+                    "risk_level": "high",
+                    "description": "The id input reaches SQL.",
+                    "impact": "Database readback is possible.",
+                    "poc": "id=payload",
+                    "remediation": "Use parameterized queries.",
+                },
+            }
+        },
+    )
+    report = {
+        "lifecycle_status": "draft",
+        "sections": [
+            {
+                "section_id": "summary",
+                "items": [
+                    {
+                        "stage1_asm_completed": True,
+                        "stage2_host_started": True,
+                    }
+                ],
+            },
+            {
+                "section_id": "vulnerability_findings",
+                "items": [
+                    {"title": f"stale-{index}", "verified": True}
+                    for index in range(4)
+                ],
+            },
+        ],
+        "metrics": {
+            "hypotheses_closed_ratio": 0.0,
+            "prompt_tokens": 100,
+            "cached_prompt_tokens": 90,
+            "input_discovered_count": 1,
+            "input_tested_count": 1,
+            "endpoint_discovered_count": 1,
+            "endpoint_probed_count": 1,
+        },
+    }
+
+    result = scorecard.evaluate_scorecard(
+        report,
+        host_runs=[
+            {
+                "run_id": "host-scorecard",
+                "status": "budget_exhausted",
+            }
+        ],
+        host_state=state.model_dump(mode="json"),
+        events=[],
+        runtime={},
+        profile="generic",
+    )
+    checks = {row["id"]: row for row in result["checks"]}
+
+    assert result["facts"]["confirmed_findings"] == 1
+    assert checks["D02"]["actual"] == 0.5
+    assert checks["H05"]["actual"] == 1
+    assert checks["I01"]["actual"] == 1.0
+
+
+def test_duplicate_tool_ratio_does_not_pass_without_tool_identity_coverage() -> None:
+    events = [
+        {
+            "event_type": "host.tool_batch.completed",
+            "payload": {
+                "recent_results": [
+                    {
+                        "call_id": f"call-{index}",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                    }
+                    for index in range(4)
+                ]
+            },
+        }
+    ]
+    result = scorecard.evaluate_scorecard(
+        {
+            "sections": [
+                {
+                    "section_id": "summary",
+                    "items": [
+                        {
+                            "stage1_asm_completed": True,
+                            "stage2_host_started": True,
+                        }
+                    ],
+                }
+            ],
+            "metrics": {},
+        },
+        host_runs=[{"run_id": "host", "status": "budget_exhausted"}],
+        host_state={},
+        events=events,
+        runtime={},
+        profile="generic",
+    )
+    checks = {row["id"]: row for row in result["checks"]}
+
+    assert checks["J07"]["status"] == "WARN"
+    assert checks["J07"]["actual"]["identity_coverage"] == 0.0
+    assert "不能作为通过结论" in checks["J07"]["diagnosis"]
+
+
+def test_tool_metric_reads_compact_request_argument_previews() -> None:
+    events = [
+        {
+            "event_type": "host.tool_batch.completed",
+            "payload": {
+                "recent_results": [
+                    {
+                        "call_id": f"call-{index}",
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                        "request_arguments_preview": json.dumps(
+                            {
+                                "method": "GET",
+                                "url": f"http://target.test/item?id={index}",
+                            }
+                        ),
+                    }
+                    for index in range(4)
+                ]
+            },
+        }
+    ]
+
+    stats = scorecard._event_tool_stats(events)
+
+    assert stats["calls"] == 4
+    assert stats["identified_calls"] == 4
+    assert stats["unknown_identity_calls"] == 0
+    assert stats["duplicate_ratio"] == 0.0
+
+
+def test_host_memory_readings_measure_periodic_growth_not_peak() -> None:
+    readings = scorecard._host_memory_readings(
+        {
+            "context_metrics": [
+                {
+                    "kind": "host_process_memory",
+                    "periodic_samples": [
+                        {"rss_before_bytes": 500_000_000},
+                        {"rss_before_bytes": 560_000_000},
+                    ],
+                    "final_rss_bytes": 620_000_000,
+                    "final_peak_rss_bytes": 1_500_000_000,
+                    "malloc_trimmed": True,
+                }
+            ]
+        }
+    )
+
+    assert readings["sample_available"] is True
+    assert readings["periodic_sample_count"] == 2
+    assert readings["rss_growth_bytes"] == 120_000_000
+    assert readings["final_peak_rss_bytes"] == 1_500_000_000
+    assert readings["malloc_trimmed"] is True

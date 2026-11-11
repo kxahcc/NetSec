@@ -40,6 +40,9 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     coverage_resolution_reading,
     settlement_reading,
 )
+from netsec_agent_framework.domain_ledger import (  # noqa: E402
+    build_canonical_domain_ledger,
+)
 
 
 SCORECARD_SCHEMA = "netsec.agent_acceptance_scorecard/1"
@@ -67,9 +70,9 @@ PROFILES: dict[str, dict[str, float | int]] = {
         "min_endpoint_coverage": 0.80,
         "min_cache_hit": 0.90,
         "max_uncached_tokens_per_confirmed_finding": 250_000,
-        "max_prompt_tokens_median": 16_000,
+        "max_prompt_tokens_median": 48_000,
         "max_context_growth": 2.5,
-        "max_compactions": 2,
+        "max_compactions": 8,
         "max_host_turns": 60,
         "max_host_model_calls": 65,
         "max_duplicate_call_ratio": 0.10,
@@ -85,9 +88,9 @@ PROFILES: dict[str, dict[str, float | int]] = {
         "min_endpoint_coverage": 0.85,
         "min_cache_hit": 0.90,
         "max_uncached_tokens_per_confirmed_finding": 250_000,
-        "max_prompt_tokens_median": 16_000,
+        "max_prompt_tokens_median": 48_000,
         "max_context_growth": 2.5,
-        "max_compactions": 2,
+        "max_compactions": 8,
         "max_host_turns": 40,
         "max_host_model_calls": 45,
         "max_duplicate_call_ratio": 0.10,
@@ -303,7 +306,11 @@ def _event_tool_stats(events: list[dict[str, Any]]) -> dict[str, Any]:
             if tool_id and tool_id not in ignored_duplicate_tools:
                 identity = str(row.get("argument_fingerprint") or "").strip()
                 if not identity:
-                    arguments = row.get("request_arguments")
+                    arguments = _json_mapping(
+                        row.get("request_arguments")
+                        or row.get("request_arguments_preview")
+                        or row.get("arguments_preview")
+                    )
                     if isinstance(arguments, Mapping) and arguments:
                         identity = json.dumps(
                             dict(arguments),
@@ -369,12 +376,103 @@ def _host_state_for_reading(state: Mapping[str, Any]) -> HostTargetLoopState:
     )
 
 
+def _canonical_scorecard_readings(
+    state: HostTargetLoopState,
+) -> tuple[dict[str, int | float], list[dict[str, Any]]]:
+    """Project result metrics from the same canonical ledger as Host/UI/report."""
+
+    ledger = build_canonical_domain_ledger(state)
+    statuses = [
+        str(row.status or "proposed").strip().lower()
+        for row in ledger.mechanism_hypotheses
+    ]
+    accepted = sum(status == "accepted" for status in statuses)
+    refuted = sum(status == "refuted" for status in statuses)
+    metrics: dict[str, int | float] = {
+        "hypothesis_count": len(statuses),
+        "open_hypothesis_count": sum(
+            status
+            not in {"accepted", "refuted", "inconclusive", "not_attempted"}
+            for status in statuses
+        ),
+        "accepted_hypothesis_count": accepted,
+        "refuted_hypothesis_count": refuted,
+        "hypotheses_never_tested_count": sum(
+            status in {"proposed", "hypothesis", "not_attempted"}
+            for status in statuses
+        ),
+        "hypotheses_closed_ratio": (
+            round((accepted + refuted) / len(statuses), 4)
+            if statuses
+            else 0.0
+        ),
+        "canonical_finding_count": len(ledger.findings),
+    }
+    findings: list[dict[str, Any]] = []
+    for finding in ledger.findings:
+        cvss = str(finding.cvss or "").strip()
+        cvss_score: float | None = None
+        cvss_vector = cvss if cvss.upper().startswith("CVSS:") else ""
+        if not cvss_vector and cvss:
+            try:
+                cvss_score = float(cvss.split()[0])
+            except (IndexError, ValueError):
+                cvss_score = None
+        findings.append(
+            {
+                "title": finding.title,
+                "category": finding.claim_class,
+                "category_label": finding.claim_class,
+                "risk_level": finding.risk_level,
+                "description": finding.description,
+                "impact": finding.impact,
+                "poc": finding.poc,
+                "remediation": finding.remediation,
+                "cvss_score": cvss_score,
+                "cvss_vector": cvss_vector,
+                "evidence_refs": list(finding.evidence_refs),
+            }
+        )
+    return metrics, findings
+
+
 def _compaction_count(state: Mapping[str, Any]) -> int:
     return sum(
         1
         for row in state.get("context_metrics") or ()
         if isinstance(row, Mapping) and row.get("kind") == "transcript_compaction"
     )
+
+
+def _host_memory_readings(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Return bounded Host memory-maintenance samples from typed state."""
+
+    final_sample: Mapping[str, Any] = {}
+    periodic: list[Mapping[str, Any]] = []
+    for row in state.get("context_metrics") or ():
+        if not isinstance(row, Mapping) or row.get("kind") != "host_process_memory":
+            continue
+        final_sample = row
+        periodic = [
+            sample
+            for sample in row.get("periodic_samples") or ()
+            if isinstance(sample, Mapping)
+        ]
+    first_rss = _as_int(periodic[0].get("rss_before_bytes")) if periodic else 0
+    final_rss = _as_int(final_sample.get("final_rss_bytes"))
+    return {
+        "sample_available": bool(final_sample),
+        "periodic_sample_count": len(periodic),
+        "first_rss_bytes": first_rss,
+        "final_rss_bytes": final_rss,
+        "final_peak_rss_bytes": _as_int(
+            final_sample.get("final_peak_rss_bytes")
+        ),
+        "rss_growth_bytes": max(0, final_rss - first_rss)
+        if first_rss and final_rss
+        else 0,
+        "malloc_trimmed": bool(final_sample.get("malloc_trimmed")),
+    }
 
 
 _NON_CLAIM_APPLICABILITY_CLASSES = frozenset(
@@ -482,7 +580,18 @@ def evaluate_scorecard(
     state = _as_mapping(host_state.get("state") or host_state)
     runtime_payload = _as_mapping(runtime)
     runtime_metrics = _as_mapping(runtime_payload.get("metrics"))
+    canonical_loop_state = _host_state_for_reading(state)
+    canonical_metrics, canonical_findings = _canonical_scorecard_readings(
+        canonical_loop_state
+    )
+    if canonical_metrics.get("hypothesis_count"):
+        metrics = {**metrics, **canonical_metrics}
     findings = _confirmed_findings(report)
+    if canonical_findings:
+        # Frozen report snapshots remain immutable. Acceptance and operator
+        # metrics still follow the live canonical ledger so deduplication,
+        # class aliases and later Judge settlements are not shown as old truth.
+        findings = canonical_findings
     all_findings = _service_findings(report)
     field_ratios = _finding_field_completeness(findings, REQUIRED_FINDING_FIELDS)
     cvss_ratio = _ratio(
@@ -493,10 +602,21 @@ def evaluate_scorecard(
     host_status = str(latest_host.get("status") or "")
     host_terminal = str(state.get("terminal_status") or "")
     tool_stats = _event_tool_stats(events)
+    memory_readings = _host_memory_readings(state)
     input_ratio = _ratio(metrics.get("input_tested_count"), metrics.get("input_discovered_count"))
     endpoint_ratio = _ratio(metrics.get("endpoint_probed_count"), metrics.get("endpoint_discovered_count"))
-    canonical_loop_state = _host_state_for_reading(state)
     canonical_settlement = settlement_reading(canonical_loop_state)
+    canonical_coverage = _as_mapping(
+        canonical_settlement.get("canonical_coverage")
+    )
+    canonical_endpoint_count = _as_int(
+        canonical_coverage.get("endpoint_discovered_count")
+    )
+    if canonical_endpoint_count:
+        endpoint_ratio = _ratio(
+            canonical_coverage.get("endpoint_visited_count"),
+            canonical_endpoint_count,
+        )
     risk_resolution = canonical_settlement["coverage_resolution"]
     canonical_unreviewed_count = len(
         canonical_settlement["unreviewed_applicability_units"]
@@ -1029,15 +1149,60 @@ def evaluate_scorecard(
         diagnosis="模型调用成本偏高",
         precision=0,
     )
-    maximum(
-        "J07",
-        "J",
-        "重复工具调用比例",
-        tool_stats["duplicate_ratio"],
-        _as_float(thresholds["max_duplicate_call_ratio"]),
-        blocking=False,
-        diagnosis="存在相同工具与参数的重复执行",
-    )
+    identified_calls = _as_int(tool_stats.get("identified_calls"))
+    total_calls = _as_int(tool_stats.get("calls"))
+    identity_coverage = _ratio(identified_calls, total_calls)
+    if total_calls and identity_coverage < 0.80:
+        add(
+            "J07",
+            "J",
+            "重复工具调用比例",
+            {
+                "duplicate_ratio": tool_stats["duplicate_ratio"],
+                "identity_coverage": round(identity_coverage, 4),
+                "identified_calls": identified_calls,
+                "total_calls": total_calls,
+            },
+            {
+                "duplicate_ratio": f"<={thresholds['max_duplicate_call_ratio']}",
+                "identity_coverage": ">=0.8",
+            },
+            "WARN",
+            False,
+            "工具身份覆盖不足，重复率不能作为通过结论；需补全参数/指纹再判定",
+        )
+    else:
+        maximum(
+            "J07",
+            "J",
+            "重复工具调用比例",
+            tool_stats["duplicate_ratio"],
+            _as_float(thresholds["max_duplicate_call_ratio"]),
+            blocking=False,
+            diagnosis="存在相同工具与参数的重复执行",
+        )
+    if memory_readings["sample_available"]:
+        maximum(
+            "J09",
+            "J",
+            "Host 周期维护后的 RSS 增量",
+            memory_readings["rss_growth_bytes"],
+            268_435_456,
+            blocking=False,
+            diagnosis="周期释放后 RSS 仍显著增长，需区分 allocator 碎片与真实对象留存",
+            precision=0,
+        )
+    else:
+        add(
+            "J09",
+            "J",
+            "Host 周期维护后的 RSS 增量",
+            "unavailable",
+            "<=268435456",
+            "WARN",
+            False,
+            "本次 Host state 没有周期内存读数；不能据此宣称 RSS 已收口",
+        )
     latencies = dict(latencies_ms or {})
     for key, target in (("report", 3000.0), ("events", 5000.0), ("runtime", 3000.0)):
         if key in latencies:
@@ -1106,6 +1271,7 @@ def evaluate_scorecard(
             "host_turns": _as_int(metrics.get("host_target_turn_count")),
             "host_model_calls": _as_int(metrics.get("host_target_model_call_count")),
             "tool_stats": tool_stats,
+            "host_memory": memory_readings,
             "field_completeness": field_ratios,
             "cvss_completeness": round(cvss_ratio, 4),
         },

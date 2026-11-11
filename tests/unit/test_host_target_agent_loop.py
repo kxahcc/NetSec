@@ -291,6 +291,73 @@ def test_host_runner_invokes_bounded_memory_maintenance_every_ten_turns() -> Non
     assert maintenance_turns == [10]
 
 
+def test_eighty_turn_contract_simulation_keeps_prompt_bounded_and_terminates() -> None:
+    assembler = HostTargetPromptAssembler()
+    prompt_chars: list[int] = []
+    context_chars: list[int] = []
+    maintenance_turns: list[int] = []
+    calls = 0
+
+    def model_turn(state):
+        nonlocal calls
+        calls += 1
+        prompt = assembler(state)
+        prompt_chars.append(
+            len(json.dumps(prompt.messages, ensure_ascii=False))
+        )
+        context_chars.append(len(prompt.context_message["content"]))
+        if calls > 80:
+            return {"decision": "finish"}
+        return {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": f"bounded-{calls}",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {
+                        "url": f"http://target.test/health?turn={calls}"
+                    },
+                }
+            ],
+        }
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda calls, _state: tuple(
+            {
+                "call_id": str(call.get("call_id") or ""),
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "HTTP/1.1 200 OK",
+            }
+            for call in calls
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=96,
+        maintenance_callback=lambda current: maintenance_turns.append(
+            current.turn_index
+        ),
+    )
+
+    result = runner.run(_state(obligations={}))
+
+    assert result.status == "finished"
+    assert len(prompt_chars) == 81
+    assert max(prompt_chars) < 150_000
+    assert max(context_chars) < 20_000
+    assert maintenance_turns == list(range(10, 81, 10))
+    assert not any(
+        row.get("role") == "user"
+        and json.loads(str(row.get("content") or "{}")).get("kind")
+        == "current_target_state"
+        for row in result.state.transcript
+    )
+    assert any(
+        row.get("kind") == "transcript_compaction"
+        for row in result.state.context_metrics
+    )
+
+
 def test_target_unreachable_has_a_hard_settlement_model_call_cap() -> None:
     calls: list[int] = []
     runner = HostTargetLoopRunner(

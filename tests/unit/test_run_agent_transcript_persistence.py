@@ -13,8 +13,10 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _is_run_agent_task,
     _load_persisted_evidence_aliases,
     _load_persisted_evidence_records,
+    _load_bounded_node_scoped_persisted_tool_loop_turns,
     _load_persisted_tool_loop_turns,
     _persist_run_agent_transcript,
+    _transcript_context_ceiling,
     _toolenv_aliases_for_evidence_ids,
 )
 from netsec_control_plane.runner_helpers import _estimate_llm_request_tokens  # noqa: E402
@@ -35,6 +37,82 @@ class _FakePersistClient:
 
 class _FakeConfig:
     actor_id = "worker"
+
+
+def test_transcript_ceiling_does_not_follow_a_one_million_token_window() -> None:
+    assert _transcript_context_ceiling(
+        {"context_window_tokens": 1_000_000}
+    ) == 48_000
+    assert _transcript_context_ceiling(
+        {"context_window_tokens": 1_000_000, "max_context_tokens": 117_964}
+    ) == 29_491
+    assert _transcript_context_ceiling(
+        {"context_window_tokens": 65_536, "max_context_tokens": 32_768}
+    ) == 12_000
+    assert _transcript_context_ceiling(None) == 32_768
+
+
+def test_persisted_transcript_is_bounded_even_without_a_target_phase() -> None:
+    turns = [
+        {
+            "role": "assistant" if index % 2 == 0 else "tool",
+            "tool_call_id": f"call-{index}",
+            "content": " ".join(
+                f"observation-{index}-{item}"
+                for item in range(900)
+            ),
+        }
+        for index in range(24)
+    ]
+    client = _FakePersistClient()
+
+    _persist_run_agent_transcript(
+        client,
+        _FakeConfig(),
+        "/engagements/e/tasks/t",
+        _run_agent_task(),
+        turns,
+        turn_start=0,
+        max_context_tokens=1_000_000,
+    )
+
+    persisted = client.posts[0][1]["metadata"]["persisted_tool_loop_transcript"]
+    assert _estimate_llm_request_tokens(
+        persisted,
+        [],
+        max_output_tokens=0,
+    ) <= 48_000
+    assert "Earlier history trimmed" in persisted[0]["content"]
+
+
+def test_legacy_oversized_checkpoint_is_bounded_before_claim_assembly() -> None:
+    task = _run_agent_task()
+    task["metadata"].update(
+        {
+            "target_phase": "l3_safe_validation",
+            "persisted_tool_loop_target_phase": "l3_safe_validation",
+            "persisted_tool_loop_transcript": [
+                {
+                    "role": "assistant" if index % 2 == 0 else "tool",
+                    "tool_call_id": f"legacy-{index}",
+                    "content": " ".join(
+                        f"legacy-observation-{index}-{item}"
+                        for item in range(900)
+                    ),
+                }
+                for index in range(24)
+            ],
+        }
+    )
+
+    loaded = _load_bounded_node_scoped_persisted_tool_loop_turns(task)
+
+    assert _estimate_llm_request_tokens(
+        loaded,
+        [],
+        max_output_tokens=0,
+    ) <= 32_000
+    assert "Earlier history trimmed" in loaded[0]["content"]
 
 
 def test_load_persisted_turns_round_trip() -> None:

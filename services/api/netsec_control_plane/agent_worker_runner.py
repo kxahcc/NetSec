@@ -1084,6 +1084,29 @@ def _target_phase_context_budget(node_id: str) -> int:
     return _TARGET_PHASE_CONTEXT_BUDGETS.get(node_id, 0)
 
 
+def _load_bounded_node_scoped_persisted_tool_loop_turns(
+    task: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Load legacy/current persisted turns behind the phase transcript cap.
+
+    Persistence already bounds new writes, but a checkpoint created by an older
+    build can contain a model-window-sized transcript. Bounding only on the next
+    write would still send that oversized history once. This loader is the
+    read-side fail-closed boundary used for claim assembly.
+    """
+
+    turns = _load_node_scoped_persisted_tool_loop_turns(task)
+    if not turns:
+        return []
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    node_id = str(metadata.get("target_phase") or "").strip()
+    return _bound_persisted_turns(
+        turns,
+        _target_phase_transcript_limit(node_id),
+        compact_to_ratio=0.6,
+    )
+
+
 def _load_persisted_evidence_records(task: dict[str, Any]) -> dict[str, dict[str, str]]:
     """Load the compact replay index retained across persistent run-agent claims."""
 
@@ -1238,33 +1261,27 @@ def _claim_tail_messages(
     it.  Guarded by ``test_volatile_block_does_not_invalidate_transcript``.
     """
 
-    return [*_load_node_scoped_persisted_tool_loop_turns(task), *dynamic_messages]
+    return [*_load_bounded_node_scoped_persisted_tool_loop_turns(task), *dynamic_messages]
 
 
 def _transcript_context_ceiling(provider_meta: dict[str, Any] | None) -> int:
-    """The context budget the persisted transcript must fit inside.
+    """Return a bounded durable transcript budget, independent of model window.
 
-    One source only: the role's *effective* ``max_context_tokens`` (already
-    bounded by the model window), then the raw model window, then the historical
-    default.  Reading the role cap here matters because it is the same number the
-    request's own context assembly uses -- a Stage 1 role capped at 65k must not
-    let its transcript grow to the 105k the old hardcoded fallback implied.
+    The provider window is a hard maximum, not a target. Keeping old claim
+    transcripts near that maximum makes each continuation expensive and lets a
+    missing/unknown node id recreate the original unbounded-history failure.
+    The effective model/role budget therefore contributes only a small working
+    fraction, clamped to a 12K-48K token band. Known target phases apply their
+    own tighter limits in ``_persist_run_agent_transcript``.
     """
 
     meta = provider_meta if isinstance(provider_meta, dict) else {}
-    # Prefer the *model window* over the role cap: measured on
-    # eng_v2d_accept_20260914_dvwa_full_r6, host prompts reached ~312k chars
-    # (~100k tokens) while the role cap is 117,964 -> 0.8 x that ceiling made the
-    # durable transcript compact mid-run, and every compaction rewrote the middle
-    # of the prompt: 7 `middle_changed` calls re-sent 2,261,434 characters, more
-    # than the whole 18-boundary total (849,145) the tool-payload fix had just
-    # reduced.  The window is the real limit; the role cap is a per-request input
-    # budget, not the transcript budget.
-    return (
-        safe_int(meta.get("context_window_tokens"), default=0)
-        or safe_int(meta.get("max_context_tokens"), default=0)
-        or 131072
-    )
+    window = safe_int(meta.get("context_window_tokens"), default=0)
+    role_cap = safe_int(meta.get("max_context_tokens"), default=0)
+    effective = min(value for value in (window, role_cap) if value > 0) if (
+        window > 0 or role_cap > 0
+    ) else 131_072
+    return max(12_000, min(48_000, int(effective * 0.25)))
 
 
 def _bound_persisted_turns(
@@ -1389,7 +1406,7 @@ def _persist_run_agent_transcript(
     previous_turns = (
         []
         if replace_previous
-        else _load_node_scoped_persisted_tool_loop_turns(task)
+        else _load_bounded_node_scoped_persisted_tool_loop_turns(task)
     )
     persisted_evidence = _load_persisted_evidence_records(task)
     for evidence_id, located in (evidence_artifacts or {}).items():
@@ -1415,10 +1432,11 @@ def _persist_run_agent_transcript(
     combined = previous_turns + new_turns
     if not combined:
         return
-    # 0.9 rather than 0.8: the ceiling now tracks the model window (see
-    # `_transcript_context_ceiling`), and the extra headroom means a long host run
-    # finishes its node without compacting the transcript mid-claim.
-    ceiling = int(max(0, max_context_tokens) * 0.9) or 100_000
+    # ``max_context_tokens`` is already a bounded transcript target from
+    # ``_transcript_context_ceiling``. Clamp again because this helper is also a
+    # public test/debug boundary and must fail closed for an accidental model-
+    # window-sized caller.
+    ceiling = max(8_000, min(48_000, int(max_context_tokens or 0) or 24_000))
     if current_node:
         ceiling = min(ceiling, _target_phase_transcript_limit(current_node))
     # Measure before bounding.  The previous claim recorded the character count
@@ -1430,11 +1448,19 @@ def _persist_run_agent_transcript(
     # prefix cache across the claim boundary.  r8 compacted on *every* boundary
     # (15 boundaries, 812,970 re-billed characters) even though its largest real
     # prompt was 104,830 of a 131,072 window.
-    sent_prompt_chars = safe_int((task.get("metadata") or {}).get(_PERSISTED_SENT_PROMPT_CHARS_KEY), default=0)
+    sent_prompt_chars = safe_int(
+        (task.get("metadata") or {}).get(_PERSISTED_SENT_PROMPT_CHARS_KEY),
+        default=0,
+    )
     measured_tokens = int(sent_prompt_chars * 0.34) if sent_prompt_chars else 0
+    estimated_tokens = _estimate_llm_request_tokens(
+        combined,
+        [],
+        max_output_tokens=0,
+    )
     bounded = (
         combined
-        if measured_tokens and measured_tokens < ceiling
+        if max(measured_tokens, estimated_tokens) <= ceiling
         else _bound_persisted_turns(combined, ceiling)
     )
     if not bounded:
@@ -1572,7 +1598,7 @@ def _assemble_claimed_task_messages_and_tools(
     # _persist_run_agent_transcript).  That makes the next claim's prompt a
     # byte-for-byte extension of this claim's prompt -- the provider prefix
     # cache then covers everything except the new claim's own bytes.
-    persisted_turns = _load_node_scoped_persisted_tool_loop_turns(task)
+    persisted_turns = _load_bounded_node_scoped_persisted_tool_loop_turns(task)
     claim_prefix_messages = list(messages)
     claim_baseline_prompt = (
         json.dumps(

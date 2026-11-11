@@ -69,8 +69,10 @@ export function HostPage({
     mechanism_debt_count?: number;
     surface_review_debt_count?: number;
     endpoint_visit_debt_count?: number;
+    proof_debt_count?: number;
     mutation_debt_count?: number;
     finding_contract_debt_count?: number;
+    target_unreachable_debt_count?: number;
   };
   coverageDebt: Array<{ debt_id: string; kind: string; target: string; class: string; reason: string }>;
   coverageStateAvailable: boolean;
@@ -100,9 +102,12 @@ export function HostPage({
   const surfaceDebt = canonicalCount("surface_review_debt_count") ?? blockedSurfaces;
   const mutationDebt = canonicalCount("mutation_debt_count") ?? openWrites;
   const findingContractDebt = canonicalCount("finding_contract_debt_count") ?? 0;
+  const endpointDebt = canonicalCount("endpoint_visit_debt_count") ?? Math.max(0, discoveredEndpoints - visitedEndpoints);
+  const proofDebt = canonicalCount("proof_debt_count") ?? 0;
+  const targetUnreachableDebt = canonicalCount("target_unreachable_debt_count") ?? 0;
   const proofNotStarted = hostRunCount === 0;
   const proofIncomplete = proofStateAvailable && Boolean(
-    mechanismDebt || surfaceDebt || candidates || mutationDebt || findingContractDebt,
+    mechanismDebt || surfaceDebt || endpointDebt || proofDebt || candidates || mutationDebt || findingContractDebt || targetUnreachableDebt,
   );
   const display = (value: number | undefined) => proofStateAvailable && value !== undefined ? String(value) : "—";
   return (
@@ -168,6 +173,8 @@ export function HostPage({
           <span>{L("hostCoverage.visited")} <strong>{display(visitedEndpoints)}/{display(discoveredEndpoints)}</strong></span>
           <span>{L("hostCoverage.inputs")} <strong>{display(inputPoints)}</strong></span>
           <span>{L("hostCoverage.mechanisms")} <strong>{display(mechanismDebt)}</strong></span>
+          <span>{L("hostCoverage.unvisited")} <strong>{display(endpointDebt)}</strong></span>
+          <span>{L("hostCoverage.proofDebt")} <strong>{display(proofDebt)}</strong></span>
           <span>{L("hostCoverage.blocked")} <strong>{display(surfaceDebt)}</strong></span>
           <span>{L("hostCoverage.candidates")} <strong>{display(candidates)}</strong></span>
           <span>{L("hostCoverage.mutations")} <strong>{display(mutationDebt)}</strong></span>
@@ -202,7 +209,11 @@ export function HostPage({
                 : proofIncomplete
                   ? "hostCoverage.openDetail"
                   : "hostCoverage.cleanDetail",
-            { value1: mechanismDebt, value2: surfaceDebt, value3: candidates + mutationDebt + findingContractDebt },
+            {
+              value1: mechanismDebt,
+              value2: surfaceDebt,
+              value3: candidates + mutationDebt + findingContractDebt + endpointDebt + proofDebt + targetUnreachableDebt,
+            },
           )}
         />
         {unresolvedMechanisms.length ? (
