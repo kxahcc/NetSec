@@ -191,8 +191,8 @@ def test_persisted_report_repeat_read_is_cached_by_ledger_generation() -> None:
         "/engagements/eng-report-read-cache/report?language=en-US&view=latest"
     )
     assert fallback.status_code == 200, fallback.text
-    assert fallback.json()["response_language"] == "en-US"
-    assert fallback.json()["report_id"] != first.json()["report_id"]
+    assert fallback.json()["response_language"] == "zh-CN"
+    assert fallback.json()["report_id"] == first.json()["report_id"]
     full_reads_after_fallback = store.full_event_reads
 
     store.append_event(
@@ -245,6 +245,49 @@ def test_report_lifecycle_list_does_not_return_the_wrong_requested_language() ->
     assert lifecycle.status_code == 200, lifecycle.text
     revisions = lifecycle.json()["revisions"]
     assert revisions == []
+
+
+def test_results_report_language_fallback_never_returns_an_audit_report() -> None:
+    engagement_id = "eng-report-kind-fallback"
+    store = CountingStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id=engagement_id,
+            root_domains=("example.test",),
+        )
+    )
+    client = TestClient(
+        create_app(store=store, enable_background_services=False)
+    )
+
+    results = client.post(
+        f"/engagements/{engagement_id}/reports:draft",
+        json={
+            "actor_id": "operator",
+            "response_language": "zh-CN",
+            "report_kind": "results",
+        },
+    )
+    assert results.status_code == 200, results.text
+    audit = client.post(
+        f"/engagements/{engagement_id}/reports:draft",
+        json={
+            "actor_id": "operator",
+            "response_language": "zh-CN",
+            "report_kind": "audit",
+        },
+    )
+    assert audit.status_code == 200, audit.text
+
+    read = client.get(
+        f"/engagements/{engagement_id}/report"
+        "?language=en-US&kind=results&view=latest"
+    )
+
+    assert read.status_code == 200, read.text
+    assert read.json()["report_kind"] == "results"
+    assert read.json()["report_id"] == results.json()["report_id"]
+    assert read.json()["response_language"] == "zh-CN"
 
 
 def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:

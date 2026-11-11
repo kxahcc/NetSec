@@ -283,6 +283,23 @@ def test_host_tool_metrics_dedupe_replayed_results_and_count_failures() -> None:
     assert summary["resource_read_count"] == 1
 
 
+def test_resource_read_audit_and_tool_event_count_one_capability_call() -> None:
+    summary = _capability_usage_summary(
+        (
+            SimpleNamespace(
+                event_type="agent_runtime.resource_read",
+                payload={"uri": "artifacts/evidence.txt", "status": "ok"},
+            ),
+            SimpleNamespace(
+                event_type="agent_runtime.tool_call_completed",
+                payload={"tool_id": "resource_read", "call_id": "call-read-1"},
+            ),
+        )
+    )
+
+    assert summary["resource_read_count"] == 1
+
+
 def test_flow_tool_count_dedupes_cumulative_host_snapshots() -> None:
     first = {
         "call_id": "call-1",

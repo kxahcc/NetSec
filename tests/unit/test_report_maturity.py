@@ -232,6 +232,29 @@ def test_capability_usage_summary_counts_enhancement_events() -> None:
     assert summary["cve_lookup_count"] == 1
 
 
+def test_canonical_hypothesis_metrics_do_not_use_verdict_or_legacy_counts() -> None:
+    from netsec_control_plane.reporting import _canonical_hypothesis_metrics
+
+    summary = _canonical_hypothesis_metrics(
+        (
+            {"hypothesis_id": "a", "status": "accepted"},
+            {"hypothesis_id": "b", "status": "accepted"},
+            {"hypothesis_id": "c", "status": "refuted"},
+            {"hypothesis_id": "d", "status": "testing"},
+            {"hypothesis_id": "e", "status": "hypothesis"},
+        )
+    )
+
+    assert summary == {
+        "hypothesis_count": 5,
+        "open_hypothesis_count": 2,
+        "accepted_hypothesis_count": 2,
+        "refuted_hypothesis_count": 1,
+        "hypotheses_never_tested_count": 1,
+        "hypotheses_closed_ratio": 0.6,
+    }
+
+
 def test_failed_host_run_and_open_obligations_make_results_partial() -> None:
     from netsec_control_plane.reporting import _report_partial_state
 

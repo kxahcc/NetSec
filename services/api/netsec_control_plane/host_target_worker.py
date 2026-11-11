@@ -1450,12 +1450,10 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Bound Host history without resetting the provider cache every few turns."""
 
     budget = _non_negative_int(context_budget)
-    # R87's largest prompt was about 159K tokens in a 900K-token window.  A
-    # small transcript ceiling therefore compacted an otherwise append-only
-    # history repeatedly and invalidated the provider cache suffix.  Trigger
-    # near the safe working limit, but compact deeply to one tenth so the next
-    # compaction is rare.  Typed state and artifact handles remain authoritative.
-    return max(160_000, min(540_000, int(budget * 0.60))) if budget else 540_000
+    # A large provider window is not a reason to replay a 200K-token transcript
+    # on every turn.  Keep the append-only working set in a 48K-96K token band;
+    # typed state and artifact handles remain authoritative after compaction.
+    return max(48_000, min(96_000, int(budget * 0.12))) if budget else 96_000
 
 
 def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:

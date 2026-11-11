@@ -21,6 +21,8 @@ CLASS_ALIASES: dict[str, str] = {
     "authbypass": "auth_bypass",
     "exposed_configuration": "exposed_config",
     "config_exposure": "exposed_config",
+    "exposed_config": "info_disclosure",
+    "sensitive_information_disclosure": "info_disclosure",
     "directory_listing": "autoindex",
     "dir_listing": "autoindex",
     "cmdi": "command_injection",

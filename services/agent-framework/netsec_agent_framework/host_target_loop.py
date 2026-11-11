@@ -108,7 +108,7 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
     }
 )
 _MAX_READ_RECEIPTS = 128
-_MAX_HOST_RESOURCE_READS = 48
+_MAX_HOST_RESOURCE_READS = 64
 _MAX_TARGET_OBSERVATIONS = 64
 _MAX_HYPOTHESES = 128
 _MAX_OBLIGATIONS = 256
@@ -9137,7 +9137,22 @@ def validate_agent_decision_turn(
             if isinstance(row, dict)
         ]
         if not claims:
-            raise ValueError("submit_claims requires at least one claim")
+            update.memory.append(
+                {
+                    "kind": "empty_claim_submission_ignored",
+                    "turn_index": update.turn_index,
+                    "instruction": (
+                        "The model selected submit_claims without a claim; continue the "
+                        "target loop from the current typed state."
+                    ),
+                }
+            )
+            update.loop_condition = ""
+            update.budget.pop("contract_repair_without_tools", None)
+            update.budget.pop("tool_action_contract_repair_attempts", None)
+            update.budget.pop("consecutive_model_contract_failures", None)
+            update.budget.pop("model_contract_failure_signature", None)
+            return update, ""
         ready_finding_obligations = {
             obligation_id
             for obligation_id, row in update.obligations.items()
@@ -9340,9 +9355,26 @@ def validate_agent_decision_turn(
                 in _JUDGE_ONLY_OBLIGATION_STATUSES
                 and not bool(obligation.get("retry_open"))
             ):
-                raise ValueError(
-                    f"terminal_obligation_cannot_be_resubmitted:{obligation_id}"
+                terminal_evidence = _string_values(
+                    claim.get("evidence_refs") or claim.get("evidence_ref")
                 )
+                obligation["evidence_refs"] = list(
+                    dict.fromkeys(
+                        (
+                            *_string_values(obligation.get("evidence_refs")),
+                            *terminal_evidence,
+                        )
+                    )
+                )[-24:]
+                update.memory.append(
+                    {
+                        "kind": "terminal_claim_resubmission_ignored",
+                        "obligation_id": obligation_id,
+                        "status": obligation.get("status"),
+                        "evidence_ref_count": len(terminal_evidence),
+                    }
+                )
+                continue
             missing_lane_evidence = _missing_claim_lane_evidence(
                 update,
                 claim_class=str(

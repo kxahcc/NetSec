@@ -44,6 +44,8 @@ def test_cross_site_scripting_aliases_share_one_judge_identity() -> None:
     assert canonical_class_name("stored_xss") == "xss"
     assert canonical_class_name("xsrf") == "csrf"
     assert canonical_class_name("exposure_of_sensitive_information") == "info_disclosure"
+    assert canonical_class_name("sensitive_information_disclosure") == "info_disclosure"
+    assert canonical_class_name("exposed_config") == "info_disclosure"
 
 
 def scope() -> ScopePolicySnapshot:

@@ -302,7 +302,7 @@ def test_local_tool_paths_do_not_become_target_routes() -> None:
 
 
 def test_resource_read_budget_is_enforced_for_the_whole_host_session() -> None:
-    state = _state(budget={"resource_reads_used": 48})
+    state = _state(budget={"resource_reads_used": 64})
 
     allowed, blocked = _bounded_resource_read_batch(
         state,
@@ -357,7 +357,7 @@ def test_tool_actions_increment_session_resource_read_usage() -> None:
     updated = HostTargetLoopState.model_validate(result)
 
     assert updated.budget["resource_reads_used"] == 4
-    assert updated.budget["resource_reads_remaining"] == 44
+    assert updated.budget["resource_reads_remaining"] == 60
     assert _canonical_endpoint(
         "http://target.test/home/kali/netsec/skills/example/SKILL.md"
     ) == ""
@@ -2078,7 +2078,7 @@ def test_accepted_landed_artifact_claim_closes_its_source_input_identity() -> No
     assert unresolved_coverage_requirements(state) == []
 
 
-def test_settlement_cannot_resubmit_a_claim_after_all_obligations_terminal() -> None:
+def test_terminal_claim_resubmission_is_absorbed_without_killing_the_loop() -> None:
     state = _state(
         obligations={
             "obligation:accepted": {
@@ -2093,19 +2093,38 @@ def test_settlement_cannot_resubmit_a_claim_after_all_obligations_terminal() -> 
         budget={"settlement_mode": True},
     )
 
-    with pytest.raises(ValueError, match="terminal_obligation_cannot_be_resubmitted"):
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "submit_claims",
-                "claim_submissions": [
-                    {
-                        "obligation_id": "obligation:accepted",
-                        "evidence_refs": ["ev-1"],
-                    }
-                ],
-            },
-        )
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:accepted",
+                    "evidence_refs": ["ev-1"],
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert updated.claim_submissions == []
+    assert updated.obligations["obligation:accepted"]["status"] == "accepted"
+    assert "ev-1" in updated.obligations["obligation:accepted"]["evidence_refs"]
+    assert any(
+        row["kind"] == "terminal_claim_resubmission_ignored"
+        for row in updated.memory
+    )
+
+
+def test_empty_claim_submission_is_a_noop_instead_of_a_fatal_contract_repair() -> None:
+    updated, condition = validate_agent_decision_turn(
+        _state(),
+        {"decision": "submit_claims", "claim_submissions": []},
+    )
+
+    assert condition == ""
+    assert updated.claim_submissions == []
+    assert updated.memory[-1]["kind"] == "empty_claim_submission_ignored"
 
 
 def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
@@ -5433,7 +5452,7 @@ def test_refined_hypothesis_gets_a_new_obligation_after_original_was_refuted() -
     assert revisions[0]["status"] == "pending"
 
 
-def test_model_can_reopen_needs_evidence_but_not_an_accepted_obligation() -> None:
+def test_model_can_reopen_needs_evidence_but_accepted_resubmission_is_absorbed() -> None:
     retry_state, _condition = validate_agent_decision_turn(
         _state(
             obligations={
@@ -5461,27 +5480,26 @@ def test_model_can_reopen_needs_evidence_but_not_an_accepted_obligation() -> Non
     assert retry_state.obligations["obligation:custom"]["status"] == "testing"
     assert retry_state.obligations["obligation:custom"]["retry_open"] is False
 
-    try:
-        validate_agent_decision_turn(
-            _state(
-                obligations={
-                    "obligation:custom": {
-                        "id": "obligation:custom",
-                        "status": "accepted",
-                    }
+    accepted_state, condition = validate_agent_decision_turn(
+        _state(
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "accepted",
                 }
-            ),
-            {
-                "decision": "submit_claims",
-                "claim_submissions": [
-                    {"obligation_id": "obligation:custom", "evidence_ref": "ev-1"}
-                ],
-            },
-        )
-    except ValueError as exc:
-        assert "terminal_obligation" in str(exc)
-    else:  # pragma: no cover - assertion guard
-        raise AssertionError("an accepted obligation must not be resubmitted")
+            }
+        ),
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {"obligation_id": "obligation:custom", "evidence_ref": "ev-1"}
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert accepted_state.claim_submissions == []
+    assert accepted_state.obligations["obligation:custom"]["status"] == "accepted"
 
 
 def test_unknown_phase_and_duplicate_tool_call_ids_fail_closed() -> None:
@@ -6749,9 +6767,15 @@ def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
     )
 
     assert result.status == "finished"
-    assert model_states[1].budget["contract_repair_without_tools"] is True
     if invalid_decision == "execute_tools":
+        assert model_states[1].budget["contract_repair_without_tools"] is True
         assert model_states[1].budget["tool_action_contract_repair_attempts"] == 1
+    else:
+        assert "contract_repair_without_tools" not in model_states[1].budget
+        assert any(
+            row["kind"] == "empty_claim_submission_ignored"
+            for row in model_states[1].memory
+        )
     assert len(model_states) == 2
     assert result.state.budget["settlement_auto_finish_reason"] == (
         "canonical_frontier_clean_after_record_state"

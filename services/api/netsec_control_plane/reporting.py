@@ -100,6 +100,8 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
     """
 
     counts = {key: 0 for key in _CAPABILITY_USAGE_EVENT_KEYS.values()}
+    resource_read_audit_count = 0
+    resource_read_tool_count = 0
     knowledge_sources: set[str] = set()
     seen_host_tool_calls: set[str] = set()
 
@@ -156,7 +158,9 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
             if isinstance(nested, Mapping):
                 _collect_knowledge_sources(nested)
         metric = _CAPABILITY_USAGE_EVENT_KEYS.get(event_type)
-        if metric:
+        if metric == "resource_read_count":
+            resource_read_audit_count += 1
+        elif metric:
             counts[metric] += 1
         if event_type == "host.tool_batch.completed":
             payload = getattr(event, "payload", None)
@@ -197,6 +201,8 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
                     counts["skills_selected_count"] += 1
                 if tool_id.startswith("knowledge_"):
                     counts["knowledge_retrieved_count"] += 1
+                if tool_id == "resource_read":
+                    resource_read_tool_count += 1
             continue
         if event_type != "agent_runtime.tool_call_completed":
             continue
@@ -209,7 +215,7 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
         )
         tool_id = str(payload.get("tool_id") or "").strip().lower()
         if tool_id == "resource_read":
-            counts["resource_read_count"] += 1
+            resource_read_tool_count += 1
         elif tool_id in {"skill_load", "skill_chain"}:
             counts["skills_selected_count"] += 1
         if tool_id.startswith("knowledge_") or metadata.get("knowledge_tool_id"):
@@ -218,7 +224,45 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
         counts["knowledge_retrieved_count"],
         len(knowledge_sources),
     )
+    counts["resource_read_count"] = max(
+        resource_read_audit_count,
+        resource_read_tool_count,
+    )
     return counts
+
+
+def _canonical_hypothesis_metrics(
+    hypotheses: Sequence[Mapping[str, Any]],
+) -> dict[str, int | float]:
+    """Compute hypothesis lifecycle readings from the canonical ledger rows."""
+
+    statuses = [
+        str(row.get("status") or "proposed").strip().lower()
+        for row in hypotheses
+        if isinstance(row, Mapping)
+    ]
+    accepted = sum(status == "accepted" for status in statuses)
+    refuted = sum(status == "refuted" for status in statuses)
+    open_count = sum(
+        status not in {"accepted", "refuted", "inconclusive", "not_attempted"}
+        for status in statuses
+    )
+    never_tested = sum(
+        status in {"proposed", "hypothesis", "not_attempted"}
+        for status in statuses
+    )
+    return {
+        "hypothesis_count": len(statuses),
+        "open_hypothesis_count": open_count,
+        "accepted_hypothesis_count": accepted,
+        "refuted_hypothesis_count": refuted,
+        "hypotheses_never_tested_count": never_tested,
+        "hypotheses_closed_ratio": (
+            round((accepted + refuted) / len(statuses), 4)
+            if statuses
+            else 0.0
+        ),
+    }
 
 
 class ReportSection(BaseModel):
@@ -1737,27 +1781,7 @@ def build_engagement_report(
         if isinstance(canonical_host_snapshot, Mapping)
         else ()
     ) or ()
-    snapshot_verdicts = canonical_report_verdicts
-    _hypothesis_summary = {
-        "hypothesis_count": len(snapshot_hypotheses),
-        "open_hypothesis_count": sum(
-            1
-            for row in snapshot_hypotheses
-            if isinstance(row, Mapping)
-            and str(row.get("status") or "").lower()
-            not in {"accepted", "refuted", "not_attempted", "inconclusive"}
-        ),
-        "accepted_hypothesis_count": sum(
-            1
-            for row in snapshot_verdicts
-            if str(row.get("status") or "").lower() == "accepted"
-        ),
-        "refuted_hypothesis_count": sum(
-            1
-            for row in snapshot_verdicts
-            if str(row.get("status") or "").lower() == "refuted"
-        ),
-    }
+    _hypothesis_summary = _canonical_hypothesis_metrics(snapshot_hypotheses)
     for _key, _value in _hypothesis_summary.items():
         metrics[_key] = _value
     # Skill usage from recorded tool calls (Wave 6): the console already counts

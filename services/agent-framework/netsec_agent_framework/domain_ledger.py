@@ -288,6 +288,31 @@ def _surface_key(target: Any, method: Any, location: Any, name: Any) -> tuple[st
     )
 
 
+_RESOURCE_LEVEL_FINDING_CLASSES = frozenset(
+    {
+        "info_disclosure",
+        "security_misconfiguration",
+        "default_credentials",
+        "weak_session",
+    }
+)
+_RESOURCE_LEVEL_PARAMETER_ALIASES = frozenset(
+    {"path", "file", "url", "endpoint", "route", "resource"}
+)
+
+
+def _finding_parameter(claim_class: Any, parameter: Any) -> str:
+    """Normalize synthetic path labels out of resource-level finding identity."""
+
+    normalized_parameter = str(parameter or "").strip()
+    if (
+        canonical_class_name(claim_class) in _RESOURCE_LEVEL_FINDING_CLASSES
+        and normalized_parameter.casefold() in _RESOURCE_LEVEL_PARAMETER_ALIASES
+    ):
+        return ""
+    return normalized_parameter
+
+
 def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     """Reduce one typed Host target state into the canonical domain ledger."""
 
@@ -711,10 +736,14 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             **report_fields_by_hypothesis.get(verdict.hypothesis_id, {}),
             **verdict.report_fields,
         }
+        finding_parameter = _finding_parameter(
+            verdict.claim_class,
+            verdict.parameter,
+        )
         finding_identity = (
             verdict.claim_class,
             _canonical_target(verdict.target).casefold(),
-            verdict.parameter.casefold(),
+            finding_parameter.casefold(),
         )
         if not report_fields:
             finding_contract_debts.append(
@@ -741,7 +770,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 claim_class=verdict.claim_class,
                 target=_canonical_target(verdict.target),
                 method=verdict.method or "GET",
-                parameter=verdict.parameter,
+                parameter=finding_parameter,
                 title=str(report_fields.get("title") or ""),
                 description=str(report_fields.get("description") or ""),
                 risk_level=str(report_fields.get("risk_level") or ""),

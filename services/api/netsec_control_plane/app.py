@@ -5668,7 +5668,21 @@ def _resolve_report_view(
             mission_id=live_report.mission_id,
             conversation_id=live_report.conversation_id,
         )
-        selected = fallback.latest_final if view == "final" else fallback.latest
+        for candidate in fallback.revisions:
+            if view == "final" and candidate.status != "final":
+                continue
+            if candidate.status in {"superseded", "deleted"}:
+                continue
+            candidate_report = _report_snapshot_by_id(
+                candidate.report_id,
+                active_store=active_store,
+            )
+            if (
+                candidate_report.report_kind == live_report.report_kind
+                and candidate_report.report_level == live_report.report_level
+            ):
+                selected = candidate
+                break
     if selected is None:
         if view == "latest":
             return live_report

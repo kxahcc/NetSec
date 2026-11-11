@@ -311,6 +311,62 @@ def test_accepted_observation_is_not_a_finding_even_with_report_fields() -> None
     assert summary["finding_contract_debt_count"] == 0
 
 
+def test_resource_level_finding_deduplicates_synthetic_path_parameters() -> None:
+    target = "http://target.test/config/config.inc.php.bak"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        evidence_refs=["ev-config"],
+        evidence_index={
+            "ev-config": {
+                "tool_id": "curl_http_probe",
+                "target_binding": {"url": target},
+            }
+        },
+        obligations={
+            "obligation:config-empty": {
+                "status": "accepted",
+                "claim_kind": "finding",
+                "claim_class": "sensitive_information_disclosure",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "evidence_refs": ["ev-config"],
+                "report_fields": {
+                    "title": "Config disclosure",
+                    "risk_level": "high",
+                    "impact": "Credentials are readable.",
+                    "poc": "GET /config/config.inc.php.bak",
+                    "remediation": "Remove backup files.",
+                },
+            },
+            "obligation:config-path": {
+                "status": "accepted",
+                "claim_kind": "finding",
+                "claim_class": "sensitive_information_disclosure",
+                "target": target,
+                "method": "GET",
+                "parameter": "path",
+                "evidence_refs": ["ev-config"],
+                "report_fields": {
+                    "title": "Config disclosure duplicate",
+                    "risk_level": "high",
+                    "impact": "Credentials are readable.",
+                    "poc": "GET /config/config.inc.php.bak",
+                    "remediation": "Remove backup files.",
+                },
+            },
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert len(ledger.findings) == 1
+    assert ledger.findings[0].claim_class == "info_disclosure"
+    assert ledger.findings[0].parameter == ""
+
+
 def test_visited_endpoint_without_review_is_in_canonical_debt() -> None:
     state = _state()
     state.coverage_gaps = {
