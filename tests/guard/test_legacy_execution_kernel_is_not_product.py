@@ -1,4 +1,4 @@
-"""The old execution-kernel spike must not become a second product runtime."""
+"""The retired execution-kernel spike must not return as a second runtime."""
 
 from __future__ import annotations
 
@@ -9,6 +9,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 import netsec_agent_framework as package  # noqa: E402
+
+
+def test_legacy_execution_kernel_source_is_physically_absent() -> None:
+    assert not (
+        ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "execution_kernel.py"
+    ).exists()
 
 
 def test_legacy_execution_kernel_symbols_are_not_exported() -> None:

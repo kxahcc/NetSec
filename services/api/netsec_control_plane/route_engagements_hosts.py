@@ -34,12 +34,6 @@ from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 from .host_report_snapshot import build_host_report_snapshot
 from .recovery import build_host_run_recovery_response
 from .capability_probe_executor import discover_cookie_jars, discover_credentials
-from .subagent_parallel import (
-    SubagentFanoutPolicy,
-    build_subagent_fanout_requests_from_channels,
-    dispatched_fanout_categories,
-)
-from .objective_scope import ObjectiveScope
 
 from typing import Any, Mapping
 from .app_helpers import (
@@ -189,28 +183,6 @@ def _close_terminal_host_endpoint_coverage(
 
 
 
-def _category_fanout_profile(category: str) -> str:
-    """Map a workspace channel category to a registered subagent profile."""
-    value = str(category or "").strip().lower()
-    rules = (
-        (("sqli", "sql"), "sql_injection_validator"),
-        (("xss", "javascript"), "xss_validator"),
-        (("command", "exec"), "command_injection_validator"),
-        (("upload",), "file_upload_validator"),
-        (("path_traversal", "traversal", "lfi", "file_inclusion"), "path_traversal_validator"),
-        (("csrf",), "csrf_validator"),
-        (("idor", "access", "authz", "authorization"), "web_access_control_validator"),
-        (("setup",), "web_surface_prober"),
-        (("brute", "credential", "captcha", "weak_session"), "access_strategy_researcher"),
-        (("auth",), "access_strategy_researcher"),
-        (("info_disclosure", "autoindex", "security_misconfiguration", "content_discovery", "phpinfo", "config", "directory"), "web_surface_prober"),
-    )
-    for tokens, profile in rules:
-        if any(token in value for token in tokens):
-            return profile
-    return "web_validation_generalist"
-
-
 def register_engagement_host_routes(
     app: Any,
     *,
@@ -229,7 +201,6 @@ def register_engagement_host_routes(
     active_settings: Any,
     active_skill_registry: Any,
     active_store: Any,
-    active_subagent_fanout_policy: Any,
     execution_core_registry: Any,
     store: Any,
 ) -> None:
@@ -760,74 +731,6 @@ def register_engagement_host_routes(
             "run_id": run_id,
             "status": updated.status.value,
             "already_terminal": False,
-        }
-
-    @app.post("/engagements/{engagement_id}/subagent-fanout:plan")
-    def plan_subagent_fanout(
-        engagement_id: str,
-        parent_agent_id: str = Query(default=""),
-        actor_id: str = Query(default="embedded_agent_worker"),
-    ) -> dict[str, Any]:
-        """Return per-channel validator spawn requests (deterministic, idempotent).
-
-        The plan is pure: it groups unresolved fan-out-worthy channels by
-        category and renders payloads for the canonical
-        ``/agent-graph/agents`` spawn route, which the embedded daemon then
-        dispatches.  Scope/risk come from the engagement so a spawned validator
-        inherits the run's envelope, and ``parent_agent_id`` defaults to the
-        Host run agent of the first run that contributed channels.
-        """
-
-        engagement = active_store.get_engagement(engagement_id)
-        policy = (
-            active_subagent_fanout_policy
-            if isinstance(active_subagent_fanout_policy, SubagentFanoutPolicy)
-            else SubagentFanoutPolicy()
-        )
-        events = active_store.list_events(engagement_id)
-        event_dicts = [
-            event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
-            for event in events
-        ]
-        dispatched = dispatched_fanout_categories(event_dicts)
-        host_runs = active_store.list_host_runs(engagement_id)
-        channels = [
-            channel
-            for host_run in host_runs
-            for channel in _host_stage_attack_channels(host_run, events, store=active_store)
-        ]
-        scope_snapshot_id = str(getattr(engagement.scope_snapshot, "snapshot_id", "") or "")
-        risk_mode = str(getattr(getattr(engagement.scope_snapshot, "risk_mode", ""), "value", "") or "")
-        objective_scope = ObjectiveScope.parse(
-            getattr(engagement.scope_snapshot, "objectives", "")
-        )
-        allowed_categories = objective_scope.completion_categories
-        requests = build_subagent_fanout_requests_from_channels(
-            channels,
-            policy=policy,
-            profile_resolver=_category_fanout_profile,
-            dispatched_categories=dispatched,
-            allowed_categories=allowed_categories,
-            parent_agent_id=parent_agent_id,
-            scope_snapshot_id=scope_snapshot_id,
-            risk_mode=risk_mode,
-            actor_id=actor_id,
-        )
-        return {
-            "engagement_id": engagement_id,
-            "policy": {
-                "min_channels": policy.min_channels,
-                "max_groups": policy.max_groups,
-                "allowed_categories": (
-                    sorted(allowed_categories) if allowed_categories is not None else []
-                ),
-            },
-            "parent_agent_id": parent_agent_id,
-            "scope_snapshot_id": scope_snapshot_id,
-            "risk_mode": risk_mode,
-            "channel_count": len(channels),
-            "request_count": len(requests),
-            "requests": list(requests),
         }
 
     @app.get("/engagements/{engagement_id}/host-runs/evidence-syncs", response_model=HostRunEvidenceSyncListResponse)

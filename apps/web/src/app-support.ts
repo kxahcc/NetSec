@@ -647,8 +647,8 @@ export function preferredRuntimeTaskId(
       if (supersededDelta) return supersededDelta;
       const statusDelta = (RUNTIME_FOCUS_STATUS_RANK[left.status] ?? 4) - (RUNTIME_FOCUS_STATUS_RANK[right.status] ?? 4);
       if (statusDelta) return statusDelta;
-      const leftNode = String(left.metadata?.target_phase || left.metadata?.host_stage_node || "");
-      const rightNode = String(right.metadata?.target_phase || right.metadata?.host_stage_node || "");
+      const leftNode = String(left.metadata?.target_phase || "");
+      const rightNode = String(right.metadata?.target_phase || "");
       if (Boolean(leftNode) !== Boolean(rightNode)) return leftNode ? -1 : 1;
       return right.priority - left.priority || right.updated_at.localeCompare(left.updated_at);
     })[0]?.task_id || session?.root_task_id || snapshot.current_task_id || snapshot.tasks[0]?.task_id || "";

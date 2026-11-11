@@ -21,7 +21,7 @@ from netsec_control_plane.runner_helpers import _estimate_llm_request_tokens  # 
 
 
 def _run_agent_task() -> dict:
-    return {"task_id": "t", "metadata": {"host_stage_run_agent": True}}
+    return {"task_id": "t", "metadata": {"target_agent_task": True}}
 
 
 class _FakePersistClient:
@@ -119,8 +119,8 @@ def test_persist_starts_a_new_transcript_at_a_node_boundary() -> None:
     task = _run_agent_task()
     task["metadata"].update(
         {
-            "host_stage_node": "l4_control_validation",
-            "persisted_tool_loop_host_stage_node": "command_primitive_verification",
+            "target_phase": "l4_control_validation",
+            "persisted_tool_loop_target_phase": "command_primitive_verification",
             "persisted_tool_loop_transcript": previous_turns,
         }
     )
@@ -142,7 +142,7 @@ def test_persist_starts_a_new_transcript_at_a_node_boundary() -> None:
 
     metadata = client.posts[0][1]["metadata"]
     assert metadata["persisted_tool_loop_transcript"] == new_turns
-    assert metadata["persisted_tool_loop_host_stage_node"] == "l4_control_validation"
+    assert metadata["persisted_tool_loop_target_phase"] == "l4_control_validation"
 
 
 def test_context_compaction_replaces_the_persisted_baseline() -> None:
@@ -288,7 +288,7 @@ def test_bound_persisted_turns_drops_oldest_pairs() -> None:
 
 
 def test_is_run_agent_task() -> None:
-    assert _is_run_agent_task({"metadata": {"host_stage_run_agent": True}}) is True
+    assert _is_run_agent_task({"metadata": {"target_agent_task": True}}) is True
     assert _is_run_agent_task({"metadata": {}}) is False
     # Auto-continuing service-handler node workers ("segment N") are re-claimed
     # for the same node, so they need the durable transcript too -- without it

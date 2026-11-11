@@ -52,7 +52,7 @@ def test_needs_evidence_completes_judge_and_routes_to_repair() -> None:
         },
         task={
             "worker_kind": "host_pentest",
-            "metadata": {"host_stage_node": "host_evidence_judge"},
+            "metadata": {"target_phase": "host_evidence_judge"},
         },
     )
 

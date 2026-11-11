@@ -272,7 +272,7 @@ def test_run_agent_budget_blocker_enforces_run_level_token_budget() -> None:
     base_meta = {"per_run_token_budget": 1_500_000}
     run_agent = {
         "metadata": {
-            "host_stage_run_agent": True,
+            "target_agent_task": True,
             "run_cumulative_llm_tokens": 5_000_000,
         }
     }
@@ -280,7 +280,7 @@ def test_run_agent_budget_blocker_enforces_run_level_token_budget() -> None:
 
     under = {
         "metadata": {
-            "host_stage_run_agent": True,
+            "target_agent_task": True,
             "run_cumulative_llm_tokens": 2_000_000,
         }
     }

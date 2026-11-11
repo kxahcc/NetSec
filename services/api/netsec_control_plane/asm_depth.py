@@ -484,9 +484,8 @@ ASM_RUN_AGENT_INVARIANT = (
 #
 # The ASM run-agent reuses the Stage 1 `web_surface` worker kind so the existing
 # worker pool can claim it without a new worker-kind contract; its identity as
-# the ASM run-agent is the metadata flag, exactly like the Host run-agent
-# (`host_stage_run_agent` over `worker_kind="host_pentest"`).  Budget, lease,
-# heartbeat and checkpoint handling are the shared Agent Runtime ones.
+# the ASM run-agent is its own metadata flag. Budget, lease, heartbeat and
+# checkpoint handling are the shared Agent Runtime ones.
 ASM_RUN_AGENT_SOURCE = "asm_depth_run_agent_bootstrap"
 ASM_RUN_AGENT_METADATA_FLAG = "asm_depth_run_agent"
 ASM_RUN_AGENT_WORKER_KIND = "web_surface"
@@ -519,9 +518,8 @@ def asm_run_agent_task_id(engagement_id: str) -> str:
 def select_asm_run_agent_tasks(tasks: Iterable[Any]) -> tuple[Any, ...]:
     """Every task that claims to be *the* ASM run-agent (durable, not a projection).
 
-    Mirrors the Host ``host_stage_run_agent`` lookup: the invariant is enforced
-    by identity, so a re-materialization has to reuse the existing task instead
-    of adding a second claimable execution unit.
+    The invariant is enforced by identity, so a re-materialization has to reuse
+    the existing task instead of adding a second claimable execution unit.
     """
 
     selected = [

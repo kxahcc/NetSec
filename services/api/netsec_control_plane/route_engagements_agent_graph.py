@@ -421,13 +421,9 @@ def register_engagement_agent_graph_routes(
         role = str(profile_overrides.get("agent_role") or request.agent_role)
         worker_kind = str(profile_overrides.get("worker_kind") or request.worker_kind)
         spawn_metadata = dict(profile_overrides.get("metadata") or {})
-        # The spawn contract carries caller metadata (spawn_reason, spawned_by,
-        # parent_context, coverage-fanout group ids).  Dropping it broke two
-        # things at once: the deterministic coverage fan-out's dedupe guard
-        # (``dispatched_fanout_categories`` reads ``metadata.spawn_reason ==
-        # "coverage_fanout"``) and the structured parent handoff that
-        # ``agent_spawn`` builds for its child.  Only bounded, primitive values
-        # are kept so one spawn cannot bloat the event stream.
+        # The model-driven spawn contract carries caller metadata
+        # (spawn_reason, spawned_by and structured parent_context). Only bounded
+        # primitive values are kept so one spawn cannot bloat the event stream.
         request_metadata = _bounded_spawn_metadata(request.metadata)
         if skills:
             known_skills = {

@@ -27,7 +27,7 @@ def _turn(*, turn_id: str, node: str, summary: str, evidence: list[str], tool: s
         "created_at": "2026-09-19T00:00:00Z",
         "payload": {
             "turn_id": turn_id,
-            "host_stage_node": node,
+            "target_phase": node,
             "status": "completed",
             "chosen_action": f"call {tool}",
             "summary": summary,
@@ -93,7 +93,7 @@ def test_a_query_finds_the_turn_whose_reasoning_said_it() -> None:
             "event_type": "agent_runtime.tool_loop_turn_recorded",
             "payload": {
                 "turn_id": "t9",
-                "host_stage_node": "host_evidence_judge",
+                "target_phase": "host_evidence_judge",
                 "status": "completed",
                 "summary": "Host Evidence Judge found evidence gaps",
                 "thought_summary": "every /vulnerabilities/* module is auth-walled behind /login.php",

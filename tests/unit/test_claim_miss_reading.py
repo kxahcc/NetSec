@@ -55,9 +55,9 @@ def _create_ready_task(store, engagement_id: str, *, task_id: str, priority: int
                 "host_run_id": None,
                 "blockers": [],
                 "evidence_refs": [],
-                "metadata": {"source": "coverage_fanout", "execution_owner": "agent_worker"},
+                "metadata": {"source": "agent_spawn", "spawn_reason": "model_delegation", "execution_owner": "agent_worker"},
             },
-            "source": "coverage_fanout",
+            "source": "agent_spawn",
         },
     )
 

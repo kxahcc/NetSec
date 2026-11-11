@@ -172,11 +172,11 @@ def test_event_phase_is_scoped_to_the_requested_host_run() -> None:
     events = (
         SimpleNamespace(
             run_id="other-run",
-            payload={"metadata": {"host_stage_node": "l5_impact_validation"}},
+            payload={"metadata": {"target_phase": "l5_impact_validation"}},
         ),
         SimpleNamespace(
             run_id="run-1",
-            payload={"metadata": {"host_stage_node": "host_checkpoint_resume"}},
+            payload={"metadata": {"target_phase": "host_checkpoint_resume"}},
         ),
     )
 

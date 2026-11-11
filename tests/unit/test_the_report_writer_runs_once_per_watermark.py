@@ -181,7 +181,6 @@ def test_scheduler_plumbing_does_not_move_the_watermark(monkeypatch) -> None:
     for plumbing in (
         "agent_framework.graph_run",
         "agent_framework.service_handler_executed",
-        "agent_runtime.host_stage_node_executed",
     ):
         store.events.append(_Event(plumbing, f"ev_{plumbing}"))
     app_module._enqueue_report_writer(engagement, runtime=runtime)

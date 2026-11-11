@@ -207,7 +207,7 @@ def test_recovery_lineage_without_accepted_evidence_is_blocked() -> None:
         event_type="host_stage.node_executed",
         actor="embedded_agent_worker",
         run_id="run-recovery-1",
-        payload={"host_stage_node": "host_report_recovery"},
+        payload={"target_phase": "host_report_recovery"},
     )
 
     qualification = _qualification(

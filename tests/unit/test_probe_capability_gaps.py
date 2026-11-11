@@ -69,37 +69,6 @@ def test_platform_probe_specs_carry_no_method_text():
             assert field in spec, (key, field)
 
 
-def test_the_guidance_renders_no_class_hint_block():
-    import json
-
-    from netsec_control_plane.app import _host_stage_guidance
-
-    class _Store:
-        def get_web_assessment(self, _engagement_id):
-            return None
-
-        def list_host_runs(self, _engagement_id):
-            return []
-
-    class _Event:
-        def __init__(self):
-            self.event_type = "agent_runtime.tool_call_completed"
-            self.payload = {"tool_id": "curl_http_probe", "status": "completed", "summary": "GET http://h/x -> 200"}
-            self.run_id = "run-1"
-
-    guidance = _host_stage_guidance(
-        "eng-1",
-        "run-1",
-        "l4_control_validation",
-        None,
-        [_Event()],
-        active_store=_Store(),
-    )
-    text = json.dumps(guidance, ensure_ascii=False)
-    for gone in ("[weak_session]", "[dom_xss]", "[setup_unauth]", "browser_verify", "结构性提示"):
-        assert gone not in text, gone
-
-
 def test_setup_unauth_not_misclassified_as_auth():
     from netsec_control_plane.agent_worker_runner import _proof_channel_module_key
     assert _proof_channel_module_key("setup_unauth") == "setup_unauth"

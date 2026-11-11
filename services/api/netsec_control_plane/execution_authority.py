@@ -126,9 +126,9 @@ class AgentExecutionAuthority:
             )
 
     @staticmethod
-    def _require_host_run_agent_checkpoint(task: AgentRuntimeTask) -> str:
+    def _require_target_run_agent_checkpoint(task: AgentRuntimeTask) -> str:
         metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        if not bool(metadata.get("target_agent_task") or metadata.get("host_stage_run_agent")):
+        if not bool(metadata.get("target_agent_task")):
             return ""
         # The persistent target loop persists its own typed state through the
         # target-loop checkpoint route.  It does not need a pre-existing legacy
@@ -144,7 +144,7 @@ class AgentExecutionAuthority:
         checkpoint_id = str(metadata.get("checkpoint_id") or "").strip()
         if not checkpoint_id:
             raise ContractViolation(
-                "host_stage_run_agent_requires_execution_core_checkpoint: "
+                "target_run_agent_requires_execution_core_checkpoint: "
                 "the task board may not drive a Host run-agent before LangGraph "
                 "syncs a durable checkpoint"
             )
@@ -263,7 +263,7 @@ class AgentExecutionAuthority:
                 )
             core_status = self._execution_core_status(task)
             self._require_core_claimable(task, core_status)
-            checkpoint_id = self._require_host_run_agent_checkpoint(task)
+            checkpoint_id = self._require_target_run_agent_checkpoint(task)
             checkpoint_verified = False
             if checkpoint_id and core_status is not None:
                 core_checkpoint_id = self.execution_core_registry.checkpoint_id(
@@ -276,7 +276,7 @@ class AgentExecutionAuthority:
                 ):
                     if not core_checkpoint_id:
                         raise ContractViolation(
-                            "host_stage_run_agent_requires_execution_core_checkpoint: "
+                            "target_run_agent_requires_execution_core_checkpoint: "
                             "the owning ExecutionCore has no durable checkpoint"
                         )
                     task = self._reconcile_host_run_agent_checkpoint(

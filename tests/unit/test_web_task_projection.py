@@ -26,7 +26,7 @@ def test_web_task_projection_drops_opaque_execution_diagnostics() -> None:
     task = _Task(
         {
             "source": "agent_framework_service_handler",
-            "host_stage_node": "l3_safe_validation",
+            "target_phase": "l3_safe_validation",
             "summary": "bounded operator summary",
             "persisted_tool_loop_transcript": [{"content": "x" * 100_000}],
             "agent_execution_envelope": {"objective": "x" * 100_000},
@@ -39,6 +39,6 @@ def test_web_task_projection_drops_opaque_execution_diagnostics() -> None:
 
     assert projected.metadata == {
         "source": "agent_framework_service_handler",
-        "host_stage_node": "l3_safe_validation",
+        "target_phase": "l3_safe_validation",
         "summary": "bounded operator summary",
     }

@@ -289,69 +289,6 @@ def _rows_of(value: Any) -> list[dict[str, Any]]:
     return []
 
 
-def _retry_chain_rows(rows: list[dict[str, Any]], task_id: str) -> tuple[dict[str, Any], ...]:
-    """Return the full retry family for a task (ancestors, self, descendants).
-
-    The retry endpoint keeps the source parked as ``deferred`` and links every
-    successor through ``source_task_id``.  Reasoning only about the source's
-    own ``attempt`` field lets a source with attempt=3 spawn an unbounded
-    sequence of attempt=4 successors, so the cap must be computed across the
-    whole family: ancestors, the task itself and every descendant.
-    """
-
-    by_id = {str(item.get("task_id") or ""): item for item in rows if isinstance(item, dict)}
-    family: dict[str, dict[str, Any]] = {}
-
-    # Ancestors (walk up source_task_id links).
-    current = str(task_id or "").strip()
-    while current:
-        row = by_id.get(current)
-        if row is None:
-            break
-        family[current] = row
-        current = str(row.get("source_task_id") or "").strip()
-        if current in family:
-            break
-
-    # Descendants (walk down source_task_id links, breadth-first).
-    frontier = [str(task_id or "").strip()]
-    while frontier:
-        next_frontier: list[str] = []
-        for current_id in frontier:
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                if str(row.get("source_task_id") or "") != current_id:
-                    continue
-                child_id = str(row.get("task_id") or "")
-                if child_id and child_id not in family:
-                    family[child_id] = row
-                    next_frontier.append(child_id)
-        frontier = next_frontier
-
-    return tuple(family.values())
-
-
-def _chain_has_active_member(chain: tuple[dict[str, Any], ...]) -> bool:
-    active_statuses = {"ready", "running", "leased", "claimed", "queued", "started"}
-    return any(
-        str(item.get("status") or "").strip().lower() in active_statuses
-        for item in chain
-    )
-
-
-def _retry_root_id(rows: list[dict[str, Any]], task_id: str) -> str:
-    by_id = {str(item.get("task_id") or ""): item for item in rows if isinstance(item, dict)}
-    root = str(task_id or "")
-    seen: set[str] = set()
-    current = root
-    while current and current in by_id and current not in seen:
-        seen.add(current)
-        root = current
-        current = str(by_id[current].get("source_task_id") or "").strip()
-    return root
-
-
 def plan_worker_submissions(
     *,
     tasks: tuple[dict[str, Any], ...],
@@ -1183,10 +1120,7 @@ class AgentWorkerDaemon:
                 item
                 for item in tasks
                 if not _is_host_proof_task(item)
-                or bool(
-                    (item.get("metadata") or {}).get("target_agent_task")
-                    or (item.get("metadata") or {}).get("host_stage_run_agent")
-                )
+                or bool((item.get("metadata") or {}).get("target_agent_task"))
             )
         # The pool owns "a generation is running or one is started", not the claim
         # path.  A fresh engagement with no claimable task used to depend on a claim
@@ -2106,10 +2040,7 @@ class AgentWorkerDaemon:
                 for row in rows
                 if isinstance(row, dict)
                 and str(row.get("host_run_id") or "") == run_id
-                and bool(
-                    (row.get("metadata") or {}).get("target_agent_task")
-                    or (row.get("metadata") or {}).get("host_stage_run_agent")
-                )
+                and bool((row.get("metadata") or {}).get("target_agent_task"))
             ),
             None,
         )
@@ -2131,37 +2062,6 @@ class AgentWorkerDaemon:
             )
         except Exception:  # noqa: BLE001 - next poll's reap/sweep also handles stale leases.
             return
-
-    def _engagement_is_autonomous_mode(self, client: UrlLibJsonHttpClient, engagement_id: str) -> bool:
-        """True when nobody is expected to act on an operator-facing card.
-
-        In an open/autonomous engagement the operator is not watching, so a task
-        that exhausted its automatic repair retries must be *contained* (closed
-        with an explicit unresolved reason so the graph advances) instead of
-        being parked as a "failure attribution / repair" card nobody will click.
-        Gated modes keep the card: there a human decision really is required.
-        """
-
-        cache = getattr(self, "_engagement_risk_mode_cache", None)
-        if cache is None:
-            cache = {}
-            self._engagement_risk_mode_cache = cache
-        now = time.monotonic()
-        cached = cache.get(engagement_id)
-        if cached is not None and now - cached[1] < 300.0:
-            return bool(cached[0])
-        risk_mode = ""
-        try:
-            payload = client.get_json("/engagements")
-            for row in payload.get("engagements") or ():
-                if str(row.get("engagement_id") or "") == engagement_id:
-                    risk_mode = str((row.get("scope_snapshot") or {}).get("risk_mode") or "").strip().lower()
-                    break
-        except Exception:  # noqa: BLE001 - a lookup failure must not change behaviour
-            risk_mode = ""
-        is_open = risk_mode in {"open_mode", "lab_expansive"}
-        cache[engagement_id] = (is_open, now)
-        return is_open
 
     def _run_single_worker(
         self,
@@ -2269,9 +2169,9 @@ class AgentWorkerDaemon:
 
         # ``host_run_id`` is a target binding, not a graph-owner marker.  The
         # global Evidence Judge and Skill Distiller are deliberately bound to
-        # a Host run too, while only tasks carrying ``host_stage_node`` belong
-        # to the Host subgraph.  Classifying by the run id made those global
-        # tasks advance the Host graph and left the main graph stale.
+        # a Host run too, while only tasks carrying ``target_agent_task`` belong
+        # to the Host graph. Classifying by the run id made those global tasks
+        # advance the Host graph and left the main graph stale.
         runtime = client.get_json(
             f"/engagements/{quote(engagement_id, safe='')}/agent-runtime"
         )
@@ -3702,16 +3602,11 @@ def _is_closure_task(task: dict[str, Any]) -> bool:
         "skill_loader",
     }:
         return True
-    if bool(metadata.get("target_agent_task") or metadata.get("host_stage_run_agent")):
+    if bool(metadata.get("target_agent_task")):
         return bool(
             metadata.get("node_budget_recovery") is True
-            and str(metadata.get("target_phase") or metadata.get("host_stage_node") or "").strip()
+            and str(metadata.get("target_phase") or "").strip()
         )
-    if bool(str(metadata.get("host_stage_node") or "").strip()):
-        # Host stage nodes that are part of the closure (evidence judge and
-        # report recovery) are allowed; proof-loop nodes are not.
-        node = str(metadata.get("host_stage_node") or "").lower()
-        return any(token in node for token in ("evidence_judge", "report_recovery"))
     return any(token in task_id for token in ("evidence.judge", "evidence_judge", "report_recovery"))
 
 
@@ -3729,7 +3624,6 @@ def _is_host_proof_task(task: dict[str, Any]) -> bool:
     return any(
         token in task_id
         for token in (
-            "host_stage.",
             "run_agent",
             "host_pentest",
             "command_primit",

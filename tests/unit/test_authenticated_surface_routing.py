@@ -35,7 +35,7 @@ def test_credential_acceptance_without_surface_cannot_complete() -> None:
     refs = _structured_refs_from_response(
         parsed,
         envelope={"node_id": "web_access_validation"},
-        task={"metadata": {"host_stage_node": "web_access_validation"}},
+        task={"metadata": {"target_phase": "web_access_validation"}},
     )
     assert tuple(refs["credential_accepted_refs"]) == ("ev-login",)
 
@@ -43,7 +43,7 @@ def test_credential_acceptance_without_surface_cannot_complete() -> None:
         parsed,
         message={"role": "assistant", "content": "{}"},
         envelope={"node_id": "web_access_validation", "response_language": "en-US"},
-        task={"worker_kind": "host_pentest", "metadata": {"host_stage_node": "web_access_validation"}},
+        task={"worker_kind": "host_pentest", "metadata": {"target_phase": "web_access_validation"}},
     )
     assert normalized["status"] == "deferred"
     assert normalized["blocker"] == "authenticated_surface_refs_missing"
@@ -66,7 +66,7 @@ def test_existence_verdict_does_not_mint_access_proof() -> None:
     refs = _structured_refs_from_response(
         parsed,
         envelope={"node_id": "web_existence_validation"},
-        task={"metadata": {"host_stage_node": "web_existence_validation"}},
+        task={"metadata": {"target_phase": "web_existence_validation"}},
     )
 
     assert tuple(refs["web_existence_refs"]) == ("ev-reachability",)
@@ -109,7 +109,7 @@ def test_access_node_cannot_complete_with_unresolved_auth_channel() -> None:
         },
         task={
             "worker_kind": "host_pentest",
-            "metadata": {"host_stage_node": "web_access_validation"},
+            "metadata": {"target_phase": "web_access_validation"},
         },
     )
 
@@ -146,13 +146,13 @@ def test_credential_flag_inside_l3_candidate_routes_to_surface_enumeration() -> 
     refs = _structured_refs_from_response(
         parsed,
         envelope={"node_id": "web_access_validation"},
-        task={"metadata": {"host_stage_node": "web_access_validation"}},
+        task={"metadata": {"target_phase": "web_access_validation"}},
     )
     normalized = _normalize_final_agent_response(
         parsed,
         message={"role": "assistant", "content": "{}"},
         envelope={"node_id": "web_access_validation", "response_language": "en-US"},
-        task={"worker_kind": "host_pentest", "metadata": {"host_stage_node": "web_access_validation"}},
+        task={"worker_kind": "host_pentest", "metadata": {"target_phase": "web_access_validation"}},
     )
 
     assert tuple(refs["credential_accepted_refs"]) == ("ev-login",)

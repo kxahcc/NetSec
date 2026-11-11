@@ -1594,8 +1594,6 @@ def judge_node_judgements(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]
     node = str(
         metadata.get("target_phase")
         or body.get("target_phase")
-        or metadata.get("host_stage_node")
-        or body.get("host_stage_node")
         or ""
     ).strip().lower()
     if node not in {"verify", "host_evidence_judge"}:
@@ -2019,7 +2017,6 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             body = nested_body
         if event_type not in {
             "agent_runtime.tool_loop_turn_recorded",
-            "agent_runtime.host_stage_tool_loop_progress",
             "agent_runtime.worker_reported",
             "agent_graph.completed",
             "host.agent_turn.completed",
@@ -2035,9 +2032,6 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             metadata.get("target_phase")
             or body.get("target_phase")
             or payload.get("target_phase")
-            or metadata.get("host_stage_node")
-            or body.get("host_stage_node")
-            or payload.get("host_stage_node")
             or ""
         ).strip().lower()
         decided_at = str(

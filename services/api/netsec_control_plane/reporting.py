@@ -720,31 +720,6 @@ def _writer_coverage_readings(
                 else status
             )
             break
-    for event in reversed(events):
-        event_type = str(
-            event.get("event_type")
-            if isinstance(event, Mapping)
-            else getattr(event, "event_type", "")
-        )
-        if event_type != "agent_runtime.host_stage_run_completed":
-            continue
-        payload = (
-            event.get("payload")
-            if isinstance(event, Mapping)
-            else getattr(event, "payload", None)
-        )
-        payload = payload if isinstance(payload, Mapping) else {}
-        executed = payload.get("executed_node_ids")
-        skipped = payload.get("skipped_node_ids")
-        readings["host_run_executed_node_count"] = (
-            len(executed) if isinstance(executed, list) else None
-        )
-        readings["host_run_skipped_node_count"] = (
-            len(skipped) if isinstance(skipped, list) else None
-        )
-        readings["host_run_skipped_nodes"] = list(skipped or [])[:12]
-        readings["host_run_open_obligation_count"] = payload.get("open_obligation_count")
-        break
     return readings
 
 
@@ -5265,8 +5240,6 @@ def _process_timeline_section(
     zh = response_language == "zh-CN"
     rows: list[dict[str, Any]] = []
     timeline_types = {
-        "agent_runtime.host_stage_run_completed",
-        "agent_runtime.host_stage_tool_loop_progress",
         "host_run.started",
         "host_run.completed",
         "host.session.started",
@@ -5289,7 +5262,6 @@ def _process_timeline_section(
         node = str(
             payload.get("entrypoint")
             or payload.get("target_phase")
-            or payload.get("host_stage_node")
             or payload.get("current_phase")
             or event_stage.get(event.event_type)
             or event.event_type

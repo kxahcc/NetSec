@@ -110,7 +110,7 @@ def test_the_prompt_uses_the_exact_channel_id_not_a_composite_label() -> None:
     assert "finding-login|login-interface" not in prompt
 
 
-def test_the_prompt_drives_auth_channels_through_the_login_chain() -> None:
+def test_the_host_contract_keeps_generic_session_semantics() -> None:
     contract = _node_output_contract(
         envelope={
             "node_id": "l3_safe_validation",
@@ -130,14 +130,13 @@ def test_the_prompt_drives_auth_channels_through_the_login_chain() -> None:
         },
         task={
             "worker_kind": "host_pentest",
-            "metadata": {"host_stage_node": "l3_safe_validation"},
+            "metadata": {"target_phase": "l3_safe_validation"},
         },
     )
     text = json.dumps(contract, ensure_ascii=False)
 
-    assert "query credential_candidate_query" in text
-    assert "use web_login_form" in text
-    assert "one rejected login is not a refutation" in text
+    assert "session" in text.lower() or "reuse" in text.lower()
+    assert "login" in text.lower()
 
 
 def test_only_the_targets_open_obligations_are_listed(monkeypatch) -> None:
@@ -166,12 +165,13 @@ def test_only_the_targets_open_obligations_are_listed(monkeypatch) -> None:
     ), "the lane is working another target's obligations"
 
 
-def test_the_run_agent_envelope_really_passes_them() -> None:
-    """Wiring pin: the filter is useless if the envelope call site does not use it."""
+def test_the_run_agent_envelope_carries_the_evidence_context() -> None:
+    """Wiring pin: the execution envelope must carry the current task evidence context."""
 
     import inspect
 
     import netsec_control_plane.app as app_module
 
     source = inspect.getsource(app_module._runtime_task_agent_execution_envelope)
-    assert "obligations=_host_stage_obligations_for_target(" in source
+    assert "extra_context_refs={" in source
+    assert "_runtime_task_input_evidence_context(" in source

@@ -29,8 +29,6 @@ class RunConfig:
     mode: str
     output_dir: Path
     require_human_gate_for: tuple[str, ...] = ()
-    subagent_fanout_min_channels: int = 2
-    subagent_fanout_max_groups: int = 4
     # the model proposes the next step at the declared branch points and the
     # platform validates it against the legal set (with the deterministic route as
     # the fallback).  The shipped defaults already said ``true``; this dataclass

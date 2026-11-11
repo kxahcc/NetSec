@@ -62,12 +62,12 @@ def _registration() -> dict:
     """The channel as the projection sees it *and* as the claim registry sees it."""
 
     return _event(
-        "agent_runtime.host_stage_tool_loop_progress",
+        "agent_runtime.tool_loop_turn_recorded",
         {
             "task_id": "task-channel-review",
             "attack_channels": [{"finding_id": CLAIM, "url": TARGET, "category": CLASS}],
             "metadata": {
-                "host_stage_node": "web_attack_channel_review",
+                "target_phase": "web_attack_channel_review",
                 "agent_work_orders": [
                     {"id": CLAIM, "url": TARGET, "category": CLASS, "family": "query_param"}
                 ],
@@ -84,7 +84,7 @@ def _judge_turn(verdicts: list[dict]) -> dict:
         {
             "task_id": "task-judge",
             "status": "completed",
-            "metadata": {"host_stage_node": "host_evidence_judge", "channel_verdicts": verdicts},
+            "metadata": {"target_phase": "verify", "channel_verdicts": verdicts},
         },
     )
 

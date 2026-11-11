@@ -38,7 +38,9 @@ def _spawn(task_id: str, *, bound_ids: tuple[str, ...] = (), binding: str = "") 
                 "task_id": task_id,
                 "worker_kind": "safe_validation",
                 "metadata": {
-                    "source": "coverage_fanout",
+                    "source": "agent_spawn",
+                    "spawn_reason": "model_delegation",
+                    "spawned_by": "parent-agent",
                     "obligation_ids": list(bound_ids),
                     "obligation_binding": binding,
                 },
@@ -103,7 +105,7 @@ def test_an_unbound_child_is_counted_and_named() -> None:
     assert readout["subagent_obligation_bindings"] == ("not_in_ledger",)
 
 
-def test_an_old_fanout_task_is_rebound_from_its_assigned_channel(monkeypatch) -> None:
+def test_a_model_subagent_is_rebound_from_its_assigned_channel(monkeypatch) -> None:
     from netsec_control_plane import obligation_runtime
 
     channel = {"url": "http://target/item", "category": "sqli"}
@@ -115,7 +117,9 @@ def test_an_old_fanout_task_is_rebound_from_its_assigned_channel(monkeypatch) ->
                 "task_id": "task.old-fanout",
                 "worker_kind": "safe_validation",
                 "metadata": {
-                    "source": "coverage_fanout",
+                    "source": "agent_spawn",
+                    "spawn_reason": "model_delegation",
+                    "spawned_by": "parent-agent",
                     "parent_context": {"assigned_channel": channel},
                 },
             }

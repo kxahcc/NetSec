@@ -31,7 +31,6 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
 from datetime import datetime, timezone
 
-from functools import lru_cache
 
 from filelock import FileLock
 
@@ -395,7 +394,6 @@ from .obligation_workspace import (
     build_obligation_workspace,
     render_obligation_workspace,
 )
-from .subagent_binding import bind_subagent_to_obligation
 
 __all__ = [
     '_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES',
@@ -3158,29 +3156,10 @@ def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> A
 _WORKER_RESUME_METADATA_PREFIXES: tuple[str, ...] = ("persisted_tool_loop_",)
 
 
-def _task_without_worker_resume_state(task: Any) -> Any:
-    """One task with the Agent Worker's private resume buffers removed."""
-
-    metadata = getattr(task, "metadata", None)
-    if not isinstance(metadata, dict) or not metadata:
-        return task
-    trimmed = {
-        key: value
-        for key, value in metadata.items()
-        if not str(key).startswith(_WORKER_RESUME_METADATA_PREFIXES)
-    }
-    if len(trimmed) == len(metadata):
-        return task
-    return task.model_copy(update={"metadata": trimmed})
-
-
 _WEB_TASK_METADATA_KEYS = frozenset(
     {
         "source",
         "source_session_id",
-        "host_stage_node",
-        "host_stage_node_title",
-        "host_stage_run_agent",
         "target_phase",
         "target_agent_task",
         "turn_status",
@@ -4958,15 +4937,6 @@ def _work_order_classes_from_events(events: tuple[AgentEvent, ...]) -> tuple[str
                     if not isinstance(order, dict):
                         continue
                     _add(order.get("category") or order.get("vulnerability_class") or order.get("channel_type"))
-        elif event.event_type == "agent_runtime.host_stage_tool_loop_progress":
-            refs = (
-                *(payload.get("attack_work_order_refs") or ()),
-                *(payload.get("work_order_refs") or ()),
-            )
-            for ref in refs:
-                text = str(ref or "")
-                if text.startswith("obligation:") and "::::" in text:
-                    _add(text.rsplit("::::", 1)[-1])
     return tuple(classes[:16])
 
 
@@ -7511,13 +7481,10 @@ def _write_host_agent_context_file(
     path: Path,
     context: AgentContextResponse,
     *,
-    host_stage_framework: dict[str, Any] | None = None,
     host_target_framework: dict[str, Any] | None = None,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = context.model_dump(mode="json")
-    if host_stage_framework is not None:
-        payload["host_stage_framework"] = host_stage_framework
     if host_target_framework is not None:
         payload["host_target_framework"] = host_target_framework
     path.write_text(
@@ -9395,200 +9362,6 @@ def _filter_host_stage_refs_to_objective_channels(
     )
 
 
-def spawn_subagent_fanout(
-    *,
-    engagement_id: str,
-    run_id: str,
-    actor_id: str,
-    stage_state: Any,
-    policy: Any,
-    store: Any,
-    profile_resolver: Any,
-) -> int:
-    """Spawn deterministic coverage-fanout subagents for a validation node.
-
-    This is the control-plane-side trigger: validation nodes are dispatched
-    here (``_evaluate_host_stage_node``), so fan-out uses the same attack-channel
-    source as the node and does not depend on the worker run-agent claim.
-    """
-    from .subagent_parallel import build_subagent_fanout_requests_from_channels, dispatched_fanout_categories
-    from .agent_graph import new_agent_id
-    from .subagent_profiles import apply_profile_to_spawn
-    from .agent_runtime import AgentRuntimeTaskCreateRequest, task_from_create_request
-
-    events = store.list_events(engagement_id)
-    event_dicts = [
-        event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
-        for event in events
-    ]
-    dispatched = dispatched_fanout_categories(event_dicts)
-    host_run = store.get_host_run(engagement_id, run_id)
-    scope_snapshot_id = ""
-    allowed_categories: frozenset[str] | None = None
-    try:
-        scope_snapshot_id = str(getattr(host_run.handoff.scope_snapshot, "snapshot_id", "") or "")
-        objective_scope = ObjectiveScope.parse(
-            getattr(host_run.handoff.scope_snapshot, "objectives", "")
-        )
-        if objective_scope.raw:
-            allowed_categories = objective_scope.execution_categories
-    except Exception:  # noqa: BLE001 - best-effort
-        pass
-    requests = build_subagent_fanout_requests_from_channels(
-        stage_state.attack_channels,
-        policy=policy,
-        profile_resolver=profile_resolver,
-        dispatched_categories=dispatched,
-        allowed_categories=allowed_categories,
-        parent_agent_id=run_id,
-        scope_snapshot_id=scope_snapshot_id,
-        risk_mode=str(stage_state.risk_mode or ""),
-        actor_id=actor_id,
-    )
-    # C24: a validator spawned for a channel is the twin of that channel's (unit x class)
-    # obligation.  The binding is computed from the one obligation ledger, so the child's
-    # verdict is answerable against the ledger entry it was meant to move; a channel whose
-    # identity is not in the ledger says so rather than looking like a bound one.
-    channel_by_id: dict[str, Mapping[str, Any]] = {}
-    for channel in stage_state.attack_channels:
-        if not isinstance(channel, Mapping):
-            continue
-        channel_id = str(
-            channel.get("finding_id") or channel.get("channel_id") or channel.get("id") or ""
-        ).strip()
-        if channel_id:
-            channel_by_id[channel_id] = channel
-    obligation_ledger = None
-    try:
-        from .obligation_runtime import obligation_ledger_from_events
-
-        obligation_ledger = obligation_ledger_from_events(event_dicts)
-    except Exception:  # noqa: BLE001 - a binding is a reading, never a blocker
-        obligation_ledger = None
-    spawned = 0
-    for request in requests:
-        session_context = _subagent_session_context(stage_state)
-        if session_context:
-            spawn_parent_context = dict(
-                (request.get("metadata") or {}).get("parent_context") or {}
-            )
-            spawn_parent_context["session_context"] = session_context
-            request["metadata"]["parent_context"] = spawn_parent_context
-        profile_id = str(request.get("profile") or "")
-        profile = _subagent_profile_registry().get(profile_id) if profile_id else None
-        role = str(request.get("agent_role") or "subagent")
-        worker_kind = str(request.get("worker_kind") or "subagent")
-        skills = tuple(str(s) for s in (request.get("skills") or ()) if str(s))
-        spawn_metadata = dict(request.get("metadata") or {})
-        objective = str(request.get("task") or "")
-        channel_id = str((request.get("metadata") or {}).get("subagent_parallel_channel_id") or "")
-        assigned_channel = (
-            ((request.get("metadata") or {}).get("parent_context") or {}).get("assigned_channel")
-        )
-        if not isinstance(assigned_channel, Mapping):
-            assigned_channel = channel_by_id.get(channel_id, {})
-        binding = bind_subagent_to_obligation(
-            assigned_channel, ledger=obligation_ledger
-        )
-        result_schema: dict[str, Any] = {}
-        if profile is not None:
-            overrides = apply_profile_to_spawn(
-                profile,
-                requested_name=str(request.get("name") or ""),
-                requested_task=str(request.get("task") or ""),
-                requested_skills=skills,
-                requested_agent_role=role,
-                requested_worker_kind=worker_kind,
-            )
-            role = str(overrides.get("agent_role") or role)
-            worker_kind = str(overrides.get("worker_kind") or worker_kind)
-            skills = tuple(str(s) for s in (overrides.get("skills") or skills) if str(s))
-            spawn_metadata = {
-                **spawn_metadata,
-                **dict(overrides.get("metadata") or {}),
-            }
-            objective = str(overrides.get("task") or request.get("task") or "")
-            if isinstance(overrides.get("result_schema"), dict) and overrides.get("result_schema"):
-                result_schema = overrides["result_schema"]
-        spawn_metadata = {**spawn_metadata, **binding}
-        agent_id = new_agent_id("subagent")
-        task = task_from_create_request(
-            engagement_id=engagement_id,
-            current_phase="subagent",
-            request=AgentRuntimeTaskCreateRequest(
-                agent_role=role,
-                status="ready",
-                mission_id="",
-                conversation_id=f"session.{engagement_id}.subagent.{agent_id}",
-                graph_run_id="",
-                parent_mission_id="",
-                title=str(request.get("name") or "Subagent"),
-                objective=objective,
-                phase="subagent",
-                worker_kind=worker_kind,
-                parent_task_id=run_id or None,
-                target_asset_ids=(),
-                host_run_id=None,
-                context_fingerprint="",
-                priority=int(request.get("priority") or 55),
-                actor_id=actor_id,
-                metadata={
-                    "source": "coverage_fanout",
-                    "agent_graph_parent": run_id or "",
-                    "agent_graph_agent_id": agent_id,
-                    "skills": list(skills),
-                    **spawn_metadata,
-                    "subagent_budget": {
-                        "max_tokens": 250_000,
-                        "ttl_seconds": 300,
-                        **{
-                            key: value
-                            for key, value in (spawn_metadata.get("subagent_budget") or {}).items()
-                            if value
-                        },
-                    },
-                    "scope_snapshot_id": scope_snapshot_id,
-                    "risk_mode": str(stage_state.risk_mode or ""),
-                    "evidence_namespace": f"subagent:{agent_id}",
-                    **({"subagent_result_schema": result_schema} if result_schema else {}),
-                },
-            ),
-        )
-        emit_control_plane_event(store,
-            engagement_id,
-            event_type="agent_runtime.task_created",
-            actor=actor_id,
-            run_id=run_id,
-            mission_id=stage_state.mission_id or None,
-            conversation_id=stage_state.conversation_id or None,
-            graph_run_id=stage_state.graph_run_id or None,
-            payload={"task": task.model_dump(mode="json"), "source": "coverage_fanout"},
-        )
-        emit_control_plane_event(store,
-            engagement_id,
-            event_type="agent_graph.registered",
-            actor=actor_id,
-            run_id=run_id,
-            mission_id=stage_state.mission_id or None,
-            conversation_id=stage_state.conversation_id or None,
-            graph_run_id=stage_state.graph_run_id or None,
-            payload={
-                "agent_id": agent_id,
-                "parent_id": run_id or "",
-                "name": str(request.get("name") or "Subagent"),
-                "role": role,
-                "worker_kind": worker_kind,
-                "task_id": task.task_id,
-                "skills": list(skills),
-                "objective": str(request.get("task") or ""),
-                "status": "running",
-                "metadata": {"source": "coverage_fanout", **spawn_metadata},
-            },
-        )
-        spawned += 1
-    return spawned
-
-
 def _subagent_session_context(stage_state: Any) -> dict[str, Any]:
     """Describe an existing target session without leaking cookie bytes."""
 
@@ -10444,13 +10217,6 @@ def _sync_host_runs_with_pool_state(
             )
 
 
-@lru_cache(maxsize=1)
-
-
-
-
-
-
 def _host_stage_command_primitive_refs(
     evidence_refs: tuple[EvidenceReference, ...],
     events: tuple[AgentEvent, ...],
@@ -10466,17 +10232,8 @@ def _host_stage_command_primitive_refs(
 
 
 def _recovery_session_source_checkpoint_path(recovery: HostRunRecoveryResponse) -> str:
-    """Return a source checkpoint URI when the current recovery projection has one.
+    """Resolve the source checkpoint URI through the canonical checkpoint id."""
 
-    V2 recovery no longer stores a separate ``source_checkpoint_path`` on the
-    session index.  Checkpoint URIs live on checkpoint summaries; this helper
-    keeps Host stage projection tied to the production recovery model while
-    tolerating older in-memory objects that may still carry an extra field.
-    """
-
-    legacy_value = str(getattr(recovery.session_index, "source_checkpoint_path", "") or "").strip()
-    if legacy_value:
-        return legacy_value
     source_checkpoint_id = str(recovery.session_index.source_checkpoint_id or "").strip()
     if source_checkpoint_id:
         for checkpoint in recovery.checkpoint_summaries:
@@ -11120,32 +10877,6 @@ _JUDGE_REFUSED_STATUSES = frozenset(
 )
 
 
-def _host_stage_latest_evidence_judge_feedback(events: Any, run_id: str = "") -> dict[str, Any]:
-    """The most recent judge feedback recorded for this run.
-
-    The feedback was written into the judge turn's payload and read by nobody.
-    Reading the *latest* one keeps the block small and matches "what happened last
-    time you tried"; older refusals are still in the ledger for the report.
-    """
-
-    for event in reversed(list(events or ())):
-        payload = getattr(event, "payload", None)
-        if not isinstance(payload, dict):
-            continue
-        event_run = str(getattr(event, "run_id", "") or payload.get("run_id") or "")
-        if run_id and event_run and event_run != run_id:
-            continue
-        holders = [payload]
-        metadata = payload.get("metadata")
-        if isinstance(metadata, dict):
-            holders.append(metadata)
-        for holder in holders:
-            feedback = holder.get("evidence_judge_feedback")
-            if isinstance(feedback, dict) and (feedback.get("decisions") or feedback.get("blockers")):
-                return feedback
-    return {}
-
-
 def _judge_feedback_guidance_lines(
     node_id: str,
     feedback: Mapping[str, Any],
@@ -11296,7 +11027,6 @@ def _judge_missing_reasons(missing: str) -> tuple[str, ...]:
 #: the workspace projection and the replay readers use.
 _AGENT_HISTORY_EVENT_TYPES: tuple[str, ...] = (
     "agent_runtime.tool_loop_turn_recorded",
-    "agent_runtime.host_stage_tool_loop_progress",
 )
 
 
@@ -11335,8 +11065,6 @@ def _agent_history_rows(
         node_id = str(
             payload.get("target_phase")
             or metadata.get("target_phase")
-            or payload.get("host_stage_node")
-            or metadata.get("host_stage_node")
             or payload.get("node_id")
             or metadata.get("node_id")
             or ""
@@ -11784,32 +11512,6 @@ def _first_langgraph_interrupt_payload(value: Any) -> dict[str, Any]:
         if isinstance(payload, dict):
             return dict(payload)
     return {}
-
-
-def _latest_completed_run_agent_next_action(
-    events: tuple[AgentEvent, ...],
-    run_id: str,
-) -> str:
-    """The model's concrete proposal from the last completed run-agent node."""
-
-    generic_actions = {
-        "",
-        "continue_evidence_driven_proof_loop",
-        "continue_routing_or_judge_evidence",
-    }
-    for event in reversed(events):
-        if event.event_type != "agent_runtime.task_updated" or event.run_id != run_id:
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if not str(payload.get("task_id") or "").endswith(".run_agent"):
-            continue
-        update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
-        if str(update.get("status") or "") != "completed":
-            continue
-        next_action = str(update.get("next_action") or "").strip()
-        if next_action and next_action not in generic_actions:
-            return next_action
-    return ""
 
 
 def _stable_task_id(*parts: Any) -> str:
@@ -17141,19 +16843,12 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
         if event.event_type == "agent_runtime.tool_loop_turn_recorded":
             metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
             node_id = str(
-                metadata.get("host_stage_node")
-                or payload.get("host_stage_node")
+                metadata.get("target_phase")
+                or payload.get("target_phase")
                 or metadata.get("node_id")
                 or payload.get("node_id")
                 or ""
             ).strip()
-            if payload.get("host_run_id") and str(
-                payload.get("task_id") or ""
-            ).startswith("host_stage."):
-                # The persistent target loop is one cognitive node even though
-                # older projections stamped its rows with the legacy bootstrap
-                # phase.  Do not report every Host tool as bootstrap work.
-                node_id = "host_target_session"
             if node_id:
                 entry["node"] = node_id
             entry["turn_statuses"].append(

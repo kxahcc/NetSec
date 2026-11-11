@@ -206,7 +206,7 @@ def test_the_judge_contract_asks_for_the_counter_hypothesis() -> None:
             task={
                 "task_id": "t1",
                 "worker_kind": worker_kind,
-                "metadata": {"host_stage_node": node_id},
+                "metadata": {"target_phase": node_id},
             },
         )
 

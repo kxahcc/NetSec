@@ -25,7 +25,7 @@ def _normalize(parsed: dict, *, worker_kind: str = "web_surface") -> dict:
         task={
             "task_id": "task-stage1",
             "worker_kind": worker_kind,
-            "metadata": {"host_stage_node": "web_surface"},
+            "metadata": {"target_phase": "web_surface"},
         },
     )
 

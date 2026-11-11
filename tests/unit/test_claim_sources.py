@@ -136,7 +136,7 @@ def test_claim_nodes_are_asked_for_the_attribution_and_others_are_not() -> None:
     def _contract(node_id: str, worker_kind: str = "host_pentest") -> dict:
         return _node_output_contract(
             envelope={"agent_role": worker_kind, "node_id": node_id},
-            task={"task_id": "t", "worker_kind": worker_kind, "metadata": {"host_stage_node": node_id}},
+            task={"task_id": "t", "worker_kind": worker_kind, "metadata": {"target_phase": node_id}},
         )
 
     for node_id in ("l3_safe_validation", "l4_control_validation", "host_evidence_judge"):
@@ -169,7 +169,7 @@ def test_the_prompt_asks_for_on_demand_retrieval() -> None:
         "agent_role": "host_pentest",
         "worker_kind": "host_pentest",
         "phase": "l4_control_validation",
-        "metadata": {"host_stage_node": "l4_control_validation"},
+        "metadata": {"target_phase": "l4_control_validation"},
     }
     messages, dynamic = _initial_messages_parts(envelope=envelope, task=task)
     rendered = json.dumps([*messages, *dynamic], ensure_ascii=False)

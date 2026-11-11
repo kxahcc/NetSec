@@ -386,7 +386,7 @@ def test_a_judgement_record_carries_the_host_node_that_produced_it() -> None:
         "agent_runtime.tool_loop_turn_recorded",
         {
             "metadata": {
-                "host_stage_node": "l4_control_validation",
+                "target_phase": "l4_control_validation",
                 "evidence_judgements": [
                     {
                         "channel_id": "ch-1",

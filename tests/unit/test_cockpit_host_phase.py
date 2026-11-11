@@ -25,23 +25,25 @@ def _runtime(status: str = "running", *, missing: bool = False):
 def _node_event(node_id: str, status: str) -> object:
     return SimpleNamespace(
         run_id="run-1",
-        event_type="agent_runtime.host_stage_node_executed",
-        payload={"node_id": node_id, "status": status},
+        event_type="host.agent_turn.completed",
+        payload={"target_phase": node_id, "status": status},
     )
 
 
-def test_a_completed_node_advances_the_cockpit_phase() -> None:
+def test_the_target_session_alone_advances_the_cockpit_phase() -> None:
     session = SimpleNamespace(host_run_id="run-1", phase="host_context_bootstrap")
+    target_session = SimpleNamespace(phase="l5_impact_validation")
 
     phase, source = _cockpit_host_phase(
         "eng-1",
         session=session,
         events=(_node_event("l5_impact_validation", "completed"),),
         runtime=_runtime(),
+        target_session=target_session,
     )
 
     assert phase == "l5_impact_validation"
-    assert source == "last_completed"
+    assert source == "target_session"
 
 
 def test_a_terminal_run_wins_over_a_live_node_in_the_cockpit() -> None:

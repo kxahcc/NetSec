@@ -424,26 +424,26 @@ tool_hints:
   - Install nmap through Kali apt if it is not already present.
   - nmap --version
   rustscan:
-  - host_stage_discovery
+  - host_discovery
   - Install rustscan through Kali apt, Cargo, or a pinned upstream release for fast
     approved-target port discovery.
   - rustscan --version
   fscan:
-  - host_stage_discovery
+  - host_discovery
   - Install fscan from a reviewed upstream release or local Kali tools directory;
     keep it on PATH for authorized Host-stage enumeration.
   - fscan -h
   masscan:
-  - host_stage_discovery
+  - host_discovery
   - Install masscan through Kali apt if you want high-speed discovery; rates remain
     policy bounded.
   - masscan --version
   whatweb:
-  - host_stage_fingerprinting
+  - host_fingerprinting
   - Install whatweb through Kali apt for auxiliary Web fingerprinting.
   - whatweb --version
   msfconsole:
-  - host_stage_validation
+  - host_validation
   - Install metasploit-framework through Kali apt for V2 Host Agent Metasploit capability.
   - msfconsole --version
   python:

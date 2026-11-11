@@ -90,7 +90,6 @@ _KIND_ROLE: dict[str, str] = {
     "supervisor": "supervisor",
     "web_asset_worker": "web_asset_intelligence",
     "host_pentest_worker": "host_pentest",
-    "host_stage_worker": "host_pentest",
     "evidence_worker": "evidence_judge",
     "report_worker": "report_writer",
     "knowledge_worker": "knowledge",

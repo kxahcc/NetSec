@@ -115,24 +115,21 @@ def test_mcp_dynamic_bootstrap_tools_and_detail() -> None:
     assert "input_schema" not in hidden_detail
 
 
-def test_mcp_tool_detail_resolves_legacy_v2_tool_names() -> None:
+def test_mcp_tool_detail_rejects_retired_v2_tool_names() -> None:
     from agent.integrations.mcp import tool_detail
 
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
 
-    legacy_detail = tool_detail(registry, "v2_amass_passive")
     canonical_detail = tool_detail(registry, "amass_passive")
-    stripped_detail = tool_detail(registry, "v2_subfinder_passive")
 
-    assert legacy_detail is not None
-    assert legacy_detail["id"] == "amass_passive"
-    assert legacy_detail == canonical_detail
-    assert stripped_detail is not None
-    assert stripped_detail["id"] == "subfinder_passive"
+    assert tool_detail(registry, "v2_amass_passive") is None
+    assert tool_detail(registry, "v2_subfinder_passive") is None
+    assert canonical_detail is not None
+    assert canonical_detail["id"] == "amass_passive"
     assert tool_detail(registry, "v2_totally_unknown_tool") is None
 
 
-def test_mcp_call_registered_tool_resolves_legacy_v2_tool_name(tmp_path: Path) -> None:
+def test_mcp_call_registered_tool_rejects_retired_v2_tool_name(tmp_path: Path) -> None:
     config = tmp_path / "lab.yaml"
     config.write_text(
         """
@@ -163,11 +160,8 @@ llm:
         execute=False,
     )
 
-    assert result["isError"] is False
-    nested = result["structuredContent"]
-    assert nested["policy_decision"]["decision"] == "allow"
-    assert nested["output"]["tool_id"] == "amass_passive"
-    assert nested["output"]["status"] == "dry_run"
+    assert result["isError"] is True
+    assert "unknown" in json.dumps(result).lower()
 
 
 def test_mcp_online_search_bootstrap_tool_returns_cited_direct_http_context(tmp_path: Path, monkeypatch) -> None:

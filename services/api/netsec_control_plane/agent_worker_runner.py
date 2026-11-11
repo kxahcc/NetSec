@@ -91,7 +91,6 @@ from .agent_task_contract import (
     phase_usage_key,
     phase_usage_totals,
     target_task_phase,
-    uses_target_task_contract,
 )
 from .runner_helpers import (
     AGENT_GRAPH_TOOL_IDS,
@@ -153,7 +152,7 @@ from .runner_helpers import (
     _failure_category_for_output,
     _final_contract_present,
     _generic_target_from_context,
-    _host_stage_turn_cap,
+    _target_phase_turn_cap,
     _initial_messages_parts_with_trim,
     _key_facts_for_output,
     _knowledge_refs,
@@ -895,8 +894,7 @@ def _run_claimed_task_with_context_retry(
 
 _PERSISTED_TRANSCRIPT_KEY = "persisted_tool_loop_transcript"
 _PERSISTED_TRANSCRIPT_NODE_KEY = "persisted_tool_loop_target_phase"
-_LEGACY_PERSISTED_TRANSCRIPT_NODE_KEY = "persisted_tool_loop_host_stage_node"
-_HOST_STAGE_NODE_TRANSCRIPT_TOKEN_LIMITS = {
+_TARGET_PHASE_TRANSCRIPT_TOKEN_LIMITS = {
     "l2_hypothesis_generation": 24_000,
     "web_access_validation": 36_000,
     "l3_safe_validation": 32_000,
@@ -906,7 +904,7 @@ _HOST_STAGE_NODE_TRANSCRIPT_TOKEN_LIMITS = {
     "l5_impact_validation": 32_000,
     "host_evidence_judge": 28_000,
 }
-_HOST_STAGE_NODE_CONTEXT_BUDGETS = {
+_TARGET_PHASE_CONTEXT_BUDGETS = {
     "l2_hypothesis_generation": 30_000,
     "web_access_validation": 40_000,
     "l3_safe_validation": 40_000,
@@ -1069,23 +1067,21 @@ def _load_node_scoped_persisted_tool_loop_turns(task: dict[str, Any]) -> list[di
     """
 
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    current_node = str(metadata.get("target_phase") or metadata.get("host_stage_node") or "").strip()
+    current_node = str(metadata.get("target_phase") or "").strip()
     transcript_node = str(
-        metadata.get(_PERSISTED_TRANSCRIPT_NODE_KEY)
-        or metadata.get(_LEGACY_PERSISTED_TRANSCRIPT_NODE_KEY)
-        or ""
+        metadata.get(_PERSISTED_TRANSCRIPT_NODE_KEY) or ""
     ).strip()
     if current_node and transcript_node != current_node:
         return []
     return _load_persisted_tool_loop_turns(task)
 
 
-def _host_stage_node_transcript_limit(node_id: str) -> int:
-    return _HOST_STAGE_NODE_TRANSCRIPT_TOKEN_LIMITS.get(node_id, 24_000)
+def _target_phase_transcript_limit(node_id: str) -> int:
+    return _TARGET_PHASE_TRANSCRIPT_TOKEN_LIMITS.get(node_id, 24_000)
 
 
-def _host_stage_node_context_budget(node_id: str) -> int:
-    return _HOST_STAGE_NODE_CONTEXT_BUDGETS.get(node_id, 0)
+def _target_phase_context_budget(node_id: str) -> int:
+    return _TARGET_PHASE_CONTEXT_BUDGETS.get(node_id, 0)
 
 
 def _load_persisted_evidence_records(task: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -1389,7 +1385,7 @@ def _persist_run_agent_transcript(
         return
     new_turns = list(messages[turn_start:])
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    current_node = str(task_metadata.get("target_phase") or task_metadata.get("host_stage_node") or "").strip()
+    current_node = str(task_metadata.get("target_phase") or "").strip()
     previous_turns = (
         []
         if replace_previous
@@ -1424,7 +1420,7 @@ def _persist_run_agent_transcript(
     # finishes its node without compacting the transcript mid-claim.
     ceiling = int(max(0, max_context_tokens) * 0.9) or 100_000
     if current_node:
-        ceiling = min(ceiling, _host_stage_node_transcript_limit(current_node))
+        ceiling = min(ceiling, _target_phase_transcript_limit(current_node))
     # Measure before bounding.  The previous claim recorded the character count
     # of the prompt the provider actually billed, so it can be converted with
     # the observed ratio (~0.34 tokens/char for this prompt mix; measured on r8:
@@ -2458,22 +2454,10 @@ def _run_claimed_task_impl(
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     repair_only_claim = _repair_only_claim(task_metadata)
     per_claim_turn_cap = _bounded_stage1_turn_cap(claim_worker_kind, config.max_turns_per_task)
-    claim_host_node = str(
-        task_metadata.get("target_phase") or task_metadata.get("host_stage_node") or ""
-    )
+    claim_host_node = str(task_metadata.get("target_phase") or "")
     if claim_host_node:
-        per_claim_turn_cap = _host_stage_turn_cap(claim_host_node, per_claim_turn_cap)
+        per_claim_turn_cap = _target_phase_turn_cap(claim_host_node, per_claim_turn_cap)
     per_claim_turn_cap = _recovery_claim_turn_cap(task_metadata, per_claim_turn_cap)
-    is_coverage_fanout = _is_coverage_fanout_task(task_metadata)
-    if is_coverage_fanout:
-        # Coverage-fanout validators are scoped to exactly one channel and must
-        # batch independent probes, but a stateful channel (login -> read form ->
-        # mutate -> read back) still needs a bounded multi-step chain.  Three
-        # turns forced CSRF to a contract-only segment before it could execute
-        # the chain; ten allowed the model to wander through wrapper artifacts.
-        # Six is the bounded middle: enough for a stateful chain, low enough to
-        # prevent a single validator from starving its siblings.
-        per_claim_turn_cap = _coverage_fanout_turn_cap(per_claim_turn_cap)
     repair_turns = 0
     if repair_only_claim:
         if _contract_repair_tools_allowed(task_metadata):
@@ -2511,9 +2495,7 @@ def _run_claimed_task_impl(
         run_budget_blocker = _run_agent_budget_blocker(task, provider_meta)
         # --- Phase 1/5: turn preflight (run/tool/token budget, steering, compaction, replan) ---
         if run_budget_blocker:
-            node_budget_blocker = run_budget_blocker.startswith(
-                ("host_stage_node_", "target_phase_")
-            )
+            node_budget_blocker = run_budget_blocker.startswith("target_phase_")
             if node_budget_blocker and not bool(task_metadata.get("tool_budget_exhausted_force_final")):
                 _node_id = target_task_phase(task)
                 _node_calls = safe_int(
@@ -2554,8 +2536,6 @@ def _run_claimed_task_impl(
                         "runner_id": runner_id,
                         (
                             "target_phase"
-                            if uses_target_task_contract(task)
-                            else "host_stage_node"
                         ): _node_id,
                         phase_usage_key(task, "model_call_count", for_write=True): phase_usage_totals(
                             task, "model_call_count"
@@ -2639,8 +2619,6 @@ def _run_claimed_task_impl(
                     ),
                     (
                         "target_phase"
-                        if uses_target_task_contract(task)
-                        else "host_stage_node"
                     ): target_task_phase(task),
                     phase_usage_key(task, "model_call_count", for_write=True): phase_usage_totals(
                         task, "model_call_count"
@@ -2766,7 +2744,7 @@ def _run_claimed_task_impl(
         estimated_request_tokens = _estimate_llm_request_tokens(
             messages, tools, max_output_tokens=max_output_tokens
         )
-        node_context_budget = _host_stage_node_context_budget(claim_host_node)
+        node_context_budget = _target_phase_context_budget(claim_host_node)
         node_context_compacted = False
         estimated_node_input_tokens = (
             _estimate_llm_input_tokens(messages, tools)
@@ -2820,15 +2798,11 @@ def _run_claimed_task_impl(
                         "runner_id": runner_id,
                         (
                             "target_phase"
-                            if uses_target_task_contract(task)
-                            else "host_stage_node"
                         ): claim_host_node,
                         "node_context_budget_tokens": node_context_budget,
                         "estimated_request_tokens": estimated_request_tokens,
                         (
                             "target_phase_context_oversized"
-                            if uses_target_task_contract(task)
-                            else "host_stage_node_context_oversized"
                         ): {claim_host_node: True},
                         "request_skipped": True,
                     },
@@ -4047,19 +4021,6 @@ def _run_claimed_task_impl(
             if explicit_recovery_retry:
                 final_status = "ready"
                 final_blocker = "structured_output_invalid_explicit_recovery_retry"
-            elif final_status == "completed" and not _auto_finish_coverage_subagent(
-                client,
-                config=config,
-                task=task,
-                normalized=normalized,
-            ):
-                final_status = "failed"
-                final_summary = (
-                    "Coverage validator completed, but its structured result could not be "
-                    "delivered to the parent agent."
-                )
-                final_next_action = "retry_subagent_result_delivery"
-                final_blocker = "subagent_result_delivery_failed"
             _post_tool_loop_turn(
                 client,
                 config,
@@ -4728,15 +4689,13 @@ def _run_claimed_task_impl(
         )
         bounded_stage1 = claim_worker_kind in _BOUNDED_STAGE1_WORKER_KINDS
         already_forced_final = bool(task_metadata.get("tool_budget_exhausted_force_final"))
-        service_handler_or_host_stage = (
+        persistent_run_agent_task = (
             str(task_metadata.get("source") or "") == "agent_framework_service_handler"
             or bool(task_metadata.get("target_agent_task"))
-            or bool(task_metadata.get("host_stage_run_agent"))
-            or bool(task_metadata.get("host_stage_node"))
         )
         within_total_budget = total_turns_consumed < config.max_total_turns_per_task
         contract_only_segment = bounded_stage1 or (
-            service_handler_or_host_stage and auto_continue_count >= 1
+            persistent_run_agent_task and auto_continue_count >= 1
         )
         if within_total_budget and contract_only_segment and not already_forced_final:
             # Bounded stage-1 workers must not replay tool loops: the next
@@ -5161,17 +5120,9 @@ class _TaskToolRuntime(
         envelope = envelope if isinstance(envelope, dict) else {}
         node_id = str(
             metadata.get("target_phase")
-            or metadata.get("host_stage_node")
             or envelope.get("node_id")
             or envelope.get("node_phase")
             or ""
-        )
-        is_coverage_validator = (
-            (
-                str(metadata.get("source") or "") == "coverage_fanout"
-                or str(metadata.get("spawn_reason") or "") == "coverage_fanout"
-            )
-            and str(self.task.get("worker_kind") or "") == "safe_validation"
         )
         if (
             node_id
@@ -5181,7 +5132,6 @@ class _TaskToolRuntime(
                 "l4_control_validation",
                 "l5_impact_validation",
             }
-            and not is_coverage_validator
         ):
             return False
         effective_tool_id, effective_arguments = _effective_tool_call(tool_id, arguments)
@@ -5245,7 +5195,7 @@ class _TaskToolRuntime(
         """Block one-shot requests that promise, but do not execute, rollback."""
 
         metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
-        node_id = str(metadata.get("target_phase") or metadata.get("host_stage_node") or "")
+        node_id = str(metadata.get("target_phase") or "")
         envelope = self.envelope if isinstance(self.envelope, dict) else {}
         if not (
             node_id
@@ -6739,7 +6689,7 @@ def _should_ready_explicit_recovery_contract_retry(
         return False
     if task_metadata.get("node_budget_recovery") is not True:
         return False
-    if not str(task_metadata.get("target_phase") or task_metadata.get("host_stage_node") or "").strip():
+    if not str(task_metadata.get("target_phase") or "").strip():
         return False
     failure_attribution = (
         normalized.get("failure_attribution")
@@ -6828,15 +6778,7 @@ def _load_task_execution_envelope(
     gated_tools = tool_catalog.get("gated_tools") if isinstance(tool_catalog.get("gated_tools"), list) else []
     tool_intent_candidates = [*callable_tools, *gated_tools]
     risk_mode = _risk_mode_from_context(context)
-    _spawn_reason = str((task.get("metadata") or {}).get("spawn_reason") or "").strip().lower()
-    if (
-        str(task.get("worker_kind") or "") in _STAGE1_OBSERVATION_WORKERS
-        # A coverage-fanout validator is dispatched *by* a Host run to validate a
-        # handed-over channel: it exists to execute the channel's probe.  Applying
-        # the Stage-1 observation-only downgrade to it made both r10 validators
-        # block on "requires: tool_execution_enabled" instead of validating.
-        and _spawn_reason != "coverage_fanout"
-    ):
+    if str(task.get("worker_kind") or "") in _STAGE1_OBSERVATION_WORKERS:
         # Stage 1 is observation-only.  Gated tools (content discovery,
         # scanners, validators) stay visible but become blocked-with-reason
         # instead of pausing the whole task on a human gate; their needs are
@@ -6960,7 +6902,6 @@ def _build_task_provider(
         not model_hint
         and bool(
             (task.get("metadata") or {}).get("target_agent_task")
-            or (task.get("metadata") or {}).get("host_stage_run_agent")
         )
         and str(envelope.get("node_id") or "")
     ):
@@ -7557,9 +7498,7 @@ def _post_tool_loop_turn(
                 # advance); mirror it on every committed turn so the daemon can
                 # continue the authoritative graph after the worker reports.
                 "target_phase": str(
-                    (task.get("metadata") or {}).get("target_phase")
-                    or (task.get("metadata") or {}).get("host_stage_node")
-                    or ""
+                    (task.get("metadata") or {}).get("target_phase") or ""
                 ),
                 "worker_runner": "agent_worker_runner",
                 "worker_lease_id": lease_id,
@@ -8266,7 +8205,7 @@ def _note_unreviewed_applicability(
     if str(normalized.get("status") or "").strip().lower() != "completed":
         return normalized
     metadata = task.get("metadata") if isinstance(task.get("metadata"), Mapping) else {}
-    guidance = metadata.get("stage_guidance") or metadata.get("host_stage_guidance")
+    guidance = metadata.get("stage_guidance")
     if not isinstance(guidance, Mapping):
         return normalized
     workbench = guidance.get("workbench")
@@ -8446,153 +8385,6 @@ def _gate_judge_acceptances(
     return merge_replay_reports(judgements_report, verdicts_report)
 
 
-def _coverage_subagent_finish_payload(
-    normalized: dict[str, Any],
-    *,
-    task: dict[str, Any],
-) -> dict[str, Any] | None:
-    """Transport a coverage validator's structured result to its parent.
-
-    The model owns the verdict. This only converts the already-normalized
-    ``validation_results`` contract into the agent-graph completion contract so
-    a specialist that finishes without calling ``agent_finish`` is not silently
-    dropped by the parent L3 node.
-    """
-
-    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    is_coverage_validator = (
-        str(metadata.get("spawn_reason") or "") == "coverage_fanout"
-        or str(metadata.get("source") or "") == "coverage_fanout"
-    )
-    if not is_coverage_validator:
-        return None
-    agent_id = str(metadata.get("agent_graph_agent_id") or "").strip()
-    if not agent_id:
-        return None
-
-    normalized_metadata = (
-        normalized.get("metadata") if isinstance(normalized.get("metadata"), dict) else {}
-    )
-    result_rows: list[dict[str, Any]] = []
-    for key in ("validation_results_candidate", "candidate_findings"):
-        value = normalized_metadata.get(key)
-        if isinstance(value, list):
-            result_rows.extend(item for item in value if isinstance(item, dict))
-    web_assessment = normalized_metadata.get("web_assessment_candidate")
-    if isinstance(web_assessment, dict):
-        candidate_findings = web_assessment.get("candidate_findings")
-        if isinstance(candidate_findings, list):
-            result_rows.extend(item for item in candidate_findings if isinstance(item, dict))
-
-    shape_by_evidence_ref: dict[str, str] = {}
-    for judgement in normalized.get("evidence_judgements") or ():
-        if not isinstance(judgement, dict):
-            continue
-        if str(judgement.get("status") or judgement.get("judgement") or "").strip().lower() not in {
-            "accepted",
-            "confirmed",
-            "validated",
-        }:
-            continue
-        shape = str(judgement.get("shape") or judgement.get("evidence_shape") or "").strip()
-        if not shape:
-            continue
-        for ref in _strings(
-            judgement.get("evidence_refs")
-            or judgement.get("evidence_ref")
-            or judgement.get("evidence_id")
-        ):
-            shape_by_evidence_ref.setdefault(ref, shape)
-
-    summary = str(
-        normalized.get("summary")
-        or metadata.get("last_summary")
-        or "Coverage validator completed without a summary."
-    ).strip()
-    findings = [
-        "evidence:" + json.dumps(row, ensure_ascii=False, sort_keys=True)
-        for row in result_rows[:16]
-    ]
-    if not findings:
-        findings = [f"evidence:{summary}"]
-
-    namespace = str(metadata.get("evidence_namespace") or "").strip()
-    evidence_refs: list[str] = []
-    def _normalize_child_ref(value: str) -> str:
-        text = str(value or "").strip()
-        if text.startswith("ev_tool_subagent:"):
-            return text[len("ev_tool_"):]
-        return text
-
-    for row in result_rows:
-        for key in ("evidence_ref_ids", "evidence_refs", "evidence_ref", "evidence_id"):
-            for ref in _strings(row.get(key)):
-                ref = _normalize_child_ref(ref)
-                if namespace and not ref.startswith(f"{namespace}:"):
-                    continue
-                evidence_refs.append(ref)
-    for ref in _strings(metadata.get("evidence_ref_ids")):
-        ref = _normalize_child_ref(ref)
-        if namespace and not ref.startswith(f"{namespace}:"):
-            continue
-        evidence_refs.append(ref)
-
-    for row in result_rows:
-        if not isinstance(row, dict) or row.get("evidence_shape"):
-            continue
-        for ref in _strings(
-            row.get("evidence_ref_ids")
-            or row.get("evidence_refs")
-            or row.get("evidence_ref")
-            or row.get("evidence_id")
-        ):
-            shape = shape_by_evidence_ref.get(ref)
-            if shape:
-                row["evidence_shape"] = shape
-                break
-
-    recommendations = [str(item) for item in normalized.get("repair_actions", ()) if str(item)]
-    return {
-        "agent_id": agent_id,
-        "result_summary": summary[:6000],
-        "findings": findings,
-        "success": str(normalized.get("status") or "") == "completed",
-        "report_to_parent": True,
-        "final_recommendations": recommendations[:32],
-        "evidence_refs": list(dict.fromkeys(evidence_refs))[:128],
-        "accept_evidence": bool(evidence_refs),
-        "actor_id": "embedded_agent_worker",
-    }
-
-
-def _auto_finish_coverage_subagent(
-    client: JsonHttpClient,
-    *,
-    config: AgentWorkerRunnerConfig,
-    task: dict[str, Any],
-    normalized: dict[str, Any],
-) -> bool:
-    """Report a completed coverage validator to its parent; False on failure."""
-
-    payload = _coverage_subagent_finish_payload(normalized, task=task)
-    if payload is None:
-        return True
-    try:
-        client.post_json(
-            f"/engagements/{quote(config.engagement_id, safe='')}"
-            f"/agent-graph/agents/{quote(payload['agent_id'], safe='')}:finish",
-            payload,
-        )
-        return True
-    except Exception as exc:  # noqa: BLE001 - the parent must not lose the result.
-        print(
-            f"[worker] coverage-subagent-finish {config.engagement_id}/"
-            f"{payload['agent_id']}: {type(exc).__name__}: {exc}",
-            flush=True,
-        )
-        return False
-
-
 def _successful_tool_evidence_ids(envelope: Mapping[str, Any]) -> tuple[str, ...]:
     """Evidence ids minted by a successful tool call in this task.
 
@@ -8687,21 +8479,6 @@ _UNREAD_CITATION_BLOCKER = "evidence_not_read:"
 _IDENTICAL_SUCCESS_TURNS_BEFORE_NO_PROGRESS = 2
 
 
-def _is_coverage_fanout_task(task_metadata: dict[str, Any]) -> bool:
-    """Whether a validator was spawned by deterministic coverage fan-out."""
-
-    return (
-        str(task_metadata.get("source") or "") == "coverage_fanout"
-        or str(task_metadata.get("spawn_reason") or "") == "coverage_fanout"
-    )
-
-
-def _coverage_fanout_turn_cap(default_cap: int) -> int:
-    """Bounded cap that still admits a stateful request chain."""
-
-    return min(default_cap, 6)
-
-
 def _contract_retry_plan(
     normalized: dict[str, Any],
     task_metadata: dict[str, Any],
@@ -8747,12 +8524,7 @@ def _contract_retry_plan(
         return None
     previous_attempts = safe_int(task_metadata.get("contract_failure_count"), default=0)
     total_turns_consumed = safe_int(task_metadata.get("total_turns_consumed"), default=0) + max(1, turn_index)
-    # Coverage-fanout validators are single-channel accelerators: one bounded
-    # retry is enough to emit a verdict from the already-collected probe, and a
-    # larger retry budget turns them into the token/re-lease sink that starves
-    # sibling validators.  General workers keep the platform-wide retry budget.
-    is_coverage_fanout = _is_coverage_fanout_task(task_metadata)
-    max_contract_retries = 1 if is_coverage_fanout else MAX_CONTRACT_AUTO_RETRIES
+    max_contract_retries = MAX_CONTRACT_AUTO_RETRIES
     coverage_channels = tuple(
         _strings(failure_attribution.get("unverdict_channels"))[:10]
     )

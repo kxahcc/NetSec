@@ -914,7 +914,7 @@ def test_one_shot_state_change_requests_are_blocked(tmp_path) -> None:
             config_path=str(config_path),
             tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
         ),
-        task={"task_id": "t1", "metadata": {"host_stage_node": "l3_safe_validation"}},
+        task={"task_id": "t1", "metadata": {"target_phase": "l3_safe_validation"}},
         envelope={"risk_mode": "safe_mode", "target": {}},
     )
 

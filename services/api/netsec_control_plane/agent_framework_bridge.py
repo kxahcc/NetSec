@@ -4261,11 +4261,10 @@ def _host_run_evidence_lifecycle(
             status = str(payload.get("status") or "").strip().lower()
             if status in {"succeeded", "completed"}:
                 report_ready_run_ids.append(run_id)
-        elif event.event_type in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}:
+        elif event.event_type == "agent_framework.service_handler_executed":
             node_id = str(
                 payload.get("node_id")
                 or payload.get("target_phase")
-                or payload.get("host_stage_node")
                 or ""
             ).strip()
             status = str(payload.get("status") or "completed").strip().lower()

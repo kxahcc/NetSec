@@ -31,7 +31,7 @@ _TERMINAL_DEAD = {"cancelled", "failed", "superseded", "expired"}
 # 2026-09-16 r12 run, none of which were ever leased (they are deliberately
 #: never claimable) -- a false "produced but never executed" alarm that hid the
 #: real question of whether any sub-agent was spawned at all.
-_PROJECTION_METADATA_SOURCES = frozenset({"derived_projection", "host_stage_langgraph_materializer"})
+_PROJECTION_METADATA_SOURCES = frozenset({"derived_projection"})
 
 
 def _is_projection_task(metadata: Mapping[str, Any]) -> bool:

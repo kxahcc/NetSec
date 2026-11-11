@@ -262,7 +262,6 @@ def test_empty_model_output_is_deferred_not_completed(monkeypatch) -> None:
         ),
         active_channel_journal_store=SimpleNamespace(),
         active_settings=SimpleNamespace(),
-        active_subagent_fanout_policy=None,
         report_writer_single_flight_guard=SimpleNamespace(),
     )
 
@@ -374,7 +373,6 @@ def test_results_cannot_be_called_complete_when_audit_is_missing(
         ),
         active_channel_journal_store=SimpleNamespace(),
         active_settings=SimpleNamespace(),
-        active_subagent_fanout_policy=None,
         report_writer_single_flight_guard=SimpleNamespace(),
     )
     monkeypatch.setattr(
@@ -476,7 +474,6 @@ def test_explicit_regeneration_does_not_reuse_the_bad_open_body(monkeypatch) -> 
         ),
         active_channel_journal_store=SimpleNamespace(),
         active_settings=SimpleNamespace(),
-        active_subagent_fanout_policy=None,
         report_writer_single_flight_guard=SimpleNamespace(),
     )
 

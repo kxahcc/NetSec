@@ -42,7 +42,7 @@ def _events() -> list[_Event]:
             {
                 "task_id": "t1",
                 "metadata": {
-                    "host_stage_node": "l4_control_validation",
+                    "target_phase": "l4_control_validation",
                     "contract_missing": "evidence_judgements",
                     "contract_retry_correction": "emit one judgement per channel",
                     "evidence_judgements": [
@@ -125,7 +125,7 @@ def test_the_digest_reaches_the_prompt_through_the_shared_reader() -> None:
         "worker_kind": "host_pentest",
         "phase": "l4_control_validation",
         "metadata": {
-            "host_stage_guidance": {
+            "stage_guidance": {
                 "feedback": "",
                 "workbench": {},
                 "status_digest": {

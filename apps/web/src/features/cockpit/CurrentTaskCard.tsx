@@ -69,7 +69,7 @@ export function CurrentTaskCard({
     authoritativeStatus: cockpit?.product_status,
   });
   const terminalEventTypes = new Set(["report.generated", "stage1.summary", "host_run.completed"]);
-  const activeEventTypes = new Set(["agent_runtime.task_created", "agent_runtime.task_leased", "agent_runtime.model_call_started", "agent_runtime.tool_call_started", "agent_runtime.host_stage_run_started"]);
+  const activeEventTypes = new Set(["agent_runtime.task_created", "agent_runtime.task_leased", "agent_runtime.model_call_started", "agent_runtime.tool_call_started"]);
   let lastTerminalIndex = -1;
   events.forEach((event, index) => {
     if (terminalEventTypes.has(event.event_type)) lastTerminalIndex = index;

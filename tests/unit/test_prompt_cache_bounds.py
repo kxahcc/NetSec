@@ -696,7 +696,7 @@ def test_claim_prefix_is_byte_stable_across_nodes() -> None:
         "task_id": "task.host",
         "worker_kind": "host_pentest",
         "objective": "Execute the current Host proof-loop node with the Agent Worker.",
-        "metadata": {"host_stage_run_agent": True},
+        "metadata": {"target_agent_task": True},
     }
     transcript = [
         {"role": "assistant", "content": "probe", "tool_calls": []},
@@ -813,7 +813,7 @@ def test_volatile_payload_can_not_be_assembled_into_the_prefix(monkeypatch) -> N
                 "task_id": "task.host",
                 "worker_kind": "host_pentest",
                 "objective": "probe",
-                "metadata": {"host_stage_run_agent": True},
+                "metadata": {"target_agent_task": True},
             },
         )
 
@@ -832,7 +832,7 @@ def test_claim_boundary_prompt_is_an_append_of_the_previous_claim() -> None:
         "task_id": "task.host",
         "worker_kind": "host_pentest",
         "objective": "probe",
-        "metadata": {"host_stage_run_agent": True},
+        "metadata": {"target_agent_task": True},
     }
     envelope = _node_claim_envelope("web_access_validation", "web_access_refs")
     prefix, dynamic = _initial_messages_parts(envelope=envelope, task=task)
@@ -857,7 +857,7 @@ def test_claim_boundary_prompt_is_an_append_of_the_previous_claim() -> None:
         claim_task = {
             **task,
             "metadata": {
-                "host_stage_run_agent": True,
+                "target_agent_task": True,
                 runner._PERSISTED_TRANSCRIPT_KEY: list(persisted),
             },
         }
@@ -883,17 +883,17 @@ def test_run_transcript_is_scoped_to_the_current_node() -> None:
     transcript = [{"role": "assistant", "content": "previous node"}]
     task = {
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "l4_control_validation",
+            "target_agent_task": True,
+            "target_phase": "l4_control_validation",
             "persisted_tool_loop_transcript": transcript,
         }
     }
     # A legacy transcript without a node stamp cannot be trusted in a new node;
     # its typed outputs still travel through task context and durable memory.
     assert _load_node_scoped_persisted_tool_loop_turns(task) == []
-    task["metadata"]["persisted_tool_loop_host_stage_node"] = "l4_control_validation"
+    task["metadata"]["persisted_tool_loop_target_phase"] = "l4_control_validation"
     assert _load_node_scoped_persisted_tool_loop_turns(task) == transcript
-    task["metadata"]["persisted_tool_loop_host_stage_node"] = "command_primitive_verification"
+    task["metadata"]["persisted_tool_loop_target_phase"] = "command_primitive_verification"
     assert _load_node_scoped_persisted_tool_loop_turns(task) == []
 
 
@@ -956,8 +956,8 @@ def test_claimed_task_assembly_is_pointer_append_at_the_claim_boundary() -> None
         "worker_kind": "host_pentest",
         "objective": "probe",
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "web_access_validation",
+            "target_agent_task": True,
+            "target_phase": "web_access_validation",
                 runner._PERSISTED_TRANSCRIPT_NODE_KEY: "web_access_validation",
             runner._PERSISTED_TRANSCRIPT_KEY: persisted_1,
         },
@@ -1030,8 +1030,8 @@ def test_tool_loop_turn_carries_tool_schema_hash_for_cache_guard() -> None:
     task = {
         "task_id": "task.host.run_agent",
         "metadata": {
-            "host_stage_run_agent": True,
-            "host_stage_node": "l4_control_validation",
+            "target_agent_task": True,
+            "target_phase": "l4_control_validation",
             "tool_schema_hash": "schema-hash-1",
         },
     }
@@ -1078,7 +1078,7 @@ def test_tool_loop_turn_preserves_explicit_schema_hash_for_stability_events() ->
     task = {
         "task_id": "task.host.run_agent",
         "metadata": {
-            "host_stage_run_agent": True,
+            "target_agent_task": True,
             "tool_schema_hash": "recorded-hash",
         },
     }

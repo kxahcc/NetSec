@@ -55,7 +55,7 @@ def test_every_node_contract_carries_the_skeleton() -> None:
     ):
         contract = _node_output_contract(
             envelope={"agent_role": worker_kind, "node_id": node_id},
-            task={"task_id": "t", "worker_kind": worker_kind, "metadata": {"host_stage_node": node_id}},
+            task={"task_id": "t", "worker_kind": worker_kind, "metadata": {"target_phase": node_id}},
         )
         assert "evidence_skeleton" in contract, node_id
         assert len(contract["evidence_skeleton"]["questions"]) == 4
@@ -76,7 +76,7 @@ def test_the_skeleton_reaches_the_assembled_prompt() -> None:
         "agent_role": "host_pentest",
         "worker_kind": "host_pentest",
         "phase": "l4_control_validation",
-        "metadata": {"host_stage_node": "l4_control_validation"},
+        "metadata": {"target_phase": "l4_control_validation"},
     }
     messages, dynamic = _initial_messages_parts(envelope=envelope, task=task)
     rendered = json.dumps([*messages, *dynamic], ensure_ascii=False)
@@ -102,7 +102,7 @@ def test_the_threshold_table_stays_on_the_judging_side() -> None:
         "agent_role": "host_pentest",
         "worker_kind": "host_pentest",
         "phase": "l4_control_validation",
-        "metadata": {"host_stage_node": "l4_control_validation"},
+        "metadata": {"target_phase": "l4_control_validation"},
     }
     messages, dynamic = _initial_messages_parts(envelope=envelope, task=task)
     rendered = json.dumps([*messages, *dynamic], ensure_ascii=False)

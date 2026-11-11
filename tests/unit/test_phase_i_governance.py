@@ -445,7 +445,7 @@ def test_g56_regression_passes_on_an_accepted_target_bound_finding() -> None:
                 "task_id": "task-judge",
                 "status": "completed",
                 "summary": "Host Evidence Judge reviewed the proof refs",
-                "metadata": {"host_stage_node": "host_evidence_judge"},
+                "metadata": {"target_phase": "verify"},
                 "channel_verdicts": verdicts,
                 "evidence_judgements": judgements,
                 # The target identity comes from recorded facts: the evidence the

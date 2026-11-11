@@ -305,21 +305,19 @@ def register_engagement_agent_runtime_routes(
     _WorkerPoolPreflightInProcessClient: Any,
     _agent_tool_loop_turn_records: Any,
     _agent_worker_status_snapshot: Any,
-    _append_host_stage_tool_loop_progress_event: Any,
     _apply_operator_intake_amendment: Any,
     _apply_session_worker_pool_control: Any,
     _bootstrap_passive_discovery: Any,
     _bootstrap_web_surface_probe: Any,
     _build_runtime_task_agent_context: Any,
     _cached_runtime_task_agent_execution_envelope: Any,
-    _compact_host_stage_progress_metadata: Any,
     _compact_mapping_for_event: Any,
     _compact_tool_loop_message: Any,
     _dispatch_governance: Any,
     _dispatch_host_handoff_worker: Any,
     _dispatch_single_runtime_task: Any,
     _engagement_uncached_remaining: Any,
-    _host_stage_tool_loop_worker_report_projection: Any,
+    _target_tool_loop_worker_report_projection: Any,
     _maybe_run_auto_retention: Any,
     _model_stream_tail: Any,
     _process_skill_intelligence_report: Any,
@@ -2041,20 +2039,8 @@ def register_engagement_agent_runtime_routes(
                     "round": int(eval_report.get("round") or 0),
                 },
             )
-        host_stage_progress_event = _append_host_stage_tool_loop_progress_event(
-            engagement_id=engagement_id,
-            task=task,
-            request=request,
-            turn_id=turn_id,
-            source_event_id=event.event_id,
-        )
         worker_report: AgentRuntimeWorkerReportResponse | None = None
         if request.update_task:
-            host_stage_metadata = (
-                host_stage_progress_event.payload
-                if host_stage_progress_event is not None and isinstance(host_stage_progress_event.payload, dict)
-                else {}
-            )
             derived_refs: dict[str, tuple[str, ...]] = {}
             if task.host_run_id:
                 try:
@@ -2071,10 +2057,10 @@ def register_engagement_agent_runtime_routes(
                     }
                 except Exception:  # noqa: BLE001 - deterministic refs are best-effort.
                     derived_refs = {}
-            projected_report = _host_stage_tool_loop_worker_report_projection(
+            projected_report = _target_tool_loop_worker_report_projection(
                 task,
                 request,
-                host_stage_metadata,
+                {},
                 derived_refs,
             )
             if (
@@ -2131,7 +2117,6 @@ def register_engagement_agent_runtime_routes(
                             if coordination_execution is not None
                             else ()
                         ),
-                        *_strings_from_any(host_stage_metadata.get("repair_actions")),
                         *_strings_from_any(projected_report["metadata"].get("repair_actions")),
                     )
                 )
@@ -2206,9 +2191,9 @@ def register_engagement_agent_runtime_routes(
                         if coordination_execution is not None
                         else {}
                     ),
-                    **_compact_host_stage_progress_metadata(host_stage_metadata),
                     "tool_result_envelope_refs": list(tool_result_refs),
                     "tool_result_resource_refs": list(artifact_refs),
+                    "evidence_judgements": list(request.evidence_judgements),
                     "stale_or_superseded_refs": list(_strings_from_any(request.metadata.get("stale_or_superseded_refs"))),
                     "tool_loop_turn_id": turn_id,
                     "source_event_id": event.event_id,
@@ -2267,7 +2252,6 @@ def register_engagement_agent_runtime_routes(
                     metadata={
                         **request.metadata,
                         **projected_report["metadata"],
-                        **_compact_host_stage_progress_metadata(host_stage_metadata),
                         "tool_loop_turn_id": turn_id,
                         "tool_loop_execution_id": request.execution_id,
                         "tool_result_envelopes": [envelope.model_dump(mode="json") for envelope in request.tool_result_envelopes],
@@ -2283,7 +2267,6 @@ def register_engagement_agent_runtime_routes(
                             _dedupe_host_stage_evidence_judgements(
                                 (
                                     *request.evidence_judgements,
-                                    *_dicts_from_any(host_stage_metadata.get("evidence_judgements")),
                                     *_dicts_from_any(projected_report["metadata"].get("evidence_judgements")),
                                 )
                             )

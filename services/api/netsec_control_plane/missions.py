@@ -1807,7 +1807,6 @@ def _latest_conversation_graph_event(
         if event.event_type in {
             "agent_framework.graph_run",
             "agent_framework.graph_dry_run",
-            "agent_runtime.host_stage_run_completed",
             "agent_runtime.host_graph_forked",
         }
         and (

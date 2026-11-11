@@ -732,7 +732,6 @@ def _experiments(events: Sequence[Any], *, run_id: str) -> tuple[HostTargetExper
         if event_type not in {
             "agent_runtime.worker_reported",
             "agent_runtime.tool_loop_turn_recorded",
-            "agent_runtime.host_stage_tool_loop_progress",
         }:
             continue
         if not _run_related(event, run_id=run_id):
@@ -764,8 +763,6 @@ def _subagents(events: Sequence[Any], *, run_id: str) -> tuple[HostTargetSubagen
         metadata = task.get("metadata") if isinstance(task.get("metadata"), Mapping) else {}
         parent = str(task.get("parent_task_id") or "")
         if run_id not in parent and run_id not in str(metadata.get("agent_graph_parent") or ""):
-            continue
-        if str(metadata.get("source") or "") not in {"agent_spawn", "coverage_fanout"}:
             continue
         agent_id = str(metadata.get("agent_graph_agent_id") or task.get("task_id") or "")
         if not agent_id:

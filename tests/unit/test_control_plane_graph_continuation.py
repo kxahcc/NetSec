@@ -105,7 +105,7 @@ def test_execution_mode_daemon_does_not_schedule_control_plane_continuation() ->
         mission_id="mission-1",
         conversation_id="conversation-1",
         graph_run_id="graph-run-1",
-        metadata={"host_stage_run_agent": True},
+        metadata={"target_agent_task": True, "host_target_loop": True},
     )
 
     _schedule_control_plane_graph_continuation(

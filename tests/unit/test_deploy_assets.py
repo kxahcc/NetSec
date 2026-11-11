@@ -251,7 +251,7 @@ def test_kali_tooling_checker_is_read_only_json_and_stage_aware() -> None:
     assert "web_surface" in checker
     assert "boundary_detection" in checker
     assert "safe_validation" in checker
-    assert "host_stage_validation" in checker
+    assert "host_validation" in checker
     assert "projectdiscovery_httpx" in checker
     assert '"name": "pd-httpx"' in checker
     assert '["pd-httpx", "-version"]' in checker

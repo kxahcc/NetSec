@@ -81,7 +81,7 @@ def test_an_accepted_interface_never_returns_an_accepted_finding() -> None:
                 {
                     "task_id": "task-judge",
                     "status": "completed",
-                    "metadata": {"host_stage_node": "host_evidence_judge"},
+                    "metadata": {"target_phase": "host_evidence_judge"},
                     "evidence_judgements": [
                         {
                             "channel_id": "finding_httpx_login-interface_70fc1e13210f036b",

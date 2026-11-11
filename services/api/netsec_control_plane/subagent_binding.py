@@ -96,7 +96,11 @@ def _spawned_tasks(events: Iterable[Any]) -> dict[str, dict[str, Any]]:
         body = _payload(event)
         task = body.get("task") if isinstance(body.get("task"), Mapping) else body
         metadata = task.get("metadata") if isinstance(task.get("metadata"), Mapping) else {}
-        if str(metadata.get("source") or "") != "coverage_fanout":
+        if not (
+            metadata.get("spawned_by")
+            or str(metadata.get("source") or "") == "agent_spawn"
+            or str(metadata.get("spawn_reason") or "") == "model_delegation"
+        ):
             continue
         task_id = str(task.get("task_id") or "")
         if not task_id:

@@ -884,9 +884,6 @@ def _runtime_expected_outputs(worker_kind: str) -> tuple[AgentExecutionOutputCon
         "evidence_judge": (
             AgentExecutionOutputContract(key="evidence_judgements", refs_field="evidence_refs", description="Strict evidence level accept/downgrade/repair decisions.", required=True),
         ),
-        "host_pentest": (
-            AgentExecutionOutputContract(key="host_stage_progress", description="Host proof-loop state refs, blockers, evidence refs and next Host node.", required=True),
-        ),
     }
     return (*mapping.get(worker_kind, ()), *defaults)
 

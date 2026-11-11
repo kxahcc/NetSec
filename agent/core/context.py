@@ -2052,6 +2052,9 @@ def _stable_v2_agent_context(v2_agent_context: dict[str, Any] | None) -> dict[st
                 "service": target.get("service"),
             },
         },
+        "host_target_framework": _stable_host_target_identity(
+            v2_agent_context.get("host_target_framework")
+        ),
         "guidance_policy": {
             "autonomy_mode": guidance_policy.get("autonomy_mode"),
             "exploration_budget": guidance_policy.get("exploration_budget")
@@ -2179,6 +2182,9 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
             "evidence_ref_count": host_run.get("evidence_ref_count"),
             "hypothesis_count": host_run.get("hypothesis_count"),
         },
+        "host_target_framework": _compact_host_target_framework(
+            v2_agent_context.get("host_target_framework")
+        ),
         "web_surface": {
             "urls": list(web_surface.get("urls") or [])[:5],
             "services": list(web_surface.get("services") or [])[:6],
@@ -2243,6 +2249,53 @@ def _slim_v2_agent_context_for_delta(v2_agent_context: dict[str, Any]) -> dict[s
             "Use this V2 context as evidence-backed planning memory; verify target/service facts before PoC/control "
             "and keep all high-risk actions behind the existing gates."
         ),
+    }
+
+
+def _compact_host_target_framework(value: Any) -> dict[str, Any]:
+    framework = value if isinstance(value, dict) else {}
+    if not framework:
+        return {}
+    return {
+        key: framework.get(key)
+        for key in (
+            "schema_version",
+            "run_id",
+            "engagement_id",
+            "agent_context_fingerprint",
+            "target",
+            "phase_label",
+            "loop_condition",
+            "terminal_status",
+            "risk_mode",
+            "materialized_task_count",
+            "obligation_count",
+            "open_obligation_count",
+            "accepted_obligation_count",
+            "hypothesis_count",
+            "evidence_count",
+            "coverage_debt_count",
+            "pending_gate_id",
+            "last_decision",
+        )
+        if framework.get(key) not in (None, "", [], {})
+    }
+
+
+def _stable_host_target_identity(value: Any) -> dict[str, Any]:
+    framework = value if isinstance(value, dict) else {}
+    if not framework:
+        return {}
+    return {
+        key: framework.get(key)
+        for key in (
+            "schema_version",
+            "run_id",
+            "engagement_id",
+            "target",
+            "risk_mode",
+        )
+        if framework.get(key) not in (None, "", [], {})
     }
 
 

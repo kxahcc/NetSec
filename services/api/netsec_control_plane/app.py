@@ -301,12 +301,8 @@ from .report_lifecycle import (
     report_document_id,
     report_revision_id,
 )
-from .evidence_learning import (
-    suggested_learning_summary,
-)
 from .report_self_check import revise_report
 from .report_currentness import with_report_currentness
-from .status_digest import build_status_digest
 from .reporting import (
     QUOTA_LABELS,
     RISK_MODE_LABELS,
@@ -358,7 +354,6 @@ from .action_governance import (
 from .gate_policy import (
     GatePolicy,
 )
-from .subagent_parallel import SubagentFanoutPolicy
 from .cve_intel import (
     CveIntelStore,
 )
@@ -435,26 +430,12 @@ from .app_helpers import (
     _dedupe_host_stage_evidence_judgements,
     _dedupe_preserve_order,
     _derive_asset_web_coverage,
-    _derive_host_command_primitive_refs,
-    _derive_host_hypothesis_refs,
-    _derive_host_l4_control_refs,
-    _derive_host_l5_impact_refs,
-    _derive_host_poc_strategy_refs,
-    _derive_host_work_order_refs,
-    _derive_l3_candidate_refs,
     _dicts_from_any,
     _engagement_claim_lock,
     _engagement_skill_selection,
     _evidence_refs_from_payload,
     _host_agent_context_file_fingerprint,
     _host_runs_signature,
-    _host_stage_accepted_evidence_judgement_refs,
-    _host_stage_candidate_channel,
-    _host_stage_structured_candidate_records,
-    _host_stage_evidence_judge_feedback,
-    _host_stage_latest_evidence_judge_feedback,
-    _judge_feedback_guidance_lines,
-    _host_stage_l3_candidate_refs,
     _host_stage_target_label,
     _host_stage_tool_result_resource_refs,
     _langgraph_checkpoint_uri,
@@ -479,7 +460,6 @@ from .app_helpers import (
     _mount_operator_console,
     _normalize_evidence_judgements,
     _operator_intake_plan_from_event,
-    _parse_tool_loop_message_content,
     _passive_discovery_bootstrap_lock,
     _passive_discovery_relations_from_events,
     _post_json_urllib,
@@ -495,8 +475,6 @@ from .app_helpers import (
     _runtime_secret_fingerprint,
     _runtime_task_knowledge_enabled,
     _select_events_after_cursor,
-    _service_refs_from_tool_result_envelopes,
-    _stable_host_stage_ref,
     _stable_task_id,
     _stage1_action_lineage,
     _stateful_event_signature,
@@ -516,6 +494,7 @@ from .app_helpers import (
 
 )
 from .app_models import (
+    HOST_AGENT_INTEGRATION_ENV_KEYS,
     ActionRequestProposalRequest,
     AgentContextRequest,
     AgentContextResponse,
@@ -543,7 +522,6 @@ from .app_models import (
     AgentToolLoopTurnRequest,
     EngagementSkillSelectionRequest,
     EngagementSkillSelectionResponse,
-    HOST_AGENT_INTEGRATION_ENV_KEYS,
     HandoffPreviewRequest,
     HostRunPrepareResponse,
     PassiveDiscoveryRequest,
@@ -663,7 +641,6 @@ from .agent_runtime import AgentRuntimePlanResponse
 logger = logging.getLogger("netsec.control_plane")
 
 
-
 def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtime_config_path: str) -> dict[str, str]:
     env: dict[str, str] = {}
     try:
@@ -677,6 +654,7 @@ def _host_agent_environment(model_config_store: LocalModelConfigStore, *, runtim
             env[key] = value
     env.update(model_config_store.secret_environment())
     return env
+
 
 
 def _coerce_web_surface_service_observations(
@@ -1573,13 +1551,8 @@ def _build_core_services(
             "open_mode_auto_approve": True,
             "default_timeout_seconds": 600,
         })
-        active_subagent_fanout_policy = SubagentFanoutPolicy.from_mapping({
-            "min_channels": getattr(active_app_config.run, "subagent_fanout_min_channels", 2),
-            "max_groups": getattr(active_app_config.run, "subagent_fanout_max_groups", 4),
-        })
     except (FileNotFoundError, ValueError):
         active_gate_policy = GatePolicy()
-        active_subagent_fanout_policy = SubagentFanoutPolicy()
     active_mcp_connector_store = mcp_connector_store or LocalMCPConnectorConfigStore(
         defaults_path=Path(active_settings.runtime_config_path),
     )
@@ -1629,7 +1602,6 @@ def _build_core_services(
         active_model_config_store=active_model_config_store,
         active_app_config=active_app_config,
         active_gate_policy=active_gate_policy,
-        active_subagent_fanout_policy=active_subagent_fanout_policy,
         active_mcp_connector_store=active_mcp_connector_store,
         active_mcp_connector_prober=active_mcp_connector_prober,
         active_mcp_external_tool_caller=active_mcp_external_tool_caller,
@@ -2268,7 +2240,7 @@ def _runtime_session_focus_view(task: AgentRuntimeTask) -> Literal["execute", "r
         return "review"
     return "execute"
 
-def _runtime_session_host_stage_feedback_task_id(
+def _runtime_session_target_feedback_task_id(
     feedback: dict[str, Any],
     tasks: tuple[AgentRuntimeTask, ...],
 ) -> str:
@@ -2276,7 +2248,7 @@ def _runtime_session_host_stage_feedback_task_id(
     if not node_id:
         return ""
     for task in tasks:
-        if str(task.metadata.get("host_stage_node") or task.phase or "").strip() == node_id:
+        if str(task.metadata.get("target_phase") or task.phase or "").strip() == node_id:
             return task.task_id
     return ""
 
@@ -2727,413 +2699,38 @@ def _compact_conversation_memory_for_prompt(memory: Any) -> list[dict[str, Any]]
         )
     return rows
 
-def _host_stage_tool_loop_worker_report_projection(
+
+def _target_tool_loop_worker_report_projection(
     task: AgentRuntimeTask,
     request: AgentToolLoopTurnRequest,
     progress: dict[str, Any],
     derived_refs: dict[str, tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
-    base_blockers = _dedupe_preserve_order(
-        (
-            *_strings_from_any(request.failure_attribution.get("blockers")),
-            *(request.repair_actions if request.status in {"blocked", "failed"} else ()),
-        )
-    )
-    status = request.status
-    summary = (
-        request.summary
-        or request.thought_summary
-        or request.chosen_action
-        or f"Recorded Agent tool-loop turn {request.turn_index}."
-    )
-    next_action = request.next_action
-    metadata: dict[str, Any] = {}
-    if task.metadata.get("source") != "host_stage_langgraph_materializer":
-        return {
-            "status": status,
-            "summary": summary,
-            "next_action": next_action,
-            "blockers": base_blockers,
-            "metadata": metadata,
-        }
+    """Project one model turn into the generic worker-report contract.
 
-    node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
-    parsed_content = _parse_tool_loop_message_content(request.llm_message)
-    evidence_judgements = _dedupe_host_stage_evidence_judgements(
-        (
-            *_dicts_from_any(progress.get("evidence_judgements")),
-            *request.evidence_judgements,
-            *_dicts_from_any(parsed_content.get("evidence_judgements") or parsed_content.get("judgements")),
-        )
-    )
-    evidence_ref_ids = tuple(_strings_from_any(progress.get("evidence_ref_ids"))) or tuple(
-        ref.evidence_id for ref in request.evidence_refs if ref.evidence_id
-    )
-    blockers = base_blockers
-    strict_web_nodes: dict[str, tuple[str, str, str]] = {
-        "web_attack_channel_review": (
-            "work_order_refs",
-            "repair_web_review_work_orders_missing",
-            "emit_attack_work_order_refs",
-        ),
-        "web_existence_validation": (
-            "web_existence_refs",
-            "web_existence_refs_missing",
-            "emit_web_existence_refs",
-        ),
-        "web_access_validation": (
-            "web_access_refs",
-            "web_access_refs_missing",
-            "emit_web_access_refs",
-        ),
-        "l1_service_recheck": (
-            "service_finding_refs",
-            "l1_service_finding_refs_missing",
-            "emit_service_finding_refs",
-        ),
-    }
-    if node_id in strict_web_nodes and status == "completed":
-        ref_key, missing_blocker, repair_action = strict_web_nodes[node_id]
-        output_refs = _strings_from_any(progress.get(ref_key))
-        derived_output_refs = tuple((derived_refs or {}).get(ref_key) or ())
-        if not output_refs and not derived_output_refs:
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, missing_blocker))
-            summary = f"Host {node_id} completed a tool-loop turn, but did not emit structured {ref_key}."
-            # A code with the contract field as its detail: the model still sees which reference
-            # the node owes, and the console's words for the code never print the field name.
-            next_action = next_action or f"run_host_worker_and_emit:{ref_key}"
-            metadata.update(
-                {
-                    "failure_category": "evidence_gap",
-                    "repair_actions": [repair_action],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
+    Host semantic validation belongs to the persistent target loop and Judge,
+    not to a compatibility projector keyed on retired Host-stage node names.
+    """
 
-    if (
-        node_id == "l2_hypothesis_generation"
-        and status == "completed"
-        and not progress.get("hypothesis_refs")
-        and not progress.get("work_order_refs")
-        and not progress.get("hypotheses")
-        and not progress.get("work_orders")
-    ):
-        # Surface-derived hypotheses/work orders (no candidate channel
-        # existed) are valid completion; only a truly empty contract is a
-        # contract failure that retries.
-        status = "deferred"
-        blockers = _dedupe_preserve_order((*blockers, "host_l2_hypothesis_refs_missing"))
-        summary = (
-            "Host L2 Agent turn completed tool-loop execution, but did not emit structured hypothesis_refs "
-            "or work_order_refs."
-        )
-        next_action = next_action or "run_reflection_for_hypotheses"
-        metadata.update(
-            {
-                "failure_category": "knowledge_skill",
-                "repair_actions": ["emit_structured_hypothesis_refs", "emit_attack_work_order_refs"],
-                "stage_completion_projected_from_tool_loop": True,
-            }
-        )
-
-    if node_id == "l3_safe_validation" and status == "completed":
-        l3_candidate_refs = _strings_from_any(progress.get("l3_candidate_refs")) or _strings_from_any(progress.get("validation_refs"))
-        if not l3_candidate_refs:
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, "host_l3_candidate_refs_missing"))
-            summary = "Host L3 Agent turn completed, but did not emit structured l3_candidate_refs."
-            next_action = next_action or "run_l3_bounded_validation"
-            metadata.update(
-                {
-                    "failure_category": "evidence_gap",
-                    "repair_actions": ["emit_l3_candidate_refs"],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
-        elif not evidence_ref_ids:
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, "host_l3_candidate_without_evidence_ref"))
-            summary = (
-                "Host L3 Agent turn produced candidate validation refs, but no target-bound EvidenceReference "
-                "was attached."
-            )
-            next_action = (
-                next_action
-                or "bind_exact_evidence_for_rejudge"
-            )
-            metadata.update(
-                {
-                    "failure_category": "evidence_gap",
-                    "repair_actions": ["bind_l3_candidate_to_evidence_ref"],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
-
-    if node_id == "poc_strategy_selection" and status == "completed" and not progress.get("poc_strategy_refs"):
-        status = "deferred"
-        blockers = _dedupe_preserve_order((*blockers, "host_poc_strategy_refs_missing"))
-        summary = "Host PoC Agent turn completed, but did not emit structured poc_strategy_refs."
-        next_action = next_action or "reflect_for_poc_strategy"
-        metadata.update(
-            {
-                "failure_category": "strategy_selection",
-                "repair_actions": ["emit_poc_strategy_refs", "bind_strategy_to_evidence_standard"],
-                "stage_completion_projected_from_tool_loop": True,
-            }
-        )
-
-    strict_proof_nodes: dict[str, tuple[str, tuple[str, ...], str, str]] = {
-        "command_primitive_verification": (
-            "command_primitive_refs",
-            ("command", "command_primitive"),
-            "command_primitive_without_evidence_ref",
-            "bind_command_primitive_to_callback_readback_evidence",
-        ),
-        "l4_control_validation": (
-            "l4_control_refs",
-            ("l4", "l4_control", "feedback_control", "control"),
-            "l4_control_without_evidence_ref",
-            "bind_l4_control_to_feedback_or_before_after_evidence",
-        ),
-        "l5_impact_validation": (
-            "l5_impact_refs",
-            ("l5", "l5_impact", "impact"),
-            "l5_impact_without_evidence_ref",
-            "bind_l5_impact_to_before_after_evidence",
-        ),
-    }
-    if node_id in strict_proof_nodes and status == "completed":
-        ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
-        proof_refs = tuple(_strings_from_any(progress.get(ref_key)))
-        evidence_bound = bool(
-            evidence_ref_ids or _host_stage_accepted_evidence_judgement_refs(evidence_judgements, accepted_levels)
-        )
-        if not proof_refs:
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, f"{ref_key}_missing"))
-            summary = f"Host {node_id} completed a tool-loop turn, but did not emit {ref_key}."
-            next_action = next_action or "continue_loop_after_target_evidence"
-            metadata.update(
-                {
-                    "failure_category": "evidence_gap",
-                    "repair_actions": [repair_action],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
-        elif not evidence_bound:
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, missing_blocker))
-            summary = f"Host {node_id} emitted {ref_key}, but no target-bound EvidenceReference was attached."
-            next_action = (
-                next_action
-                or "bind_exact_evidence_for_rejudge"
-            )
-            metadata.update(
-                {
-                    "failure_category": "evidence_gap",
-                    "repair_actions": [repair_action],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
-
-    if node_id == "host_evidence_judge":
-        judge_feedback = _host_stage_evidence_judge_feedback(evidence_judgements)
-        if judge_feedback:
-            metadata["evidence_judge_feedback"] = judge_feedback
-            if judge_feedback["repair_actions"]:
-                metadata["repair_actions"] = list(
-                    _dedupe_preserve_order(
-                        (*_strings_from_any(metadata.get("repair_actions")), *judge_feedback["repair_actions"])
-                    )
-                )
-            if judge_feedback["blockers"] and status == "completed":
-                status = "deferred"
-                blockers = _dedupe_preserve_order((*blockers, *judge_feedback["blockers"]))
-                summary = (
-                    "Host Evidence Judge found evidence gaps or downgraded proof claims; the proof-loop must repair "
-                    "or preserve the downgraded evidence level before continuing."
-                )
-                next_action = (
-                    next_action
-                    or "repair_with_judge_feedback"
-                )
-                metadata["failure_category"] = metadata.get("failure_category") or "evidence_gap"
-                metadata["stage_completion_projected_from_tool_loop"] = True
-
-    if node_id == "host_repair_reflection" and status == "completed":
-        has_repair_output = bool(
-            progress.get("repair_actions")
-            or progress.get("resume_plan_refs")
-            or progress.get("failure_attribution_refs")
-            or request.failure_attribution
-        )
-        # Reflection is also the graph's audited pass-through after an
-        # Evidence Judge retry succeeds. In that case the model may
-        # correctly report that no repair is required.
-        has_active_failure = bool(
-            blockers
-            or request.status in {"blocked", "deferred", "failed"}
-            or request.repair_actions
-            or request.failure_attribution
-            or metadata.get("failure_category")
-        )
-        if not has_repair_output and has_active_failure:
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, "host_repair_reflection_output_missing"))
-            summary = "Host repair reflection completed, but did not emit failure attribution, repair action or resume plan refs."
-            next_action = next_action or "reflect_on_blocker_or_resume_plan"
-            metadata.update(
-                {
-                    "failure_category": "repair_reflection",
-                    "repair_actions": ["emit_failure_attribution_and_repair_actions"],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
-
-    if node_id == "host_checkpoint_resume" and status == "completed":
-        if not progress.get("checkpoint_refs") or not progress.get("resume_plan_refs"):
-            status = "deferred"
-            blockers = _dedupe_preserve_order((*blockers, "host_checkpoint_resume_plan_incomplete"))
-            summary = "Host checkpoint resume completed, but checkpoint_refs or resume_plan_refs were missing."
-            next_action = next_action or "host_checkpoint_resume"
-            metadata.update(
-                {
-                    "failure_category": "checkpoint_resume",
-                    "repair_actions": ["select_checkpoint_and_emit_resume_plan_refs"],
-                    "stage_completion_projected_from_tool_loop": True,
-                }
-            )
-
+    del task, progress, derived_refs
     return {
-        "status": status,
-        "summary": summary,
-        "next_action": next_action,
-        "blockers": blockers,
-        "metadata": metadata,
+        "status": request.status,
+        "summary": (
+            request.summary
+            or request.thought_summary
+            or request.chosen_action
+            or f"Recorded Agent tool-loop turn {request.turn_index}."
+        ),
+        "next_action": request.next_action,
+        "blockers": _dedupe_preserve_order(
+            (
+                *_strings_from_any(request.failure_attribution.get("blockers")),
+                *(request.repair_actions if request.status in {"blocked", "failed"} else ()),
+            )
+        ),
+        "metadata": {},
     }
 
-def _derive_host_checkpoint_refs_from_progress(
-    *,
-    task: AgentRuntimeTask,
-    node_id: str,
-    parsed_content: dict[str, Any],
-    metadata: dict[str, Any],
-    request: AgentToolLoopTurnRequest,
-) -> tuple[str, ...]:
-    refs: list[str] = []
-    for key in ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids", "checkpoints"):
-        refs.extend(_strings_from_any(metadata.get(key)))
-        refs.extend(_strings_from_any(parsed_content.get(key)))
-    for key in ("checkpoint", "latest_checkpoint", "source_checkpoint_id", "source_checkpoint_path"):
-        refs.extend(_strings_from_any(metadata.get(key)))
-        refs.extend(_strings_from_any(parsed_content.get(key)))
-        refs.extend(_strings_from_any(request.failure_attribution.get(key)))
-    for item in _dicts_from_any(parsed_content.get("resume_plans") or parsed_content.get("checkpoint_resume_plans")):
-        for key in ("checkpoint_ref", "checkpoint_id", "checkpoint_path", "source_checkpoint_id", "source_checkpoint_path"):
-            value = str(item.get(key) or "").strip()
-            if value:
-                refs.append(value)
-    return _dedupe_preserve_order(refs)
-
-def _derive_host_resume_plan_refs_from_progress(
-    *,
-    task: AgentRuntimeTask,
-    node_id: str,
-    parsed_content: dict[str, Any],
-    metadata: dict[str, Any],
-    checkpoint_refs: tuple[str, ...],
-) -> tuple[str, ...]:
-    refs: list[str] = []
-    for key in ("resume_plan_refs", "resume_refs", "prepared_resume_refs"):
-        refs.extend(_strings_from_any(metadata.get(key)))
-        refs.extend(_strings_from_any(parsed_content.get(key)))
-    for index, item in enumerate(
-        _dicts_from_any(parsed_content.get("resume_plans") or parsed_content.get("checkpoint_resume_plans")),
-        start=1,
-    ):
-        explicit = str(item.get("id") or item.get("ref") or item.get("resume_plan_id") or "").strip()
-        if explicit:
-            refs.append(explicit)
-            continue
-        checkpoint = str(
-            item.get("checkpoint_ref")
-            or item.get("checkpoint_id")
-            or item.get("checkpoint_path")
-            or next(iter(checkpoint_refs), "")
-        ).strip()
-        reason = str(item.get("reason") or item.get("summary") or item.get("next_action") or node_id).strip()
-        refs.append(_stable_host_stage_ref("resume_plan", task, node_id, checkpoint, reason, str(index)))
-    if node_id == "host_checkpoint_resume" and checkpoint_refs and not refs:
-        refs.append(_stable_host_stage_ref("resume_plan", task, node_id, ",".join(checkpoint_refs[:3])))
-    return _dedupe_preserve_order(refs)
-
-def _derive_host_failure_attribution_refs_from_progress(
-    *,
-    task: AgentRuntimeTask,
-    node_id: str,
-    parsed_content: dict[str, Any],
-    metadata: dict[str, Any],
-    request: AgentToolLoopTurnRequest,
-    failure_category: str,
-    blockers: tuple[str, ...] = (),
-) -> tuple[str, ...]:
-    refs: list[str] = []
-    for key in ("failure_attribution_refs", "failure_refs", "failure_ids"):
-        refs.extend(_strings_from_any(metadata.get(key)))
-        refs.extend(_strings_from_any(parsed_content.get(key)))
-    failure = request.failure_attribution or {}
-    parsed_failure = parsed_content.get("failure_attribution") if isinstance(parsed_content.get("failure_attribution"), dict) else {}
-    merged_blockers = _dedupe_preserve_order(
-        (
-            *blockers,
-            *_strings_from_any(failure.get("blockers")),
-            *_strings_from_any(parsed_failure.get("blockers")),
-            *_strings_from_any(metadata.get("blockers")),
-        )
-    )
-    category = str(failure.get("category") or parsed_failure.get("category") or failure_category or "").strip()
-    if category or merged_blockers or request.status in {"blocked", "deferred", "failed"}:
-        refs.append(
-            _stable_host_stage_ref(
-                "failure_attribution",
-                task,
-                node_id,
-                category,
-                ",".join(merged_blockers[:8]),
-                str(request.turn_index),
-            )
-        )
-    return _dedupe_preserve_order(refs)
-
-def _compact_host_stage_progress_metadata(progress: dict[str, Any]) -> dict[str, Any]:
-    if not progress:
-        return {}
-    keys = (
-        "host_stage_node",
-        "service_finding_refs",
-        "hypothesis_refs",
-        "work_order_refs",
-        "l3_candidate_refs",
-        "poc_strategy_refs",
-        "command_primitive_refs",
-        "l4_control_refs",
-        "l5_impact_refs",
-        "checkpoint_refs",
-        "resume_plan_refs",
-        "failure_attribution_refs",
-        "tool_result_envelope_refs",
-        "tool_result_resource_refs",
-        "evidence_ref_ids",
-        "evidence_judgements",
-        "evidence_judge_feedback",
-        "blockers",
-        "repair_actions",
-        "failure_category",
-        "derivation_source",
-        "host_stage_projection",
-    )
-    return {key: progress[key] for key in keys if key in progress and progress[key]}
 
 def _compact_mapping_for_event(value: dict[str, Any], *, limit: int, chars: int) -> dict[str, Any]:
     result: dict[str, Any] = {}
@@ -3302,51 +2899,6 @@ def _host_stage_root_runtime_task(snapshot: AgentRuntimeSnapshot, run_id: str) -
     if not candidates:
         return None
     return sorted(candidates, key=lambda task: (-task.priority, task.created_at, task.task_id))[0]
-
-
-
-
-def _dedupe_host_attack_channels(*groups: Iterable[Any]) -> tuple[dict[str, Any], ...]:
-    """Merge channel dictionaries by their full structural identity."""
-
-    ordered: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for group in groups:
-        for item in group or ():
-            if not isinstance(item, dict):
-                continue
-            identity = json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            ordered.append(dict(item))
-    return tuple(ordered)
-
-
-
-def _host_stage_progress_is_projection(
-    payload: dict[str, Any],
-    *,
-    events: tuple[AgentEvent, ...],
-) -> bool:
-    if bool(payload.get("host_stage_projection")):
-        return True
-    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-    if bool(metadata.get("host_stage_projection")):
-        return True
-    source_event_id = str(payload.get("source_event_id") or "")
-    if not source_event_id:
-        return False
-    source_event = next((event for event in events if event.event_id == source_event_id), None)
-    if source_event is None:
-        return False
-    source_payload = source_event.payload if isinstance(source_event.payload, dict) else {}
-    source_metadata = source_payload.get("metadata") if isinstance(source_payload.get("metadata"), dict) else {}
-    return bool(source_metadata.get("host_stage_projection"))
-
-
-
-
 
 
 
@@ -4254,246 +3806,6 @@ def _knowledge_evidence_guidance(events: list[Any]) -> dict[str, Any]:
     }
 
 
-def _host_stage_guidance(
-    engagement_id: str,
-    run_id: str,
-    node_id: str,
-    stage_state: Any,
-    events: list[Any], *, active_store,
-) -> dict[str, Any]:
-    """Build concrete, model-actionable guidance for proof-loop nodes.
-
-    This is context/feedback, not a decision: the model still chooses the
-    channel, the tool, whether to construct a difference pair, or whether
-    to declare downgrade_to_evidence_only."""
-    channels: list[dict[str, Any]] = []
-    assessment = active_store.get_web_assessment(engagement_id)
-    findings = getattr(assessment, "candidate_findings", ()) if assessment is not None else ()
-    seen_titles: set[str] = set()
-    for finding in findings:
-        title = str(getattr(finding, "title", "") or "")
-        if not title or title in seen_titles:
-            continue
-        seen_titles.add(title)
-        channels.append(
-            {
-                "title": title[:160],
-                "category": str(getattr(finding, "category", "") or ""),
-                "url": str(getattr(finding, "url", "") or "")[:240],
-                "param": str(getattr(finding, "param", "") or ""),
-                "method": str(getattr(finding, "method", "") or ""),
-                "severity": str(getattr(finding, "severity_signal", "") or ""),
-            }
-        )
-    # L3 candidates discovered during the run must reach the workbench from
-    # their structured class/endpoint/method/parameter facts.  Ref names are
-    # labels, never a source of vulnerability classification.
-    structured_candidates = {
-        str(record.get("id") or record.get("ref") or "").strip(): record
-        for record in _host_stage_structured_candidate_records(
-            tuple(events),
-            run_id,
-        )
-        if str(record.get("id") or record.get("ref") or "").strip()
-    }
-    seen_ids = {str(ch.get("url") or str(ch.get("title") or "")).strip().lower() for ch in channels}
-    for ref in _host_stage_l3_candidate_refs(events, run_id):
-        ref_id = str(ref or "").strip()
-        ch = _host_stage_candidate_channel(
-            structured_candidates.get(ref_id),
-            fallback_id=ref_id,
-        )
-        if not ch:
-            continue
-        key = str(ch.get("url") or ch.get("title") or "").strip().lower()
-        if key and key in seen_ids:
-            continue
-        seen_ids.add(key)
-        channels.append(
-            {
-                "title": str(ch.get("title") or "")[:160],
-                "category": str(ch.get("category") or ""),
-                "url": str(ch.get("url") or "")[:240],
-                "param": str(ch.get("param") or ""),
-                "method": str(ch.get("method") or ""),
-                "severity": str(ch.get("severity_signal") or ""),
-                "finding_id": str(ch.get("finding_id") or ""),
-                "source": str(ch.get("source") or ""),
-            }
-        )
-    recent_tools: list[dict[str, Any]] = []
-    repair_actions: list[str] = []
-    for event in reversed(events):
-        if len(recent_tools) >= 6 and repair_actions:
-            break
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if str(event.event_type or "") == "agent_runtime.tool_call_completed" and len(recent_tools) < 6:
-            recent_tools.append(
-                {
-                    "tool": str(payload.get("tool_id") or ""),
-                    "status": str(payload.get("status") or ""),
-                    "summary": str(payload.get("summary") or "")[:400],
-                }
-            )
-        if str(event.event_type or "") == "agent_runtime.tool_loop_turn_recorded":
-            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-            repair_actions = [
-                str(item) for item in (_strings_from_any(metadata.get("repair_actions")) or ())
-            ] or repair_actions
-    coverage_gaps = _coverage_gap_guidance(events)
-    knowledge_evidence = _knowledge_evidence_guidance(events)
-    # the judge's refusals, bound to the channel they are about, for the nodes
-    # that declare ``evidence_judge_feedback`` as a reasoning pattern.  Computed
-    # before the "nothing happened yet" early return on purpose: a repair turn can
-    # legitimately start with no recent tools and still needs to know what was
-    # refused last time, and why.
-    judge_lines = _judge_feedback_guidance_lines(
-        node_id,
-        _host_stage_latest_evidence_judge_feedback(events, run_id),
-        channels,
-    )
-    if not recent_tools and not channels:
-        workbench: dict[str, Any] = {}
-        if coverage_gaps:
-            workbench["coverage_gaps"] = coverage_gaps
-        if knowledge_evidence:
-            workbench["knowledge_evidence"] = knowledge_evidence
-        return {"feedback": "\n".join(judge_lines), "workbench": workbench}
-    # Detect endpoints the model probed but never registered as channels.
-    # Without registration the probed surface never reaches L4/L5 or the
-    # report (observed: real modules were tested with tools, but only
-    # config-class ASM candidates were handed off).
-    registered_urls = {str(item.get("url") or "").rstrip("/") for item in channels}
-    probed_urls: list[str] = []
-    for item in recent_tools:
-        summary = str(item.get("summary") or "")
-        for match in re.finditer(r"https?://[^\s\"'<>]+", summary):
-            candidate_url = match.group(0).rstrip(".,;:)]}").split("?")[0]
-            if candidate_url not in registered_urls and candidate_url not in probed_urls:
-                probed_urls.append(candidate_url)
-    feedback_lines = [
-        f"上一轮 {node_id} 未能完成：缺少 {node_id} 需要的结构化证明 refs。",
-    ]
-    if probed_urls:
-        feedback_lines.append(
-            "你最近探测了以下尚未登记为通道的端点：" + "、".join(probed_urls[:5])
-            + "。请为每个新端点登记 work_order/channel，并在结构化输出中绑定 target-bound 证据；"
-            "**该用哪一类、哪种验证方法：按这个端点实际承载的结构自行判断**"
-            "（方法按需检索技能库与知识库，不要套用固定清单）；只有登记后的通道才能进入 L4/L5 与最终报告。"
-        )
-    if recent_tools:
-        feedback_lines.append(
-            "最近工具调用：" + "; ".join(f"{item['tool']} ({item['status']})" for item in recent_tools[:5]) + "。"
-        )
-    if repair_actions:
-        feedback_lines.append("上一轮修复动作：" + "; ".join(repair_actions[:4]) + "。")
-    if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}:
-        feedback_lines.append(
-            "提示（供你决策）：L4 需要同一通道在两个不同输入下产生可区分响应（或唯一 canary/OOB）；"
-            "L5 需要目标可观察影响证据（canary 回显、文件内容、数据库行、OOB 回调、before/after 差异对）。"
-            "需要唯一值时用 canary_create 注入（它给你 canary_id 与取值），观测到后用 canary_observe 记录位置与原文；"
-            "单条内联回显只算 seen，两条独立通道或 OOB 回调才算 confirmed——判定由登记处做，不要自己宣布命中。"
-            "**如果该通道已经产生可区分响应/canary/OOB/报错差异，必须输出 l4_control_refs / l5_impact_refs "
-            "声明 confirmed，不得降级。** 降级仅适用于信息泄露/配置/默认凭据/缺失安全头这类反馈控制或影响证明"
-            "本无意义的通道，且必须在 repair_actions 中携带理由："
-            "downgrade_to_evidence_only:<channel-id>:reason=<为什么不需要 L4/L5>；无理由的降级会被拒绝。"
-        )
-        feedback_lines.append(
-            "**覆盖率要求：attack_channels 中列出的每一个通道都必须有明确裁决**——confirmed "
-            "（command_primitive_refs / l4_control_refs / l5_impact_refs + 绑定证据）、refuted "
-            "（refuted_refs，需给出明确负向证据）或 downgrade_to_evidence_only:<channel-id>:reason=<理由>。"
-            "缺少裁决的通道会让本节点被判定为未完成并重试。"
-        )
-        feedback_lines.append(
-            # this was a seventeen-class recipe table ("SQLi -> sqlmap_safe_probe",
-            # "SSTI -> {{1337*7}}", "LFI -> /etc/passwd", ...).  It is platform
-            # knowledge with exactly the wrong shape: a fixed list that helps the
-            # classes somebody wrote down and says nothing about every other class.
-            # The methodology lives in the skill plane (OWASP WSTG 4.2, one skill per
-            # test) and is retrieved on demand; what stays here is what is true for
-            # every class on every target.
-            "**验证方法按需检索，不在提示里硬编码**：该类怎么验、要什么证据形状，去技能库/知识库检索，"
-            "结合本 run 已记录的输入点自行构造。平台只规定四件事：载荷进入这次请求、效果与这次请求绑定、"
-            "效果可归因（回读/差异/回调/身份对照/浏览器执行/时间差）、绑定授权范围内的目标。"
-            "与类别无关的一条通用约束：**目标页在认证墙后时必须携带本 run 已获取的会话**"
-            "（从 Set-Cookie 读，不要假定 Cookie 名），否则登录重定向会被误判成「参数不动态」。"
-            "自证式回读（命令输出、文件内容、注入点判定、目录列举等）写进工具输出并给出证据引用。"
-        )
-        feedback_lines.append(
-            "**判定由证据决定，不由任何标记决定**：系统里不存在「看到某个字符串就算确认」的路径。"
-            "每验证一个渠道，请给出：① channel_verdicts（该渠道的 confirmed/refuted/unresolved + 理由），"
-            "② evidence_refs（指向你这次验证产生的、绑定目标的原始输出），"
-            "③ 证明它所需的请求与响应（载荷、状态码、差异）。"
-            "证据判定（Evidence Judge）会接受或拒绝这些证据；接受才成为确认漏洞，拒绝会给出具体原因，"
-            "未决的渠道必须写明「还缺什么」。不要用描述性的标记代替证据。"
-        )
-        # the second half of the same recipe table (class -> how to verify it).
-        # Removed with the table above: the method is retrieved per class, and what
-        # stays is the shape every proof has to have.
-        feedback_lines.append(
-            "覆盖补充：取**结构性差异**作证据（同一输入两种取值下的可区分结果、提交后重读到的持久痕迹、"
-            "可控参数把流程导向外部目标、多次会话之间的可预测性）；结论写进 channel_verdicts 并绑定 "
-            "evidence_refs；具体方法按需检索技能库/知识库，不套固定清单。判定由证据裁判做。"
-        )
-
-    # the per-class hint block is gone with the recipe table.  It rendered a
-    # class->method template that the *platform* wrote, and it selected the template
-    # by keyword-matching the channel text ("weak"/"session", "dom"/"javascript",
-    # "setup"/"install") -- name-based inference, which is the one thing this
-    # codebase keeps removing.  Methods are retrieved per class (skill/knowledge
-    # plane); a channel's declared kind still drives what the *probes* run, because
-    # that is the executor's own structured input, not prompt text.
-    feedback_lines.extend(judge_lines)
-    # Approved learning visible to the model: distilled evidence patterns
-    # for the target component/version become reusable hints (probes stay
-    # model-decided; this only informs the workbench).
-    try:
-        host_run = next(
-            (r for r in active_store.list_host_runs(engagement_id) if r.run_id == run_id),
-            None,
-        )
-        component, version = "", ""
-        if host_run is not None:
-            for svc in (getattr(getattr(host_run, "handoff", None), "service_findings", None) or ()):
-                # Handoff service findings are persisted as plain dicts; an
-                # attribute-only read silently returned nothing, which meant
-                # approved evidence patterns never reached the Host model.
-                if isinstance(svc, dict):
-                    techs = svc.get("technologies") or svc.get("technology") or svc.get("tech_stack")
-                else:
-                    techs = (
-                        getattr(svc, "technologies", None)
-                        or getattr(svc, "technology", None)
-                        or getattr(svc, "tech_stack", None)
-                    )
-                for tech in (techs or ()):
-                    m = re.match(r"^([^:/\s]+)(?:[ /:]v?([0-9][0-9.]+))?", str(tech), re.I)
-                    if m and m.group(1):
-                        component = m.group(1).lower()
-                        version = m.group(2) or version
-                        break
-                if component:
-                    break
-        learning = suggested_learning_summary(component, version)
-        if learning:
-            feedback_lines.append("**已沉淀学习（approved，可复用）**\n" + learning)
-    except Exception:  # noqa: BLE001 - learning hints are best-effort
-        pass
-    return {
-        "feedback": "\n".join(feedback_lines),
-        "workbench": {
-            "channels": channels[:20],
-            "recent_tool_calls": recent_tools,
-            "coverage_gaps": coverage_gaps,
-            "knowledge_evidence": knowledge_evidence,
-        },
-        # one six-item situation summary, built from the same recorded events
-        # the rest of this guidance reads (coverage, open claims, the last thing the
-        # platform asked for, what has been spent, the latest failures with their
-        # alternatives, and how often the platform limited or substituted).
-        "status_digest": build_status_digest(events),
-    }
-
 def _validate_worker_report_lease(
     task: Any,
     request: AgentRuntimeWorkerReportRequest, *, active_store,
@@ -4563,41 +3875,6 @@ def _append_report_lifecycle_event(
     )
 
 
-
-def _latest_host_stage_tool_loop_progress_event(
-    *,
-    engagement_id: str,
-    run_id: str,
-    node_id: str,
-    task_id: str = "",
-    final_only: bool,
-    production_only: bool, active_store,
-) -> AgentEvent | None:
-    events = active_store.list_events(engagement_id)
-    for event in reversed(events):
-        if event.event_type != "agent_runtime.host_stage_tool_loop_progress":
-            continue
-        if event.run_id != run_id:
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if str(payload.get("host_stage_node") or "") != node_id:
-            continue
-        if task_id and str(payload.get("task_id") or "") != task_id:
-            continue
-        if final_only and str(payload.get("status") or "") not in {
-            "completed",
-            "deferred",
-            "blocked",
-            "failed",
-        }:
-            # ``ready`` means a contract retry is still owed to the worker.
-            # Treating it as final let the graph consume the rejected turn and
-            # close the node before the model's corrected response arrived.
-            continue
-        if production_only and _host_stage_progress_is_projection(payload, events=events):
-            continue
-        return event
-    return None
 
 def _ensure_host_runtime_start_action_request(
     record: HostRunRecord,
@@ -5303,7 +4580,7 @@ def _host_report_recovery_lineage(events: tuple[AgentEvent, ...]) -> tuple[str, 
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
         node_id = str(
-            payload.get("host_stage_node")
+            payload.get("target_phase")
             or payload.get("node_id")
             or payload.get("current_node")
             or ""
@@ -6381,10 +5658,17 @@ def _resolve_report_view(
 
     selected = _selected_for_document(live_report.document_id)
     if selected is None:
-        # Never return a persisted report in another language as if it matched
-        # the explicit request.  The live projection below renders the same
-        # canonical facts in the requested language.
-        selected = None
+        # No document exists in the requested language. Prefer the newest
+        # persisted model-authored deliverable for this mission/conversation
+        # over a language-specific live machine summary; the returned
+        # ``response_language`` states the deliverable's real language.
+        fallback = project_report_lifecycle(
+            events,
+            engagement_id=live_report.engagement_id,
+            mission_id=live_report.mission_id,
+            conversation_id=live_report.conversation_id,
+        )
+        selected = fallback.latest_final if view == "final" else fallback.latest
     if selected is None:
         if view == "latest":
             return live_report
@@ -7435,7 +6719,7 @@ def _runtime_session_latest_observation_feedback(
                 feedback = raw_feedback
         elif event.event_type == "agent_runtime.host_stage_observation_feedback":
             feedback = payload
-            task_id = _runtime_session_host_stage_feedback_task_id(feedback, tasks)
+            task_id = _runtime_session_target_feedback_task_id(feedback, tasks)
         if not feedback:
             continue
         if task_id and task_id not in task_ids:
@@ -7535,254 +6819,6 @@ def _credential_accepted_refs_from_tool_results(
     return tuple(dict.fromkeys(refs))
 
 
-def _host_stage_progress_from_tool_loop_turn(
-    *,
-    task: AgentRuntimeTask,
-    node_id: str,
-    request: AgentToolLoopTurnRequest,
-    turn_id: str,
-    source_event_id: str,
-) -> dict[str, Any]:
-    parsed_content = _parse_tool_loop_message_content(request.llm_message)
-    metadata = request.metadata if isinstance(request.metadata, dict) else {}
-    tool_result_refs = tuple(envelope.envelope_id for envelope in request.tool_result_envelopes if envelope.envelope_id)
-    tool_resource_refs = _host_stage_tool_result_resource_refs(request.tool_result_envelopes)
-    combined_evidence_refs = list(request.evidence_refs)
-    evidence_ref_ids = _dedupe_preserve_order(
-        (
-            *(ref.evidence_id for ref in combined_evidence_refs if ref.evidence_id),
-            *_strings_from_any(metadata.get("evidence_ref_ids")),
-            *_strings_from_any(metadata.get("evidence_refs")),
-            *_strings_from_any(parsed_content.get("evidence_ref_ids")),
-            *_strings_from_any(parsed_content.get("evidence_refs")),
-        )
-    )
-    observation_evidence_ref_ids = _dedupe_preserve_order(
-        _strings_from_any(metadata.get("observation_evidence_ref_ids"))
-    )
-    unresolved_evidence_ref_ids = _dedupe_preserve_order(
-        _strings_from_any(metadata.get("unresolved_evidence_ref_ids"))
-    )
-    # The worker request carries the judgements after evidence replay and
-    # contract gates. Re-parsing the model message here would resurrect a raw
-    # "accepted" verdict that the authoritative turn already downgraded.
-    authoritative_judgements = tuple(request.evidence_judgements) or _dicts_from_any(
-        parsed_content.get("evidence_judgements") or parsed_content.get("judgements")
-    )
-    evidence_judgements = _dedupe_host_stage_evidence_judgements(authoritative_judgements)
-    judge_feedback = (
-        _host_stage_evidence_judge_feedback(evidence_judgements)
-        if node_id == "host_evidence_judge"
-        else {}
-    )
-    service_refs = _service_refs_from_tool_result_envelopes(request.tool_result_envelopes)
-    hypothesis_refs = _derive_host_hypothesis_refs(
-        node_id=node_id,
-        task=task,
-        parsed_content=parsed_content,
-        metadata=metadata,
-        request=request,
-    )
-    work_order_refs = _derive_host_work_order_refs(
-        parsed_content=parsed_content,
-        metadata=metadata,
-    )
-    poc_strategy_refs = _derive_host_poc_strategy_refs(
-        node_id=node_id,
-        task=task,
-        parsed_content=parsed_content,
-        metadata=metadata,
-        evidence_ref_ids=evidence_ref_ids,
-    )
-    l3_candidate_refs = _derive_l3_candidate_refs(
-        node_id=node_id,
-        task=task,
-        parsed_content=parsed_content,
-        metadata=metadata,
-        request=request,
-    )
-    credential_accepted_refs = _dedupe_preserve_order(
-        (
-            *_strings_from_any(metadata.get("credential_accepted_refs")),
-            *_credential_accepted_refs_from_tool_results(request.tool_result_envelopes),
-            *_strings_from_any(parsed_content.get("credential_accepted_refs")),
-            *_strings_from_any(parsed_content.get("credential_acceptance_refs")),
-        )
-    )
-    authenticated_surface_refs = _dedupe_preserve_order(
-        (
-            *_strings_from_any(metadata.get("authenticated_surface_refs")),
-            *_strings_from_any(parsed_content.get("authenticated_surface_refs")),
-        )
-    )
-    repair_actions = _dedupe_preserve_order(
-        (
-            *request.repair_actions,
-            *_strings_from_any(parsed_content.get("repair_actions")),
-            *_strings_from_any(judge_feedback.get("repair_actions")),
-        )
-    )
-    blockers = _dedupe_preserve_order(
-        (
-            *_strings_from_any(request.failure_attribution.get("blockers")),
-            *_strings_from_any(parsed_content.get("blockers")),
-            *_strings_from_any(judge_feedback.get("blockers")),
-        )
-    )
-    failure_category = str(request.failure_attribution.get("category") or metadata.get("failure_category") or "")
-    if not failure_category and judge_feedback.get("blockers"):
-        failure_category = "evidence_gap"
-    checkpoint_refs = _derive_host_checkpoint_refs_from_progress(
-        task=task,
-        node_id=node_id,
-        parsed_content=parsed_content,
-        metadata=metadata,
-        request=request,
-    )
-    resume_plan_refs = _derive_host_resume_plan_refs_from_progress(
-        task=task,
-        node_id=node_id,
-        parsed_content=parsed_content,
-        metadata=metadata,
-        checkpoint_refs=checkpoint_refs,
-    )
-    failure_attribution_refs = _derive_host_failure_attribution_refs_from_progress(
-        task=task,
-        node_id=node_id,
-        parsed_content=parsed_content,
-        metadata=metadata,
-        request=request,
-        failure_category=failure_category,
-        blockers=blockers,
-    )
-    derived: dict[str, Any] = {
-        "schema_version": "netsec.host_stage_tool_loop_progress/1",
-        "task_id": task.task_id,
-        "host_run_id": task.host_run_id or "",
-        "host_stage_node": node_id,
-        "turn_id": turn_id,
-        "source_event_id": source_event_id,
-        "host_stage_projection": bool(metadata.get("host_stage_projection")),
-        "status": request.status,
-        "summary": request.summary or request.thought_summary or request.chosen_action,
-        "next_action": request.next_action,
-        "tool_result_envelope_refs": list(tool_result_refs),
-        "tool_result_resource_refs": list(tool_resource_refs),
-        "evidence_ref_ids": list(evidence_ref_ids),
-        "evidence_refs": [ref.model_dump(mode="json") for ref in combined_evidence_refs],
-        "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
-        "unresolved_evidence_ref_ids": list(unresolved_evidence_ref_ids),
-        "evidence_judgements": list(evidence_judgements),
-        "evidence_judge_feedback": judge_feedback,
-        "blockers": list(blockers),
-        "repair_actions": list(repair_actions),
-        "failure_attribution": request.failure_attribution,
-        "failure_category": failure_category,
-        "checkpoint_refs": list(checkpoint_refs),
-        "resume_plan_refs": list(resume_plan_refs),
-        "failure_attribution_refs": list(failure_attribution_refs),
-        "derivation_source": "llm_tool_loop_structured_output",
-        "claim_boundary": (
-            "Derived Host stage refs are planning/progress refs only. ToolResultEnvelope remains observation; "
-            "EvidenceReference/evidence_judgement is required before promoting validation success."
-        ),
-        "metadata": {
-            "agent_role": task.agent_role,
-            "worker_kind": task.worker_kind,
-            "host_stage_node": node_id,
-            "turn_status": request.status,
-            "host_stage_projection": bool(metadata.get("host_stage_projection")),
-            "production_worker_turn": not bool(metadata.get("host_stage_projection")),
-            "reflection_required": request.status in {"blocked", "deferred", "failed"} or bool(blockers or repair_actions),
-            "judge_required": bool(
-                combined_evidence_refs
-                or observation_evidence_ref_ids
-                or unresolved_evidence_ref_ids
-                or evidence_judgements
-                or tool_result_refs
-            ),
-            "parsed_final_json": bool(parsed_content),
-        },
-    }
-    if service_refs:
-        derived["service_finding_refs"] = list(service_refs)
-        derived["l1_refs"] = list(service_refs)
-    if hypothesis_refs:
-        derived["hypothesis_refs"] = list(hypothesis_refs)
-        derived["l2_refs"] = list(hypothesis_refs)
-    if work_order_refs:
-        derived["work_order_refs"] = list(work_order_refs)
-        derived["attack_work_order_refs"] = list(work_order_refs)
-    if l3_candidate_refs:
-        derived["l3_candidate_refs"] = list(l3_candidate_refs)
-        derived["candidate_finding_refs"] = list(l3_candidate_refs)
-    if credential_accepted_refs:
-        derived["credential_accepted_refs"] = list(credential_accepted_refs)
-    if authenticated_surface_refs:
-        derived["authenticated_surface_refs"] = list(authenticated_surface_refs)
-    if poc_strategy_refs:
-        derived["poc_strategy_refs"] = list(poc_strategy_refs)
-    command_primitive_refs = _derive_host_command_primitive_refs(
-        node_id=node_id,
-        task=task,
-        parsed_content=parsed_content,
-        metadata=metadata,
-        request=request,
-    )
-    l4_control_refs = _derive_host_l4_control_refs(
-        node_id=node_id,
-        task=task,
-        parsed_content=parsed_content,
-        metadata=metadata,
-        request=request,
-    )
-    l5_impact_refs = _derive_host_l5_impact_refs(
-        node_id=node_id,
-        task=task,
-        parsed_content=parsed_content,
-        metadata=metadata,
-        request=request,
-    )
-    if command_primitive_refs:
-        derived["command_primitive_refs"] = list(command_primitive_refs)
-    if l4_control_refs:
-        derived["l4_control_refs"] = list(l4_control_refs)
-    if l5_impact_refs:
-        derived["l5_impact_refs"] = list(l5_impact_refs)
-    if (
-        str(request.status or "").strip().lower() != "completed"
-        and not any(
-            derived.get(key)
-            for key in (
-                "service_finding_refs",
-                "hypothesis_refs",
-                "work_order_refs",
-                "l3_candidate_refs",
-                "poc_strategy_refs",
-                "command_primitive_refs",
-                "l4_control_refs",
-                "l5_impact_refs",
-                "evidence_ref_ids",
-                "tool_result_envelope_refs",
-                "evidence_judgements",
-                "evidence_judge_feedback",
-                "blockers",
-                "repair_actions",
-                "failure_category",
-                "checkpoint_refs",
-                "resume_plan_refs",
-                "failure_attribution_refs",
-            )
-        )
-    ):
-        # Non-completed turns with no structured facts carry no progress.
-        # A completed turn always carries progress (status/summary) so the
-        # graph can consume the node result and advance; context-only
-        # nodes like bootstrap have no refs but are still completed work.
-        return {}
-    return derived
-
-
 def _compact_tool_loop_call(value: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": _compact_event_text(value.get("id") or value.get("call_id") or "", 160),
@@ -7850,7 +6886,7 @@ def _runtime_task_framework_assembly_summary(context: AgentContextResponse) -> d
 
 
 #: The structured field each Host node owes before it may be treated as done.  The strict
-#: contract lives in ``_host_stage_tool_loop_worker_report_projection``; this mapping exists
+#: contract lives in ``_target_tool_loop_worker_report_projection``; this mapping exists
 #: so the *downgrade* path can name the same debt instead of laundering it away.
 _HOST_NODE_CONTRACT_FIELDS: dict[str, str] = {
     "web_attack_channel_review": "work_order_refs",
@@ -7878,44 +6914,6 @@ _HOST_TERMINAL_BLOCKERS = frozenset({
     "repair_blocked_or_operator_review",
 })
 
-
-
-def _append_host_stage_tool_loop_progress_event(
-    *,
-    engagement_id: str,
-    task: AgentRuntimeTask,
-    request: AgentToolLoopTurnRequest,
-    turn_id: str,
-    source_event_id: str, active_store
-) -> AgentEvent | None:
-    is_host_stage_task = (
-        task.metadata.get("source") == "host_stage_langgraph_materializer"
-        or bool(task.metadata.get("host_stage_run_agent"))
-    )
-    if not is_host_stage_task or not task.host_run_id:
-        return None
-    node_id = str(task.metadata.get("host_stage_node") or task.phase or "").strip()
-    if not node_id:
-        return None
-    progress = _host_stage_progress_from_tool_loop_turn(
-        task=task,
-        node_id=node_id,
-        request=request,
-        turn_id=turn_id,
-        source_event_id=source_event_id,
-    )
-    if not progress:
-        return None
-    return emit_control_plane_event(active_store,
-        engagement_id,
-        event_type="agent_runtime.host_stage_tool_loop_progress",
-        actor=request.actor_id,
-        run_id=task.host_run_id,
-        mission_id=task.mission_id,
-        conversation_id=task.conversation_id,
-        graph_run_id=task.graph_run_id,
-        payload=progress,
-    )
 
 
 def _resolve_model_owner(request: Request, explicit_owner: str | None = None, *, active_auth_backend, active_settings) -> str | None:
@@ -10302,24 +9300,6 @@ def _reset_host_target_state_for_recovery(
     return resumed
 
 
-def _host_stage_runtime_task_for_node(
-    engagement_id: str,
-    run_id: str,
-    node_id: str, *, active_model_config_store, active_store
-) -> AgentRuntimeTask | None:
-    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
-    candidates = [
-        task
-        for task in snapshot.tasks
-        if task.host_run_id == run_id
-        and task.metadata.get("source") == "host_stage_langgraph_materializer"
-        and task.metadata.get("host_stage_node") == node_id
-    ]
-    if not candidates:
-        return None
-    return sorted(candidates, key=lambda task: (task.updated_at, task.created_at, task.task_id), reverse=True)[0]
-
-
 def _release_gate_blocked_tasks(engagement_id: str, request_id: str, *, active_model_config_store, active_store) -> None:
     """Unblock runtime tasks parked on a Human Gate that the timeout
     policy just auto-rejected (G30): the decision is recorded, and the
@@ -10550,14 +9530,6 @@ def _agent_tool_loop_turn_records(
         observation_ids.update(_strings_from_any(payload.get("observation_evidence_ref_ids")))
         observation_ids.update(_strings_from_any(metadata.get("observation_evidence_ref_ids")))
     valid_observation_ids = frozenset(item for item in observation_ids if item.strip())
-    progress_by_source: dict[str, dict[str, Any]] = {}
-    for event in events:
-        if event.event_type != "agent_runtime.host_stage_tool_loop_progress":
-            continue
-        progress_payload = event.payload if isinstance(event.payload, dict) else {}
-        source_id = str(progress_payload.get("source_event_id") or "")
-        if source_id:
-            progress_by_source[source_id] = progress_payload
     for event in events:
         if event.event_type != "agent_runtime.tool_loop_turn_recorded":
             continue
@@ -10567,10 +9539,7 @@ def _agent_tool_loop_turn_records(
         raw_metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         compact_metadata = _compact_mapping_for_event(raw_metadata, limit=12, chars=500)
         for key in (
-            "host_stage_projection",
             "handler_mode",
-            "projection_boundary",
-            "host_stage_node",
             "failure_category",
             "reflection_required",
             "judge_required",
@@ -10620,33 +9589,6 @@ def _agent_tool_loop_turn_records(
         ):
             if key in raw_metadata:
                 compact_metadata[key] = raw_metadata[key]
-        progress_payload = progress_by_source.get(event.event_id)
-        if progress_payload is not None:
-            # Real run-agent turns carry their derived structured refs in
-            # the host-stage progress event (written by the control plane);
-            # surface them on the turn itself so tool-loop history is
-            # inspectable without a second query.
-            for ref_key in (
-                "service_finding_refs",
-                "hypothesis_refs",
-                "work_order_refs",
-                "web_existence_refs",
-                "web_access_refs",
-                "l3_candidate_refs",
-                "poc_strategy_refs",
-                "command_primitive_refs",
-                "l4_control_refs",
-                "l5_impact_refs",
-                "checkpoint_refs",
-                "resume_plan_refs",
-                "failure_attribution_refs",
-                "evidence_ref_ids",
-                "evidence_judgements",
-                "repair_actions",
-            ):
-                value = progress_payload.get(ref_key)
-                if value not in (None, "", [], {}):
-                    compact_metadata.setdefault(ref_key, value)
         tool_result_envelope_refs = _dedupe_preserve_order(
             (
                 *_strings_from_any(payload.get("tool_result_envelope_refs")),
@@ -10992,81 +9934,6 @@ def _apply_session_worker_pool_control(
 
 
 
-
-
-def _has_active_coverage_fanout_tasks(
-    engagement_id: str,
-    *,
-    active_model_config_store,
-    active_store,
-) -> bool:
-    """True while any coverage-fanout subagent is not terminal.
-
-    Fan-out is an accelerator, not a fire-and-forget path. The owning Host
-    validation node must wait for every spawned subagent to finish (completed,
-    failed, blocked, or cancelled) before it can continue.
-    """
-    try:
-        snapshot = current_engagement_agent_runtime(
-            engagement_id,
-            active_model_config_store=active_model_config_store,
-            active_store=active_store,
-        )
-    except Exception:  # noqa: BLE001 - snapshot is best-effort
-        return False
-    terminal_statuses = {"completed", "failed", "cancelled", "blocked"}
-    for task in snapshot.tasks:
-        metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        if str(metadata.get("source") or "") != "coverage_fanout":
-            continue
-        if str(task.status or "").strip().lower() not in terminal_statuses:
-            return True
-    return False
-
-
-_COVERAGE_FANOUT_MAX_WAIT_SECONDS = 600.0
-
-
-def _coverage_fanout_wait_seconds(
-    engagement_id: str,
-    *,
-    active_model_config_store,
-    active_store,
-    now: datetime,
-) -> float:
-    """Age of the oldest non-terminal coverage-fanout subagent.
-
-    Fan-out is an accelerator with a bounded lifecycle: once its subagents stop
-    converging (still ``ready``/``running`` long after spawn) the owning Host
-    validation node must downgrade instead of parking in ``waiting_worker``
-    forever.  This returns the elapsed time since the oldest still-open
-    subagent so the caller can enforce that budget.
-    """
-
-    try:
-        snapshot = current_engagement_agent_runtime(
-            engagement_id,
-            active_model_config_store=active_model_config_store,
-            active_store=active_store,
-        )
-    except Exception:  # noqa: BLE001 - best-effort
-        return 0.0
-    terminal_statuses = {"completed", "failed", "cancelled", "blocked"}
-    oldest: datetime | None = None
-    for task in snapshot.tasks:
-        metadata = task.metadata if isinstance(task.metadata, dict) else {}
-        if str(metadata.get("source") or "") != "coverage_fanout":
-            continue
-        if str(task.status or "").strip().lower() in terminal_statuses:
-            continue
-        created = getattr(task, "created_at", None)
-        if created is None:
-            continue
-        if oldest is None or created < oldest:
-            oldest = created
-    if oldest is None:
-        return 0.0
-    return max(0.0, (now - oldest).total_seconds())
 
 
 def _maybe_run_auto_retention(*, active_store, _retention_state) -> None:
@@ -11475,17 +10342,6 @@ def _try_sync_asset_graph_neo4j(engagement_id: str, *, active_knowledge_graph_re
         name=f"asset-graph-neo4j-{str(engagement_id)[-8:]}",
         daemon=True,
     ).start()
-
-
-def _next_agent_tool_loop_turn_index(engagement_id: str, task_id: str, *, active_store) -> int:
-    turns = _agent_tool_loop_turn_records(
-        active_store.list_recent_events(engagement_id, limit=2000),
-        task_id=task_id,
-        limit=10_000,
-    )
-    if not turns:
-        return 1
-    return max(turn.turn_index for turn in turns) + 1
 
 
 def _auto_cve_enrich_web_assessment(engagement_id: str, *, active_mcp_connector_store, active_settings, active_store, _cve_enrichment_inflight) -> None:
@@ -14816,7 +13672,6 @@ _REPORT_WATERMARK_PLUMBING_EVENTS: frozenset[str] = frozenset(
     {
         "agent_framework.graph_run",
         "agent_framework.service_handler_executed",
-        "agent_runtime.host_stage_node_executed",
     }
 )
 
@@ -17533,14 +16388,12 @@ def _cached_runtime_task_agent_execution_envelope(
     # otherwise a stale envelope (with an older attack_channels list) is
     # served across node attempts and newly discovered L3 candidates never
     # reach the L4/L5 workbench.
-    is_run_agent = bool(
-        task.metadata.get("target_agent_task") or task.metadata.get("host_stage_run_agent")
-    )
+    is_run_agent = bool(task.metadata.get("target_agent_task"))
     cache_key = (
         engagement_id,
         task.task_id,
         task.updated_at.isoformat(),
-        str(task.metadata.get("target_phase") or task.metadata.get("host_stage_node") or ""),
+        str(task.metadata.get("target_phase") or ""),
     )
     cache_ttl = 60.0 if is_run_agent else 300.0
     now = time.monotonic()
@@ -17548,9 +16401,7 @@ def _cached_runtime_task_agent_execution_envelope(
     with runtime.task_execution_envelope_cache_lock:
         cached = runtime.task_execution_envelope_cache.get(cache_key)
         cached_node = str((cached[1] or {}).get("node_id") or "") if cached is not None else ""
-        current_node = str(
-            task.metadata.get("target_phase") or task.metadata.get("host_stage_node") or ""
-        )
+        current_node = str(task.metadata.get("target_phase") or "")
         if (
             cached is not None
             and now - cached[0] <= cache_ttl
@@ -17850,135 +16701,7 @@ def _dispatch_skill_distiller_worker(
 
 
 
-def _completed_host_nodes(event_dicts: list[dict[str, Any]]) -> set[str]:
-    """Host graph nodes with a completed durable execution record."""
-
-    return {
-        str((event.get("payload") or {}).get("node_id") or "")
-        for event in event_dicts
-        if str(event.get("event_type") or "")
-        in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
-        and isinstance(event.get("payload"), dict)
-        and str((event.get("payload") or {}).get("status") or "") == "completed"
-    }
-
-
-def _host_stage_owed_validation_node(
-    stage_state: Any,
-    *,
-    completed_nodes: set[str],
-) -> str:
-    """The first validation stage a channel-bearing Host run still owes.
-
-    This is a progression floor, not a tool choice: the model still decides how
-    to test inside the node.  It prevents report recovery from downgrading a run
-    before any validation node has executed.
-    """
-
-    if not getattr(stage_state, "attack_channels", None):
-        return ""
-    stages = (
-        ("web_existence_validation", "web_existence_refs"),
-        ("web_access_validation", "web_access_refs"),
-        ("l3_safe_validation", "l3_candidate_refs"),
-        ("poc_strategy_selection", "poc_strategy_refs"),
-    )
-    for node_id, refs_field in stages:
-        refs = getattr(stage_state, refs_field, None)
-        if refs:
-            continue
-        return "" if node_id in completed_nodes else node_id
-    return ""
-
-
-def _host_run_completion_outcome(
-    stage_state: Any,
-    *,
-    open_obligation_count: int,
-    objective_outcome: Mapping[str, Any] | None = None,
-) -> HostRunStatus:
-    """Return an honest durable outcome for a graph that reached its terminal node.
-
-    ``completed`` in the Host graph means the bounded proof loop has no more
-    graph nodes to advance.  It does not mean every channel was proved.  A
-    budget-exhausted repair, unresolved obligation or explicit blocker must
-    produce a terminal *with gaps*, never a successful Host run.
-    """
-
-    blockers = tuple(
-        str(item).strip()
-        for item in (getattr(stage_state, "blockers", None) or ())
-        if str(item).strip()
-    )
-    terminal_markers = tuple(
-        str(item).strip()
-        for item in (getattr(stage_state, "terminal_markers", None) or ())
-        if str(item).strip()
-    )
-    if open_obligation_count > 0 or blockers or terminal_markers:
-        return HostRunStatus.BUDGET_EXHAUSTED
-    objective_status = str((objective_outcome or {}).get("status") or "")
-    if objective_status == "not_achieved":
-        return HostRunStatus.FAILED
-    if objective_status == "inconclusive":
-        return HostRunStatus.BUDGET_EXHAUSTED
-    return HostRunStatus.SUCCEEDED
-
-
-def _count_host_stage_waiting_passes(
-    events: tuple[Any, ...], *, run_id: str, node_id: str
-) -> int:
-    """Consecutive re-arm passes for one node (diagnostics, never a budget)."""
-
-    waiting = 0
-    for event in events:
-        if str(event.event_type or "") not in {
-            "agent_runtime.host_stage_node_executed",
-            "agent_framework.service_handler_executed",
-        }:
-            continue
-        if not isinstance(event.payload, dict):
-            continue
-        if str(event.payload.get("node_id") or "") != node_id:
-            continue
-        if str(event.run_id or "") != run_id:
-            continue
-        if str(event.payload.get("status") or "").strip().lower() == "waiting_worker":
-            waiting += 1
-        else:
-            waiting = 0
-    return waiting
-
-
-
-
-
-
-
-
-
-
-# Host nodes where a deterministic class probe must run before the node's model
-# context is assembled.  These are the nodes that decide whether an attack
-# channel is confirmed, so the probe result belongs in the context they reason
-# from instead of being produced only after the run reaches a terminal status.
-_HOST_PROBE_FIRST_NODES = frozenset(
-    {
-        "web_existence_validation",
-        "web_access_validation",
-        "l3_safe_validation",
-        "command_primitive_verification",
-        "l4_control_validation",
-        "l5_impact_validation",
-    }
-)
-
-
-
-
-
-
-def _dispatch_host_stage_worker(
+def _dispatch_host_target_coordinator(
     engagement_id: str,
     task: AgentRuntimeTask,
     request: AgentRuntimeDispatchRequest,
@@ -17999,24 +16722,9 @@ def _dispatch_host_stage_worker(
                 "dedupe_key": f"{task.task_id}:host_target_loop_coordinator",
             },
         )
-    if task.metadata.get("source") != "host_stage_langgraph_materializer" or not task.host_run_id:
-        return AgentRuntimeDispatchExecution(
-            status="completed",
-            summary="Host Pentest coordination task is active; executable work is owned by materialized Host LangGraph node tasks.",
-            next_action="continue_host_target_loop",
-            context_fingerprint=context.context_fingerprint,
-            context_plan_summary=_runtime_task_context_plan_summary(context),
-            context_recommended_actions=context.context_plan.recommended_actions,
-            metrics={"coordination_only": True},
-            metadata={
-                "requires_user_confirmation": False,
-                "coordination_only": True,
-                "dedupe_key": f"{task.task_id}:host_root_coordinator",
-            },
-        )
     raise ContractViolation(
-        "legacy_host_stage_graph_retired: the maintenance dispatcher cannot "
-        "execute a Host stage materializer task"
+        "retired_host_stage_task_cannot_dispatch: only target_agent_task work "
+        "may enter the persistent Host target session"
     )
 
 
@@ -18308,7 +17016,7 @@ def _execute_safe_runtime_worker(
     if task.worker_kind == "evidence_judge":
         return _dispatch_evidence_judge_worker(engagement_id, task, dispatch_id, context, active_store=runtime.active_store)
     if task.worker_kind == "host_pentest":
-        return _dispatch_host_stage_worker(engagement_id, task, request, context, runtime=runtime)
+        return _dispatch_host_target_coordinator(engagement_id, task, request, context, runtime=runtime)
     raise ContractViolation(f"runtime dispatcher does not support worker {task.worker_kind}")
 
 
@@ -18543,47 +17251,6 @@ def _dispatch_single_runtime_task(
         ),
         result_events,
     )
-
-
-def _host_run_executed_node_ids(
-    engagement_id: str,
-    run_id: str,
-    *,
-    execution_records: list[Any],
-    active_store: Any,
-) -> tuple[str, ...]:
-    """Every node this Host run has executed, cumulated across graph passes.
-
-    ``executed_node_ids`` used to be *this pass's* list, so a run that walked
-    bootstrap -> channel review -> existence -> access -> report recovery
-    reported exactly one node ("host_report_recovery") in ``host_run.completed``
-    -- measured r13, 2026-09-16.  A history that understates the work is how
-    "the Host stage never ran" became a believable reading of a run that had
-    already probed the target.
-    """
-
-    seen: list[str] = []
-    try:
-        events = active_store.list_events(engagement_id)
-    except Exception:  # noqa: BLE001 - the summary must never block the run.
-        events = ()
-    for event in events:
-        if str(getattr(event, "event_type", "") or "") != "agent_runtime.host_stage_run_completed":
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        if str(payload.get("run_id") or "") != run_id:
-            continue
-        for node in payload.get("executed_node_ids") or ():
-            name = str(node or "")
-            if name and name not in seen:
-                seen.append(name)
-    for record in execution_records:
-        name = str(getattr(record, "node_id", "") or "")
-        if name and name not in seen:
-            seen.append(name)
-    return tuple(seen)
-
-
 
 
 def _initialize_prepared_host_graph(
@@ -20123,7 +18790,6 @@ def create_app(
     active_project_memory_store = _core.active_project_memory_store
     active_secret_store = _core.active_secret_store
     active_model_config_store = _core.active_model_config_store
-    active_subagent_fanout_policy = _core.active_subagent_fanout_policy
     active_mcp_connector_store = _core.active_mcp_connector_store
     active_mcp_connector_prober = _core.active_mcp_connector_prober
     active_mcp_external_tool_caller = _core.active_mcp_external_tool_caller
@@ -23010,21 +21676,19 @@ def create_app(
         _WorkerPoolPreflightInProcessClient=_WorkerPoolPreflightInProcessClient,
         _agent_tool_loop_turn_records=_agent_tool_loop_turn_records,
         _agent_worker_status_snapshot=partial(_agent_worker_status_snapshot, active_model_config_store=active_model_config_store, active_settings=active_settings, agent_worker_daemon=agent_worker_daemon),
-        _append_host_stage_tool_loop_progress_event=partial(_append_host_stage_tool_loop_progress_event, active_store=active_store),
         _apply_operator_intake_amendment=partial(_apply_operator_intake_amendment, runtime=runtime),
         _apply_session_worker_pool_control=partial(_apply_session_worker_pool_control, active_model_config_store=active_model_config_store, active_store=active_store),
         _bootstrap_passive_discovery=partial(_bootstrap_passive_discovery, runtime=runtime),
         _bootstrap_web_surface_probe=partial(_bootstrap_web_surface_probe, runtime=runtime),
         _build_runtime_task_agent_context=partial(_build_runtime_task_agent_context, runtime=runtime),
         _cached_runtime_task_agent_execution_envelope=partial(_cached_runtime_task_agent_execution_envelope, runtime=runtime),
-        _compact_host_stage_progress_metadata=_compact_host_stage_progress_metadata,
         _compact_mapping_for_event=_compact_mapping_for_event,
         _compact_tool_loop_message=_compact_tool_loop_message,
         _dispatch_governance=partial(_dispatch_governance, active_hook_registry=active_hook_registry, active_notification_outbox=active_notification_outbox, active_notification_registry=active_notification_registry, active_store=active_store),
         _dispatch_host_handoff_worker=partial(_dispatch_host_handoff_worker, runtime=runtime),
         _dispatch_single_runtime_task=partial(_dispatch_single_runtime_task, runtime=runtime),
         _engagement_uncached_remaining=_engagement_uncached_remaining,
-        _host_stage_tool_loop_worker_report_projection=_host_stage_tool_loop_worker_report_projection,
+        _target_tool_loop_worker_report_projection=_target_tool_loop_worker_report_projection,
         _maybe_run_auto_retention=partial(_maybe_run_auto_retention, active_store=active_store, _retention_state=_retention_state),
         _model_stream_tail=partial(_model_stream_tail, model_stream_lock=model_stream_lock, model_stream_store=model_stream_store),
         _process_skill_intelligence_report=partial(_process_skill_intelligence_report, runtime=runtime),
@@ -23083,7 +21747,6 @@ def create_app(
         active_settings=active_settings,
         active_skill_registry=active_skill_registry,
         active_store=active_store,
-        active_subagent_fanout_policy=active_subagent_fanout_policy,
         execution_core_registry=execution_core_registry,
         store=store,
     )

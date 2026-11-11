@@ -391,10 +391,9 @@ def _host_proof_loop_migration_capability(
     host_runs: tuple[HostRunRecord, ...],
     event_types: tuple[str, ...],
 ) -> ConformanceCapability:
-    host_stage_progress = event_types.count("agent_runtime.host_stage_tool_loop_progress")
     tool_loop_turns = event_types.count("agent_runtime.tool_loop_turn_recorded")
     production_handler_events = event_types.count("agent_runtime.production_service_handler_completed")
-    if host_stage_progress:
+    if host_runs and tool_loop_turns:
         status: ConformanceStatus = "needs_runtime_validation"
     elif host_runs:
         status = "partial"
@@ -403,8 +402,8 @@ def _host_proof_loop_migration_capability(
     gaps: list[str] = [
         "Real Kali Host proof-loop, Metasploit session restore, target-side Command Primitive evidence and L4/L5 feedback remain runtime validation items."
     ]
-    if not host_stage_progress:
-        gaps.append("Current engagement has not yet produced Host stage LangGraph/tool-loop progress events.")
+    if not tool_loop_turns:
+        gaps.append("Current engagement has not yet produced canonical Agent tool-loop turn events.")
     return ConformanceCapability(
         capability_id="cap.host_proof_loop_migration",
         title="Host proof-loop migration to Agent Runtime",
@@ -413,7 +412,7 @@ def _host_proof_loop_migration_capability(
         status=status,
         evidence=(
             f"host_runs={len(host_runs)}",
-            f"host_stage_progress_events={host_stage_progress}",
+            f"target_tool_loop_turn_events={tool_loop_turns}",
             f"tool_loop_turn_events={tool_loop_turns}",
             f"production_handler_completed_events={production_handler_events}",
         ),

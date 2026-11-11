@@ -124,6 +124,7 @@ _MAX_LOADED_SKILLS = 4
 # volatile tail for every remaining turn.
 _MAX_LOADED_SKILL_GUIDANCE_CHARS = 1_800
 _MAX_SOURCE_USAGE_ROWS = 64
+_MAX_CONTEXT_METRICS = 192
 _MAX_MODEL_CONTRACT_REPAIRS = 3
 _MAX_REPAIR_CYCLES_WITHOUT_LEDGER_PROGRESS = 3
 _COVERAGE_CONTRACT_REPAIR_MARKERS = (
@@ -483,6 +484,17 @@ class HostTargetLoopState(BaseModel):
     ] = ""
 
 
+def _record_context_metric(
+    state: HostTargetLoopState,
+    metric: Mapping[str, Any],
+) -> None:
+    """Retain bounded prompt diagnostics while model_usage keeps the totals."""
+
+    state.context_metrics.append(dict(metric))
+    if len(state.context_metrics) > _MAX_CONTEXT_METRICS:
+        del state.context_metrics[:-_MAX_CONTEXT_METRICS]
+
+
 @dataclass(frozen=True)
 class HostTargetLoopResult:
     status: Literal[
@@ -797,7 +809,7 @@ class HostTargetLoopRunner:
             update.loop_condition = ""
             prompt_metrics = turn.get("_host_target_prompt_metrics")
             if isinstance(prompt_metrics, Mapping):
-                update.context_metrics.append(dict(prompt_metrics))
+                _record_context_metric(update, prompt_metrics)
             model_usage = (
                 turn.get("_host_target_model_usage")
                 or turn.get("usage")
@@ -1374,14 +1386,15 @@ class HostTargetLoopRunner:
         # snapshots made each subsequent prompt carry two copies of the workboard.
         prompt_metrics = turn.get("_host_target_prompt_metrics")
         if isinstance(prompt_metrics, Mapping):
-            update.context_metrics.append(dict(prompt_metrics))
+            _record_context_metric(update, prompt_metrics)
         model_usage = turn.get("_host_target_model_usage") or turn.get("usage")
         if isinstance(model_usage, Mapping):
             update.model_usage = _merge_model_usage(
                 update.model_usage,
                 model_usage,
             )
-        update.context_metrics.append(
+        _record_context_metric(
+            update,
             {
                 "kind": "model_contract_repair",
                 "attempt": consecutive,
@@ -2075,7 +2088,8 @@ class HostTargetLoopRunner:
         ]
         state.phase_label = "close"
         state.budget["proof_budget_handoff_done"] = True
-        state.context_metrics.append(
+        _record_context_metric(
+            state,
             {
                 "kind": "settlement_transcript_handoff",
                 "prior_transcript_messages": previous_messages,
@@ -2738,7 +2752,8 @@ def reopen_host_settlement_after_budget_raise(
     state.loop_condition = ""
     state.pending_tool_calls = []
     state.phase_label = previous_phase
-    state.context_metrics.append(
+    _record_context_metric(
+        state,
         {
             "kind": "settlement_reopened_by_budget_raise",
             "reason": reopen_reason,
@@ -4518,7 +4533,7 @@ def compact_host_target_transcript(
         "ceiling_tokens": ceiling,
         "target_tokens": target_tokens,
     }
-    update.context_metrics.append({"kind": "transcript_compaction", **report})
+    _record_context_metric(update, {"kind": "transcript_compaction", **report})
     return update, report
 
 
@@ -9555,7 +9570,7 @@ def validate_agent_decision_turn(
     }
     prompt_metrics = turn.get("_host_target_prompt_metrics")
     if isinstance(prompt_metrics, Mapping):
-        update.context_metrics.append(dict(prompt_metrics))
+        _record_context_metric(update, prompt_metrics)
     model_usage = turn.get("_host_target_model_usage") or turn.get("usage")
     if isinstance(model_usage, Mapping):
         update.model_usage = _merge_model_usage(update.model_usage, model_usage)

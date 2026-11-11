@@ -74,7 +74,7 @@ def _events() -> tuple[dict, ...]:
                 }
             ],
             "metadata": {
-                "host_stage_node": "l3_safe_validation",
+                "target_phase": "l3_safe_validation",
                 "hypotheses": [
                     {
                         "id": "hyp-sqli",

@@ -28,7 +28,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
 def _contract(node_id: str, worker_kind: str = "host_pentest") -> dict:
     return _node_output_contract(
         envelope={"agent_role": "host_pentest", "node_id": node_id},
-        task={"task_id": "t1", "worker_kind": worker_kind, "metadata": {"host_stage_node": node_id}},
+        task={"task_id": "t1", "worker_kind": worker_kind, "metadata": {"target_phase": node_id}},
     )
 
 
@@ -146,7 +146,7 @@ def test_the_judge_receives_one_row_per_pending_channel() -> None:
         task={
             "task_id": "t-judge",
             "worker_kind": "host_pentest",
-            "metadata": {"host_stage_node": "host_evidence_judge"},
+            "metadata": {"target_phase": "host_evidence_judge"},
         },
     )
 
@@ -204,7 +204,7 @@ def test_missing_judgement_queue_rows_are_a_contract_retry() -> None:
         task={
             "task_id": "t-judge",
             "worker_kind": "host_pentest",
-            "metadata": {"host_stage_node": "host_evidence_judge"},
+            "metadata": {"target_phase": "host_evidence_judge"},
         },
     )
 
@@ -378,7 +378,7 @@ def test_host_judge_count_mismatch_covers_both_judgement_dialects() -> None:
         task={
             "task_id": "t-host-judge",
             "worker_kind": "host_pentest",
-            "metadata": {"host_stage_node": "host_evidence_judge"},
+            "metadata": {"target_phase": "host_evidence_judge"},
         },
     )
     blockers = [str(item) for item in ((normalized.get("failure_attribution") or {}).get("blockers") or [])]
@@ -449,7 +449,7 @@ def _judge_contract_with_records(node_id: str = "host_evidence_judge") -> dict:
         task={
             "task_id": "t1",
             "worker_kind": "host_pentest",
-            "metadata": {"host_stage_node": node_id, "input_evidence_refs": ["ev_tool_1", "ev_tool_2"]},
+            "metadata": {"target_phase": node_id, "input_evidence_refs": ["ev_tool_1", "ev_tool_2"]},
         },
     )
 
@@ -545,7 +545,7 @@ def test_the_judge_inputs_reach_the_prompt_the_model_sees() -> None:
         "agent_role": "host_pentest",
         "worker_kind": "host_pentest",
         "phase": "host_evidence_judge",
-        "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_tool_1"]},
+        "metadata": {"target_phase": "host_evidence_judge", "input_evidence_refs": ["ev_tool_1"]},
     }
     messages, dynamic = _initial_messages_parts(envelope=envelope, task=task)
     rendered = json.dumps([*messages, *dynamic], ensure_ascii=False)
@@ -583,7 +583,7 @@ def test_the_judge_is_asked_for_the_shape_and_the_sensitivity_basis() -> None:
         "agent_role": "host_pentest",
         "worker_kind": "host_pentest",
         "phase": "host_evidence_judge",
-        "metadata": {"host_stage_node": "host_evidence_judge"},
+        "metadata": {"target_phase": "host_evidence_judge"},
     }
     messages, dynamic = _initial_messages_parts(envelope=envelope, task=task)
     rendered = json.dumps([*messages, *dynamic], ensure_ascii=False)
@@ -666,7 +666,7 @@ def test_a_judge_turn_without_any_judgement_is_deferred() -> None:
         "system_prompt": "worker",
         "context_refs": {},
     }
-    task = {"task_id": "t-judge", "worker_kind": "host_pentest", "metadata": {"host_stage_node": "host_evidence_judge"}}
+    task = {"task_id": "t-judge", "worker_kind": "host_pentest", "metadata": {"target_phase": "host_evidence_judge"}}
     parsed = {
         "status": "completed",
         "summary": "Host Evidence Judge reviewed 13 Host proof ref(s), session_available=True.",
@@ -727,7 +727,7 @@ def test_a_judgement_row_without_a_class_is_re_asked_once() -> None:
     task = {
         "task_id": "t-judge",
         "worker_kind": "host_pentest",
-        "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_1"]},
+        "metadata": {"target_phase": "host_evidence_judge", "input_evidence_refs": ["ev_1"]},
     }
     parsed = {
         "status": "completed",
@@ -788,7 +788,7 @@ def test_a_confirmed_row_without_a_shape_is_re_asked_inside_the_same_run() -> No
     task = {
         "task_id": "t-judge",
         "worker_kind": "host_pentest",
-        "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_1"]},
+        "metadata": {"target_phase": "host_evidence_judge", "input_evidence_refs": ["ev_1"]},
     }
     parsed = {
         "status": "completed",
@@ -949,7 +949,7 @@ def _normalize_row(row: dict) -> dict:
         task={
             "task_id": "t-judge",
             "worker_kind": "host_pentest",
-            "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_1"]},
+            "metadata": {"target_phase": "host_evidence_judge", "input_evidence_refs": ["ev_1"]},
         },
     )
 

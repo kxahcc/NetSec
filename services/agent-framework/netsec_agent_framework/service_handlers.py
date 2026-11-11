@@ -182,7 +182,6 @@ def build_runtime_service_call(
         graph_node_id=str(
             metadata.get("graph_node_id")
             or metadata.get("target_phase")
-            or metadata.get("host_stage_node")
             or ""
         ),
         netsec_service=str(metadata.get("netsec_service") or ""),

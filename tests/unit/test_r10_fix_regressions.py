@@ -158,5 +158,5 @@ def _blocked_task() -> dict:
         "blockers": [
             "{'action': 're_dispatch_channel_validation', 'requires': 'tool_execution_enabled'}"
         ],
-        "metadata": {"source": "agent_spawn", "spawn_reason": "coverage_fanout"},
+        "metadata": {"source": "agent_spawn", "spawn_reason": "model_delegation"},
     }

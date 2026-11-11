@@ -25,7 +25,7 @@ from agent.core.tool_call import (
     tool_call_arguments,
     tool_call_function_name,
 )
-from agent.core.tool_registry import LEGACY_TOOL_ID_ALIASES, ToolRegistry
+from agent.core.tool_registry import ToolRegistry
 from agent.llm.base import LLMProvider, LLMStreamChunk
 from agent.llm.factory import build_provider
 from agent.integrations.mcp import (
@@ -161,7 +161,7 @@ __all__ = [
     '_fold_chain_history',
     '_fold_tool_message',
     '_generic_target_from_context',
-    '_host_stage_turn_cap',
+    '_target_phase_turn_cap',
     '_initial_messages',
     '_initial_messages_parts',
     '_initial_messages_parts_with_trim',
@@ -4032,20 +4032,19 @@ def _initial_messages_parts_with_trim(
                 ),
             }
         )
-    # Stage 1 attaches the same payload as ``stage_guidance``; the Host run agent
-    # receives it as ``host_stage_guidance``.  One reader, so the guidance is
-    # rendered once no matter which stage asked for it.
-    host_stage_guidance = task_metadata.get("stage_guidance") or task_metadata.get("host_stage_guidance")
-    if isinstance(host_stage_guidance, dict):
-        feedback = str(host_stage_guidance.get("feedback") or "").strip()
-        workbench = host_stage_guidance.get("workbench")
+    # Both stages attach the same payload under ``stage_guidance``. One reader,
+    # so guidance is rendered once no matter which stage asked for it.
+    stage_guidance = task_metadata.get("stage_guidance")
+    if isinstance(stage_guidance, dict):
+        feedback = str(stage_guidance.get("feedback") or "").strip()
+        workbench = stage_guidance.get("workbench")
         if feedback or isinstance(workbench, dict):
             guidance_lines = []
             if feedback:
                 guidance_lines.append(feedback)
             # the six-item situation digest, built once from the recorded
             # events and delivered to every turn through this same reader.
-            digest = host_stage_guidance.get("status_digest")
+            digest = stage_guidance.get("status_digest")
             if isinstance(digest, dict) and digest:
                 import json as _json
 
@@ -5306,12 +5305,10 @@ def _l3_coverage_problems(
         if semantic_channel in seen_semantic_channels:
             continue
         seen_semantic_channels.add(semantic_channel)
-        legacy_composite = f"{fid}|{category}" if fid and category else ""
         identity_values = {
             value
             for value in (
                 channel_id,
-                legacy_composite,
                 fid if finding_id_counts.get(fid, 0) == 1 else "",
                 title if not channel_id else "",
                 url if not channel_id else "",
@@ -5460,7 +5457,7 @@ def _proof_depth_contract_problem(row: Mapping[str, Any]) -> str:
         "required_proof_depth" not in row
         and "proof_depth_requirements" not in row
     ):
-        # Safe compatibility default: bounded validation is terminal.  It can
+        # Contract default: bounded validation is terminal.  It can
         # never silently opt a channel into exploit/control/impact stages.
         return ""
     raw = row.get("required_proof_depth", row.get("proof_depth_requirements"))
@@ -8983,16 +8980,13 @@ def _coverage_gaps_from_task(task: dict[str, Any]) -> dict[str, Any]:
     """
 
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    for key in ("stage_guidance", "host_stage_guidance"):
-        guidance = metadata.get(key)
-        if not isinstance(guidance, dict):
-            continue
+    guidance = metadata.get("stage_guidance")
+    if isinstance(guidance, dict):
         workbench = guidance.get("workbench")
-        if not isinstance(workbench, dict):
-            continue
-        gaps = workbench.get("coverage_gaps")
-        if isinstance(gaps, dict):
-            return gaps
+        if isinstance(workbench, dict):
+            gaps = workbench.get("coverage_gaps")
+            if isinstance(gaps, dict):
+                return gaps
     return {}
 
 
@@ -10628,8 +10622,8 @@ def _bounded_stage1_turn_cap(worker_kind: str, default_cap: int) -> int:
     if worker_kind in _BOUNDED_STAGE1_WORKER_KINDS:
         return min(default_cap, 10)
     return default_cap
-def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
-    """Per-node turn caps for Host Stage workers.
+def _target_phase_turn_cap(target_phase: str, default_cap: int) -> int:
+    """Per-phase turn caps for the persistent Host target workers.
 
     Coordination/synthesis nodes (channel review, hypothesis generation,
     evidence judge) should finish in a handful of turns instead of running
@@ -10668,7 +10662,7 @@ def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
         "l4_control_validation": 20,
         "l5_impact_validation": 20,
     }
-    return min(default_cap, caps.get(host_stage_node, default_cap))
+    return min(default_cap, caps.get(target_phase, default_cap))
 def _bounded_text(value: Any, limit: int) -> str:
     text = str(value or "").strip()
     if len(text) <= limit:
@@ -11129,28 +11123,10 @@ def _requested_command_preview(tool_id: str, arguments: dict[str, Any]) -> list[
         preview.append(f"{key}={_bounded_text(rendered, 180)}")
     return preview
 def _tool_id_lookup_candidates(requested: str) -> tuple[str, ...]:
-    """Return the id forms to try when matching a model-requested tool.
-
-    Models sometimes remember v1-era capability names (``v2_amass_passive``)
-    even though the current catalog only exposes registry-backed ids. Normalize
-    the request so tool_detail/tool_search resolve those legacy names instead of
-    returning "not found".
-    """
+    """Return the exact requested id; retired aliases never auto-resolve."""
 
     lowered = str(requested or "").strip().lower()
-    candidates = [lowered]
-    if lowered.startswith("v2_") and len(lowered) > 3:
-        candidates.append(lowered[3:])
-    alias = LEGACY_TOOL_ID_ALIASES.get(lowered)
-    if alias:
-        candidates.append(alias)
-    if lowered.startswith("legacy_") and len(lowered) > 7:
-        candidates.append(lowered[7:])
-    unique: list[str] = []
-    for item in candidates:
-        if item and item not in unique:
-            unique.append(item)
-    return tuple(unique)
+    return (lowered,) if lowered else ()
 def _reflection_directive_message(envelope: dict[str, Any], failed_calls: list[dict[str, Any]]) -> dict[str, Any]:
     failures = [
         {
@@ -11176,14 +11152,14 @@ def _reflection_directive_message(envelope: dict[str, Any], failed_calls: list[d
                         "请根据失败 Observation 调整策略。不要无变化地重复同一工具和参数；应修改参数、换用其他工具、缩小目标，或明确返回阻塞原因。"
                         "优先使用本地已注册且授权范围内的工具：被动资产发现用 subfinder_passive / amass_passive，HTTP 指纹用 httpx_probe；"
                         "不要调用第三方 OSINT 网页接口（如 crt.sh、dnsdumpster、hackertarget、securitytrails 等），它们会被策略拦截。"
-                        "旧版 v2_* 工具名会自动映射到当前注册工具。下一步回复中只需给出可审计的调整摘要，不要输出隐藏推理过程。"
+                        "未知工具名不会自动映射；请用 tool_search/tool_detail 获取当前注册工具。下一步回复中只需给出可审计的调整摘要，不要输出隐藏推理过程。"
                     ),
                     (
                         "Reflect on the failed observations and change strategy. Do not repeat an identical tool call without a material reason; "
                         "change parameters, choose another tool, narrow the target, or return a concrete blocker. Prefer local registered tools "
                         "inside the approved scope: subfinder_passive / amass_passive for passive asset discovery and httpx_probe for HTTP "
-                        "fingerprinting; third-party OSINT web APIs are blocked by scope policy. Legacy v2_* tool ids auto-resolve to current "
-                        "registry tools. Report only an auditable adjustment summary, never hidden chain-of-thought."
+                        "fingerprinting; third-party OSINT web APIs are blocked by scope policy. Retired tool ids never auto-resolve: "
+                        "use tool_search/tool_detail for current registry ids. Report only an auditable adjustment summary, never hidden chain-of-thought."
                     ),
                 ),
             },
@@ -11215,12 +11191,6 @@ def _recovery_hints_for_failed_calls(failed_calls: list[dict[str, Any]]) -> list
         hints.append(
             "The failed HTTP/OSINT tool has local registered equivalents inside scope: httpx_probe for probing, "
             "subfinder_passive/amass_passive for passive discovery. Do not retry the same external URL set."
-        )
-
-    if any(tool_id.startswith(("v2_", "legacy_")) for tool_id in tool_ids):
-        hints.append(
-            "Legacy v2_*/legacy_* tool names now auto-resolve to current registry ids (for example v2_amass_passive -> amass_passive). "
-            "If a tool still reports unknown, run tool_search with plain keywords (e.g. 'amass passive') and use the returned id."
         )
 
     if "dependency_missing" in categories or "capability_not_implemented" in categories:

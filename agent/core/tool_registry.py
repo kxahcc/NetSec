@@ -21,34 +21,6 @@ def is_internal_binary(binary: str | None) -> bool:
 
 TOOL_REGISTRY_SCHEMA_VERSION = "netsec.tool_registry/2"
 VALID_RISK_LEVELS = {"low", "medium", "high", "critical"}
-LEGACY_TOOL_ID_ALIASES: dict[str, str] = {
-    # v1-era capability ids that were advertised without an executor and are
-    # still remembered by some models. Each maps to the current registry id.
-    "v2_amass_passive": "amass_passive",
-    "v2_subfinder": "subfinder_passive",
-    "v2_httpx": "httpx_probe",
-    "v2_httpx_probe": "httpx_probe",
-    "v2_nmap_scan": "nmap_scan",
-    "v2_nmap_service_scan": "nmap_service_scan",
-    "v2_whatweb": "whatweb_fingerprint",
-    "v2_curl": "curl_http_probe",
-    "v2_curl_http_probe": "curl_http_probe",
-    "v2_ffuf": "ffuf_content_discovery",
-    "v2_gobuster": "gobuster_content_discovery",
-    "v2_nikto": "nikto_web_scan",
-    "v2_rustscan": "rustscan_fast_ports",
-    "v2_masscan": "masscan_fast_ports",
-    "v2_nuclei": "nuclei_fingerprint",
-    "v2_sqlmap": "sqlmap_safe_probe",
-    "v2_wpscan": "wpscan_fingerprint",
-    "v2_metasploit": "metasploit_check",
-    "v2_target_shell": "target_shell_command",
-    "v2_local_shell": "local_shell_command",
-    "v2_kali_bash": "kali_bash_exec",
-    "v2_resource_read": "resource_read",
-    "v2_tool_search": "tool_search",
-    "v2_tool_detail": "tool_detail",
-}
 ENUM_ARGUMENT_VALUES: dict[str, tuple[str, ...]] = {
     "enum_check_run": ("check", "run"),
     "enum_dir_dns_vhost": ("dir", "dns", "vhost"),
@@ -466,33 +438,14 @@ class ToolRegistry:
         return tool_id in self._tools
 
     def resolve(self, tool_id: str) -> str:
-        """Return the canonical registered id for a possibly legacy model name.
+        """Normalize case without resolving retired tool names.
 
-        The v1-era capability catalog exposed ids such as ``v2_amass_passive``
-        that had no executor. Models that remember those names now cause
-        tool_detail/tool_call failures. Resolution first consults the explicit
-        alias table, then falls back to stripping a ``v2_`` prefix, so legacy
-        names transparently map onto the current Tool Runtime registry while
-        unknown ids are left untouched for the normal error path.
+        Silent aliases could invoke a different capability than the model named.
+        Unknown ids stay unknown so tool_search/tool_detail can return an
+        auditable correction against the current registry catalog.
         """
 
-        normalized = str(tool_id or "").strip().lower()
-        if not normalized:
-            return str(tool_id or "")
-        if normalized in self._tools:
-            return normalized
-        alias = LEGACY_TOOL_ID_ALIASES.get(normalized)
-        if alias and alias in self._tools:
-            return alias
-        if normalized.startswith("v2_"):
-            stripped = normalized[3:]
-            if stripped in self._tools:
-                return stripped
-        if normalized.startswith("legacy_"):
-            stripped = normalized[7:]
-            if stripped in self._tools:
-                return stripped
-        return normalized
+        return str(tool_id or "").strip().lower()
 
     def register(self, tool: ToolSpec, *, replace: bool = False) -> None:
         if tool.id in self._tools and not replace:

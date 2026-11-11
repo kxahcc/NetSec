@@ -234,7 +234,6 @@ export const LEGACY_NEXT_ACTION_SENTENCE_KEYS: Record<string, string> = {
   "use these fingerprints to bias knowledge/skill retrieval and let the llm choose safe web validation or stage 2 handoff strategy within the approved target boundary.": "task.next.useFingerprintsForRetrieval",
   "validate hypotheses safely before selecting poc, metasploit module or helper strategy.": "task.next.validateHypothesesBeforeStrategy",
   "wait for active leases to report or expire before increasing concurrency.": "task.next.waitForLeasesBeforeConcurrency",
-  "wait for all coverage-fanout subagents to report verdicts before continuing this host node.": "task.next.waitForSubagentVerdicts",
   "wait for the current agent worker node to report its structured tool result, then resume the host graph from this checkpoint.": "task.next.waitForWorkerResultThenResume",
   "work obligation": "task.next.workSelectedObligation",
 };

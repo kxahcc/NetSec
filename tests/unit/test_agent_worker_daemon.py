@@ -505,7 +505,11 @@ def test_daemon_watchdog_releases_overdue_run_agent_lease() -> None:
                             "task_id": "run-agent-1",
                             "host_run_id": "host-run-1",
                             "status": "running",
-                            "metadata": {"host_stage_run_agent": True},
+                            "metadata": {
+                                "target_agent_task": True,
+                                "host_target_loop": True,
+                                "target_phase": "prove",
+                            },
                             "lease": {"lease_id": "lease-1", "status": "active"},
                         }
                     ]
@@ -592,61 +596,6 @@ def test_contract_retry_evidence_missing_allows_tools_but_shape_failure_stays_re
     assert "channel_verdicts_missing" in evidence_missing["missing_contract_hint"]
 
 
-def test_contract_retry_caps_coverage_fanout_to_one_retry() -> None:
-    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
-
-    cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
-    fanout = _contract_retry_plan(
-        {
-            "status": "deferred",
-            "summary": "channel verdict missing",
-            "failure_attribution": {
-                "category": "structured_output_invalid",
-                "blockers": ("channel_verdicts_missing",),
-            },
-            "repair_actions": ("emit_channel_verdicts",),
-        },
-        {"source": "coverage_fanout", "contract_failure_count": 1},
-        envelope={"node_id": "command_primitive_verification", "response_language": "en-US", "node_phase": "command_primitive_verification"},
-        turn_index=3,
-        config=cfg,
-    )
-    assert fanout is None
-
-    spawned_fanout = _contract_retry_plan(
-        {
-            "status": "deferred",
-            "failure_attribution": {
-                "category": "structured_output_invalid",
-                "blockers": ("channel_verdicts_missing",),
-            },
-        },
-        {"spawn_reason": "coverage_fanout", "contract_failure_count": 1},
-        envelope={"node_id": "l3_safe_validation", "response_language": "en-US"},
-        turn_index=3,
-        config=cfg,
-    )
-    assert spawned_fanout is None
-
-    shape_failure = _contract_retry_plan(
-        {
-            "status": "deferred",
-            "summary": "json shape invalid",
-            "failure_attribution": {
-                "category": "structured_output_invalid",
-                "blockers": ("json_object_shape_invalid",),
-            },
-            "repair_actions": ("emit_compact_json_object",),
-        },
-        {},
-        envelope={"node_id": "web_access_validation", "response_language": "en-US", "node_phase": "web_access_validation"},
-        turn_index=3,
-        config=cfg,
-    )
-    assert shape_failure is not None
-    assert shape_failure["repair_only"] is True
-
-
 def test_safe_validation_retry_without_evidence_can_run_tools() -> None:
     from netsec_control_plane.agent_worker_runner import _contract_retry_plan
 
@@ -688,19 +637,6 @@ def test_safe_validation_retry_without_evidence_can_run_tools() -> None:
     )
     assert shape_failure is not None
     assert shape_failure["repair_only"] is True
-
-
-def test_coverage_fanout_metadata_and_turn_cap_are_bounded() -> None:
-    from netsec_control_plane.agent_worker_runner import (
-        _coverage_fanout_turn_cap,
-        _is_coverage_fanout_task,
-    )
-
-    assert _is_coverage_fanout_task({"source": "coverage_fanout"})
-    assert _is_coverage_fanout_task({"spawn_reason": "coverage_fanout"})
-    assert not _is_coverage_fanout_task({"source": "agent_spawn"})
-    assert _coverage_fanout_turn_cap(20) == 6
-    assert _coverage_fanout_turn_cap(3) == 3
 
 
 def test_direct_model_tools_do_not_shadow_builtin_harness_tools() -> None:
@@ -914,7 +850,7 @@ def test_embedded_worker_does_not_continue_a_retired_host_stage_graph() -> None:
                         "task_id": "host-task",
                         "host_run_id": "host-run",
                         "status": "completed",
-                        "metadata": {"host_stage_node": "host_context_bootstrap"},
+                        "metadata": {"target_phase": "host_context_bootstrap"},
                     }
                 ]
             }
@@ -982,7 +918,7 @@ def test_retired_host_graph_continuation_makes_no_http_call() -> None:
                         "task_id": "host-task",
                         "host_run_id": "host-run",
                         "status": "completed",
-                        "metadata": {"host_stage_node": "host_context_bootstrap"},
+                        "metadata": {"target_phase": "host_context_bootstrap"},
                     }
                 ]
             }
@@ -1019,7 +955,7 @@ def test_host_graph_continuation_timeout_does_not_abort_engagement_poll() -> Non
                         "task_id": "host-task",
                         "host_run_id": "host-run",
                         "status": "completed",
-                        "metadata": {"host_stage_node": "host_context_bootstrap"},
+                        "metadata": {"target_phase": "host_context_bootstrap"},
                     }
                 ]
             }

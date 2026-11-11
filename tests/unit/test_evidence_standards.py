@@ -71,7 +71,7 @@ def _judged(judgement: dict, *, channel_class: str = "", ref: str = "ev_tool_1")
                 },
             ),
             _Event(
-                "agent_runtime.host_stage_tool_loop_progress",
+                "agent_runtime.worker_reported",
                 {
                     "task_id": "task-1",
                     "evidence_judgements": [{"channel_id": "wo-1", "evidence_ref": ref, **judgement}],

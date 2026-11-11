@@ -45,7 +45,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   // The runtime board closes rows the run never reached; this is the code the
   // sweep writes, and it had no phrase, so the console printed the raw token.
   superseded_before_execution: "task.next.supersededBeforeExecution",
-  awaiting_worker_pool_driver: "task.next.awaitingWorkerPool",
   worker_pool_driver_blocked: "task.next.workerPoolDriverBlocked",
   // The framework bridge's own worker lanes (ledger C.150 domain D1).
   correlate_attack_paths: "task.next.correlateAttackPaths",
@@ -53,14 +52,12 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   judge_evidence_levels: "task.next.judgeEvidenceLevels",
   draft_skill_for_review: "task.next.draftSkillForReview",
   // What a Host node's execution handler asks for when it downgrades coverage (ledger C.150, D1).
-  run_owed_validation_node: "task.next.runOwedValidationNode",
   platform_auto_retry: "task.next.platformAutoRetry",
   retry_after_transient_model_error: "task.next.retryAfterTransientModelError",
   resume_after_provider_recovery: "task.next.resumeAfterProviderRecovery",
   retry_after_tool_registry_repair: "task.next.retryAfterToolRegistryRepair",
   repair_model_provider_configuration: "task.next.repairModelProviderConfiguration",
   repair_worker_contract_or_target_binding: "task.next.repairWorkerContractOrTargetBinding",
-  retry_subagent_result_delivery: "task.next.retrySubagentResultDelivery",
   emit_work_order_or_no_surface_for_every_core_class: "task.next.emitWorkOrderOrNoSurfaceForEveryCoreClass",
   emit_one_work_order_per_handed_off_channel: "task.next.emitOneWorkOrderPerHandedOffChannel",
   copy_hypothesis_contract_into_every_work_order: "task.next.copyHypothesisContractIntoEveryWorkOrder",
@@ -97,7 +94,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   materialize_plan_and_tick: "task.next.materializePlanAndTick",
   // A code whose detail is a contract field name: the phrase deliberately has no {value1}, so
   // the field name never reaches the screen (ledger C.150, domain D1).
-  run_host_worker_and_emit: "task.next.runHostWorkerAndEmit",
   paused_tasks_waiting_for_driver: "task.next.pausedTasksWaitingForDriver",
   // A task branched off another one (fork / retry / resume), by branch mode.
   forked_from_source_task: "task.next.forkedFromSourceTask",
@@ -121,11 +117,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   run_web_surface_before_fingerprint: "task.next.runWebSurfaceBeforeFingerprint",
   use_fingerprints_for_retrieval: "task.next.useFingerprintsForRetrieval",
   repair_web_tool_failures: "task.next.repairWebToolFailures",
-  inspect_projection_before_report_recovery: "task.next.inspectProjectionBeforeReportRecovery",
-  bind_or_drop_model_channel: "task.next.bindOrDropModelChannel",
-  give_every_channel_a_verdict: "task.next.giveEveryChannelAVerdict",
-  produce_attack_channels: "task.next.produceAttackChannels",
-  resolve_channels_before_finalize: "task.next.resolveChannelsBeforeFinalize",
   superseded_by_newer_asm_generation: "task.next.supersededByNewerAsmGeneration",
   run_skill_reviewer: "task.next.runSkillReviewer",
   gate_timed_out_alternative_needed: "task.next.gateTimedOutAlternativeNeeded",
@@ -140,8 +131,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   await_operator_decision: "task.next.awaitOperatorDecision",
   use_agent_worker_or_diagnostics: "task.next.useAgentWorkerOrDiagnostics",
   run_reflection_for_hypotheses: "task.next.runReflectionForHypotheses",
-  run_l3_bounded_validation: "task.next.runL3BoundedValidation",
-  bind_exact_evidence_for_rejudge: "task.next.bindExactEvidenceForRejudge",
   bind_candidate_url_and_context: "task.next.bindCandidateUrlAndContext",
   emit_missing_channel_verdicts: "task.next.emitMissingChannelVerdicts",
   emit_l3_verdict_for_every_channel: "task.next.emitL3VerdictForEveryChannel",
@@ -151,10 +140,6 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   rewrite_proof_refs_with_bindings: "task.next.rewriteProofRefsWithBindings",
   enumerate_authenticated_surface: "task.next.enumerateAuthenticatedSurface",
   direct_report_writer_running: "task.next.directReportWriterRunning",
-  reflect_for_poc_strategy: "task.next.reflectForPocStrategy",
-  continue_loop_after_target_evidence: "task.next.continueLoopAfterTargetEvidence",
-  repair_with_judge_feedback: "task.next.repairWithJudgeFeedback",
-  reflect_on_blocker_or_resume_plan: "task.next.reflectOnBlockerOrResumePlan",
   enable_worker_pool: "task.next.enableWorkerPool",
   resume_pool_after_blockers: "task.next.resumePoolAfterBlockers",
   tick_pool_to_reap_leases: "task.next.tickPoolToReapLeases",

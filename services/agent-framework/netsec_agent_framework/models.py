@@ -17,7 +17,6 @@ AgentGraphNodeKind = Literal[
     "human_gate",
     "web_asset_worker",
     "host_pentest_worker",
-    "host_stage_worker",
     "knowledge_worker",
     "skill_worker",
     "evidence_worker",

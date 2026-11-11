@@ -15,7 +15,6 @@ from netsec_control_plane.subagent_profiles import (  # noqa: E402
     SubagentProfileRegistry,
     apply_profile_to_spawn,
 )
-from netsec_control_plane.route_engagements_hosts import _category_fanout_profile  # noqa: E402
 
 
 def test_profile_registry_loads_bundled_profiles() -> None:
@@ -64,16 +63,6 @@ def test_profiles_reference_registered_or_bootstrap_tools() -> None:
         if tool_id not in allowed
     }
     assert not missing, f"subagent profiles reference missing tools: {sorted(missing)}"
-
-
-def test_category_fanout_selects_dedicated_validators() -> None:
-    assert _category_fanout_profile("sqli") == "sql_injection_validator"
-    assert _category_fanout_profile("xss") == "xss_validator"
-    assert _category_fanout_profile("command_injection") == "command_injection_validator"
-    assert _category_fanout_profile("file_upload") == "file_upload_validator"
-    assert _category_fanout_profile("path_traversal") == "path_traversal_validator"
-    assert _category_fanout_profile("csrf") == "csrf_validator"
-    assert _category_fanout_profile("novel-protocol-state-confusion") == "web_validation_generalist"
 
 
 def test_apply_profile_to_spawn_overrides_role_worker_and_objective() -> None:

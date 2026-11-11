@@ -378,7 +378,6 @@ def _index_event_payload(event: AgentEvent, *, index: ResourceReferenceIndex, wo
     for key in (
         "artifact_refs",
         "agent_context_file",
-        "host_stage_context_file",
         "latest_checkpoint",
         "context_file",
         "report_path",
@@ -390,7 +389,7 @@ def _index_event_payload(event: AgentEvent, *, index: ResourceReferenceIndex, wo
         for uri in _strings_from_any(task.get("evidence_refs")):
             _index_uri(uri, index=index, workspace_root=workspace_root)
         metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-        for key in ("agent_context_file", "host_stage_context_file", "artifact_refs"):
+        for key in ("agent_context_file", "artifact_refs"):
             for uri in _strings_from_any(metadata.get(key)):
                 _index_uri(uri, index=index, workspace_root=workspace_root)
 

@@ -94,27 +94,27 @@ def test_provider_tool_schemas_have_one_sdk_conversion_source() -> None:
     assert '"parameters": schema' not in host_adapters
 
 
-def test_category_fanout_plan_is_not_auto_dispatched() -> None:
-    calls: list[str] = []
-    for path in (ROOT / "services").rglob("*.py"):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-        except SyntaxError:
-            continue
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            function = node.func
-            name = (
-                function.id
-                if isinstance(function, ast.Name)
-                else function.attr if isinstance(function, ast.Attribute) else ""
-            )
-            if name == "spawn_subagent_fanout":
-                calls.append(str(path.relative_to(ROOT)))
-                break
+def test_category_fanout_runtime_is_physically_retired() -> None:
+    assert not (
+        ROOT / "services" / "api" / "netsec_control_plane" / "subagent_parallel.py"
+    ).exists()
+    host_routes = _source(
+        "services/api/netsec_control_plane/route_engagements_hosts.py"
+    )
+    app = _source("services/api/netsec_control_plane/app.py")
+    config = _source("configs/runtime.defaults.yaml")
+    assert "subagent-fanout:plan" not in host_routes
+    assert "SubagentFanoutPolicy" not in app
+    assert "subagent_fanout_" not in config
 
-    assert calls == []
+
+def test_retired_tool_ids_never_silently_resolve() -> None:
+    registry = _source("agent/core/tool_registry.py")
+    helpers = _source("services/api/netsec_control_plane/runner_helpers.py")
+    assert "LEGACY_TOOL_ID_ALIASES" not in registry
+    assert "LEGACY_TOOL_ID_ALIASES" not in helpers
+    assert 'stripped = normalized[3:]' not in registry
+    assert "auto-resolve to current" not in helpers
 
 
 def test_platform_does_not_promote_tool_output_into_vulnerability_hypotheses() -> None:
@@ -172,6 +172,58 @@ def test_proof_tail_reads_canonical_judge_evidence_not_a_retired_promotion_key()
     assert "def _latest_accepted_evidence_turn(" in host_loop
     assert 'row["evidence_turn_index"] = update.turn_index' in host_loop
     assert 'state.budget["proof_tail_baseline_evidence_turn"]' in host_loop
+
+
+def test_host_runtime_reads_only_the_target_task_contract() -> None:
+    runner = _source("services/api/netsec_control_plane/agent_worker_runner.py")
+    daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
+    app = _source("services/api/netsec_control_plane/app.py")
+
+    assert 'metadata.get("host_stage_node")' not in runner
+    assert 'task_metadata.get("host_stage_node")' not in runner
+    assert 'metadata.get("host_stage_run_agent")' not in runner
+    assert "persisted_tool_loop_host_stage_node" not in runner
+    assert "_host_stage_turn_cap(" not in runner
+    assert "_target_phase_turn_cap(" in runner
+    assert 'metadata.get("host_stage_run_agent")' not in daemon
+    assert "def _host_stage_progress_from_tool_loop_turn(" not in app
+    assert "def _append_host_stage_tool_loop_progress_event(" not in app
+    assert "def _host_stage_guidance(" not in app
+    assert "def _target_tool_loop_worker_report_projection(" in app
+    assert "def _derive_host_checkpoint_refs_from_progress(" not in app
+    assert "def _derive_host_resume_plan_refs_from_progress(" not in app
+    assert "def _derive_host_failure_attribution_refs_from_progress(" not in app
+    assert 'getattr(recovery.session_index, "source_checkpoint_path"' not in _source(
+        "services/api/netsec_control_plane/app_helpers.py"
+    )
+
+
+def test_host_context_and_output_contracts_use_the_target_session_only() -> None:
+    context = _source("agent/core/v2_context.py")
+    service_handlers = _source(
+        "services/agent-framework/netsec_agent_framework/service_handlers.py"
+    )
+    execution = _source(
+        "services/agent-framework/netsec_agent_framework/agent_execution.py"
+    )
+    framework_models = _source(
+        "services/agent-framework/netsec_agent_framework/models.py"
+    )
+    app = _source("services/api/netsec_control_plane/app.py")
+
+    assert "host_stage_framework" not in context
+    assert "_host_target_framework_summary(" in context
+    assert "host_target_framework" in context
+    assert 'metadata.get("host_stage_node")' not in service_handlers
+    assert 'key="host_stage_progress"' not in execution
+    assert '"host_stage_worker"' not in framework_models
+    assert "def _dispatch_host_stage_worker(" not in app
+    assert "def _dispatch_host_target_coordinator(" in app
+    assert "def _host_run_completion_outcome(" not in app
+    assert "def _next_agent_tool_loop_turn_index(" not in app
+    daemon = _source("services/api/netsec_control_plane/agent_worker_daemon.py")
+    assert "def _retry_chain_rows(" not in daemon
+    assert "def _engagement_is_autonomous_mode(" not in daemon
 
 
 def test_worker_pool_http_retry_uses_tenacity() -> None:

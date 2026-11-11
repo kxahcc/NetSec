@@ -117,7 +117,7 @@ def test_cold_projection_rebuilds_from_full_events_beyond_600_window() -> None:
             priority=92,
             actor_id="agent_worker",
             metadata={
-                "host_stage_run_agent": True,
+                "target_agent_task": True,
                 "execution_owner": "agent_worker",
                 "source": "agent_framework_service_handler",
             },
@@ -143,7 +143,7 @@ def test_cold_projection_rebuilds_from_full_events_beyond_600_window() -> None:
     run_agents = [
         task
         for task in tasks
-        if (task.get("metadata") or {}).get("host_stage_run_agent") is True
+        if (task.get("metadata") or {}).get("target_agent_task") is True
     ]
     assert len(run_agents) == 1, [t.get("task_id") for t in tasks if t.get("metadata", {}).get("execution_owner") == "agent_worker"]
     assert run_agents[0]["task_id"] == run_agent.task_id

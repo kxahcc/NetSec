@@ -27,7 +27,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
 def _contract(node_id: str, worker_kind: str = "host_pentest") -> dict:
     return _node_output_contract(
         envelope={"agent_role": worker_kind, "node_id": node_id},
-        task={"task_id": "t", "worker_kind": worker_kind, "metadata": {"host_stage_node": node_id}},
+        task={"task_id": "t", "worker_kind": worker_kind, "metadata": {"target_phase": node_id}},
     )
 
 
@@ -80,7 +80,7 @@ def _normalized(parsed: dict) -> dict:
         task={
             "task_id": "t-self",
             "worker_kind": "host_pentest",
-            "metadata": {"host_stage_node": "l4_control_validation"},
+            "metadata": {"target_phase": "l4_control_validation"},
         },
     )
 

@@ -420,7 +420,6 @@ def _event_phase(event: AgentEvent) -> str:
         or payload.get("current_node")
         or payload.get("phase")
         or metadata.get("target_phase")
-        or metadata.get("host_stage_node")
         or metadata.get("node_phase")
         or ""
     )

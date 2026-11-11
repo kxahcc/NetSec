@@ -2564,10 +2564,6 @@ def _reconcile_run_agent_usage_from_tool_loop_events(
         task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
         persistent_run_agent = bool(
             is_target_agent_task(task)
-            # Historical read model only: retired Host-stage tasks still need
-            # their recorded usage projected.  Execution ownership remains
-            # fail-closed elsewhere.
-            or task_metadata.get("host_stage_run_agent")
             or task_metadata.get("asm_depth_run_agent")
             or str(task_metadata.get("source") or "").strip().lower()
             == "agent_framework_service_handler"
@@ -2652,7 +2648,7 @@ def _apply_task_runtime_events(
             requested_status = str(update.get("status") or "")
             authoritative_rearm = (
                 str(event.payload.get("authority") or "")
-                in {"control_plane_host_stage_sync", "host_target_loop_materializer"}
+                == "host_target_loop_materializer"
                 and is_target_agent_task(current)
             )
             status = (

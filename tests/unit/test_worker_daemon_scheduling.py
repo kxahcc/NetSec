@@ -267,13 +267,15 @@ def test_running_host_subgraph_suppresses_global_graph_kickoff():
     assert not any("agent-framework/graph:run" in path for path in client.posts)
 
 
-def _task(*, status="ready", worker_kind="host_pentest", run_id="", node=None, source="host_stage_langgraph_materializer", owner="agent_worker"):
+def _task(*, status="ready", worker_kind="host_pentest", run_id="", node=None, source="host_target_loop_bootstrap", owner="agent_worker"):
     metadata = {
         "source": source,
         "execution_owner": owner,
     }
     if node:
-        metadata["host_stage_node"] = node
+        metadata["target_phase"] = node
+    if run_id and source != "derived_projection":
+        metadata.update({"target_agent_task": True, "host_target_loop": True})
     return {
         "task_id": f"task-{worker_kind}-{run_id}-{node or ''}",
         "status": status,
@@ -381,7 +383,7 @@ def test_host_handoff_wins_over_full_lane_pool() -> None:
 
 def test_ready_run_agent_creates_host_run_demand() -> None:
     task = _task(run_id="A", node="poc_strategy_selection")
-    task["metadata"]["host_stage_run_agent"] = True
+    task["metadata"]["target_agent_task"] = True
     specs = plan_worker_submissions(tasks=(task,), active_run_ids=set(), active_lane_count=0, max_parallel=4)
     assert [s.kind for s in specs] == ["run"]
     assert specs[0].host_run_id == "A"

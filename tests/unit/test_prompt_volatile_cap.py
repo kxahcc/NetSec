@@ -48,7 +48,7 @@ def test_the_cache_prefix_is_byte_invariant_across_nodes_and_guidance() -> None:
             "worker_kind": "web_surface",
             "task_id": "task.web.surface.eng-invariance",
             "agent_role": "web_asset_intelligence",
-            "metadata": {"host_stage_guidance": guidance} if guidance else {},
+            "metadata": {"stage_guidance": guidance} if guidance else {},
         }
         return _initial_messages(envelope=envelope, task=task)
 
@@ -128,7 +128,7 @@ def test_stage1_stage_guidance_reaches_the_prompt() -> None:
         task={
             "worker_kind": "host_pentest",
             "task_id": "host_stage.run.run_agent",
-            "metadata": {"host_stage_guidance": {"feedback": "", "workbench": {"coverage_gaps": gaps}}},
+            "metadata": {"stage_guidance": {"feedback": "", "workbench": {"coverage_gaps": gaps}}},
         },
     )
     assert "applicability_records" in _guidance_text(host_messages)
@@ -175,7 +175,7 @@ def test_the_assembled_node_contract_is_never_stubbed() -> None:
         "agent_role": "host_pentest",
         "worker_kind": "host_pentest",
         "phase": "host_evidence_judge",
-        "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_tool_1"]},
+        "metadata": {"target_phase": "host_evidence_judge", "input_evidence_refs": ["ev_tool_1"]},
     }
     _messages, dynamic = _initial_messages_parts(envelope=envelope, task=task)
     payloads = [json.loads(message["content"]) for message in dynamic]
