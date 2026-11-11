@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import os
 from collections.abc import Iterator
 from typing import Any
 
@@ -173,9 +174,27 @@ class LangGraphExecutionCore:
 class LangGraphExecutionCoreRegistry:
     """Process-local registry of single-owner execution cores by run id."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_cores: int | None = None) -> None:
         self._cores: dict[str, LangGraphExecutionCore] = {}
         self._lock = threading.RLock()
+        configured = (
+            max_cores
+            if max_cores is not None
+            else int(os.getenv("NETSEC_EXECUTION_CORE_RETENTION", "64"))
+        )
+        self._max_cores = max(1, int(configured))
+
+    def _prune_locked(self, *, protect_run_id: str) -> None:
+        """Drop inactive completed cores without ever evicting a live owner."""
+
+        if len(self._cores) <= self._max_cores:
+            return
+        for run_id, core in tuple(self._cores.items()):
+            if len(self._cores) <= self._max_cores:
+                break
+            if run_id == protect_run_id or core.active:
+                continue
+            self._cores.pop(run_id, None)
 
     def bind(
         self,
@@ -203,6 +222,7 @@ class LangGraphExecutionCoreRegistry:
                     cancellation=cancellation,
                 )
                 self._cores[run_id] = core
+                self._prune_locked(protect_run_id=run_id)
                 return core
             if core.active:
                 raise ExecutionCoreAlreadyActiveError(
@@ -212,6 +232,9 @@ class LangGraphExecutionCoreRegistry:
                 raise ExecutionCancelledError(core.cancellation.reason)
             core.graph = graph
             core.cancellation = cancellation or ExecutionCancellation()
+            self._cores.pop(run_id, None)
+            self._cores[run_id] = core
+            self._prune_locked(protect_run_id=run_id)
             return core
 
     def status(self, run_id: str) -> dict[str, Any] | None:

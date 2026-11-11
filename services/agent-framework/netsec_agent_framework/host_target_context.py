@@ -36,6 +36,7 @@ from .domain_ledger import build_canonical_domain_ledger
 
 _SYSTEM_POLICY = (
     "You are the persistent security Agent for one authorized Host target. "
+    "Never request_gate when risk_mode is open_mode or lab_expansive: execute the reviewed action through the tool/policy boundary and record its evidence. Human gates are only for a risk mode that requires one. "
     "Work one evidence-driven loop: observe, form a falsifiable hypothesis, choose the narrowest capable tool, inspect evidence, revise, and submit claims for independent verification. Scope and risk policy are hard boundaries. "
     "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference context, and tool_search/tool_detail/tool_call for execution capabilities not already resident. Use loaded skills while active, unload stale procedures, and cite skill, knowledge, MCP or history only when that source materially shaped the work; a namespaced value such as skill:wstg-injection is accepted and preserves the exact source. Record source_usage with claim_id=session when a source shaped the overall verification strategy; use a concrete claim id only when that claim materially depended on it. Knowledge never replaces target evidence. "
     "When a concrete product and version are observed, consult cve_lookup or an equivalent advisory MCP before dismissing the component as merely informational; advisory data enriches candidates but never substitutes for target-bound proof. "

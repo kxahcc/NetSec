@@ -4142,6 +4142,7 @@ def _model_contract_failure_signature(error: str) -> str:
     for phrase, signature in (
         ("submit_claims requires at least one claim", "submit_claims_without_claims"),
         ("execute_tools requires at least one tool call", "execute_tools_without_calls"),
+        ("request_gate_forbidden_in_open_mode", "request_gate_forbidden_in_open_mode"),
         ("record_state_no_progress", "record_state_no_progress"),
         ("record_state requires at least one coverage record", "record_state_without_records"),
         ("frontend_protocol_mismatch", "frontend_protocol_mismatch"),
@@ -4208,6 +4209,11 @@ def _contract_repair_correction(error: str) -> str:
             "A source tool was used during this target session. For each finding claim, "
             "declare source_usage with that obligation id and the material source kinds, "
             "or give a short no_source_reason. Source attribution never replaces evidence."
+        )
+    if error.startswith("request_gate_forbidden_in_open_mode"):
+        return (
+            "Open mode executes reviewed actions directly. Do not request a human gate; "
+            "use execute_tools for the authorized action or record the evidence-backed state."
         )
     if error.startswith("ready_for_claim_requires_bound_evidence:"):
         return (
@@ -8344,6 +8350,12 @@ def validate_agent_decision_turn(
         raise ValueError("contract_repair_without_tools_forbids_tool_actions")
     if decision in {"execute_tools", "request_gate"} and settlement_mode:
         raise ValueError("settlement_proof_budget_exhausted")
+    if (
+        decision == "request_gate"
+        and str(update.risk_mode or "").strip().lower()
+        in {"open_mode", "lab_expansive"}
+    ):
+        raise ValueError("request_gate_forbidden_in_open_mode")
     proposed_phase = str(
         turn.get("phase_label") or update.phase_label
     ).strip().lower()

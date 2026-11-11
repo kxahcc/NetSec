@@ -248,6 +248,73 @@ def test_projection_exposes_unresolved_durable_mutation_debt() -> None:
     assert projection.settlement_debt_count == 1
 
 
+def test_projection_counts_are_canonical_findings_evidence_and_uncovered_inputs() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-projection",
+        host_run_id=RUN_ID,
+        target="http://target.test/",
+        target_state={
+            "candidate_surfaces": [
+                {
+                    "target": "http://target.test/item",
+                    "method": "GET",
+                    "parameter": "id",
+                    "claim_class": "sqli",
+                },
+                {
+                    "target": "http://target.test/search",
+                    "method": "GET",
+                    "parameter": "q",
+                    "claim_class": "xss",
+                }
+            ]
+        },
+        evidence_refs=["ev-1"],
+        evidence_index={
+            "ev-1": {
+                "tool_id": "curl_http_probe",
+                "target_binding": {"url": "http://target.test/item?id=1"},
+            }
+        },
+        obligations={
+            "obligation-with-finding": {
+                "status": "accepted",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "target": "http://target.test/item?id=1",
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": ["ev-1"],
+                "report_fields": {
+                    "title": "SQL injection",
+                    "description": "The id parameter is injectable.",
+                },
+            },
+            "obligation-missing-report-fields": {
+                "status": "accepted",
+                "claim_kind": "finding",
+                "claim_class": "xss",
+                "target": "http://target.test/item?id=1",
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": ["ev-1"],
+            },
+        },
+    )
+
+    projection = build_host_target_session_projection(
+        "eng-projection",
+        _host_run(),
+        _events(),
+        target_loop_state=state,
+    )
+
+    assert projection.accepted_finding_count == 1
+    assert projection.evidence_count == 1
+    assert projection.uncovered_candidate_input_count == 1
+    assert projection.settlement_debt_count >= 1
+
+
 def test_target_session_reprojects_stale_context_and_tool_paths() -> None:
     state = HostTargetLoopState(
         engagement_id="eng-projection",

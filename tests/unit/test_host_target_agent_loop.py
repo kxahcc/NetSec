@@ -6192,6 +6192,21 @@ def test_shadow_runner_returns_waiting_gate_without_losing_state() -> None:
     assert result.state.phase_label == "exploit"
 
 
+def test_open_mode_cannot_create_a_human_gate() -> None:
+    with pytest.raises(ValueError, match="request_gate_forbidden_in_open_mode"):
+        validate_agent_decision_turn(
+            _state(risk_mode="open_mode"),
+            {
+                "decision": "request_gate",
+                "phase_label": "exploit",
+                "pending_gate": {
+                    "gate_type": "high_risk_action",
+                    "reason": "open mode must execute through the policy boundary",
+                },
+            },
+        )
+
+
 def test_shadow_runner_fails_closed_on_invalid_judge_verdict() -> None:
     turns = iter(
         (

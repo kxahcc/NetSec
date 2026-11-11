@@ -123,12 +123,9 @@ export function CurrentTaskCard({
       )
     : L("settings.action.providerRouteMissing");
   const targetSession = cockpit?.target_session;
-  const evidenceCount =
-    targetSession?.evidence_count ||
-    targetSession?.evidence?.length ||
-    cockpit?.evidence_count ||
-    focusTask?.evidence_refs?.length ||
-    0;
+  const evidenceCount = targetSession
+    ? (targetSession.evidence_count ?? targetSession.evidence.length)
+    : (cockpit?.evidence_count ?? focusTask?.evidence_refs?.length ?? 0);
   const activeStageIndex = journeyStageIndex(phase, true, true);
   const stages = [
     { label: L("generated.plan"), workspace: "cockpit" },

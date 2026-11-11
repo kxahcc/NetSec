@@ -603,6 +603,11 @@ export function TaskCenterPage({
                           ? 1
                           : 0;
                       const resultWorkspace: WorkspaceTarget = mission.mission_type === "host_pentest" ? "host" : "assets";
+                      const missionTargetSession = selected ? sessionCockpitProps.cockpit?.target_session : null;
+                      const missionEvidenceCount = missionTargetSession?.host_run_id
+                        && mission.host_run_ids.includes(missionTargetSession.host_run_id)
+                        ? (missionTargetSession.evidence_count ?? missionTargetSession.evidence.length)
+                        : displayMission.evidence_refs.length;
                       return (
                         <div className="mission-list-item" role="listitem" key={mission.mission_id}>
                           <Card className={`mission-card ${selected ? "selected" : ""}`} size="small">
@@ -630,7 +635,7 @@ export function TaskCenterPage({
                                 <Text type="secondary">{compact(missionProductObjective(mission, L), 180)}</Text>
                                 <Space size={14} wrap className="mission-card-meta">
                                   <Text type="secondary">{formatTime(mission.updated_at)}</Text>
-                                  <Text type="secondary">{L("generated.evidence.04705257", { value1: displayMission.evidence_refs.length })}</Text>
+                                  <Text type="secondary">{L("generated.evidence.04705257", { value1: missionEvidenceCount })}</Text>
                                   <Tooltip title={L("generated.loadedSkillsHint")}>
                                     <Text type="secondary">{L("generated.loadedSkills", { value1: displayMission.skill_refs.length })}</Text>
                                   </Tooltip>

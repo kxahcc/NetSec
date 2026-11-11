@@ -61,6 +61,10 @@ export function useHostRecoveryActions({
       return;
     }
     setHostRunRecovery(null);
+    // A failed target-loop request must not leave the previous snapshot for
+    // this run looking current.  Until the canonical response arrives, the
+    // coverage surface is explicitly unavailable rather than empty/clean.
+    setHostTargetLoopState(null);
     setRecoveryNotice(L("generated.loadingRecoveryStateFor", { value1: runId }));
     const [payload, targetLoopPayload] = await Promise.all([
       safe(api.hostRunRecovery(engagementId, runId) as Promise<{ recovery: HostRunRecoveryResponse }>),

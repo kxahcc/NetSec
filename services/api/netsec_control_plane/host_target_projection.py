@@ -14,6 +14,7 @@ from .judgement_ledger import (
 )
 from .host_phase import project_host_event_phase
 from .host_target_session import latest_host_target_state
+from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     _synchronize_coverage_guidance,
@@ -308,6 +309,11 @@ def build_host_target_session_projection(
         if effective_loop_state is not None
         else {"complete": False, "debt_count": 0, "counts": {}}
     )
+    canonical_ledger = (
+        build_canonical_domain_ledger(effective_loop_state)
+        if effective_loop_state is not None
+        else None
+    )
     canonical = (
         settlement.get("canonical_coverage")
         if isinstance(settlement.get("canonical_coverage"), Mapping)
@@ -330,8 +336,16 @@ def build_host_target_session_projection(
         risk_mode=risk_mode,
         scope_snapshot_id=scope_snapshot_id,
         registered_obligation_count=len(obligations),
-        accepted_finding_count=len(accepted),
-        open_obligation_count=len(open_obligations),
+        accepted_finding_count=(
+            len(canonical_ledger.findings)
+            if canonical_ledger is not None
+            else len(accepted)
+        ),
+        open_obligation_count=(
+            len(settlement.get("open_obligation_ids") or ())
+            if canonical_ledger is not None
+            else len(open_obligations)
+        ),
         input_point_count=input_point_count,
         unreviewed_input_unit_count=(
             int(canonical.get("input_review_debt_count") or 0)
@@ -358,7 +372,9 @@ def build_host_target_session_projection(
             if canonical
             else int(settlement["counts"].get("surface_review") or 0)
         ),
-        uncovered_candidate_input_count=0,
+        uncovered_candidate_input_count=len(
+            settlement.get("uncovered_candidate_inputs") or ()
+        ),
         unresolved_durable_mutation_count=(
             int(canonical.get("mutation_debt_count") or 0)
             if canonical
@@ -366,11 +382,11 @@ def build_host_target_session_projection(
         ),
         settlement_complete=bool(settlement["complete"]),
         settlement_debt_count=int(settlement["debt_count"]),
-        evidence_count=len(
-            set(getattr(loop_state, "evidence_refs", ()) or ())
-        )
-        if loop_state is not None
-        else len(evidence),
+        evidence_count=(
+            len(canonical_ledger.evidence)
+            if canonical_ledger is not None
+            else len(evidence)
+        ),
         loaded_skill_count=len(loaded_skills),
         hypotheses=_merge_hypotheses(
             _hypotheses(event_rows, run_id=run_id),
