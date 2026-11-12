@@ -1108,7 +1108,7 @@ def _obligation_is_open(row: Mapping[str, Any]) -> bool:
     )
 
 
-_TURN_CONTEXT_MAX_CHARS = 12_000
+_TURN_CONTEXT_MAX_CHARS = 16_000
 _SETTLEMENT_TURN_CONTEXT_MAX_CHARS = 48_000
 
 # These values are summaries of durable state, not the durable state itself.

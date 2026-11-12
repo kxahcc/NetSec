@@ -1288,7 +1288,7 @@ def test_dense_host_state_keeps_the_hard_context_cap_and_all_mechanism_classes()
         for row in context["coverage_gaps"]["unresolved_mechanisms_by_class"]
     }
 
-    assert len(prompt.context_message["content"]) <= 12_000
+    assert len(prompt.context_message["content"]) <= 16_000
     assert {"sqli", "file_upload", "xss", "csrf"} <= classes
 
 

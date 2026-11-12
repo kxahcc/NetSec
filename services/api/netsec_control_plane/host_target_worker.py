@@ -1512,16 +1512,22 @@ def _session_turn_limit(
 
 
 def _host_transcript_token_limit(context_budget: Any) -> int:
-    """Bound Host history without resetting the provider cache every few turns."""
+    """Derive the Host history watermark from the provider's real window."""
 
     budget = _non_negative_int(context_budget)
-    # A large provider window is not a reason to replay a 200K-token transcript
-    # on every turn. Keep the append-only window in a 24K-64K token band. The
-    # previous 32K ceiling compacted R92 eight times; every compaction rebuilt
-    # the provider prefix and outweighed the benefit of a smaller prompt. The
-    # compaction target remains deep (about 20% of the ceiling), while the
-    # larger ceiling reduces how often that reset occurs.
-    return max(24_000, min(64_000, int(budget * 0.06))) if budget else 48_000
+    if budget <= 0:
+        # Role profiles publish a concrete context budget in production. This is
+        # only a safe fallback for old checkpoints.
+        return 128_000
+    # Reserve headroom for the system/scope prefix, resident tool schemas, the
+    # dynamic state tail, output tokens and provider safety margin. The rest is
+    # the append-only transcript budget. For the current 900K DS profile this
+    # yields 792K, so ordinary 80-100 turn sessions do not compact at 32K/54K.
+    reserve = min(
+        max(32_000, int(budget * 0.12)),
+        max(8_000, budget // 3),
+    )
+    return max(8_000, budget - reserve)
 
 
 def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:

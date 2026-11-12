@@ -771,7 +771,7 @@ class HostTargetLoopRunner:
             state.budget["settlement_model_calls_used"] = used + 1
         state, _compaction = compact_host_target_transcript(
             state,
-            compact_to_ratio=0.20,
+            compact_to_ratio=0.40,
         )
         state = state.model_copy(deep=True)
         _append_exploration_switch_checkpoint(state)
