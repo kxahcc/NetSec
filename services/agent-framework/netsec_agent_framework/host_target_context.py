@@ -31,7 +31,7 @@ from .host_target_loop import (
     unreviewed_visited_endpoints,
     unvisited_surface_endpoints,
 )
-from .host_coverage_contract import infer_mechanism_requirements, proof_lane_contract
+from .host_coverage_contract import proof_lane_contract
 from .domain_ledger import build_canonical_domain_ledger
 
 
@@ -41,9 +41,9 @@ _SYSTEM_POLICY = (
     "Use skill, knowledge and tool discovery when they add capability; sources never replace target evidence. Consult cve_lookup only for a concrete product/version. "
     "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If a matching registered capability exists, inspect it and use its declared evidence contract. `frontier_capabilities` and `source_shortlist` are hints, not work orders: use matching tools or skills when they fit, but never let them cap unknown mechanisms. Record source_usage when a source materially shaped the strategy or claim. Treat artifact URIs as exact handles. Do not repeat already-read evidence without a different extraction or explicit fresh_observation reason. "
     "Use a bounded transactional workflow for durable writes: change, independent readback and verified rollback; preserve rollback/restoration evidence. Multipart writes use http_state_change_workflow and cannot finish with cleanup debt. Reuse session identifiers and authenticated_session_count without copying secrets; do not repeat form login for a ready session. When verifying a new or changed credential use web_login_form force_new_login=true. Remember that reflection alone is not browser execution: require a target-triggered dialog/page-error or a browser expectation tied to the injected marker. "
-    "Endpoint visitation is discovery, not coverage. Successful target requests record exercised fields automatically; applicability and narrowing remain model judgements, not bookkeeping. Hints are not obligations; do not enumerate theoretical classes. For an unknown mechanism declare required_evidence_kinds or one_of_evidence_kinds using effect names from evidence_facts or tool capability contracts. Tested requires target-bound effect evidence. Triage evidence_opportunities before finish by citing refs in a model hypothesis or disposition; tool_effect receipts do not consume them. "
+    "Endpoint visitation is discovery, not coverage. Successful target requests record exercised fields automatically; applicability and narrowing remain model judgements, not bookkeeping. Stage-1 class floors are not obligations. A live surface-semantic candidate remains review debt until proven, refuted or narrowed with basis; do not build a fixed class matrix. For an unknown mechanism declare required_evidence_kinds or one_of_evidence_kinds using effect names from evidence_facts or tool capability contracts. Tested requires target-bound effect evidence. Triage evidence_opportunities before finish by citing refs in a model hypothesis or disposition; tool_effect receipts do not consume them. "
     "Only the independent Judge writes terminal obligation verdicts. Submit at most four target-bound claims per batch with compact model-authored report_fields; put evidence IDs in evidence_refs instead of raw logs. Do not infer privilege or authorization from configuration labels; a security-level name is not proof of the principal’s role. Continue justified breadth after a verdict. If evidence proves only a narrower condition, open a new, precisely scoped hypothesis with a new id; never convert a refutation into an unsupported acceptance. "
-    "Explore by trust boundary and observed data flow. Compare a control with the smallest safe perturbation and require an independent readback, execution or callback signal for the effect. When exploration.switch_recommended is true and no active claim repair requires the current surface, switch to a recommended surface. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes only from that complete frontier. "
+    "Explore by trust boundary and observed data flow. Compare a control with the smallest safe perturbation and require an independent readback, execution or callback signal for the effect. Resolve a ready claim or proof-complete evidence opportunity before opening an unrelated surface. When exploration.switch_recommended is true and no active claim repair requires the current surface, switch to a recommended surface. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes only from that complete frontier. "
     "Never return decision=execute_tools without a concrete provider-native tool call. Batch 3-8 independent, safe tool calls when useful. When budget.settlement_mode is true, tools are frozen: submit already-supported claims, or use decision=record_state only to attach evidence/reasons to pre-existing coverage judgments; do not create first-time coverage or narrow untested mechanisms. Do not repeat long disposition lists in finish; long finish payloads can be truncated. Use agent_spawn only for an independent obligation that needs separate context or capability; consume only evidence-backed child results. "
     "When no tool is needed, return exactly one JSON object with no prose: "
     "{\"decision\":\"execute_tools|request_gate|submit_claims|record_state|finish\",\"reason\":\"...\",\"phase_label\":\"observe|hypothesize|validate|exploit|verify|close\",\"tool_calls\":[],\"hypothesis_updates\":[],\"obligation_updates\":[],\"claim_submissions\":[],\"memory_updates\":[],\"input_unit_updates\":[],\"surface_endpoint_updates\":[],\"surface_review_records\":[],\"applicability_records\":[],\"source_usage\":[],\"pending_gate\":{}}. "
@@ -750,20 +750,6 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     # model-authored applicability/hypotheses and derived obligations.
     coverage_context["class_floor_policy"] = (
         "excluded_from_host_decisions; derive hypotheses from observed target behavior"
-    )
-    mechanism_hints = [
-        dict(row)
-        for row in infer_mechanism_requirements(state.input_points)
-        if isinstance(row, Mapping)
-    ]
-    coverage_context["mechanism_hint_unit_count"] = len(mechanism_hints)
-    coverage_context["mechanism_hint_policy"] = (
-        "non-binding exploration hints only; they are never completion debt. "
-        "Pursue when target behavior makes the mechanism plausible and leave or "
-        "replace the hint when it does not"
-    )
-    coverage_context["exploration_hint_mechanisms_by_class"] = (
-        _group_coverage_requirements_by_class(mechanism_hints)[:10]
     )
     # The finish gate derives unresolved obligations from the latest
     # applicability records and Judge verdicts.  Keep that derived frontier in

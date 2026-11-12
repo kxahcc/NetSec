@@ -1436,6 +1436,7 @@ class HostTargetLoopRunner:
             or "submit_claims_without_open_obligations" in str(error)
             or "terminal_obligation_cannot_be_resubmitted" in str(error)
             or "ready_obligation_action_stalled" in str(error)
+            or "agent_action_stalled_no_progress" in str(error)
             or (
                 "record_state_no_progress" in str(error)
                 and not keep_tools_for_open_proof
@@ -4724,6 +4725,13 @@ def _contract_repair_correction(error: str) -> str:
             "existing evidence, or choose a materially different tool action that closes an "
             "unresolved semantic mechanism."
         )
+    if error.startswith("agent_action_stalled_no_progress:"):
+        return (
+            "The same target action repeated without any typed-ledger progress. "
+            "Choose a materially different action, add an explicit fresh observation "
+            "intent with new arguments, submit ready claims, or record a justified "
+            "coverage disposition."
+        )
     if error.startswith("claim_requires_known_obligation:"):
         return (
             "Use an exact obligation_id from the current obligations ledger, or if "
@@ -7265,32 +7273,25 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     bucket = state.turn_index // _COVERAGE_LANE_CHECKPOINT_INTERVAL
     if _non_negative_int(state.budget.get("coverage_lane_checkpoint_bucket")) == bucket:
         return
-    known_classes = {
-        canonical_class_name(
-            row.get("claim_class") or row.get("class") or row.get("category")
-        )
-        for row in state.obligations.values()
-        if isinstance(row, Mapping)
-        and canonical_class_name(
-            row.get("claim_class") or row.get("class") or row.get("category")
-        )
-    }
     candidates: list[dict[str, Any]] = []
-    seen_classes: set[str] = set()
-    observed_rows = [
-        *infer_mechanism_requirements(state.input_points),
-        *unresolved_coverage_requirements(state),
-    ]
-    for row in observed_rows:
+    seen_units: set[tuple[str, str, str, str, str]] = set()
+    for row in unresolved_coverage_requirements(state):
         if not isinstance(row, Mapping):
             continue
         class_name = canonical_class_name(row.get("class"))
         unit = row.get("unit") if isinstance(row.get("unit"), Mapping) else {}
-        if not class_name or class_name in known_classes or class_name in seen_classes:
+        identity = (
+            class_name,
+            str(unit.get("endpoint") or "").casefold(),
+            str(unit.get("method") or "GET").upper(),
+            str(unit.get("location") or "").lower(),
+            str(unit.get("name") or "").casefold(),
+        )
+        if not class_name or identity in seen_units:
             continue
         if not any(str(unit.get(key) or "").strip() for key in ("endpoint", "name")):
             continue
-        seen_classes.add(class_name)
+        seen_units.add(identity)
         candidates.append(
             {
                 "class": class_name,
@@ -7304,7 +7305,16 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
             break
     if not candidates:
         return
+    signature = hashlib.sha256(
+        json.dumps(candidates, ensure_ascii=False, sort_keys=True, default=str).encode(
+            "utf-8"
+        )
+    ).hexdigest()
+    if str(state.budget.get("coverage_lane_checkpoint_signature") or "") == signature:
+        state.budget["coverage_lane_checkpoint_bucket"] = bucket
+        return
     state.budget["coverage_lane_checkpoint_bucket"] = bucket
+    state.budget["coverage_lane_checkpoint_signature"] = signature
     state.transcript.append(
         {
             "role": "user",
@@ -9706,11 +9716,7 @@ def validate_agent_decision_turn(
         if isinstance(row, Mapping)
         and str(row.get("status") or "").strip().lower() == "ready_for_claim"
     ]
-    if (
-        decision == "execute_tools"
-        and ready_obligations
-        and not bool(update.budget.get("claim_repair_active"))
-    ):
+    if decision == "execute_tools":
         raw_calls = list(turn.get("tool_calls") or ())
         action_keys = [
             host_tool_reuse_key(
@@ -9726,25 +9732,55 @@ def validate_agent_decision_turn(
         action_signature = hashlib.sha256(
             "|".join(action_keys).encode("utf-8")
         ).hexdigest()
+        ledger_fingerprint = hashlib.sha256(
+            (
+                _coverage_ledger_signature(update)
+                + "|"
+                + _typed_work_ledger_signature(update)
+            ).encode("utf-8")
+        ).hexdigest()
         repeated = (
-            str(state.budget.get("ready_obligation_action_signature") or "")
+            str(state.budget.get("agent_action_signature") or "")
             == action_signature
+            and str(state.budget.get("agent_action_ledger_fingerprint") or "")
+            == ledger_fingerprint
         )
         consecutive = (
             _non_negative_int(
-                state.budget.get("ready_obligation_action_stall_count")
+                state.budget.get("agent_action_stall_count")
             )
             + 1
             if repeated
             else 1
         )
-        if consecutive >= 2:
-            raise ValueError(
-                "ready_obligation_action_stalled:"
-                + ",".join(ready_obligations[:8])
+        stall_limit = (
+            2
+            if ready_obligations
+            and not bool(update.budget.get("claim_repair_active"))
+            else 3
+        )
+        if consecutive >= stall_limit:
+            marker = (
+                "ready_obligation_action_stalled"
+                if stall_limit == 2
+                else "agent_action_stalled_no_progress"
             )
-        update.budget["ready_obligation_action_signature"] = action_signature
-        update.budget["ready_obligation_action_stall_count"] = consecutive
+            raise ValueError(
+                marker + ":" + ",".join(ready_obligations[:8])
+            )
+        update.budget["agent_action_signature"] = action_signature
+        update.budget["agent_action_ledger_fingerprint"] = ledger_fingerprint
+        update.budget["agent_action_stall_count"] = consecutive
+    else:
+        update.budget.pop("agent_action_signature", None)
+        update.budget.pop("agent_action_ledger_fingerprint", None)
+        update.budget.pop("agent_action_stall_count", None)
+
+    if (
+        decision == "execute_tools"
+        and ready_obligations
+        and not bool(update.budget.get("claim_repair_active"))
+    ):
         # A ready claim is a checkpoint, not a lock on unrelated coverage.  The
         # model may finish a second discovered surface before submitting both
         # claims.  Record that choice so audit/readings can distinguish a
@@ -9756,9 +9792,6 @@ def validate_agent_decision_turn(
                 "reason": "model_continued_other_verified_coverage",
             }
         )
-    else:
-        update.budget.pop("ready_obligation_action_signature", None)
-        update.budget.pop("ready_obligation_action_stall_count", None)
     _bound_hypotheses(update)
     update.memory = _trim_memory_rows(update.memory)
     update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]

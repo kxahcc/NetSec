@@ -564,6 +564,41 @@ def test_equivalent_evidence_on_the_same_mechanism_does_not_leave_triage_debt() 
     assert not any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
 
 
+def test_model_attribution_of_one_parameter_does_not_hide_another_parameter() -> None:
+    target = "http://target.test/item"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        hypotheses=[
+            {
+                "id": "hyp-command-primary",
+                "claim_class": "command_injection",
+                "target": target,
+                "method": "POST",
+                "parameter": "ip",
+                "status": "accepted",
+                "evidence_refs": ["ev-command-primary"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-second-parameter",
+                "target": target,
+                "method": "POST",
+                "parameter": "host",
+                "fact_kinds": ["command_output"],
+                "evidence_refs": ["ev-command-second"],
+                "suggested_claim_classes": ["command_injection"],
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
+
+
 def test_input_surface_review_status_is_derived_from_typed_receipts() -> None:
     unit = {
         "endpoint": "http://target.test/search",

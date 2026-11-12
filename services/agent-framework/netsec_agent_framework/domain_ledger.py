@@ -460,6 +460,18 @@ def evidence_opportunity_is_model_linked(
             continue
         if _coverage_target(raw.get("target")).casefold() != target:
             continue
+        row_parameter = str(
+            raw.get("parameter") or raw.get("param") or ""
+        ).strip().casefold()
+        opportunity_parameter = str(
+            opportunity.get("parameter") or opportunity.get("param") or ""
+        ).strip().casefold()
+        if (
+            opportunity_parameter
+            and row_parameter
+            and opportunity_parameter != row_parameter
+        ):
+            continue
         claim_class = canonical_class_name(
             raw.get("claim_class") or raw.get("class")
         )

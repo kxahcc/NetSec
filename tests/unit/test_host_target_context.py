@@ -68,7 +68,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "agent_spawn" in policy
     assert "independent obligation" in policy
     assert "open a new, precisely scoped hypothesis" in policy
-    assert "do not enumerate theoretical classes" in policy
+    assert "do not build a fixed class matrix" in policy
     assert "preserve rollback/restoration evidence" in policy
 
 
@@ -1286,7 +1286,7 @@ def test_dense_host_state_keeps_the_hard_context_cap_and_all_mechanism_classes()
     context = json.loads(prompt.context_message["content"])
     classes = {
         row["class"]
-        for row in context["coverage_gaps"]["exploration_hint_mechanisms_by_class"]
+        for row in context["coverage_gaps"]["unresolved_mechanisms_by_class"]
     }
 
     assert len(prompt.context_message["content"]) <= 16_000

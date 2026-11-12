@@ -528,6 +528,10 @@ def test_coverage_lane_checkpoint_surfaces_observed_but_unopened_mechanisms() ->
     assert message["unopened_observed_mechanisms"][0]["proof_lane"][
         "candidate_tools"
     ]
+    before = len(state.transcript)
+    state.turn_index = 12
+    _append_coverage_lane_checkpoint(state)
+    assert len(state.transcript) == before
 
 
 def test_local_tool_paths_do_not_become_target_routes() -> None:
@@ -1257,6 +1261,7 @@ def test_successful_login_persists_reviewed_form_units_after_recent_results_expi
             "decided_by": "tool_effect",
         }
     ]
+    assert unresolved_coverage_requirements(state) == []
 
 
 def test_terminal_mechanism_closes_duplicate_review_and_method_variants() -> None:
@@ -3031,6 +3036,27 @@ def test_ready_for_claim_does_not_block_other_coverage_during_proof() -> None:
     assert updated.memory[-1]["kind"] == "claim_ready_continued"
     with pytest.raises(ValueError, match="ready_obligation_action_stalled"):
         validate_agent_decision_turn(updated, turn)
+
+
+def test_repeated_target_action_without_ledger_progress_is_stopped() -> None:
+    state = _state(obligations={})
+    turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/item",
+                    "method": "GET",
+                },
+            }
+        ],
+    }
+
+    first, _ = validate_agent_decision_turn(state, turn)
+    second, _ = validate_agent_decision_turn(first, turn)
+    with pytest.raises(ValueError, match="agent_action_stalled_no_progress"):
+        validate_agent_decision_turn(second, turn)
 
 
 def test_ready_for_claim_requires_bound_evidence() -> None:
@@ -8220,7 +8246,10 @@ def test_lifetime_contract_failures_do_not_stop_a_recovering_session() -> None:
                     {
                         "call_id": f"recover-{index}",
                         "tool_id": "resource_read",
-                        "arguments": {"uri": "netsec://current-context"},
+                            "arguments": {
+                                "uri": "netsec://current-context",
+                                "max_chars": 1_000 + index,
+                            },
                     }
                 ],
             }
