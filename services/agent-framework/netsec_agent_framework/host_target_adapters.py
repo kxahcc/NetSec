@@ -878,7 +878,8 @@ class HostTargetTransitionEventSink:
             ),
             "budget": dict(state.budget),
             "metadata": {
-                "applicability_records": list(state.applicability_records),
+                "applicability_record_count": len(state.applicability_records),
+                "applicability_records": list(state.applicability_records)[-64:],
             },
         }
         self.emitter(event_type, payload, state.model_copy(deep=True))

@@ -2091,6 +2091,10 @@ def _coverage_claim_gate(
         missing.append(f"unresolved_proof_obligations:{int(counts.get('proof') or 0)}")
     if int(counts.get("evidence_triage") or 0):
         missing.append(f"evidence_triage_debt:{int(counts.get('evidence_triage') or 0)}")
+    if int(counts.get("inventory_overflow") or 0):
+        missing.append(
+            f"inventory_overflow:{int(counts.get('inventory_overflow') or 0)}"
+        )
     if not missing and not settlement.get("complete"):
         missing.append("canonical_coverage_incomplete")
     snapshot = {

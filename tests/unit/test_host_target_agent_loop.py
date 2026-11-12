@@ -67,6 +67,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _tool_transcript_messages,
     _resolve_obligation_reference,
     _bound_obligations,
+    _bound_hypotheses,
     ensure_hypothesis_obligations,
     host_read_receipt_for,
 )
@@ -177,6 +178,35 @@ def test_obligation_memory_is_bounded_without_dropping_live_or_finding_work() ->
     assert "obligation:finding" in state.obligations
     assert "obligation:terminal:399" in state.obligations
     assert "obligation:terminal:0" not in state.obligations
+
+
+def test_hypothesis_memory_keeps_live_work_when_terminal_history_is_large() -> None:
+    hypotheses = [
+        {
+            "id": "hyp-live-old",
+            "claim": "A live mechanism remains open.",
+            "claim_class": "novel_workflow",
+            "target": "http://target.test/workflow",
+            "status": "testing",
+        },
+        *[
+            {
+                "id": f"hyp-terminal-{index}",
+                "claim": "Terminal record.",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "status": "refuted",
+            }
+            for index in range(600)
+        ],
+    ]
+    state = _state(obligations={}, hypotheses=hypotheses)
+
+    _bound_hypotheses(state)
+
+    assert len(state.hypotheses) == 512
+    assert state.hypotheses[0]["id"] == "hyp-live-old"
+    assert state.hypotheses[-1]["id"] == "hyp-terminal-599"
 
 
 def test_target_session_identity_cannot_change_mid_run() -> None:
@@ -3386,6 +3416,43 @@ def test_blocked_surface_review_remains_incomplete_coverage() -> None:
     assert reading["canonical_coverage"]["endpoint_visit_debt_count"] == 1
 
 
+def test_terminal_surface_review_cannot_be_downgraded_to_blocked() -> None:
+    state = _state(
+        obligations={},
+        surface_review_records=[
+            {
+                "endpoint": "http://target.test/static",
+                "method": "GET",
+                "disposition": "tested",
+                "basis": ["baseline page was reviewed"],
+                "evidence_refs": ["ev-static"],
+                "reason": "The endpoint semantics were reviewed.",
+            }
+        ],
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="surface_review_terminal_cannot_be_reopened",
+    ):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "record_state",
+                "surface_review_records": [
+                    {
+                        "endpoint": "http://target.test/static",
+                        "method": "GET",
+                        "disposition": "blocked",
+                        "basis": ["new uncertainty"],
+                        "evidence_refs": [],
+                        "reason": "Re-open the endpoint for more work.",
+                    }
+                ],
+            },
+        )
+
+
 def test_surface_review_without_observed_basis_does_not_close_the_endpoint() -> None:
     state = _state(
         obligations={},
@@ -3480,6 +3547,86 @@ def test_terminal_hypothesis_does_not_hide_other_inputs_on_the_same_endpoint() -
     unresolved = unreviewed_applicability_units(state, limit=None)
 
     assert [row["name"] for row in unresolved] == ["sort"]
+
+
+def test_terminal_hypothesis_cannot_be_mutated_in_place() -> None:
+    state = _state(
+        obligations={
+            "obligation:hypothesis:hyp-accepted": {
+                "id": "obligation:hypothesis:hyp-accepted",
+                "source_hypothesis_id": "hyp-accepted",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "accepted",
+            }
+        },
+        hypotheses=[
+            {
+                "id": "hyp-accepted",
+                "claim": "The id parameter reaches SQL.",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "accepted",
+            }
+        ],
+    )
+
+    with pytest.raises(ValueError, match="terminal_hypothesis_cannot_be_mutated"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/item"},
+                    }
+                ],
+                "hypothesis_updates": [
+                    {
+                        "id": "hyp-accepted",
+                        "claim": "A different SQL proposition.",
+                        "claim_class": "sqli",
+                        "target": "http://target.test/item",
+                        "method": "GET",
+                        "parameter": "id",
+                        "status": "testing",
+                    }
+                ],
+            },
+        )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/item"},
+                }
+            ],
+            "hypothesis_updates": [
+                {
+                    "id": "hyp-refined",
+                    "claim": "A narrower SQL proposition needs new proof.",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item",
+                    "method": "GET",
+                    "parameter": "id",
+                    "status": "testing",
+                }
+            ],
+        },
+    )
+
+    statuses = {row["id"]: row["status"] for row in updated.hypotheses}
+    assert statuses["hyp-accepted"] == "accepted"
+    assert statuses["hyp-refined"] == "testing"
 
 
 def test_applicability_narrowing_uses_canonical_unit_identity() -> None:
@@ -3685,6 +3832,57 @@ def test_successful_request_automatically_records_input_review_without_a_class()
     assert len(open_evidence_opportunities(state)) == 1
     state.applicability_records[0]["decided_by"] = "model"
     assert open_evidence_opportunities(state) == []
+
+
+def test_more_than_sixty_four_input_reviews_are_not_forgotten() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/items/{index}",
+            "method": "GET",
+            "location": "query",
+            "name": "id",
+        }
+        for index in range(100)
+    ]
+    state = _state(
+        obligations={},
+        input_points=units,
+        applicability_records=[
+            {
+                **unit,
+                "classes": [],
+                "basis": [f"ev-{index}"],
+                "reason": "A target-bound request exercised this field.",
+                "decided_by": "tool_effect",
+            }
+            for index, unit in enumerate(units)
+        ],
+    )
+
+    _synchronize_coverage_guidance(state)
+
+    assert len(state.applicability_records) == 100
+    assert unreviewed_applicability_units(state, limit=None) == []
+
+
+def test_inventory_truncation_is_explicit_partial_coverage() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/items/{index}",
+            "method": "GET",
+            "location": "query",
+            "name": "id",
+        }
+        for index in range(2_050)
+    ]
+    state = _state(obligations={}, input_points=units)
+
+    _synchronize_coverage_guidance(state)
+    reading = settlement_reading(state)
+
+    assert state.inventory_overflow["input_points"] == 2
+    assert reading["counts"]["inventory_overflow"] == 1
+    assert reading["complete"] is False
 
 
 def test_model_declared_unknown_evidence_contract_overrides_class_defaults() -> None:

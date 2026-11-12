@@ -119,6 +119,10 @@ TRIAGED: dict[str, str] = {
     # A passwd marker promotes a candidate for Judge review; it does not accept
     # the path-traversal claim on its own.
     "services/agent-framework/netsec_agent_framework/host_target_loop.py:root:x:0:0:": "input",
+    # ``source -> landed artifact`` is a platform-owned endpoint identity
+    # format. Splitting it parses the binding; it concludes nothing about the
+    # target from body prose.
+    "services/agent-framework/netsec_agent_framework/domain_ledger.py: -> ": "parse",
     "services/api/netsec_control_plane/web_traffic.py:://": "parse",
     "services/api/netsec_control_plane/web_traffic.py:{payload}": "parse",
     "services/knowledge-service/netsec_knowledge_service/refresh.py:html": "parse",

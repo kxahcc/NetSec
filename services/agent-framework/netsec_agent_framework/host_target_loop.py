@@ -116,13 +116,17 @@ _MAX_READ_RECEIPTS = 128
 # headroom. Exact read receipts still suppress duplicates.
 _MAX_HOST_RESOURCE_READS = 128
 _MAX_TARGET_OBSERVATIONS = 64
-_MAX_HYPOTHESES = 128
+_MAX_HYPOTHESES = 512
 _MAX_OBLIGATIONS = 256
 _MAX_MEMORY_ITEMS = 128
 _MAX_SUBAGENT_MESSAGES = 128
 _MAX_EVIDENCE_INDEX = 512
-_MAX_INPUT_POINTS = 256
-_MAX_DISCOVERED_ENDPOINTS = 256
+_MAX_EVIDENCE_OPPORTUNITIES = 512
+_MAX_INPUT_POINTS = 2_048
+_MAX_DISCOVERED_ENDPOINTS = 2_048
+# One durable review receipt can be retained per observed input unit. A smaller
+# cap silently forgot earlier reviews and recreated false coverage debt.
+_MAX_APPLICABILITY_RECORDS = _MAX_INPUT_POINTS
 _MAX_TOOL_SHORTLIST = 32
 _MAX_LOADED_SKILLS = 4
 # Full procedure text remains addressable through the loaded skill path. The
@@ -444,6 +448,9 @@ class HostTargetLoopState(BaseModel):
     input_points: list[dict[str, Any]] = Field(default_factory=list)
     discovered_endpoints: list[dict[str, Any]] = Field(default_factory=list)
     visited_endpoints: list[str] = Field(default_factory=list)
+    #: Cumulative inventory that could not fit the bounded typed-state window.
+    #: Any non-zero value is truthful partial-coverage debt, never silent loss.
+    inventory_overflow: dict[str, int] = Field(default_factory=dict)
     surface_focus_streaks: dict[str, int] = Field(default_factory=dict)
     last_surface_targets: list[str] = Field(default_factory=list)
     surface_review_records: list[dict[str, Any]] = Field(default_factory=list)
@@ -3906,7 +3913,9 @@ def _record_evidence_opportunities(
                 "turn_index": int(result.get("turn_index") or state.turn_index),
                 "policy": "triage only; the model owns hypothesis selection and the Judge owns verdicts",
             }
-    state.evidence_opportunities = list(existing.values())[-64:]
+    state.evidence_opportunities = list(existing.values())[
+        -_MAX_EVIDENCE_OPPORTUNITIES:
+    ]
 
 
 def _model_used_evidence_refs(state: HostTargetLoopState) -> set[str]:
@@ -4439,6 +4448,39 @@ def _bound_obligations(state: HostTargetLoopState) -> None:
     state.obligations = dict(protected + ordinary_terminal[-remaining:])
 
 
+def _bound_hypotheses(state: HostTargetLoopState) -> None:
+    """Retain live hypotheses and trim only the terminal audit tail."""
+
+    if len(state.hypotheses) <= _MAX_HYPOTHESES:
+        return
+    terminal = {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+        "closed",
+    }
+    live_obligation_hypotheses = {
+        str(row.get("source_hypothesis_id") or "").strip()
+        for row in state.obligations.values()
+        if isinstance(row, Mapping)
+        and str(row.get("source_hypothesis_id") or "").strip()
+        and str(row.get("status") or "").strip().lower() not in terminal
+    }
+    protected = [
+        row
+        for row in state.hypotheses
+        if str(row.get("status") or "").strip().lower() not in terminal
+        or str(row.get("id") or "").strip() in live_obligation_hypotheses
+    ]
+    protected_ids = {id(row) for row in protected}
+    remaining = max(0, _MAX_HYPOTHESES - len(protected))
+    terminal_tail = [
+        row for row in state.hypotheses if id(row) not in protected_ids
+    ][-remaining:]
+    state.hypotheses = [*protected, *terminal_tail]
+
+
 def _model_contract_failure_signature(error: str) -> str:
     """Collapse instance ids while keeping the malformed-decision class stable."""
 
@@ -4473,6 +4515,20 @@ def _contract_repair_correction(error: str) -> str:
             "That obligation already has a Judge terminal verdict. Do not "
             "resubmit it. Work another open obligation, or finish when no "
             "required obligation remains open."
+        )
+    if error.startswith("terminal_hypothesis_cannot_be_mutated:"):
+        return (
+            "A Judge-terminal hypothesis is immutable. Do not change its status or "
+            "claim in place. If new evidence supports a narrower or different "
+            "proposition, create a new hypothesis with a new stable id; otherwise "
+            "continue coverage work and leave the terminal record untouched."
+        )
+    if error.startswith("surface_review_terminal_cannot_be_reopened:"):
+        return (
+            "A terminal surface review cannot be downgraded back to blocked. "
+            "If the endpoint truly needs more testing, express that as a new "
+            "mechanism hypothesis or coverage debt; only a stronger tested "
+            "disposition may replace a prior terminal review."
         )
     if error.startswith("finish is forbidden while required obligations remain open"):
         return (
@@ -6625,6 +6681,22 @@ def _input_unit_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
     )
 
 
+def _bounded_inventory_rows(
+    state: HostTargetLoopState,
+    *,
+    kind: str,
+    rows: Iterable[Any],
+    limit: int,
+) -> list[dict[str, Any]]:
+    ordered = [dict(row) for row in rows if isinstance(row, Mapping)]
+    overflow = max(0, len(ordered) - limit)
+    if overflow:
+        state.inventory_overflow[kind] = (
+            int(state.inventory_overflow.get(kind) or 0) + overflow
+        )
+    return ordered[-limit:]
+
+
 def _normalize_input_point(row: Mapping[str, Any]) -> dict[str, Any] | None:
     key = _input_unit_key(row)
     if not all(key) or not is_valid_input_name(key[3]):
@@ -6640,6 +6712,7 @@ def _normalize_input_point(row: Mapping[str, Any]) -> dict[str, Any] | None:
         "sample": _bounded_text(row.get("sample") or "", limit=200),
         "source_ref": _bounded_text(row.get("source_ref") or "", limit=300),
         "tool_id": _bounded_text(row.get("tool_id") or "", limit=120),
+        "source_kind": _bounded_text(row.get("source_kind") or "", limit=80),
     }
 
 
@@ -6675,7 +6748,12 @@ def _merge_input_points(
                 **existing,
                 **{name: value for name, value in row.items() if value not in ("", False, None)},
             }
-    state.input_points = list(merged.values())[-_MAX_INPUT_POINTS:]
+    state.input_points = _bounded_inventory_rows(
+        state,
+        kind="input_points",
+        rows=merged.values(),
+        limit=_MAX_INPUT_POINTS,
+    )
     return added
 
 
@@ -6706,7 +6784,12 @@ def _merge_discovered_endpoints(
             "source_ref": _bounded_text(raw.get("source_ref") or "", limit=300),
             "tool_id": _bounded_text(raw.get("tool_id") or "", limit=120),
         }
-    state.discovered_endpoints = list(merged.values())[-_MAX_DISCOVERED_ENDPOINTS:]
+    state.discovered_endpoints = _bounded_inventory_rows(
+        state,
+        kind="discovered_endpoints",
+        rows=merged.values(),
+        limit=_MAX_DISCOVERED_ENDPOINTS,
+    )
     return added
 
 
@@ -7447,7 +7530,9 @@ def _merge_successful_login_coverage(
             ),
             "decided_by": str(prior.get("decided_by") or "tool_effect"),
         }
-    state.applicability_records = list(applicability.values())[-64:]
+    state.applicability_records = list(applicability.values())[
+        -_MAX_APPLICABILITY_RECORDS:
+    ]
 
     reviews = {
         (
@@ -7640,7 +7725,9 @@ def _merge_exercised_input_coverage(
         }
         changed = True
     if changed:
-        state.applicability_records = list(applicability.values())[-64:]
+        state.applicability_records = list(applicability.values())[
+            -_MAX_APPLICABILITY_RECORDS:
+        ]
 
 
 def _merge_successful_transaction_coverage(
@@ -7704,7 +7791,9 @@ def _merge_successful_transaction_coverage(
             ),
             "decided_by": str(prior.get("decided_by") or "tool_effect"),
         }
-    state.applicability_records = list(applicability.values())[-64:]
+    state.applicability_records = list(applicability.values())[
+        -_MAX_APPLICABILITY_RECORDS:
+    ]
 
     method = str(change.get("method") or "POST").strip().upper()
     reviews = {
@@ -8146,7 +8235,9 @@ def _normalize_model_coverage_requirements(state: HostTargetLoopState) -> None:
             ),
             "decided_by": str(prior.get("decided_by") or "stage1_model"),
         }
-    state.applicability_records = list(applicability.values())[-64:]
+    state.applicability_records = list(applicability.values())[
+        -_MAX_APPLICABILITY_RECORDS:
+    ]
 
 
 def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
@@ -8181,7 +8272,12 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         if normalized is not None:
             inventory.setdefault(_input_unit_key(normalized), normalized)
 
-    state.input_points = list(inventory.values())[-_MAX_INPUT_POINTS:]
+    state.input_points = _bounded_inventory_rows(
+        state,
+        kind="input_points",
+        rows=inventory.values(),
+        limit=_MAX_INPUT_POINTS,
+    )
     # Stage-1 model declarations become durable applicability before any
     # derived frontier is read. Structural floor hints never enter.
     _normalize_model_coverage_requirements(state)
@@ -8233,9 +8329,12 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
                 "source_ref": "observed_request",
             },
         )
-    state.discovered_endpoints = list(discovered.values())[
-        -_MAX_DISCOVERED_ENDPOINTS:
-    ]
+    state.discovered_endpoints = _bounded_inventory_rows(
+        state,
+        kind="discovered_endpoints",
+        rows=discovered.values(),
+        limit=_MAX_DISCOVERED_ENDPOINTS,
+    )
     guidance["discovered_endpoint_count"] = len(discovered)
     guidance["visited_endpoint_count"] = len(visited)
     unresolved_reviews = unresolved_surface_reviews(state, limit=None)
@@ -8422,6 +8521,7 @@ def unreviewed_applicability_units(
         for row in state.input_points
         if isinstance(row, Mapping) and all(_input_unit_key(row))
     }
+    input_order = {key: index for index, key in enumerate(inventory)}
     unresolved: list[dict[str, Any]] = []
     for debt in ledger.coverage_debt:
         if (
@@ -8441,6 +8541,12 @@ def unreviewed_applicability_units(
                 "source_ref": str(row.get("source_ref") or ""),
             }
         )
+    unresolved.sort(
+        key=lambda row: input_order.get(
+            _input_unit_key(row),
+            len(input_order),
+        )
+    )
     return unresolved if limit is None else unresolved[: max(0, limit)]
 
 
@@ -8570,6 +8676,7 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "mutation": canonical_counts.get("mutation", 0),
         "finding_contract": canonical_counts.get("finding_contract", 0),
         "evidence_triage": canonical_counts.get("evidence_triage", 0),
+        "inventory_overflow": canonical_counts.get("inventory_overflow", 0),
         "target_unreachable": canonical_counts.get("target_unreachable", 0),
         "total": len(domain_ledger.coverage_debt),
     }
@@ -8961,6 +9068,21 @@ def validate_agent_decision_turn(
             if existing_index is not None
             else {}
         )
+        if str(existing.get("status") or "").strip().lower() in {
+            "accepted",
+            "refuted",
+            "inconclusive",
+            "not_attempted",
+            "closed",
+        }:
+            # Judge-owned terminal hypotheses are immutable identities. A
+            # narrower or different proposition needs a new hypothesis id; an
+            # in-place status rewrite resurrects terminal work in context and
+            # coverage projections while the obligation remains judged.
+            raise ValueError(
+                "terminal_hypothesis_cannot_be_mutated:"
+                f"{index}:{str(existing.get('id') or proposed_id).strip()}"
+            )
         normalized = _normalize_hypothesis_update(
             existing,
             row,
@@ -8971,7 +9093,7 @@ def validate_agent_decision_turn(
         if existing_index is None:
             identity = _hypothesis_semantic_identity(normalized)
             if identity is not None:
-                existing_index = next(
+                identity_index = next(
                     (
                         item_index
                         for item_index, item in enumerate(update.hypotheses)
@@ -8979,6 +9101,16 @@ def validate_agent_decision_turn(
                     ),
                     None,
                 )
+                if identity_index is not None:
+                    identity_row = update.hypotheses[identity_index]
+                    if str(identity_row.get("status") or "").strip().lower() not in {
+                        "accepted",
+                        "refuted",
+                        "inconclusive",
+                        "not_attempted",
+                        "closed",
+                    }:
+                        existing_index = identity_index
             if existing_index is not None:
                 primary = update.hypotheses[existing_index]
                 primary_id = str(primary.get("id") or "").strip()
@@ -9299,6 +9431,22 @@ def validate_agent_decision_turn(
                     f"{index}:{endpoint}"
                 )
                 continue
+            prior_review = reviews.get((endpoint, method))
+            prior_disposition = (
+                str(prior_review.get("disposition") or "").strip().lower()
+                if isinstance(prior_review, Mapping)
+                else ""
+            )
+            if (
+                prior_disposition in _TERMINAL_SURFACE_REVIEW_DISPOSITIONS
+                and disposition != prior_disposition
+                and disposition != "tested"
+            ):
+                raise ValueError(
+                    "surface_review_terminal_cannot_be_reopened:"
+                    f"{index}:{endpoint}:{method}:"
+                    f"{prior_disposition}"
+                )
             reviews[(endpoint, method)] = {
                 "endpoint": endpoint,
                 "method": method,
@@ -9392,7 +9540,9 @@ def validate_agent_decision_turn(
                     row["name"],
                 )
             ] = row
-        update.applicability_records = list(merged.values())[-64:]
+        update.applicability_records = list(merged.values())[
+            -_MAX_APPLICABILITY_RECORDS:
+        ]
     _synchronize_coverage_guidance(update)
     if decision == "record_state":
         settlement = settlement_reading(update)
@@ -9440,7 +9590,7 @@ def validate_agent_decision_turn(
                 "reason": "model_continued_other_verified_coverage",
             }
         )
-    update.hypotheses = update.hypotheses[-_MAX_HYPOTHESES:]
+    _bound_hypotheses(update)
     update.memory = _trim_memory_rows(update.memory)
     update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
     all_claims_deduplicated = False

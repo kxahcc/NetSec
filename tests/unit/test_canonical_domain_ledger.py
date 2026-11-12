@@ -501,3 +501,37 @@ def test_untriaged_strong_evidence_is_coverage_debt_until_model_uses_it() -> Non
     linked = build_canonical_domain_ledger(state)
 
     assert not any(debt.kind == "evidence_triage" for debt in linked.coverage_debt)
+
+
+def test_input_surface_review_status_is_derived_from_typed_receipts() -> None:
+    unit = {
+        "endpoint": "http://target.test/search",
+        "method": "POST",
+        "location": "body_form",
+        "name": "q",
+    }
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        input_points=[unit],
+        applicability_records=[
+            {
+                **unit,
+                "classes": [],
+                "basis": ["successful_target_observation", "ev-search"],
+                "reason": "A target-bound request exercised this field.",
+                "decided_by": "tool_effect",
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    surface = next(row for row in ledger.surface_facts if row.kind == "input")
+
+    assert surface.review_status == "reviewed"
+    assert not any(
+        debt.kind == "surface_review"
+        and debt.metadata.get("basis") == "unreviewed_input"
+        for debt in ledger.coverage_debt
+    )

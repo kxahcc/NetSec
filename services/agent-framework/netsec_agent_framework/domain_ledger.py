@@ -981,6 +981,33 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         if _strings(raw.get("basis")) and (classes or narrowed or reason):
             reviewed_input_keys.add(key)
 
+    for surface_id, surface in surfaces.items():
+        if surface.kind != "input":
+            continue
+        key = _surface_key(
+            surface.target,
+            surface.method,
+            surface.location,
+            surface.name,
+        )
+        if context_only_input_reason(
+            {
+                **surface.metadata,
+                "endpoint": surface.target,
+                "method": surface.method,
+                "location": surface.location,
+                "name": surface.name,
+            }
+        ):
+            review_status = "context_only"
+        elif key in reviewed_input_keys:
+            review_status = "reviewed"
+        else:
+            review_status = "unreviewed"
+        surfaces[surface_id] = surface.model_copy(
+            update={"review_status": review_status}
+        )
+
     for raw in getattr(state, "input_points", ()) or ():
         if not isinstance(raw, Mapping):
             continue
@@ -1237,6 +1264,29 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 metadata={"mutation_id": mutation_id},
             )
         )
+    for inventory_kind, overflow_count in (
+        getattr(state, "inventory_overflow", {}) or {}
+    ).items():
+        count = int(overflow_count or 0)
+        if count <= 0:
+            continue
+        coverage_debt.append(
+            CoverageDebt(
+                debt_id=_stable_id(
+                    "debt", "inventory_overflow", inventory_kind
+                ),
+                kind="inventory_overflow",
+                target=_coverage_target(state.target),
+                reason=(
+                    "typed inventory exceeded its bounded window; coverage is "
+                    "truthfully partial"
+                ),
+                metadata={
+                    "inventory_kind": str(inventory_kind),
+                    "overflow_count": count,
+                },
+            )
+        )
     if bool((getattr(state, "budget", {}) or {}).get("target_unreachable")):
         coverage_debt.append(
             CoverageDebt(
@@ -1377,10 +1427,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         verdicts=tuple(sorted(canonical_verdicts.values(), key=lambda row: row.verdict_id)),
         findings=tuple(sorted(findings, key=lambda row: row.finding_id)),
         coverage_debt=tuple(
-            {
+            sorted(
+                {
                 row.debt_id: row
                 for row in (*coverage_debt, *finding_contract_debts)
-            }.values()
+                }.values(),
+                key=lambda row: row.debt_id,
+            )
         ),
     )
 

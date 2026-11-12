@@ -121,6 +121,8 @@ LangGraph 的 `initialize / agent_turn / tool_actions / verify_claims / finish` 
 8. 历史事件可只读兼容，但不得重新产生执行需求。
 9. `coverage_gaps` 不能成为 canonical ledger 的输入。
 10. 响应头、安全配置标签等 observation 不能伪装成攻击输入。
+11. Judge 终态 hypothesis 与 terminal surface review 不能在原身份上被降级复活。
+12. 有界 typed inventory 超限必须形成显式 partial debt，不能静默丢弃。
 
 ## 后果
 
@@ -145,5 +147,10 @@ LangGraph 的 `initialize / agent_turn / tool_actions / verify_claims / finish` 
 - Stage-1 model requirements 在边界正规化为 applicability，旧 `coverage_gaps` frontier 不再形成完成债务；
 - LangGraph 技术节点显式映射为 enumerate/decide/prove/verify/close 五阶段；
 - 响应头 fingerprint 分类为 observation，不会阻塞 canonical settlement；
+- Stage-1 POST 参数只作为候选线索，只有 URL 中实际出现的 query，或 handoff 明确携带的 location，才形成初始 input surface；
+- terminal hypothesis/surface review 不可原地回退；新命题必须使用新 identity；
+- 同语义的新 hypothesis id 不会被 semantic dedup 合并回 terminal primary，而是形成新的 revision identity；
+- input/endpoint inventory 扩到 2048，applicability 与其容量对齐；超过上限记录 `inventory_overflow` 并阻止“完整”结论；
+- 产品事件保留 applicability 总数和最近 64 行，完整 2048 行只进入 checkpoint/canonical reader，避免事件日志随输入数平方膨胀；
 - 历史 stage progress 可被只读 judgement ledger 解析，但不会恢复执行路径。
 

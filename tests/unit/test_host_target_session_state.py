@@ -91,10 +91,11 @@ def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None
     } == {"sqli", "auth"}
     assert state.hypotheses == []
     assert state.target_state["service_findings"] == [{"service": "http"}]
+    assert not any(row.get("name") == "username" for row in state.input_points)
     assert any(
-        row["endpoint"] == "http://target.test/login.php"
-        and row["name"] == "username"
-        for row in state.input_points
+        row["target"] == "http://target.test/login.php"
+        and row["claim_class"] == "auth"
+        for row in state.target_state["candidate_surfaces"]
     )
     assert {
         row["endpoint"] for row in state.discovered_endpoints
@@ -156,6 +157,32 @@ def test_asm_candidate_surfaces_do_not_auto_open_proof_obligations() -> None:
     assert all(
         not obligation_id.startswith("obligation:hypothesis:")
         for obligation_id in state.obligations
+    )
+
+
+def test_only_observed_query_parameters_become_initial_input_surfaces() -> None:
+    host_run = _host_run()
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-search",
+            category="xss",
+            channel_type="reflected",
+            title="Search reflects the query",
+            url="http://target.test/search?q=test",
+            param="q",
+            method="GET",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+
+    assert any(
+        row["endpoint"] == "http://target.test/search"
+        and row["location"] == "query"
+        and row["name"] == "q"
+        and row["source_kind"] == "stage1_candidate_observation"
+        for row in state.input_points
     )
 
 
@@ -449,6 +476,7 @@ def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
         "call-current"
     ]
     assert payload["recent_results"][0]["duration_ms"] == 17
+    assert payload["metadata"]["applicability_record_count"] == 1
     assert payload["metadata"]["applicability_records"][0]["name"] == "q"
     assert payload["metadata"]["source_usage"] == []
 
@@ -458,6 +486,39 @@ def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
         include_state=False,
     )
     assert agent_payload["metadata"]["source_usage"][0]["sources"] == ["skill"]
+
+
+def test_host_event_bounds_applicability_tail_without_losing_the_count() -> None:
+    records = [
+        {
+            "endpoint": f"http://target.test/items/{index}",
+            "method": "GET",
+            "location": "query",
+            "name": "id",
+            "classes": ["sqli"],
+            "basis": [f"ev-{index}"],
+            "reason": "Observed query behavior.",
+            "decided_by": "model",
+        }
+        for index in range(100)
+    ]
+    state = HostTargetLoopState(
+        engagement_id="eng-applicability-tail",
+        host_run_id="run-applicability-tail",
+        target="http://target.test/",
+        applicability_records=records,
+    )
+
+    payload = host_target_event_payload(
+        state,
+        node_id="agent_turn",
+        include_state=False,
+    )
+
+    metadata = payload["metadata"]
+    assert metadata["applicability_record_count"] == 100
+    assert len(metadata["applicability_records"]) == 64
+    assert metadata["applicability_records"][0]["endpoint"].endswith("/36")
 
 
 def test_host_event_publishes_seeded_skill_and_knowledge_context() -> None:

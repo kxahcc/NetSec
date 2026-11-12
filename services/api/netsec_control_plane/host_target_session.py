@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from typing import Any
+from urllib.parse import parse_qsl
 
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
@@ -166,6 +167,14 @@ def build_initial_host_target_state(
             continue
         method = str(row.get("method") or "GET").strip().upper()
         endpoint = raw_target.split("?", 1)[0].split("#", 1)[0]
+        query_names = {
+            str(name).strip()
+            for name, _value in parse_qsl(
+                raw_target.split("?", 1)[1] if "?" in raw_target else "",
+                keep_blank_values=True,
+            )
+            if str(name).strip()
+        }
         initial_discovered_endpoints.append(
             {
                 "endpoint": endpoint,
@@ -180,21 +189,52 @@ def build_initial_host_target_state(
             if item.strip()
         ]
         for name in params:
-            claim_class = str(row.get("claim_class") or "").lower()
+            explicit_location = str(row.get("location") or "").strip().lower()
+            if explicit_location:
+                location = explicit_location
+            elif method == "GET" and name in query_names:
+                location = "query"
+            else:
+                # A Stage-1 lead can name a POST parameter without carrying the
+                # observed form semantics that determine query/form/multipart/JSON.
+                # Host must discover that location from target bytes instead of
+                # manufacturing an authoritative input surface here.
+                continue
             initial_input_points.append(
                 {
                     "endpoint": endpoint,
                     "method": method,
-                    "location": (
-                        "upload"
-                        if claim_class == "file_upload"
-                        else "body_form" if method != "GET" else "query"
-                    ),
+                    "location": location,
                     "name": name,
+                    "declared_type": str(row.get("declared_type") or ""),
+                    "is_token": bool(row.get("is_token")),
+                    "sample": str(row.get("sample") or ""),
                     "source_ref": str(row.get("surface_id") or ""),
                     "tool_id": "stage1_handoff",
+                    "source_kind": "stage1_candidate_observation",
                 }
             )
+
+    initial_input_points = list(
+        {
+            (
+                str(row.get("endpoint") or "").casefold(),
+                str(row.get("method") or "GET").upper(),
+                str(row.get("location") or "").casefold(),
+                str(row.get("name") or "").casefold(),
+            ): row
+            for row in initial_input_points
+        }.values()
+    )
+    initial_discovered_endpoints = list(
+        {
+            (
+                str(row.get("endpoint") or "").casefold(),
+                str(row.get("method") or "GET").upper(),
+            ): row
+            for row in initial_discovered_endpoints
+        }.values()
+    )
 
     if objective_scope.explicit:
         existing_classes = {
@@ -594,7 +634,12 @@ def host_target_event_payload(
         ],
         "budget": model_visible_budget_snapshot(state.budget),
         "metadata": {
-            "applicability_records": list(state.applicability_records),
+            # Checkpoints carry the full typed state; high-frequency product
+            # events carry only a bounded recent tail. Older applicability rows
+            # remain represented by prior events and are available from the
+            # canonical checkpoint/projection.
+            "applicability_record_count": len(state.applicability_records),
+            "applicability_records": list(state.applicability_records)[-64:],
             # Context Planner material is part of the Host prompt even before
             # the model chooses a skill_load/knowledge_search.  Publish the
             # bounded seed set separately from measured tool usage so the UI
