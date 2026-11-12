@@ -408,3 +408,25 @@ def test_canonical_report_counts_inputs_exercised_by_hypotheses() -> None:
     assert input_coverage["discovered_count"] == 1
     assert input_coverage["tested_count"] == 1
     assert input_coverage["untested_count"] == 0
+
+
+def test_executive_summary_separates_unvisited_from_unreviewed_surfaces() -> None:
+    summary = reporting._executive_summary(
+        assets=(),
+        assessment=None,
+        host_runs=(),
+        host_evidence_syncs=(),
+        agent_actions=(),
+        flow={},
+        response_language="en-US",
+        coverage={
+            "endpoint_unvisited_count": 3,
+            "endpoint_unresolved_count": 32,
+            "class_coverage_class_count": 7,
+            "class_coverage_without_any_claim": 0,
+        },
+    )
+
+    assert "3 discovered endpoint(s) remain unvisited" in summary
+    assert "32 endpoint(s) still lack an evidence-backed surface review" in summary
+    assert "were neither requested" not in summary

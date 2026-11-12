@@ -4914,6 +4914,38 @@ def test_new_evidence_at_the_proof_boundary_gets_one_bounded_proof_tail() -> Non
     assert state.budget["settlement_mode"] is True
 
 
+def test_unvisited_endpoint_at_the_proof_boundary_gets_a_breadth_tail() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=16,
+    )
+    state = _state(
+        turn_index=2,
+        obligations={},
+        discovered_endpoints=[
+            {
+                "endpoint": "http://target.test/not-yet-visited",
+                "method": "GET",
+                "source_ref": "ev-surface",
+            }
+        ],
+        budget={"max_turns": 2},
+    )
+
+    runner._enter_settlement_after_proof_budget(state)
+
+    assert state.budget.get("settlement_mode") is not True
+    assert state.budget["proof_tail_used"] is True
+    assert state.budget["proof_tail_turns"] == 12
+    assert state.budget["proof_tail_reason"] == (
+        "unvisited_surface_frontier_before_settlement"
+    )
+    assert runner._effective_turn_limit(state) == 14
+
+
 def test_new_evidence_during_proof_tail_gets_one_final_bounded_segment() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},

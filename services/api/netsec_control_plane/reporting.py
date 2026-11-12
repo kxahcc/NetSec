@@ -2544,22 +2544,27 @@ def _executive_summary(
     # never-requested endpoints opened with "0 open agent action(s)" and read as clean
     # (measured on the fourth acceptance run, 2026-09-21).  These are readings, not prose --
     # the narrative itself is the report writer's job.
-    unprobed = int(
+    unvisited = int(
         (coverage or {}).get(
-            "endpoint_unresolved_count",
+            "endpoint_unvisited_count",
             (coverage or {}).get("endpoint_unprobed_count") or 0,
         )
         or 0
     )
+    unreviewed_surfaces = int(
+        (coverage or {}).get("endpoint_unresolved_count") or 0
+    )
     classes = int((coverage or {}).get("class_coverage_class_count") or 0)
     classes_without_claim = int((coverage or {}).get("class_coverage_without_any_claim") or 0)
     coverage_zh = (
-        f"覆盖读数：已发现端点中有 {unprobed} 个既未请求也未完成带依据的 surface review；"
+        f"覆盖读数：{unvisited} 个已发现端点尚未访问，{unreviewed_surfaces} 个端点"
+        "尚未完成带依据的 surface review；"
         f"{classes} 个结构建议类别中有 {classes_without_claim} 个没有声明"
         "（这是探索提示，不是强制类别矩阵）。"
     )
     coverage_en = (
-        f"Coverage: {unprobed} discovered endpoint(s) were neither requested nor closed by an evidence-backed surface review; "
+        f"Coverage: {unvisited} discovered endpoint(s) remain unvisited; "
+        f"{unreviewed_surfaces} endpoint(s) still lack an evidence-backed surface review; "
         f"{classes_without_claim} of {classes} structural class suggestion(s) carry no claim "
         "(advisory exploration, not a mandatory class matrix)."
     )

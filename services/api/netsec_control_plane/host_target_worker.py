@@ -1069,7 +1069,11 @@ def run_host_target_session(
         execute_tools=execute_tools,
         verify_claims=verify_claims,
         max_turns=_session_turn_limit(state, fallback=max_turns),
-        max_settlement_turns=16,
+        # Settlement is a bounded closeout, not a second proof phase. R93 spent
+        # all 16 model turns repeatedly observing that tools were frozen while
+        # no evidence-ready claim remained. Six turns still permit a claim
+        # batch, bounded record_state batches and a final truthful finish.
+        max_settlement_turns=6,
         checkpoint=checkpoint,
         cancellation=cancellation,
         maintenance_callback=maintain_memory,

@@ -1778,6 +1778,10 @@ class _WebTrafficToolMixin:
         post_change_readback = _normalize_phase(post_change_readback)
         rollback = _normalize_phase(rollback)
         readback = _normalize_phase(readback)
+        direct_transaction = any(
+            request.get("multipart_file") or request.get("multipart_fields")
+            for request in (change, post_change_readback, rollback, readback)
+        )
         if not change or not rollback or not readback:
             return self._synthetic_result(
                 tool_id="http_state_change_workflow",
@@ -1794,10 +1798,9 @@ class _WebTrafficToolMixin:
 
         def _uses_direct_transport(request: Mapping[str, Any]) -> bool:
             return bool(
-                request.get("multipart_file")
+                direct_transaction
+                or request.get("multipart_file")
                 or request.get("multipart_fields")
-                or request.get("assert_status")
-                or request.get("assert_not_contains")
             )
 
         def _call_phase(phase_name: str, request: Mapping[str, Any]) -> Any:

@@ -1976,6 +1976,37 @@ class HostTargetLoopRunner:
             and proof_tail_segments == 0
             and proof_limit > 0
             and _non_negative_int(state.turn_index) >= proof_limit
+            and unvisited_surface_endpoints(state, limit=1)
+        ):
+            # A comprehensive target session must not enter settlement merely
+            # because its proof-turn counter hit the limit while already
+            # discovered same-origin endpoints are still unvisited. R93 reached
+            # turn 96 with weak_id, xss_d and xss_s undiscovered by the Host
+            # session; settlement then froze tools and made those findings
+            # impossible. Grant one bounded breadth tail to visit/ disposition
+            # the remaining surface.
+            state.budget["proof_tail_used"] = True
+            state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
+            state.budget["proof_tail_segments"] = 1
+            state.budget["proof_tail_granted_turn"] = state.turn_index
+            state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
+            state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
+            state.budget["proof_tail_reason"] = "unvisited_surface_frontier_before_settlement"
+            state.memory.append(
+                {
+                    "kind": "proof_tail_granted",
+                    "turns": _PROOF_TAIL_TURNS,
+                    "reason": "remaining discovered endpoints require final breadth review",
+                    "turn_index": state.turn_index,
+                }
+            )
+            return
+        if (
+            not safety_handoff
+            and not in_granted_tail
+            and proof_tail_segments == 0
+            and proof_limit > 0
+            and _non_negative_int(state.turn_index) >= proof_limit
             and last_evidence_turn > 0
             and last_evidence_turn
             >= max(0, proof_limit - min(4, self.max_settlement_turns))
