@@ -33,13 +33,15 @@ def test_the_summary_names_the_endpoints_and_classes_it_did_not_reach() -> None:
 
     zh = _summary(language="zh-CN", coverage=coverage)
     assert "覆盖读数" in zh
-    assert "5 个既未请求也未完成带依据的 surface review" in zh
+    assert "5 个已发现端点尚未访问" in zh
+    assert "0 个端点尚未完成带依据的 surface review" in zh
     assert "12 个结构建议类别中有 5 个" in zh
     assert "不是强制类别矩阵" in zh
 
     en = _summary(language="en-US", coverage=coverage)
     assert "Coverage:" in en
-    assert "5 discovered endpoint(s) were neither requested" in en
+    assert "5 discovered endpoint(s) remain unvisited" in en
+    assert "0 endpoint(s) still lack an evidence-backed surface review" in en
     assert "5 of 12 structural class suggestion(s)" in en
     assert "not a mandatory class matrix" in en
 
@@ -47,7 +49,24 @@ def test_the_summary_names_the_endpoints_and_classes_it_did_not_reach() -> None:
 def test_a_complete_run_says_zero_instead_of_staying_silent() -> None:
     text = _summary(language="zh-CN", coverage={})
     assert "覆盖读数" in text
-    assert "0 个既未请求也未完成带依据的 surface review" in text
+    assert "0 个已发现端点尚未访问" in text
+    assert "0 个端点尚未完成带依据的 surface review" in text
+
+
+def test_canonical_surface_debt_wins_over_legacy_unlabelled_endpoint_count() -> None:
+    text = _summary(
+        language="en-US",
+        coverage={
+            "endpoint_unvisited_count": 1,
+            "endpoint_unresolved_count": 38,
+            "domain_surface_review_debt_count": 0,
+            "class_coverage_class_count": 6,
+            "class_coverage_without_any_claim": 0,
+        },
+    )
+
+    assert "38 endpoint(s) still lack" not in text
+    assert "0 endpoint(s) still lack an evidence-backed surface review" in text
 
 
 def test_the_report_really_passes_its_coverage_to_the_summary() -> None:

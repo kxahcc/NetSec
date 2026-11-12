@@ -503,6 +503,42 @@ def test_untriaged_strong_evidence_is_coverage_debt_until_model_uses_it() -> Non
     assert not any(debt.kind == "evidence_triage" for debt in linked.coverage_debt)
 
 
+def test_equivalent_evidence_on_the_same_mechanism_does_not_leave_triage_debt() -> None:
+    target = "http://target.test/item"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        mission_id="mission",
+        host_run_id="run",
+        target="http://target.test/",
+        hypotheses=[
+            {
+                "id": "hyp-command",
+                "claim_class": "command_injection",
+                "target": target,
+                "method": "POST",
+                "parameter": "ip",
+                "status": "accepted",
+                "evidence_refs": ["ev-command-primary"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-command-duplicate",
+                "target": target,
+                "method": "POST",
+                "parameter": "ip",
+                "fact_kinds": ["command_output"],
+                "evidence_refs": ["ev-command-duplicate"],
+                "suggested_claim_classes": ["command_injection"],
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
+
+
 def test_input_surface_review_status_is_derived_from_typed_receipts() -> None:
     unit = {
         "endpoint": "http://target.test/search",
@@ -518,7 +554,7 @@ def test_input_surface_review_status_is_derived_from_typed_receipts() -> None:
         applicability_records=[
             {
                 **unit,
-                "classes": [],
+                "classes": ["auth"],
                 "basis": ["successful_target_observation", "ev-search"],
                 "reason": "A target-bound request exercised this field.",
                 "decided_by": "tool_effect",
@@ -533,5 +569,9 @@ def test_input_surface_review_status_is_derived_from_typed_receipts() -> None:
     assert not any(
         debt.kind == "surface_review"
         and debt.metadata.get("basis") == "unreviewed_input"
+        for debt in ledger.coverage_debt
+    )
+    assert not any(
+        debt.kind == "mechanism" and debt.mechanism_class == "auth"
         for debt in ledger.coverage_debt
     )

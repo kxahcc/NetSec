@@ -2551,9 +2551,24 @@ def _executive_summary(
         )
         or 0
     )
-    unreviewed_surfaces = int(
-        (coverage or {}).get("endpoint_unresolved_count") or 0
-    )
+    coverage_map = coverage or {}
+    # Surface-review debt is a canonical ledger fact. The legacy
+    # endpoint_unresolved_count means "discovered minus explicitly labelled",
+    # which can be non-zero even when no canonical surface-review debt exists.
+    # Prefer the debt reading whenever the producer supplies it, including a
+    # legitimate zero, so the summary cannot contradict the Host ledger.
+    if "domain_surface_review_debt_count" in coverage_map:
+        unreviewed_surfaces = int(
+            coverage_map.get("domain_surface_review_debt_count") or 0
+        )
+    elif "surface_review_debt_count" in coverage_map:
+        unreviewed_surfaces = int(
+            coverage_map.get("surface_review_debt_count") or 0
+        )
+    else:
+        unreviewed_surfaces = int(
+            coverage_map.get("endpoint_unresolved_count") or 0
+        )
     classes = int((coverage or {}).get("class_coverage_class_count") or 0)
     classes_without_claim = int((coverage or {}).get("class_coverage_without_any_claim") or 0)
     coverage_zh = (

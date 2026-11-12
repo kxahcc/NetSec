@@ -3441,7 +3441,16 @@ def _intruder_has_bound_differential(payload: Mapping[str, Any]) -> bool:
 
 
 def _browser_execution_signal(payload: Mapping[str, Any]) -> bool:
-    """Return true only for page-emitted execution, not assertion-only state."""
+    """Return true for page execution or a satisfied marker assertion.
+
+    Stored XSS is normally proven in two calls: one writes a target-bound marker,
+    then ``browser_verify`` opens the page without putting markup in its own URL.
+    The browser tool reports ``execution_observed=True`` and records the
+    satisfied assertion (for example ``document.title === '<marker>'``). The
+    previous helper ignored that contract and only accepted dialogs/errors or
+    markup present in the verification URL, which made stored-XSS claims fail
+    their proof lane even after Chromium observed the effect.
+    """
 
     dialogs = payload.get("dialogs")
     for row in dialogs if isinstance(dialogs, (list, tuple)) else ():
@@ -3460,6 +3469,28 @@ def _browser_execution_signal(payload: Mapping[str, Any]) -> bool:
             continue
         trigger = str(row.get("trigger") or "").strip().lower()
         if trigger and trigger not in {"page_load", "settle", "evaluate"}:
+            return True
+    assertions = payload.get("execution_assertions")
+    for row in assertions if isinstance(assertions, (list, tuple)) else ():
+        if not isinstance(row, Mapping) or row.get("satisfied") is False:
+            continue
+        expression = unquote(
+            str(row.get("script") or row.get("expression") or "")
+        )
+        # Absence assertions are cleanup checks, not XSS proof.
+        if re.search(
+            r"!==|!=|!\s*(?:includes|contains|match|test|find|some)\b",
+            expression,
+            re.I,
+        ):
+            continue
+        if re.search(
+            r"\b(?:document\.(?:title|cookie)|window\.|location\.|"
+            r"innerHTML|innerText|textContent)\b[\s\S]{0,200}"
+            r"(['\"])(?P<marker>[^'\"]{4,})\1",
+            expression,
+            re.I,
+        ):
             return True
     return False
 
@@ -3953,12 +3984,18 @@ def open_evidence_opportunities(
 ) -> list[dict[str, Any]]:
     """Strong evidence awaiting model attribution or explicit disposition."""
 
+    from .domain_ledger import evidence_opportunity_is_model_linked
+
     used = _model_used_evidence_refs(state)
     rows = [
         dict(row)
         for row in state.evidence_opportunities
         if isinstance(row, Mapping)
-        and not used.intersection(_string_values(row.get("evidence_refs")))
+        and not evidence_opportunity_is_model_linked(
+            state,
+            row,
+            used_evidence_refs=used,
+        )
     ]
     return rows if limit is None else rows[: max(0, limit)]
 
@@ -7514,11 +7551,7 @@ def _merge_successful_login_coverage(
             "method": key[1],
             "location": key[2],
             "name": key[3],
-            "classes": list(
-                dict.fromkeys(
-                    (*_string_values(prior.get("classes")), "auth")
-                )
-            ),
+            "classes": _string_values(prior.get("classes")),
             "basis": list(
                 dict.fromkeys((*_string_values(prior.get("basis")), *basis))
             ),

@@ -1241,7 +1241,7 @@ def test_successful_login_persists_reviewed_form_units_after_recent_results_expi
         "username",
         "password",
     }
-    assert state.applicability_records[0]["classes"] == ["auth"]
+    assert state.applicability_records[0]["classes"] == []
     assert state.applicability_records[0]["basis"] == [
         "successful_session_aware_form_login",
         "ev-login-established",
@@ -1537,6 +1537,65 @@ def test_target_emitted_dialog_is_browser_execution_without_payload_in_url() -> 
         for row in open_evidence_opportunities(state)
         for hint in row["suggested_claim_classes"]
     } == {"xss"}
+
+
+def test_satisfied_browser_marker_assertion_proves_stored_execution() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "summary": "stored marker changed the page title",
+        "request_arguments": {"url": "http://target.test/guestbook"},
+        "payload": {
+            "execution_observed": True,
+            "execution_assertions": [
+                {
+                    "script": "document.title === 'STORED_XSS_MARKER'",
+                    "trigger": "action:0:expect",
+                    "satisfied": True,
+                }
+            ],
+            "dialogs": [],
+            "page_errors": [],
+        },
+        "evidence_refs": ["ev-stored-xss-marker"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    assert any(
+        row["kind"] == "browser_execution" for row in state.evidence_facts
+    )
+
+
+def test_cleanup_assertion_absence_is_not_browser_execution_proof() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "summary": "cleanup marker was absent",
+        "request_arguments": {"url": "http://target.test/guestbook"},
+        "payload": {
+            "execution_observed": True,
+            "execution_assertions": [
+                {
+                    "script": "document.title !== 'STORED_XSS_MARKER'",
+                    "trigger": "action:0:expect",
+                    "satisfied": True,
+                }
+            ],
+            "dialogs": [],
+            "page_errors": [],
+        },
+        "evidence_refs": ["ev-clean-browser"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+
+    assert not any(
+        row["kind"] == "browser_execution" for row in state.evidence_facts
+    )
 
 
 def test_evidence_opportunity_never_creates_a_platform_vulnerability_hypothesis() -> None:

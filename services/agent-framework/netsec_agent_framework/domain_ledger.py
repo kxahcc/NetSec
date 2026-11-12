@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import urlparse
 
@@ -423,6 +423,48 @@ def _finding_parameter(claim_class: Any, parameter: Any) -> str:
     ):
         return ""
     return normalized_parameter
+
+
+def evidence_opportunity_is_model_linked(
+    state: Any,
+    opportunity: Mapping[str, Any],
+    *,
+    used_evidence_refs: Iterable[Any] = (),
+) -> bool:
+    """Whether model-owned work has consumed a typed evidence opportunity."""
+
+    refs = set(_strings(opportunity.get("evidence_refs")))
+    used = {str(item) for item in used_evidence_refs if str(item)}
+    if refs.intersection(used):
+        return True
+
+    target = _coverage_target(opportunity.get("target")).casefold()
+    if not target:
+        return False
+    suggested = {
+        canonical_class_name(item)
+        for item in _strings(opportunity.get("suggested_claim_classes"))
+        if canonical_class_name(item)
+    }
+    obligation_rows = getattr(state, "obligations", {})
+    rows = (
+        *getattr(state, "hypotheses", ()),
+        *(obligation_rows.values() if isinstance(obligation_rows, Mapping) else ()),
+    )
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        status = str(raw.get("status") or "").strip().lower()
+        if status not in {"accepted", "refuted", "closed"}:
+            continue
+        if _coverage_target(raw.get("target")).casefold() != target:
+            continue
+        claim_class = canonical_class_name(
+            raw.get("claim_class") or raw.get("class")
+        )
+        if not suggested or (claim_class and claim_class in suggested):
+            return True
+    return False
 
 
 def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
@@ -1146,11 +1188,22 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     mechanism_candidate_count = 0
     resolved_mechanism_candidate_count = 0
     for key, record in applicability_by_key.items():
-        classes = {
-            canonical_class_name(item)
-            for item in _strings(record.get("classes") or record.get("class"))
-            if canonical_class_name(item)
-        }
+        # Tool effects exercise an input; they do not author vulnerability
+        # mechanisms. Older successful-login and state-transaction receipts
+        # attached ``auth``/``csrf`` classes here, which turned a proven session
+        # or typed evidence opportunity into a phantom proof obligation.
+        tool_effect = (
+            str(record.get("decided_by") or "").strip().lower() == "tool_effect"
+        )
+        classes = (
+            set()
+            if tool_effect
+            else {
+                canonical_class_name(item)
+                for item in _strings(record.get("classes") or record.get("class"))
+                if canonical_class_name(item)
+            }
+        )
         narrowed = {
             canonical_class_name(item)
             for item in _strings(record.get("narrowed") or record.get("narrowed_classes"))
@@ -1364,7 +1417,11 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         if not isinstance(raw, Mapping):
             continue
         refs = _strings(raw.get("evidence_refs"))
-        if refs and used_evidence_refs.intersection(refs):
+        if evidence_opportunity_is_model_linked(
+            state,
+            raw,
+            used_evidence_refs=used_evidence_refs,
+        ):
             continue
         opportunity_id = str(raw.get("opportunity_id") or "")
         coverage_debt.append(
