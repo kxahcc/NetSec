@@ -128,5 +128,6 @@ CanonicalDomainLedger 是唯一安全语义投影。`evidence_triage`、mechanis
 - unknown mechanism 可声明并执行通用 evidence contract；
 - untriaged evidence 形成 `evidence_triage` debt，模型引用后关闭；
 - evidence triage 进入 canonical summary、settlement reading 和 Host projection；
+- Host 覆盖面板显示“待归因证据”，中英文词典与 production build 通过；
 - 历史 stage progress 可被只读 judgement ledger 解析，但不会恢复执行路径。
 
