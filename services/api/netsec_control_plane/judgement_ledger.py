@@ -2017,6 +2017,9 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             body = nested_body
         if event_type not in {
             "agent_runtime.tool_loop_turn_recorded",
+            # Historical runs used this event before the stage-node executor was
+            # retired. It is readable evidence only; no scheduler consumes it.
+            "agent_runtime.host_stage_tool_loop_progress",
             "agent_runtime.worker_reported",
             "agent_graph.completed",
             "host.agent_turn.completed",

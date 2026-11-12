@@ -241,3 +241,20 @@ def test_command_injection_lane_names_registered_differential_tools() -> None:
     assert command["candidate_tools"][0] == "http_intruder"
     assert "http_replay_workflow" in command["candidate_tools"]
     assert "curl_http_probe" in command["candidate_tools"]
+
+
+def test_unknown_mechanism_can_declare_a_generic_effect_contract() -> None:
+    contract = proof_lane_contract(
+        "novel_workflow_confusion",
+        required_evidence_kinds=("state_change_readback_rollback",),
+        one_of_evidence_kinds=("callback", "http_differential"),
+        evidence_shape="a target-specific workflow effect with independent readback",
+    )
+
+    assert contract["contract_origin"] == "model_declared"
+    assert contract["required_evidence_kinds"] == [
+        "state_change_readback_rollback"
+    ]
+    assert contract["one_of_evidence_kinds"] == ["callback", "http_differential"]
+    assert contract["evidence_shape"].startswith("a target-specific")
+    assert contract["candidate_tools"] == []

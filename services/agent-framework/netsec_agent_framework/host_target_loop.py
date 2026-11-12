@@ -433,6 +433,9 @@ class HostTargetLoopState(BaseModel):
     evidence_refs: list[str] = Field(default_factory=list)
     evidence_index: dict[str, dict[str, Any]] = Field(default_factory=dict)
     evidence_facts: list[dict[str, Any]] = Field(default_factory=list)
+    #: Strong target-bound effects that no model-owned hypothesis or explicit
+    #: disposition has consumed yet. These are triage inputs, not claims.
+    evidence_opportunities: list[dict[str, Any]] = Field(default_factory=list)
     #: The live attack-surface inventory discovered from tool bytes.  Stage-1
     #: candidate surfaces are a starting map, not a ceiling: authenticated
     #: pages, API responses and crawler output extend these two lists.
@@ -914,6 +917,7 @@ class HostTargetLoopRunner:
             if _is_target_observation_result(result):
                 _merge_target_observations(update, result)
                 _merge_observed_surface(update, result)
+                _merge_exercised_input_coverage(update, result)
             _merge_successful_login_coverage(update, result)
         update.recent_results = [
             _compact_durable_tool_result(result)
@@ -3183,6 +3187,20 @@ def _normalize_hypothesis_update(
         "why",
     ):
         merged[key] = _string_values(merged.get(key))
+    for key in ("required_evidence_kinds", "one_of_evidence_kinds"):
+        values = _string_values(merged.get(key))
+        if values:
+            merged[key] = values
+        else:
+            merged.pop(key, None)
+    evidence_shape = _bounded_text(
+        merged.get("evidence_shape") or "",
+        limit=500,
+    )
+    if evidence_shape:
+        merged["evidence_shape"] = evidence_shape
+    else:
+        merged.pop("evidence_shape", None)
     return merged
 
 
@@ -3768,7 +3786,7 @@ def bounded_typed_evidence_facts(
     return [row for _index, row in selected]
 
 
-_PROMOTABLE_EVIDENCE_FACTS = {
+_EVIDENCE_OPPORTUNITY_HINTS = {
     "browser_execution": "xss",
     "csrf_state_change": "csrf",
     "command_output": "command_injection",
@@ -3781,30 +3799,22 @@ def _promote_evidence_candidates(
     state: HostTargetLoopState,
     results: Iterable[Mapping[str, Any]],
 ) -> None:
-    """Turn strong typed tool facts into candidates without accepting them.
+    """Record strong target evidence for model triage without writing claims.
 
-    The model remains the author of proof narratives and report fields, and the
-    independent Judge remains the only writer of terminal verdicts. This
-    promoter only prevents a valid tool execution from disappearing because the
-    model forgot to hand-write a hypothesis afterwards. It is deliberately
-    evidence-driven and target-bound; weak fingerprints, reachability, banners
-    and generic scanner noise are excluded.
+    Tool output is evidence, not a vulnerability decision. The platform must
+    not translate an observable effect into a class, hypothesis or obligation:
+    that is the model's security reasoning. It does, however, keep a durable
+    evidence opportunity so strong evidence cannot disappear after transcript
+    compaction. Open opportunities become coverage debt until the model links
+    them to a hypothesis or explicitly disposes of the observation.
     """
 
     existing = {
-        (
-            canonical_class_name(row.get("claim_class") or row.get("class")),
-            _canonical_endpoint(row.get("target")),
-            str(row.get("method") or "GET").strip().upper(),
-            str(row.get("parameter") or "").strip().casefold(),
-        )
-        for row in (*state.hypotheses, *state.obligations.values())
+        str(row.get("opportunity_id") or ""): dict(row)
+        for row in state.evidence_opportunities
         if isinstance(row, Mapping)
     }
-    promoted: list[str] = []
-    objective_scope = (
-        state.objective_scope if isinstance(state.objective_scope, Mapping) else {}
-    )
+    objective_scope = state.objective_scope if isinstance(state.objective_scope, Mapping) else {}
     for result in results:
         payload = _result_payload_mapping(result)
         arguments = _tool_request_arguments(result, payload)
@@ -3821,13 +3831,13 @@ def _promote_evidence_candidates(
         ]
         fact_kinds = {str(fact.get("kind") or "") for fact in facts}
         jobs: list[tuple[str, str, Mapping[str, Any]]] = []
-        for kind, class_name in _PROMOTABLE_EVIDENCE_FACTS.items():
+        for kind in _EVIDENCE_OPPORTUNITY_HINTS:
             fact = next(
                 (row for row in reversed(facts) if str(row.get("kind") or "") == kind),
                 None,
             )
             if fact is not None:
-                jobs.append((class_name, kind, fact))
+                jobs.append((_EVIDENCE_OPPORTUNITY_HINTS[kind], kind, fact))
         if {"upload_acceptance", "upload_readback"}.issubset(fact_kinds):
             fact = next(
                 (
@@ -3850,10 +3860,6 @@ def _promote_evidence_candidates(
                 for item in objective_scope.get("execution_categories") or ()
                 if str(item).strip()
             }
-            if class_name in excluded_classes or (
-                allowed_classes and class_name not in allowed_classes
-            ):
-                continue
             target = _canonical_endpoint(
                 str(fact.get("target") or arguments.get("url") or arguments.get("target") or "")
             )
@@ -3874,53 +3880,76 @@ def _promote_evidence_candidates(
                     target = _canonical_endpoint(descriptor[0])
                     method = descriptor[1]
                     parameter = descriptor[2]
-            key = (class_name, target, method, parameter.casefold())
-            if key in existing:
-                continue
-            claim = {
-                "xss": "Target-controlled input produced client-side execution in Chromium and is ready for independent XSS verification.",
-                "file_upload": "The upload transaction accepted attacker-selected content and independently read it back; verify access or execution impact.",
-                "csrf": "A tokenless state-changing request changed target state and was restored; verify the CSRF transaction contract.",
-                "command_injection": "A target-bound request produced operating-system command output; verify command injection and its demonstrated impact.",
-                "sqli": "The target produced a structured SQL-injection signal; verify the database readback and impact contract.",
-                "path_traversal": "The target returned known local file content for a path-like input; verify path traversal and read scope.",
-            }[class_name]
             confidence_basis = str(fact.get("summary") or fact_kind)
             candidate_id = hashlib.sha256(
-                "|".join((class_name, target, method, parameter)).encode("utf-8")
+                "|".join((fact_kind, target, method, parameter, *sorted(evidence_refs))).encode("utf-8")
             ).hexdigest()[:16]
-            state.hypotheses.append(
-                {
-                    "id": f"hyp-evidence-{candidate_id}",
-                    "claim": claim,
-                    "claim_class": class_name,
-                    "claim_kind": "finding",
-                    "target": target,
-                    "method": method,
-                    "parameter": parameter,
-                    "evidence_refs": list(evidence_refs)[:8],
-                    "evidence_criteria": [confidence_basis],
-                    "falsification_criteria": [
-                        "A target-bound control or independent replay does not reproduce the claimed mechanism."
-                    ],
-                    "status": "ready_for_claim",
-                    "created_by": "evidence_candidate_promoter",
-                    "promotion_fact_kinds": sorted(fact_kinds),
-                    "why": ["structured_evidence_requires_model_claim_and_judge_verdict"],
-                }
-            )
-            existing.add(key)
-            promoted.append(f"hyp-evidence-{candidate_id}")
-    if promoted:
-        state.memory.append(
-            {
-                "kind": "evidence_candidates_promoted",
-                "hypothesis_ids": promoted,
-                "turn_index": state.turn_index,
-                "policy": "candidate_only; report_fields and terminal verdict remain model/Judge-owned",
+            opportunity_id = f"evidence-opportunity-{candidate_id}"
+            suggestions = []
+            if class_name not in excluded_classes and (
+                not allowed_classes or class_name in allowed_classes
+            ):
+                suggestions.append(class_name)
+            existing[opportunity_id] = {
+                "opportunity_id": opportunity_id,
+                "target": target,
+                "method": method,
+                "parameter": parameter,
+                "fact_kinds": sorted(fact_kinds),
+                "evidence_refs": sorted(evidence_refs)[:8],
+                "observations": _string_values(
+                    [confidence_basis, fact.get("summary")]
+                )[:4],
+                "suggested_claim_classes": suggestions,
+                "turn_index": int(result.get("turn_index") or state.turn_index),
+                "policy": "triage only; the model owns hypothesis selection and the Judge owns verdicts",
             }
+    state.evidence_opportunities = list(existing.values())[-64:]
+
+
+def _model_used_evidence_refs(state: HostTargetLoopState) -> set[str]:
+    """Evidence references already consumed by model-owned state."""
+
+    used: set[str] = set()
+    for row in (*state.hypotheses, *state.obligations.values()):
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("status") or "").strip().lower() in {
+            "rejected",
+            "discarded",
+            "invalid",
+        }:
+            continue
+        used.update(_string_values(row.get("evidence_refs")))
+    for row in (*state.applicability_records, *state.surface_review_records):
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("decided_by") or "model").strip().lower() == "tool_effect":
+            continue
+        used.update(_string_values(row.get("evidence_refs")))
+        used.update(
+            item
+            for item in _string_values(row.get("basis"))
+            if item not in {"successful_target_observation", "model"}
         )
-        ensure_hypothesis_obligations(state)
+    return used
+
+
+def open_evidence_opportunities(
+    state: HostTargetLoopState,
+    *,
+    limit: int | None = 12,
+) -> list[dict[str, Any]]:
+    """Strong evidence awaiting model attribution or explicit disposition."""
+
+    used = _model_used_evidence_refs(state)
+    rows = [
+        dict(row)
+        for row in state.evidence_opportunities
+        if isinstance(row, Mapping)
+        and not used.intersection(_string_values(row.get("evidence_refs")))
+    ]
+    return rows if limit is None else rows[: max(0, limit)]
 
 
 def priority_typed_evidence_facts(
@@ -4085,30 +4114,27 @@ def _missing_claim_lane_evidence(
     target: str,
     evidence_refs: Iterable[Any],
     claim_goal: str = "prove",
+    contract: Mapping[str, Any] | None = None,
 ) -> str:
     """Fail closed when a high-risk claim lacks its required proof lane."""
 
     class_name = canonical_class_name(claim_class)
     goal = str(claim_goal or "prove").strip().lower()
-    required_all = {
-        "csrf": ("csrf_state_change",),
-        # Cleanup is an independent operational obligation.  A failed
-        # compensating request must remain coverage debt, but it cannot erase
-        # an exploit that was already accepted and independently read back.
-        "file_upload": ("upload_acceptance", "upload_readback"),
-        "xss": ("browser_execution",),
-        "default_credentials": ("credential_accepted",),
-        "brute_force": ("credential_accepted",),
-    }.get(class_name, ())
-    required_any = {
-        "sqli": (
-            "sql_injection_signal",
-            "sql_error_signal",
-            "http_differential",
+    contract = contract if isinstance(contract, Mapping) else {}
+    lane = proof_lane_contract(
+        class_name,
+        required_evidence_kinds=_string_values(contract.get("required_evidence_kinds")),
+        one_of_evidence_kinds=_string_values(
+            contract.get("one_of_evidence_kinds")
         ),
-        "command_injection": ("command_output", "http_differential"),
-        "path_traversal": ("file_readback", "http_differential"),
-    }.get(class_name, ())
+        evidence_shape=str(contract.get("evidence_shape") or ""),
+    )
+    required_all = tuple(
+        str(item) for item in lane.get("required_evidence_kinds") or ()
+    )
+    required_any = tuple(
+        str(item) for item in lane.get("one_of_evidence_kinds") or ()
+    )
     if not required_all and not required_any and goal != "refute":
         return ""
     wanted_target = _canonical_endpoint(target)
@@ -4145,8 +4171,7 @@ def _missing_claim_lane_evidence(
         "sqli": "sqli_requires_control_differential_sql_signal_or_database_readback",
         "command_injection": "command_injection_requires_command_output_or_bound_differential",
         "path_traversal": "path_traversal_requires_file_readback_or_bound_differential",
-    }.get(class_name, "credential_claim_requires_target_accepted_session")
-    lane = proof_lane_contract(class_name)
+    }.get(class_name, "claim_evidence_contract_unsatisfied")
     missing_all = sorted(set(required_all) - matched_kinds)
     missing_any = (
         sorted(required_any)
@@ -4355,6 +4380,27 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
                     "a bounded control contradicts the refined hypothesis",
                 )
             ),
+            "required_evidence_kinds": list(
+                dict.fromkeys(
+                    _string_values(
+                        hypothesis.get("required_evidence_kinds")
+                        or existing.get("required_evidence_kinds")
+                    )
+                )
+            ),
+            "one_of_evidence_kinds": list(
+                dict.fromkeys(
+                    _string_values(
+                        hypothesis.get("one_of_evidence_kinds")
+                        or existing.get("one_of_evidence_kinds")
+                    )
+                )
+            ),
+            "evidence_shape": str(
+                hypothesis.get("evidence_shape")
+                or existing.get("evidence_shape")
+                or ""
+            ).strip(),
             "why": list(hypothesis.get("why") or existing.get("why") or ()),
             "evidence_refs": list(
                 dict.fromkeys(
@@ -6395,6 +6441,13 @@ def _ensure_claim_obligation(
                 "falsification_criteria": _string_values(
                     claim.get("falsification_criteria")
                 ),
+                "required_evidence_kinds": _string_values(
+                    claim.get("required_evidence_kinds")
+                ),
+                "one_of_evidence_kinds": _string_values(
+                    claim.get("one_of_evidence_kinds")
+                ),
+                "evidence_shape": str(claim.get("evidence_shape") or "").strip(),
             }
         )
     state.obligations[obligation_id] = {
@@ -6413,6 +6466,13 @@ def _ensure_claim_obligation(
         "report_fields": _normalize_report_fields(
             claim.get("report_fields") or claim.get("report")
         ),
+        "required_evidence_kinds": _string_values(
+            claim.get("required_evidence_kinds")
+        ),
+        "one_of_evidence_kinds": _string_values(
+            claim.get("one_of_evidence_kinds")
+        ),
+        "evidence_shape": str(claim.get("evidence_shape") or "").strip(),
         "reason": "materialized from the model's submitted claim",
     }
     return obligation_id
@@ -7429,17 +7489,137 @@ def _transaction_request_field_names(arguments: Mapping[str, Any]) -> set[str]:
                         collect(child)
                 else:
                     collect(nested)
+            elif normalized in {"header", "headers", "cookie", "cookies"}:
+                if isinstance(nested, Mapping):
+                    names.update(str(name) for name in nested if str(name).strip())
+                    for child in nested.values():
+                        collect(child)
+                elif isinstance(nested, str):
+                    names.update(
+                        item.split("=", 1)[0].strip()
+                        for item in nested.split(";")
+                        if "=" in item and item.split("=", 1)[0].strip()
+                    )
             elif normalized in {
                 "change",
+                "baseline",
+                "candidate",
+                "changes",
+                "control",
+                "modifications",
+                "payloads",
                 "readback",
                 "post_change_readback",
                 "rollback",
                 "requests",
+                "variants",
             }:
                 collect(nested)
+            elif normalized == "insertion_point" and isinstance(nested, str):
+                # http_intruder names its controlled field as query:id,
+                # json:name, form:token or header:X-Api-Key.
+                name = nested.rsplit(":", 1)[-1].strip()
+                if name:
+                    names.add(name)
 
     collect(arguments)
     return names
+
+
+def _merge_exercised_input_coverage(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+) -> None:
+    """Derive input-review receipts from successful target observations.
+
+    Applicability was historically a second bookkeeping task: the Agent could
+    exercise a field with the right tool and still have to remember to write an
+    ``applicability_records`` row afterwards. Missing that row produced false
+    coverage debt and repeated probes. This reducer records only the transport
+    fact that a field was exercised; it does not infer a vulnerability class,
+    readback level or verdict.
+    """
+
+    if not _is_target_observation_result(result):
+        return
+    if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+        return
+    payload = _result_payload_mapping(result)
+    arguments = _tool_request_arguments(result, payload)
+    evidence_refs = _string_values(
+        result.get("evidence_refs") or result.get("evidence_ref")
+    )
+    if not evidence_refs:
+        return
+    field_names = _transaction_request_field_names(arguments)
+    if not field_names:
+        return
+    endpoints = _durable_mutation_endpoints(arguments)
+    if not endpoints:
+        return
+    endpoint_set = {_canonical_endpoint(endpoint) for endpoint in endpoints}
+    request_surface = (
+        arguments.get("change")
+        if isinstance(arguments.get("change"), Mapping)
+        else arguments
+    )
+    request_method = str(request_surface.get("method") or "").strip().upper()
+    if not request_method:
+        request_method = (
+            "POST"
+            if request_surface.get("body")
+            or request_surface.get("multipart_fields")
+            or request_surface.get("multipart_file")
+            else "GET"
+        )
+    basis = tuple(
+        dict.fromkeys(
+            (
+                "successful_target_observation",
+                str(result.get("tool_id") or ""),
+                *evidence_refs,
+            )
+        )
+    )
+    applicability = {
+        _input_unit_key(row): dict(row)
+        for row in state.applicability_records
+        if isinstance(row, Mapping)
+    }
+    changed = False
+    for raw in state.input_points:
+        if not isinstance(raw, Mapping):
+            continue
+        normalized = _normalize_input_point(raw)
+        if normalized is None:
+            continue
+        key = _input_unit_key(normalized)
+        if key[0] not in endpoint_set or key[3] not in field_names:
+            continue
+        if key[1] != request_method:
+            continue
+        prior = applicability.get(key, {})
+        prior_basis = _string_values(prior.get("basis"))
+        if set(basis).issubset(set(prior_basis)):
+            continue
+        applicability[key] = {
+            **prior,
+            "endpoint": key[0],
+            "method": key[1],
+            "location": key[2],
+            "name": key[3],
+            "classes": _string_values(prior.get("classes")),
+            "basis": list(dict.fromkeys((*prior_basis, *basis))),
+            "narrowed": _string_values(prior.get("narrowed")),
+            "reason": (
+                "A target-bound tool request exercised this observed input field. "
+                "This is review provenance, not a vulnerability class or verdict."
+            ),
+            "decided_by": str(prior.get("decided_by") or "tool_effect"),
+        }
+        changed = True
+    if changed:
+        state.applicability_records = list(applicability.values())[-64:]
 
 
 def _merge_successful_transaction_coverage(
@@ -7880,22 +8060,12 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
                 "origin": "coverage_requirement",
             },
         )
-    for raw in infer_mechanism_requirements(state.input_points):
-        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
-        class_name = canonical_class_name(raw.get("class"))
-        key = _input_unit_key(unit)
-        if not all(key) or not class_name or class_name in _NON_CLAIM_COVERAGE_CLASSES:
-            continue
-        candidates.setdefault(
-            (*key, class_name),
-            {
-                "class": class_name,
-                "key": key,
-                "origin": "surface_semantics",
-                "evidence_shape": str(raw.get("evidence_shape") or ""),
-                "why": str(raw.get("why") or ""),
-            },
-        )
+    # Surface-semantic inference is an exploration hint, not a completion
+    # obligation. Turning every inferred class into coverage debt recreated a
+    # fixed vulnerability matrix and punished the Agent for not testing
+    # irrelevant field/class pairs. Hints still drive ranking and the coverage
+    # lane checkpoint below; only model-created hypotheses and the input-review
+    # frontier can close the target.
     # Applicability is a model-authored statement about what may be worth
     # testing, not a verdict.  If the model keeps a class applicable on a unit,
     # it must either create a Judge-verifiable claim/hypothesis or explicitly
@@ -8112,6 +8282,9 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         for row in state.durable_mutations
         if isinstance(row, Mapping)
         and str(row.get("cleanup_status") or "").lower() != "verified"
+    )
+    guidance["open_evidence_opportunity_count"] = len(
+        open_evidence_opportunities(state, limit=None)
     )
     guidance["reviewed_endpoint_count"] = sum(
         1
@@ -8455,6 +8628,7 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "endpoint_visit": canonical_counts.get("endpoint_visit", 0),
         "mutation": canonical_counts.get("mutation", 0),
         "finding_contract": canonical_counts.get("finding_contract", 0),
+        "evidence_triage": canonical_counts.get("evidence_triage", 0),
         "target_unreachable": canonical_counts.get("target_unreachable", 0),
         "total": len(domain_ledger.coverage_debt),
     }
@@ -9692,6 +9866,7 @@ def validate_agent_decision_turn(
                     claim.get("evidence_refs") or claim.get("evidence_ref")
                 ),
                 claim_goal=claim_goal,
+                contract=obligation,
             )
             if missing_lane_evidence:
                 raise ValueError(

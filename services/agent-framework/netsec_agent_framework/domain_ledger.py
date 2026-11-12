@@ -52,6 +52,9 @@ class MechanismHypothesis(DomainLedgerModel):
     parameter: str = ""
     origin: str = "model"
     status: str = "proposed"
+    evidence_shape: str = ""
+    required_evidence_kinds: tuple[str, ...] = Field(default_factory=tuple)
+    one_of_evidence_kinds: tuple[str, ...] = Field(default_factory=tuple)
     evidence_criteria: tuple[str, ...] = Field(default_factory=tuple)
     falsification_criteria: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -199,6 +202,9 @@ class CanonicalDomainLedger(DomainLedgerModel):
             ),
             "endpoint_visit_debt_count": debt_by_kind.get("endpoint_visit", 0),
             "proof_debt_count": debt_by_kind.get("proof", 0),
+            "evidence_triage_debt_count": debt_by_kind.get(
+                "evidence_triage", 0
+            ),
             "mutation_debt_count": debt_by_kind.get("mutation", 0),
             "finding_contract_debt_count": debt_by_kind.get("finding_contract", 0),
             "target_unreachable_debt_count": debt_by_kind.get("target_unreachable", 0),
@@ -493,6 +499,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 parameter=str(raw.get("parameter") or raw.get("param") or ""),
                 origin=str(raw.get("source_kind") or raw.get("origin") or "model"),
                 status=str(raw.get("status") or "proposed").lower(),
+                evidence_shape=str(raw.get("evidence_shape") or ""),
+                required_evidence_kinds=_strings(
+                    raw.get("required_evidence_kinds")
+                ),
+                one_of_evidence_kinds=_strings(
+                    raw.get("one_of_evidence_kinds")
+                ),
                 evidence_criteria=_strings(raw.get("evidence_criteria")),
                 falsification_criteria=_strings(raw.get("falsification_criteria")),
                 evidence_refs=_strings(raw.get("evidence_refs") or raw.get("evidence_ref")),
@@ -1018,6 +1031,73 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     raw.get("claim_class") or raw.get("class")
                 ),
                 reason=str(raw.get("reason") or "obligation has no terminal verdict"),
+            )
+        )
+
+    used_evidence_refs: set[str] = set()
+    for raw in (*getattr(state, "hypotheses", ()), *obligations.values()):
+        if not isinstance(raw, Mapping):
+            continue
+        if str(raw.get("status") or "").strip().lower() in {
+            "rejected",
+            "discarded",
+            "invalid",
+        }:
+            continue
+        used_evidence_refs.update(
+            item
+            for item in _strings(raw.get("evidence_refs") or raw.get("basis"))
+            if item
+            not in {
+                "model",
+                "successful_target_observation",
+                "successful_bounded_state_transaction",
+                "successful_session_aware_form_login",
+            }
+        )
+    for raw in (
+        *getattr(state, "applicability_records", ()),
+        *getattr(state, "surface_review_records", ()),
+    ):
+        if not isinstance(raw, Mapping):
+            continue
+        if str(raw.get("decided_by") or "model").strip().lower() == "tool_effect":
+            continue
+        used_evidence_refs.update(
+            item
+            for item in _strings(raw.get("evidence_refs") or raw.get("basis"))
+            if item
+            not in {
+                "model",
+                "successful_target_observation",
+                "successful_bounded_state_transaction",
+                "successful_session_aware_form_login",
+            }
+        )
+    for raw in getattr(state, "evidence_opportunities", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        refs = _strings(raw.get("evidence_refs"))
+        if refs and used_evidence_refs.intersection(refs):
+            continue
+        opportunity_id = str(raw.get("opportunity_id") or "")
+        coverage_debt.append(
+            CoverageDebt(
+                debt_id=_stable_id("debt", "evidence_triage", opportunity_id),
+                kind="evidence_triage",
+                target=_canonical_target(raw.get("target")),
+                reason=(
+                    "strong target evidence has not been attributed to a "
+                    "model-owned hypothesis or explicitly disposed of"
+                ),
+                metadata={
+                    "opportunity_id": opportunity_id,
+                    "fact_kinds": list(_strings(raw.get("fact_kinds"))),
+                    "evidence_refs": list(refs),
+                    "suggested_claim_classes": list(
+                        _strings(raw.get("suggested_claim_classes"))
+                    ),
+                },
             )
         )
 

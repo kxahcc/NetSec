@@ -141,6 +141,28 @@ _EVIDENCE_SHAPES = {
     "brute_force": "bounded repeated credential attempts with distinguishable responses and no throttle/lockout, followed by an independently verified successful credential",
 }
 
+# A mechanism contract names observable effect classes, never a target, payload
+# or tool sequence. Known classes get conservative defaults for compatibility;
+# a model-authored hypothesis can replace them with ``required_evidence_kinds``
+# and/or ``one_of_evidence_kinds`` when the target reveals a different or
+# previously unknown mechanism.
+_REQUIRED_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
+    "csrf": ("csrf_state_change",),
+    "file_upload": ("upload_acceptance", "upload_readback"),
+    "xss": ("browser_execution",),
+    "default_credentials": ("credential_accepted",),
+    "brute_force": ("credential_accepted",),
+}
+_ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
+    "sqli": (
+        "sql_injection_signal",
+        "sql_error_signal",
+        "http_differential",
+    ),
+    "command_injection": ("command_output", "http_differential"),
+    "path_traversal": ("file_readback", "http_differential"),
+}
+
 _CANDIDATE_TOOLS = {
     "sqli": ("sqlmap_safe_probe", "http_intruder", "http_replay_workflow", "curl_http_probe"),
     "xss": ("browser_verify", "browser_session_observe", "dalfox_xss_scan", "curl_http_probe"),
@@ -381,18 +403,57 @@ def infer_mechanism_requirements(
     return list(rows.values())
 
 
-def proof_lane_contract(claim_class: str) -> dict[str, Any]:
-    """Return capability hints and minimum evidence for one mechanism class."""
+def proof_lane_contract(
+    claim_class: str,
+    *,
+    required_evidence_kinds: Iterable[Any] = (),
+    one_of_evidence_kinds: Iterable[Any] = (),
+    evidence_shape: str = "",
+) -> dict[str, Any]:
+    """Return capability hints and a class-neutral evidence contract.
+
+    The JSON field names are retained for compatibility with existing callers,
+    but ``required_evidence_kinds`` is the executable contract. A model can
+    declare those effect kinds for an unknown mechanism; the platform does not
+    need to add another vulnerability class to its vocabulary.
+    """
 
     class_name = canonical_class_name(claim_class)
-    browser_required = class_name == "xss"
-    transaction_required = class_name in {"file_upload", "csrf"}
+    explicit_all = tuple(
+        dict.fromkeys(
+            str(item).strip() for item in required_evidence_kinds if str(item).strip()
+        )
+    )
+    explicit_any = tuple(
+        dict.fromkeys(
+            str(item).strip() for item in one_of_evidence_kinds if str(item).strip()
+        )
+    )
+    required = explicit_all or _REQUIRED_EVIDENCE_KINDS.get(class_name, ())
+    any_required = explicit_any or _ONE_OF_EVIDENCE_KINDS.get(class_name, ())
+    browser_required = (
+        "browser_execution" in required
+        or "browser_execution" in any_required
+        or class_name == "xss"
+    )
+    transaction_required = (
+        "csrf_state_change" in required
+        or class_name in {"file_upload", "csrf"}
+    )
     return {
         "class": class_name,
         "candidate_tools": list(_CANDIDATE_TOOLS.get(class_name, ())),
-        "evidence_shape": _EVIDENCE_SHAPES.get(
-            class_name,
-            "target-bound control and effect evidence",
+        "evidence_shape": (
+            evidence_shape.strip()
+            or _EVIDENCE_SHAPES.get(
+                class_name,
+                "target-bound control and effect evidence",
+            )
+        ),
+        "required_evidence_kinds": list(required),
+        "one_of_evidence_kinds": list(any_required),
+        "contract_origin": (
+            "model_declared" if explicit_all or explicit_any else "class_default"
         ),
         "browser_execution_required": browser_required,
         "verified_change_readback_rollback_required": transaction_required,

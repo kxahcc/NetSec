@@ -455,3 +455,42 @@ def test_terminal_surface_review_updates_the_canonical_visited_reading() -> None
     )
     assert surface.review_status == "tested"
     assert surface.metadata["review_decider"] in {"", None}
+
+
+def test_untriaged_strong_evidence_is_coverage_debt_until_model_uses_it() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-1",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "fact_kinds": ["http_differential"],
+                "evidence_refs": ["ev-diff"],
+                "suggested_claim_classes": ["sqli"],
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
+    state.hypotheses = [
+        {
+            "id": "hyp-novel",
+            "claim": "A target-specific database reaction is the relevant mechanism.",
+            "claim_class": "novel_database_reaction",
+            "target": "http://target.test/item",
+            "method": "GET",
+            "parameter": "id",
+            "status": "testing",
+            "evidence_refs": ["ev-diff"],
+        }
+    ]
+
+    linked = build_canonical_domain_ledger(state)
+
+    assert not any(debt.kind == "evidence_triage" for debt in linked.coverage_debt)

@@ -23,6 +23,7 @@ from .host_target_loop import (
     host_read_receipt_for,
     host_tool_reuse_key,
     open_obligation_ids,
+    open_evidence_opportunities,
     tool_result_summary,
 )
 from .tool_gateway import (
@@ -804,6 +805,10 @@ class HostTargetTransitionEventSink:
             "open_obligation_ids": list(open_obligation_ids(state))[:48],
             "evidence_count": len(state.evidence_refs),
             "evidence_refs": list(dict.fromkeys(state.evidence_refs))[:48],
+            "evidence_opportunity_count": len(
+                open_evidence_opportunities(state, limit=None)
+            ),
+            "evidence_opportunities": open_evidence_opportunities(state, limit=12),
             "input_point_count": len(state.input_points),
             "input_points": list(state.input_points)[:64],
             "discovered_endpoint_count": len(state.discovered_endpoints),

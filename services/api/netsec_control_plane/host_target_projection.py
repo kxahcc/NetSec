@@ -174,6 +174,7 @@ class HostTargetSessionProjection(BaseModel):
     visited_endpoint_count: int = 0
     unvisited_endpoint_count: int = 0
     unresolved_coverage_requirement_count: int = 0
+    evidence_triage_count: int = 0
     unresolved_surface_review_count: int = 0
     uncovered_candidate_input_count: int = 0
     unresolved_durable_mutation_count: int = 0
@@ -366,6 +367,11 @@ def build_host_target_session_projection(
             int(canonical.get("mechanism_debt_count") or 0)
             if canonical
             else int(settlement["counts"].get("mechanism") or 0)
+        ),
+        evidence_triage_count=(
+            int(canonical.get("evidence_triage_debt_count") or 0)
+            if canonical
+            else int(settlement["counts"].get("evidence_triage") or 0)
         ),
         unresolved_surface_review_count=(
             int(canonical.get("surface_review_debt_count") or 0)

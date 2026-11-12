@@ -51,7 +51,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     policy = str(prompt.messages[0]["content"])
 
     assert len(policy) <= 5_300
-    assert "Coverage/applicability facts may be recorded while obligations remain open" in policy
+    assert "Successful target requests record exercised fields automatically" in policy
     assert "Never return decision=execute_tools" in policy
     assert "finish remains forbidden until every obligation is terminal" in policy
     assert "budget.settlement_mode is true" in policy
@@ -1286,7 +1286,7 @@ def test_dense_host_state_keeps_the_hard_context_cap_and_all_mechanism_classes()
     context = json.loads(prompt.context_message["content"])
     classes = {
         row["class"]
-        for row in context["coverage_gaps"]["unresolved_mechanisms_by_class"]
+        for row in context["coverage_gaps"]["exploration_hint_mechanisms_by_class"]
     }
 
     assert len(prompt.context_message["content"]) <= 16_000
@@ -1462,6 +1462,33 @@ def test_authentication_fact_survives_a_long_http_observation_tail() -> None:
     assert len(bounded) == 96
     assert any(row["kind"] == "authentication_success" for row in bounded)
     assert any(row["kind"] == "authentication_success" for row in visible)
+
+
+def test_evidence_opportunities_reach_the_decision_surface_compactly() -> None:
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            evidence_opportunities=[
+                {
+                    "opportunity_id": "opp-1",
+                    "target": "http://target.test/workflow",
+                    "method": "POST",
+                    "parameter": "mode",
+                    "fact_kinds": ["http_differential"],
+                    "evidence_refs": ["ev-diff"],
+                    "observations": ["control and payload changed target state"],
+                    "suggested_claim_classes": ["novel_workflow_confusion"],
+                    "raw_debug": "not needed in the hot context",
+                }
+            ]
+        )
+    )
+
+    context = json.loads(prompt.context_message["content"])
+    opportunity = context["evidence_opportunities"][0]
+    assert opportunity["opportunity_id"] == "opp-1"
+    assert opportunity["evidence_refs"] == ["ev-diff"]
+    assert opportunity["suggested_claim_classes"] == ["novel_workflow_confusion"]
+    assert "raw_debug" not in opportunity
 
 
 def test_prompt_exposes_login_established_session_as_reusable_auth_state() -> None:

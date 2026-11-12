@@ -26,6 +26,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reopen_failed_host_target_after_resume,
     reopen_host_settlement_after_budget_raise,
     unresolved_coverage_requirements,
+    open_evidence_opportunities,
     uncovered_candidate_inputs,
     unreviewed_applicability_units,
     unreviewed_visited_endpoints,
@@ -36,6 +37,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _merge_tool_shortlist,
     _merge_source_shortlist,
     _merge_observed_surface,
+    _merge_exercised_input_coverage,
     _merge_successful_login_coverage,
     _merge_successful_transaction_coverage,
     _merge_memory_update,
@@ -53,6 +55,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_durable_mutation_outcome,
     _record_typed_evidence_facts,
     _promote_evidence_candidates,
+    _missing_claim_lane_evidence,
     _record_read_receipts,
     _record_target_reachability_outcomes,
     _bounded_resource_read_batch,
@@ -1444,17 +1447,16 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
     assert facts["upload_acceptance"]["target"] == "http://target.test/upload"
     assert facts["upload_readback"]["target"] == "http://target.test/upload"
     assert facts["upload_cleanup_verified"]["target"] == "http://target.test/upload"
+    assert state.hypotheses == []
     assert {
-        row["claim_class"]
-        for row in state.hypotheses
-        if row.get("created_by") == "evidence_candidate_promoter"
+        hint
+        for row in open_evidence_opportunities(state)
+        for hint in row["suggested_claim_classes"]
     } == {"xss", "file_upload"}
     assert all(
-        row.get("status") == "ready_for_claim" for row in state.hypotheses
+        row["policy"].startswith("triage only")
+        for row in state.evidence_opportunities
     )
-    assert {
-        row["claim_class"] for row in state.obligations.values()
-    } >= {"xss", "file_upload"}
 
 
 def test_browser_assertion_without_injected_markup_is_not_xss_evidence() -> None:
@@ -1499,13 +1501,15 @@ def test_target_emitted_dialog_is_browser_execution_without_payload_in_url() -> 
     assert any(
         row["kind"] == "browser_execution" for row in state.evidence_facts
     )
-    assert any(
-        row.get("claim_class") == "xss" and row.get("status") == "ready_for_claim"
-        for row in state.hypotheses
-    )
+    assert state.hypotheses == []
+    assert {
+        hint
+        for row in open_evidence_opportunities(state)
+        for hint in row["suggested_claim_classes"]
+    } == {"xss"}
 
 
-def test_evidence_promoter_deduplicates_an_existing_mechanism_obligation() -> None:
+def test_evidence_opportunity_never_creates_a_platform_vulnerability_hypothesis() -> None:
     state = _state(
         obligations={
             "obligation:existing-xss": {
@@ -1533,10 +1537,8 @@ def test_evidence_promoter_deduplicates_an_existing_mechanism_obligation() -> No
     _record_typed_evidence_facts(state, (result,))
     _promote_evidence_candidates(state, (result,))
 
-    assert not any(
-        row.get("created_by") == "evidence_candidate_promoter"
-        for row in state.hypotheses
-    )
+    assert state.hypotheses == []
+    assert open_evidence_opportunities(state)[0]["evidence_refs"] == ["ev-xss"]
 
 
 def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> None:
@@ -1673,8 +1675,10 @@ def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() ->
     )
     assert csrf_fact["target"] == url
     assert "probe" not in csrf_fact["target"]
-    assert [row["claim_class"] for row in state.hypotheses] == ["csrf"]
-    assert state.hypotheses[0]["status"] == "ready_for_claim"
+    assert state.hypotheses == []
+    assert open_evidence_opportunities(state)[0]["suggested_claim_classes"] == [
+        "csrf"
+    ]
 
 
 def test_csrf_claim_requires_the_transaction_lane_evidence() -> None:
@@ -3247,7 +3251,7 @@ def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:
     assert rejection["remaining_coverage_requirements"][0]["class"] == "open_redirect"
     assert {
         row["class"] for row in rejection["remaining_coverage_requirements"]
-            } == {"open_redirect", "ssrf"}
+    } == {"open_redirect"}
     assert rejection["unreviewed_applicability_units"][0]["name"] == "next"
 
 
@@ -3579,17 +3583,23 @@ def test_surface_hints_do_not_create_a_fixed_class_completion_matrix() -> None:
         },
     )
 
-    # A database-shaped parameter creates one observed-semantics review item,
-    # not a Cartesian SQLi/SSTI/XSS matrix. The model can narrow it with basis.
+    # Surface semantics are exploration hints, never completion debt. The
+    # unreviewed input is the only gate until the model authors actual work.
     unresolved = unresolved_coverage_requirements(state)
-    assert {row["class"] for row in unresolved} == {"sqli"}
-    assert {
-        row["class"] for row in unresolved
-    } < {"sqli", "ssti", "xss", "command_injection", "open_redirect"}
+    assert unresolved == []
     assert [
         (row["endpoint"], row["method"], row["location"], row["name"])
         for row in unreviewed_applicability_units(state)
     ] == [(unit["endpoint"], unit["method"], unit["location"], unit["name"])]
+
+    hint_state = state.model_copy(deep=True)
+    hint_state.turn_index = 6
+    _append_coverage_lane_checkpoint(hint_state)
+    hint_message = json.loads(hint_state.transcript[-1]["content"])
+    assert {
+        row["class"]
+        for row in hint_message["unopened_observed_mechanisms"]
+    } == {"sqli"}
 
     state.applicability_records = [
         {
@@ -3605,6 +3615,102 @@ def test_surface_hints_do_not_create_a_fixed_class_completion_matrix() -> None:
 
     assert unresolved_coverage_requirements(state) == []
     assert unreviewed_applicability_units(state) == []
+
+
+def test_successful_request_automatically_records_input_review_without_a_class() -> None:
+    unit = {
+        "endpoint": "http://target.test/search",
+        "method": "POST",
+        "location": "body_form",
+        "name": "q",
+        "declared_type": "text",
+    }
+    state = _state(
+        obligations={},
+        input_points=[unit],
+        coverage_gaps={"unreviewed_units": [unit]},
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-search",
+                "target": unit["endpoint"],
+                "method": "POST",
+                "parameter": "q",
+                "evidence_refs": ["ev-search-control"],
+            }
+        ],
+    )
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": "HTTP/1.1 200 OK",
+        "request_arguments": {
+            "url": unit["endpoint"],
+            "method": "POST",
+            "body": "q=control",
+        },
+        "evidence_refs": ["ev-search-control"],
+    }
+
+    _merge_exercised_input_coverage(state, result)
+    _synchronize_coverage_guidance(state)
+
+    assert len(state.applicability_records) == 1
+    record = state.applicability_records[0]
+    assert record["name"] == "q"
+    assert record["classes"] == []
+    assert record["decided_by"] == "tool_effect"
+    assert "ev-search-control" in record["basis"]
+    assert unreviewed_applicability_units(state) == []
+    assert len(open_evidence_opportunities(state)) == 1
+
+    state.evidence_opportunities = [
+        {
+            "opportunity_id": "opp-strong-effect",
+            "target": unit["endpoint"],
+            "method": "POST",
+            "parameter": "q",
+            "evidence_refs": ["ev-search-control"],
+        }
+    ]
+    assert len(open_evidence_opportunities(state)) == 1
+    state.applicability_records[0]["decided_by"] = "model"
+    assert open_evidence_opportunities(state) == []
+
+
+def test_model_declared_unknown_evidence_contract_overrides_class_defaults() -> None:
+    target = "http://target.test/workflow"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "callback",
+                "target": target,
+                "evidence_refs": ["ev-custom-effect"],
+            }
+        ],
+    )
+    contract = {
+        "required_evidence_kinds": ["callback"],
+        "one_of_evidence_kinds": [],
+        "evidence_shape": "target-specific effect observed through a callback",
+    }
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="novel_workflow_confusion",
+        target=target,
+        evidence_refs=["ev-custom-effect"],
+        contract=contract,
+    )
+
+    assert missing == ""
+    assert _missing_claim_lane_evidence(
+        state,
+        claim_class="novel_workflow_confusion",
+        target=target,
+        evidence_refs=["ev-custom-effect"],
+        contract={**contract, "required_evidence_kinds": ["different_effect"]},
+    ).startswith("claim_evidence_contract_unsatisfied")
 
 
 def test_same_surface_class_evidence_can_close_an_equivalent_reviewed_unit() -> None:

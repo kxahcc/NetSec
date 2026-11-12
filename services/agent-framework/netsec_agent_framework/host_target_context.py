@@ -19,6 +19,7 @@ from .host_target_loop import (
     context_only_input_units,
     exploration_frontier,
     model_visible_budget_snapshot,
+    open_evidence_opportunities,
     priority_typed_evidence_facts,
     provider_tool_calls,
     settlement_reading,
@@ -37,10 +38,10 @@ from .domain_ledger import build_canonical_domain_ledger
 _SYSTEM_POLICY = (
     "You are the persistent security Agent for one authorized Host target. Scope, authorization and risk policy are hard boundaries. Work observe -> falsifiable hypothesis -> narrowest capable tool -> inspect evidence -> revise -> independent claim verification. Finding one issue increases scrutiny of sibling inputs and authenticated/unauthenticated views; it never closes unrelated work. "
     "In open_mode or lab_expansive, never request_gate: execute reviewed actions through the tool/policy boundary and record evidence. Human gates apply only when the selected risk mode requires one. "
-    "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference, and tool_search/tool_detail/tool_call for capabilities not resident. Cite a source only when it materially shaped the claim; knowledge never replaces target evidence. Consult cve_lookup when a concrete product/version matters. "
+    "Use skill, knowledge and tool discovery when they add capability; sources never replace target evidence. Consult cve_lookup only for a concrete product/version. "
     "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If a matching registered capability exists, inspect it and use its declared evidence contract. `frontier_capabilities` and `source_shortlist` are hints, not work orders: use matching tools or skills when they fit, but never let them cap unknown mechanisms. Record source_usage when a source materially shaped the strategy or claim. Treat artifact URIs as exact handles. Do not repeat already-read evidence without a different extraction or explicit fresh_observation reason. "
     "Use a bounded transactional workflow for durable writes: change, independent readback and verified rollback; preserve rollback/restoration evidence. Multipart writes use http_state_change_workflow and cannot finish with cleanup debt. Reuse session identifiers and authenticated_session_count without copying secrets; do not repeat form login for a ready session. When verifying a new or changed credential use web_login_form force_new_login=true. Remember that reflection alone is not browser execution: require a target-triggered dialog/page-error or a browser expectation tied to the injected marker. "
-    "Do not treat endpoint visitation as vulnerability coverage. Represent each mechanism hypothesis explicitly; inspect each input and record applicability or a justified narrowing; do not enumerate theoretical classes for every field. Coverage/applicability facts may be recorded while obligations remain open. Tested means target-bound evidence exists, not merely a request was sent. Mechanism hints are observations, not a fixed vulnerability matrix: replace them with model-derived or unknown mechanisms when target semantics require it. "
+    "Endpoint visitation is discovery, not coverage. Successful target requests record exercised fields automatically; applicability and narrowing remain model judgements, not bookkeeping. Hints are not obligations; do not enumerate theoretical classes. For an unknown mechanism declare required_evidence_kinds or one_of_evidence_kinds using effect names from evidence_facts or tool capability contracts. Tested requires target-bound effect evidence. Triage evidence_opportunities before finish by citing refs in a model hypothesis or disposition; tool_effect receipts do not consume them. "
     "Only the independent Judge writes terminal obligation verdicts. Submit at most four target-bound claims per batch with compact model-authored report_fields; put evidence IDs in evidence_refs instead of raw logs. Do not infer privilege or authorization from configuration labels; a security-level name is not proof of the principal’s role. Continue justified breadth after a verdict. If evidence proves only a narrower condition, open a new, precisely scoped hypothesis with a new id; never convert a refutation into an unsupported acceptance. "
     "Explore by trust boundary and observed data flow. Compare a control with the smallest safe perturbation and require an independent readback, execution or callback signal for the effect. When exploration.switch_recommended is true and no active claim repair requires the current surface, switch to a recommended surface. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes only from that complete frontier. "
     "Never return decision=execute_tools without a concrete provider-native tool call. Batch 3-8 independent, safe tool calls when useful. When budget.settlement_mode is true, tools are frozen: submit already-supported claims, or use decision=record_state only to attach evidence/reasons to pre-existing coverage judgments; do not create first-time coverage or narrow untested mechanisms. Do not repeat long disposition lists in finish; long finish payloads can be truncated. Use agent_spawn only for an independent obligation that needs separate context or capability; consume only evidence-backed child results. "
@@ -749,10 +750,12 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     ]
     coverage_context["mechanism_hint_unit_count"] = len(mechanism_hints)
     coverage_context["mechanism_hint_policy"] = (
-        "review each observed-surface hint before closing coverage: either open "
-        "a falsifiable hypothesis/proof obligation or record an evidence-based "
-        "narrowing. Hints are not a fixed class matrix; replace them when target "
-        "behavior supports another or unknown mechanism"
+        "non-binding exploration hints only; they are never completion debt. "
+        "Pursue when target behavior makes the mechanism plausible and leave or "
+        "replace the hint when it does not"
+    )
+    coverage_context["exploration_hint_mechanisms_by_class"] = (
+        _group_coverage_requirements_by_class(mechanism_hints)[:10]
     )
     # The finish gate derives unresolved obligations from the latest
     # applicability records and Judge verdicts.  Keep that derived frontier in
@@ -1021,6 +1024,14 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_string=220,
             max_items=8,
         ),
+        "evidence_opportunities": _bounded_json_value(
+            [
+                _compact_evidence_opportunity(row)
+                for row in open_evidence_opportunities(state, limit=6)
+            ],
+            max_string=180,
+            max_items=6,
+        ),
         "recent_results": [
             _bounded_json_value(
                 _compact_result(item),
@@ -1116,6 +1127,7 @@ _TURN_CONTEXT_VALUE_STRING_LIMITS = {
     "hypotheses": 280,
     "judge_feedback": 280,
     "evidence_facts": 240,
+    "evidence_opportunities": 180,
     "evidence_access": 240,
     "memory": 180,
     "loaded_skills": 360,
@@ -1144,6 +1156,7 @@ _TURN_CONTEXT_DROP_ORDER = (
     "capability_shortlist",
     "frontier_capabilities",
     "evidence_facts",
+    "evidence_opportunities",
     "evidence_access",
 )
 
@@ -1180,6 +1193,7 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "applicability_records": 4,
     "evidence_access": 3,
     "evidence_facts": 4,
+    "evidence_opportunities": 6,
     "recent_results": 2,
     "judge_feedback": 1,
     "subagents": 1,
@@ -2199,6 +2213,23 @@ def _compact_source_usage(row: Mapping[str, Any]) -> dict[str, Any]:
         "no_source_reason": _bounded_text_value(row.get("no_source_reason"), 120),
         "decided_by": _bounded_text_value(row.get("decided_by"), 20) or "model",
         "turn_index": int(row.get("turn_index") or 0),
+    }
+
+
+def _compact_evidence_opportunity(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep the triage identity and effect, not raw opportunity bookkeeping."""
+
+    return {
+        "opportunity_id": _bounded_text_value(row.get("opportunity_id"), 80),
+        "target": _bounded_text_value(row.get("target"), 240),
+        "method": _bounded_text_value(row.get("method"), 12),
+        "parameter": _bounded_text_value(row.get("parameter"), 120),
+        "fact_kinds": _string_values(row.get("fact_kinds"))[:8],
+        "evidence_refs": _string_values(row.get("evidence_refs"))[:4],
+        "observations": _string_values(row.get("observations"))[:2],
+        "suggested_claim_classes": _string_values(
+            row.get("suggested_claim_classes")
+        )[:3],
     }
 
 
