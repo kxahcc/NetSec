@@ -2165,7 +2165,12 @@ class _BrowserSessionToolMixin:
                 and urlparse(str(session.get("target") or "")).netloc.lower() == target_origin
                 for session in existing_sessions or ()
             )
-            force_new_login = bool(arguments.get("force_new_login"))
+            force_value = arguments.get("force_new_login")
+            force_new_login = force_value is True or str(force_value).strip().lower() in {
+                "1",
+                "true",
+                "yes",
+            }
             if target_origin and has_target_session and not force_new_login:
                 return self._synthetic_result(
                     tool_id=tool_id,

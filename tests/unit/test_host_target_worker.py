@@ -737,8 +737,12 @@ def test_host_transcript_budget_tracks_the_configured_provider_window() -> None:
         == 792_000
     )
     assert (
-        host_target_worker._effective_host_transcript_limit(900_000, 850_000)
-        == 850_000
+        host_target_worker._effective_host_transcript_limit(450_000, 850_000)
+        == 396_000
+    )
+    assert (
+        host_target_worker._effective_host_transcript_limit(None, 500_000)
+        == 500_000
     )
 
 

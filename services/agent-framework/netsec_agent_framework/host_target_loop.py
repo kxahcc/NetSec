@@ -108,7 +108,11 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
     }
 )
 _MAX_READ_RECEIPTS = 128
-_MAX_HOST_RESOURCE_READS = 64
+# Evidence inspection is the Agent's primary read lane. R92 exhausted 64 reads
+# before settlement even though it stayed inside the 256 tool-call session cap;
+# keep artifact reads bounded but give a comprehensive target session enough
+# headroom. Exact read receipts still suppress duplicates.
+_MAX_HOST_RESOURCE_READS = 128
 _MAX_TARGET_OBSERVATIONS = 64
 _MAX_HYPOTHESES = 128
 _MAX_OBLIGATIONS = 256
@@ -3763,7 +3767,7 @@ def _promote_evidence_candidates(
             str(row.get("method") or "GET").strip().upper(),
             str(row.get("parameter") or "").strip().casefold(),
         )
-        for row in state.hypotheses
+        for row in (*state.hypotheses, *state.obligations.values())
         if isinstance(row, Mapping)
     }
     promoted: list[str] = []

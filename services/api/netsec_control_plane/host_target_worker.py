@@ -1534,11 +1534,16 @@ def _effective_host_transcript_limit(
     context_budget: Any,
     configured_limit: Any,
 ) -> int:
-    """Never let a stale checkpoint cap an otherwise capable provider window."""
+    """Keep the transcript watermark aligned with the active context profile."""
 
-    derived = _host_transcript_token_limit(context_budget)
+    # The active role profile is authoritative. A stale checkpoint can carry a
+    # dramatically smaller value (R92 retained 32K after the profile moved to
+    # 900K); a later profile reduction must also take effect rather than being
+    # masked by an old larger value.
+    if _non_negative_int(context_budget) > 0:
+        return _host_transcript_token_limit(context_budget)
     configured = _non_negative_int(configured_limit)
-    return max(derived, configured)
+    return configured or 128_000
 
 
 def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:

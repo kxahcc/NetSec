@@ -5165,7 +5165,12 @@ class _TaskToolRuntime(
             return not shell_uses_multipart_upload(effective_arguments)
         if effective_tool_id != "web_login_form":
             return False
-        if bool(effective_arguments.get("force_new_login")):
+        force_value = effective_arguments.get("force_new_login")
+        if force_value is True or str(force_value).strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }:
             # A fresh credential oracle is not a duplicate session login. It is
             # required when verifying a changed password, rollback, or identity.
             return False

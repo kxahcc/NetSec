@@ -83,6 +83,13 @@ def test_l3_cannot_repeat_login_after_a_credential_session_exists() -> None:
             "force_new_login": True,
         },
     ) is False
+    assert runtime._l3_shell_tool_forbidden(
+        "web_login_form",
+        {
+            "target": "http://target.test/login",
+            "force_new_login": "false",
+        },
+    ) is True
 
     runtime.envelope = {"context_refs": {"state_refs": {}}}
     assert runtime._l3_shell_tool_forbidden("web_login_form", {"target": "http://target.test/login"}) is False
@@ -247,6 +254,7 @@ def test_web_login_success_names_the_reuse_path() -> None:
             "target": "http://target.test/login.php",
             "username": "admin",
             "password": "secret",
+            "force_new_login": "false",
         },
     )
 
@@ -295,6 +303,7 @@ def test_web_login_is_blocked_when_a_target_session_exists() -> None:
             "target": "http://target.test/login.php",
             "username": "admin",
             "password": "secret",
+            "force_new_login": "false",
         },
     )
 

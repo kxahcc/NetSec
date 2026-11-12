@@ -50,7 +50,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     prompt = HostTargetPromptAssembler()(_state())
     policy = str(prompt.messages[0]["content"])
 
-    assert len(policy) <= 5_000
+    assert len(policy) <= 5_300
     assert "Coverage/applicability facts may be recorded while obligations remain open" in policy
     assert "Never return decision=execute_tools" in policy
     assert "finish remains forbidden until every obligation is terminal" in policy
@@ -138,7 +138,7 @@ def test_turn_workboard_is_bounded_and_points_to_full_state() -> None:
     assert len(json.dumps(context, ensure_ascii=False)) <= 28_000
     assert context["context_projection"]["full_source"] == "typed_state"
     assert context["context_projection"]["expand_via"].startswith("resource_read(")
-    assert sum(context["context_projection"]["omitted_list_items"].values()) > 0
+    assert sum(context["context_projection"]["omitted_lists"].values()) > 0
     assert context["allowed_decisions"] == ["execute_tools", "submit_claims", "finish"]
 
 

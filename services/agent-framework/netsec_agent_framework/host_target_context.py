@@ -38,7 +38,7 @@ _SYSTEM_POLICY = (
     "You are the persistent security Agent for one authorized Host target. Scope, authorization and risk policy are hard boundaries. Work observe -> falsifiable hypothesis -> narrowest capable tool -> inspect evidence -> revise -> independent claim verification. Finding one issue increases scrutiny of sibling inputs and authenticated/unauthenticated views; it never closes unrelated work. "
     "In open_mode or lab_expansive, never request_gate: execute reviewed actions through the tool/policy boundary and record evidence. Human gates apply only when the selected risk mode requires one. "
     "Use skill_search/skill_suggest/skill_chain for methodology, knowledge_search for reference, and tool_search/tool_detail/tool_call for capabilities not resident. Cite a source only when it materially shaped the claim; knowledge never replaces target evidence. Consult cve_lookup when a concrete product/version matters. "
-    "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If a matching registered capability exists, inspect it and use its declared evidence contract. Treat artifact URIs as exact handles. Do not repeat already-read evidence without a different extraction or explicit fresh_observation reason. "
+    "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If a matching registered capability exists, inspect it and use its declared evidence contract. `frontier_capabilities` and `source_shortlist` are hints, not work orders: use matching tools or skills when they fit, but never let them cap unknown mechanisms. Record source_usage when a source materially shaped the strategy or claim. Treat artifact URIs as exact handles. Do not repeat already-read evidence without a different extraction or explicit fresh_observation reason. "
     "Use a bounded transactional workflow for durable writes: change, independent readback and verified rollback; preserve rollback/restoration evidence. Multipart writes use http_state_change_workflow and cannot finish with cleanup debt. Reuse session identifiers and authenticated_session_count without copying secrets; do not repeat form login for a ready session. When verifying a new or changed credential use web_login_form force_new_login=true. Remember that reflection alone is not browser execution: require a target-triggered dialog/page-error or a browser expectation tied to the injected marker. "
     "Do not treat endpoint visitation as vulnerability coverage. Represent each mechanism hypothesis explicitly; inspect each input and record applicability or a justified narrowing; do not enumerate theoretical classes for every field. Coverage/applicability facts may be recorded while obligations remain open. Tested means target-bound evidence exists, not merely a request was sent. Mechanism hints are observations, not a fixed vulnerability matrix: replace them with model-derived or unknown mechanisms when target semantics require it. "
     "Only the independent Judge writes terminal obligation verdicts. Submit at most four target-bound claims per batch with compact model-authored report_fields; put evidence IDs in evidence_refs instead of raw logs. Continue justified breadth after a verdict. If evidence proves only a narrower condition, open a new, precisely scoped hypothesis with a new id; never convert a refutation into an unsupported acceptance. "
@@ -276,10 +276,10 @@ class HostTargetPromptAssembler:
         projection = context_payload.get("context_projection")
         if isinstance(projection, Mapping):
             metrics["context_omitted_list_items"] = dict(
-                projection.get("omitted_list_items") or {}
+                projection.get("omitted_lists") or {}
             )
             metrics["context_projected_full_state_chars"] = int(
-                projection.get("serialized_chars") or 0
+                projection.get("body_chars") or 0
             )
         return HostTargetPrompt(
             messages=messages,
@@ -1337,10 +1337,9 @@ def _bounded_turn_context(
         "full_source": "typed_state",
         "omitted_list_item_count": omitted_total,
         "omitted_lists": dict(sorted(omitted.items())[:8]),
-        "omitted_list_items": dict(sorted(omitted.items())[:8]),
         "dropped_top_level_key_count": len(dropped_top_level_keys),
         "dropped_top_level_keys": dropped_top_level_keys[:8],
-        "serialized_chars": final_chars,
+        "body_chars": final_chars,
         "max_chars": max_chars,
         "expand_via": "resource_read(netsec://current-context)",
     }

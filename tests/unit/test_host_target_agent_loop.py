@@ -56,6 +56,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_read_receipts,
     _record_target_reachability_outcomes,
     _bounded_resource_read_batch,
+    _MAX_HOST_RESOURCE_READS,
     exploration_frontier,
     _canonical_endpoint,
     _bind_target_session_identity,
@@ -504,7 +505,7 @@ def test_local_tool_paths_do_not_become_target_routes() -> None:
 
 
 def test_resource_read_budget_is_enforced_for_the_whole_host_session() -> None:
-    state = _state(budget={"resource_reads_used": 64})
+    state = _state(budget={"resource_reads_used": _MAX_HOST_RESOURCE_READS})
 
     allowed, blocked = _bounded_resource_read_batch(
         state,
@@ -559,7 +560,7 @@ def test_tool_actions_increment_session_resource_read_usage() -> None:
     updated = HostTargetLoopState.model_validate(result)
 
     assert updated.budget["resource_reads_used"] == 4
-    assert updated.budget["resource_reads_remaining"] == 60
+    assert updated.budget["resource_reads_remaining"] == 124
     assert _canonical_endpoint(
         "http://target.test/home/kali/netsec/skills/example/SKILL.md"
     ) == ""
@@ -1500,6 +1501,40 @@ def test_target_emitted_dialog_is_browser_execution_without_payload_in_url() -> 
     )
     assert any(
         row.get("claim_class") == "xss" and row.get("status") == "ready_for_claim"
+        for row in state.hypotheses
+    )
+
+
+def test_evidence_promoter_deduplicates_an_existing_mechanism_obligation() -> None:
+    state = _state(
+        obligations={
+            "obligation:existing-xss": {
+                "id": "obligation:existing-xss",
+                "claim_class": "xss",
+                "claim_kind": "finding",
+                "target": "http://target.test/search",
+                "method": "GET",
+                "parameter": "q",
+                "status": "testing",
+            }
+        }
+    )
+    result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "summary": "browser command completed",
+        "request_arguments": {
+            "url": "http://target.test/search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E"
+        },
+        "payload": {"execution_observed": True},
+        "evidence_refs": ["ev-xss"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _promote_evidence_candidates(state, (result,))
+
+    assert not any(
+        row.get("created_by") == "evidence_candidate_promoter"
         for row in state.hypotheses
     )
 
