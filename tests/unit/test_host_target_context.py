@@ -50,6 +50,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     prompt = HostTargetPromptAssembler()(_state())
     policy = str(prompt.messages[0]["content"])
 
+    assert len(policy) <= 5_000
     assert "Coverage/applicability facts may be recorded while obligations remain open" in policy
     assert "Never return decision=execute_tools" in policy
     assert "finish remains forbidden until every obligation is terminal" in policy

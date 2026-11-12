@@ -732,6 +732,14 @@ def test_host_transcript_budget_tracks_the_configured_provider_window() -> None:
     assert host_target_worker._host_transcript_token_limit(900_000) == 792_000
     assert host_target_worker._host_transcript_token_limit(1_000_000) == 880_000
     assert host_target_worker._host_transcript_token_limit(None) == 128_000
+    assert (
+        host_target_worker._effective_host_transcript_limit(900_000, 32_000)
+        == 792_000
+    )
+    assert (
+        host_target_worker._effective_host_transcript_limit(900_000, 850_000)
+        == 850_000
+    )
 
 
 def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:

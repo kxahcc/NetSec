@@ -478,14 +478,14 @@ def run_host_target_session(
         state.budget.get("max_turns"),
         fallback=max_turns,
     )
-    if _non_negative_int(state.budget.get("transcript_max_tokens")) <= 0:
-        # Prompt caching is prefix-based. Keep durable assistant/tool deltas in
-        # a bounded 16K-32K token working set and compact to one tenth when full.
-        # The typed workboard is a provider-only tail; replaying old snapshots
-        # added no new facts and made each later request linearly larger.
-        state.budget["transcript_max_tokens"] = _host_transcript_token_limit(
-            state.budget.get("context_budget_tokens")
-        )
+    # Context-window capacity is a model/provider property. A stale 32K value
+    # persisted by an older checkpoint must not keep overriding a now-valid 1M
+    # context profile and force compaction every few turns. Preserve an explicit
+    # larger operator limit, but never silently run below the derived watermark.
+    state.budget["transcript_max_tokens"] = _effective_host_transcript_limit(
+        state.budget.get("context_budget_tokens"),
+        state.budget.get("transcript_max_tokens"),
+    )
     if "engagement_uncached_remaining" in state.budget:
         state.budget["claim_uncached_baseline"] = (
             _non_negative_int(
@@ -1528,6 +1528,17 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         max(8_000, budget // 3),
     )
     return max(8_000, budget - reserve)
+
+
+def _effective_host_transcript_limit(
+    context_budget: Any,
+    configured_limit: Any,
+) -> int:
+    """Never let a stale checkpoint cap an otherwise capable provider window."""
+
+    derived = _host_transcript_token_limit(context_budget)
+    configured = _non_negative_int(configured_limit)
+    return max(derived, configured)
 
 
 def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:
