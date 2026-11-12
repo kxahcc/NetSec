@@ -272,6 +272,7 @@ export interface AgentRuntimeTargetSessionProjection {
   visited_endpoint_count: number;
   unvisited_endpoint_count: number;
   unresolved_coverage_requirement_count?: number;
+  evidence_triage_count?: number;
   unresolved_surface_review_count?: number;
   uncovered_candidate_input_count?: number;
   unresolved_durable_mutation_count: number;
