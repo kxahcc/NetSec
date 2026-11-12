@@ -69,9 +69,9 @@
 | J06 | J | Host model calls | 94.0 | <=45.0 | FAIL | 模型调用成本偏高 |
 | J07 | J | 重复工具调用比例 | 0.033 | <=0.1 | PASS |  |
 | J09 | J | Host 周期维护后的 RSS 增量 | 49680384.0 | <=268435456 | PASS |  |
-| K01 | K | report API latency | 74.0 | <=3000.0 | PASS |  |
-| K02 | K | events API latency | 2088.0 | <=5000.0 | PASS |  |
-| K03 | K | runtime API latency | 330.0 | <=3000.0 | PASS |  |
+| K01 | K | report API latency | 143.0 | <=3000.0 | PASS |  |
+| K02 | K | events API latency | 1943.0 | <=5000.0 | PASS |  |
+| K03 | K | runtime API latency | 292.0 | <=3000.0 | PASS |  |
 
 ## 核心读数
 

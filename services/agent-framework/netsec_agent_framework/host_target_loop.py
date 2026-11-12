@@ -107,6 +107,7 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
         "sql_injection_signal",
         "http_differential",
         "dom_source_sink",
+        "insecure_session_cookie",
     }
 )
 _MAX_READ_RECEIPTS = 128
@@ -3748,6 +3749,24 @@ def _record_typed_evidence_facts(
                         json.dumps(session_rows, ensure_ascii=False, default=str),
                     )
                 )
+                if any(
+                    not bool(row.get("secure"))
+                    or not bool(row.get("http_only"))
+                    or not str(row.get("same_site") or "").strip()
+                    for row in session_rows
+                ):
+                    parsed_target = urlparse(target)
+                    kinds.append(
+                        (
+                            "insecure_session_cookie",
+                            "Session cookie is missing a transport or script-isolation attribute",
+                        )
+                    )
+                    if parsed_target.scheme and parsed_target.netloc:
+                        fact_targets["insecure_session_cookie"] = (
+                            f"{parsed_target.scheme.casefold()}://"
+                            f"{parsed_target.netloc.casefold()}"
+                        )
         for kind, text in kinds:
             fact_target = fact_targets.get(kind, target)
             if kind in {
@@ -3843,10 +3862,14 @@ def bounded_typed_evidence_facts(
 
 _EVIDENCE_OPPORTUNITY_HINTS = {
     "browser_execution": "xss",
+    "dom_source_sink": "xss",
+    "html_execution_sink": "xss",
     "csrf_state_change": "csrf",
     "command_output": "command_injection",
     "sql_injection_signal": "sqli",
+    "sql_error_signal": "sqli",
     "file_readback": "path_traversal",
+    "insecure_session_cookie": "weak_session",
 }
 
 
@@ -3965,7 +3988,7 @@ def _record_evidence_opportunities(
                     parameter = descriptor[2]
             confidence_basis = str(fact.get("summary") or fact_kind)
             candidate_id = hashlib.sha256(
-                "|".join((fact_kind, target, method, parameter, *sorted(evidence_refs))).encode("utf-8")
+                "|".join((fact_kind, target, method, parameter)).encode("utf-8")
             ).hexdigest()[:16]
             opportunity_id = f"evidence-opportunity-{candidate_id}"
             suggestions = []
@@ -3973,16 +3996,30 @@ def _record_evidence_opportunities(
                 not allowed_classes or class_name in allowed_classes
             ):
                 suggestions.append(class_name)
+            prior = existing.get(opportunity_id, {})
+            merged_refs = sorted(
+                {
+                    *_string_values(prior.get("evidence_refs")),
+                    *evidence_refs,
+                }
+            )
+            merged_observations = list(
+                dict.fromkeys(
+                    (
+                        *_string_values(prior.get("observations")),
+                        str(confidence_basis),
+                        str(fact.get("summary") or ""),
+                    )
+                )
+            )[:4]
             existing[opportunity_id] = {
                 "opportunity_id": opportunity_id,
                 "target": target,
                 "method": method,
                 "parameter": parameter,
                 "fact_kinds": sorted(fact_kinds),
-                "evidence_refs": sorted(evidence_refs)[:8],
-                "observations": _string_values(
-                    [confidence_basis, fact.get("summary")]
-                )[:4],
+                "evidence_refs": merged_refs[:8],
+                "observations": merged_observations,
                 "suggested_claim_classes": suggestions,
                 "turn_index": int(result.get("turn_index") or state.turn_index),
                 "policy": "triage only; the model owns hypothesis selection and the Judge owns verdicts",
@@ -4006,17 +4043,6 @@ def _model_used_evidence_refs(state: HostTargetLoopState) -> set[str]:
         }:
             continue
         used.update(_string_values(row.get("evidence_refs")))
-    for row in (*state.applicability_records, *state.surface_review_records):
-        if not isinstance(row, Mapping):
-            continue
-        if str(row.get("decided_by") or "model").strip().lower() == "tool_effect":
-            continue
-        used.update(_string_values(row.get("evidence_refs")))
-        used.update(
-            item
-            for item in _string_values(row.get("basis"))
-            if item not in {"successful_target_observation", "model"}
-        )
     return used
 
 

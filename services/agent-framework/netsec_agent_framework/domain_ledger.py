@@ -477,6 +477,24 @@ def evidence_opportunity_is_model_linked(
         )
         if not suggested or (claim_class and claim_class in suggested):
             return True
+    for review in getattr(state, "surface_review_records", ()):
+        if not isinstance(review, Mapping):
+            continue
+        if str(review.get("disposition") or "").strip().lower() not in {
+            "not_applicable",
+            "out_of_scope",
+            "duplicate",
+        }:
+            continue
+        if not str(review.get("reason") or "").strip():
+            continue
+        if _coverage_target(review.get("endpoint")).casefold() != target:
+            continue
+        review_refs = set(
+            _strings(review.get("evidence_refs") or review.get("basis"))
+        )
+        if not refs or review_refs.intersection(refs):
+            return True
     return False
 
 
@@ -995,13 +1013,11 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         for verdict in canonical_verdicts.values()
         if verdict.claim_class
         and verdict.status
-        in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+        in {"accepted", "refuted", "closed"}
     }
     terminal_statuses = {
         "accepted",
         "refuted",
-        "inconclusive",
-        "not_attempted",
         "closed",
     }
     terminal_rows = [
@@ -1490,8 +1506,6 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         if str(raw.get("status") or "").lower() in {
             "accepted",
             "refuted",
-            "inconclusive",
-            "not_attempted",
             "closed",
         }:
             continue
@@ -1517,25 +1531,6 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             "discarded",
             "invalid",
         }:
-            continue
-        used_evidence_refs.update(
-            item
-            for item in _strings(raw.get("evidence_refs") or raw.get("basis"))
-            if item
-            not in {
-                "model",
-                "successful_target_observation",
-                "successful_bounded_state_transaction",
-                "successful_session_aware_form_login",
-            }
-        )
-    for raw in (
-        *getattr(state, "applicability_records", ()),
-        *getattr(state, "surface_review_records", ()),
-    ):
-        if not isinstance(raw, Mapping):
-            continue
-        if str(raw.get("decided_by") or "model").strip().lower() == "tool_effect":
             continue
         used_evidence_refs.update(
             item

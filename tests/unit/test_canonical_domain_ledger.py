@@ -599,6 +599,106 @@ def test_model_attribution_of_one_parameter_does_not_hide_another_parameter() ->
     assert any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
 
 
+def test_tested_surface_review_does_not_consume_vulnerability_evidence() -> None:
+    target = "http://target.test/setup.php"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-setup",
+                "target": target,
+                "method": "GET",
+                "fact_kinds": ["setup-surface-exposure"],
+                "evidence_refs": ["ev-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+            }
+        ],
+        surface_review_records=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "disposition": "tested",
+                "basis": ["ev-setup"],
+                "reason": "The page was visited.",
+            }
+        ],
+    )
+
+    tested = build_canonical_domain_ledger(state)
+
+    assert any(debt.kind == "evidence_triage" for debt in tested.coverage_debt)
+
+    state.surface_review_records[0].update(
+        {
+            "disposition": "not_applicable",
+            "reason": "The setup UI is disabled and exposes no deployment state.",
+        }
+    )
+    dispositioned = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "evidence_triage" for debt in dispositioned.coverage_debt
+    )
+
+
+def test_not_attempted_and_inconclusive_do_not_close_security_coverage() -> None:
+    target = "http://target.test/item"
+    unit = {
+        "endpoint": target,
+        "method": "GET",
+        "location": "query",
+        "name": "next",
+    }
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        input_points=[unit],
+        applicability_records=[
+            {
+                **unit,
+                "classes": ["open_redirect"],
+                "basis": ["observed redirect parameter"],
+                "reason": "The redirect sink has not been proven or refuted.",
+                "decided_by": "model",
+            }
+        ],
+        obligations={
+            "obligation:not-attempted": {
+                "id": "obligation:not-attempted",
+                "claim_class": "open_redirect",
+                "target": target,
+                "method": "GET",
+                "parameter": "next",
+                "status": "not_attempted",
+                "reason": "budget exhausted",
+            },
+            "obligation:inconclusive": {
+                "id": "obligation:inconclusive",
+                "claim_class": "open_redirect",
+                "target": target,
+                "method": "GET",
+                "parameter": "next",
+                "status": "inconclusive",
+                "reason": "the control was ambiguous",
+            },
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert any(
+        debt.kind == "mechanism"
+        and debt.mechanism_class == "open_redirect"
+        for debt in ledger.coverage_debt
+    )
+    assert len(
+        [debt for debt in ledger.coverage_debt if debt.kind == "proof"]
+    ) >= 1
+
+
 def test_input_surface_review_status_is_derived_from_typed_receipts() -> None:
     unit = {
         "endpoint": "http://target.test/search",

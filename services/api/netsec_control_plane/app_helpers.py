@@ -4937,6 +4937,18 @@ def _work_order_classes_from_events(events: tuple[AgentEvent, ...]) -> tuple[str
                     if not isinstance(order, dict):
                         continue
                     _add(order.get("category") or order.get("vulnerability_class") or order.get("channel_type"))
+        elif event.event_type in {
+            "agent_runtime.host_stage_tool_loop_progress",
+            "host.agent_turn.completed",
+            "host.tool_batch.completed",
+        }:
+            # Historical Host events used obligation refs whose final segment
+            # names the class. Keep this as a read-only compatibility projection;
+            # it never restores an old execution path.
+            refs = payload.get("attack_work_order_refs")
+            if isinstance(refs, list):
+                for ref in refs:
+                    _add(str(ref or "").rsplit(":", 1)[-1])
     return tuple(classes[:16])
 
 
