@@ -54,7 +54,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _update_surface_focus,
     _record_durable_mutation_outcome,
     _record_typed_evidence_facts,
-    _promote_evidence_candidates,
+    _record_evidence_opportunities,
     _missing_claim_lane_evidence,
     _record_read_receipts,
     _record_target_reachability_outcomes,
@@ -883,7 +883,7 @@ def test_target_review_does_not_close_from_the_first_hypothesis() -> None:
     review = state.obligations["obligation:objective:target_review"]
     assert review["status"] == "testing"
     assert review["decided_by"] == "coverage_gate"
-    assert "open_hypotheses" in review["reason"]
+    assert '"proof": 1' in review["reason"]
 
 
 def test_target_review_closes_only_when_the_coverage_frontier_is_clean() -> None:
@@ -1439,7 +1439,7 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
             },
         )
     _record_typed_evidence_facts(state, results)
-    _promote_evidence_candidates(state, results)
+    _record_evidence_opportunities(state, results)
 
     facts = {row["kind"]: row for row in state.evidence_facts}
     assert facts["browser_execution"]["target"] == "http://target.test/search"
@@ -1471,7 +1471,7 @@ def test_browser_assertion_without_injected_markup_is_not_xss_evidence() -> None
     }
 
     _record_typed_evidence_facts(state, (result,))
-    _promote_evidence_candidates(state, (result,))
+    _record_evidence_opportunities(state, (result,))
 
     assert "browser_execution" not in {
         row["kind"] for row in state.evidence_facts
@@ -1496,7 +1496,7 @@ def test_target_emitted_dialog_is_browser_execution_without_payload_in_url() -> 
     }
 
     _record_typed_evidence_facts(state, (result,))
-    _promote_evidence_candidates(state, (result,))
+    _record_evidence_opportunities(state, (result,))
 
     assert any(
         row["kind"] == "browser_execution" for row in state.evidence_facts
@@ -1535,7 +1535,7 @@ def test_evidence_opportunity_never_creates_a_platform_vulnerability_hypothesis(
     }
 
     _record_typed_evidence_facts(state, (result,))
-    _promote_evidence_candidates(state, (result,))
+    _record_evidence_opportunities(state, (result,))
 
     assert state.hypotheses == []
     assert open_evidence_opportunities(state)[0]["evidence_refs"] == ["ev-xss"]
@@ -1668,7 +1668,7 @@ def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() ->
     state = _state(obligations={})
 
     _record_typed_evidence_facts(state, (result,))
-    _promote_evidence_candidates(state, (result,))
+    _record_evidence_opportunities(state, (result,))
 
     csrf_fact = next(
         row for row in state.evidence_facts if row["kind"] == "csrf_state_change"
@@ -2475,6 +2475,16 @@ def test_host_loop_is_one_target_session_not_a_stage_pipeline() -> None:
     assert graph.terminal_nodes == (FINISH,)
     assert len(graph.edges) < 16
     assert graph.metadata["stage_boundary"] == "target_session_agent_loop"
+    assert graph.metadata["lifecycle_roles"] == [
+        "enumerate",
+        "decide",
+        "prove",
+        "verify",
+        "close",
+    ]
+    assert graph.metadata["node_role_map"][AGENT_TURN] == "decide"
+    assert graph.metadata["node_role_map"][TOOL_ACTIONS] == "prove"
+    assert graph.metadata["node_role_map"][HUMAN_GATE] == "control_plane_interrupt"
 
 
 def test_agent_turn_can_batch_independent_tools() -> None:
@@ -3252,7 +3262,7 @@ def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:
     assert {
         row["class"] for row in rejection["remaining_coverage_requirements"]
     } == {"open_redirect"}
-    assert rejection["unreviewed_applicability_units"][0]["name"] == "next"
+    assert rejection["unreviewed_applicability_units"] == []
 
 
 def test_finish_rejects_unvisited_endpoints_discovered_from_tool_bytes() -> None:

@@ -2103,6 +2103,25 @@ def test_coverage_claim_cannot_be_accepted_while_the_live_ledger_is_dirty() -> N
     assert enforced[0]["coverage_reading"]["resolved"] is False
 
 
+def test_coverage_claim_gate_ignores_stale_derived_cache() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-coverage-cache",
+        host_run_id="run-coverage-cache",
+        target="http://target.test/",
+        coverage_gaps={
+            "unresolved_coverage_requirements": [{"class": "stale"}],
+            "unreviewed_units": [{"name": "stale"}],
+            "unvisited_endpoints": [{"endpoint": "http://target.test/stale"}],
+        },
+    )
+
+    missing, snapshot = host_target_worker._coverage_claim_gate(state)
+
+    assert missing == ()
+    assert snapshot["resolved"] is True
+    assert snapshot["missing"] == []
+
+
 def test_multiple_claims_are_judged_in_separate_bounded_calls(
     tmp_path,
 ) -> None:

@@ -16,14 +16,24 @@ the independent Judge into stable identities.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlparse
 
 from netsec_v2_contracts.class_names import canonical_class_name
+from netsec_v2_contracts.input_semantics import context_only_input_reason
 from pydantic import BaseModel, ConfigDict, Field
 
 
 DOMAIN_LEDGER_SCHEMA_VERSION = "netsec.domain_ledger/1"
+_EVIDENCE_REFERENCE_PATTERN = re.compile(
+    r"(?:netsec://evidence/)?(?:ev|evidence)_[A-Za-z0-9_./:-]+",
+    re.IGNORECASE,
+)
+_EVIDENCE_SUFFIX_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_]):([A-Fa-f0-9]{8,}|[A-Za-z0-9_-]{16,})\b"
+)
 
 
 class DomainLedgerModel(BaseModel):
@@ -142,6 +152,8 @@ class CanonicalDomainLedger(DomainLedgerModel):
     revision: int = 0
     surface_facts: tuple[SurfaceFact, ...] = Field(default_factory=tuple)
     mechanism_hypotheses: tuple[MechanismHypothesis, ...] = Field(default_factory=tuple)
+    mechanism_candidate_count: int = 0
+    resolved_mechanism_candidate_count: int = 0
     proof_attempts: tuple[ProofAttempt, ...] = Field(default_factory=tuple)
     evidence: tuple[DomainEvidence, ...] = Field(default_factory=tuple)
     verdicts: tuple[EvidenceVerdict, ...] = Field(default_factory=tuple)
@@ -246,6 +258,10 @@ class CanonicalDomainLedger(DomainLedgerModel):
             "revision": self.revision,
             "surface_fact_count": coverage["surface_fact_count"],
             "mechanism_hypothesis_count": len(self.mechanism_hypotheses),
+            "mechanism_candidate_count": self.mechanism_candidate_count,
+            "resolved_mechanism_candidate_count": (
+                self.resolved_mechanism_candidate_count
+            ),
             "proof_attempt_count": len(self.proof_attempts),
             "evidence_count": len(self.evidence),
             "verdict_count": len(self.verdicts),
@@ -282,6 +298,23 @@ def _strings(value: Any) -> tuple[str, ...]:
     )
 
 
+def _evidence_aliases(value: Any) -> set[str]:
+    aliases: set[str] = set()
+    for text in _strings(value):
+        aliases.add(text)
+        for raw in _EVIDENCE_REFERENCE_PATTERN.findall(text):
+            ref = str(raw).strip().strip(".,;()[]{}<>`'\"")
+            if not ref:
+                continue
+            aliases.add(ref)
+            if ":" in ref:
+                suffix = ref.rsplit(":", 1)[-1].strip()
+                if len(suffix) >= 8:
+                    aliases.add(suffix)
+        aliases.update(str(item) for item in _EVIDENCE_SUFFIX_PATTERN.findall(text))
+    return aliases
+
+
 def _mapping_copy(value: Mapping[str, Any]) -> dict[str, Any]:
     return {
         str(key): item
@@ -294,12 +327,56 @@ def _canonical_target(value: Any) -> str:
     return str(value or "").strip().rstrip("/")
 
 
+def _coverage_target(value: Any) -> str:
+    """Stable endpoint identity used by coverage, not report display text."""
+
+    text = str(value or "").strip()
+    if " -> " in text:
+        text = text.split(" -> ", 1)[0].strip()
+    parsed = urlparse(text)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        return (
+            f"{parsed.scheme.casefold()}://{parsed.netloc.casefold()}"
+            f"{parsed.path or '/'}"
+        ).rstrip("/") or f"{parsed.scheme.casefold()}://{parsed.netloc.casefold()}/"
+    return _canonical_target(text)
+
+
 def _surface_key(target: Any, method: Any, location: Any, name: Any) -> tuple[str, str, str, str]:
     return (
-        _canonical_target(target).lower(),
+        _coverage_target(target).lower(),
         str(method or "GET").strip().upper(),
         str(location or "").strip().lower(),
         str(name or "").strip().lower(),
+    )
+
+
+def _input_location(method: Any, location: Any) -> str:
+    normalized_method = str(method or "GET").strip().upper()
+    normalized_location = str(location or "").strip().lower()
+    if normalized_method == "GET" and normalized_location == "body_form":
+        return "query"
+    return normalized_location
+
+
+def _input_surface_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
+    method = str(row.get("method") or "GET").strip().upper()
+    return _surface_key(
+        row.get("endpoint"),
+        method,
+        _input_location(method, row.get("location")),
+        row.get("name"),
+    )
+
+
+def _same_origin(left: Any, right: Any) -> bool:
+    left_url = urlparse(str(left or ""))
+    right_url = urlparse(str(right or ""))
+    return bool(
+        left_url.scheme
+        and left_url.netloc
+        and (left_url.scheme.casefold(), left_url.netloc.casefold())
+        == (right_url.scheme.casefold(), right_url.netloc.casefold())
     )
 
 
@@ -313,6 +390,26 @@ _RESOURCE_LEVEL_FINDING_CLASSES = frozenset(
 )
 _RESOURCE_LEVEL_PARAMETER_ALIASES = frozenset(
     {"path", "file", "url", "endpoint", "route", "resource"}
+)
+_NON_CLAIM_COVERAGE_CLASSES = frozenset(
+    {
+        "authentication",
+        "authentication_surface",
+        "coverage",
+        "endpoint",
+        "info",
+        "information_disclosure",
+        "known_cve_candidates",
+        "login_interface",
+        "other",
+        "surface_observation",
+        "target_review",
+        "technology",
+        "technology_context",
+        "unknown",
+        "unclassified",
+        "waf",
+    }
 )
 
 
@@ -351,7 +448,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         row = SurfaceFact(
             surface_fact_id=surface_id,
             kind=kind,
-            target=_canonical_target(target),
+            target=_coverage_target(target),
             method=key[1],
             location=key[2],
             name=key[3],
@@ -393,11 +490,12 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     for raw in getattr(state, "input_points", ()) or ():
         if not isinstance(raw, Mapping):
             continue
+        method = raw.get("method") or "GET"
         add_surface(
             kind="input",
             target=raw.get("endpoint"),
-            method=raw.get("method") or "GET",
-            location=raw.get("location"),
+            method=method,
+            location=_input_location(method, raw.get("location")),
             name=raw.get("name"),
             evidence_refs=raw.get("source_ref") or raw.get("evidence_refs"),
             metadata={
@@ -480,10 +578,11 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         claim = str(raw.get("claim") or "").strip()
         if not hypothesis_id or not claim:
             continue
+        method = raw.get("method") or "GET"
         key = _surface_key(
             raw.get("target"),
-            raw.get("method"),
-            raw.get("location"),
+            method,
+            _input_location(method, raw.get("location")),
             raw.get("parameter") or raw.get("param"),
         )
         hypotheses.append(
@@ -764,7 +863,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         )
         finding_identity = (
             verdict.claim_class,
-            _canonical_target(verdict.target).casefold(),
+            _coverage_target(verdict.target).casefold(),
             finding_parameter.casefold(),
         )
         if not report_fields:
@@ -790,7 +889,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 hypothesis_id=verdict.hypothesis_id,
                 verdict_id=verdict.verdict_id,
                 claim_class=verdict.claim_class,
-                target=_canonical_target(verdict.target),
+                target=_coverage_target(verdict.target),
                 method=verdict.method or "GET",
                 parameter=finding_parameter,
                 title=str(report_fields.get("title") or ""),
@@ -807,7 +906,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         )
     terminal_mechanisms = {
         (
-            _canonical_target(verdict.target).casefold(),
+            _coverage_target(verdict.target).casefold(),
             verdict.claim_class,
             verdict.parameter.casefold(),
         )
@@ -835,20 +934,27 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         if isinstance(row, Mapping)
         and str(row.get("status") or "").strip().lower() in terminal_statuses
     )
+    for row in terminal_rows:
+        claim_class = canonical_class_name(
+            row.get("claim_class") or row.get("class") or row.get("category")
+        )
+        if claim_class:
+            terminal_mechanisms.add(
+                (
+                    _coverage_target(row.get("target")).casefold(),
+                    claim_class,
+                    str(row.get("parameter") or row.get("param") or "").casefold(),
+                )
+            )
     terminal_input_keys: set[tuple[str, str, str, str]] = set()
     terminal_endpoints: set[tuple[str, str]] = set()
     input_keys = {
-        _surface_key(
-            row.get("endpoint"),
-            row.get("method"),
-            row.get("location"),
-            row.get("name"),
-        )
+        _input_surface_key(row)
         for row in getattr(state, "input_points", ()) or ()
         if isinstance(row, Mapping)
     }
     for row in terminal_rows:
-        target = _canonical_target(row.get("target")).casefold()
+        target = _coverage_target(row.get("target")).casefold()
         method = str(row.get("method") or "GET").strip().upper()
         name = str(row.get("parameter") or row.get("param") or "").strip().casefold()
         if target:
@@ -860,33 +966,200 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 terminal_input_keys.add(key)
 
     coverage_debt: list[CoverageDebt] = []
-    mechanism_groups: dict[tuple[str, str, str], dict[str, Any]] = {}
-    guidance = getattr(state, "coverage_gaps", {}) or {}
-    if isinstance(guidance, Mapping):
-        for raw in guidance.get("unresolved_coverage_requirements") or ():
-            if not isinstance(raw, Mapping):
-                continue
-            unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
-            target = _canonical_target(unit.get("endpoint"))
-            key = _surface_key(
-                target,
-                unit.get("method"),
-                unit.get("location"),
-                unit.get("name"),
+    applicability_by_key: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
+    reviewed_input_keys = set(terminal_input_keys)
+    for raw in getattr(state, "applicability_records", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        key = _input_surface_key(raw)
+        if not all(key):
+            continue
+        applicability_by_key[key] = raw
+        classes = _strings(raw.get("classes") or raw.get("class"))
+        narrowed = _strings(raw.get("narrowed") or raw.get("narrowed_classes"))
+        reason = str(raw.get("reason") or "").strip()
+        if _strings(raw.get("basis")) and (classes or narrowed or reason):
+            reviewed_input_keys.add(key)
+
+    for raw in getattr(state, "input_points", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        normalized = {
+            "endpoint": raw.get("endpoint"),
+            "method": raw.get("method") or "GET",
+            "location": _input_location(raw.get("method"), raw.get("location")),
+            "name": raw.get("name"),
+            "declared_type": raw.get("declared_type"),
+            "is_token": raw.get("is_token"),
+            "sample": raw.get("sample"),
+        }
+        if context_only_input_reason(normalized):
+            continue
+        key = _input_surface_key(normalized)
+        if not all(key) or key in reviewed_input_keys:
+            continue
+        surface_id = (surface_ids_by_key.get(key) or [""])[0]
+        coverage_debt.append(
+            CoverageDebt(
+                debt_id=_stable_id("debt", "surface_review", *key),
+                kind="surface_review",
+                target=key[0],
+                surface_fact_id=surface_id,
+                reason="input semantics have not been reviewed",
+                metadata={
+                    "basis": "unreviewed_input",
+                    "unit": {
+                        "endpoint": key[0],
+                        "method": key[1],
+                        "location": key[2],
+                        "name": key[3],
+                    },
+                },
             )
-            mechanism_class = canonical_class_name(raw.get("class"))
-            if (
-                _canonical_target(target).casefold(),
-                mechanism_class,
-                key[3],
-            ) in terminal_mechanisms:
+        )
+
+    reviewed_endpoint_keys = set(terminal_endpoints)
+    for raw in getattr(state, "surface_review_records", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        endpoint = _coverage_target(raw.get("endpoint"))
+        method = str(raw.get("method") or "GET").strip().upper()
+        if not endpoint:
+            continue
+        disposition = str(raw.get("disposition") or "").strip().lower()
+        basis = _strings(raw.get("basis"))
+        evidence_refs = _strings(raw.get("evidence_refs"))
+        terminal = disposition in {
+            "tested",
+            "not_applicable",
+            "out_of_scope",
+            "duplicate",
+        } and bool(basis) and (disposition != "tested" or bool(evidence_refs))
+        if terminal:
+            reviewed_endpoint_keys.add((endpoint.casefold(), method))
+            continue
+        if basis and str(raw.get("reason") or "").strip():
+            coverage_debt.append(
+                CoverageDebt(
+                    debt_id=_stable_id(
+                        "debt", "surface_review", endpoint, method, disposition
+                    ),
+                    kind="surface_review",
+                    target=endpoint,
+                    reason=str(raw.get("reason") or "surface review is not terminal"),
+                    metadata={
+                        "basis": "nonterminal_surface_review",
+                        "disposition": disposition,
+                        "method": method,
+                    },
+                )
+            )
+
+    cleaned_mutation_endpoints = {
+        _coverage_target(endpoint)
+        for raw in getattr(state, "durable_mutations", ()) or ()
+        if isinstance(raw, Mapping)
+        and str(raw.get("cleanup_status") or "").lower() == "verified"
+        for endpoint in (raw.get("endpoints") or ())
+        if _coverage_target(endpoint)
+    }
+    root_endpoint = _coverage_target(state.target)
+    visited_endpoints = {
+        _coverage_target(endpoint)
+        for endpoint in getattr(state, "visited_endpoints", ()) or ()
+        if _coverage_target(endpoint)
+    }
+    seen_endpoint_debt: set[tuple[str, str]] = set()
+    for raw in getattr(state, "discovered_endpoints", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        endpoint = _coverage_target(raw.get("endpoint"))
+        method = str(raw.get("method") or "GET").strip().upper()
+        key = (endpoint.casefold(), method)
+        if (
+            not endpoint
+            or not _same_origin(endpoint, root_endpoint)
+            or endpoint == root_endpoint
+            or endpoint in visited_endpoints
+            or endpoint in cleaned_mutation_endpoints
+            or key in reviewed_endpoint_keys
+            or key in seen_endpoint_debt
+        ):
+            continue
+        seen_endpoint_debt.add(key)
+        surface_id = (surface_ids_by_key.get(_surface_key(endpoint, method, "", "")) or [""])[0]
+        coverage_debt.append(
+            CoverageDebt(
+                debt_id=_stable_id("debt", "endpoint_visit", key[0], method),
+                kind="endpoint_visit",
+                target=endpoint,
+                surface_fact_id=surface_id,
+                reason="discovered endpoint has not been visited or dispositioned",
+                metadata={
+                    "method": method,
+                    "source_ref": str(raw.get("source_ref") or ""),
+                },
+            )
+        )
+
+    accepted_surface_evidence: dict[tuple[str, str, str], set[str]] = {}
+    for verdict in canonical_verdicts.values():
+        if verdict.status != "accepted" or not verdict.claim_class:
+            continue
+        accepted_surface_evidence.setdefault(
+            (
+                _coverage_target(verdict.target).casefold(),
+                str(verdict.method or "GET").strip().upper(),
+                verdict.claim_class,
+            ),
+            set(),
+        ).update(verdict.evidence_refs)
+
+    mechanism_groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+    mechanism_candidate_count = 0
+    resolved_mechanism_candidate_count = 0
+    for key, record in applicability_by_key.items():
+        classes = {
+            canonical_class_name(item)
+            for item in _strings(record.get("classes") or record.get("class"))
+            if canonical_class_name(item)
+        }
+        narrowed = {
+            canonical_class_name(item)
+            for item in _strings(record.get("narrowed") or record.get("narrowed_classes"))
+            if canonical_class_name(item)
+        }
+        basis = set(_strings(record.get("basis")))
+        reason = str(record.get("reason") or "").strip()
+        surface_id = (surface_ids_by_key.get(key) or [""])[0]
+        for mechanism_class in sorted(classes):
+            if mechanism_class in _NON_CLAIM_COVERAGE_CLASSES:
                 continue
-            surface_id = (surface_ids_by_key.get(key) or [""])[0]
-            group_key = (target.casefold(), key[1], mechanism_class)
+            mechanism_candidate_count += 1
+            if (
+                key[0].casefold(),
+                mechanism_class,
+                key[3].casefold(),
+            ) in terminal_mechanisms:
+                resolved_mechanism_candidate_count += 1
+                continue
+            accepted_refs = accepted_surface_evidence.get(
+                (key[0].casefold(), key[1], mechanism_class),
+                set(),
+            )
+            if _evidence_aliases(basis).intersection(
+                _evidence_aliases(accepted_refs)
+            ):
+                resolved_mechanism_candidate_count += 1
+                continue
+            if mechanism_class in narrowed and reason and basis:
+                resolved_mechanism_candidate_count += 1
+                continue
+            group_key = (key[0].casefold(), key[1], mechanism_class)
             group = mechanism_groups.setdefault(
                 group_key,
                 {
-                    "target": target,
+                    "target": key[0],
                     "method": key[1],
                     "mechanism_class": mechanism_class,
                     "surface_fact_ids": [],
@@ -898,55 +1171,17 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             group["surface_fact_ids"].append(surface_id)
             group["units"].append(
                 {
-                    "endpoint": target,
+                    "endpoint": key[0],
                     "method": key[1],
                     "location": key[2],
                     "name": key[3],
                 }
             )
-            group["basis"].append(str(raw.get("basis") or ""))
-            group["evidence_shape"].append(str(raw.get("evidence_shape") or ""))
-        for raw in guidance.get("unreviewed_units") or ():
-            if not isinstance(raw, Mapping):
-                continue
-            key = _surface_key(
-                raw.get("endpoint"),
-                raw.get("method"),
-                raw.get("location"),
-                raw.get("name"),
+            group["basis"].extend(sorted(basis))
+            group["evidence_shape"].append(
+                str(record.get("evidence_shape") or "")
             )
-            if (
-                key in terminal_input_keys
-                or (key[0].casefold(), key[1]) in terminal_endpoints
-            ):
-                continue
-            surface_id = (surface_ids_by_key.get(key) or [""])[0]
-            coverage_debt.append(
-                CoverageDebt(
-                    debt_id=_stable_id("debt", "surface_review", *key),
-                    kind="surface_review",
-                    target=key[0],
-                    surface_fact_id=surface_id,
-                    reason="input semantics have not been reviewed",
-                    metadata={"basis": "unreviewed_input"},
-                )
-            )
-        for raw in guidance.get("unvisited_endpoints") or ():
-            if not isinstance(raw, Mapping):
-                continue
-            key = _surface_key(raw.get("endpoint"), raw.get("method"), "", "")
-            if (key[0].casefold(), key[1]) in terminal_endpoints:
-                continue
-            surface_id = (surface_ids_by_key.get(key) or [""])[0]
-            coverage_debt.append(
-                CoverageDebt(
-                    debt_id=_stable_id("debt", "endpoint_visit", *key),
-                    kind="endpoint_visit",
-                    target=key[0],
-                    surface_fact_id=surface_id,
-                    reason="discovered endpoint has not been visited or dispositioned",
-                )
-            )
+
     for group in mechanism_groups.values():
         units = list(
             {
@@ -970,12 +1205,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     "",
                 ),
                 mechanism_class=group["mechanism_class"],
-                reason="; ".join(
-                    dict.fromkeys(item for item in group["basis"] if item)
-                ),
+                reason="model_applicability_requires_verdict_or_narrowing",
                 metadata={
                     "units": units,
                     "unit_count": len(units),
+                    "observed_basis": list(
+                        dict.fromkeys(item for item in group["basis"] if item)
+                    ),
                     "evidence_shapes": list(
                         dict.fromkeys(
                             item for item in group["evidence_shape"] if item
@@ -1006,7 +1242,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             CoverageDebt(
                 debt_id=_stable_id("debt", "target_unreachable", state.target),
                 kind="target_unreachable",
-                target=_canonical_target(state.target),
+                target=_coverage_target(state.target),
                 reason="target was unreachable at the terminal boundary",
             )
         )
@@ -1132,6 +1368,8 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         mechanism_hypotheses=tuple(
             sorted(hypotheses, key=lambda row: row.hypothesis_id)
         ),
+        mechanism_candidate_count=mechanism_candidate_count,
+        resolved_mechanism_candidate_count=resolved_mechanism_candidate_count,
         proof_attempts=tuple(
             sorted(attempts, key=lambda row: row.proof_attempt_id)
         ),

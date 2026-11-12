@@ -27,6 +27,20 @@ _CONTEXT_ONLY_NAMES = frozenset(
         "phpids",
     }
 )
+_RESPONSE_HEADER_NAMES = frozenset(
+    {
+        "content-length",
+        "content-security-policy",
+        "content-type",
+        "date",
+        "server",
+        "set-cookie",
+        "strict-transport-security",
+        "x-content-type-options",
+        "x-frame-options",
+        "x-powered-by",
+    }
+)
 _NON_DATA_TYPES = frozenset({"submit", "button", "image", "reset"})
 _AUTOINDEX_SORT_VALUE_RE = re.compile(r"^[A-Za-z](?:;[A-Za-z]=[A-Za-z])+$")
 _SECURITY_LEVEL_VALUES = frozenset({"low", "medium", "high", "impossible"})
@@ -72,8 +86,11 @@ def context_only_input_reason(row: Mapping[str, object]) -> str:
     declared_type = str(row.get("declared_type") or "").strip().casefold()
     sample = str(row.get("sample") or "").strip()
     endpoint = str(row.get("endpoint") or "").strip()
+    location = str(row.get("location") or "").strip().casefold()
     path = urlparse(endpoint).path.casefold()
 
+    if location in {"header", "headers"} and name in _RESPONSE_HEADER_NAMES:
+        return f"response_header_observation:{name}"
     if name in _CONTEXT_ONLY_NAMES:
         return f"control_field:{name}"
     if bool(row.get("is_token")):

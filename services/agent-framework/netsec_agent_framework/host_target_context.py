@@ -684,8 +684,12 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             )
         )
     )[-limits["evidence"]:]
-    unvisited_endpoints = unvisited_surface_endpoints(state)
-    unvisited_count = len(unvisited_surface_endpoints(state, limit=None))
+    unvisited_endpoints = unvisited_surface_endpoints(
+        state, ledger=domain_ledger
+    )
+    unvisited_count = len(
+        unvisited_surface_endpoints(state, limit=None, ledger=domain_ledger)
+    )
     unreviewed_visited = unreviewed_visited_endpoints(state, limit=None)
     context_only_inputs = context_only_input_units(state)
     active_hypotheses = [
@@ -707,12 +711,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         if str(row.get("status") or "").strip().lower()
         in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
     ][-limits["hypotheses"]:]
-    derived_coverage_requirements = unresolved_coverage_requirements(state)
+    derived_coverage_requirements = unresolved_coverage_requirements(
+        state, ledger=domain_ledger
+    )
     grouped_coverage_requirements = _group_unresolved_coverage_requirements(
         derived_coverage_requirements
     )
-    unreviewed_units = unreviewed_applicability_units(state)
-    unreviewed_count = len(unreviewed_applicability_units(state, limit=None))
+    unreviewed_units = unreviewed_applicability_units(state, ledger=domain_ledger)
+    unreviewed_count = len(
+        unreviewed_applicability_units(state, limit=None, ledger=domain_ledger)
+    )
     # The live frontier below is the only copy of unreviewed units,
     # unvisited endpoints and context-only controls the model needs.  Keeping
     # Stage-1's copies of those lists duplicated several thousand characters on
@@ -774,7 +782,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["unresolved_mechanism_group_count"] = len(
         grouped_coverage_requirements
     )
-    unresolved_review_rows = unresolved_surface_reviews(state, limit=None)
+    unresolved_review_rows = unresolved_surface_reviews(
+        state, limit=None, ledger=domain_ledger
+    )
     coverage_context["unresolved_surface_reviews"] = unresolved_review_rows[:limits["coverage"]]
     coverage_context["unresolved_surface_review_count"] = len(unresolved_review_rows)
     lane_classes = list(
@@ -885,7 +895,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "unreviewed_visited_endpoint_count": len(unreviewed_visited),
         "surface_review_records": _bounded_json_value(
-            unresolved_surface_reviews(state, limit=limits["surface_reviews"]),
+            unresolved_surface_reviews(
+                state,
+                limit=limits["surface_reviews"],
+                ledger=domain_ledger,
+            ),
             max_string=140,
             max_items=limits["surface_reviews"],
         ),

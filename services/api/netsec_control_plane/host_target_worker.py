@@ -31,12 +31,9 @@ from netsec_agent_framework.host_target_loop import (
     HostTargetLoopResult,
     HostTargetLoopRunner,
     HostTargetLoopState,
-    coverage_resolution_reading,
     reopen_failed_host_target_after_resume,
     reopen_host_settlement_after_budget_raise,
     settlement_reading,
-    unvisited_surface_endpoints,
-    unreviewed_applicability_units,
 )
 from netsec_agent_framework.tool_gateway import (
     ExecutionCancellation,
@@ -2071,36 +2068,45 @@ def _judge_messages(
 def _coverage_claim_gate(
     state: HostTargetLoopState,
 ) -> tuple[tuple[str, ...], dict[str, Any]]:
-    reading = coverage_resolution_reading(state)
     settlement = settlement_reading(state)
-    unresolved_count = int(reading.get("unresolved_count") or 0)
-    unreviewed = unreviewed_applicability_units(state, limit=None)
-    unvisited = unvisited_surface_endpoints(state, limit=None)
+    counts = settlement.get("counts") if isinstance(settlement.get("counts"), Mapping) else {}
+    unreviewed = settlement.get("unreviewed_applicability_units") or ()
+    unvisited = settlement.get("unvisited_surface_endpoints") or ()
     missing: list[str] = []
-    if unresolved_count:
-        missing.append(f"unresolved_coverage_requirements:{unresolved_count}")
-    if unreviewed:
+    if int(counts.get("mechanism") or 0):
+        missing.append(
+            f"unresolved_coverage_requirements:{int(counts.get('mechanism') or 0)}"
+        )
+    if int(counts.get("surface_review") or 0):
         missing.append(f"unreviewed_input_units:{len(unreviewed)}")
-    if unvisited:
+    if int(counts.get("endpoint_visit") or 0):
         missing.append(f"unvisited_endpoints:{len(unvisited)}")
     unresolved_reviews = settlement.get("unresolved_surface_reviews") or ()
-    if unresolved_reviews:
+    if int(counts.get("surface_review") or 0) and unresolved_reviews:
         missing.append(f"unresolved_surface_reviews:{len(unresolved_reviews)}")
-    uncovered_inputs = settlement.get("uncovered_candidate_inputs") or ()
-    if uncovered_inputs:
-        missing.append(f"uncovered_candidate_inputs:{len(uncovered_inputs)}")
-    unresolved_mutations = settlement.get("unresolved_durable_mutations") or ()
-    if unresolved_mutations:
+    if int(counts.get("mutation") or 0):
+        unresolved_mutations = settlement.get("unresolved_durable_mutations") or ()
         missing.append(f"unresolved_durable_mutations:{len(unresolved_mutations)}")
+    if int(counts.get("proof") or 0):
+        missing.append(f"unresolved_proof_obligations:{int(counts.get('proof') or 0)}")
+    if int(counts.get("evidence_triage") or 0):
+        missing.append(f"evidence_triage_debt:{int(counts.get('evidence_triage') or 0)}")
+    if not missing and not settlement.get("complete"):
+        missing.append("canonical_coverage_incomplete")
     snapshot = {
         "resolved": not missing,
         "missing": missing,
-        "coverage_resolution": reading,
-        "unreviewed_units": unreviewed[:48],
-        "unvisited_endpoints": unvisited[:48],
+        "coverage_resolution": settlement.get("coverage_resolution") or {},
+        "unreviewed_units": list(unreviewed)[:48],
+        "unvisited_endpoints": list(unvisited)[:48],
         "unresolved_surface_reviews": list(unresolved_reviews)[:48],
-        "uncovered_candidate_inputs": list(uncovered_inputs)[:48],
-        "unresolved_durable_mutations": list(unresolved_mutations)[:48],
+        "uncovered_candidate_inputs": list(
+            settlement.get("uncovered_candidate_inputs") or ()
+        )[:48],
+        "unresolved_durable_mutations": list(
+            settlement.get("unresolved_durable_mutations") or ()
+        )[:48],
+        "canonical_coverage": settlement.get("canonical_coverage") or {},
     }
     return tuple(missing), snapshot
 

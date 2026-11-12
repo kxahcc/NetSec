@@ -1,8 +1,10 @@
 """Persistent Host target-session contracts.
 
-This module defines the target-level Agent loop that replaces staged cognition.
-It is intentionally independent from the current Host stage graph so it can be
-validated as a shadow path before activation.
+This is the active target-level Agent loop. Its technical LangGraph nodes map
+to the fixed cognitive lifecycle: initialize/enumerate, agent_turn/decide,
+tool_actions/prove, verify_claims/verify and finish/close. Human gates and
+budget/cancellation terminals are control-plane interrupts, not extra cognition
+roles.
 """
 
 from __future__ import annotations
@@ -1039,7 +1041,7 @@ class HostTargetLoopRunner:
                     ):
                         record["agent_read"] = True
         _record_typed_evidence_facts(update, results)
-        _promote_evidence_candidates(update, results)
+        _record_evidence_opportunities(update, results)
         # Tool output is evidence, not a vulnerability verdict. The promoter may
         # turn a strong typed fact into a ready-for-claim candidate so a valid
         # execution cannot vanish when the model forgets to register it. It does
@@ -3795,7 +3797,7 @@ _EVIDENCE_OPPORTUNITY_HINTS = {
 }
 
 
-def _promote_evidence_candidates(
+def _record_evidence_opportunities(
     state: HostTargetLoopState,
     results: Iterable[Mapping[str, Any]],
 ) -> None:
@@ -5938,7 +5940,7 @@ def _merge_model_usage(
 
 
 def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
-    """Build the six-role lifecycle around one persistent Agent loop."""
+    """Build the five-role lifecycle plus control-plane interrupts."""
 
     return ensure_graph_spec_valid(
         AgentGraphSpec(
@@ -6166,6 +6168,25 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                     VERIFY_CLAIMS,
                     FINISH,
                 ],
+                "lifecycle_roles": [
+                    "enumerate",
+                    "decide",
+                    "prove",
+                    "verify",
+                    "close",
+                ],
+                "node_role_map": {
+                    INITIALIZE: "enumerate",
+                    AGENT_TURN: "decide",
+                    TOOL_ACTIONS: "prove",
+                    VERIFY_CLAIMS: "verify",
+                    FINISH: "close",
+                    HUMAN_GATE: "control_plane_interrupt",
+                },
+                "terminal_roles": {
+                    "budget_exhausted": "truthful_partial",
+                    "cancelled": "cancelled",
+                },
             },
         )
     )
@@ -7822,16 +7843,43 @@ def unresolved_surface_reviews(
     state: HostTargetLoopState,
     *,
     limit: int | None = 64,
+    ledger: Any | None = None,
 ) -> list[dict[str, Any]]:
-    """Surface dispositions that are observations but not terminal coverage."""
+    """Nonterminal surface reviews projected by the canonical ledger."""
 
-    rows = [
-        dict(row)
+    from .domain_ledger import build_canonical_domain_ledger
+
+    if ledger is None:
+        canonical_state = state.model_copy(deep=True)
+        _normalize_model_coverage_requirements(canonical_state)
+        ledger = build_canonical_domain_ledger(canonical_state)
+    by_identity = {
+        (
+            _canonical_endpoint(row.get("endpoint")),
+            str(row.get("method") or "GET").strip().upper(),
+        ): dict(row)
         for row in state.surface_review_records
         if isinstance(row, Mapping)
-        and str(row.get("disposition") or "").strip().lower()
-        not in _TERMINAL_SURFACE_REVIEW_DISPOSITIONS
-    ]
+    }
+    rows: list[dict[str, Any]] = []
+    for debt in ledger.coverage_debt:
+        if (
+            debt.kind != "surface_review"
+            or debt.metadata.get("basis") != "nonterminal_surface_review"
+        ):
+            continue
+        method = str(debt.metadata.get("method") or "GET").strip().upper()
+        rows.append(
+            by_identity.get(
+                (debt.target, method),
+                {
+                    "endpoint": debt.target,
+                    "method": method,
+                    "disposition": str(debt.metadata.get("disposition") or ""),
+                    "reason": debt.reason,
+                },
+            )
+        )
     return rows if limit is None else rows[: max(0, limit)]
 
 
@@ -7970,204 +8018,57 @@ def uncovered_candidate_inputs(
     ]
 
 
-def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
-    """Return the canonical model-declared coverage resolution reading.
+def coverage_resolution_reading(
+    state: HostTargetLoopState,
+    *,
+    ledger: Any | None = None,
+) -> dict[str, Any]:
+    """Project mechanism debt from the canonical domain ledger.
 
-    The Host finish gate and the acceptance scorecard must consume the same
-    identities. Keeping a second implementation in the scorecard made it
-    possible for H07 to report an unresolved class after the Host had already
-    closed it through evidence aliases, or to double-count a class that appeared
-    in both ``classes`` and ``narrowed``.
+    This function must not reconstruct a second applicability truth from
+    ``coverage_gaps``. It reads the same reducer used by settlement, reports and
+    the UI, then expands the grouped mechanism debt back into model-visible
+    work units.
     """
 
-    guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
-    requirements = guidance.get("coverage_requirements")
-    if not isinstance(requirements, list):
-        requirements = guidance.get("work_orders") or []
-    terminal_statuses = {
-        "accepted",
-        "refuted",
-        "inconclusive",
-        "not_attempted",
-    }
-    judged_surfaces: set[tuple[str, str, str, str]] = set()
-    judged_mechanisms: set[tuple[str, str, str]] = set()
-    accepted_surface_evidence: dict[tuple[str, str, str], set[str]] = {}
-    for obligation in state.obligations.values():
-        if not isinstance(obligation, Mapping):
-            continue
-        if str(obligation.get("status") or "").strip().lower() not in terminal_statuses:
-            continue
-        key = _surface_key(
-            obligation.get("target"),
-            obligation.get("method"),
-            obligation.get("parameter"),
-        )
-        claim_class = canonical_class_name(obligation.get("claim_class"))
-        if claim_class:
-            judged_surfaces.add((*key, claim_class))
-            judged_mechanisms.add(
-                (_canonical_endpoint(key[0]), claim_class, key[2])
-            )
-            if str(obligation.get("status") or "").strip().lower() == "accepted":
-                accepted_surface_evidence.setdefault(
-                    (key[0], key[1], claim_class),
-                    set(),
-                ).update(_string_values(obligation.get("evidence_refs")))
+    from .domain_ledger import build_canonical_domain_ledger
 
-    applicability: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
-    for row in state.applicability_records:
-        if not isinstance(row, Mapping):
+    if ledger is None:
+        canonical_state = state.model_copy(deep=True)
+        _normalize_model_coverage_requirements(canonical_state)
+        ledger = build_canonical_domain_ledger(canonical_state)
+    unresolved: list[dict[str, Any]] = []
+    for debt in ledger.coverage_debt:
+        if debt.kind != "mechanism":
             continue
-        # Coverage requirements are emitted by the Stage-1 coverage builder and
-        # by the Host context.  The model often echoes the same endpoint without
-        # a trailing slash or uses a synonym such as ``body`` for ``body_form``.
-        # Compare the same canonical identity the input ledger uses; otherwise a
-        # valid narrowing is stored but the finish gate never sees it.
-        key = _input_unit_key(row)
-        if all(key):
-            applicability[key] = row
-
-    # identity -> candidate metadata. Dict insertion order preserves the
-    # operator-facing order while deduplicating requirements and applicability
-    # rows that describe the same unit/class.
-    candidates: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
-    for raw in requirements[:256]:
-        if not isinstance(raw, Mapping):
-            continue
-        if str(raw.get("class_basis") or "").strip().lower() != "model":
-            # The structural floor remains a prompt-time exploration suggestion.
-            # Completion is defined by model-reviewed units and model-created
-            # obligations, not by testing every known class on every input.
-            continue
-        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
-        class_name = canonical_class_name(raw.get("class"))
-        if not isinstance(unit, Mapping) or not class_name:
-            continue
-        if context_only_input_reason(unit):
-            continue
-        if class_name in _NON_CLAIM_COVERAGE_CLASSES:
-            continue
-        key = _input_unit_key(unit)
-        if not all(key):
-            continue
-        identity = (*key, class_name)
-        candidates.setdefault(
-            identity,
-            {
-                "class": class_name,
-                "key": key,
-                "origin": "coverage_requirement",
-            },
-        )
-    # Surface-semantic inference is an exploration hint, not a completion
-    # obligation. Turning every inferred class into coverage debt recreated a
-    # fixed vulnerability matrix and punished the Agent for not testing
-    # irrelevant field/class pairs. Hints still drive ranking and the coverage
-    # lane checkpoint below; only model-created hypotheses and the input-review
-    # frontier can close the target.
-    # Applicability is a model-authored statement about what may be worth
-    # testing, not a verdict.  If the model keeps a class applicable on a unit,
-    # it must either create a Judge-verifiable claim/hypothesis or explicitly
-    # narrow that class with an observed basis.  Leaving a class in ``classes``
-    # and then closing the target silently turned "reviewed but unproven" into
-    # coverage, which let the xss_d unit in r46 disappear before finish.
-    for key, record in applicability.items():
-        if context_only_input_reason(record):
-            continue
-        classes = {
-            canonical_class_name(value)
-            for value in _string_values(record.get("classes"))
-            if str(value).strip()
-        }
-        if not classes:
-            continue
-        narrowed = {
-            canonical_class_name(value)
-            for value in _string_values(
-                record.get("narrowed") or record.get("narrowed_classes")
-            )
-        }
-        surface_key = _surface_key(key[0], key[1], key[3])
-        for class_name in sorted(classes):
-            if class_name in _NON_CLAIM_COVERAGE_CLASSES:
-                continue
-            identity = (*key, class_name)
-            candidates.setdefault(
-                identity,
+        units = debt.metadata.get("units") or ()
+        if not units:
+            units = (
                 {
-                    "class": class_name,
-                    "key": key,
-                    "origin": "model_applicability",
+                    "endpoint": debt.target,
+                    "method": "GET",
+                    "location": "",
+                    "name": "",
                 },
             )
-
-    unresolved: list[dict[str, Any]] = []
-    resolved_count = 0
-    for candidate in candidates.values():
-        key = candidate["key"]
-        class_name = candidate["class"]
-        surface_key = _surface_key(key[0], key[1], key[3])
-        if (
-            _canonical_endpoint(key[0]),
-            class_name,
-            key[3],
-        ) in judged_mechanisms:
-            # Coverage is mechanism-level once a target/class has a terminal
-            # verdict. Retrying the same mechanism under another parameter or
-            # method spelling is duplicate work, not an independent obligation.
-            resolved_count += 1
-            continue
-        if (*surface_key, class_name) in judged_surfaces:
-            resolved_count += 1
-            continue
-        record = applicability.get(key)
-        if record is not None:
-            accepted_refs = accepted_surface_evidence.get(
-                (key[0], key[1], class_name),
-                set(),
+        for unit in units:
+            unresolved.append(
+                {
+                    "class": debt.mechanism_class,
+                    "unit": dict(unit),
+                    "basis": debt.reason
+                    or "model applicability requires a verdict or justified narrowing",
+                    "evidence_shape": (
+                        tuple(debt.metadata.get("evidence_shapes") or ())[0]
+                        if debt.metadata.get("evidence_shapes")
+                        else proof_lane_contract(debt.mechanism_class).get(
+                            "evidence_shape", ""
+                        )
+                    ),
+                }
             )
-            if _evidence_reference_aliases(accepted_refs).intersection(
-                _evidence_reference_aliases(record.get("basis"))
-            ):
-                # The model reviewed this unit and tied its disposition to the
-                # same target-bound evidence that proved the class elsewhere on
-                # this exact endpoint. This is not a parameter-name guess; the
-                # evidence identity is the bridge.
-                resolved_count += 1
-                continue
-            narrowed = {
-                canonical_class_name(value)
-                for value in _string_values(
-                    record.get("narrowed") or record.get("narrowed_classes")
-                )
-            }
-            if (
-                class_name in narrowed
-                and str(record.get("reason") or "").strip()
-                and _string_values(record.get("basis"))
-            ):
-                resolved_count += 1
-                continue
-        row: dict[str, Any] = {
-            "class": class_name,
-            "unit": {
-                "endpoint": key[0],
-                "method": key[1],
-                "location": key[2],
-                "name": key[3],
-            },
-            "evidence_shape": proof_lane_contract(class_name).get("evidence_shape", ""),
-        }
-        if candidate.get("origin") == "model_applicability":
-            row["basis"] = "model_applicability_requires_verdict_or_narrowing"
-        elif candidate.get("origin") == "surface_semantics":
-            row["basis"] = "surface_semantics_requires_review_or_justified_narrowing"
-            row["evidence_shape"] = str(candidate.get("evidence_shape") or "")
-            row["why"] = str(candidate.get("why") or "")
-        unresolved.append(row)
-
-    total_count = len(candidates)
+    total_count = ledger.mechanism_candidate_count
+    resolved_count = ledger.resolved_mechanism_candidate_count
     return {
         "total_count": total_count,
         "resolved_count": resolved_count,
@@ -8179,10 +8080,72 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
 
 def unresolved_coverage_requirements(
     state: HostTargetLoopState,
+    *,
+    ledger: Any | None = None,
 ) -> list[dict[str, Any]]:
     """Floor class/unit work that has neither a verdict nor a justified narrowing."""
 
-    return list(coverage_resolution_reading(state)["unresolved"])
+    return list(
+        coverage_resolution_reading(state, ledger=ledger)["unresolved"]
+    )
+
+
+def _normalize_model_coverage_requirements(state: HostTargetLoopState) -> None:
+    """Move stage-level model declarations into durable Host ledger state."""
+
+    guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
+    requirements = guidance.get("coverage_requirements")
+    if not isinstance(requirements, list):
+        requirements = guidance.get("work_orders") or []
+    applicability = {
+        _input_unit_key(row): dict(row)
+        for row in state.applicability_records
+        if isinstance(row, Mapping)
+    }
+    for raw in requirements:
+        if not isinstance(raw, Mapping):
+            continue
+        if str(raw.get("class_basis") or "").strip().lower() != "model":
+            continue
+        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
+        normalized = _normalize_input_point(unit)
+        if normalized is None or context_only_input_reason(normalized):
+            continue
+        candidate_class = canonical_class_name(raw.get("class"))
+        if not candidate_class or candidate_class in _NON_CLAIM_COVERAGE_CLASSES:
+            continue
+        _merge_input_points(state, (normalized,), target=state.target)
+        key = _input_unit_key(normalized)
+        prior = applicability.get(key, {})
+        basis = _string_values(
+            [
+                *(_string_values(prior.get("basis"))),
+                *(_string_values(raw.get("basis"))),
+                "stage1_model_requirement",
+            ]
+        )
+        applicability[key] = {
+            **prior,
+            "endpoint": key[0],
+            "method": key[1],
+            "location": key[2],
+            "name": key[3],
+            "classes": list(
+                dict.fromkeys(
+                    (*_string_values(prior.get("classes")), candidate_class)
+                )
+            ),
+            "narrowed": _string_values(
+                prior.get("narrowed") or prior.get("narrowed_classes")
+            ),
+            "basis": list(basis),
+            "reason": str(
+                prior.get("reason")
+                or "Stage-1 model proposed this mechanism for the observed input unit."
+            ),
+            "decided_by": str(prior.get("decided_by") or "stage1_model"),
+        }
+    state.applicability_records = list(applicability.values())[-64:]
 
 
 def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
@@ -8218,6 +8181,9 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
             inventory.setdefault(_input_unit_key(normalized), normalized)
 
     state.input_points = list(inventory.values())[-_MAX_INPUT_POINTS:]
+    # Stage-1 model declarations become durable applicability before any
+    # derived frontier is read. Structural floor hints never enter.
+    _normalize_model_coverage_requirements(state)
     tested_inputs, _tested_endpoints = _terminal_hypothesis_review_keys(state)
     reviewed = _reviewed_applicability_keys(state.applicability_records) | tested_inputs
     remaining_units = [
@@ -8375,27 +8341,18 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
     review = state.obligations.get(review_id)
     if not isinstance(review, Mapping):
         return
-    unresolved_classes = unresolved_coverage_requirements(state)
-    unreviewed_units = unreviewed_applicability_units(state, limit=None)
-    unvisited_endpoints = unvisited_surface_endpoints(state, limit=None)
-    unresolved_reviews = unresolved_surface_reviews(state, limit=None)
-    uncovered_inputs = uncovered_candidate_inputs(state)
-    open_hypotheses = [
-        row
-        for row in state.hypotheses
-        if isinstance(row, Mapping)
-        and str(row.get("status") or "hypothesis").strip().lower()
-        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
-    ]
-    debt_counts = {
-        "unresolved_mechanisms": len(unresolved_classes),
-        "unreviewed_inputs": len(unreviewed_units),
-        "unvisited_endpoints": len(unvisited_endpoints),
-        "blocked_surface_reviews": len(unresolved_reviews),
-        "unproven_candidate_inputs": len(uncovered_inputs),
-        "open_hypotheses": len(open_hypotheses),
-    }
-    complete = not any(debt_counts.values())
+    from .domain_ledger import build_canonical_domain_ledger
+
+    # Exclude the target-review obligation itself so its temporary ``testing``
+    # state cannot make the canonical ledger report its own proof debt. Every
+    # other debt, including open hypotheses and evidence triage, remains live.
+    candidate_state = state.model_copy(deep=True)
+    candidate_state.obligations.pop(review_id, None)
+    ledger = build_canonical_domain_ledger(candidate_state)
+    debt_counts: dict[str, int] = {}
+    for debt in ledger.coverage_debt:
+        debt_counts[debt.kind] = debt_counts.get(debt.kind, 0) + 1
+    complete = not ledger.coverage_debt
     updated = dict(review)
     if complete:
         updated.update(
@@ -8449,36 +8406,40 @@ def unreviewed_applicability_units(
     state: HostTargetLoopState,
     *,
     limit: int | None = 40,
+    ledger: Any | None = None,
 ) -> list[dict[str, Any]]:
-    """Input units for which the model never recorded its applicability judgement."""
+    """Input-review debt projected by the canonical domain ledger."""
 
-    guidance = state.coverage_gaps if isinstance(state.coverage_gaps, Mapping) else {}
-    rows = guidance.get("unreviewed_units") if isinstance(guidance.get("unreviewed_units"), list) else []
-    inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    for source in (state.input_points, rows):
-        for raw in source or ():
-            if not isinstance(raw, Mapping):
-                continue
-            normalized = _normalize_input_point(raw)
-            if normalized is not None:
-                inventory.setdefault(_input_unit_key(normalized), normalized)
-    reviewed = _reviewed_applicability_keys(state.applicability_records)
-    tested_inputs, _tested_endpoints = _terminal_hypothesis_review_keys(state)
-    reviewed |= tested_inputs
+    from .domain_ledger import build_canonical_domain_ledger
+
+    if ledger is None:
+        canonical_state = state.model_copy(deep=True)
+        _normalize_model_coverage_requirements(canonical_state)
+        ledger = build_canonical_domain_ledger(canonical_state)
+    inventory = {
+        _input_unit_key(row): dict(row)
+        for row in state.input_points
+        if isinstance(row, Mapping) and all(_input_unit_key(row))
+    }
     unresolved: list[dict[str, Any]] = []
-    for key, row in inventory.items():
-        if context_only_input_reason(row):
+    for debt in ledger.coverage_debt:
+        if (
+            debt.kind != "surface_review"
+            or debt.metadata.get("basis") != "unreviewed_input"
+        ):
             continue
-        if key not in reviewed:
-            unresolved.append(
-                {
-                    "endpoint": key[0],
-                    "method": key[1],
-                    "location": key[2],
-                    "name": key[3],
-                    "source_ref": str(row.get("source_ref") or ""),
-                }
-            )
+        unit = debt.metadata.get("unit") if isinstance(debt.metadata.get("unit"), Mapping) else {}
+        key = _input_unit_key(unit)
+        row = inventory.get(key, {})
+        unresolved.append(
+            {
+                "endpoint": key[0],
+                "method": key[1],
+                "location": key[2],
+                "name": key[3],
+                "source_ref": str(row.get("source_ref") or ""),
+            }
+        )
     return unresolved if limit is None else unresolved[: max(0, limit)]
 
 
@@ -8486,40 +8447,17 @@ def unvisited_surface_endpoints(
     state: HostTargetLoopState,
     *,
     limit: int | None = 64,
+    ledger: Any | None = None,
 ) -> list[dict[str, Any]]:
-    """Same-origin endpoints discovered from tool bytes but never requested."""
+    """Rank endpoint-visit debt projected by the canonical domain ledger."""
 
-    cleaned_mutation_endpoints = {
-        _canonical_endpoint(endpoint)
-        for row in state.durable_mutations
-        if isinstance(row, Mapping)
-        and str(row.get("cleanup_status") or "").lower() == "verified"
-        for endpoint in (row.get("endpoints") or ())
-        if _canonical_endpoint(endpoint)
-    }
-    reviewed = {
-        (
-            _canonical_endpoint(row.get("endpoint")),
-            str(row.get("method") or "GET").strip().upper(),
-        )
-        for row in state.surface_review_records
-        if isinstance(row, Mapping)
-        and _canonical_endpoint(row.get("endpoint"))
-        and _string_values(row.get("basis"))
-        and str(row.get("disposition") or "").strip().lower()
-        in _TERMINAL_SURFACE_REVIEW_DISPOSITIONS
-        and (
-            str(row.get("disposition") or "").strip().lower() != "tested"
-            or bool(_string_values(row.get("evidence_refs")))
-        )
-    }
-    _tested_inputs, tested_endpoints = _terminal_hypothesis_review_keys(state)
-    reviewed |= tested_endpoints
-    root = _canonical_endpoint(state.target)
-    visited = {
-        endpoint
-        for value in state.visited_endpoints
-        if (endpoint := _canonical_endpoint(value))
+    from .domain_ledger import build_canonical_domain_ledger
+
+    ledger = ledger or build_canonical_domain_ledger(state.model_copy(deep=True))
+    wanted = {
+        (debt.target.casefold(), str(debt.metadata.get("method") or "GET").upper())
+        for debt in ledger.coverage_debt
+        if debt.kind == "endpoint_visit"
     }
     peer_endpoints = [
         str(row.get("endpoint") or "")
@@ -8540,13 +8478,9 @@ def unvisited_surface_endpoints(
         method = str(row.get("method") or "GET").upper()
         if (
             not endpoint
-            or endpoint == root
-            or endpoint in visited
-            or endpoint in cleaned_mutation_endpoints
             or endpoint in seen
+            or (endpoint.casefold(), method) not in wanted
         ):
-            continue
-        if (endpoint, method) in reviewed:
             continue
         seen.add(endpoint)
         source_ref = str(row.get("source_ref") or "")
@@ -8609,17 +8543,23 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         canonical_counts[debt.kind] = canonical_counts.get(debt.kind, 0) + 1
     open_ids = list(open_obligation_ids(canonical_state))
     uncovered = uncovered_candidate_inputs(canonical_state)
-    resolution = coverage_resolution_reading(canonical_state)
+    resolution = coverage_resolution_reading(canonical_state, ledger=domain_ledger)
     unresolved = list(resolution.get("unresolved") or ())
-    unreviewed = unreviewed_applicability_units(canonical_state, limit=None)
-    unvisited = unvisited_surface_endpoints(canonical_state, limit=None)
+    unreviewed = unreviewed_applicability_units(
+        canonical_state, limit=None, ledger=domain_ledger
+    )
+    unvisited = unvisited_surface_endpoints(
+        canonical_state, limit=None, ledger=domain_ledger
+    )
     unresolved_mutations = [
         dict(row)
         for row in canonical_state.durable_mutations
         if isinstance(row, Mapping)
         and str(row.get("cleanup_status") or "").lower() != "verified"
     ]
-    unresolved_reviews = unresolved_surface_reviews(canonical_state, limit=None)
+    unresolved_reviews = unresolved_surface_reviews(
+        canonical_state, limit=None, ledger=domain_ledger
+    )
     unreviewed_visited = unreviewed_visited_endpoints(canonical_state, limit=None)
     counts = {
         "proof": canonical_counts.get("proof", 0),

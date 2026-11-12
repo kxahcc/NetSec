@@ -99,6 +99,16 @@ evidence_shape
 
 CanonicalDomainLedger 是唯一安全语义投影。`evidence_triage`、mechanism、surface review、proof、mutation 等债务都从真实状态派生；prompt、API projection、报告和 UI 不得各自维护完成规则。
 
+### 7. `coverage_gaps` 降级为边界输入和展示缓存
+
+Stage-1 的 `coverage_requirements`、`unreviewed_units` 等数据不能直接参与 Host 完成判断。模型声明的 class requirement 在进入 Host 边界时一次性正规化为 durable `applicability_records`；`coverage_gaps` 中随后生成的 frontier 只用于探索排序、prompt 展示和诊断。
+
+CanonicalDomainLedger 不得反向读取 `coverage_gaps`。Host settlement、coverage claim gate、target review 和 API projection 都从 typed state 重建同一份 ledger，禁止“旧缓存干净/新缓存脏”造成两个结论。
+
+### 8. 技术图与五阶段认知生命周期分离
+
+LangGraph 的 `initialize / agent_turn / tool_actions / verify_claims / finish` 是技术执行节点，分别投影为 `enumerate / decide / prove / verify / close`。`human_gate`、budget exhaustion 和 cancellation 是控制面中断或真实 partial 终态，不是额外认知角色。
+
 ## 不变量
 
 1. endpoint GET 不等于漏洞覆盖。
@@ -109,6 +119,8 @@ CanonicalDomainLedger 是唯一安全语义投影。`evidence_triage`、mechanis
 6. 没有被模型消费的强证据必须保持可审计债务。
 7. 未知机制必须能使用通用 evidence contract 进入同一 proof/Judge 流程。
 8. 历史事件可只读兼容，但不得重新产生执行需求。
+9. `coverage_gaps` 不能成为 canonical ledger 的输入。
+10. 响应头、安全配置标签等 observation 不能伪装成攻击输入。
 
 ## 后果
 
@@ -129,5 +141,9 @@ CanonicalDomainLedger 是唯一安全语义投影。`evidence_triage`、mechanis
 - untriaged evidence 形成 `evidence_triage` debt，模型引用后关闭；
 - evidence triage 进入 canonical summary、settlement reading 和 Host projection；
 - Host 覆盖面板显示“待归因证据”，中英文词典与 production build 通过；
+- Host prompt、settlement、coverage claim gate、target review 和 API projection 只读取同一 canonical ledger；
+- Stage-1 model requirements 在边界正规化为 applicability，旧 `coverage_gaps` frontier 不再形成完成债务；
+- LangGraph 技术节点显式映射为 enumerate/decide/prove/verify/close 五阶段；
+- 响应头 fingerprint 分类为 observation，不会阻塞 canonical settlement；
 - 历史 stage progress 可被只读 judgement ledger 解析，但不会恢复执行路径。
 

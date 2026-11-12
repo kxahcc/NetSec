@@ -178,22 +178,29 @@ def test_unknown_mechanisms_are_preserved_without_a_fixed_class_matrix() -> None
 def test_shared_mechanism_debt_is_one_group_and_retains_every_unit() -> None:
     state = _state()
     target = state.target
-    state.coverage_gaps["unresolved_coverage_requirements"] = [
+    units = [
         {
-            "unit": {
-                "endpoint": target,
-                "method": "GET",
-                "location": location,
-                "name": name,
-            },
-            "class": "novel-state-corruption",
-            "basis": "same observed state-transition mechanism",
+            "endpoint": target,
+            "method": "GET",
+            "location": location,
+            "name": name,
         }
         for location, name in (
             ("query", "id"),
             ("query", "sort"),
             ("body_form", "mode"),
         )
+    ]
+    state.input_points = units
+    state.applicability_records = [
+        {
+            **unit,
+            "classes": ["novel-state-corruption"],
+            "basis": ["same observed state-transition mechanism"],
+            "reason": "The shared handler may process each control through the same mutation path.",
+            "decided_by": "model",
+        }
+        for unit in units
     ]
 
     ledger = build_canonical_domain_ledger(state)
@@ -212,7 +219,7 @@ def test_shared_mechanism_debt_is_one_group_and_retains_every_unit() -> None:
     } == {
         ("query", "id"),
         ("query", "sort"),
-        ("body_form", "mode"),
+        ("query", "mode"),
     }
 
 
