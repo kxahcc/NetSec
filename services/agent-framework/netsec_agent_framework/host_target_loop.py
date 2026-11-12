@@ -8065,6 +8065,7 @@ def coverage_resolution_reading(
                             "evidence_shape", ""
                         )
                     ),
+                    "why": "; ".join(debt.metadata.get("observed_basis") or ()),
                 }
             )
     total_count = ledger.mechanism_candidate_count
