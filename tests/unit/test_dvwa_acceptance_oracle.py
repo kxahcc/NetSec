@@ -60,3 +60,33 @@ def test_oracle_scores_core_hits_and_rejects_surface_rows() -> None:
     assert result["evidence_bound_ratio"] == 1.0
     assert result["surface_observation_misclassified"] == 1
     assert len(result["unscored_confirmed_findings"]) == 1
+
+
+def test_oracle_reports_semantic_duplicates_without_inflating_unique_count() -> None:
+    base = {
+        "category": "command_injection",
+        "target": "http://target/vulnerabilities/exec/",
+        "verified": True,
+        "status": "confirmed",
+        "evidence_ids": ["ev-cmd"],
+        "poc": "ip=127.0.0.1;id",
+    }
+    report = {
+        "engagement_id": "eng",
+        "sections": [
+            {
+                "section_id": "vulnerability_findings",
+                "items": [
+                    {**base, "finding_id": "cmd-explicit", "parameter": "ip"},
+                    {**base, "finding_id": "cmd-implicit", "parameter": ""},
+                ],
+            }
+        ],
+    }
+
+    result = oracle.score_report(report)
+
+    assert result["confirmed_count"] == 2
+    assert result["unique_confirmed_count"] == 1
+    assert result["duplicate_confirmed_count"] == 1
+    assert result["core"][0]["finding_ids"] == ["cmd-explicit"]

@@ -64,14 +64,34 @@ def _matches(row: Mapping[str, Any], claim_class: str, endpoint: str) -> bool:
     return row_class == claim_class and target_path.casefold() == expected_path.casefold()
 
 
+def _finding_surface(row: Mapping[str, Any]) -> tuple[str, str, str]:
+    """Semantic surface identity used for external finding counts."""
+
+    claim_class = class_alias(row.get("category") or row.get("class") or "")
+    target = str(row.get("target") or row.get("url") or "")
+    target_path = (urllib.parse.urlparse(target).path or "/").rstrip("/") or "/"
+    parameter = str(row.get("parameter") or row.get("param") or "").strip().casefold()
+    return claim_class, target_path.casefold(), parameter
+
+
 def score_report(report: Mapping[str, Any]) -> dict[str, Any]:
     rows = [row for row in _section_rows(report) if _confirmed(row)]
+    groups: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        claim_class, target_path, parameter = _finding_surface(row)
+        groups.setdefault((claim_class, target_path), {}).setdefault(parameter, row)
+    unique_rows: list[dict[str, Any]] = []
+    for candidates in groups.values():
+        explicit = [row for parameter, row in candidates.items() if parameter]
+        unique_rows.extend(explicit or [next(iter(candidates.values()))])
     all_expectations = (*CORE_EXPECTATIONS, *EXTENDED_EXPECTATIONS)
 
     def evaluate(expectations: tuple[tuple[str, str, str], ...]) -> list[dict[str, Any]]:
         result = []
         for expectation_id, claim_class, endpoint in expectations:
-            matches = [row for row in rows if _matches(row, claim_class, endpoint)]
+            matches = [
+                row for row in unique_rows if _matches(row, claim_class, endpoint)
+            ]
             result.append(
                 {
                     "id": expectation_id,
@@ -97,6 +117,8 @@ def score_report(report: Mapping[str, Any]) -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "engagement_id": str(report.get("engagement_id") or ""),
         "confirmed_count": len(rows),
+        "unique_confirmed_count": len(unique_rows),
+        "duplicate_confirmed_count": len(rows) - len(unique_rows),
         "core": core,
         "extended": extended,
         "core_recall": round(sum(row["status"] == "hit" for row in core) / len(core), 4),
@@ -111,7 +133,7 @@ def score_report(report: Mapping[str, Any]) -> dict[str, Any]:
                 "category": str(row.get("category") or ""),
                 "target": str(row.get("target") or row.get("url") or ""),
             }
-            for row in rows
+            for row in unique_rows
             if not any(_matches(row, claim_class, endpoint) for _, claim_class, endpoint in all_expectations)
         ],
     }

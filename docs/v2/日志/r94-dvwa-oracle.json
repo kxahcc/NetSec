@@ -2,6 +2,8 @@
   "schema_version": "netsec.dvwa_acceptance_oracle/1",
   "engagement_id": "eng_r94_dvwa_20261112",
   "confirmed_count": 10,
+  "unique_confirmed_count": 6,
+  "duplicate_confirmed_count": 4,
   "core": [
     {
       "id": "command-injection",
@@ -9,7 +11,6 @@
       "endpoint": "/vulnerabilities/exec/",
       "status": "hit",
       "finding_ids": [
-        "finding_2b175904048eba28896a",
         "finding_fcb57ee177c07abf629a"
       ]
     },
@@ -19,8 +20,7 @@
       "endpoint": "/vulnerabilities/sqli/",
       "status": "hit",
       "finding_ids": [
-        "finding_63c1c0b9ca10587ad805",
-        "finding_92c32af584792a3366cf"
+        "finding_63c1c0b9ca10587ad805"
       ]
     },
     {
@@ -29,7 +29,6 @@
       "endpoint": "/vulnerabilities/xss_r/",
       "status": "hit",
       "finding_ids": [
-        "finding_60735c2b5a106cf3cdad",
         "finding_e7eba34886637d9ed0dc"
       ]
     },
@@ -39,7 +38,6 @@
       "endpoint": "/vulnerabilities/fi/",
       "status": "hit",
       "finding_ids": [
-        "finding_0afd6a014b5c79a21060",
         "finding_8ff6d4f4260b82585403"
       ]
     },
