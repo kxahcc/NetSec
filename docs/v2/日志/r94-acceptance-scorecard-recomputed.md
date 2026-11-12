@@ -3,7 +3,7 @@
 - Profile: `dvwa`
 - Report: `reportdoc_cd37e6afddb08908238e:r1`
 - Overall: **FAIL**
-- Score: `0.7391`
+- Score: `0.75`
 - Generated: `2026-11-12T12:12:16.671252Z`
 
 ## 维度
@@ -55,13 +55,13 @@
 | H03 | H | 未判读输入单元 | 0 | 0 | PASS |  |
 | H07 | H | 模型声明风险相关输入处置率 | 1.0 | 0.95 | PASS |  |
 | H04 | H | 未访问攻击面端点 | 1 | 0 | FAIL | 存在已发现但未访问的同源端点 |
-| H05 | H | confirmed finding 数 | 10.0 | 21 | FAIL | 业务结果数量未达到 profile 目标 |
+| H05 | H | confirmed finding 数 | 6.0 | 21 | FAIL | 业务结果数量未达到 profile 目标 |
 | H06 | H | confirmed 漏洞类别数 | 6.0 | 8 | FAIL | 覆盖面集中在少数类别 |
 | I01 | I | confirmed finding 最小字段完整率 | 1.0 | 0.95 | PASS |  |
-| I02 | I | confirmed finding CVSS 覆盖率 | 0.7 | 0.8 | WARN | 结构化 CVSS 未覆盖多数 confirmed finding |
+| I02 | I | confirmed finding CVSS 覆盖率 | 1.0 | 0.8 | PASS |  |
 | I03 | I | 报告进入 final | draft | final | WARN | 报告可读但仍处于草稿/审核阶段 |
 | J01 | J | provider cache hit | 0.931 | 0.9 | PASS |  |
-| J08 | J | 每个 confirmed finding 的未缓存 token | 111075.0 | <=250000.0 | PASS |  |
+| J08 | J | 每个 confirmed finding 的未缓存 token | 185125.0 | <=250000.0 | PASS |  |
 | J02 | J | prompt token 中位数 | 104870.0 | <=48000.0 | FAIL | 常规上下文仍然过大 |
 | J03 | J | 上下文末次/首次增长倍数 | 11.31 | <=2.5 | FAIL | 上下文随轮次增长过快 |
 | J04 | J | transcript compaction 次数 | 0.0 | <=8.0 | PASS |  |
@@ -69,9 +69,9 @@
 | J06 | J | Host model calls | 94.0 | <=45.0 | FAIL | 模型调用成本偏高 |
 | J07 | J | 重复工具调用比例 | 0.033 | <=0.1 | PASS |  |
 | J09 | J | Host 周期维护后的 RSS 增量 | 49680384.0 | <=268435456 | PASS |  |
-| K01 | K | report API latency | 62.0 | <=3000.0 | PASS |  |
-| K02 | K | events API latency | 1969.0 | <=5000.0 | PASS |  |
-| K03 | K | runtime API latency | 190.0 | <=3000.0 | PASS |  |
+| K01 | K | report API latency | 69.0 | <=3000.0 | PASS |  |
+| K02 | K | events API latency | 1496.0 | <=5000.0 | PASS |  |
+| K03 | K | runtime API latency | 258.0 | <=3000.0 | PASS |  |
 
 ## 核心读数
 
@@ -80,14 +80,14 @@
   "latest_host_run_id": "host_asset_url_bafd3a744caf88caff06_handoff_ec70bb4a37bce4ca",
   "latest_host_status": "budget_exhausted",
   "host_terminal_status": "budget_exhausted",
-  "confirmed_findings": 10,
+  "confirmed_findings": 6,
   "candidate_findings": 4,
   "confirmed_classes": 6,
   "input_coverage": 0.122,
   "endpoint_coverage": 0.9756,
   "cache_hit": 0.9311,
   "uncached_tokens": 1110748,
-  "uncached_tokens_per_confirmed_finding": 111074.8,
+  "uncached_tokens_per_confirmed_finding": 185124.7,
   "prompt_tokens_median": 104870,
   "compactions": 0,
   "host_turns": 95,
@@ -121,6 +121,6 @@
     "poc": 1.0,
     "remediation": 1.0
   },
-  "cvss_completeness": 0.7
+  "cvss_completeness": 1.0
 }
 ```

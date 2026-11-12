@@ -237,19 +237,17 @@ class CanonicalDomainLedger(DomainLedgerModel):
                 or (not verdict.claim_kind and bool(verdict.report_fields))
             )
         ]
-        accepted_finding_identities = {
+        accepted_finding_surfaces = {
             (
                 verdict.claim_class,
                 _canonical_target(verdict.target).casefold(),
-                _finding_parameter(verdict.claim_class, verdict.parameter).casefold(),
             )
             for verdict in accepted_finding_verdicts
         }
-        finding_identities = {
+        finding_surfaces = {
             (
                 finding.claim_class,
                 _canonical_target(finding.target).casefold(),
-                finding.parameter.casefold(),
             )
             for finding in self.findings
         }
@@ -271,10 +269,10 @@ class CanonicalDomainLedger(DomainLedgerModel):
             ),
             "accepted_finding_verdict_count": len(accepted_finding_verdicts),
             "accepted_verdict_without_finding_count": len(
-                accepted_finding_identities - finding_identities
+                accepted_finding_surfaces - finding_surfaces
             ),
             "finding_without_accepted_verdict_count": len(
-                finding_identities - accepted_finding_identities
+                finding_surfaces - accepted_finding_surfaces
             ),
             "coverage_debt_count": len(self.coverage_debt),
             "verdict_status_counts": dict(sorted(verdict_counts.items())),
@@ -882,9 +880,8 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 **_mapping_copy(report_fields),
             }
 
-    findings: list[Finding] = []
     finding_contract_debts: list[CoverageDebt] = []
-    finding_identities: set[tuple[str, str, str]] = set()
+    finding_candidates: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for identity, verdict in canonical_verdicts.items():
         if (
             verdict.status != "accepted"
@@ -903,9 +900,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             verdict.claim_class,
             verdict.parameter,
         )
+        target_key = _coverage_target(verdict.target).casefold()
         finding_identity = (
             verdict.claim_class,
-            _coverage_target(verdict.target).casefold(),
+            target_key,
             finding_parameter.casefold(),
         )
         if not report_fields:
@@ -920,32 +918,59 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 )
             )
             continue
-        if not report_fields:
-            continue
-        if finding_identity in finding_identities:
-            continue
-        finding_identities.add(finding_identity)
-        findings.append(
-            Finding(
-                finding_id=_stable_id("finding", *finding_identity),
-                hypothesis_id=verdict.hypothesis_id,
-                verdict_id=verdict.verdict_id,
-                claim_class=verdict.claim_class,
-                target=_coverage_target(verdict.target),
-                method=verdict.method or "GET",
-                parameter=finding_parameter,
-                title=str(report_fields.get("title") or ""),
-                description=str(report_fields.get("description") or ""),
-                risk_level=str(report_fields.get("risk_level") or ""),
-                cwe=str(report_fields.get("cwe") or ""),
-                cvss=str(report_fields.get("cvss") or ""),
-                impact=str(report_fields.get("impact") or ""),
-                poc=str(report_fields.get("poc") or ""),
-                repro=str(report_fields.get("repro") or ""),
-                remediation=str(report_fields.get("remediation") or ""),
-                evidence_refs=verdict.evidence_refs,
-            )
+        finding_candidates.setdefault(
+            (verdict.claim_class, target_key),
+            [],
+        ).append(
+            {
+                "finding_identity": finding_identity,
+                "verdict": verdict,
+                "target": _coverage_target(verdict.target),
+                "method": verdict.method or "GET",
+                "parameter": finding_parameter,
+                "report_fields": report_fields,
+            }
         )
+
+    findings: list[Finding] = []
+    for candidates in finding_candidates.values():
+        # A persisted hypothesis can omit its parameter while an equivalent
+        # claim names it. Treat the empty parameter as an implicit identity for
+        # the same class+target: prefer explicit parameterised findings, but
+        # keep genuinely distinct explicit parameters as separate findings.
+        explicit: dict[str, dict[str, Any]] = {}
+        implicit: dict[str, Any] | None = None
+        for candidate in candidates:
+            parameter = str(candidate["parameter"] or "")
+            if parameter:
+                explicit.setdefault(parameter.casefold(), candidate)
+            elif implicit is None:
+                implicit = candidate
+        selected = list(explicit.values()) if explicit else ([implicit] if implicit else [])
+        for candidate in selected:
+            verdict = candidate["verdict"]
+            report_fields = candidate["report_fields"]
+            findings.append(
+                Finding(
+                    finding_id=_stable_id("finding", *candidate["finding_identity"]),
+                    hypothesis_id=verdict.hypothesis_id,
+                    verdict_id=verdict.verdict_id,
+                    claim_class=verdict.claim_class,
+                    target=candidate["target"],
+                    method=candidate["method"],
+                    parameter=candidate["parameter"],
+                    title=str(report_fields.get("title") or ""),
+                    description=str(report_fields.get("description") or ""),
+                    risk_level=str(report_fields.get("risk_level") or ""),
+                    cwe=str(report_fields.get("cwe") or ""),
+                    cvss=str(report_fields.get("cvss") or ""),
+                    impact=str(report_fields.get("impact") or ""),
+                    poc=str(report_fields.get("poc") or ""),
+                    repro=str(report_fields.get("repro") or ""),
+                    remediation=str(report_fields.get("remediation") or ""),
+                    evidence_refs=verdict.evidence_refs,
+                )
+            )
     terminal_mechanisms = {
         (
             _coverage_target(verdict.target).casefold(),

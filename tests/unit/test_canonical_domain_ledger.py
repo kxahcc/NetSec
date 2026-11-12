@@ -322,6 +322,39 @@ def test_duplicate_not_attempted_obligation_cannot_override_accepted_verdict() -
     assert len(ledger.findings) == 1
 
 
+def test_implicit_and_parameterised_findings_coalesce_to_one_truth() -> None:
+    state = _state()
+    state.obligations["obligation:hypothesis:sqli-implicit"] = {
+        "id": "obligation:hypothesis:sqli-implicit",
+        "source_hypothesis_id": "hyp-sqli-implicit",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": state.target,
+        "method": "GET",
+        "parameter": "",
+        "status": "accepted",
+        "evidence_refs": ["ev-proof"],
+        "decided_by": "evidence_judge",
+        "reason": "The same SQL injection was reported without repeating the parameter.",
+        "report_fields": {
+            "title": "SQL injection without parameter metadata",
+            "description": "The id parameter reaches SQL.",
+            "risk_level": "high",
+            "impact": "The backend database is readable.",
+            "poc": "GET /item?id=payload",
+            "remediation": "Use a parameterized query.",
+        },
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+    summary = ledger.summary()
+
+    assert len(ledger.findings) == 1
+    assert ledger.findings[0].parameter == "id"
+    assert summary["accepted_verdict_without_finding_count"] == 0
+    assert summary["finding_without_accepted_verdict_count"] == 0
+
+
 def test_accepted_observation_is_not_a_finding_even_with_report_fields() -> None:
     state = HostTargetLoopState(
         engagement_id="eng",
