@@ -913,7 +913,6 @@ class HostTargetLoopRunner:
                 )
                 > 0
             )
-        update.transcript.extend(_tool_transcript_messages(results))
         target_unreachable = _record_target_reachability_outcomes(update, results)
         for result in results:
             _merge_subagent_result(update, result)
@@ -928,6 +927,22 @@ class HostTargetLoopRunner:
                 _merge_observed_surface(update, result)
                 _merge_exercised_input_coverage(update, result)
             _merge_successful_login_coverage(update, result)
+        # Compose the model-facing preview from typed facts, so the model does
+        # not need a second resource_read just to rediscover the effect of the
+        # request it just made.
+        _record_typed_evidence_facts(update, results)
+        _record_evidence_opportunities(update, results)
+        transcript_results = tuple(
+            {
+                **dict(result),
+                "typed_evidence_facts": _typed_evidence_fact_preview(
+                    update,
+                    result,
+                ),
+            }
+            for result in results
+        )
+        update.transcript.extend(_tool_transcript_messages(transcript_results))
         update.recent_results = [
             _compact_durable_tool_result(result)
             for result in update.recent_results[-_MAX_RECENT_RESULTS:]
@@ -1047,8 +1062,6 @@ class HostTargetLoopRunner:
                         )
                     ):
                         record["agent_read"] = True
-        _record_typed_evidence_facts(update, results)
-        _record_evidence_opportunities(update, results)
         # Tool output is evidence, not a vulnerability verdict. The promoter may
         # turn a strong typed fact into a ready-for-claim candidate so a valid
         # execution cannot vanish when the model forgets to register it. It does
@@ -1422,6 +1435,7 @@ class HostTargetLoopRunner:
             or "submit_claims requires at least one claim" in str(error)
             or "submit_claims_without_open_obligations" in str(error)
             or "terminal_obligation_cannot_be_resubmitted" in str(error)
+            or "ready_obligation_action_stalled" in str(error)
             or (
                 "record_state_no_progress" in str(error)
                 and not keep_tools_for_open_proof
@@ -3889,6 +3903,34 @@ def _record_evidence_opportunities(
             )
             jobs.append(("file_upload", "upload_readback", fact))
 
+        sensitive_surface = _sensitive_surface_exposure(
+            url=str(
+                arguments.get("url")
+                or arguments.get("target")
+                or arguments.get("endpoint")
+                or ""
+            ),
+            method=str(arguments.get("method") or "GET").strip().upper(),
+            summary=tool_result_summary(result, limit=6_000),
+            payload=payload,
+        )
+        if sensitive_surface:
+            claim_class, signal, observation = sensitive_surface
+            fact_kinds.add(signal)
+            jobs.append(
+                (
+                    claim_class,
+                    signal,
+                    {
+                        "target": arguments.get("url")
+                        or arguments.get("target")
+                        or arguments.get("endpoint")
+                        or "",
+                        "summary": observation,
+                    },
+                )
+            )
+
         for class_name, fact_kind, fact in jobs:
             excluded_classes = {
                 canonical_class_name(item)
@@ -4675,6 +4717,13 @@ def _contract_repair_correction(error: str) -> str:
             "lane rather than a single generic response; credential claims require an established target session. Continue the lane "
             "instead of submitting a claim built only from a generic response."
         )
+    if error.startswith("ready_obligation_action_stalled:"):
+        return (
+            "A Judge-ready claim exists and the same target action was repeated without "
+            "new proof progress. Do not repeat that action. Submit the ready claim from its "
+            "existing evidence, or choose a materially different tool action that closes an "
+            "unresolved semantic mechanism."
+        )
     if error.startswith("claim_requires_known_obligation:"):
         return (
             "Use an exact obligation_id from the current obligations ledger, or if "
@@ -5095,6 +5144,47 @@ def apply_host_subagent_message(
     return update
 
 
+def _typed_evidence_fact_preview(
+    state: HostTargetLoopState,
+    result: Mapping[str, Any],
+    *,
+    limit: int = 4,
+) -> list[dict[str, Any]]:
+    """Return the current result's durable typed facts in model-facing form."""
+
+    refs = set(_string_values(result.get("evidence_refs") or result.get("evidence_ref")))
+    if not refs:
+        return []
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for fact in reversed(state.evidence_facts):
+        if not isinstance(fact, Mapping) or not refs.intersection(
+            _string_values(fact.get("evidence_refs"))
+        ):
+            continue
+        kind = str(fact.get("kind") or "")
+        target = str(fact.get("target") or "")
+        summary = _bounded_text(
+            redact_secrets(fact.get("summary") or ""),
+            limit=320,
+        )
+        identity = (kind, target, summary)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        rows.append(
+            {
+                "kind": kind,
+                "target": target,
+                "summary": summary,
+                "evidence_refs": _string_values(fact.get("evidence_refs"))[:4],
+            }
+        )
+        if len(rows) >= limit:
+            break
+    return rows
+
+
 def _tool_transcript_message(
     result: Mapping[str, Any],
     *,
@@ -5139,6 +5229,15 @@ def _tool_transcript_message(
             # default.  Their full artifacts remain available for focused reads.
             "summary": summary,
             **({"output": model_output} if model_output else {}),
+            **(
+                {
+                    "typed_evidence_facts": list(
+                        result.get("typed_evidence_facts") or ()
+                    )
+                }
+                if result.get("typed_evidence_facts")
+                else {}
+            ),
             **(
                 {"output_truncated": True}
                 if model_output.endswith(" ...[truncated]")
@@ -9612,6 +9711,40 @@ def validate_agent_decision_turn(
         and ready_obligations
         and not bool(update.budget.get("claim_repair_active"))
     ):
+        raw_calls = list(turn.get("tool_calls") or ())
+        action_keys = [
+            host_tool_reuse_key(
+                str(call.get("tool_id") or call.get("name") or ""),
+                call.get("arguments")
+                or call.get("parameters")
+                or call.get("input")
+                or {},
+            )
+            for call in raw_calls
+            if isinstance(call, Mapping)
+        ]
+        action_signature = hashlib.sha256(
+            "|".join(action_keys).encode("utf-8")
+        ).hexdigest()
+        repeated = (
+            str(state.budget.get("ready_obligation_action_signature") or "")
+            == action_signature
+        )
+        consecutive = (
+            _non_negative_int(
+                state.budget.get("ready_obligation_action_stall_count")
+            )
+            + 1
+            if repeated
+            else 1
+        )
+        if consecutive >= 2:
+            raise ValueError(
+                "ready_obligation_action_stalled:"
+                + ",".join(ready_obligations[:8])
+            )
+        update.budget["ready_obligation_action_signature"] = action_signature
+        update.budget["ready_obligation_action_stall_count"] = consecutive
         # A ready claim is a checkpoint, not a lock on unrelated coverage.  The
         # model may finish a second discovered surface before submitting both
         # claims.  Record that choice so audit/readings can distinguish a
@@ -9623,6 +9756,9 @@ def validate_agent_decision_turn(
                 "reason": "model_continued_other_verified_coverage",
             }
         )
+    else:
+        update.budget.pop("ready_obligation_action_signature", None)
+        update.budget.pop("ready_obligation_action_stall_count", None)
     _bound_hypotheses(update)
     update.memory = _trim_memory_rows(update.memory)
     update.subagent_messages = update.subagent_messages[-_MAX_SUBAGENT_MESSAGES:]
@@ -9792,6 +9928,7 @@ def validate_agent_decision_turn(
         }
         claims_by_semantic: dict[tuple[str, str, str, str], str] = {}
         deduped_claims: list[dict[str, Any]] = []
+        contract_deferred_claims: list[dict[str, str]] = []
         cooldown_until_turn = _non_negative_int(
             update.budget.get("claim_lane_cooldown_until_turn")
         )
@@ -9993,10 +10130,34 @@ def validate_agent_decision_turn(
                 contract=obligation,
             )
             if missing_lane_evidence:
-                raise ValueError(
-                    "claim_lane_evidence_missing:"
-                    f"{obligation_id}:{missing_lane_evidence}"
+                # One under-proven claim must not discard independently valid
+                # claims in the same model batch. R94 paired a valid CSRF claim
+                # with a stored-XSS claim whose browser evidence had not been
+                # recorded yet; the single raised contract error discarded both.
+                # Keep the under-proven obligation open and cool it down, while
+                # allowing the rest of the batch to reach the independent Judge.
+                deferred_claim = {
+                    "obligation_id": obligation_id,
+                    "reason": missing_lane_evidence,
+                }
+                contract_deferred_claims.append(deferred_claim)
+                update.obligations[obligation_id] = {
+                    **obligation,
+                    "status": "testing",
+                    "ready_for_claim": False,
+                    "claim_contract_gap": missing_lane_evidence,
+                    "claim_repair_deferred_at_turn": update.turn_index,
+                    "claim_repair_deferred_reason": missing_lane_evidence,
+                }
+                update.memory.append(
+                    {
+                        "kind": "claim_deferred_for_missing_proof_lane",
+                        "obligation_id": obligation_id,
+                        "reason": missing_lane_evidence,
+                        "turn_index": update.turn_index,
+                    }
                 )
+                continue
             report_fields = _normalize_report_fields(
                 claim.get("report_fields") or claim.get("report")
             )
@@ -10077,6 +10238,59 @@ def validate_agent_decision_turn(
                         + 1
                     )
             deduped_claims.append(claim)
+        if contract_deferred_claims:
+            deferred_ids = [
+                row["obligation_id"] for row in contract_deferred_claims
+            ]
+            update.budget["claim_repair_deferred_obligation_ids"] = list(
+                dict.fromkeys(
+                    (
+                        *_string_values(
+                            update.budget.get(
+                                "claim_repair_deferred_obligation_ids"
+                            )
+                        ),
+                        *deferred_ids,
+                    )
+                )
+            )
+            update.budget["claim_lane_cooldown_until_turn"] = max(
+                _non_negative_int(
+                    update.budget.get("claim_lane_cooldown_until_turn")
+                ),
+                update.turn_index + 2,
+            )
+            update.budget["claim_lane_deferred_reason"] = (
+                "claim_lane_evidence_missing"
+            )
+            update.transcript.append(
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "kind": "claim_batch_partitioned",
+                            "deferred_claims": contract_deferred_claims,
+                            "submitted_claim_count": len(deduped_claims),
+                            "instruction": (
+                                "Only claims missing their typed proof lane were "
+                                "deferred. Do not resubmit them from the same evidence; "
+                                "continue their target proof lanes. Valid claims in this "
+                                "batch proceed to the independent Judge."
+                            ),
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
+        if not deduped_claims and contract_deferred_claims:
+            raise ValueError(
+                "claim_lane_evidence_missing:"
+                + " ; ".join(
+                    f"{row['obligation_id']}:{row['reason']}"
+                    for row in contract_deferred_claims
+                )
+            )
         if not deduped_claims and cooldown_claim_ids:
             cooldown_gap_message = {
                 "kind": "claim_lane_cooldown",

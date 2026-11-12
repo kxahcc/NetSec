@@ -1819,6 +1819,78 @@ def test_csrf_claim_requires_the_transaction_lane_evidence() -> None:
     assert updated.claim_submissions[0]["obligation_id"] == "obligation:csrf"
 
 
+def test_one_under_proven_claim_does_not_discard_valid_claims_in_the_batch() -> None:
+    target = "http://target.test/password"
+    report_fields = {
+        "title": "Claim",
+        "risk_level": "medium",
+        "description": "A target-bound security effect was proven.",
+        "impact": "The tested effect changes target state.",
+        "poc": "Send the recorded request.",
+        "remediation": "Apply the appropriate control.",
+    }
+    state = _state(
+        obligations={
+            "obligation:csrf": {
+                "id": "obligation:csrf",
+                "claim_class": "csrf",
+                "claim_kind": "finding",
+                "target": target,
+                "method": "POST",
+                "status": "ready_for_claim",
+            },
+            "obligation:stored-xss": {
+                "id": "obligation:stored-xss",
+                "claim_class": "xss",
+                "claim_kind": "finding",
+                "target": "http://target.test/guestbook",
+                "method": "POST",
+                "status": "ready_for_claim",
+            },
+        },
+        evidence_facts=[
+            {
+                "kind": "csrf_state_change",
+                "target": target,
+                "evidence_refs": ["ev-csrf"],
+            }
+        ],
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:csrf",
+                    "evidence_refs": ["ev-csrf"],
+                    "report_fields": report_fields,
+                },
+                {
+                    "obligation_id": "obligation:stored-xss",
+                    "evidence_refs": ["ev-reflection-only"],
+                    "report_fields": report_fields,
+                },
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert [row["obligation_id"] for row in updated.claim_submissions] == [
+        "obligation:csrf"
+    ]
+    assert updated.obligations["obligation:stored-xss"]["status"] == "testing"
+    assert updated.budget["claim_repair_deferred_obligation_ids"] == [
+        "obligation:stored-xss"
+    ]
+    assert any(
+        '"kind": "claim_batch_partitioned"'
+        in str(message.get("content") or "")
+        for message in updated.transcript
+    )
+
+
 def test_xss_claim_requires_browser_execution_not_reflection() -> None:
     state = _state(
         obligations={
@@ -2533,6 +2605,14 @@ def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
             "payload": {"content": f"MARKER-{index}-" + ("x" * 20_000)},
             "request_arguments": {},
             "evidence_refs": [f"ev-{index}"],
+            "typed_evidence_facts": [
+                {
+                    "kind": "file_readback",
+                    "target": f"http://target.test/{index}",
+                    "summary": f"MARKER-{index}",
+                    "evidence_refs": [f"ev-{index}"],
+                }
+            ],
         }
         for index in range(8)
     )
@@ -2547,6 +2627,7 @@ def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
         parsed = json.loads(message["content"])
         assert f"MARKER-{index}-" in parsed["output"]
         assert parsed["evidence_refs"] == [f"ev-{index}"]
+        assert parsed["typed_evidence_facts"][0]["kind"] == "file_readback"
 
 
 def test_host_loop_is_one_target_session_not_a_stage_pipeline() -> None:
@@ -2948,6 +3029,8 @@ def test_ready_for_claim_does_not_block_other_coverage_during_proof() -> None:
     assert updated.obligations["obligation:ready"]["status"] == "ready_for_claim"
     assert updated.pending_tool_calls[0]["tool_id"] == "curl_http_probe"
     assert updated.memory[-1]["kind"] == "claim_ready_continued"
+    with pytest.raises(ValueError, match="ready_obligation_action_stalled"):
+        validate_agent_decision_turn(updated, turn)
 
 
 def test_ready_for_claim_requires_bound_evidence() -> None:
@@ -3347,10 +3430,9 @@ def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:
     rejection = json.loads(updated.transcript[-1]["content"])
     assert rejection["kind"] == "finish_rejected"
     assert rejection["reason"] == "class_or_applicability_coverage_open"
-    assert rejection["remaining_coverage_requirements"][0]["class"] == "open_redirect"
     assert {
         row["class"] for row in rejection["remaining_coverage_requirements"]
-    } == {"open_redirect"}
+    }.issuperset({"open_redirect", "ssrf"})
     assert rejection["unreviewed_applicability_units"] == []
 
 
@@ -3783,7 +3865,7 @@ def test_an_unknown_class_enters_proof_work_only_when_the_model_hypothesises_it(
     )
 
 
-def test_surface_hints_do_not_create_a_fixed_class_completion_matrix() -> None:
+def test_surface_hints_create_review_debt_without_a_fixed_class_matrix() -> None:
     unit = {
         "endpoint": "http://target.test/item",
         "method": "GET",
@@ -3799,10 +3881,16 @@ def test_surface_hints_do_not_create_a_fixed_class_completion_matrix() -> None:
         },
     )
 
-    # Surface semantics are exploration hints, never completion debt. The
-    # unreviewed input is the only gate until the model authors actual work.
+    # The observed `id` shape creates one concrete SQLi review question for this
+    # input. The model can test it or narrow it with evidence; this is not a full
+    # vulnerability-class product over every discovered input.
     unresolved = unresolved_coverage_requirements(state)
-    assert unresolved == []
+    assert len(unresolved) == 1
+    assert unresolved[0]["class"] == "sqli"
+    assert unresolved[0]["unit"]["name"] == "id"
+    assert unresolved[0]["basis"] == (
+        "surface_semantics_requires_review_or_justified_narrowing"
+    )
     assert [
         (row["endpoint"], row["method"], row["location"], row["name"])
         for row in unreviewed_applicability_units(state)
@@ -4318,7 +4406,7 @@ def test_judged_class_and_justified_narrowing_close_coverage_requirements() -> N
                 "location": unit["location"],
                 "name": unit["name"],
                 "classes": ["sqli"],
-                "narrowed": ["ssti"],
+                "narrowed": ["ssti", "ssrf"],
                 "basis": ["ev-static-response"],
                 "reason": "The observed response is static and evaluates no template expression.",
                 "decided_by": "model",

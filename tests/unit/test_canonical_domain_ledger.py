@@ -134,9 +134,7 @@ def _state() -> HostTargetLoopState:
                 }
             ],
             "unreviewed_units": [],
-            "unvisited_endpoints": [
-                {"endpoint": f"{target}/next", "method": "GET"}
-            ],
+            "unvisited_endpoints": [{"endpoint": f"{target}/next", "method": "GET"}],
         },
     )
 
@@ -166,12 +164,10 @@ def test_unknown_mechanisms_are_preserved_without_a_fixed_class_matrix() -> None
         for row in ledger.mechanism_hypotheses
     )
     assert any(
-        row.mechanism_class == "novel_state_corruption"
-        for row in ledger.coverage_debt
+        row.mechanism_class == "novel_state_corruption" for row in ledger.coverage_debt
     )
     assert not any(
-        row.mechanism_class in {"ssti", "open_redirect"}
-        for row in ledger.coverage_debt
+        row.mechanism_class in {"ssti", "open_redirect"} for row in ledger.coverage_debt
     )
 
 
@@ -207,15 +203,13 @@ def test_shared_mechanism_debt_is_one_group_and_retains_every_unit() -> None:
     debts = [
         row
         for row in ledger.coverage_debt
-        if row.kind == "mechanism"
-        and row.mechanism_class == "novel_state_corruption"
+        if row.kind == "mechanism" and row.mechanism_class == "novel_state_corruption"
     ]
 
     assert len(debts) == 1
     assert debts[0].metadata["unit_count"] == 3
     assert {
-        (unit["location"], unit["name"])
-        for unit in debts[0].metadata["units"]
+        (unit["location"], unit["name"]) for unit in debts[0].metadata["units"]
     } == {
         ("query", "id"),
         ("query", "sort"),
@@ -274,9 +268,7 @@ def test_terminal_hypothesis_cannot_leave_surface_or_endpoint_debt_behind() -> N
             "name": "id",
         }
     ]
-    state.coverage_gaps["unvisited_endpoints"] = [
-        {"endpoint": target, "method": "GET"}
-    ]
+    state.coverage_gaps["unvisited_endpoints"] = [{"endpoint": target, "method": "GET"}]
 
     ledger = build_canonical_domain_ledger(state)
 
@@ -288,6 +280,8 @@ def test_terminal_hypothesis_cannot_leave_surface_or_endpoint_debt_behind() -> N
         row.kind == "endpoint_visit" and row.target == target
         for row in ledger.coverage_debt
     )
+
+
 def test_accepted_finding_without_report_fields_is_explicit_debt() -> None:
     state = _state()
     obligation = state.obligations["obligation:hypothesis:hyp-sqli"]
@@ -314,9 +308,7 @@ def test_duplicate_not_attempted_obligation_cannot_override_accepted_verdict() -
     }
 
     ledger = build_canonical_domain_ledger(state)
-    verdict = next(
-        row for row in ledger.verdicts if row.hypothesis_id == "hyp-sqli"
-    )
+    verdict = next(row for row in ledger.verdicts if row.hypothesis_id == "hyp-sqli")
 
     assert verdict.status == "accepted"
     assert len(ledger.findings) == 1
@@ -607,4 +599,51 @@ def test_input_surface_review_status_is_derived_from_typed_receipts() -> None:
     assert not any(
         debt.kind == "mechanism" and debt.mechanism_class == "auth"
         for debt in ledger.coverage_debt
+    )
+
+
+def test_surface_semantics_are_debt_until_the_model_narrows_them() -> None:
+    unit = {
+        "endpoint": "http://target.test/fetch",
+        "method": "POST",
+        "location": "body_form",
+        "name": "url",
+        "declared_type": "text",
+    }
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        input_points=[unit],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    mechanisms = {
+        debt.mechanism_class
+        for debt in ledger.coverage_debt
+        if debt.kind == "mechanism"
+    }
+
+    assert {"open_redirect", "ssrf"}.issubset(mechanisms)
+    assert all(
+        "surface_semantics" in debt.metadata.get("origins", ())
+        for debt in ledger.coverage_debt
+        if debt.kind == "mechanism"
+    )
+
+    state.applicability_records = [
+        {
+            **unit,
+            "classes": [],
+            "narrowed": ["open_redirect", "ssrf"],
+            "basis": ["observed URL field", "ev-fetch-control"],
+            "reason": "The field rejects non-relative URLs in the observed control.",
+            "decided_by": "model",
+        }
+    ]
+    narrowed = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "mechanism" and debt.mechanism_class in {"open_redirect", "ssrf"}
+        for debt in narrowed.coverage_debt
     )

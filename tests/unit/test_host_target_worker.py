@@ -57,6 +57,44 @@ def test_text_protocol_tool_calls_become_executable_actions() -> None:
     assert decision["tool_calls"][0]["call_id"].startswith("host-call-")
 
 
+def test_explicit_control_json_beats_a_stale_native_tool_call() -> None:
+    result = SimpleNamespace(
+        message={
+            "role": "assistant",
+            "content": json.dumps(
+                {
+                    "decision": "submit_claims",
+                    "reason": "The upload claim is ready.",
+                    "claim_submissions": [
+                        {
+                            "obligation_id": "obligation:upload",
+                            "evidence_refs": ["ev-upload"],
+                        }
+                    ],
+                }
+            ),
+        },
+        tool_calls=(
+            {
+                "id": "stale-call",
+                "function": {
+                    "name": "http_state_change_workflow",
+                    "arguments": json.dumps(
+                        {"url": "http://target.test/upload"}
+                    ),
+                },
+            },
+        ),
+        usage={"prompt_tokens": 10},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "submit_claims"
+    assert decision["claim_submissions"][0]["obligation_id"] == "obligation:upload"
+    assert "tool_calls" not in decision
+
+
 def test_text_protocol_function_call_alias_is_executable() -> None:
     result = SimpleNamespace(
         message={
@@ -727,18 +765,18 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 
 def test_host_transcript_budget_tracks_the_configured_provider_window() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 85_964
-    assert host_target_worker._host_transcript_token_limit(450_000) == 396_000
-    assert host_target_worker._host_transcript_token_limit(900_000) == 792_000
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 880_000
+    assert host_target_worker._host_transcript_token_limit(117_964) == 32_000
+    assert host_target_worker._host_transcript_token_limit(450_000) == 56_250
+    assert host_target_worker._host_transcript_token_limit(900_000) == 96_000
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 96_000
     assert host_target_worker._host_transcript_token_limit(None) == 128_000
     assert (
         host_target_worker._effective_host_transcript_limit(900_000, 32_000)
-        == 792_000
+        == 96_000
     )
     assert (
         host_target_worker._effective_host_transcript_limit(450_000, 850_000)
-        == 396_000
+        == 56_250
     )
     assert (
         host_target_worker._effective_host_transcript_limit(None, 500_000)

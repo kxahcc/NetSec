@@ -5,7 +5,7 @@
   "report_id": "reportdoc_cd37e6afddb08908238e:r1",
   "generated_at": "2026-11-12T12:12:16.671252Z",
   "overall": "FAIL",
-  "score": 0.75,
+  "score": 0.7283,
   "dimensions": [
     {
       "id": "A",
@@ -357,11 +357,11 @@
       "id": "H07",
       "dimension": "H",
       "title": "模型声明风险相关输入处置率",
-      "actual": 1.0,
+      "actual": 0.353,
       "target": 0.95,
-      "status": "PASS",
+      "status": "FAIL",
       "blocking": true,
-      "diagnosis": ""
+      "diagnosis": "模型保留为风险相关的输入/类别尚未全部获得终态或带依据的收窄； unresolved=11"
     },
     {
       "id": "H04",
@@ -517,7 +517,7 @@
       "id": "K01",
       "dimension": "K",
       "title": "report API latency",
-      "actual": 69.0,
+      "actual": 65.0,
       "target": "<=3000.0",
       "status": "PASS",
       "blocking": false,
@@ -527,7 +527,7 @@
       "id": "K02",
       "dimension": "K",
       "title": "events API latency",
-      "actual": 1496.0,
+      "actual": 1732.0,
       "target": "<=5000.0",
       "status": "PASS",
       "blocking": false,
@@ -537,7 +537,7 @@
       "id": "K03",
       "dimension": "K",
       "title": "runtime API latency",
-      "actual": 258.0,
+      "actual": 322.0,
       "target": "<=3000.0",
       "status": "PASS",
       "blocking": false,
@@ -595,6 +595,7 @@
     "A01",
     "C02",
     "C03",
+    "H07",
     "H04",
     "H05",
     "H06",

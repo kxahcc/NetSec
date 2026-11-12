@@ -25,6 +25,9 @@ from netsec_v2_contracts.class_names import canonical_class_name
 from netsec_v2_contracts.input_semantics import context_only_input_reason
 from pydantic import BaseModel, ConfigDict, Field
 
+from .host_coverage_contract import infer_mechanism_requirements
+
+
 
 DOMAIN_LEDGER_SCHEMA_VERSION = "netsec.domain_ledger/1"
 _EVIDENCE_REFERENCE_PATTERN = re.compile(
@@ -1271,6 +1274,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     "units": [],
                     "basis": [],
                     "evidence_shape": [],
+                    "origins": {"model_applicability"},
                 },
             )
             group["surface_fact_ids"].append(surface_id)
@@ -1286,6 +1290,95 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             group["evidence_shape"].append(
                 str(record.get("evidence_shape") or "")
             )
+
+    # Turn transport/sink semantics into review debt for the model to prove,
+    # refute or explicitly narrow. These are generic surface facts, not a fixed
+    # target matrix: one narrow disposition removes the item without a payload.
+    for hint in infer_mechanism_requirements(
+        getattr(state, "input_points", ()) or ()
+    ):
+        unit = hint.get("unit") if isinstance(hint.get("unit"), Mapping) else {}
+        key = _input_surface_key(unit)
+        mechanism_class = canonical_class_name(hint.get("class"))
+        if not all(key) or not mechanism_class:
+            continue
+        mechanism_candidate_count += 1
+        if (
+            key[0].casefold(),
+            mechanism_class,
+            key[3].casefold(),
+        ) in terminal_mechanisms:
+            resolved_mechanism_candidate_count += 1
+            continue
+        accepted_refs = accepted_surface_evidence.get(
+            (key[0].casefold(), key[1], mechanism_class),
+            set(),
+        )
+        record = applicability_by_key.get(key, {})
+        basis = set(_strings(record.get("basis")))
+        if _evidence_aliases(basis).intersection(
+            _evidence_aliases(accepted_refs)
+        ):
+            resolved_mechanism_candidate_count += 1
+            continue
+        narrowed = {
+            canonical_class_name(item)
+            for item in _strings(
+                record.get("narrowed") or record.get("narrowed_classes")
+            )
+            if canonical_class_name(item)
+        }
+        if (
+            mechanism_class in narrowed
+            and str(record.get("reason") or "").strip()
+            and basis
+        ):
+            resolved_mechanism_candidate_count += 1
+            continue
+        if (
+            mechanism_class == "auth"
+            and str(record.get("decided_by") or "").strip().lower()
+            == "tool_effect"
+            and "successful_session_aware_form_login" in basis
+        ):
+            resolved_mechanism_candidate_count += 1
+            continue
+        group_key = (key[0].casefold(), key[1], mechanism_class)
+        group = mechanism_groups.setdefault(
+            group_key,
+            {
+                "target": key[0],
+                "method": key[1],
+                "mechanism_class": mechanism_class,
+                "surface_fact_ids": [],
+                "units": [],
+                "basis": [],
+                "evidence_shape": [],
+                "origins": set(),
+            },
+        )
+        group.setdefault("origins", set()).add("surface_semantics")
+        group["surface_fact_ids"].append(
+            (surface_ids_by_key.get(key) or [""])[0]
+        )
+        group["units"].append(
+            {
+                "endpoint": key[0],
+                "method": key[1],
+                "location": key[2],
+                "name": key[3],
+            }
+        )
+        group["basis"].extend(
+            dict.fromkeys(
+                (
+                    "surface_semantics",
+                    str(hint.get("why") or ""),
+                    *sorted(basis),
+                )
+            )
+        )
+        group["evidence_shape"].append(str(hint.get("evidence_shape") or ""))
 
     for group in mechanism_groups.values():
         units = list(
@@ -1310,7 +1403,11 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     "",
                 ),
                 mechanism_class=group["mechanism_class"],
-                reason="model_applicability_requires_verdict_or_narrowing",
+                reason=(
+                    "surface_semantics_requires_review_or_justified_narrowing"
+                    if group.get("origins") == {"surface_semantics"}
+                    else "model_applicability_requires_verdict_or_narrowing"
+                ),
                 metadata={
                     "units": units,
                     "unit_count": len(units),
@@ -1322,6 +1419,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                             item for item in group["evidence_shape"] if item
                         )
                     ),
+                    "origins": sorted(group.get("origins") or ()),
                 },
             )
         )

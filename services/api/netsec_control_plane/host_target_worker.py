@@ -1513,7 +1513,14 @@ def _session_turn_limit(
 
 
 def _host_transcript_token_limit(context_budget: Any) -> int:
-    """Derive the Host history watermark from the provider's real window."""
+    """Derive an efficient working-set watermark below the provider maximum.
+
+    Provider capacity is a safety ceiling, not a desirable execution budget.
+    R94 kept a 792K-token transcript watermark for a 900K model and therefore
+    never compacted during a 95-turn run; 566K characters of stale transcript
+    dominated every prompt. Keep the append-only window bounded so typed state
+    remains the primary memory and recent transcript remains a bounded delta.
+    """
 
     budget = _non_negative_int(context_budget)
     if budget <= 0:
@@ -1521,14 +1528,17 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         # only a safe fallback for old checkpoints.
         return 128_000
     # Reserve headroom for the system/scope prefix, resident tool schemas, the
-    # dynamic state tail, output tokens and provider safety margin. The rest is
-    # the append-only transcript budget. For the current 900K DS profile this
-    # yields 792K, so ordinary 80-100 turn sessions do not compact at 32K/54K.
+    # dynamic state tail, output tokens and provider safety margin. Then cap the
+    # append-only transcript independently: the typed workboard already carries
+    # durable target, hypothesis, evidence and debt facts, so allowing hundreds
+    # of historical messages is pure context and cache cost.
     reserve = min(
         max(32_000, int(budget * 0.12)),
         max(8_000, budget // 3),
     )
-    return max(8_000, budget - reserve)
+    provider_limit = max(8_000, budget - reserve)
+    working_set_limit = min(96_000, max(32_000, budget // 8))
+    return max(8_000, min(provider_limit, working_set_limit))
 
 
 def _effective_host_transcript_limit(
@@ -1715,6 +1725,21 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
         legacy_call = message.get("function_call")
         if isinstance(legacy_call, Mapping) and legacy_call:
             tool_calls = (dict(legacy_call),)
+    if tool_calls and content:
+        # Some OpenAI-compatible providers return a valid typed control decision
+        # in content together with a stale native target call from the previous
+        # turn. The control decision is explicit model intent; allowing the stale
+        # call to win repeats a destructive action instead of submitting the
+        # claim or settlement record the model just authored.
+        content_decision = _parse_json_value(content)
+        if (
+            isinstance(content_decision, Mapping)
+            and str(content_decision.get("decision") or "").strip()
+            in {"submit_claims", "record_state", "finish", "request_gate"}
+        ):
+            decision = dict(content_decision)
+            decision["usage"] = dict(getattr(result, "usage", {}) or {})
+            return decision
     if tool_calls:
         control_names = {"submit_claims", "record_state", "finish", "request_gate"}
         typed_updates: dict[str, list[Any]] = {}

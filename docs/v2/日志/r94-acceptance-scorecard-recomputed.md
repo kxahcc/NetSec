@@ -3,7 +3,7 @@
 - Profile: `dvwa`
 - Report: `reportdoc_cd37e6afddb08908238e:r1`
 - Overall: **FAIL**
-- Score: `0.75`
+- Score: `0.7283`
 - Generated: `2026-11-12T12:12:16.671252Z`
 
 ## 维度
@@ -53,7 +53,7 @@
 | H01 | H | 原始输入 payload 执行覆盖率 | 0.122 | 0.85 | WARN | 发现过但未直接喂值的输入仍存在（非阻断；风险相关性由 H07 判定） |
 | H02 | H | 端点覆盖率 | 0.976 | 0.85 | PASS |  |
 | H03 | H | 未判读输入单元 | 0 | 0 | PASS |  |
-| H07 | H | 模型声明风险相关输入处置率 | 1.0 | 0.95 | PASS |  |
+| H07 | H | 模型声明风险相关输入处置率 | 0.353 | 0.95 | FAIL | 模型保留为风险相关的输入/类别尚未全部获得终态或带依据的收窄； unresolved=11 |
 | H04 | H | 未访问攻击面端点 | 1 | 0 | FAIL | 存在已发现但未访问的同源端点 |
 | H05 | H | confirmed finding 数 | 6.0 | 21 | FAIL | 业务结果数量未达到 profile 目标 |
 | H06 | H | confirmed 漏洞类别数 | 6.0 | 8 | FAIL | 覆盖面集中在少数类别 |
@@ -69,9 +69,9 @@
 | J06 | J | Host model calls | 94.0 | <=45.0 | FAIL | 模型调用成本偏高 |
 | J07 | J | 重复工具调用比例 | 0.033 | <=0.1 | PASS |  |
 | J09 | J | Host 周期维护后的 RSS 增量 | 49680384.0 | <=268435456 | PASS |  |
-| K01 | K | report API latency | 69.0 | <=3000.0 | PASS |  |
-| K02 | K | events API latency | 1496.0 | <=5000.0 | PASS |  |
-| K03 | K | runtime API latency | 258.0 | <=3000.0 | PASS |  |
+| K01 | K | report API latency | 65.0 | <=3000.0 | PASS |  |
+| K02 | K | events API latency | 1732.0 | <=5000.0 | PASS |  |
+| K03 | K | runtime API latency | 322.0 | <=3000.0 | PASS |  |
 
 ## 核心读数
 
