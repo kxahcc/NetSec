@@ -534,6 +534,45 @@ def test_daemon_watchdog_releases_overdue_run_agent_lease() -> None:
     assert payload["metadata"]["watchdog_reclaimed"] is True
 
 
+def test_daemon_watchdog_keeps_a_lease_with_a_live_heartbeat() -> None:
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class _WatchdogClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime?lightweight=1")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "run-agent-live",
+                        "host_run_id": "host-run-live",
+                        "status": "running",
+                        "metadata": {"target_agent_task": True},
+                        "lease": {
+                            "lease_id": "lease-live",
+                            "status": "active",
+                            "heartbeat_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                    }
+                ]
+            }
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {}
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000")
+    )
+
+    daemon._release_overdue_run_agent(
+        _WatchdogClient(),
+        engagement_id="eng-watchdog-live",
+        run_id="host-run-live",
+    )
+
+    assert posts == []
+
+
 
 def test_contract_retry_plan_applies_to_structured_output_failures() -> None:
     from netsec_control_plane.agent_worker_runner import (

@@ -585,7 +585,7 @@ def run_host_target_session(
             ):
                 chat_arguments: dict[str, Any] = {
                     "messages": list(messages),
-                    "tools": list(prompt_tools),
+                    "tools": [dict(tool) for tool in prompt_tools],
                     "temperature": float(provider_meta.get("temperature") or 0.2),
                 }
                 context_mode = ""
@@ -603,13 +603,37 @@ def run_host_target_session(
                     "settlement",
                     "contract_repair_no_tools",
                 } or not prompt_tools
+                # JSON-only repair/settlement turns must not carry tool
+                # schemas. ``tool_choice=none`` alone was insufficient on
+                # DeepSeek: repair turns still generated long non-JSON content
+                # and repeatedly hit the output ceiling. Tool-free output is
+                # now literal, while prompt-prefix metrics record the actual
+                # tools sent.
+                actual_provider_tools = _provider_tools_for_mode(
+                    prompt_tools,
+                    tool_free_output=tool_free_output,
+                )
+                chat_arguments["tools"] = actual_provider_tools
+                prompt_diagnostics["actual_provider_tool_count"] = len(
+                    actual_provider_tools
+                )
+                prompt_diagnostics["actual_provider_tool_schema_chars"] = len(
+                    json.dumps(
+                        actual_provider_tools,
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                )
+                prompt_diagnostics["actual_provider_tools_disabled"] = bool(
+                    tool_free_output
+                )
                 # OpenAI-compatible providers may treat JSON mode and native
                 # tool selection as competing output modes. DeepSeek returned
                 # empty content repeatedly when both were requested together,
                 # which forced the repair lane even though tools were available.
                 # Native tools are authoritative while target execution is
-                # enabled. Settlement/no-tool repair use JSON-only output even
-                # though the schema stays in the request for a stable prefix.
+                # enabled. Settlement/no-tool repair use JSON-only output and
+                # intentionally remove the tool schemas from that one request.
                 chat_arguments["tool_choice"] = (
                     "none" if tool_free_output else "auto"
                 )
@@ -651,7 +675,10 @@ def run_host_target_session(
             duration_ms=round((time.perf_counter() - started) * 1000),
             purpose="agent_turn",
             status="completed",
-            metadata={"prompt_prefix": prompt_diagnostics},
+            metadata={
+                "prompt_prefix": prompt_diagnostics,
+                "provider_response": _provider_response_diagnostics(result),
+            },
         )
         decision = _decision_from_provider_result(result)
         decision["usage"] = usage
@@ -1489,9 +1516,12 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
 
     budget = _non_negative_int(context_budget)
     # A large provider window is not a reason to replay a 200K-token transcript
-    # on every turn. Keep durable assistant/tool deltas in a 16K-32K token band;
-    # typed facts and evidence pointers are authoritative across compaction.
-    return max(16_000, min(32_000, int(budget * 0.04))) if budget else 32_000
+    # on every turn. Keep the append-only window in a 24K-64K token band. The
+    # previous 32K ceiling compacted R92 eight times; every compaction rebuilt
+    # the provider prefix and outweighed the benefit of a smaller prompt. The
+    # compaction target remains deep (about 20% of the ceiling), while the
+    # larger ceiling reduces how often that reset occurs.
+    return max(24_000, min(64_000, int(budget * 0.06))) if budget else 48_000
 
 
 def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:
@@ -1579,12 +1609,89 @@ def _provider_message_text(content: Any) -> str:
     return str(content or "")
 
 
+def _provider_tools_for_mode(
+    tools: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+    *,
+    tool_free_output: bool,
+) -> list[dict[str, Any]]:
+    """Return the literal tool schema list sent to the provider."""
+
+    return [] if tool_free_output else [dict(tool) for tool in tools]
+
+
+def _provider_response_diagnostics(result: Any) -> dict[str, Any]:
+    """Record non-sensitive response shape for contract-failure diagnosis."""
+
+    message = getattr(result, "message", None)
+    message = dict(message) if isinstance(message, Mapping) else {}
+    raw = getattr(result, "raw", None)
+    raw = raw if isinstance(raw, Mapping) else {}
+    choices = raw.get("choices") if isinstance(raw.get("choices"), list) else []
+    choice = choices[0] if choices and isinstance(choices[0], Mapping) else {}
+    content = _provider_message_text(message.get("content", ""))
+    reasoning = _provider_message_text(message.get("reasoning_content", ""))
+    tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
+    # Response heads can contain echoed credentials, bearer tokens or cookies.
+    # Diagnostics are persisted as runtime events, so they follow the same
+    # redaction boundary as tool arguments and evidence previews.
+    return {
+        "finish_reason": str(choice.get("finish_reason") or raw.get("finish_reason") or ""),
+        "content_chars": len(content),
+        "content_head": str(redact_secrets(content[:240])),
+        "reasoning_chars": len(reasoning),
+        "reasoning_head": str(redact_secrets(reasoning[:240])),
+        "message_keys": sorted(str(key) for key in message),
+        "tool_call_count": len(tool_calls),
+    }
+
+
+def _parse_exact_json_object(text: Any) -> dict[str, Any]:
+    """Parse a JSON-only fallback without recovering arbitrary prose."""
+
+    value = str(text or "").strip()
+    if value.startswith("```"):
+        lines = value.splitlines()
+        if lines:
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        value = "\n".join(lines).strip()
+    if not value.startswith("{") or not value.endswith("}"):
+        return {}
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return {}
+    return dict(parsed) if isinstance(parsed, Mapping) else {}
+
+
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     message = getattr(result, "message", None)
     content = _provider_message_text(
         message.get("content", "") if isinstance(message, Mapping) else ""
     )
+    reasoning_content = (
+        _provider_message_text(message.get("reasoning_content", ""))
+        if isinstance(message, Mapping)
+        else ""
+    )
+    content_from_reasoning = False
+    if not content and isinstance(message, Mapping):
+        # Some OpenAI-compatible reasoning providers put the only usable text
+        # block in ``reasoning_content``. Parsing it is safe here because a
+        # decision is accepted only when the text itself is a JSON object.
+        content = reasoning_content
+        content_from_reasoning = True
+        if reasoning_content:
+            reasoning_decision = _parse_exact_json_object(reasoning_content)
+            if reasoning_decision:
+                reasoning_decision["usage"] = dict(getattr(result, "usage", {}) or {})
+                return reasoning_decision
     tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
+    if not tool_calls and isinstance(message, Mapping):
+        legacy_call = message.get("function_call")
+        if isinstance(legacy_call, Mapping) and legacy_call:
+            tool_calls = (dict(legacy_call),)
     if tool_calls:
         control_names = {"submit_claims", "record_state", "finish", "request_gate"}
         typed_updates: dict[str, list[Any]] = {}
@@ -1698,8 +1805,18 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
         ]
         decision["usage"] = dict(getattr(result, "usage", {}) or {})
         return decision
-    parsed = _parse_json_value(str(content or ""))
-    if not isinstance(parsed, Mapping):
+    parsed = (
+        _parse_exact_json_object(content)
+        if content_from_reasoning
+        else _parse_json_value(str(content or ""))
+    )
+    if not parsed and reasoning_content:
+        # A compatible provider can emit a short non-JSON acknowledgement in
+        # ``content`` while placing the actual decision object in
+        # ``reasoning_content``. Prefer a parseable reasoning JSON object over a
+        # spurious contract repair; the normal content path remains first.
+        parsed = _parse_exact_json_object(reasoning_content)
+    if not isinstance(parsed, Mapping) or not parsed:
         raise ValueError("Host target model did not return a JSON decision")
     decision = dict(parsed)
     text_tool_calls = _decision_tool_call_rows(decision)

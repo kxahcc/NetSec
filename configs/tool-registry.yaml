@@ -547,6 +547,7 @@ tools:
       username_field: optional_string
       password_field: optional_string
       extra_fields: optional_string_map
+      force_new_login: optional_boolean
       reason: optional_string
     output_parser: json_output_parser
     notes: >-
@@ -560,6 +561,8 @@ tools:
       whether to try another credential or stop; credentials come from the
       operator's registered identities, the platform's generic candidate set,
       or the model's own proposal -- never from a built-in target-specific list.
+      Set force_new_login=true only when independently verifying a new or
+      changed credential; normal session reuse must omit it.
 
   - id: poc_contract_create
     binary: netsec-control-plane

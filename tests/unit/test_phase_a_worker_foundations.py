@@ -255,3 +255,59 @@ def test_g6_worker_report_with_matching_lease_succeeds() -> None:
     payload = correct.json()
     assert payload["report_id"]
     assert payload["task"]["lease"]["lease_id"] == lease_id
+
+
+def test_terminal_worker_report_survives_a_watchdog_lease_release() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-lease-terminal-audit-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    task_id, lease_id = _create_and_claim_task(client, engagement_id)
+    released = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:release",
+        json={
+            "lease_id": lease_id,
+            "status": "ready",
+            "actor_id": "watchdog",
+            "reason": "wall-clock watchdog released the attempt",
+            "metadata": {"watchdog_reclaimed": True},
+        },
+    )
+    assert released.status_code == 200
+
+    report = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        json=_report_payload(lease_id, worker_id="worker-a"),
+    )
+
+    assert report.status_code == 200
+    assert report.json()["task"]["status"] == "completed"
+
+
+def test_operator_release_still_rejects_a_stale_terminal_report() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-lease-operator-release-1"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    task_id, lease_id = _create_and_claim_task(client, engagement_id)
+    released = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:release",
+        json={
+            "lease_id": lease_id,
+            "status": "ready",
+            "actor_id": "operator",
+            "reason": "operator is reassigning the work",
+        },
+    )
+    assert released.status_code == 200
+
+    report = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        json=_report_payload(lease_id, worker_id="worker-a"),
+    )
+
+    assert report.status_code == 409

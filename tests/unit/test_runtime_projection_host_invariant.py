@@ -12,6 +12,7 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeContextWindow,
     AgentRuntimeTask,
     _annotate_task_lifecycle,
+    _apply_task_runtime_events,
     _current_task_id,
     _runtime_lifecycle_violations,
     _sessions_from_tasks,
@@ -93,6 +94,37 @@ def test_background_report_writer_does_not_steal_current_task() -> None:
     assert _current_task_id((host, writer), "host_pentest_running") == "host-task"
     assert writer.execution_class == "maintenance"
     assert writer.operator_visible is False
+
+
+def test_report_writer_completion_event_closes_a_stale_running_projection() -> None:
+    task = AgentRuntimeTask(
+        task_id="task.report.writer.eng-1.revision",
+        engagement_id="eng-1",
+        agent_role="report_writer",
+        title="Report Writer",
+        objective="author report",
+        status="running",
+        phase="report_writer",
+        worker_kind="report_writer",
+        updated_at=datetime(2026, 10, 26, 10, 0, tzinfo=timezone.utc),
+        metadata={"report_writer": True, "report_writer_direct_launch": True},
+    )
+    completion = AgentEvent(
+        event_id="report-writer-completed",
+        engagement_id="eng-1",
+        event_type="agent_runtime.report_writer_completed",
+        actor="report_writer",
+        payload={
+            "results_report_id": "results:r1",
+            "audit_report_id": "audit:r1",
+        },
+        created_at=datetime(2026, 10, 26, 10, 5, tzinfo=timezone.utc),
+    )
+
+    projected = _apply_task_runtime_events((task,), events=(completion,))
+
+    assert projected[0].status == "completed"
+    assert projected[0].metadata["report_writer_completed"] is True
 
 
 def test_budget_exhausted_host_status_survives_session_projection() -> None:

@@ -2049,6 +2049,25 @@ class AgentWorkerDaemon:
         task_id = str(run_agent.get("task_id") or "")
         lease = run_agent.get("lease") if isinstance(run_agent.get("lease"), dict) else {}
         lease_id = str(lease.get("lease_id") or "")
+        heartbeat_at = str(lease.get("heartbeat_at") or "").strip()
+        if heartbeat_at:
+            try:
+                heartbeat = datetime.fromisoformat(
+                    heartbeat_at.replace("Z", "+00:00")
+                )
+                if heartbeat.tzinfo is None:
+                    heartbeat = heartbeat.replace(tzinfo=timezone.utc)
+                if (
+                    datetime.now(timezone.utc) - heartbeat
+                ).total_seconds() <= 60:
+                    # The graph may have returned while the same worker thread is
+                    # still writing its final audit. Releasing a lease with a
+                    # live 30-second heartbeat made that terminal report fail with
+                    # HTTP 409 and left the board looking stuck. Only stale
+                    # heartbeats are reclaimed.
+                    return
+            except ValueError:
+                pass
         try:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:release",

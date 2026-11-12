@@ -3821,6 +3821,12 @@ def _validate_worker_report_lease(
     metadata = request.metadata if isinstance(request.metadata, dict) else {}
     if bool(metadata.get("internal_control_plane_report")):
         return
+    terminal_report = str(request.status or "").strip().lower() in {
+        "completed",
+        "failed",
+        "blocked",
+    }
+    released_by_watchdog = bool(task.metadata.get("watchdog_reclaimed"))
     if task.lease is not None and task.lease.status != "active":
         if request.lease_id and request.lease_id == task.lease.lease_id:
             # Idempotent replay of the same attempt: allow, but only if
@@ -3832,6 +3838,13 @@ def _validate_worker_report_lease(
             )
             if already_reported:
                 return
+            if terminal_report and released_by_watchdog:
+                # A watchdog release cannot erase a terminal audit that was
+                # already in flight. There is no active replacement lease on
+                # this task (the branch above requires a non-active lease), so
+                # accepting the same released lease's terminal report is
+                # idempotent and cannot overwrite another worker's attempt.
+                return
         raise StarletteHTTPException(
             status_code=409,
             detail=(
@@ -3839,6 +3852,18 @@ def _validate_worker_report_lease(
                 f"{task.lease.status}; the attempt is superseded and cannot report"
             ),
         )
+    if (
+        task.lease is None
+        and request.lease_id
+        and terminal_report
+        and released_by_watchdog
+        and request.lease_id == str(task.metadata.get("lease_id") or "")
+    ):
+        # Projection can drop the released lease object while retaining its id
+        # in task metadata. Treat that the same way as an explicit released
+        # lease: a terminal report from the last owner is still the audit for
+        # this task, while any active re-claim would have appeared as task.lease.
+        return
     _validate_worker_lease(
         task,
         lease_id=request.lease_id,

@@ -52,6 +52,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _update_surface_focus,
     _record_durable_mutation_outcome,
     _record_typed_evidence_facts,
+    _promote_evidence_candidates,
     _record_read_receipts,
     _record_target_reachability_outcomes,
     _bounded_resource_read_batch,
@@ -129,6 +130,15 @@ def test_exact_get_receipts_survive_the_recent_result_tail_but_posts_do_not() ->
     assert get_receipt is not None
     assert get_receipt["call_id"] == "get-1"
     assert post_receipt is None
+
+    state.budget["transcript_compaction_epoch"] = 1
+    get_receipt_after_compaction = host_read_receipt_for(
+        state,
+        "curl_http_probe",
+        get_result["request_arguments"],
+    )
+    assert get_receipt_after_compaction is not None
+    assert get_receipt_after_compaction["call_id"] == "get-1"
 
 
 def test_obligation_memory_is_bounded_without_dropping_live_or_finding_work() -> None:
@@ -391,8 +401,8 @@ def test_eighty_turn_contract_simulation_keeps_prompt_bounded_and_terminates() -
 
     assert result.status == "finished"
     assert len(prompt_chars) == 81
-    assert max(prompt_chars) < 150_000
-    assert max(context_chars) < 20_000
+    assert max(prompt_chars) < 120_000
+    assert max(context_chars) < 15_000
     assert maintenance_turns == list(range(10, 81, 10))
     assert not any(
         row.get("role") == "user"
@@ -1375,14 +1385,14 @@ def test_successful_state_transaction_covers_the_whole_submitted_form() -> None:
 
 def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
     state = _state(obligations={})
-    _record_typed_evidence_facts(
-        state,
-        (
+    results = (
             {
                 "tool_id": "browser_verify",
                 "status": "success",
                 "summary": "browser command completed",
-                "request_arguments": {"url": "http://target.test/search?q=marker"},
+                "request_arguments": {
+                    "url": "http://target.test/search?q=%3Cscript%3Edocument.title%3D%27marker%27%3C%2Fscript%3E"
+                },
                 "payload": {
                     "execution_observed": True,
                     "session_readings": [
@@ -1423,15 +1433,75 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
                 },
                 "evidence_refs": ["ev-upload-transaction"],
             },
-        ),
-    )
+        )
+    _record_typed_evidence_facts(state, results)
+    _promote_evidence_candidates(state, results)
 
     facts = {row["kind"]: row for row in state.evidence_facts}
-    assert facts["browser_execution"]["target"] == "http://target.test/search?q=marker"
+    assert facts["browser_execution"]["target"] == "http://target.test/search"
     assert facts["session_cookie_reading"]["summary"]
     assert facts["upload_acceptance"]["target"] == "http://target.test/upload"
     assert facts["upload_readback"]["target"] == "http://target.test/upload"
     assert facts["upload_cleanup_verified"]["target"] == "http://target.test/upload"
+    assert {
+        row["claim_class"]
+        for row in state.hypotheses
+        if row.get("created_by") == "evidence_candidate_promoter"
+    } == {"xss", "file_upload"}
+    assert all(
+        row.get("status") == "ready_for_claim" for row in state.hypotheses
+    )
+    assert {
+        row["claim_class"] for row in state.obligations.values()
+    } >= {"xss", "file_upload"}
+
+
+def test_browser_assertion_without_injected_markup_is_not_xss_evidence() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "summary": "control title loaded",
+        "request_arguments": {"url": "http://target.test/search?q=control"},
+        "payload": {"execution_observed": True},
+        "evidence_refs": ["ev-control-browser"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _promote_evidence_candidates(state, (result,))
+
+    assert "browser_execution" not in {
+        row["kind"] for row in state.evidence_facts
+    }
+    assert not any(
+        row.get("claim_class") == "xss" for row in state.hypotheses
+    )
+
+
+def test_target_emitted_dialog_is_browser_execution_without_payload_in_url() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "summary": "stored page emitted a dialog",
+        "request_arguments": {"url": "http://target.test/guestbook"},
+        "payload": {
+            "execution_observed": True,
+            "dialogs": [{"type": "alert", "trigger": "navigation"}],
+        },
+        "evidence_refs": ["ev-stored-xss"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _promote_evidence_candidates(state, (result,))
+
+    assert any(
+        row["kind"] == "browser_execution" for row in state.evidence_facts
+    )
+    assert any(
+        row.get("claim_class") == "xss" and row.get("status") == "ready_for_claim"
+        for row in state.hypotheses
+    )
 
 
 def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> None:
@@ -1561,9 +1631,15 @@ def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() ->
     state = _state(obligations={})
 
     _record_typed_evidence_facts(state, (result,))
+    _promote_evidence_candidates(state, (result,))
 
-    assert any(row["kind"] == "csrf_state_change" for row in state.evidence_facts)
-    assert state.hypotheses == []
+    csrf_fact = next(
+        row for row in state.evidence_facts if row["kind"] == "csrf_state_change"
+    )
+    assert csrf_fact["target"] == url
+    assert "probe" not in csrf_fact["target"]
+    assert [row["claim_class"] for row in state.hypotheses] == ["csrf"]
+    assert state.hypotheses[0]["status"] == "ready_for_claim"
 
 
 def test_csrf_claim_requires_the_transaction_lane_evidence() -> None:
@@ -3136,7 +3212,7 @@ def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:
     assert rejection["remaining_coverage_requirements"][0]["class"] == "open_redirect"
     assert {
         row["class"] for row in rejection["remaining_coverage_requirements"]
-            } == {"open_redirect"}
+            } == {"open_redirect", "ssrf"}
     assert rejection["unreviewed_applicability_units"][0]["name"] == "next"
 
 
@@ -3208,7 +3284,7 @@ def test_finish_rejects_model_applicable_class_without_a_verdict() -> None:
     assert requirement["unit"] == unit
     assert requirement["basis"] in {
         "model_applicability_requires_verdict_or_narrowing",
-        "surface_semantics_requires_proof_or_justified_narrowing",
+        "surface_semantics_requires_review_or_justified_narrowing",
     }
     assert requirement["evidence_shape"]
 
@@ -3316,6 +3392,45 @@ def test_model_applicability_requires_a_verdict_or_an_explicit_narrowing() -> No
         "model_applicability_requires_verdict_or_narrowing"
     )
     assert unreviewed_applicability_units(state) == []
+
+
+def test_terminal_hypothesis_does_not_hide_other_inputs_on_the_same_endpoint() -> None:
+    first = {
+        "endpoint": "http://target.test/search",
+        "method": "GET",
+        "location": "query",
+        "name": "q",
+    }
+    second = {
+        "endpoint": "http://target.test/search",
+        "method": "GET",
+        "location": "query",
+        "name": "sort",
+    }
+    state = _state(
+        obligations={},
+        input_points=[first, second],
+        coverage_gaps={
+            "unreviewed_units": [first, second],
+            "unreviewed_unit_count": 2,
+        },
+        hypotheses=[
+            {
+                "id": "hyp-q",
+                "claim": "q is reflected",
+                "claim_class": "xss",
+                "target": first["endpoint"],
+                "method": "GET",
+                "location": "query",
+                "parameter": "q",
+                "status": "accepted",
+            }
+        ],
+    )
+
+    unresolved = unreviewed_applicability_units(state, limit=None)
+
+    assert [row["name"] for row in unresolved] == ["sort"]
 
 
 def test_applicability_narrowing_uses_canonical_unit_identity() -> None:
@@ -3429,10 +3544,13 @@ def test_surface_hints_do_not_create_a_fixed_class_completion_matrix() -> None:
         },
     )
 
-    # A database-shaped parameter is a useful hint, but the platform does not
-    # turn the hint into a mandatory SQLi work item. The input review is the
-    # real obligation; the model chooses which mechanism, including unknown ones.
-    assert unresolved_coverage_requirements(state) == []
+    # A database-shaped parameter creates one observed-semantics review item,
+    # not a Cartesian SQLi/SSTI/XSS matrix. The model can narrow it with basis.
+    unresolved = unresolved_coverage_requirements(state)
+    assert {row["class"] for row in unresolved} == {"sqli"}
+    assert {
+        row["class"] for row in unresolved
+    } < {"sqli", "ssti", "xss", "command_injection", "open_redirect"}
     assert [
         (row["endpoint"], row["method"], row["location"], row["name"])
         for row in unreviewed_applicability_units(state)
@@ -3442,7 +3560,7 @@ def test_surface_hints_do_not_create_a_fixed_class_completion_matrix() -> None:
         {
             **unit,
             "classes": [],
-            "narrowed": [],
+            "narrowed": ["sqli"],
             "basis": ["The control accepts an opaque lookup key."],
             "reason": "No target-observed mechanism is currently supported.",
             "decided_by": "model",

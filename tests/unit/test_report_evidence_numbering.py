@@ -376,3 +376,35 @@ def test_mission_report_can_read_coverage_from_the_engagement_scope() -> None:
     assert report.metrics["endpoint_discovered_count"] == 1
     assert report.metrics["endpoint_probed_count"] == 1
     assert report.metrics["input_tested_count"] == 1
+
+
+def test_canonical_report_counts_inputs_exercised_by_hypotheses() -> None:
+    input_row = {
+        "kind": "input",
+        "target": "http://target.test/item",
+        "method": "GET",
+        "location": "query",
+        "name": "id",
+        "review_status": "",
+    }
+    snapshot = {
+        "counts": {"input_point_count": 1},
+        "surface_facts": [input_row],
+        "mechanism_hypotheses": [
+            {
+                "target": input_row["target"],
+                "method": "GET",
+                "parameter": "id",
+                "claim_class": "sqli",
+                "status": "accepted",
+                "evidence_refs": ["ev-tested"],
+            }
+        ],
+        "verdicts": [],
+    }
+
+    input_coverage, *_ = reporting._canonical_report_coverage(snapshot, {})
+
+    assert input_coverage["discovered_count"] == 1
+    assert input_coverage["tested_count"] == 1
+    assert input_coverage["untested_count"] == 0

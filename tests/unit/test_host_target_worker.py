@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -82,6 +84,104 @@ def test_text_protocol_function_call_alias_is_executable() -> None:
     assert decision["tool_calls"][0]["arguments"] == {
         "query": "command injection"
     }
+
+
+def test_json_decision_can_be_recovered_from_reasoning_content() -> None:
+    result = SimpleNamespace(
+        raw={"choices": [{"finish_reason": "stop"}]},
+        message={
+            "content": "",
+            "reasoning_content": json.dumps(
+                {"decision": "finish", "reason": "coverage is closed"}
+            ),
+        },
+        tool_calls=(),
+        usage={},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "finish"
+    assert decision["reason"] == "coverage is closed"
+
+
+def test_reasoning_json_recovers_when_content_is_non_json_prose() -> None:
+    result = SimpleNamespace(
+        raw={"choices": [{"finish_reason": "stop"}]},
+        message={
+            "content": "I will now close the session.",
+            "reasoning_content": json.dumps(
+                {"decision": "finish", "reason": "all obligations are terminal"}
+            ),
+        },
+        tool_calls=(),
+        usage={},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "finish"
+    assert decision["reason"] == "all obligations are terminal"
+
+
+def test_reasoning_fallback_does_not_extract_json_from_thinking_prose() -> None:
+    result = SimpleNamespace(
+        raw={"choices": [{"finish_reason": "length"}]},
+        message={
+            "content": "",
+            "reasoning_content": (
+                'I should decide later. {"decision": "finish", '
+                '"reason": "example only"} but first inspect more.'
+            ),
+        },
+        tool_calls=(),
+        usage={},
+    )
+
+    with pytest.raises(ValueError, match="did not return a JSON decision"):
+        host_target_worker._decision_from_provider_result(result)
+
+
+def test_tool_free_repair_sends_no_provider_tool_schemas() -> None:
+    tools = (
+        {
+            "type": "function",
+            "function": {
+                "name": "curl_http_probe",
+                "description": "HTTP request",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+    )
+
+    assert host_target_worker._provider_tools_for_mode(
+        tools,
+        tool_free_output=True,
+    ) == []
+    assert host_target_worker._provider_tools_for_mode(
+        tools,
+        tool_free_output=False,
+    ) == list(tools)
+
+
+def test_provider_response_diagnostics_redacts_persisted_heads() -> None:
+    secret = "sk-live-should-never-be-persisted"
+    result = SimpleNamespace(
+        raw={"choices": [{"finish_reason": "stop"}]},
+        message={
+            "content": f"Authorization: Bearer {secret}",
+            "reasoning_content": f"api_key={secret}",
+        },
+        tool_calls=(),
+    )
+
+    diagnostics = host_target_worker._provider_response_diagnostics(result)
+
+    assert diagnostics["finish_reason"] == "stop"
+    assert diagnostics["content_chars"] > 0
+    assert diagnostics["reasoning_chars"] > 0
+    assert secret not in diagnostics["content_head"]
+    assert secret not in diagnostics["reasoning_head"]
 
 
 def test_text_protocol_tool_calls_work_in_provider_content_blocks() -> None:
@@ -627,11 +727,11 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 
 def test_host_transcript_budget_is_bounded_independently_of_the_model_window() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 16_000
-    assert host_target_worker._host_transcript_token_limit(450_000) == 18_000
-    assert host_target_worker._host_transcript_token_limit(900_000) == 32_000
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 32_000
-    assert host_target_worker._host_transcript_token_limit(None) == 32_000
+    assert host_target_worker._host_transcript_token_limit(117_964) == 24_000
+    assert host_target_worker._host_transcript_token_limit(450_000) == 27_000
+    assert host_target_worker._host_transcript_token_limit(900_000) == 54_000
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 60_000
+    assert host_target_worker._host_transcript_token_limit(None) == 48_000
 
 
 def test_target_session_tool_budget_cannot_be_cut_to_a_node_claim_cap() -> None:
@@ -2185,9 +2285,12 @@ def test_explicit_host_resume_reopens_a_failed_target_state_before_the_model_tur
     calls = 0
 
     class Provider:
+        kwargs_history = []
+
         def chat(self, **_kwargs):
             nonlocal calls
             calls += 1
+            self.kwargs_history.append(dict(_kwargs))
             return LLMResult(
                 raw={},
                 message={
@@ -2220,7 +2323,16 @@ def test_explicit_host_resume_reopens_a_failed_target_state_before_the_model_tur
         ),
         provider=Provider(),
         provider_meta={"temperature": 0.2},
-        tools=(),
+        tools=(
+            {
+                "type": "function",
+                "function": {
+                    "name": "curl_http_probe",
+                    "description": "HTTP request",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            },
+        ),
         max_turns=4,
     )
 

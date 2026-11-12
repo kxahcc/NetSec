@@ -76,6 +76,13 @@ def test_l3_cannot_repeat_login_after_a_credential_session_exists() -> None:
     }
 
     assert runtime._l3_shell_tool_forbidden("web_login_form", {"target": "http://target.test/login"}) is True
+    assert runtime._l3_shell_tool_forbidden(
+        "web_login_form",
+        {
+            "target": "http://target.test/login",
+            "force_new_login": True,
+        },
+    ) is False
 
     runtime.envelope = {"context_refs": {"state_refs": {}}}
     assert runtime._l3_shell_tool_forbidden("web_login_form", {"target": "http://target.test/login"}) is False
@@ -293,6 +300,58 @@ def test_web_login_is_blocked_when_a_target_session_exists() -> None:
 
     assert captured["status"] == "blocked"
     assert captured["stdout"]["blocked_reason"] == "existing_browser_session"
+
+
+def test_web_login_can_force_a_fresh_credential_oracle() -> None:
+    captured: dict[str, Any] = {}
+
+    class Client:
+        @staticmethod
+        def get_json(path: str) -> dict[str, Any]:
+            return {
+                "sessions": [
+                    {
+                        "session_id": "browser-session-1",
+                        "target": "http://target.test",
+                        "cookies": {"PHPSESSID": "session-value"},
+                        "authenticated": True,
+                        "last_verified_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                ]
+            }
+
+        @staticmethod
+        def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "outcome": "established",
+                "session_id": "fresh-session",
+                "observations": {},
+            }
+
+    class Mixer(_BrowserSessionToolMixin):
+        envelope = {"response_language": "en-US"}
+        client = Client()
+        config = SimpleNamespace(
+            engagement_id="eng-session-handoff",
+            actor_id="agent_worker",
+        )
+
+        def _synthetic_result(self, **kwargs: Any) -> dict[str, Any]:
+            captured.update(kwargs)
+            return {"ok": True}
+
+    Mixer()._call_browser_session_tool(
+        "web_login_form",
+        {
+            "target": "http://target.test/login.php",
+            "username": "admin",
+            "password": "changed-password",
+            "force_new_login": True,
+        },
+    )
+
+    assert captured["status"] == "success"
+    assert "blocked_reason" not in captured["stdout"]
 
 
 def test_web_login_is_allowed_when_the_authenticated_session_is_stale() -> None:

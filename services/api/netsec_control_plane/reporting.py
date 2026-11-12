@@ -877,6 +877,26 @@ def _canonical_report_coverage(
             ),
         )
     }
+    # A canonical hypothesis/verdict with a target-bound attempt is stronger
+    # evidence that the input was exercised than the surface row's optional
+    # ``review_status`` label. R92 had four proven parameterized findings while
+    # this metric read ``tested=0`` because only the surface label was consulted.
+    for row in (*hypotheses, *verdicts):
+        target = str(row.get("target") or "").casefold().rstrip("/")
+        method = str(row.get("method") or "GET").upper()
+        parameter = str(row.get("parameter") or "").strip().casefold()
+        if not target or not parameter:
+            continue
+        exercised = bool(
+            row.get("evidence_refs")
+            or row.get("proof_attempt_ids")
+            or row.get("status") in {"accepted", "refuted", "inconclusive"}
+        )
+        if not exercised:
+            continue
+        for key in input_keys:
+            if key[0].rstrip("/") == target and key[1] == method and key[3] == parameter:
+                tested_inputs.add(key)
     discovered = int(
         counts.get("input_point_count")
         or readings.get("domain_input_point_count")

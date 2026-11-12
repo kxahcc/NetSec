@@ -2165,14 +2165,15 @@ class _BrowserSessionToolMixin:
                 and urlparse(str(session.get("target") or "")).netloc.lower() == target_origin
                 for session in existing_sessions or ()
             )
-            if target_origin and has_target_session:
+            force_new_login = bool(arguments.get("force_new_login"))
+            if target_origin and has_target_session and not force_new_login:
                 return self._synthetic_result(
                     tool_id=tool_id,
                     status="blocked",
                     summary=_localized(
                         self.envelope,
-                        "该目标已有持久 browser session；不要重复 web_login_form。请改用会话感知工具。",
-                        "A durable browser session already exists for this target; do not repeat web_login_form. Use session-aware tools.",
+                        "该目标已有持久 browser session；不要重复同一登录。若要验证新凭据或变更后的凭据，请设置 force_new_login=true。",
+                        "A durable browser session already exists for this target; do not repeat the same login. Set force_new_login=true to verify a new or changed credential.",
                     ),
                     stdout={
                         "tool_id": tool_id,

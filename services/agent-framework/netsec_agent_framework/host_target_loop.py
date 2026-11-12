@@ -771,7 +771,7 @@ class HostTargetLoopRunner:
             state.budget["settlement_model_calls_used"] = used + 1
         state, _compaction = compact_host_target_transcript(
             state,
-            compact_to_ratio=0.10,
+            compact_to_ratio=0.20,
         )
         state = state.model_copy(deep=True)
         _append_exploration_switch_checkpoint(state)
@@ -1031,11 +1031,12 @@ class HostTargetLoopRunner:
                     ):
                         record["agent_read"] = True
         _record_typed_evidence_facts(update, results)
-        # Tool output is evidence, not a vulnerability decision. The model sees
-        # typed facts and recent results and remains the only writer of
-        # MechanismHypothesis records. Platform-side automatic promotion made
-        # the control plane invent mechanism claims from heuristics, which is
-        # precisely the ownership violation this loop must not reintroduce.
+        _promote_evidence_candidates(update, results)
+        # Tool output is evidence, not a vulnerability verdict. The promoter may
+        # turn a strong typed fact into a ready-for-claim candidate so a valid
+        # execution cannot vanish when the model forgets to register it. It does
+        # not author report_fields, accept the claim, or write a terminal verdict;
+        # those remain model- and independent-Judge-owned.
         _trim_evidence_index(update)
         update.pending_tool_calls = []
         update.loop_condition = ""
@@ -2376,7 +2377,10 @@ def host_read_receipt_for(
     ledger = state.budget.get("read_receipts")
     if not isinstance(ledger, Mapping):
         return None
-    if _non_negative_int(ledger.get("epoch")) != _read_receipt_epoch(state):
+    if (
+        normalized_tool != "curl_http_probe"
+        and _non_negative_int(ledger.get("epoch")) != _read_receipt_epoch(state)
+    ):
         return None
     items = ledger.get("items")
     if not isinstance(items, Mapping):
@@ -2410,12 +2414,20 @@ def _record_read_receipts(
     epoch = _read_receipt_epoch(state)
     previous = state.budget.get("read_receipts")
     items: dict[str, Any] = {}
-    if (
-        isinstance(previous, Mapping)
-        and _non_negative_int(previous.get("epoch")) == epoch
-        and isinstance(previous.get("items"), Mapping)
-    ):
-        items = dict(previous["items"])
+    if isinstance(previous, Mapping) and isinstance(previous.get("items"), Mapping):
+        if _non_negative_int(previous.get("epoch")) == epoch:
+            items = dict(previous["items"])
+        else:
+            # Exact curl GET/HEAD receipts remain valid across transcript
+            # compaction: they contain a bounded summary and evidence handles,
+            # not a copy of the compacted body. Artifact/resource reads still
+            # expire so a model that needs bytes rehydrates them explicitly.
+            items = {
+                str(key): value
+                for key, value in previous["items"].items()
+                if isinstance(value, Mapping)
+                and str(value.get("tool_id") or "") == "curl_http_probe"
+            }
     for result in results:
         tool_id = str(result.get("tool_id") or "").strip()
         arguments = result.get("request_arguments")
@@ -3366,6 +3378,30 @@ def _intruder_has_bound_differential(payload: Mapping[str, Any]) -> bool:
     return False
 
 
+def _browser_execution_signal(payload: Mapping[str, Any]) -> bool:
+    """Return true only for page-emitted execution, not assertion-only state."""
+
+    dialogs = payload.get("dialogs")
+    for row in dialogs if isinstance(dialogs, (list, tuple)) else ():
+        if not isinstance(row, Mapping) or str(row.get("type") or "") not in {
+            "alert",
+            "confirm",
+            "prompt",
+        }:
+            continue
+        trigger = str(row.get("trigger") or "").strip().lower()
+        if trigger not in {"page_load", "settle", "evaluate"}:
+            return True
+    page_errors = payload.get("page_errors")
+    for row in page_errors if isinstance(page_errors, (list, tuple)) else ():
+        if not isinstance(row, Mapping):
+            continue
+        trigger = str(row.get("trigger") or "").strip().lower()
+        if trigger and trigger not in {"page_load", "settle", "evaluate"}:
+            return True
+    return False
+
+
 def _record_typed_evidence_facts(
     state: HostTargetLoopState,
     results: Iterable[Mapping[str, Any]],
@@ -3555,9 +3591,9 @@ def _record_typed_evidence_facts(
                         "A tokenless state-changing request completed and was restored",
                     )
                 )
-                fact_targets["csrf_state_change"] = str(
-                    change.get("url") or change.get("target") or target
-                ).strip()
+                fact_targets["csrf_state_change"] = _canonical_endpoint(
+                    str(change.get("url") or change.get("target") or target)
+                )
         if (
             str(result.get("tool_id") or "") == "web_login_form"
             and status in _TOOL_READ_COMPLETED_STATUSES
@@ -3566,10 +3602,23 @@ def _record_typed_evidence_facts(
         ):
             kinds.append(("authentication_success", "Session-aware form login completed"))
             kinds.append(("credential_accepted", "The target accepted the supplied credential"))
+        browser_execution_signal = _browser_execution_signal(payload)
+        request_blob = unquote(
+            " ".join(
+                (
+                    json.dumps(arguments, ensure_ascii=False, default=str),
+                    json.dumps(payload.get("forms") or (), ensure_ascii=False, default=str),
+                )
+            )
+        ).casefold()
+        target_controlled_markup = bool(
+            re.search(r"<script\b|onerror\s*=|onload\s*=|javascript:", request_blob)
+        )
         if (
             str(result.get("tool_id") or "") == "browser_verify"
             and status in _TOOL_READ_COMPLETED_STATUSES
             and bool(payload.get("execution_observed"))
+            and (browser_execution_signal or target_controlled_markup)
         ):
             kinds.append(
                 (
@@ -3593,6 +3642,19 @@ def _record_typed_evidence_facts(
                 )
         for kind, text in kinds:
             fact_target = fact_targets.get(kind, target)
+            if kind in {
+                "browser_execution",
+                "csrf_state_change",
+                "command_output",
+                "file_readback",
+                "sql_injection_signal",
+                "sql_error_signal",
+                "http_differential",
+            }:
+                # Mechanism facts bind to an endpoint, not to a replay URL that
+                # can embed passwords, session values or long payloads. The exact
+                # request remains in the referenced artifact.
+                fact_target = _canonical_endpoint(fact_target) or fact_target
             fact_id = hashlib.sha256(
                 "|".join((kind, fact_target, evidence_refs[0])).encode("utf-8")
             ).hexdigest()[:20]
@@ -3669,6 +3731,161 @@ def bounded_typed_evidence_facts(
     recent = [item for item in ordered if item[0] not in durable_indexes][-remaining:]
     selected = sorted([*durable, *recent], key=lambda item: item[0])
     return [row for _index, row in selected]
+
+
+_PROMOTABLE_EVIDENCE_FACTS = {
+    "browser_execution": "xss",
+    "csrf_state_change": "csrf",
+    "command_output": "command_injection",
+    "sql_injection_signal": "sqli",
+    "file_readback": "path_traversal",
+}
+
+
+def _promote_evidence_candidates(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+) -> None:
+    """Turn strong typed tool facts into candidates without accepting them.
+
+    The model remains the author of proof narratives and report fields, and the
+    independent Judge remains the only writer of terminal verdicts. This
+    promoter only prevents a valid tool execution from disappearing because the
+    model forgot to hand-write a hypothesis afterwards. It is deliberately
+    evidence-driven and target-bound; weak fingerprints, reachability, banners
+    and generic scanner noise are excluded.
+    """
+
+    existing = {
+        (
+            canonical_class_name(row.get("claim_class") or row.get("class")),
+            _canonical_endpoint(row.get("target")),
+            str(row.get("method") or "GET").strip().upper(),
+            str(row.get("parameter") or "").strip().casefold(),
+        )
+        for row in state.hypotheses
+        if isinstance(row, Mapping)
+    }
+    promoted: list[str] = []
+    objective_scope = (
+        state.objective_scope if isinstance(state.objective_scope, Mapping) else {}
+    )
+    for result in results:
+        payload = _result_payload_mapping(result)
+        arguments = _tool_request_arguments(result, payload)
+        evidence_refs = set(
+            _string_values(result.get("evidence_refs") or result.get("evidence_ref"))
+        )
+        if not evidence_refs:
+            continue
+        facts = [
+            dict(fact)
+            for fact in state.evidence_facts
+            if isinstance(fact, Mapping)
+            and evidence_refs.intersection(_string_values(fact.get("evidence_refs")))
+        ]
+        fact_kinds = {str(fact.get("kind") or "") for fact in facts}
+        jobs: list[tuple[str, str, Mapping[str, Any]]] = []
+        for kind, class_name in _PROMOTABLE_EVIDENCE_FACTS.items():
+            fact = next(
+                (row for row in reversed(facts) if str(row.get("kind") or "") == kind),
+                None,
+            )
+            if fact is not None:
+                jobs.append((class_name, kind, fact))
+        if {"upload_acceptance", "upload_readback"}.issubset(fact_kinds):
+            fact = next(
+                (
+                    row
+                    for row in reversed(facts)
+                    if str(row.get("kind") or "") == "upload_readback"
+                ),
+                {},
+            )
+            jobs.append(("file_upload", "upload_readback", fact))
+
+        for class_name, fact_kind, fact in jobs:
+            excluded_classes = {
+                canonical_class_name(item)
+                for item in objective_scope.get("excluded_categories") or ()
+                if str(item).strip()
+            }
+            allowed_classes = {
+                canonical_class_name(item)
+                for item in objective_scope.get("execution_categories") or ()
+                if str(item).strip()
+            }
+            if class_name in excluded_classes or (
+                allowed_classes and class_name not in allowed_classes
+            ):
+                continue
+            target = _canonical_endpoint(
+                str(fact.get("target") or arguments.get("url") or arguments.get("target") or "")
+            )
+            if not target:
+                continue
+            request_surface = (
+                arguments.get("change")
+                if isinstance(arguments.get("change"), Mapping)
+                else arguments
+            )
+            method = str(request_surface.get("method") or "GET").strip().upper()
+            parameter = _request_input_parameter(request_surface)
+            if not parameter:
+                parameter = _request_input_parameter({"url": str(fact.get("target") or "")})
+            if class_name == "file_upload":
+                descriptor = _upload_request_descriptor(arguments)
+                if descriptor:
+                    target = _canonical_endpoint(descriptor[0])
+                    method = descriptor[1]
+                    parameter = descriptor[2]
+            key = (class_name, target, method, parameter.casefold())
+            if key in existing:
+                continue
+            claim = {
+                "xss": "Target-controlled input produced client-side execution in Chromium and is ready for independent XSS verification.",
+                "file_upload": "The upload transaction accepted attacker-selected content and independently read it back; verify access or execution impact.",
+                "csrf": "A tokenless state-changing request changed target state and was restored; verify the CSRF transaction contract.",
+                "command_injection": "A target-bound request produced operating-system command output; verify command injection and its demonstrated impact.",
+                "sqli": "The target produced a structured SQL-injection signal; verify the database readback and impact contract.",
+                "path_traversal": "The target returned known local file content for a path-like input; verify path traversal and read scope.",
+            }[class_name]
+            confidence_basis = str(fact.get("summary") or fact_kind)
+            candidate_id = hashlib.sha256(
+                "|".join((class_name, target, method, parameter)).encode("utf-8")
+            ).hexdigest()[:16]
+            state.hypotheses.append(
+                {
+                    "id": f"hyp-evidence-{candidate_id}",
+                    "claim": claim,
+                    "claim_class": class_name,
+                    "claim_kind": "finding",
+                    "target": target,
+                    "method": method,
+                    "parameter": parameter,
+                    "evidence_refs": list(evidence_refs)[:8],
+                    "evidence_criteria": [confidence_basis],
+                    "falsification_criteria": [
+                        "A target-bound control or independent replay does not reproduce the claimed mechanism."
+                    ],
+                    "status": "ready_for_claim",
+                    "created_by": "evidence_candidate_promoter",
+                    "promotion_fact_kinds": sorted(fact_kinds),
+                    "why": ["structured_evidence_requires_model_claim_and_judge_verdict"],
+                }
+            )
+            existing.add(key)
+            promoted.append(f"hyp-evidence-{candidate_id}")
+    if promoted:
+        state.memory.append(
+            {
+                "kind": "evidence_candidates_promoted",
+                "hypothesis_ids": promoted,
+                "turn_index": state.turn_index,
+                "policy": "candidate_only; report_fields and terminal verdict remain model/Judge-owned",
+            }
+        )
+        ensure_hypothesis_obligations(state)
 
 
 def priority_typed_evidence_facts(
@@ -4474,58 +4691,73 @@ def compact_host_target_transcript(
     ]
     # Keep the first compaction message byte-stable. Replacing it on every
     # compaction rewrote the first provider message after system/scope and
-    # invalidated the entire cached suffix. Later compactions append a bounded
-    # delta while the root remains a stable cache anchor.
+    # invalidated the cached suffix. Subsequent compactions keep that root and
+    # only as many prior deltas as fit beside the fresh summary and recent tail.
+    # The old implementation added the new summary after filling the entire
+    # target budget, so every compaction exceeded its target and the next one
+    # arrived sooner.
+    keep_budget = max(500, target_tokens // 2)
+    decision_trace_limit = max(2, min(12, target_tokens // 400))
+    tool_trace_limit = max(2, min(20, target_tokens // 300))
+    failure_trace_limit = max(1, min(10, target_tokens // 500))
+    keep: list[dict[str, Any]] = []
+    summary: dict[str, Any] = {}
     preserved: list[dict[str, Any]] = []
-    if compacted_messages:
-        root = dict(compacted_messages[0])
-        selected_deltas: list[dict[str, Any]] = []
-        delta_budget = max(400, target_tokens // 2)
-        for message in reversed(compacted_messages[1:]):
-            candidate = [root, dict(message), *selected_deltas]
-            if message_token_count(candidate) > delta_budget:
-                break
-            selected_deltas.insert(0, dict(message))
-        preserved = [root, *selected_deltas]
-    keep_budget = max(500, target_tokens - message_token_count(preserved))
-    keep = list(trim_message_window(compactable, max_tokens=keep_budget))
-    omitted_source = compactable[:-len(keep)] if keep else compactable
-    omitted = len(omitted_source)
-    summary = {
-        "role": "user",
-        "content": json.dumps(
-            redact_secrets({
-                "kind": (
-                    "compacted_target_transcript_delta"
-                    if compacted_messages
-                    else "compacted_target_transcript"
-                ),
-                "notice": (
-                    "Earlier target transcript was compacted. Continue from this "
-                    "durable workboard; request artifacts again only when required."
-                ),
-                # The current_target_state message is the single authoritative
-                # workboard. Repeating hypotheses/obligations/evidence here made
-                # every compaction write a second copy of the target state and
-                # left r35 with a 17K-char summary beside a 40K-char workboard.
-                # This compacted block therefore carries only process history
-                # that is no longer derivable from the typed state.
-                "durable_state_source": "current_target_state",
-                "decision_trace": _compacted_decision_trace(
-                    omitted_source
-                ),
-                "tool_trace": _compacted_tool_trace(
-                    omitted_source
-                ),
-                "failed_attempts": _compacted_failed_attempts(
-                    omitted_source
-                ),
-                "omitted_transcript_messages": omitted,
-            }),
-            ensure_ascii=False,
-            sort_keys=True,
-        ),
-    }
+    omitted = 0
+    for _attempt in range(2):
+        keep = list(trim_message_window(compactable, max_tokens=keep_budget))
+        omitted_source = compactable[:-len(keep)] if keep else compactable
+        omitted = len(omitted_source)
+        summary = {
+            "role": "user",
+            "content": json.dumps(
+                redact_secrets({
+                    "kind": (
+                        "compacted_target_transcript_delta"
+                        if compacted_messages
+                        else "compacted_target_transcript"
+                    ),
+                    "notice": (
+                        "Earlier target transcript was compacted. Continue from this "
+                        "durable workboard; request artifacts again only when required."
+                    ),
+                    "durable_state_source": "current_target_state",
+                    "decision_trace": _compacted_decision_trace(omitted_source)[
+                        -decision_trace_limit:
+                    ],
+                    "tool_trace": _compacted_tool_trace(omitted_source)[
+                        -tool_trace_limit:
+                    ],
+                    "failed_attempts": _compacted_failed_attempts(omitted_source)[
+                        -failure_trace_limit:
+                    ],
+                    "omitted_transcript_messages": omitted,
+                }),
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+        preserved = []
+        if compacted_messages:
+            root = dict(compacted_messages[0])
+            preserved = [root]
+            reserve = max(
+                0,
+                target_tokens
+                - message_token_count(keep)
+                - message_token_count([summary]),
+            )
+            selected_deltas: list[dict[str, Any]] = []
+            for message in reversed(compacted_messages[1:]):
+                candidate = [root, dict(message), *selected_deltas]
+                if message_token_count(candidate) > reserve:
+                    break
+                selected_deltas.insert(0, dict(message))
+            preserved.extend(selected_deltas)
+        total_tokens = message_token_count([*preserved, summary, *keep])
+        if total_tokens <= target_tokens or keep_budget <= 500:
+            break
+        keep_budget = max(500, keep_budget - (total_tokens - target_tokens))
     update = state.model_copy(deep=True)
     update.transcript = [*preserved, summary, *keep]
     update.budget["transcript_compaction_epoch"] = (
@@ -7613,6 +7845,22 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
                 "origin": "coverage_requirement",
             },
         )
+    for raw in infer_mechanism_requirements(state.input_points):
+        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
+        class_name = canonical_class_name(raw.get("class"))
+        key = _input_unit_key(unit)
+        if not all(key) or not class_name or class_name in _NON_CLAIM_COVERAGE_CLASSES:
+            continue
+        candidates.setdefault(
+            (*key, class_name),
+            {
+                "class": class_name,
+                "key": key,
+                "origin": "surface_semantics",
+                "evidence_shape": str(raw.get("evidence_shape") or ""),
+                "why": str(raw.get("why") or ""),
+            },
+        )
     # Applicability is a model-authored statement about what may be worth
     # testing, not a verdict.  If the model keeps a class applicable on a unit,
     # it must either create a Judge-verifiable claim/hypothesis or explicitly
@@ -7708,6 +7956,10 @@ def coverage_resolution_reading(state: HostTargetLoopState) -> dict[str, Any]:
         }
         if candidate.get("origin") == "model_applicability":
             row["basis"] = "model_applicability_requires_verdict_or_narrowing"
+        elif candidate.get("origin") == "surface_semantics":
+            row["basis"] = "surface_semantics_requires_review_or_justified_narrowing"
+            row["evidence_shape"] = str(candidate.get("evidence_shape") or "")
+            row["why"] = str(candidate.get("why") or "")
         unresolved.append(row)
 
     total_count = len(candidates)
@@ -7761,14 +8013,13 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
             inventory.setdefault(_input_unit_key(normalized), normalized)
 
     state.input_points = list(inventory.values())[-_MAX_INPUT_POINTS:]
-    tested_inputs, tested_endpoints = _terminal_hypothesis_review_keys(state)
+    tested_inputs, _tested_endpoints = _terminal_hypothesis_review_keys(state)
     reviewed = _reviewed_applicability_keys(state.applicability_records) | tested_inputs
     remaining_units = [
         row
         for key, row in inventory.items()
         if (
             key not in reviewed
-            and (key[0], key[1]) not in tested_endpoints
             and not context_only_input_reason(row)
         )
     ]
@@ -8004,13 +8255,13 @@ def unreviewed_applicability_units(
             if normalized is not None:
                 inventory.setdefault(_input_unit_key(normalized), normalized)
     reviewed = _reviewed_applicability_keys(state.applicability_records)
-    tested_inputs, tested_endpoints = _terminal_hypothesis_review_keys(state)
+    tested_inputs, _tested_endpoints = _terminal_hypothesis_review_keys(state)
     reviewed |= tested_inputs
     unresolved: list[dict[str, Any]] = []
     for key, row in inventory.items():
         if context_only_input_reason(row):
             continue
-        if key not in reviewed and (key[0], key[1]) not in tested_endpoints:
+        if key not in reviewed:
             unresolved.append(
                 {
                     "endpoint": key[0],

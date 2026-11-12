@@ -56,6 +56,19 @@ def test_curl_http_probe_honors_the_shared_timeout_field() -> None:
     assert plan.argv[plan.argv.index("--max-time") + 1] == "30"
 
 
+def test_curl_http_probe_uses_curl_native_head_semantics() -> None:
+    plan = _build_curl_http_probe(
+        _tool_spec("curl_http_probe"),
+        {
+            "url": "http://example.test/large.pdf",
+            "method": "HEAD",
+        },
+    )
+
+    assert "-I" in plan.argv
+    assert "-X" not in plan.argv
+
+
 def test_safe_template_value_allows_query_string_urls() -> None:
     url = "http://192.168.78.1:9100/vulnerabilities/sqli/?id=1&Submit=Submit"
     assert _safe_template_value("url", url) == url

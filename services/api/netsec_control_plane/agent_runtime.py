@@ -2765,6 +2765,14 @@ def _apply_task_runtime_events(
             or bool((task.metadata or {}).get("report_writer_completed"))
         )
     )
+    completed_report_times = (
+        *completed_report_times,
+        *(
+            event.created_at
+            for event in events
+            if str(event.event_type or "") == "agent_runtime.report_writer_completed"
+        ),
+    )
     if completed_report_times:
         latest_completion = max(completed_report_times)
         for task_id, task in tuple(by_id.items()):

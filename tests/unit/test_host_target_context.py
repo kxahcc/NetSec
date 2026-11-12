@@ -1160,7 +1160,7 @@ def test_coverage_context_exposes_derived_unresolved_unit_class_work() -> None:
     assert unresolved[0]["name"] == "id"
     assert unresolved[0]["basis"] in {
         "model_applicability_requires_verdict_or_narrowing",
-        "surface_semantics_requires_proof_or_justified_narrowing",
+        "surface_semantics_requires_review_or_justified_narrowing",
     }
     assert "unresolved_coverage_requirements" in str(prompt.messages[0]["content"])
 
@@ -1227,6 +1227,69 @@ def test_one_million_token_window_batches_the_frontier_but_keeps_counts_complete
     # Keep the volatile state tail small enough that the append-only
     # system/scope/transcript prefix dominates provider prompt-cache credit.
     assert len(prompt.context_message["content"]) < 12_000
+
+
+def test_dense_host_state_keeps_the_hard_context_cap_and_all_mechanism_classes() -> None:
+    units = [
+        {
+            "endpoint": "http://target.test/search",
+            "method": "GET",
+            "location": "query",
+            "name": "id",
+        },
+        {
+            "endpoint": "http://target.test/upload",
+            "method": "POST",
+            "location": "upload",
+            "name": "file",
+            "declared_type": "file",
+        },
+        {
+            "endpoint": "http://target.test/comment",
+            "method": "POST",
+            "location": "body_form",
+            "name": "message",
+            "declared_type": "textarea",
+        },
+        {
+            "endpoint": "http://target.test/switch",
+            "method": "POST",
+            "location": "body_form",
+            "name": "password_new",
+        },
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            budget={"claim_repair_active": True},
+            input_points=units,
+            coverage_gaps={
+                "unreviewed_units": units,
+                "unreviewed_unit_count": len(units),
+                "unresolved_surface_reviews": [
+                    {"endpoint": "http://target.test/" + "x" * 500}
+                    for _ in range(20)
+                ],
+            },
+            target_state={
+                "url": "http://target.test/",
+                "observations": [
+                    {"summary": "large observation " * 500} for _ in range(40)
+                ],
+            },
+            hypotheses=[
+                {"id": f"hyp-{index}", "claim": "claim " * 400}
+                for index in range(20)
+            ],
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+    classes = {
+        row["class"]
+        for row in context["coverage_gaps"]["unresolved_mechanisms_by_class"]
+    }
+
+    assert len(prompt.context_message["content"]) <= 12_000
+    assert {"sqli", "file_upload", "xss", "csrf"} <= classes
 
 
 def test_unvisited_endpoint_context_exposes_a_short_application_inventory() -> None:

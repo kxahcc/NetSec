@@ -44,7 +44,7 @@ _SYSTEM_POLICY = (
     "`frontier_capabilities` is a read-only discovery hint derived from the mechanisms currently live in this session. When it names a specialist verifier that is not yet in capability_shortlist, use tool_search with that exact tool id, inspect it with tool_detail, and choose it when its declared evidence contract fits. It is not a work order and does not constrain unknown mechanisms. `source_shortlist` holds methodology candidates returned by skill discovery. If one materially governs the next target-facing action, load it with skill_load before acting; do not keep re-searching metadata after a usable candidate is known. "
     "The preceding one-shot curl-multipart fallback is superseded for Host proof lanes: use http_state_change_workflow for durable multipart writes; curl multipart is discovery only. "
     "For multipart upload proof, use http_state_change_workflow with multipart_file/multipart_fields in change, a post_change_readback that proves the artifact is accessible or executable, a rollback that asserts the artifact is gone (assert_status=404 or assert_not_contains of a unique marker), and a post-rollback readback confirming restoration. A one-shot multipart curl request is discovery only because it cannot close cleanup debt. "
-    "auth_session_summary distinguishes a login-established authenticated session from pre-login or challenge cookies: when fresh_authenticated_session_count is greater than zero, reuse it and do not describe the target as lacking authentication; if only a stale authenticated session is recorded, verify it or perform a bounded re-login. Test authenticated and unauthenticated lanes deliberately. "
+    "auth_session_summary distinguishes a login-established authenticated session from pre-login or challenge cookies: when fresh_authenticated_session_count is greater than zero, reuse it and do not describe the target as lacking authentication; if only a stale authenticated session is recorded, verify it or perform a bounded re-login. When a proof specifically requires a fresh identity or verification of a new/changed credential, call web_login_form with force_new_login=true; otherwise reuse the session and omit that flag. Test authenticated and unauthenticated lanes deliberately. "
     "Candidate surfaces are observations, not findings. Emit hypothesis_updates items shaped as {id,claim,claim_class,target,method,parameter,evidence_refs,evidence_criteria,falsification_criteria,status}. A claim must describe a concrete abusive effect and a control that could falsify it. Respect objective_scope.execution_categories and excluded_categories. "
     "Explore by trust boundary and observed data flow, not by a fixed vulnerability list. For every distinct surface ask what user-controlled data can alter: control flow, response interpretation, identity/authorization scope, resource selection, or durable server-side state. Compare a control request with the smallest safe perturbation, and require an independent readback/execution/callback signal for the claimed effect. Finding one issue must increase scrutiny of sibling inputs, alternate methods, authenticated versus unauthenticated views and stateful follow-up pages rather than ending exploration. "
     "Only the independent Judge sets terminal obligation verdicts. Submit claims only with target-bound evidence and model-authored report_fields. Every claim carries claim_goal=prove for a positive vulnerability/effect claim, or claim_goal=refute when the hypothesis asserts that an effect is absent; a refutation still needs target-bound control evidence but does not need the positive exploit shape. Keep each submit_claims batch to at most four claims and keep fields compact: put evidence IDs in evidence_refs instead of pasting raw logs; title <=200 chars, description/impact/remediation <=800, poc/repro <=1400. Set ready_for_claim when its evidence contract is met. A Judge result is a checkpoint: continue other justified coverage while budget remains. If a refutation proves a narrower condition than the exact claim (for example authenticated file read instead of unauthenticated read), keep the narrower evidence and open a new, precisely scoped hypothesis with a new id; never rewrite or resubmit the terminal verdict. "
@@ -104,12 +104,13 @@ _CLAIM_REPAIR_SYSTEM_POLICY = (
 )
 _NO_TOOL_CONTRACT_REPAIR_POLICY = (
     "The previous response selected execute_tools without a provider-native tool call. "
-    "Target tool execution is disabled for this repair turn; do not call tools. Return exactly "
-    "one JSON object and no prose. Allowed decisions are submit_claims, record_state, "
-    "or finish. Persist coverage records from the observed facts already present in "
-    "current_target_state; do not invent a tool result or claim an unobserved fact. "
-    "For record_state, tool_calls, claim_submissions, hypothesis_updates and "
-    "obligation_updates must be omitted or empty."
+    "Tools are disabled. Return exactly one JSON object, with no prose. Allowed decision "
+    "values are submit_claims, record_state and finish. Use only facts in "
+    "current_target_state; never invent evidence. Required shape: "
+    '{"decision":"submit_claims|record_state|finish","reason":"...",'
+    '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
+    '"surface_review_records":[],"input_unit_updates":[],"surface_endpoint_updates":[]}. '
+    "For record_state, tool_calls and hypothesis_updates are invalid."
 )
 
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
@@ -217,6 +218,19 @@ class HostTargetPromptAssembler:
                 "input and unvisited endpoint using the recorded liveness "
                 "evidence. Then finish; do not invent evidence."
             )
+        # Work-mode and repair/settlement policies are added after the typed
+        # workboard is built. Re-apply the boundary now; otherwise 1-2K chars of
+        # late policy silently pushed the volatile tail back over its declared
+        # budget and degraded provider-cache reuse.
+        context_payload = (
+            _bounded_turn_context(
+                context_payload,
+                max_chars=_SETTLEMENT_TURN_CONTEXT_MAX_CHARS,
+                list_limits=_SETTLEMENT_TURN_CONTEXT_LIST_LIMITS,
+            )
+            if settlement_only
+            else _bounded_turn_context(context_payload)
+        )
         context_message = {
             "role": "user",
             "content": json.dumps(
@@ -507,6 +521,150 @@ def _group_unresolved_coverage_requirements(
     return grouped
 
 
+def _group_coverage_requirements_by_class(
+    rows: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Give the model a bounded, class-level view of the complete frontier.
+
+    Endpoint grouping answers "where should I act"; class grouping answers
+    "which observed mechanisms are still unaccounted for".  The latter must not
+    be truncated to the first few endpoints, otherwise a long target can hide
+    upload, XSS or CSRF debt merely because SQL injection endpoints appeared
+    earlier in the inventory.
+    """
+
+    groups: dict[str, dict[str, Any]] = {}
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        class_name = str(raw.get("class") or "").strip()
+        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
+        endpoint = str(unit.get("endpoint") or "").strip()
+        if not class_name or not endpoint:
+            continue
+        group = groups.setdefault(
+            class_name,
+            {
+                "class": class_name,
+                "units": [],
+                "evidence_shape": [],
+                "why": [],
+            },
+        )
+        group["units"].append(
+            {
+                "endpoint": endpoint,
+                "method": str(unit.get("method") or "GET").strip().upper(),
+                "location": str(unit.get("location") or "").strip().lower(),
+                "name": str(unit.get("name") or "").strip(),
+            }
+        )
+        for field in ("evidence_shape", "why"):
+            value = raw.get(field)
+            if isinstance(value, Mapping):
+                value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            text = str(value or "").strip()
+            if text:
+                group[field].append(text)
+    result: list[dict[str, Any]] = []
+    for group in groups.values():
+        units = list(
+            {
+                (
+                    row["endpoint"],
+                    row["method"],
+                    row["location"],
+                    row["name"],
+                ): row
+                for row in group["units"]
+            }.values()
+        )
+        evidence_shapes = list(dict.fromkeys(group["evidence_shape"]))
+        explanations = list(dict.fromkeys(group["why"]))
+        result.append(
+            {
+                "class": group["class"],
+                "unit_count": len(units),
+                "endpoint_count": len({row["endpoint"] for row in units}),
+                "units": units[:6],
+                "evidence_shape": (
+                    evidence_shapes[0]
+                    if len(evidence_shapes) == 1
+                    else evidence_shapes
+                ),
+                "why": explanations[0] if len(explanations) == 1 else explanations,
+            }
+        )
+    return sorted(result, key=lambda row: (-row["unit_count"], row["class"]))
+
+
+def _compact_coverage_for_hard_budget(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Preserve class breadth when the volatile tail reaches its hard ceiling."""
+
+    scalar_keys = (
+        "class_floor_policy",
+        "mechanism_hint_policy",
+        "mechanism_hint_unit_count",
+        "input_point_count",
+        "context_only_input_count",
+        "unreviewed_unit_count",
+        "open_hypothesis_count",
+        "discovered_endpoint_count",
+        "visited_endpoint_count",
+        "unvisited_endpoint_count",
+        "unreviewed_surface_review_count",
+        "unresolved_coverage_requirement_count",
+        "unresolved_mechanism_group_count",
+    )
+    compact = {key: value[key] for key in scalar_keys if key in value}
+    groups = value.get("unresolved_mechanisms_by_class")
+    groups = groups if isinstance(groups, list) else []
+    compact_groups: list[dict[str, Any]] = []
+    for raw in groups[:12]:
+        if not isinstance(raw, Mapping):
+            continue
+        compact_groups.append(
+            {
+                "class": str(raw.get("class") or ""),
+                "unit_count": int(raw.get("unit_count") or 0),
+                "endpoint_count": int(raw.get("endpoint_count") or 0),
+                "units": [
+                    {
+                        "endpoint_path": _endpoint_path(unit.get("endpoint")),
+                        "method": str(unit.get("method") or ""),
+                        "location": str(unit.get("location") or ""),
+                        "name": str(unit.get("name") or ""),
+                    }
+                    for unit in list(raw.get("units") or ())[:8]
+                    if isinstance(unit, Mapping)
+                ],
+                "evidence_shape": _bounded_text_value(
+                    raw.get("evidence_shape"),
+                    120,
+                ),
+            }
+        )
+    compact["unresolved_mechanisms_by_class"] = compact_groups
+    compact["unreviewed_units_compact"] = list(
+        value.get("unreviewed_units_compact") or ()
+    )[:32]
+    compact["unresolved_surface_reviews"] = _bounded_json_value(
+        list(value.get("unresolved_surface_reviews") or ())[:4],
+        max_string=160,
+        max_items=4,
+    )
+    return compact
+
+
+def _endpoint_path(value: Any) -> str:
+    text = str(value or "")
+    separator = text.find("://")
+    if separator < 0:
+        return text
+    path_start = text.find("/", separator + 3)
+    return text[path_start:] if path_start >= 0 else "/"
+
+
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     limits = _context_limits(state)
     settlement = settlement_reading(state)
@@ -574,6 +732,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         for key in ("sources_available", "sources_used_in_this_run")
         if key in raw_guidance
     }
+    coverage_context["unreviewed_units_compact"] = [
+        "|".join(
+            (
+                _endpoint_path(row.get("endpoint")),
+                str(row.get("method") or "GET").strip().upper(),
+                str(row.get("location") or "").strip().lower(),
+                str(row.get("name") or "").strip(),
+            )
+        )
+        for row in unreviewed_units[:32]
+    ]
     # Stage-1 class floors are advisory UI/audit readings.  Putting the
     # ``sqli/xss/...`` work orders in the Host decision context biases the
     # autonomous agent toward a fixed checklist.  Host covers only live inputs,
@@ -581,19 +750,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["class_floor_policy"] = (
         "excluded_from_host_decisions; derive hypotheses from observed target behavior"
     )
-    coverage_context["mechanism_hints"] = [
-        {
-            "class": str(row.get("class") or ""),
-            "unit": dict(row.get("unit") or {}),
-            "why": str(row.get("why") or ""),
-            "evidence_shape": str(row.get("evidence_shape") or ""),
-        }
-        for row in infer_mechanism_requirements(state.input_points)[:8]
+    mechanism_hints = [
+        dict(row)
+        for row in infer_mechanism_requirements(state.input_points)
         if isinstance(row, Mapping)
     ]
+    coverage_context["mechanism_hint_unit_count"] = len(mechanism_hints)
     coverage_context["mechanism_hint_policy"] = (
-        "optional explored-surface hints; adopt, replace or ignore them based on "
-        "target behavior, and preserve model-authored unknown mechanisms"
+        "review each observed-surface hint before closing coverage: either open "
+        "a falsifiable hypothesis/proof obligation or record an evidence-based "
+        "narrowing. Hints are not a fixed class matrix; replace them when target "
+        "behavior supports another or unknown mechanism"
     )
     # The finish gate derives unresolved obligations from the latest
     # applicability records and Judge verdicts.  Keep that derived frontier in
@@ -602,6 +769,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     # held fifteen live unit/class requirements open.
     coverage_context["unresolved_coverage_requirements"] = (
         grouped_coverage_requirements[: limits["coverage"]]
+    )
+    coverage_context["unresolved_mechanisms_by_class"] = (
+        _group_coverage_requirements_by_class(derived_coverage_requirements)[:12]
     )
     coverage_context["unresolved_coverage_requirement_count"] = len(
         derived_coverage_requirements
@@ -938,8 +1108,52 @@ def _obligation_is_open(row: Mapping[str, Any]) -> bool:
     )
 
 
-_TURN_CONTEXT_MAX_CHARS = 16_000
+_TURN_CONTEXT_MAX_CHARS = 12_000
 _SETTLEMENT_TURN_CONTEXT_MAX_CHARS = 48_000
+
+# These values are summaries of durable state, not the durable state itself.
+# Bound them before the context reaches the provider; applying list limits alone
+# still allowed a few nested target_state/coverage rows to exceed the declared
+# character budget by 70-100%, which directly increased cache-miss tokens.
+_TURN_CONTEXT_VALUE_STRING_LIMITS = {
+    "target_state": 120,
+    "coverage_gaps": 320,
+    "exploration": 220,
+    "domain_ledger": 220,
+    "obligations": 300,
+    "hypotheses": 280,
+    "judge_feedback": 280,
+    "evidence_facts": 240,
+    "evidence_access": 240,
+    "memory": 180,
+    "loaded_skills": 360,
+    "capability_shortlist": 180,
+    "frontier_capabilities": 180,
+    "auth_session_summary": 240,
+}
+
+_TURN_CONTEXT_DROP_ORDER = (
+    "source_usage",
+    "source_shortlist",
+    "capability_attribution",
+    "subagent_messages",
+    "subagents",
+    "recent_results",
+    "completed_hypotheses",
+    "project_memory",
+    "durable_mutations",
+    "model_usage",
+    "coverage_debt",
+    "applicability_records",
+    "domain_ledger",
+    "exploration",
+    "memory",
+    "loaded_skills",
+    "capability_shortlist",
+    "frontier_capabilities",
+    "evidence_facts",
+    "evidence_access",
+)
 
 # A target workboard is a decision surface, not an evidence archive.  These are
 # the executable frontier and durable references the model needs to choose the
@@ -1065,23 +1279,84 @@ def _bounded_turn_context(
             key: min(value, keep)
             for key, value in list_limits.items()
         }
+        tighter_omitted: dict[str, int] = {}
         projected = _project_named_context_lists(
             payload,
             limits=tighter,
-            omitted={},
+            omitted=tighter_omitted,
         )
-    final_chars = len(
-        json.dumps(projected, ensure_ascii=False, sort_keys=True, default=str)
-    )
+        omitted.update(tighter_omitted)
+    # The JSON envelope and the projection receipt themselves consume budget.
+    # Leave room for both so ``max_chars`` is a real upper bound, not a hint.
+    body_budget = max(2_000, max_chars - 1_000)
+    for key, string_limit in _TURN_CONTEXT_VALUE_STRING_LIMITS.items():
+        if _serialized_chars(projected) <= body_budget:
+            break
+        if key in projected:
+            projected[key] = _bounded_json_value(
+                projected[key],
+                max_string=string_limit,
+                max_items=8,
+            )
+    dropped_top_level_keys: list[str] = []
+    for key in _TURN_CONTEXT_DROP_ORDER:
+        if _serialized_chars(projected) <= body_budget:
+            break
+        if key in projected:
+            projected.pop(key, None)
+            dropped_top_level_keys.append(key)
+    # Last-resort compaction: preserve identity, counts, decisions, policies
+    # and the live frontier, while reducing every remaining collection.  This
+    # path is preferable to silently sending an over-budget volatile tail.
+    if _serialized_chars(projected) > body_budget:
+        coverage_value = projected.get("coverage_gaps")
+        projected = _bounded_json_value(
+            projected,
+            max_string=180,
+            max_items=3,
+        )
+        if isinstance(coverage_value, Mapping):
+            projected["coverage_gaps"] = _compact_coverage_for_hard_budget(
+                coverage_value
+            )
+    if _serialized_chars(projected) > body_budget and isinstance(
+        projected.get("target_state"), Mapping
+    ):
+        target_state = dict(projected["target_state"])
+        projected["target_state"] = {
+            key: target_state.get(key)
+            for key in (
+                "asset_id",
+                "url",
+                "host",
+                "service",
+                "port",
+                "ip",
+                "observation_count",
+                "inventory_counts",
+                "observations",
+            )
+            if target_state.get(key) not in (None, "", [], {})
+        }
+    final_chars = _serialized_chars(projected)
+    omitted_total = sum(omitted.values())
     projected["context_projection"] = {
         "schema_version": "netsec.host_turn_context_projection/1",
         "full_source": "typed_state",
-        "omitted_list_items": dict(sorted(omitted.items())),
+        "omitted_list_item_count": omitted_total,
+        "omitted_lists": dict(sorted(omitted.items())[:8]),
+        "omitted_list_items": dict(sorted(omitted.items())[:8]),
+        "dropped_top_level_key_count": len(dropped_top_level_keys),
+        "dropped_top_level_keys": dropped_top_level_keys[:8],
         "serialized_chars": final_chars,
         "max_chars": max_chars,
         "expand_via": "resource_read(netsec://current-context)",
     }
     return projected
+
+
+def _serialized_chars(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str))
 
 
 def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
@@ -1752,11 +2027,12 @@ def _bounded_json_value(
                 max_string=max_string,
                 max_items=max_items,
             )
-            # ``max_items`` bounds collections. Applying the same small number
-            # to object keys silently removed identity/evidence fields from a
-            # single row (for example memory_id consumed the two-key budget and
-            # dropped summary). Keep a separate structural floor for mappings.
-            for key, item in list(value.items())[: max(24, max_items)]
+            # Never use collection truncation for mapping keys. In a workboard
+            # with more than 24 top-level fields this silently removed whole
+            # decision fields (coverage_gaps was lost after value compaction),
+            # producing a smaller but semantically incomplete prompt. Only list
+            # values are bounded by ``max_items``.
+            for key, item in value.items()
         }
     if isinstance(value, (list, tuple)):
         return [

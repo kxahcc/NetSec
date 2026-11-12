@@ -2128,7 +2128,11 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
         minimum=3,
         maximum=45,
     )
-    command = ["curl", "-i", "-sS", "-L", "--connect-timeout", str(connect_timeout), "--max-time", str(max_time), "-X", method]
+    command = ["curl", "-i", "-sS", "-L", "--connect-timeout", str(connect_timeout), "--max-time", str(max_time)]
+    # ``-X HEAD`` changes only the request verb; curl still expects a response
+    # body and reports transfer error 18 when the server closes after headers.
+    # ``-I`` installs curl's proper HEAD semantics and suppresses the body.
+    command.extend(["-I"] if method == "HEAD" else ["-X", method])
     display_command = list(command)
     headers = args.get("headers") or {}
     if isinstance(headers, dict):
