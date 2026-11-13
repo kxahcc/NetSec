@@ -7,8 +7,8 @@ verify, so they run as ordinary tests:
    random string must not change a single verdict or depth (review 01 §5.3);
 2. **tamper downgrades** -- changing one byte of a cited artifact must demote the
    judgement to ``needs_evidence`` (independent verification actually runs);
-3. **hint-free coverage** -- coverage units and the per-class floor come from
-   structure, not from the hint vocabulary (review 09 §4.1, action 2).
+3. **hint-free coverage** -- mechanism candidates come from observed field,
+   location, type and path semantics, never from a fixed class matrix.
 """
 
 from __future__ import annotations
@@ -16,9 +16,11 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from netsec_control_plane.class_coverage import build_class_coverage, classes_for_input
 from netsec_control_plane.evidence_diff import verify_evidence_judgements_independently
 from netsec_control_plane.judgement_ledger import ledger_from_events, summarize
+from netsec_agent_framework.host_coverage_contract import (
+    infer_mechanism_requirements,
+)
 
 
 class _Event:
@@ -125,14 +127,27 @@ def test_tampering_with_a_cited_artifact_downgrades_the_judgement(
     )
 
 
-def test_coverage_units_come_from_structure_not_from_names() -> None:
-    """A path called ".../sqli/..." adds no SQLi unit: only a query/body input does."""
-
-    assert classes_for_input("path") == ("idor", "access_control")
-    coverage = build_class_coverage(
-        inputs=[
-            {"endpoint": "http://h/sqli/", "method": "GET", "location": "path", "name": "path_id"},
-            {"endpoint": "http://h/item", "method": "GET", "location": "query", "name": "id"},
+def test_mechanism_candidates_come_from_semantics_not_a_class_floor() -> None:
+    hints = infer_mechanism_requirements(
+        [
+            {
+                "endpoint": "http://h/sqli/",
+                "method": "GET",
+                "location": "path",
+                "name": "path_id",
+            },
+            {
+                "endpoint": "http://h/item",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            },
         ]
     )
-    assert coverage["classes"]["sqli"]["units"] == 1, "the query parameter is the only SQLi unit"
+    sqli_units = {
+        (hint["unit"]["endpoint"], hint["unit"]["name"])
+        for hint in hints
+        if hint["class"] == "sqli"
+    }
+
+    assert sqli_units == {("http://h/item", "id")}

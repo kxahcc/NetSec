@@ -500,6 +500,9 @@ def test_model_turn_preserves_the_stable_prefix_and_appends_a_new_state_tail() -
     assert second_prompt.messages[0] == first_prompt.messages[0]
     assert second_prompt.messages[-1] == second_prompt.context_message
     assert second_prompt.segment_metrics["transient_contexts_omitted"] == 0
+    assert second_prompt.segment_metrics["replay_context_message_count"] == 1
+    assert second_prompt.segment_metrics["replay_context_chars"] > 0
+    assert second_prompt.segment_metrics["replay_context_transcript_ratio"] > 0
     context_content = first_prompt.context_message["content"]
     assert any(
         row.get("content") == context_content

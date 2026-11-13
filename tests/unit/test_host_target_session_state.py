@@ -610,6 +610,10 @@ def test_verify_event_carries_judgement_delta_not_a_second_full_ledger() -> None
     )
 
     assert "report_snapshot" not in payload
+    assert payload["report_projection"]["schema_version"] == (
+        "netsec.host_report_projection/1"
+    )
+    assert payload["report_projection"]["findings"] == []
     assert payload["recent_results"] == []
     assert payload["input_points"] == []
     assert payload["discovered_endpoints"] == []

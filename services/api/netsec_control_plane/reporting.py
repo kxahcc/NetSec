@@ -442,7 +442,9 @@ def _latest_host_obligation_rows(
         candidate = (payload, rows)
         if fallback is None:
             fallback = candidate
-        if isinstance(payload.get("report_snapshot"), Mapping):
+        if isinstance(payload.get("report_snapshot"), Mapping) or isinstance(
+            payload.get("report_projection"), Mapping
+        ):
             return candidate
     return fallback or ({}, ())
 
@@ -598,6 +600,8 @@ def _writer_coverage_readings(
         report_snapshot = (
             host_payload.get("report_snapshot")
             if isinstance(host_payload.get("report_snapshot"), Mapping)
+            else host_payload.get("report_projection")
+            if isinstance(host_payload.get("report_projection"), Mapping)
             else {}
         )
         if report_snapshot:

@@ -899,3 +899,70 @@ def test_upload_finding_inherits_the_only_semantic_request_subject() -> None:
         debt.kind == "mechanism" and debt.mechanism_class == "file_upload"
         for debt in ledger.coverage_debt
     )
+
+
+def test_corrected_verdict_subject_does_not_review_the_raw_wrong_method() -> None:
+    endpoint = "http://target.test/upload"
+    state = HostTargetLoopState(
+        engagement_id="eng-subject-authority",
+        host_run_id="run-subject-authority",
+        target="http://target.test/",
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+                "declared_type": "text",
+            },
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "upload",
+                "name": "q",
+                "declared_type": "file",
+            },
+        ],
+        obligations={
+            "obligation:upload": {
+                "id": "obligation:upload",
+                "claim_kind": "finding",
+                "claim_class": "file_upload",
+                "target": endpoint,
+                "method": "GET",
+                "parameter": "q",
+                "status": "accepted",
+                "evidence_refs": ["ev-upload"],
+                "report_fields": {
+                    "title": "Arbitrary file upload",
+                    "impact": "Uploaded content executes.",
+                    "poc": "POST /upload",
+                    "remediation": "Validate uploads.",
+                },
+            }
+        },
+        evidence_refs=["ev-upload"],
+        evidence_index={
+            "ev-upload": {
+                "tool_id": "http_state_change_workflow",
+                "target_binding": {"url": endpoint},
+                "agent_read": True,
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    surfaces = {
+        (row.method, row.name): row.review_status
+        for row in ledger.surface_facts
+        if row.kind == "input"
+    }
+
+    assert ledger.findings[0].method == "POST"
+    assert surfaces[("POST", "q")] == "reviewed"
+    assert surfaces[("GET", "q")] == "unreviewed"
+    assert any(
+        debt.kind == "surface_review"
+        and debt.metadata.get("unit", {}).get("method") == "GET"
+        for debt in ledger.coverage_debt
+    )

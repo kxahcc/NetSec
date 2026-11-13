@@ -177,6 +177,7 @@ MODEL_VISIBLE_BUDGET_KEYS = (
     "proof_tail_turns",
     "proof_tail_end_turn",
     "proof_tail_reason",
+    "proof_tail_baseline_debt_count",
     "coverage_disposition",
     "exhausted_reason",
 )
@@ -263,7 +264,7 @@ _TARGET_UNREACHABLE_SETTLEMENT_THRESHOLD = 2
 _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
-_MAX_PROOF_TAIL_SEGMENTS = 1
+_MAX_PROOF_TAIL_SEGMENTS = 3
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 2_000
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
@@ -1985,21 +1986,41 @@ class HostTargetLoopRunner:
         tail_baseline_evidence_turn = _non_negative_int(
             state.budget.get("proof_tail_baseline_evidence_turn")
         )
+        tail_baseline_debt_count = _non_negative_int(
+            state.budget.get("proof_tail_baseline_debt_count")
+        )
+        current_debt_count = _non_negative_int(
+            settlement_reading(state).get("debt_count")
+        )
+        remaining_work = bool(
+            current_debt_count
+            or open_obligation_ids(state)
+            or unvisited_surface_endpoints(state, limit=1)
+        )
+        tail_progress = bool(
+            last_evidence_turn > tail_baseline_evidence_turn
+            or (
+                tail_baseline_debt_count > 0
+                and current_debt_count < tail_baseline_debt_count
+            )
+        )
         if (
             not safety_handoff
             and proof_tail_segments > 0
             and proof_tail_segments < _MAX_PROOF_TAIL_SEGMENTS
-            and last_evidence_turn > tail_baseline_evidence_turn
+            and remaining_work
+            and tail_progress
         ):
-            # New target-bound evidence arrived inside the first bounded tail.
-            # Grant one more explicit segment instead of silently converting
-            # that newly opened work into settlement debt.
+            # A further segment requires both remaining work and observable
+            # progress. This preserves useful proof work without turning the
+            # proof tail into an unconditional loop.
             next_segment = proof_tail_segments + 1
             state.budget["proof_tail_used"] = True
             state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
             state.budget["proof_tail_segments"] = next_segment
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
+            state.budget["proof_tail_baseline_debt_count"] = current_debt_count
             state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = (
@@ -2035,6 +2056,7 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_segments"] = 1
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
+            state.budget["proof_tail_baseline_debt_count"] = current_debt_count
             state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = "unvisited_surface_frontier_before_settlement"
@@ -2053,6 +2075,7 @@ class HostTargetLoopRunner:
             and proof_tail_segments == 0
             and proof_limit > 0
             and _non_negative_int(state.turn_index) >= proof_limit
+            and remaining_work
             and last_evidence_turn > 0
             and last_evidence_turn
             >= max(0, proof_limit - min(4, self.max_settlement_turns))
@@ -2066,6 +2089,7 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_segments"] = 1
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
+            state.budget["proof_tail_baseline_debt_count"] = current_debt_count
             state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = "accepted_evidence_before_settlement"

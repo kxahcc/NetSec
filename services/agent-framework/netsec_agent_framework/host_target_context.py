@@ -175,6 +175,8 @@ class HostTargetPromptAssembler:
         }
         raw_transcript: list[Mapping[str, Any]] = []
         omitted_transient_contexts = 0
+        replay_context_count = 0
+        replay_context_chars = 0
         for message in state.transcript:
             if not isinstance(message, Mapping):
                 continue
@@ -185,6 +187,9 @@ class HostTargetPromptAssembler:
                 # contain these rows, so filter them at the provider boundary.
                 omitted_transient_contexts += 1
                 continue
+            if bool(message.get("context_replay_safe")):
+                replay_context_count += 1
+                replay_context_chars += len(str(message.get("content") or ""))
             raw_transcript.append(message)
         transcript = _provider_transcript(raw_transcript)
         context_payload = _current_turn_context(state)
@@ -258,6 +263,12 @@ class HostTargetPromptAssembler:
             "transcript_messages": len(transcript),
             "transcript_chars": len(json.dumps(transcript, ensure_ascii=False)),
             "transient_contexts_omitted": omitted_transient_contexts,
+            "replay_context_message_count": replay_context_count,
+            "replay_context_chars": replay_context_chars,
+            "replay_context_transcript_ratio": round(
+                replay_context_chars / max(1, len(json.dumps(transcript, ensure_ascii=False))),
+                4,
+            ),
             "context_chars": len(context_message["content"]),
             "tool_count": len(prompt_tools),
             "tool_schema_chars": len(

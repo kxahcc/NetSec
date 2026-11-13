@@ -11,6 +11,7 @@ from netsec_agent_framework.host_target_loop import HostTargetLoopState
 
 
 HOST_REPORT_SNAPSHOT_SCHEMA_VERSION = "netsec.host_report_snapshot/1"
+HOST_REPORT_PROJECTION_SCHEMA_VERSION = "netsec.host_report_projection/1"
 
 
 class HostReportSnapshot(BaseModel):
@@ -99,8 +100,36 @@ def build_host_report_snapshot(
     )
 
 
+def compact_host_report_projection(
+    snapshot: HostReportSnapshot,
+) -> dict[str, Any]:
+    """Return the canonical facts report readers need without the raw physics.
+
+    Surface facts, mechanism rows, proof attempts and evidence bodies remain in
+    the terminal snapshot/checkpoint.  A non-terminal Host still needs one
+    authoritative finding/verdict/debt projection so a live or failed-run
+    report cannot show ledger counts beside an empty finding collection.
+    """
+
+    return {
+        "schema_version": HOST_REPORT_PROJECTION_SCHEMA_VERSION,
+        "engagement_id": snapshot.engagement_id,
+        "mission_id": snapshot.mission_id,
+        "host_run_id": snapshot.host_run_id,
+        "revision": snapshot.revision,
+        "terminal_status": snapshot.terminal_status,
+        "counts": dict(snapshot.counts),
+        "verdicts": [dict(row) for row in snapshot.verdicts],
+        "findings": [dict(row) for row in snapshot.findings],
+        "coverage_debt": [dict(row) for row in snapshot.coverage_debt],
+        "usage": dict(snapshot.usage),
+    }
+
+
 __all__ = [
     "HOST_REPORT_SNAPSHOT_SCHEMA_VERSION",
+    "HOST_REPORT_PROJECTION_SCHEMA_VERSION",
     "HostReportSnapshot",
     "build_host_report_snapshot",
+    "compact_host_report_projection",
 ]

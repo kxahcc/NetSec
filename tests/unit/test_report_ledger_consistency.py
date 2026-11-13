@@ -107,3 +107,57 @@ def test_host_report_snapshot_is_the_single_report_finding_authority() -> None:
     assert readings["domain_coverage_debt_count"] == 4
     assert readings["domain_findings"] == (finding,)
     assert readings["host_report_snapshot"]["host_run_id"] == "host-1"
+
+
+def test_nonterminal_verify_projection_keeps_the_canonical_finding_rows() -> None:
+    finding = {
+        "finding_id": "finding-live",
+        "title": "Live canonical finding",
+        "target": "http://target.test/item",
+        "claim_class": "sqli",
+    }
+    verdict = {
+        "verdict_id": "verdict-live",
+        "status": "accepted",
+        "claim_class": "sqli",
+        "target": "http://target.test/item",
+    }
+    debt = {"debt_id": "debt-live", "kind": "proof", "reason": "still open"}
+    event = {
+        "event_type": "host.evidence.judged",
+        "payload": {
+            "obligations": [{"id": "obligation-live", "status": "accepted"}],
+            "domain_ledger": {
+                "finding_count": 1,
+                "verdict_count": 1,
+                "coverage_debt_count": 1,
+            },
+            # High-frequency events intentionally omit these arrays. The
+            # compact report projection is the non-terminal canonical source.
+            "domain_findings": [],
+            "domain_verdicts": [],
+            "coverage_debt": [],
+            "report_projection": {
+                "host_run_id": "host-live",
+                "counts": {
+                    "finding_count": 1,
+                    "confirmed_finding_count": 1,
+                    "verdict_count": 1,
+                    "coverage_debt_count": 1,
+                    "coverage_complete": False,
+                },
+                "findings": [finding],
+                "verdicts": [verdict],
+                "coverage_debt": [debt],
+            },
+        },
+    }
+
+    readings = _writer_coverage_readings(ledger=None, events=(event,))
+
+    assert readings["domain_finding_count"] == 1
+    assert readings["domain_verdict_count"] == 1
+    assert readings["domain_coverage_debt_count"] == 1
+    assert readings["domain_findings"] == (finding,)
+    assert readings["domain_verdicts"] == (verdict,)
+    assert readings["domain_coverage_debt"] == (debt,)

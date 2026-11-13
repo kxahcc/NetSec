@@ -1145,7 +1145,24 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         # than silently closing the one the finding did not identify.
         if len(matching_inputs) == 1:
             terminal_input_keys.update(matching_inputs)
+    canonical_terminal_hypothesis_ids = {
+        verdict.hypothesis_id
+        for verdict in canonical_verdicts.values()
+        if str(verdict.status or "").strip().lower() in terminal_statuses
+        and verdict.hypothesis_id
+    }
     for row in terminal_rows:
+        row_hypothesis_id = str(
+            row.get("source_hypothesis_id")
+            or row.get("hypothesis_id")
+            or row.get("id")
+            or ""
+        ).strip()
+        # A canonical verdict owns both the corrected subject and the terminal
+        # decision. Replaying the pre-correction obligation here previously
+        # marked both GET and POST inputs reviewed when only POST was proven.
+        if row_hypothesis_id and row_hypothesis_id in canonical_terminal_hypothesis_ids:
+            continue
         target = _coverage_target(row.get("target")).casefold()
         raw_method = str(row.get("method") or "").strip().upper()
         method = raw_method or "GET"

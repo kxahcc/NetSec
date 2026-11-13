@@ -5502,6 +5502,14 @@ def test_new_evidence_at_the_proof_boundary_gets_one_bounded_proof_tail() -> Non
                 "evidence_turn_index": 2,
             }
         },
+        input_points=[
+            {
+                "endpoint": "http://target.test/sibling",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            }
+        ],
         budget={"max_turns": 2},
     )
 
@@ -5511,6 +5519,7 @@ def test_new_evidence_at_the_proof_boundary_gets_one_bounded_proof_tail() -> Non
     assert state.budget["proof_tail_used"] is True
     assert state.budget["proof_tail_turns"] == 6
     assert state.budget["proof_tail_segments"] == 1
+    assert state.budget["proof_tail_baseline_debt_count"] > 0
     assert runner._effective_turn_limit(state) == 8
     assert state.memory[-1]["kind"] == "proof_tail_granted"
 
@@ -5551,7 +5560,7 @@ def test_unvisited_endpoint_at_the_proof_boundary_gets_a_breadth_tail() -> None:
     assert runner._effective_turn_limit(state) == 8
 
 
-def test_new_evidence_during_proof_tail_gets_one_final_bounded_segment() -> None:
+def test_new_evidence_during_proof_tail_gets_a_progress_bounded_segment() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
         execute_tools=lambda _calls, _state: (),
@@ -5571,6 +5580,14 @@ def test_new_evidence_during_proof_tail_gets_one_final_bounded_segment() -> None
                 "evidence_turn_index": 2,
             }
         },
+        input_points=[
+            {
+                "endpoint": "http://target.test/sibling",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            }
+        ],
         budget={"max_turns": 2},
     )
     runner._enter_settlement_after_proof_budget(state)
@@ -5581,12 +5598,15 @@ def test_new_evidence_during_proof_tail_gets_one_final_bounded_segment() -> None
     state.obligations["obligation:accepted"]["judged_turn_index"] = 10
     runner._enter_settlement_after_proof_budget(state)
 
-    assert state.budget["proof_tail_segments"] == 1
-    assert state.budget["proof_tail_end_turn"] == 8
-    assert state.budget.get("settlement_mode") is True
+    assert state.budget["proof_tail_segments"] == 2
+    assert state.budget["proof_tail_end_turn"] == 20
+    assert state.budget.get("settlement_mode") is not True
 
-    assert state.budget["proof_budget_handoff_turn"] == 14
-    assert runner._effective_turn_limit(state) == 30
+    state.turn_index = 21
+    runner._enter_settlement_after_proof_budget(state)
+    assert state.budget.get("settlement_mode") is True
+    assert state.budget["proof_budget_handoff_turn"] == 21
+    assert runner._effective_turn_limit(state) == 37
 
 
 def test_recent_evidence_shortly_before_the_boundary_still_gets_a_proof_tail() -> None:
@@ -5609,6 +5629,14 @@ def test_recent_evidence_shortly_before_the_boundary_still_gets_a_proof_tail() -
                 "evidence_turn_index": 7,
             }
         },
+        input_points=[
+            {
+                "endpoint": "http://target.test/sibling",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            }
+        ],
         budget={"max_turns": 10},
     )
 
@@ -5617,6 +5645,35 @@ def test_recent_evidence_shortly_before_the_boundary_still_gets_a_proof_tail() -
     assert state.budget.get("settlement_mode") is not True
     assert state.budget["proof_tail_used"] is True
     assert state.budget["proof_tail_reason"] == "accepted_evidence_before_settlement"
+
+
+def test_accepted_evidence_without_remaining_work_does_not_burn_a_proof_tail() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=8,
+    )
+    state = _state(
+        turn_index=2,
+        obligations={
+            "obligation:accepted": {
+                "id": "obligation:accepted",
+                "status": "accepted",
+                "claim_kind": "finding",
+                "evidence_refs": ["ev-accepted"],
+                "judged_turn_index": 2,
+                "evidence_turn_index": 2,
+            }
+        },
+        budget={"max_turns": 2},
+    )
+
+    runner._enter_settlement_after_proof_budget(state)
+
+    assert "proof_tail_segments" not in state.budget
+    assert state.budget["settlement_mode"] is True
 
 
 def test_budget_handoff_converts_a_late_tool_decision_into_settlement() -> None:

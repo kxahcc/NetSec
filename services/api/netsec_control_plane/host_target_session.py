@@ -23,7 +23,10 @@ from netsec_v2_contracts import ContractViolation
 from .class_vocabulary import OBSERVATION_CATEGORIES, class_alias
 from .objective_scope import ObjectiveScope
 from .agent_task_contract import host_target_task_id
-from .host_report_snapshot import build_host_report_snapshot
+from .host_report_snapshot import (
+    build_host_report_snapshot,
+    compact_host_report_projection,
+)
 
 
 HOST_TARGET_LOOP_EVENT_TYPES = {
@@ -784,6 +787,14 @@ def host_target_event_payload(
         payload["coverage_debt"] = []
         payload["domain_verdicts"] = []
         payload["domain_findings"] = []
+    elif node_id == "verify_claims":
+        # Judge batches are report-worthy transitions. Persist the compact
+        # canonical projection here so active and pre-terminal-failure reports
+        # can read the same finding/verdict/debt collections as the terminal
+        # snapshot without carrying evidence bodies on every turn.
+        payload["report_projection"] = compact_host_report_projection(
+            build_host_report_snapshot(state, domain_ledger)
+        )
     if include_state:
         payload["state"] = state_document
     if node_id == "verify_claims":
