@@ -1,0 +1,94 @@
+== 控制面 http://127.0.0.1:8000：可达
+
+== eng_69b51ff326364f1b8ef2
+  D1 判定/接受   claims=51 judged=18 accepted_findings=8 classes=['command_injection', 'csrf', 'file_upload', 'path_traversal', 'sqli', 'xss']
+  D4/D5 通道（claim 口径；self_audit 的 channel_* 行是 channel 口径）registrations=4 registered_unjudged=4 unclassified=0
+  I2 报告↔台账   见 self_audit 的 report_ledger 行（工具只读事件，不重建报告）
+  D6 方言        rows=18 illegal=0 normalization={'id': 1.0, 'class': 0.0, 'status': 0.0, 'evidence': 1.0}
+  D6 类名（值）  known=18 alias=0 surface=0 custom=0 missing=0 n/a=0
+  B1/B9 工具     failures=0 repaired=0 repeated=0 no_retry=0 suppressed=0
+  D2/B10 资源读  reads=60 resolved=60 ratio=1.0 by_form={'netsec-route': {'read': 2, 'resolved': 2, 'unresolved': 0}, 'relative-path': {'read': 58, 'resolved': 58, 'unresolved': 0}}
+  B10 模型参与   decisions=204 present=204 absent=0 unattributed=0 illegal=0 recovered=0
+  F27 被限制     total=0 counts={}
+  C4 成本/规模   cost_usd=0.3947 tokens=18514565 model_calls=134 events=1034
+  B4 经验沉淀    no distillation recorded
+
+稳定性：只给了一场 run，无法比较（同目标需要 ≥2 场）。
+
+== 保留策略：dry_run=True 上次运行=2026-10-29T18:41:43 可清理=43967 文件 {'artifacts': 449181828}（TTL 产物 30d / 备份 14d）；dry_run=True 表示只报告不删除，开关是环境变量 NETSEC_AUTO_RETENTION
+
+== A–K 清单读数（eng_69b51ff326364f1b8ef2，来源 view=live）
+   E2 端点发现                41
+   E2 端点已探测               37
+   E2 端点未探测               4
+   E3 输入点发现               36
+   E3 输入点已测               8
+   E3 输入点未测               28
+   E3 未测原因                （报告未发布该读数：input_untested_reason）
+   E4 无任何 claim 的类        0
+   E4 有接受 claim 的类        6
+   E4 有单元的类总数             7
+   F1 候选行数（报告）            1
+   F1 未定级行数（报告）           1
+   F1 候选通道数（引擎）           5
+   F1 去重后类别数              9
+   F2 确认行数（报告）            8
+   F2 确认通道数（引擎）           8（summary 行）
+   F3 降级行数                4
+   F5 观测行数                4
+   G4 导出一致                True
+   G5 报告↔台账一致             True
+   G6 台账接受 claim 数        8
+   口径说明（三个总体，别互相减）：claim = 一条判定记录（通道×类×证据）；channel = 打开的一个通道；row = 报告里去重后的一行。G6(claim) ≠ F2(row)、F1 报告行 ≠ F1 引擎通道；唯一能对账的关系是 G5 `report_ledger_consistent`（每条确认行都能追到已接受的 claim）。
+   C1 缓存命中率（算）          0.9449
+   F4 最高风险等级（summary）   high
+   G3 报告草稿              事件 3 次（operator 0） / 文档 3 份 / 非 operator 单文档最多 1 个 revision（目标 ≤2） ← 70873b03fb8e1d
+
+== 流程读数（A/B/C，来源：run 事件）
+   A1 Host 节点序列             （无 Host 节点回合）
+   A2 图最后一次                 status='completed' current_node='decide' blockers=''（共 3 次图事件）
+   A2 下一步                   review_report_and_conformance
+   A3 已执行节点（host_run）       （无 host_run.completed） terminal=''
+   A4 每节点回合数               （本 run 没有带 host_stage_node 的回合）
+   A4 节点访问次数               （Host run-agent 没有带 phase 的 task_updated，读不到访问次数）
+   A5 收尾顺序                  host_run.completed=2026-11-13 17:43:46 最后一次图推进=2026-11-13 17:13:21 最后草稿=2026-11-13 17:45:52 → 草稿在最后一次图推进之后（run 已停）
+   A6 残留任务                  0 个非终态 []
+   A7 池终局                   enabled=False paused=True reason='engagement completed: every Host run is terminal and no clai'
+   C6 暂停时等待任务               0 个（池暂停时这些任务在等驱动）
+   B1 工具分布                  6 种共 8 次：curl_http_probe×2, resource_read×2, whatweb_fingerprint×1, katana_crawl×1, httpx_probe×1, stage1_prioritisation×1
+   B9 探针调用                  3
+   C1 缓存 正常任务             0.944（calls=134）
+   C2 前缀稳定性               min_ratio=0.00 断裂调用=7/113 divergence={'first_call': 2, 'appended': 108, 'head_changed': 2, 'middle_changed': 1}
+   C3 易变块体积(字符)           max=794616 p50=326772（**总块** = 契约块 + 非契约块；检查单的 20k 预算只约束**非契约**部分 —— 裁剪器按设计豁免契约键：截断 output_contract 等于用便宜的 cache miss 换昂贵的失败 claim）
+   C3 裁剪读数      calls=5 动态块 max=20777 预算=12000 被摘要的键合计 {'context_refs': 18400, 'tool_selection_hints': 14590}
+   由其它工具读：C2 前缀稳定性→`cache_probe.py`；C5 闸门生效值→daemon 日志 `[budget]`；G1/G2 正文一致与标题层级→报告自检（F9）+ 前端守卫；H 前端→`ui_probe.py`
+
+== E5 期望清单对照（expected-findings-dvwa.yaml，目标 dvwa）
+   missed（完全没有记录）         /vulnerabilities/brute/  期望类别≈brute_force
+   found                  /vulnerabilities/exec/  期望类别≈command_injection
+   found                  /vulnerabilities/csrf/  期望类别≈csrf
+   found                  /vulnerabilities/fi/  期望类别≈lfi
+   found                  /vulnerabilities/upload/  期望类别≈file_upload
+   found                  /vulnerabilities/sqli/  期望类别≈sqli
+   found                  /vulnerabilities/sqli_blind/  期望类别≈sql_injection
+   missed（完全没有记录）         /vulnerabilities/weak_id/  期望类别≈weak_session
+   found                  /vulnerabilities/xss_d/  期望类别≈dom_xss
+   found                  /vulnerabilities/xss_r/  期望类别≈reflected_xss
+   missed（完全没有记录）         /vulnerabilities/xss_s/  期望类别≈stored_xss
+   missed（完全没有记录）         /vulnerabilities/open_redirect/  期望类别≈open_redirect
+   missed（完全没有记录）         /vulnerabilities/csp/  期望类别≈security_misconfiguration
+   missed（完全没有记录）         /vulnerabilities/javascript/  期望类别≈security_misconfiguration
+   missed（完全没有记录）         /vulnerabilities/captcha/  期望类别≈captcha
+   小结：期望 15 条；missed 7；extra（不在期望里的确认行）0
+
+== 韧性实验（F82）
+   J4 同 checkpoint 两分支隔离  已覆盖：单测 `test_control_plane_api_forks_product_conversation_with_isolated_graph_and_context_selection`（同源两次 fork，断言两个兄弟分支的 conversation_id 与 graph_run_id 互不相同、都不是源）
+   J3 kill -9 后续跑            未执行（需要一场在飞的 run；阶段门执行）
+      步骤：run 在飞 → `kill -9` 控制面 → 重启 → 核对（从哪个 checkpoint 续、有无重复执行、事件是否幂等）→ 读数 `resume_after_crash`（续跑点 / 重复执行数 / 丢失工作数）
+      为什么现在不做：它必须先有一场真实 run 在飞，而新建真实 run 需操作者授权
+
+== H 前端读数（真浏览器，ui_probe.py）
+   assert [data-testid=obligation-board]: 1 match(es)
+   final_url=http://127.0.0.1:8000/app/host
+   --- panel text (first 600 chars) ---
+   MEASURE {"viewport": 1600, "docScroll": 1600, "nodes": {".agent-product-console": null, ".agent-console-panel": null, ".agent-chat-pane": null, ".agent-inspector-pane": null, ".app-shell": {"left": 0, "right": 1600, "width": 1600, "clientWidth": 1600, "scrollWidth": 1600, "clientHeight": 2369, "scrollHeight": 2369, "overflowX": "visible", "overflowY": "visible"}, ".framework-menu": {"left": 12,
