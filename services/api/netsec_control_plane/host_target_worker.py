@@ -1598,7 +1598,7 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     if budget <= 0:
         # Role profiles publish a concrete context budget in production. This is
         # only a safe fallback for old checkpoints.
-        return 128_000
+        return 320_000
     # Reserve headroom for the system/scope prefix, resident tool schemas, the
     # dynamic state tail, output tokens and provider safety margin. Then cap the
     # append-only transcript independently: the typed workboard already carries
@@ -1618,13 +1618,15 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     # reusable prefix and reserve room for tools/dynamic state/output.
     # Keep the transcript large enough to avoid pathological compaction churn,
     # while treating the 1M provider window as a safety ceiling rather than a
-    # prompt target. R97 showed that 240K allowed 30-43 replayed workboards to
-    # accumulate, driving median prompts to ~90K tokens. A 128K bounded history
-    # is still 2.6x the old 48K floor and leaves the typed state as the primary
-    # memory instead of the raw transcript.
+    # prompt target. R97's Host prompts had a 91K-token median but a 215K p90
+    # and a 252K maximum; a 128K watermark would compact 47 of 132 calls. Use a
+    # 320K ceiling with a 40% working-set target, which covers the observed
+    # distribution while leaving most of a 900K-1M window for typed state,
+    # tools and output. Prompt reduction must come from removing stale
+    # workboard replay, not from forcing history through frequent compaction.
     working_set_limit = min(
-        128_000,
-        max(96_000, int(provider_limit * 0.32)),
+        320_000,
+        max(128_000, int(provider_limit * 0.40)),
     )
     return max(8_000, min(provider_limit, working_set_limit))
 
@@ -1642,7 +1644,7 @@ def _effective_host_transcript_limit(
     if _non_negative_int(context_budget) > 0:
         return _host_transcript_token_limit(context_budget)
     configured = _non_negative_int(configured_limit)
-    return configured or 128_000
+    return configured or 320_000
 
 
 def _content_tool_call_rows(value: Any) -> list[dict[str, Any]]:
