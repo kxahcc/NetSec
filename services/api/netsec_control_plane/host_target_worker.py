@@ -1822,6 +1822,24 @@ def _normalize_decision_claim_aliases(
     return normalized
 
 
+def _content_control_decision_is_actionable(decision: Mapping[str, Any]) -> bool:
+    """Whether a text control decision is complete enough to override tools."""
+
+    control = str(decision.get("decision") or "").strip()
+    if control == "finish":
+        return True
+    if control == "submit_claims":
+        normalized = _normalize_decision_claim_aliases(decision)
+        claims = normalized.get("claim_submissions")
+        return isinstance(claims, (list, tuple)) and bool(claims)
+    if control == "record_state":
+        return any(bool(decision.get(field)) for field in _HOST_TARGET_PROVIDER_STATE_FIELDS)
+    if control == "request_gate":
+        gate = decision.get("pending_gate")
+        return isinstance(gate, Mapping) and bool(gate)
+    return False
+
+
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:
     message = getattr(result, "message", None)
     content = _provider_message_text(
@@ -1860,6 +1878,7 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
             isinstance(content_decision, Mapping)
             and str(content_decision.get("decision") or "").strip()
             in {"submit_claims", "record_state", "finish", "request_gate"}
+            and _content_control_decision_is_actionable(content_decision)
         ):
             decision = dict(content_decision)
             decision["usage"] = dict(getattr(result, "usage", {}) or {})

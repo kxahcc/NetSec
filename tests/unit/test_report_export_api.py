@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 import re
+import hashlib
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -22,8 +23,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowl
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
 
-from netsec_control_plane import create_app  # noqa: E402
+from netsec_control_plane import InMemoryControlPlaneStore, create_app  # noqa: E402
+from netsec_control_plane import app as app_module  # noqa: E402
+from netsec_control_plane.mission_identity import stage1_mission_id  # noqa: E402
+from netsec_control_plane.report_lifecycle import (  # noqa: E402
+    report_document_id,
+)
 from netsec_control_plane.report_export import FINDINGS_CSV_COLUMNS  # noqa: E402
+from netsec_control_plane.reporting import (  # noqa: E402
+    EngagementReportResponse,
+    report_lifecycle_revision,
+)
 
 
 def _client() -> TestClient:
@@ -162,3 +172,60 @@ def test_persisted_revision_keeps_its_structured_rows() -> None:
     response = client.get(f"/engagements/{eng_id}/report.csv?language=zh-CN&view=latest")
     assert response.status_code == 200, response.text
     assert response.headers["x-netsec-export-source"] == "snapshot"
+
+
+def test_mission_exports_use_a_persisted_project_revision_for_the_same_mission() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-mission-project-fallback-export"
+    _seed(client, engagement_id)
+    mission_id = stage1_mission_id(engagement_id)
+    conversation_id = f"session.{engagement_id}.supervisor.main"
+    live = client.get(
+        f"/missions/{mission_id}/report?language=zh-CN&view=live"
+    ).json()
+
+    document_id = report_document_id(
+        engagement_id,
+        response_language="zh-CN",
+    )
+    markdown = "# Persisted mission report\n\nModel-authored body.\n"
+    report = EngagementReportResponse.model_validate(live).model_copy(
+        update={
+            "document_id": document_id,
+            "report_id": f"{document_id}:r1",
+            "revision": 1,
+            "lifecycle_status": "draft",
+            "mission_id": mission_id,
+            "conversation_id": conversation_id,
+            "title": "Persisted mission report",
+            "narrative": "Model-authored body.",
+            "markdown": markdown,
+            "markdown_sha256": hashlib.sha256(markdown.encode()).hexdigest(),
+            "created_by": "host_target_agent",
+        }
+    )
+    lifecycle = report_lifecycle_revision(report)
+    app_module.emit_control_plane_event(
+        store,
+        engagement_id,
+        event_type="report.draft_created",
+        actor="host_target_agent",
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+        payload={
+            "lifecycle": lifecycle.model_dump(mode="json"),
+            "report": report.model_dump(mode="json"),
+            "note": "test persisted host draft",
+        },
+    )
+
+    exported = client.get(
+        f"/missions/{mission_id}/report.md"
+        f"?language=zh-CN&conversation_id={conversation_id}"
+    )
+
+    assert exported.status_code == 200, exported.text
+    assert exported.text == markdown
+    assert exported.headers["x-netsec-report-revision"] == "1"
+    assert exported.headers["x-netsec-report-lifecycle"] == "draft"

@@ -358,19 +358,28 @@ def register_missions_routes(
     def download_mission_report_findings(
         mission_id: str,
         language: str = Query("en-US"),
+        conversation_id: str = Query(default="", max_length=180),
         kind: Literal["results", "audit"] = Query("results"),
         view: Literal["live", "latest", "final"] = Query("latest"),
         level: Literal["confirmed", "candidate", "all"] = Query("confirmed"),
     ) -> PlainTextResponse:
         """Download the mission-scope confirmed findings as CSV."""
 
-        live = current_mission_report(
-            mission_id,
+        engagement_id, mission, projection = locate_mission(mission_id)
+        selected_conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
+        report = _mission_report_response(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            selected_conversation_id=selected_conversation_id,
             response_language=normalize_response_language(language),
             report_kind=kind,
+            view=view,
         )
-        report = _resolve_report_view(live, view=view)
-        rows_report = report if report.sections else live
+        rows_report = report
         source = "snapshot" if report.sections else "live"
         return PlainTextResponse(
             findings_csv(rows_report, level=level),
@@ -389,17 +398,26 @@ def register_missions_routes(
     def download_mission_report_pdf(
         mission_id: str,
         language: str = Query("en-US"),
+        conversation_id: str = Query(default="", max_length=180),
         kind: Literal["results", "audit"] = Query("results"),
         view: Literal["live", "latest", "final"] = Query("latest"),
     ) -> Response:
         """Server-rendered PDF of the mission-scope report."""
 
-        live = current_mission_report(
-            mission_id,
+        engagement_id, mission, projection = locate_mission(mission_id)
+        selected_conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
+        report = _mission_report_response(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            selected_conversation_id=selected_conversation_id,
             response_language=normalize_response_language(language),
             report_kind=kind,
+            view=view,
         )
-        report = _resolve_report_view(live, view=view)
         # No model body means no deliverable; the notice says so instead of assembling one
         #
         body = markdown_export(report, fallback=missing_narrative_notice(report, language=language))
@@ -540,13 +558,20 @@ def register_missions_routes(
         """
 
         effective_view = "latest" if allow_unfinalized else view
-        live = current_mission_report(
-            mission_id,
-            conversation_id=conversation_id,
+        engagement_id, mission, projection = locate_mission(mission_id)
+        selected_conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
+        report = _mission_report_response(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            selected_conversation_id=selected_conversation_id,
             response_language=normalize_response_language(language),
             report_kind=kind,
+            view=effective_view,
         )
-        report = _resolve_report_view(live, view=effective_view)
         markdown = markdown_export(report, fallback=missing_narrative_notice(report, language=language))
         if not markdown.strip():
             raise ContractViolation("report markdown export is empty: no report content is available yet")

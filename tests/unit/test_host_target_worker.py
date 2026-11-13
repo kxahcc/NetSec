@@ -95,6 +95,38 @@ def test_explicit_control_json_beats_a_stale_native_tool_call() -> None:
     assert "tool_calls" not in decision
 
 
+def test_empty_control_json_does_not_mask_an_actionable_native_tool_call() -> None:
+    result = SimpleNamespace(
+        message={
+            "role": "assistant",
+            "content": json.dumps(
+                {
+                    "decision": "submit_claims",
+                    "reason": "Claim submission is not actually populated.",
+                    "claim_submissions": [],
+                }
+            ),
+        },
+        tool_calls=(
+            {
+                "id": "call-probe",
+                "function": {
+                    "name": "curl_http_probe",
+                    "arguments": json.dumps(
+                        {"url": "http://target.test/upload", "method": "POST"}
+                    ),
+                },
+            },
+        ),
+        usage={"prompt_tokens": 10},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert [row["tool_id"] for row in decision["tool_calls"]] == ["curl_http_probe"]
+
+
 def test_text_protocol_function_call_alias_is_executable() -> None:
     result = SimpleNamespace(
         message={
