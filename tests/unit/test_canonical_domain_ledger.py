@@ -966,3 +966,43 @@ def test_corrected_verdict_subject_does_not_review_the_raw_wrong_method() -> Non
         and debt.metadata.get("unit", {}).get("method") == "GET"
         for debt in ledger.coverage_debt
     )
+
+
+def test_free_text_channel_descriptors_do_not_create_duplicate_findings() -> None:
+    endpoint = "http://target.test/item"
+    state = HostTargetLoopState(
+        engagement_id="eng-subject-dedup",
+        host_run_id="run-subject-dedup",
+        target="http://target.test/",
+        obligations={
+            "obligation:security-plain": {
+                "id": "obligation:security-plain",
+                "claim_kind": "finding",
+                "claim_class": "client_side_security_control",
+                "target": endpoint,
+                "method": "GET",
+                "parameter": "security",
+                "status": "accepted",
+                "evidence_refs": ["ev-security"],
+                "report_fields": {"title": "Client security control", "impact": "downgrade", "poc": "cookie", "remediation": "server-side state"},
+            },
+            "obligation:security-described": {
+                "id": "obligation:security-described",
+                "claim_kind": "finding",
+                "claim_class": "client_side_security_control",
+                "target": endpoint,
+                "method": "GET",
+                "parameter": "security (cookie) with id (query)",
+                "status": "accepted",
+                "evidence_refs": ["ev-security"],
+                "report_fields": {"title": "Client security control", "impact": "downgrade", "poc": "cookie", "remediation": "server-side state"},
+            },
+        },
+        evidence_refs=["ev-security"],
+        evidence_index={"ev-security": {"tool_id": "browser_verify", "target_binding": {"url": endpoint}, "agent_read": True}},
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert len(ledger.findings) == 1
+    assert ledger.findings[0].parameter == "security"

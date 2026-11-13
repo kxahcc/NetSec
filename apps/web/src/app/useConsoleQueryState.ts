@@ -257,19 +257,35 @@ export function useConsoleQueryState({
     () => api.agentRuntime(scopedEngagementId, true) as Promise<AgentRuntimeSnapshot>,
     hasEngagement && (isCockpit || isRuntime),
   );
+  // Project switching can temporarily retain the prior project's selected
+  // Runtime session. Validate it against the newly loaded engagement before
+  // constructing a cockpit request; otherwise the API correctly returns 400
+  // for a conversation id that belongs to another project.
+  const runtimeSessions = runtime.data?.sessions || [];
+  const scopedRuntimeSessionId = runtimeSessions.some(
+    (session) => session.session_id === selectedRuntimeSessionId,
+  )
+    ? selectedRuntimeSessionId
+    : "";
+  const scopedRuntimeSessionTaskId = scopedRuntimeSessionId
+    && (runtime.data?.tasks || []).some(
+      (task) => task.task_id === selectedRuntimeSessionTaskId,
+    )
+    ? selectedRuntimeSessionTaskId
+    : "";
   const runtimeSessionCockpit = useSafeQuery(
     engagement.runtimeSessionCockpit(
       scopedEngagementId,
-      selectedRuntimeSessionId,
-      selectedRuntimeSessionTaskId,
+      scopedRuntimeSessionId,
+      scopedRuntimeSessionTaskId,
     ),
     () =>
       api.agentRuntimeSessionCockpit(
         scopedEngagementId,
-        selectedRuntimeSessionId,
-        selectedRuntimeSessionTaskId,
+        scopedRuntimeSessionId,
+        scopedRuntimeSessionTaskId,
       ) as Promise<AgentRuntimeSessionCockpitResponse>,
-    hasEngagement && Boolean(selectedRuntimeSessionId) && (isCockpit || isRuntime),
+    hasEngagement && Boolean(scopedRuntimeSessionId) && (isCockpit || isRuntime),
   );
   const runtimeDispatchJobs = useSafeQuery(
     engagement.runtimeDispatchJobs(scopedEngagementId),

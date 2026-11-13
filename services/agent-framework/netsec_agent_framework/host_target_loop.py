@@ -32,6 +32,7 @@ from .host_coverage_contract import (
     proof_lane_contract,
     surface_frontier_priority,
 )
+from .subject_identity import subject_key, subject_tokens
 from .sdk_message_window import message_token_count, trim_message_window
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
 from .state import (
@@ -4453,13 +4454,7 @@ def _semantic_parameter_key(parameter: Any) -> str:
         "login",
         "loginuser",
     }
-    return ",".join(
-        sorted(
-            token
-            for token in _surface_parameter_tokens(parameter)
-            if token not in ignored
-        )
-    )
+    return subject_key(parameter, ignored=ignored)
 
 
 def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
@@ -6610,11 +6605,7 @@ def _surface_key(target: Any, method: Any, parameter: Any) -> tuple[str, str, st
 
 
 def _surface_parameter_tokens(parameter: Any) -> frozenset[str]:
-    return frozenset(
-        token.casefold()
-        for token in re.split(r"[,\s]+", str(parameter or "").strip())
-        if token
-    )
+    return frozenset(subject_tokens(parameter))
 
 
 def _surface_is_covered(

@@ -33,6 +33,7 @@ from .host_target_loop import (
 )
 from .host_coverage_contract import proof_lane_contract
 from .domain_ledger import build_canonical_domain_ledger
+from .subject_identity import subject_key
 
 
 _SYSTEM_POLICY = (
@@ -54,8 +55,9 @@ _SYSTEM_POLICY = (
 _SETTLEMENT_SYSTEM_POLICY = (
     "You are closing one authorized Host target session. Target tools are unavailable; "
     "all proof work is frozen. Use only facts, evidence references, open obligations and "
-    "coverage gaps already present in current_target_state. Return exactly one JSON object "
-    "and no prose or function call. Allowed decisions are only submit_claims, record_state, "
+    "coverage gaps already present in current_target_state. Prefer one provider-native control "
+    "tool call: submit_claims, record_state, or finish. If native control calls are unavailable, "
+    "return exactly one equivalent JSON object with no prose. Allowed decisions are only submit_claims, record_state, "
     "and finish; execute_tools and request_gate are invalid in this stage. Submit every "
     "evidence-ready obligation to the independent Judge. A finding or objective claim must "
     "include target-bound evidence_refs and model-authored report_fields with title, "
@@ -97,7 +99,7 @@ _CLAIM_REPAIR_SYSTEM_POLICY = (
 )
 _NO_TOOL_CONTRACT_REPAIR_POLICY = (
     "The previous response selected execute_tools without a provider-native tool call. "
-    "Tools are disabled. Return exactly one JSON object, with no prose. Allowed decision "
+    "Target tools are disabled. Prefer one provider-native control tool call and otherwise return exactly one JSON object, with no prose. Allowed decision "
     "values are submit_claims, record_state and finish. Use only facts in "
     "current_target_state; never invent evidence. Required shape: "
     '{"decision":"submit_claims|record_state|finish","reason":"...",'
@@ -705,25 +707,45 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     )
     unreviewed_visited = unreviewed_visited_endpoints(state, limit=None)
     context_only_inputs = context_only_input_units(state)
-    active_hypotheses = [
-        dict(row)
-        for row in state.hypotheses
-        if str(row.get("status") or "hypothesis").strip().lower()
-        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    terminal_statuses = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    active_by_surface: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    completed_by_surface: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for row in state.hypotheses:
+        if not isinstance(row, Mapping):
+            continue
+        status = str(row.get("status") or "hypothesis").strip().lower()
+        claim_class = canonical_class_name(
+            row.get("claim_class") or row.get("class")
+        )
+        target = str(row.get("target") or "").strip()
+        identity = (
+            claim_class,
+            target.casefold(),
+            str(row.get("method") or "GET").strip().upper(),
+            subject_key(row.get("parameter") or row.get("param")),
+        )
+        if not target:
+            # Old or draft hypotheses may have no concrete surface yet. Never
+            # collapse unrelated model thoughts merely because both fields are
+            # absent; only semantic surfaces participate in dedup.
+            identity = (*identity[:3], str(row.get("id") or ""))
+        if status in terminal_statuses:
+            completed_by_surface[identity] = {
+                "id": str(row.get("id") or ""),
+                "claim_class": claim_class,
+                "target": target,
+                "method": str(row.get("method") or ""),
+                "parameter": subject_key(
+                    row.get("parameter") or row.get("param")
+                ),
+                "status": status,
+            }
+        else:
+            active_by_surface[identity] = dict(row)
+    active_hypotheses = list(active_by_surface.values())
+    completed_hypotheses = list(completed_by_surface.values())[
+        -limits["hypotheses"]:
     ]
-    completed_hypotheses = [
-        {
-            "id": str(row.get("id") or ""),
-            "claim_class": str(row.get("claim_class") or row.get("class") or ""),
-            "target": str(row.get("target") or ""),
-            "method": str(row.get("method") or ""),
-            "parameter": str(row.get("parameter") or ""),
-            "status": str(row.get("status") or ""),
-        }
-        for row in state.hypotheses
-        if str(row.get("status") or "").strip().lower()
-        in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
-    ][-limits["hypotheses"]:]
     derived_coverage_requirements = unresolved_coverage_requirements(
         state, ledger=domain_ledger
     )

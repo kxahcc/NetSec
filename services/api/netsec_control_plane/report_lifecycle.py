@@ -70,6 +70,41 @@ class ReportLifecycleListResponse(BaseModel):
     latest_final: ReportLifecycleRevision | None = None
 
 
+def mission_projection_from_project_report(
+    project: ReportLifecycleListResponse,
+    *,
+    mission_id: str,
+    conversation_id: str,
+) -> ReportLifecycleListResponse:
+    """Expose a project deliverable as mission-visible without duplicating it.
+
+    Project-level Report Writer revisions carry the authored ``mission_id`` even
+    when the mission-specific document id has no revisions. Task Center and the
+    Host report tab should read that authoritative deliverable instead of
+    showing "not generated" beside an existing project report.
+    """
+
+    revisions = tuple(
+        revision
+        for revision in project.revisions
+        if revision.mission_id == mission_id and revision.deleted_at is None
+    )
+    latest = max(revisions, key=lambda row: row.created_at, default=None)
+    latest_final = max(
+        (row for row in revisions if row.status == "final"),
+        key=lambda row: row.created_at,
+        default=None,
+    )
+    return ReportLifecycleListResponse(
+        engagement_id=project.engagement_id,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+        revisions=revisions,
+        latest=latest,
+        latest_final=latest_final,
+    )
+
+
 class ReportDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

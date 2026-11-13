@@ -62,6 +62,81 @@ _HOST_TARGET_PROOF_TURN_FLOOR = 96
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
 _JUDGE_EVIDENCE_CATALOG_LIMIT = 64
 _HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
+_HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
+    {
+        "type": "function",
+        "function": {
+            "name": "submit_claims",
+            "description": "Submit one or more evidence-ready claims to the independent Judge. Use only in proof or settlement mode.",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "reason": {"type": "string"},
+                    "phase_label": {"type": "string", "enum": ["validate", "verify", "close"]},
+                    "claim_submissions": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 8,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": True,
+                            "properties": {
+                                "obligation_id": {"type": "string"},
+                                "target": {"type": "string"},
+                                "method": {"type": "string"},
+                                "parameter": {"type": "string"},
+                                "claim_class": {"type": "string"},
+                                "claim": {"type": "string"},
+                                "evidence_refs": {"type": "array", "items": {"type": "string"}},
+                                "report_fields": {"type": "object"}
+                            },
+                            "required": ["obligation_id", "target", "method", "parameter", "claim_class", "claim", "evidence_refs", "report_fields"]
+                        }
+                    },
+                    "source_usage": {"type": "array", "items": {"type": "object"}}
+                },
+                "required": ["reason", "phase_label", "claim_submissions"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "record_state",
+            "description": "Persist bounded applicability or surface-review facts without testing new target surfaces.",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "reason": {"type": "string"},
+                    "phase_label": {"type": "string", "enum": ["validate", "verify", "close"]},
+                    "applicability_records": {"type": "array", "items": {"type": "object"}},
+                    "surface_review_records": {"type": "array", "items": {"type": "object"}},
+                    "input_unit_updates": {"type": "array", "items": {"type": "object"}},
+                    "surface_endpoint_updates": {"type": "array", "items": {"type": "object"}}
+                },
+                "required": ["reason", "phase_label"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "finish",
+            "description": "Finish only after obligations are terminal and the remaining coverage frontier is resolved or explicitly represented as debt.",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "reason": {"type": "string"},
+                    "phase_label": {"type": "string", "enum": ["verify", "close"]}
+                },
+                "required": ["reason", "phase_label"]
+            }
+        }
+    },
+)
 _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     {
         # The stable protocol is deliberately small.  Generic/provider-cache
@@ -629,21 +704,11 @@ def run_host_target_session(
                 prompt_diagnostics["actual_provider_tools_disabled"] = bool(
                     tool_free_output
                 )
-                # OpenAI-compatible providers may treat JSON mode and native
-                # tool selection as competing output modes. DeepSeek returned
-                # empty content repeatedly when both were requested together,
-                # which forced the repair lane even though tools were available.
-                # Native tools are authoritative while target execution is
-                # enabled. Settlement/no-tool repair use JSON-only output and
-                # intentionally remove the tool schemas from that one request.
-                chat_arguments["tool_choice"] = (
-                    "none" if tool_free_output else "auto"
-                )
-                if (
-                    bool(getattr(provider, "supports_json_object", False))
-                    and tool_free_output
-                ):
-                    chat_arguments["response_format"] = {"type": "json_object"}
+                # Native tool selection is authoritative for both target and
+                # control actions. JSON mode is intentionally not combined with
+                # tools because DeepSeek can return empty structured payloads
+                # when both modes are requested together.
+                chat_arguments["tool_choice"] = "auto"
                 result = provider.chat(**chat_arguments)
         except Exception as exc:
             _record_target_model_call(
@@ -682,7 +747,9 @@ def run_host_target_session(
                 "provider_response": _provider_response_diagnostics(result),
             },
         )
-        decision = _decision_from_provider_result(result)
+        decision = _normalize_decision_claim_aliases(
+            _decision_from_provider_result(result)
+        )
         decision["usage"] = usage
         return decision
 
@@ -1549,9 +1616,15 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     # does not compact every ~15 turns. The provider window is capacity, while
     # compaction is a safety boundary: use most of the window for a stable,
     # reusable prefix and reserve room for tools/dynamic state/output.
+    # Keep the transcript large enough to avoid pathological compaction churn,
+    # while treating the 1M provider window as a safety ceiling rather than a
+    # prompt target. R97 showed that 240K allowed 30-43 replayed workboards to
+    # accumulate, driving median prompts to ~90K tokens. A 128K bounded history
+    # is still 2.6x the old 48K floor and leaves the typed state as the primary
+    # memory instead of the raw transcript.
     working_set_limit = min(
-        240_000,
-        max(96_000, int(provider_limit * 0.60)),
+        128_000,
+        max(96_000, int(provider_limit * 0.32)),
     )
     return max(8_000, min(provider_limit, working_set_limit))
 
@@ -1664,7 +1737,12 @@ def _provider_tools_for_mode(
 ) -> list[dict[str, Any]]:
     """Return the literal tool schema list sent to the provider."""
 
-    return [] if tool_free_output else [dict(tool) for tool in tools]
+    if tool_free_output:
+        # Target tools are frozen, but control actions still benefit from a
+        # provider-native schema. Free-form JSON at settlement repeatedly
+        # produced empty claim arrays even while the model claimed otherwise.
+        return [dict(tool) for tool in _HOST_TARGET_CONTROL_TOOLS]
+    return [dict(tool) for tool in tools]
 
 
 def _provider_response_diagnostics(result: Any) -> dict[str, Any]:
@@ -1711,6 +1789,35 @@ def _parse_exact_json_object(text: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         return {}
     return dict(parsed) if isinstance(parsed, Mapping) else {}
+
+
+def _normalize_decision_claim_aliases(
+    decision: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Recover equivalent claim-array names without inventing claim content."""
+
+    normalized = dict(decision)
+    raw_claims = normalized.get("claim_submissions")
+    if not isinstance(raw_claims, (list, tuple)) or not raw_claims:
+        recovered: Any = None
+        for alias in (
+            "claims",
+            "claims_submissions",
+            "submitted_claims",
+            "claim_rows",
+        ):
+            candidate = normalized.get(alias)
+            if isinstance(candidate, (list, tuple)) and candidate:
+                recovered = candidate
+                break
+            if isinstance(candidate, Mapping) and candidate:
+                recovered = [candidate]
+                break
+        if recovered is not None:
+            normalized["claim_submissions"] = [
+                dict(row) for row in recovered if isinstance(row, Mapping)
+            ]
+    return normalized
 
 
 def _decision_from_provider_result(result: Any) -> dict[str, Any]:

@@ -26,6 +26,7 @@ from netsec_v2_contracts.input_semantics import context_only_input_reason
 from pydantic import BaseModel, ConfigDict, Field
 
 from .host_coverage_contract import infer_mechanism_requirements
+from .subject_identity import subject_key
 
 
 
@@ -431,7 +432,7 @@ def _finding_parameter(claim_class: Any, parameter: Any) -> str:
         and normalized_parameter.casefold() in _RESOURCE_LEVEL_PARAMETER_ALIASES
     ):
         return ""
-    return normalized_parameter
+    return subject_key(normalized_parameter)
 
 
 def evidence_opportunity_is_model_linked(

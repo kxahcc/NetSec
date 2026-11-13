@@ -26,6 +26,7 @@ from .report_lifecycle import (
     ReportDraftRequest,
     ReportLifecycleListResponse,
     lifecycle_report_payload,
+    mission_projection_from_project_report,
     project_report_lifecycle,
     report_document_id,
 )
@@ -78,6 +79,38 @@ def register_missions_routes(
     missions_view_cache: Any,
     update_engagement_skill_selection: Any,
 ) -> None:
+    def _project_mission_fallback(
+        *,
+        engagement_id: str,
+        mission_id: str,
+        selected_conversation_id: str,
+        response_language: str,
+        report_kind: Literal["results", "audit"],
+    ) -> ReportLifecycleListResponse:
+        read_by_types = getattr(active_store, "list_events_by_types", None)
+        events = (
+            read_by_types(
+                engagement_id,
+                tuple(REPORT_LIFECYCLE_EVENT_TYPES),
+            )
+            if callable(read_by_types)
+            else active_store.list_events(engagement_id)
+        )
+        project = project_report_lifecycle(
+            events,
+            engagement_id=engagement_id,
+            document_id=report_document_id(
+                engagement_id,
+                response_language=response_language,
+                report_kind=report_kind,
+            ),
+        )
+        return mission_projection_from_project_report(
+            project,
+            mission_id=mission_id,
+            conversation_id=selected_conversation_id,
+        )
+
     def _mission_report_response(
         *,
         engagement_id: str,
@@ -112,6 +145,15 @@ def register_missions_routes(
                 document_id=document_id,
             )
             selected = projection_reports.latest_final if view == "final" else projection_reports.latest
+            if selected is None:
+                fallback = _project_mission_fallback(
+                    engagement_id=engagement_id,
+                    mission_id=mission_id,
+                    selected_conversation_id=selected_conversation_id,
+                    response_language=response_language,
+                    report_kind=report_kind,
+                )
+                selected = fallback.latest_final if view == "final" else fallback.latest
             if selected is not None:
                 payload = lifecycle_report_payload(events, selected.report_id)
                 if payload is not None:
@@ -401,7 +443,7 @@ def register_missions_routes(
                 projection=projection,
                 requested_conversation_id=conversation_id,
             )
-        return _report_lifecycle_projection(
+        lifecycle = _report_lifecycle_projection(
             engagement_id=engagement_id,
             mission_id=mission_id,
             conversation_id=selected_conversation_id,
@@ -414,6 +456,16 @@ def register_missions_routes(
             ),
             active_store=active_store,
         )
+        if lifecycle.revisions:
+            return lifecycle
+        fallback = _project_mission_fallback(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            selected_conversation_id=selected_conversation_id,
+            response_language=normalize_response_language(language),
+            report_kind=kind,
+        )
+        return fallback if fallback.revisions else lifecycle
     @app.get(
         "/engagements/{engagement_id}/missions/{mission_id}/reports",
         response_model=ReportLifecycleListResponse,
@@ -435,7 +487,7 @@ def register_missions_routes(
             projection=projection,
             requested_conversation_id=conversation_id,
         )
-        return _report_lifecycle_projection(
+        lifecycle = _report_lifecycle_projection(
             engagement_id=engagement_id,
             mission_id=mission_id,
             conversation_id=selected_conversation_id,
@@ -448,6 +500,16 @@ def register_missions_routes(
             ),
             active_store=active_store,
         )
+        if lifecycle.revisions:
+            return lifecycle
+        fallback = _project_mission_fallback(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            selected_conversation_id=selected_conversation_id,
+            response_language=normalize_response_language(language),
+            report_kind=kind,
+        )
+        return fallback if fallback.revisions else lifecycle
     @app.post("/missions/{mission_id}/reports:draft", response_model=EngagementReportResponse)
     def create_mission_report_draft(
         mission_id: str,

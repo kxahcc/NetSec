@@ -180,7 +180,7 @@ def test_reasoning_fallback_does_not_extract_json_from_thinking_prose() -> None:
         host_target_worker._decision_from_provider_result(result)
 
 
-def test_tool_free_repair_sends_no_provider_tool_schemas() -> None:
+def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
     tools = (
         {
             "type": "function",
@@ -192,14 +192,39 @@ def test_tool_free_repair_sends_no_provider_tool_schemas() -> None:
         },
     )
 
-    assert host_target_worker._provider_tools_for_mode(
+    control_tools = host_target_worker._provider_tools_for_mode(
         tools,
         tool_free_output=True,
-    ) == []
+    )
+    assert {tool["function"]["name"] for tool in control_tools} == {
+        "submit_claims",
+        "record_state",
+        "finish",
+    }
+    submit = next(
+        tool for tool in control_tools
+        if tool["function"]["name"] == "submit_claims"
+    )
+    claims_schema = submit["function"]["parameters"]["properties"][
+        "claim_submissions"
+    ]
+    assert claims_schema["minItems"] == 1
     assert host_target_worker._provider_tools_for_mode(
         tools,
         tool_free_output=False,
     ) == list(tools)
+
+
+def test_claim_array_aliases_are_recovered_without_inventing_claims() -> None:
+    claim = {"obligation_id": "obligation:test", "claim": "proof"}
+    normalized = host_target_worker._normalize_decision_claim_aliases(
+        {"decision": "submit_claims", "claims": [claim]}
+    )
+
+    assert normalized["claim_submissions"] == [claim]
+    assert host_target_worker._normalize_decision_claim_aliases(
+        {"decision": "submit_claims"}
+    ).get("claim_submissions") is None
 
 
 def test_provider_response_diagnostics_redacts_persisted_heads() -> None:
@@ -766,17 +791,17 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 def test_host_transcript_budget_tracks_the_configured_provider_window() -> None:
     assert host_target_worker._host_transcript_token_limit(117_964) == 85_964
-    assert host_target_worker._host_transcript_token_limit(450_000) == 237_600
-    assert host_target_worker._host_transcript_token_limit(900_000) == 240_000
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 240_000
+    assert host_target_worker._host_transcript_token_limit(450_000) == 126_720
+    assert host_target_worker._host_transcript_token_limit(900_000) == 128_000
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 128_000
     assert host_target_worker._host_transcript_token_limit(None) == 128_000
     assert (
         host_target_worker._effective_host_transcript_limit(900_000, 32_000)
-        == 240_000
+        == 128_000
     )
     assert (
         host_target_worker._effective_host_transcript_limit(450_000, 850_000)
-        == 237_600
+        == 126_720
     )
     assert (
         host_target_worker._effective_host_transcript_limit(None, 500_000)

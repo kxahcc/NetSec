@@ -12,6 +12,7 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
     HostTargetPromptAssembler,
     HostTargetPromptModelAdapter,
     _bounded_turn_context,
+    _current_turn_context,
 )
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
@@ -44,6 +45,44 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_completed_hypotheses_are_projected_once_per_semantic_surface() -> None:
+    state = _state(
+        hypotheses=[
+            {
+                "id": "claim-plain",
+                "claim": "security cookie controls handling",
+                "claim_class": "client_side_security_control",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "security",
+                "status": "accepted",
+            },
+            {
+                "id": "claim-described",
+                "claim": "security cookie controls handling",
+                "claim_class": "client_side_security_control",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "security (cookie) with id (query)",
+                "status": "accepted",
+            },
+        ]
+    )
+
+    context = _current_turn_context(state)
+
+    assert context["completed_hypotheses"] == [
+        {
+            "id": "claim-described",
+            "claim_class": "client_side_security_control",
+            "target": "http://target.test/item",
+            "method": "GET",
+            "parameter": "security",
+            "status": "accepted",
+        }
+    ]
 
 
 def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
@@ -186,6 +225,7 @@ def test_settlement_keeps_provider_prefix_byte_stable() -> None:
     assert "settlement" in settlement.context_message["content"]
     assert "execute_tools and request_gate are invalid" in settlement.context_message["content"]
     assert "submit_claims|record_state|finish" in settlement.context_message["content"]
+    assert "provider-native control" in settlement.context_message["content"]
     assert "source_usage" in settlement.context_message["content"]
     assert resumed.tools == (tool,)
     assert resumed.segment_metrics["system_sha"] == before.segment_metrics["system_sha"]
