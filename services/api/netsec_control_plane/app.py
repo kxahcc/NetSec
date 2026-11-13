@@ -7253,8 +7253,10 @@ def _report_semantic_gaps(
 
 
 _REPORT_WRITER_STABLE_RULES = (
-    "Use only the supplied factual context. Do not invent findings, evidence, risk ratings, "
-    "PoCs, timelines, or metrics.\n"
+    "Use only the supplied factual context. Do not invent unsupported findings, evidence, "
+    "PoCs, timelines, or metrics. When report-specific instructions require a risk/CVSS "
+    "assessment for a confirmed finding, derive it from the cited evidence and label it as "
+    "the report's assessment; never claim the report does not assess risk.\n"
     "Never expose internal identifiers such as finding_id, evidence_id, task_id, engagement_id, "
     "report_id, mission_id, conversation_id, artifact paths, or platform field names.\n"
     "Every conclusion must remain within the stated report scope. If a fact is absent, say that "
@@ -7303,8 +7305,10 @@ _REPORT_WRITER_STABLE_RULES = (
     "story smoother.\n"
     "16. Tables should expose the fields a reader needs to act: stage or observation, target, "
     "parameter or unit, method, result, evidence reference, and next step where applicable.\n"
-    "17. Use risk language consistently with the supplied rating or CVSS basis. If no rating was "
-    "stated, say so; do not silently assign a platform default.\n"
+    "17. Use risk language consistently with the supplied rating or CVSS basis. If a confirmed "
+    "finding has no pre-existing rating, derive one from demonstrated evidence exactly where the "
+    "report-specific instructions require it, and present it as the report's assessment; never "
+    "silently assign a platform default or claim the report does not rate.\n"
     "18. Do not turn defensive recommendations into a claim that the issue was exploited "
     "destructively. Recommendations follow from demonstrated evidence and likely impact.\n"
     "19. If the context names skipped, deferred, failed, or untested work, preserve that "

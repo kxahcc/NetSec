@@ -41,7 +41,13 @@ def _surface_event(*units: dict) -> _Event:
 INPUT_POINTS = (
     {"endpoint": "http://h/a", "method": "GET", "location": "query", "name": "id"},
     {"endpoint": "http://h/b", "method": "POST", "location": "body_form", "name": "q"},
-    {"endpoint": "http://h/c", "method": "POST", "location": "upload", "name": "avatar"},
+    {
+        "endpoint": "http://h/c",
+        "method": "POST",
+        "location": "upload",
+        "name": "avatar",
+        "declared_type": "file",
+    },
 )
 
 
@@ -54,11 +60,11 @@ def test_a_gap_becomes_a_unit_by_class_work_order() -> None:
     assert row["unit"]["endpoint"] in {item["endpoint"] for item in INPUT_POINTS}
     assert row["unit"]["name"] in {item["name"] for item in INPUT_POINTS}
     assert row["class"]
-    assert row["class_basis"] in {"floor", "model"}
+    assert row["class_basis"] in {"surface_semantics", "model"}
     assert row["evidence_shape"], "the row must say what shape of proof is expected"
     assert row["sources"], "the row must say where the proof may come from"
     assert row["why_untested"]
-    # The structural floor is exploration guidance, not a hard Cartesian gate.
+    # Semantic candidates are exploration guidance, not a hard Cartesian gate.
     assert guidance["coverage_requirements"] == []
     assert guidance["coverage_requirement_count"] == len(guidance["coverage_requirements"])
     assert "sqli" in {row["class"] for row in guidance["work_orders"]}
@@ -88,7 +94,7 @@ def test_the_work_order_names_no_path_and_no_payload() -> None:
 
 def test_the_work_order_is_bounded() -> None:
     units = [
-        {"endpoint": f"http://h/p{index}", "method": "GET", "location": "query", "name": f"n{index}"}
+        {"endpoint": f"http://h/p{index}", "method": "GET", "location": "query", "name": "id"}
         for index in range(40)
     ]
     guidance = coverage_gap_guidance([_surface_event(*units)])
@@ -198,7 +204,7 @@ def test_a_model_narrowing_is_respected() -> None:
     """A8's applicability record can narrow a unit; the work order must not undo it."""
 
     knowledge_less = coverage_gap_guidance([_surface_event(*INPUT_POINTS)])
-    assert knowledge_less["work_orders"], "the floor alone produces orders"
+    assert knowledge_less["work_orders"], "surface semantics produces orders"
 
     # Applicability records travel in a turn's metadata (judgement_ledger reads
     # ``metadata.applicability_records``), which is where the model's own unit
@@ -228,11 +234,12 @@ def test_a_model_narrowing_is_respected() -> None:
         for row in guidance["work_orders"]
         if row["unit"]["endpoint"] == "http://h/a" and row["unit"]["name"] == "id"
     ]
-    assert rows, "the unit the model did judge still has an open class"
+    assert rows, "the model-declared class still has an open work order"
+    assert any(row["class"] == "xss" for row in rows)
     assert all(row["class"] != "sqli" for row in rows), "a narrowed-away class must not come back"
 
 
-def test_unjustified_or_boolean_narrowing_cannot_hide_a_floor_class() -> None:
+def test_unjustified_or_boolean_narrowing_cannot_hide_a_semantic_class() -> None:
     events = [_surface_event(*INPUT_POINTS)]
     for narrowed, basis in ((["sqli"], []), (["True"], ["ev-baseline"])):
         events.append(

@@ -331,6 +331,10 @@ tools:
     max_timeout_seconds: 300
     notes: "Change -> post_change_readback -> rollback -> post-rollback readback in one bounded workflow. Required for CSRF, uploads and other durable state-change validation; nested requests may use multipart_file/multipart_fields and should include assert_status/assert_contains/assert_not_contains so effect and restoration are semantically verified rather than inferred from HTTP transport success. post_change_readback is required for upload proof because post-rollback 404 alone cannot prove the upload existed."
     input_schema:
+      baseline:
+        type: object
+        description: "HTTP request that reads and semantically asserts the exact pre-change state. Required for credential/password changes; the same semantic readback must be repeated after rollback."
+        additionalProperties: true
       change:
         type: object
         description: HTTP request that performs the bounded state change.

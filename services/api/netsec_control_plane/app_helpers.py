@@ -16778,6 +16778,7 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
             execution_id,
             {
                 "node": "",
+                "phase_id": "",
                 "host_run_id": "",
                 "first_at": None,
                 "last_at": None,
@@ -16862,7 +16863,12 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
                 or ""
             ).strip()
             if node_id:
-                entry["node"] = node_id
+                entry["phase_id"] = node_id
+                entry["node"] = (
+                    "host_target_session"
+                    if str(entry.get("host_run_id") or "").strip()
+                    else node_id
+                )
             entry["turn_statuses"].append(
                 {
                     "turn_index": int(payload.get("turn_index") or 0),
@@ -16935,7 +16941,10 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
 
     by_node: dict[str, dict[str, Any]] = {}
     for execution_id, entry in executions.items():
+        host_run_id = str(entry.get("host_run_id") or "")
         node_id = entry["node"] or "unknown"
+        if node_id == "unknown" and host_run_id:
+            node_id = "host_target_session"
         if node_id == "unknown":
             # Non-Host workers (for example the standalone Evidence Judge
             # preflight) also use execution ids.  They belong in worker-kind
@@ -16945,6 +16954,7 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
             node_id,
             {
                 "node_id": node_id,
+                "phase_ids": [],
                 "execution_count": 0,
                 "turn_count": 0,
                 "completed_turn_count": 0,
@@ -17023,6 +17033,9 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
         )
 
         row["execution_count"] += 1
+        phase_id = str(entry.get("phase_id") or "")
+        if phase_id and phase_id not in row["phase_ids"]:
+            row["phase_ids"].append(phase_id)
         row["turn_count"] += execution_turn_count
         for turn in entry["turn_statuses"]:
             status = str(turn.get("status") or "")

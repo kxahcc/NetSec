@@ -31,6 +31,7 @@ from .tool_gateway import (
     ExecutionCancelledError,
     ToolGateway,
     ToolGatewayResult,
+    durable_mutation_signal,
 )
 
 
@@ -471,6 +472,14 @@ class HostToolGatewayAdapter:
             normalized_arguments["reason"] = call_reason
         elif argument_reason:
             normalized_arguments["reason"] = argument_reason
+        mutation_signal = durable_mutation_signal(tool_id, normalized_arguments)
+        if mutation_signal:
+            raise HostTargetAdapterContractError(
+                "state_change_requires_rollback_workflow: "
+                f"signal={mutation_signal}. Use http_state_change_workflow with "
+                "baseline (for credential changes), change, post_change_readback, "
+                "rollback and readback; raw mutating curl/browser calls are not executable."
+            )
         return {
             **dict(call),
             "tool_id": tool_id,
@@ -756,7 +765,7 @@ class HostTargetTransitionEventSink:
         "verify_claims": "host.evidence.judged",
         "finish": "host.session.finished",
         "cancelled": "host.session.cancelled",
-        "budget_exhausted": "host.session.budget_exhausted",
+        "budget_exhausted": "host.session.finished",
         "fork": "host.session.forked",
     }
 
@@ -795,6 +804,11 @@ class HostTargetTransitionEventSink:
             "loop_condition": state.loop_condition,
             "turn_index": state.turn_index,
             "terminal_status": state.terminal_status,
+            "completion_status": (
+                str(state.terminal_status or normalized_node)
+                if normalized_node in {"finish", "budget_exhausted"}
+                else ""
+            ),
             "hypothesis_count": len(state.hypotheses),
             "hypothesis_ids": [
                 str(item.get("id") or "")

@@ -215,7 +215,8 @@ function ResultsReportTab({
     ) as Promise<ReportResponse>,
     enabled: Boolean(target)
       && latestQuery.data !== undefined
-      && latestQuery.data.lifecycle_status !== "live_summary",
+      && latestQuery.data.lifecycle_status !== "live_summary"
+      && !latestQuery.data.is_source_current,
     staleTime: 30_000,
   });
   useEffect(() => {
@@ -224,7 +225,10 @@ function ResultsReportTab({
   // F57: readings come from the live view. When no persisted revision exists,
   // ``latest`` *is`` the live summary, so the tab does not issue a second
   // report build merely to read the same metrics.
-  const liveMetrics = latestQuery.data?.lifecycle_status === "live_summary"
+  const liveMetrics = (
+    latestQuery.data?.lifecycle_status === "live_summary"
+    || latestQuery.data?.is_source_current
+  )
     ? (latestQuery.data.metrics as Record<string, string | number | boolean> | undefined) || null
     : (liveQuery.data?.metrics as Record<string, string | number | boolean> | undefined) || null;
   // F56: readings are still shown when the model has not written prose. The

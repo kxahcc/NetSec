@@ -167,15 +167,19 @@ def normalize_hypotheses(
         ):
             continue
         if claim_class in _INPUT_REQUIRED_CLASSES:
-            has_observed_input = any(
-                isinstance(item, Mapping)
-                and str(item.get("endpoint") or "") == target
+            observed_input_rows = tuple(
+                item
                 for item in units.get("inputs") or ()
+                if isinstance(item, Mapping)
+            )
+            has_observed_input = any(
+                str(item.get("endpoint") or "") == target
+                for item in observed_input_rows
             )
             declared_input = str(
                 row.get("parameter") or row.get("param") or row.get("input") or ""
             ).strip()
-            if not has_observed_input and not declared_input:
+            if observed_input_rows and not has_observed_input and not declared_input:
                 continue
         statement = str(
             row.get("claim") or row.get("statement") or row.get("summary") or ""

@@ -1366,6 +1366,20 @@ def build_engagement_report(
             "canonical_confirmed_finding_count": canonical_confirmed,
             "canonical_finding_promotion_gap_count": canonical_gap_count,
         }
+    # Host reports have one verdict authority: the canonical Host snapshot.
+    # The obligation ledger remains useful for non-Host report scopes, but
+    # feeding it into a Host report recreated the exact dual-truth problem R95
+    # exposed (14 canonical findings beside "judgement ledger accepted 0").
+    canonical_verdicts_for_report: tuple[Mapping[str, Any], ...] = (
+        tuple(
+            row
+            for row in canonical_host_snapshot.get("verdicts") or ()
+            if isinstance(row, Mapping)
+        )
+        if canonical_host_authority
+        and isinstance(canonical_host_snapshot, Mapping)
+        else tuple(canonical_report_verdicts)
+    )
     stage_reports_section = (
         _stage_reports_section(child_mission_reports, response_language=response_language)
         if report_level == "project" and child_mission_reports
@@ -1426,9 +1440,7 @@ def build_engagement_report(
             _judgement_section(
                 engagement.scope_snapshot,
                 events,
-                canonical_verdicts=(
-                    canonical_report_verdicts
-                ),
+                canonical_verdicts=canonical_verdicts_for_report,
             ),
             _runtime_dispatch_decision_section(dispatch_decisions),
             _remediation_section(assessment, flow, response_language=response_language),
@@ -1692,10 +1704,10 @@ def build_engagement_report(
     # ledger's own counts, and the number of Host rows that still fell back to
     # proof-reference naming.  The fallback is a migration counter: it must read
     # 0 on a real run before the name-based path can be deleted.
-    canonical_claim_count = len(canonical_report_verdicts)
+    canonical_claim_count = len(canonical_verdicts_for_report)
     canonical_accepted_claim_count = sum(
         1
-        for row in canonical_report_verdicts
+        for row in canonical_verdicts_for_report
         if str(row.get("status") or "").lower() == "accepted"
     )
     canonical_finding_count = len(host_validation_findings)
@@ -2971,6 +2983,10 @@ _OBSERVATION_TITLE_MARKERS = (
     " detection",
     "detection -",
     "fingerprint",
+    "potential web exposure signal",
+    "login interface",
+    "login-interface",
+    "readme",
     "disclosure:",
     "autoindex",
     "directory listing",
@@ -2987,7 +3003,10 @@ def _deterministic_observation_verdict(row: Mapping[str, Any]) -> dict[str, Any]
     that evidence, never reclassified by its title.
     """
 
-    if str(row.get("status") or "").strip() or row.get("host_proof_refs") or row.get("verified"):
+    status = str(row.get("status") or "").strip().lower()
+    if row.get("host_proof_refs") or row.get("verified"):
+        return dict(row)
+    if status not in {"", "candidate", "observation"}:
         return dict(row)
     title = str(row.get("title") or "").lower()
     if not any(marker in title for marker in _OBSERVATION_TITLE_MARKERS):
@@ -3186,39 +3205,54 @@ def _verification_consistency_section(
     """
 
     zh = response_language == "zh-CN"
-    rows = int(consistency.get("report_ledger_confirmed_row_count") or 0)
-    ledger = int(consistency.get("ledger_accepted_finding_claim_count") or 0)
+    canonical_mode = "canonical_confirmed_finding_count" in consistency
+    rows = int(
+        consistency.get("canonical_confirmed_finding_count")
+        if canonical_mode
+        else consistency.get("report_ledger_confirmed_row_count") or 0
+    )
+    ledger = int(
+        consistency.get("canonical_confirmed_finding_count")
+        if canonical_mode
+        else consistency.get("ledger_accepted_finding_claim_count") or 0
+    )
     unmatched = int(consistency.get("report_ledger_unmatched_row_count") or 0)
     ledger_only = int(consistency.get("report_ledger_ledger_only_claim_count") or 0)
-    canonical_rows = int(
-        consistency.get("canonical_confirmed_finding_count") or rows
-    )
+    canonical_rows = int(consistency.get("canonical_confirmed_finding_count") or rows)
     promotion_gaps = int(
         consistency.get("canonical_finding_promotion_gap_count") or 0
     )
     consistent = bool(consistency.get("report_ledger_consistent"))
     summary = (
         (
-            f"确认行 {rows} 条，判定台账已接受发现 {ledger} 条——"
+            (
+                f"规范账本确认 {rows} 条，报告确认行 {rows} 条——"
+                if canonical_mode
+                else f"确认行 {rows} 条，判定台账已接受发现 {ledger} 条——"
+            )
             + ("两者一致。" if consistent else f"**尚不一致**：未匹配行 {unmatched}，台账独有 {ledger_only}。")
-            + (
+            + ((
                 f" 规范账本确认 {canonical_rows} 条；裁决到发现提升缺口 {promotion_gaps} 条。"
                 if promotion_gaps
                 else f" 规范账本确认 {canonical_rows} 条。"
-            )
+            ) if not (canonical_mode and consistent and not promotion_gaps) else "")
             + " 观测（攻击面事实）不计入发现；只有台账接受的发现才算确认。"
             + (" 本报告为**零发现报告**：请结合『覆盖缺口』章节看『测了什么、还缺什么』，不要理解为『没有风险』。"
                if rows == 0 else "")
         )
         if zh
         else (
-            f"{rows} confirmed row(s) vs {ledger} ledger-accepted finding(s) -- "
+            (
+                f"Canonical ledger and report both contain {rows} confirmed row(s) -- "
+                if canonical_mode
+                else f"{rows} confirmed row(s) vs {ledger} ledger-accepted finding(s) -- "
+            )
             + ("they agree." if consistent else f"**not yet equal**: unmatched rows {unmatched}, ledger-only {ledger_only}.")
-            + (
+            + ((
                 f" Canonical confirmed rows: {canonical_rows}; accepted-verdict promotion gaps: {promotion_gaps}."
                 if promotion_gaps
                 else f" Canonical confirmed rows: {canonical_rows}."
-            )
+            ) if not (canonical_mode and consistent and not promotion_gaps) else "")
             + " Observations (surface facts) never count as findings; only ledger-accepted findings do."
             + (" This is a **zero-finding report**: read it together with the coverage-gap section"
                " ('what was tested, what is still missing'), not as 'no risk'."
@@ -6065,23 +6099,42 @@ def _enrich_host_validation_from_candidates(
         row["risk_level"] = str(row.get("risk_level") or "")
 
 
-def _judgement_section(scope: Any, events: tuple[AgentEvent, ...], *, canonical_verdicts: Sequence[Mapping[str, Any]]) -> ReportSection:
-    del scope, events
+def _judgement_section(
+    scope: Any,
+    events: tuple[AgentEvent, ...],
+    *,
+    canonical_verdicts: Sequence[Mapping[str, Any]] = (),
+) -> ReportSection:
     rows = tuple(dict(row) for row in canonical_verdicts)
     accepted = sum(1 for row in rows if str(row.get("status") or "").lower() == "accepted")
-    items = tuple({
+    items: list[dict[str, Any]] = [{
         "claim_id": str(row.get("claim_id") or row.get("verdict_id") or ""),
         "status": str(row.get("status") or ""),
         "class": str(row.get("claim_class") or ""),
         "target": str(row.get("target") or ""),
         "evidence_refs": ", ".join(_clean_evidence_ids(row.get("evidence_refs"))),
         "reason": str(row.get("reason") or ""),
-    } for row in rows[:MAX_REPORT_ITEMS])
+    } for row in rows[:MAX_REPORT_ITEMS]]
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") != "agent_runtime.benchmark_verdict":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        label, status = _benchmark_verdict_label(payload)
+        items.append({
+            "benchmark_verdict": str(payload.get("verdict") or label),
+            "judgements": [{
+                "status": status,
+                "summary": label,
+                "proof_channel": str(payload.get("proof_channel") or ""),
+                "message": str(payload.get("message") or "")[:2000],
+            }],
+        })
+    items.extend(_benchmark_configuration_items(scope, events))
     return ReportSection(
         section_id="judgement_feedback",
         title="Judgement feedback",
         summary=(f"Canonical verdicts: {len(rows)}; accepted {accepted}. These are the same verdicts used by findings and settlement."),
-        items=items,
+        items=tuple(items[:MAX_REPORT_ITEMS]),
     )
 def _benchmark_oracle_contract_rows(events: tuple[AgentEvent, ...]) -> list[dict[str, Any]]:
     """The structured submission contracts the platform learned, per channel.

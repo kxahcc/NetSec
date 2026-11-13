@@ -52,3 +52,12 @@ def test_terminal_endpoint_sweep_is_reflected_as_visited_not_as_reviewed(monkeyp
     assert state.surface_review_records == []
     assert store.saved is not None
     assert probed in store.saved["visited_endpoints"]
+
+
+def test_terminal_probe_requires_a_refreshed_report_snapshot() -> None:
+    assert route_engagements_hosts._terminal_snapshot_requires_refresh(
+        {"probed_endpoint_count": 2}
+    )
+    assert not route_engagements_hosts._terminal_snapshot_requires_refresh(
+        {"probed_endpoint_count": 0}
+    )

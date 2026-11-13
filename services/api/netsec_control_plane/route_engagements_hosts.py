@@ -182,6 +182,17 @@ def _close_terminal_host_endpoint_coverage(
         return {"probed_endpoint_count": 0, "error": type(exc).__name__}
 
 
+def _terminal_snapshot_requires_refresh(
+    endpoint_closure: Mapping[str, Any] | None,
+) -> bool:
+    """A terminal sweep that adds visited state also invalidates the snapshot."""
+
+    return bool(
+        endpoint_closure
+        and int(endpoint_closure.get("probed_endpoint_count") or 0)
+    )
+
+
 
 def register_engagement_host_routes(
     app: Any,
@@ -649,13 +660,14 @@ def register_engagement_host_routes(
             },
             outcome=outcome,
         )
+        endpoint_closure: dict[str, Any] = {}
         if loop_status in {"finished", "budget_exhausted"}:
             # Publish the terminal run before the bounded endpoint sweep. The
             # sweep can take minutes on a real target and previously made an
             # already-decided Host loop appear to remain `running`/`waiting_user`.
             # It still completes before evidence sync/report creation.
             try:
-                _close_terminal_host_endpoint_coverage(
+                endpoint_closure = _close_terminal_host_endpoint_coverage(
                     active_store,
                     engagement_id=engagement_id,
                     run_id=run_id,
@@ -667,7 +679,10 @@ def register_engagement_host_routes(
                     f"{run_id}: {type(exc).__name__}: {exc}",
                     flush=True,
                 )
-        if state_reconciled:
+        endpoint_snapshot_changed = _terminal_snapshot_requires_refresh(
+            endpoint_closure
+        )
+        if state_reconciled or endpoint_snapshot_changed:
             reconciled_payload = host_target_event_payload(
                 state,
                 node_id="finish",
@@ -676,13 +691,19 @@ def register_engagement_host_routes(
             reconciled_payload.update(
                 {
                     "completion_status": loop_status,
-                    "completion_reconciled": True,
+                    "completion_reconciled": state_reconciled,
+                    "snapshot_reconciled": endpoint_snapshot_changed,
+                    "endpoint_closure": endpoint_closure,
                     "previous_terminal_status": original_terminal_status,
                 }
             )
             emit_control_plane_event(
                 active_store,
                 engagement_id,
+                # A Host session has one terminal event identity. The reason
+                # for termination belongs in completion_status, not in a
+                # second event family that projections and reporting do not
+                # share.
                 event_type="host.session.finished",
                 actor="host_target_agent",
                 payload=reconciled_payload,

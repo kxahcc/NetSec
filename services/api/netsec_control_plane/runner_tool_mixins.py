@@ -1748,6 +1748,12 @@ class _WebTrafficToolMixin:
         means change, readback and rollback all executed and are available as evidence.
         """
 
+        baseline = (
+            _normalize_http_request_object(arguments.get("baseline"))
+            if isinstance(arguments.get("baseline"), Mapping)
+            and bool(arguments.get("baseline"))
+            else {}
+        )
         change = _normalize_http_request_object(arguments.get("change"))
         post_change_readback = _normalize_http_request_object(
             arguments.get("post_change_readback")
@@ -1774,13 +1780,14 @@ class _WebTrafficToolMixin:
                     ]
             return normalized
 
+        baseline = _normalize_phase(baseline) if baseline else {}
         change = _normalize_phase(change)
         post_change_readback = _normalize_phase(post_change_readback)
         rollback = _normalize_phase(rollback)
         readback = _normalize_phase(readback)
         direct_transaction = any(
             request.get("multipart_file") or request.get("multipart_fields")
-            for request in (change, post_change_readback, rollback, readback)
+            for request in (baseline, change, post_change_readback, rollback, readback)
         )
         if not change or not rollback or not readback:
             return self._synthetic_result(
@@ -1793,6 +1800,32 @@ class _WebTrafficToolMixin:
                 stdout={"error": "change_rollback_and_readback_required"},
                 stderr="change_rollback_and_readback_required",
                 command=("web-traffic", "state-change-workflow", ""),
+                request_arguments=arguments,
+            )
+        credential_mutation = bool(
+            re.search(
+                r"(change[_-]?password|password_(?:new|conf)|seclev_submit|security_level)",
+                json.dumps(
+                    {
+                        "change": change,
+                        "post_change_readback": post_change_readback,
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                ).lower(),
+            )
+        )
+        if credential_mutation and not baseline:
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary=(
+                    "credential state changes require a baseline request that reads the exact pre-change state; "
+                    "the same semantic readback must be repeated after rollback."
+                ),
+                stdout={"error": "credential_baseline_required"},
+                stderr="credential_baseline_required",
+                command=("web-traffic", "state-change-workflow", "baseline-required"),
                 request_arguments=arguments,
             )
 
@@ -1881,11 +1914,99 @@ class _WebTrafficToolMixin:
                 return False
             return True
 
+        def _snapshot_identity(snapshot: Mapping[str, Any]) -> str:
+            return (
+                f"status={snapshot.get('status')}\n"
+                f"body={str(snapshot.get('body') or '').strip()}"
+            )
+
+        def _phase_has_assertion(request: Mapping[str, Any]) -> bool:
+            return bool(
+                request.get("assert_status")
+                or request.get("assert_contains")
+                or request.get("assert_not_contains")
+            )
+
+        def _phase_transport_identity(request: Mapping[str, Any]) -> str:
+            transport = {
+                key: value
+                for key, value in request.items()
+                if key
+                not in {
+                    "reason",
+                    "comment",
+                    "assert_status",
+                    "assert_contains",
+                    "assert_not_contains",
+                }
+            }
+            return json.dumps(
+                transport,
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            )
+
+        if credential_mutation and not _phase_has_assertion(baseline):
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary=(
+                    "credential baseline requires assert_status/assert_contains/assert_not_contains "
+                    "so the original state is independently verified before any write."
+                ),
+                stdout={"error": "credential_baseline_assertion_required"},
+                stderr="credential_baseline_assertion_required",
+                command=("web-traffic", "state-change-workflow", "baseline-assertion-required"),
+                request_arguments=arguments,
+            )
+        if credential_mutation and _phase_transport_identity(
+            baseline
+        ) != _phase_transport_identity(readback):
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary=(
+                    "credential baseline and post-rollback readback must use the same transport request; "
+                    "only their expected assertions may differ."
+                ),
+                stdout={"error": "credential_baseline_readback_mismatch"},
+                stderr="credential_baseline_readback_mismatch",
+                command=("web-traffic", "state-change-workflow", "baseline-readback-mismatch"),
+                request_arguments=arguments,
+            )
+
         # A failed or timed-out change may still have reached the server.  Run the
         # compensation after every attempted change so safety does not depend on
         # whether the first response was observable.  Upload proof additionally
         # needs a readback before compensation: after deletion, a 404 proves
         # cleanup but can no longer prove that the uploaded artifact existed.
+        baseline_result = _call_phase("baseline", baseline) if baseline else None
+        baseline_snapshot = _snapshot(baseline_result) if baseline_result is not None else None
+        baseline_ok = baseline_result is None or _request_verified(
+            baseline_result,
+            baseline,
+            baseline_snapshot or {},
+        )
+        if not baseline_ok:
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="failed",
+                summary="State-change workflow stopped at baseline; no mutation was executed.",
+                stdout={
+                    "type": "http_state_change_workflow",
+                    "stage": "baseline",
+                    "baseline": baseline_snapshot,
+                    "baseline_verified": False,
+                    "change_executed": False,
+                    "rollback_attempted": False,
+                    "errors": [str(baseline_result.output.stderr or baseline_result.output.summary)],
+                },
+                stderr=str(baseline_result.output.stderr or baseline_result.output.summary),
+                command=("web-traffic", "state-change-workflow", "baseline"),
+                request_arguments=arguments,
+            )
+
         change_result = _call_phase("change", change)
         post_change_result = (
             _call_phase("post_change_readback", post_change_readback)
@@ -1915,8 +2036,25 @@ class _WebTrafficToolMixin:
             readback,
             readback_snapshot or {},
         )
+        restored_to_baseline: bool | None = None
+        if baseline_snapshot is not None and readback_snapshot is not None:
+            restored_to_baseline = bool(
+                _snapshot_identity(baseline_snapshot)
+                == _snapshot_identity(readback_snapshot)
+                or (
+                    baseline_ok
+                    and readback_ok
+                    and _phase_has_assertion(baseline)
+                    and _phase_has_assertion(readback)
+                )
+            )
         rollback_executed = rollback_snapshot.get("status") is not None
         errors: list[str] = []
+        if not baseline_ok:
+            errors.append(
+                "baseline: "
+                + str(baseline_result.output.stderr or baseline_result.output.summary)
+            )
         if not change_ok:
             errors.append(
                 "change: "
@@ -1940,8 +2078,12 @@ class _WebTrafficToolMixin:
                 "readback: "
                 + str(readback_result.output.stderr or readback_result.output.summary)
             )
-        if not rollback_ok:
+        if not baseline_ok:
+            stage = "baseline"
+        elif not rollback_ok:
             stage = "rollback"
+        elif restored_to_baseline is False:
+            stage = "restoration_mismatch"
         elif not change_ok:
             stage = "change"
         elif not post_change_ok:
@@ -1951,14 +2093,23 @@ class _WebTrafficToolMixin:
         else:
             stage = "completed"
         ok = stage == "completed"
+        rollback_verified = bool(
+            rollback_ok
+            and restored_to_baseline is not False
+            and (not credential_mutation or readback_ok)
+        )
         payload = {
             "type": "http_state_change_workflow",
             "stage": stage,
+            "baseline": baseline_snapshot,
             "change": change_snapshot,
             "post_change_readback": post_change_snapshot,
             "rollback": rollback_snapshot,
             "readback": readback_snapshot,
             "change_transport_status": change_result.output.status,
+            "baseline_transport_status": (
+                baseline_result.output.status if baseline_result is not None else ""
+            ),
             "post_change_readback_transport_status": (
                 post_change_result.output.status
                 if post_change_result is not None
@@ -1968,7 +2119,9 @@ class _WebTrafficToolMixin:
             "readback_transport_status": readback_result.output.status,
             "rollback_attempted": True,
             "rollback_executed": rollback_executed,
-            "rollback_verified": rollback_ok,
+            "baseline_verified": baseline_ok,
+            "restored_to_baseline": restored_to_baseline,
+            "rollback_verified": rollback_verified,
             "change_verified": change_ok,
             "post_change_readback_verified": post_change_ok,
             "readback_verified": readback_ok,
@@ -1976,6 +2129,11 @@ class _WebTrafficToolMixin:
                 change.get("assert_status")
                 or change.get("assert_contains")
                 or change.get("assert_not_contains")
+            ),
+            "baseline_semantic_assertion_present": bool(
+                baseline.get("assert_status")
+                or baseline.get("assert_contains")
+                or baseline.get("assert_not_contains")
             ),
             "rollback_semantic_assertion_present": bool(
                 rollback.get("assert_status")

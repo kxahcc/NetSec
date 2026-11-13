@@ -765,18 +765,18 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 
 def test_host_transcript_budget_tracks_the_configured_provider_window() -> None:
-    assert host_target_worker._host_transcript_token_limit(117_964) == 32_000
-    assert host_target_worker._host_transcript_token_limit(450_000) == 56_250
-    assert host_target_worker._host_transcript_token_limit(900_000) == 96_000
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 96_000
+    assert host_target_worker._host_transcript_token_limit(117_964) == 85_964
+    assert host_target_worker._host_transcript_token_limit(450_000) == 237_600
+    assert host_target_worker._host_transcript_token_limit(900_000) == 240_000
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 240_000
     assert host_target_worker._host_transcript_token_limit(None) == 128_000
     assert (
         host_target_worker._effective_host_transcript_limit(900_000, 32_000)
-        == 96_000
+        == 240_000
     )
     assert (
         host_target_worker._effective_host_transcript_limit(450_000, 850_000)
-        == 56_250
+        == 237_600
     )
     assert (
         host_target_worker._effective_host_transcript_limit(None, 500_000)
@@ -838,9 +838,7 @@ def test_host_coverage_guidance_is_hydrated_from_recorded_surface_events() -> No
 
     assert guidance['unreviewed_unit_count'] == 1
     assert guidance['coverage_requirements'] == []
-    assert {
-        row['class'] for row in guidance['work_orders']
-    } >= {'sqli', 'xss'}
+    assert {row['class'] for row in guidance['work_orders']} == {'xss'}
 
 
 def test_worker_failure_terminalizes_the_persistent_host_run() -> None:
@@ -1223,6 +1221,40 @@ def test_host_judge_receives_the_class_specific_accepted_shapes() -> None:
     )
 
     assert rows[0]["accepted_evidence_shapes"] == ["readback"]
+
+
+def test_judge_evidence_catalog_is_bounded_and_append_stable() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-judge-catalog",
+        host_run_id="run-judge-catalog",
+        target="http://target.test/",
+        evidence_facts=[
+            {
+                "fact_id": f"fact-{index}",
+                "kind": "http_response",
+                "target": "http://target.test/item",
+                "summary": "x" * 1_000,
+                "evidence_refs": [f"ev-{index}"],
+            }
+            for index in range(120)
+        ],
+    )
+
+    first = json.loads(host_target_worker._judge_messages((), state)[1]["content"])
+    state.evidence_facts.append(
+        {
+            "fact_id": "fact-new",
+            "kind": "http_response",
+            "target": "http://target.test/new",
+            "summary": "new fact",
+            "evidence_refs": ["ev-new"],
+        }
+    )
+    second = json.loads(host_target_worker._judge_messages((), state)[1]["content"])
+
+    assert len(first["evidence_catalog"]) == 64
+    assert first["evidence_catalog"] == second["evidence_catalog"]
+    assert first["evidence_catalog"][0]["fact_id"] == "fact-0"
 
 
 def test_provider_tool_call_without_an_id_gets_a_local_pairing_id() -> None:

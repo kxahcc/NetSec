@@ -60,6 +60,7 @@ from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
 _HOST_TARGET_PROOF_TURN_FLOOR = 96
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
+_JUDGE_EVIDENCE_CATALOG_LIMIT = 64
 _HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
 _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     {
@@ -474,6 +475,10 @@ def run_host_target_session(
     state.budget["max_turns"] = _host_target_turn_budget(
         state.budget.get("max_turns"),
         fallback=max_turns,
+    )
+    state.budget["effective_turn_limit"] = max(
+        int(state.budget.get("max_turns") or 0),
+        int(state.budget.get("proof_tail_end_turn") or 0),
     )
     # Context-window capacity is a model/provider property. A stale 32K value
     # persisted by an older checkpoint must not keep overriding a now-valid 1M
@@ -1537,7 +1542,17 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         max(8_000, budget // 3),
     )
     provider_limit = max(8_000, budget - reserve)
-    working_set_limit = min(96_000, max(32_000, budget // 8))
+    # The typed workboard is the durable memory. Keeping a very large raw chat
+    # transcript resident made the median prompt exceed the acceptance target
+    # and repeatedly invalidated provider cache at each compaction boundary.
+    # Keep the append-only history large enough that a normal target session
+    # does not compact every ~15 turns. The provider window is capacity, while
+    # compaction is a safety boundary: use most of the window for a stable,
+    # reusable prefix and reserve room for tools/dynamic state/output.
+    working_set_limit = min(
+        240_000,
+        max(96_000, int(provider_limit * 0.60)),
+    )
     return max(8_000, min(provider_limit, working_set_limit))
 
 
@@ -2024,6 +2039,57 @@ def _judge_messages(
         read_bytes=read_bytes,
     )
     coverage_missing, coverage_snapshot = _coverage_claim_gate(state)
+    # Keep a stable, bounded evidence index in the prefix. Judge calls for
+    # different claims in the same target state then share a useful provider
+    # cache prefix instead of caching only the tiny static system message.
+    evidence_catalog = [
+        {
+            "fact_id": str(row.get("fact_id") or ""),
+            "kind": str(row.get("kind") or ""),
+            "target": str(row.get("target") or ""),
+            "summary": str(redact_secrets(str(row.get("summary") or "")))[:240],
+            "evidence_refs": list(row.get("evidence_refs") or ())[:4],
+        }
+        # Keep the catalog append-stable. Sorting by id moved the prefix every
+        # time a lexically earlier fact arrived; copying the entire unbounded
+        # history also defeated the purpose of a compact cache anchor. Claim-
+        # specific evidence remains in the dynamic tail and is never omitted.
+        for row in (
+            dict(item)
+            for item in state.evidence_facts[:_JUDGE_EVIDENCE_CATALOG_LIMIT]
+            if isinstance(item, Mapping)
+        )
+    ]
+    claim_rows = [dict(claim) for claim in claims]
+    claim_is_coverage = any(
+        str(claim.get("claim_kind") or claim.get("kind") or "").strip().lower()
+        == "coverage"
+        or str(
+            claim.get("claim_class")
+            or claim.get("class")
+            or claim.get("category")
+            or ""
+        ).strip().lower()
+        == "target_review"
+        for claim in claim_rows
+    )
+    user_payload: dict[str, Any] = {
+        "schema_version": "netsec.claim_judge_request/2",
+        "target": state.target,
+        "judge_rules": {
+            "cite_only_target_bound_evidence": True,
+            "reject_report_field_overclaim": True,
+            "one_verdict_per_submission": True,
+            "stable_catalog_is_context_not_proof": True,
+        },
+        "evidence_catalog": evidence_catalog,
+        "claims": claim_rows,
+        "cited_evidence_ids": _claim_evidence_ids(claims),
+        "claim_obligations": _judge_obligations(claims, state),
+        "evidence": evidence,
+    }
+    if claim_is_coverage:
+        user_payload["live_coverage"] = coverage_snapshot
     return [
         {
             "role": "system",
@@ -2062,28 +2128,9 @@ def _judge_messages(
         {
             "role": "user",
             "content": json.dumps(
-                {
-                    "target": state.target,
-                    "claims": list(claims),
-                    "cited_evidence_ids": _claim_evidence_ids(claims),
-                    "claim_obligations": _judge_obligations(
-                        claims,
-                        state,
-                    ),
-                    "evidence": evidence,
-                    "live_coverage": coverage_snapshot,
-                    "recent_results": [
-                        {
-                            "tool_id": item.get("tool_id"),
-                            "status": item.get("status"),
-                            "summary": item.get("summary"),
-                            "evidence_refs": item.get("evidence_refs"),
-                        }
-                        for item in state.recent_results[-12:]
-                    ],
-                },
+                user_payload,
                 ensure_ascii=False,
-                sort_keys=True,
+                sort_keys=False,
                 default=str,
             ),
         },

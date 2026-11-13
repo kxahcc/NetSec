@@ -14,11 +14,12 @@ drifting into two descriptions of the same thing.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping
 from urllib.parse import urlparse
 
 from netsec_v2_contracts.class_names import canonical_class_name
 from netsec_v2_contracts.input_semantics import context_only_input_reason
+from netsec_agent_framework.host_coverage_contract import infer_mechanism_requirements
 
 from .claim_sources import SOURCE_KINDS as _CLAIM_SOURCE_KINDS
 from .claim_sources import source_kinds_used_by_tools
@@ -139,7 +140,6 @@ def _source_kinds_used(events: list[Any] | tuple[Any, ...]) -> list[str]:
 
 def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]:
     try:
-        from .class_coverage import build_class_coverage, class_unit_map, merge_ledger_verdicts
         from .judgement_ledger import ledger_from_events, summarize
     except Exception:  # noqa: BLE001 - guidance must never block a node
         return {}
@@ -232,17 +232,35 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         return {}
     ledger = ledger_from_events(tuple(events))
     summary = summarize(ledger)
-    coverage = merge_ledger_verdicts(
-        build_class_coverage(inputs=input_points),
-        summary.get("accepted_claims_by_class"),
-        summary.get("claims_by_class"),
-    )
-    untried = [
-        {"class": name, "units": int(row.get("units") or 0)}
-        for name, row in (coverage.get("classes") or {}).items()
-        if not int(row.get("claims") or 0) and int(row.get("units") or 0) > 0
-    ]
-    untried.sort(key=lambda row: (-row["units"], row["class"]))
+    claim_counts = {
+        canonical_class_name(name): int(count or 0)
+        for name, count in (summary.get("claims_by_class") or {}).items()
+    }
+    semantic_hints = infer_mechanism_requirements(input_points)
+    semantic_units_by_class: dict[str, list[dict[str, Any]]] = {}
+    semantic_units: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+    for hint in semantic_hints:
+        unit = hint.get("unit") if isinstance(hint.get("unit"), Mapping) else {}
+        class_name = canonical_class_name(hint.get("class"))
+        endpoint = str(unit.get("endpoint") or "").strip()
+        name = str(unit.get("name") or "").strip()
+        if not class_name or not endpoint or not name:
+            continue
+        normalized_unit = {
+            "endpoint": endpoint[:200],
+            "method": str(unit.get("method") or "GET").strip().upper(),
+            "location": str(unit.get("location") or "").strip().lower(),
+            "name": name[:80],
+        }
+        identity = (
+            endpoint,
+            normalized_unit["method"],
+            normalized_unit["location"],
+            normalized_unit["name"],
+            class_name,
+        )
+        semantic_units.setdefault(identity, {"unit": normalized_unit, "class": class_name, "why": str(hint.get("why") or "")})
+        semantic_units_by_class.setdefault(class_name, []).append(normalized_unit)
     reviewed_keys = {
         (
             str((record.applicability or {}).get("endpoint") or ""),
@@ -264,20 +282,6 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         )
         not in reviewed_keys
     ]
-    samples: list[dict[str, Any]] = []
-    for class_name in [row["class"] for row in untried[:5]]:
-        for item in input_points:
-            if item.get("location") in {"query", "body_form", "body_json", "upload", "cookie", "path"}:
-                samples.append(
-                    {
-                        "class": class_name,
-                        "endpoint": str(item.get("endpoint") or "")[:200],
-                        "location": str(item.get("location") or ""),
-                        "name": str(item.get("name") or "")[:80],
-                    }
-                )
-                break
-
     # a coverage reading is only actionable once it names a unit, says what
     # shape of proof would settle it, where that proof may come from, and why it is
     # still open.  The classes come from the model's own applicability records when
@@ -314,7 +318,44 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             )
         ):
             narrowed[key] = excluded
-    units_by_class = class_unit_map(inputs=input_points)
+    for key, declared_classes in model_classes.items():
+        unit = {
+            "endpoint": key[0][:200],
+            "method": key[1],
+            "location": key[2],
+            "name": key[3][:80],
+        }
+        for class_name in declared_classes:
+            if class_name in (narrowed.get(key) or ()):
+                continue
+            identity = (*key, class_name)
+            semantic_units.setdefault(
+                identity,
+                {
+                    "unit": unit,
+                    "class": class_name,
+                    "why": "model-declared applicability",
+                    "class_basis": "model",
+                },
+            )
+            semantic_units_by_class.setdefault(class_name, []).append(unit)
+    untried = [
+        {"class": name, "units": len({
+            (row["endpoint"], row["method"], row["location"], row["name"])
+            for row in units
+        })}
+        for name, units in semantic_units_by_class.items()
+        if not claim_counts.get(name, 0)
+    ]
+    untried.sort(key=lambda row: (-row["units"], row["class"]))
+    samples = [
+        {
+            "class": row["class"],
+            **row["unit"],
+        }
+        for row in list(semantic_units.values())[:5]
+        if row["class"] in {item["class"] for item in untried}
+    ]
     source_kinds = _source_kinds_used(events)
     shape_block = {
         "vocabulary": list(EVIDENCE_SHAPE_VOCABULARY),
@@ -323,9 +364,7 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
     work_orders: list[dict[str, Any]] = []
     coverage_requirements: list[dict[str, Any]] = []
     claimed_classes = {
-        str(name)
-        for name, row in (coverage.get("classes") or {}).items()
-        if int(row.get("claims") or 0)
+        str(name) for name, count in claim_counts.items() if count
     }
     # This is the complete *model-declared* finish-gate ledger, not the
     # prompt-sized sample.  Structural floor rows remain exploration
@@ -354,10 +393,12 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             )
         if len(coverage_requirements) >= 256:
             break
-    for row in untried:
-        class_name = str(row["class"])
-        units = units_by_class.get(class_name, [])
-        for unit_index, unit in enumerate(units):
+    for semantic in semantic_units.values():
+        class_name = str(semantic["class"])
+        if class_name not in {row["class"] for row in untried}:
+            continue
+        unit = dict(semantic["unit"])
+        for unit_index, unit in enumerate((unit,)):
             key = (
                 unit["endpoint"],
                 unit["method"],
@@ -373,14 +414,17 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
                 continue
             reasons = ["该类有可承载的输入单元但没有任何 claim（未测）"]
             if key not in model_classes:
-                reasons.append("该单元还没有适用性判读（地板建议）")
+                reasons.append("该单元还没有适用性判读（观测语义建议）")
             if class_name in (narrowed.get(key) or ()):
                 reasons.append("模型曾收窄该单元，模型可自行改判")
             work_orders.append(
                 {
                     "unit": dict(unit),
                     "class": class_name,
-                    "class_basis": "model" if declared else "floor",
+                    "class_basis": str(
+                        semantic.get("class_basis")
+                        or ("model" if declared else "surface_semantics")
+                    ),
                     "evidence_shape": "unspecified（由你给出并写明）",
                     "sources": list(source_kinds) or ["skill", "knowledge", "online_search"],
                     "why_untested": "；".join(reasons),
@@ -471,8 +515,8 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         ],
         "open_hypothesis_count": len(open_hypothesis_records(events)),
         "note": (
-            "work_orders 只列「要证明什么 + 可用来源」：单元来自本 run 已记录的输入点，"
-            "形状由你给出（证据形状词汇在 evidence_shape 里）；平台不指定路径/载荷。"
+            "work_orders 只列「要证明什么 + 可用来源」：候选由已观察字段/路径/类型语义和模型声明产生，"
+            "不存在输入 × 预置漏洞类的笛卡尔积；证据形状由你给出，平台不指定路径/载荷。"
             "这些是作业单素材，是否开工单仍由你决定"
         ),
     }

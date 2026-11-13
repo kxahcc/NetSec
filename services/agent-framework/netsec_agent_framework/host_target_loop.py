@@ -151,6 +151,7 @@ _MAX_UPDATES_PER_TURN = 64
 MODEL_VISIBLE_BUDGET_KEYS = (
     "max_tool_calls",
     "max_turns",
+    "effective_turn_limit",
     "context_budget_tokens",
     "transcript_max_tokens",
     "per_run_token_budget",
@@ -171,6 +172,11 @@ MODEL_VISIBLE_BUDGET_KEYS = (
     "proof_budget_handoff_done",
     "proof_budget_handoff_turn",
     "proof_budget_handoff_reason",
+    "proof_tail_used",
+    "proof_tail_segments",
+    "proof_tail_turns",
+    "proof_tail_end_turn",
+    "proof_tail_reason",
     "coverage_disposition",
     "exhausted_reason",
 )
@@ -255,9 +261,9 @@ _TARGET_UNREACHABLE_SETTLEMENT_THRESHOLD = 2
 # response; the provider returned only summary counts, no typed arrays, and the
 # same no-progress repair repeated until the session failed.
 _MAX_COVERAGE_RECORDS_PER_TURN = 10
-_MAX_CLAIMS_PER_TURN = 4
-_PROOF_TAIL_TURNS = 12
-_MAX_PROOF_TAIL_SEGMENTS = 2
+_MAX_CLAIMS_PER_TURN = 8
+_PROOF_TAIL_TURNS = 6
+_MAX_PROOF_TAIL_SEGMENTS = 1
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 2_000
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
@@ -546,6 +552,12 @@ CheckpointCallback = Callable[[HostTargetLoopState, str], None]
 def _is_transient_target_context_message(message: Any) -> bool:
     if not isinstance(message, Mapping):
         return False
+    # Context snapshots explicitly persisted for provider-prefix replay are
+    # conversation history, not the mutable tail of an old checkpoint. Treating
+    # them as transient made a resumed process delete the cache anchor and pay
+    # for the whole prompt again.
+    if bool(message.get("context_replay_safe")):
+        return False
     content = message.get("content")
     if not isinstance(content, str) or not content.lstrip().startswith("{"):
         return False
@@ -788,7 +800,10 @@ class HostTargetLoopRunner:
             state.budget["settlement_model_calls_used"] = used + 1
         state, _compaction = compact_host_target_transcript(
             state,
-            compact_to_ratio=0.40,
+            # The durable workboard is the source of truth; the generic chat
+            # transcript is only a cache. Keep it near a 10% working set so
+            # compaction does not repeatedly rewrite a large cached suffix.
+            compact_to_ratio=0.25,
         )
         state = state.model_copy(deep=True)
         _append_exploration_switch_checkpoint(state)
@@ -1986,6 +2001,7 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
+            state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = (
                 "accepted_evidence_during_proof_tail"
             )
@@ -2020,6 +2036,7 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
+            state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = "unvisited_surface_frontier_before_settlement"
             state.memory.append(
                 {
@@ -2050,6 +2067,7 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
+            state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = "accepted_evidence_before_settlement"
             state.memory.append(
                 {
@@ -3117,10 +3135,17 @@ def _normalize_hypothesis_update(
         **dict(row),
     }
     hypothesis_id = str(
-        row.get("id") or existing.get("id") or ""
+        row.get("id")
+        or row.get("hypothesis_id")
+        or existing.get("id")
+        or ""
     ).strip()
     claim = str(
-        row.get("claim") or existing.get("claim") or ""
+        row.get("claim")
+        or row.get("description")
+        or row.get("summary")
+        or existing.get("claim")
+        or ""
     ).strip()
     claim_class = str(
         row.get("claim_class")
@@ -3132,7 +3157,11 @@ def _normalize_hypothesis_update(
         or ""
     ).strip()
     target = str(
-        row.get("target") or existing.get("target") or ""
+        row.get("target")
+        or row.get("endpoint")
+        or row.get("url")
+        or existing.get("target")
+        or ""
     ).strip()
     missing = [
         field
@@ -3260,6 +3289,15 @@ def _workflow_cleanup_verified(payload: Mapping[str, Any]) -> bool:
         or payload.get("cleanup_verified")
     )
     if not stated:
+        return False
+    if (
+        payload.get("baseline") is not None
+        and payload.get("restored_to_baseline") is not True
+    ):
+        return False
+    if "baseline_transport_status" in payload and payload.get(
+        "baseline_transport_status"
+    ) and not bool(payload.get("baseline_verified")):
         return False
     semantic_keys = (
         "rollback_semantic_assertion_present",
@@ -4318,9 +4356,11 @@ def _hypothesis_semantic_identity(
     """
 
     target, method, parameter = _surface_key(
-        hypothesis.get("target"),
+        hypothesis.get("target") or hypothesis.get("endpoint") or hypothesis.get("url"),
         hypothesis.get("method"),
-        _semantic_parameter_key(hypothesis.get("parameter")),
+        _semantic_parameter_key(
+            hypothesis.get("parameter") or hypothesis.get("param")
+        ),
     )
     claim_class = canonical_class_name(
         hypothesis.get("claim_class")
@@ -4330,6 +4370,46 @@ def _hypothesis_semantic_identity(
     if not target or not claim_class:
         return None
     return target, method, parameter, claim_class
+
+
+def _claims_share_surface(
+    left: Mapping[str, Any],
+    right: Mapping[str, Any],
+) -> bool:
+    """Whether two claims describe the same target/class proof surface.
+
+    A model frequently submits the same mechanism twice: once with an explicit
+    form field and again as a generic module-level finding. Treat an omitted
+    parameter as a wildcard only for this duplicate decision; the canonical
+    accepted unit keeps the explicit field when one exists.
+    """
+
+    left_target, left_method, left_parameter = _surface_key(
+        left.get("target"),
+        left.get("method"),
+        _semantic_parameter_key(left.get("parameter") or left.get("param")),
+    )
+    right_target, right_method, right_parameter = _surface_key(
+        right.get("target"),
+        right.get("method"),
+        _semantic_parameter_key(right.get("parameter") or right.get("param")),
+    )
+    left_class = canonical_class_name(
+        left.get("claim_class") or left.get("class") or left.get("category")
+    )
+    right_class = canonical_class_name(
+        right.get("claim_class") or right.get("class") or right.get("category")
+    )
+    if (
+        not left_target
+        or left_target != right_target
+        or left_method != right_method
+        or left_class != right_class
+    ):
+        return False
+    if not left_parameter or not right_parameter:
+        return True
+    return left_parameter == right_parameter
 
 
 def _semantic_parameter_key(parameter: Any) -> str:
@@ -4937,7 +5017,10 @@ def compact_host_target_transcript(
             "ceiling_tokens": ceiling,
             "transcript_chars": transcript_chars,
         }
-    target_tokens = max(500, int(ceiling * min(0.9, max(0.2, compact_to_ratio))))
+    target_tokens = max(
+        500,
+        int(ceiling * min(0.9, max(0.05, compact_to_ratio))),
+    )
     compacted_messages = [
         message
         for message in state.transcript
@@ -7466,26 +7549,38 @@ def _record_visited_value(state: HostTargetLoopState, value: Any) -> None:
         _record_visited_endpoint(state, match.rstrip(".,:;"))
 
 
-def _durable_mutation_endpoints(value: Any, *, depth: int = 0) -> list[str]:
-    if depth > 4:
+def _durable_mutation_endpoints(value: Any) -> list[str]:
+    """Endpoints actually addressed by a mutation, never URLs in its payload."""
+
+    if not isinstance(value, Mapping):
         return []
+    phase_names = (
+        "baseline",
+        "change",
+        "post_change_readback",
+        "rollback",
+        "readback",
+    )
+    requests = [
+        value.get(name)
+        for name in phase_names
+        if isinstance(value.get(name), Mapping)
+    ]
+    if not requests and any(
+        key in value for key in ("url", "target", "endpoint", "uri")
+    ):
+        requests = [value]
     found: list[str] = []
-    if isinstance(value, Mapping):
-        for key, nested in value.items():
-            if str(key).lower() in {"url", "target", "endpoint", "uri"}:
-                endpoint = _canonical_endpoint(nested)
-                if endpoint:
-                    found.append(endpoint)
-            elif isinstance(nested, (Mapping, list, tuple, str)):
-                found.extend(_durable_mutation_endpoints(nested, depth=depth + 1))
-    elif isinstance(value, (list, tuple)):
-        for nested in value:
-            found.extend(_durable_mutation_endpoints(nested, depth=depth + 1))
-    elif isinstance(value, str):
-        for match in _URL_IN_TEXT_RE.findall(value):
-            endpoint = _canonical_endpoint(match.rstrip(".,:;"))
-            if endpoint:
-                found.append(endpoint)
+    for request in requests:
+        assert isinstance(request, Mapping)
+        endpoint = _canonical_endpoint(
+            request.get("url")
+            or request.get("target")
+            or request.get("endpoint")
+            or request.get("uri")
+        )
+        if endpoint:
+            found.append(endpoint)
     return list(dict.fromkeys(found))
 
 
@@ -7514,6 +7609,18 @@ def _record_durable_mutation_outcome(
         # create cleanup debt that no compensating request can ever close.
         return
     if tool_id == "http_state_change_workflow":
+        stage = str(payload.get("stage") or "").strip().lower()
+        change_executed = payload.get("change_executed")
+        if change_executed is False or stage in {
+            "baseline",
+            "baseline-required",
+            "baseline-assertion-required",
+            "baseline-readback-mismatch",
+        }:
+            # A workflow rejected or stopped before its change phase did not
+            # mutate the target. Recording cleanup debt here made a safe
+            # baseline failure impossible to close.
+            return
         change_transport_status = str(
             payload.get("change_transport_status") or ""
         ).strip().lower()
@@ -7559,20 +7666,20 @@ def _record_durable_mutation_outcome(
         "execution_status": status,
         "cleanup_status": "verified" if verified else "unresolved",
         "rollback_verified": rollback_verified,
+        "baseline_verified": (
+            bool(payload.get("baseline_verified"))
+            if payload.get("baseline") is not None
+            else None
+        ),
+        "restored_to_baseline": payload.get("restored_to_baseline"),
         "readback_present": readback_present,
         "change_verified": transfer_verified,
         "endpoints": endpoints,
     }
-    if verified:
-        endpoints = set(record["endpoints"])
-        for prior in state.durable_mutations:
-            if (
-                isinstance(prior, dict)
-                and str(prior.get("cleanup_status") or "").lower() != "verified"
-                and endpoints.intersection(prior.get("endpoints") or ())
-            ):
-                prior["cleanup_status"] = "verified"
-                prior["resolved_by_mutation_id"] = record["mutation_id"]
+    # A later transaction proves only its own baseline/readback pair. It cannot
+    # retroactively prove that an earlier mutation was restored, especially when
+    # its baseline may already have captured corrupted state. Earlier debt stays
+    # visible until a workflow that owns its baseline verifies restoration.
     state.durable_mutations = [
         row
         for row in state.durable_mutations
@@ -8975,6 +9082,33 @@ def validate_agent_decision_turn(
             decision = "submit_claims"
 
     update = state.model_copy(deep=True)
+    provider_context = turn.get("_host_target_context_message")
+    if (
+        isinstance(provider_context, Mapping)
+        and isinstance(provider_context.get("content"), str)
+    ):
+        context_turn = int(
+            provider_context.get("context_turn_index")
+            if provider_context.get("context_turn_index") is not None
+            else state.turn_index
+        )
+        context_record = {
+            **dict(provider_context),
+            "context_replay_safe": True,
+            "context_turn_index": context_turn,
+        }
+        if not any(
+            isinstance(row, Mapping)
+            and bool(row.get("context_replay_safe"))
+            and int(row.get("context_turn_index") or -1) == context_turn
+            and str(row.get("content") or "") == context_record["content"]
+            for row in update.transcript
+        ):
+            # The provider context is part of the conversation that produced the
+            # next assistant/tool messages. Persisting it at its original
+            # position preserves a reusable provider prefix instead of replacing
+            # a full mutable workboard at the end of every turn.
+            update.transcript.append(context_record)
     coverage_ledger_before = _coverage_ledger_signature(update)
     typed_work_ledger_before = _typed_work_ledger_signature(update)
     coverage_gap_count_before = _remaining_coverage_gap_count(update)
@@ -9101,6 +9235,37 @@ def validate_agent_decision_turn(
                         "indices": ignored_hypotheses,
                     }
                 )
+        structured_coverage_present = bool(
+            turn.get("applicability_records")
+            or surface_review_updates
+            or input_unit_updates
+            or surface_endpoint_updates
+        )
+        memory_text = " ".join(
+            str(
+                row.get("summary")
+                or row.get("content")
+                or row.get("note")
+                or row.get("value")
+                or ""
+            )
+            for row in memory_updates
+            if isinstance(row, Mapping)
+        ).casefold()
+        if memory_text and not structured_coverage_present and any(
+            marker in memory_text
+            for marker in (
+                "narrowed",
+                "not applicable",
+                "no server-side sink",
+                "did not execute",
+                "blocked inline",
+                "not reflected",
+            )
+        ):
+            raise ValueError(
+                "negative_mechanism_disposition_requires_applicability_records"
+            )
         non_coverage_fields = tuple(
             key
             for key, value in (
@@ -9338,8 +9503,32 @@ def validate_agent_decision_turn(
             for name in update.loaded_skills
             if str(name or "").strip()
         }
+        target_state = (
+            update.target_state
+            if isinstance(update.target_state, Mapping)
+            else {}
+        )
+        knowledge_refs = {
+            str(value or "").strip().lower()
+            for hint in target_state.get("knowledge_hints") or ()
+            if isinstance(hint, Mapping)
+            for value in (hint.get("source_id"), hint.get("chunk_id"))
+            if str(value or "").strip()
+        }
+        unknown_sources: list[str] = []
         for item in raw_sources:
             source_kind = item if item in _SOURCE_KINDS else item.split(":", 1)[0]
+            if source_kind not in _SOURCE_KINDS:
+                if item in loaded_skill_names:
+                    source_kind = "skill"
+                    item = f"skill:{item}"
+                elif item in knowledge_refs:
+                    source_kind = "knowledge"
+                    item = f"knowledge:{item}"
+                else:
+                    if item not in unknown_sources:
+                        unknown_sources.append(item)
+                    continue
             if source_kind in _SOURCE_KINDS:
                 if source_kind not in sources:
                     sources.append(source_kind)
@@ -9351,14 +9540,7 @@ def validate_agent_decision_turn(
                                 unobserved_source_refs.append(item)
                             continue
                     source_refs.append(item)
-        unknown = [
-            item
-            for item in raw_sources
-            if (
-                item if item in _SOURCE_KINDS else item.split(":", 1)[0]
-            )
-            not in _SOURCE_KINDS
-        ]
+        unknown = unknown_sources
         known_sources = [item for item in sources if item in _SOURCE_KINDS]
         observed_sources = set(update.source_tools_used)
         unobserved = [
@@ -9879,22 +10061,12 @@ def validate_agent_decision_turn(
             if isinstance(row, dict)
         ]
         if not claims:
-            update.memory.append(
-                {
-                    "kind": "empty_claim_submission_ignored",
-                    "turn_index": update.turn_index,
-                    "instruction": (
-                        "The model selected submit_claims without a claim; continue the "
-                        "target loop from the current typed state."
-                    ),
-                }
+            raise ValueError(
+                "submit_claims_requires_non_empty_claim_submissions: emit at least one "
+                "claim object with obligation_id, target, method, parameter, claim_class, "
+                "claim, evidence_refs and report_fields; choose record_state or execute_tools "
+                "instead when no claim is ready."
             )
-            update.loop_condition = ""
-            update.budget.pop("contract_repair_without_tools", None)
-            update.budget.pop("tool_action_contract_repair_attempts", None)
-            update.budget.pop("consecutive_model_contract_failures", None)
-            update.budget.pop("model_contract_failure_signature", None)
-            return update, ""
         ready_finding_obligations = {
             obligation_id
             for obligation_id, row in update.obligations.items()
@@ -9986,6 +10158,13 @@ def validate_agent_decision_turn(
             if identity is not None
         }
         claims_by_semantic: dict[tuple[str, str, str, str], str] = {}
+        accepted_surface_claims = [
+            (obligation_id, dict(row))
+            for obligation_id, row in update.obligations.items()
+            if isinstance(row, Mapping)
+            and str(row.get("status") or "").strip().lower() == "accepted"
+        ]
+        claims_by_surface: list[tuple[str, dict[str, Any]]] = []
         deduped_claims: list[dict[str, Any]] = []
         contract_deferred_claims: list[dict[str, str]] = []
         cooldown_until_turn = _non_negative_int(
@@ -10115,8 +10294,34 @@ def validate_agent_decision_turn(
                 if semantic_identity is not None
                 else None
             )
+            if not canonical_id:
+                canonical_id = next(
+                    (
+                        existing_id
+                        for existing_id, existing_claim in (
+                            *accepted_surface_claims,
+                            *claims_by_surface,
+                        )
+                        if existing_id != obligation_id
+                        and _claims_share_surface(claim, existing_claim)
+                    ),
+                    None,
+                )
             if canonical_id and canonical_id != obligation_id:
                 canonical = update.obligations[canonical_id]
+                if (
+                    not str(canonical.get("parameter") or "").strip()
+                    and str(claim.get("parameter") or claim.get("param") or "").strip()
+                ):
+                    canonical["method"] = str(
+                        claim.get("method") or canonical.get("method") or "GET"
+                    ).strip().upper()
+                    canonical["parameter"] = str(
+                        claim.get("parameter") or claim.get("param") or ""
+                    ).strip()
+                    canonical["target"] = str(
+                        claim.get("target") or canonical.get("target") or ""
+                    ).strip()
                 canonical["evidence_refs"] = list(
                     dict.fromkeys(
                         (
@@ -10148,6 +10353,7 @@ def validate_agent_decision_turn(
                 continue
             if semantic_identity is not None:
                 claims_by_semantic[semantic_identity] = obligation_id
+            claims_by_surface.append((obligation_id, dict(claim)))
             if (
                 str(obligation.get("status") or "")
                 in _JUDGE_ONLY_OBLIGATION_STATUSES

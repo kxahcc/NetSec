@@ -132,6 +132,11 @@ def test_payload_library_cache_is_path_keyed(tmp_path, monkeypatch) -> None:
     b.write_text(_json.dumps({"schema_version": "netsec.payload_library/1", "classes": {"sqli": [{"name": "b", "value": "B"}]}}), encoding="utf-8")
     monkeypatch.setenv("NETSEC_PAYLOAD_LIBRARY_PATH", str(a))
     assert generate_payloads("sqli")[0]["value"] == "A"
+    # A same-path atomic replacement must invalidate by file identity, not by a
+    # one-second timestamp window that can serve stale payloads under a busy
+    # test or control-plane process.
+    a.write_text(_json.dumps({"schema_version": "netsec.payload_library/1", "classes": {"sqli": [{"name": "b", "value": "B"}]}}), encoding="utf-8")
+    assert generate_payloads("sqli")[0]["value"] == "B"
     monkeypatch.setenv("NETSEC_PAYLOAD_LIBRARY_PATH", str(b))
     assert generate_payloads("sqli")[0]["value"] == "B"
 

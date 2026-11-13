@@ -575,6 +575,77 @@ def test_verify_event_uses_the_target_task_identity() -> None:
     assert "host_stage_node" not in payload
 
 
+def test_verify_event_carries_judgement_delta_not_a_second_full_ledger() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-verify-delta",
+        host_run_id="host-verify-delta",
+        target="http://target.test/",
+        input_points=[
+            {
+                "endpoint": "http://target.test/item",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            }
+        ],
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/admin", "method": "GET"}
+        ],
+        visited_endpoints=["http://target.test/"],
+        evidence_refs=["ev-1"],
+        recent_results=[
+            {
+                "call_id": "call-1",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "turn_index": 1,
+            }
+        ],
+    )
+
+    payload = host_target_event_payload(
+        state,
+        node_id="verify_claims",
+        include_state=False,
+    )
+
+    assert "report_snapshot" not in payload
+    assert payload["recent_results"] == []
+    assert payload["input_points"] == []
+    assert payload["discovered_endpoints"] == []
+    assert payload["evidence_refs"] == []
+    assert payload["metadata"]["applicability_records"] == []
+
+
+def test_terminal_snapshot_is_not_duplicated_by_full_ledger_arrays() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-terminal-snapshot",
+        host_run_id="host-terminal-snapshot",
+        target="http://target.test/",
+        input_points=[
+            {
+                "endpoint": "http://target.test/item",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            }
+        ],
+        evidence_refs=["ev-1"],
+    )
+
+    payload = host_target_event_payload(
+        state,
+        node_id="finish",
+        include_state=False,
+    )
+
+    assert payload["report_snapshot"]["schema_version"] == "netsec.host_report_snapshot/1"
+    assert payload["evidence_refs"] == []
+    assert payload["input_points"] == []
+    assert payload["domain_verdicts"] == []
+    assert payload["domain_findings"] == []
+
+
 def test_host_event_payload_is_bounded_and_hides_internal_read_receipts() -> None:
     state = HostTargetLoopState(
         engagement_id="eng-bounded-event",
@@ -612,6 +683,42 @@ def test_host_event_payload_is_bounded_and_hides_internal_read_receipts() -> Non
     assert payload["obligations"] == []
     assert payload["domain_findings"] == []
     assert "report_snapshot" not in payload
+
+
+def test_host_tool_event_exposes_presence_safe_call_identity_for_dedup() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-call-identity",
+        host_run_id="host-call-identity",
+        target="http://target.test/",
+        turn_index=1,
+        recent_results=[
+            {
+                "call_id": "call-secret",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "turn_index": 1,
+                "request_arguments": {
+                    "url": "http://target.test/item",
+                    "body": "password=unique-secret-A",
+                },
+                "observation_control": {
+                    "fresh_observation": True,
+                    "reuse_policy": "refresh",
+                },
+            }
+        ],
+    )
+
+    payload = host_target_event_payload(
+        state,
+        node_id="tool_actions",
+        include_state=False,
+    )
+    row = payload["recent_results"][0]
+
+    assert "unique-secret-A" not in row["request_arguments_preview"]
+    assert len(row["argument_fingerprint"]) == 64
+    assert row["observation_control"]["fresh_observation"] is True
 
 
 def test_host_event_freezes_the_canonical_report_snapshot() -> None:

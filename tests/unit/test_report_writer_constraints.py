@@ -441,6 +441,14 @@ def test_any_section_denying_self_assessment_is_retried_when_confirmations_exist
     assert any("不自行评级" in gap for gap in gaps)
 
 
+def test_report_writer_rules_require_evidence_based_assessment_instead_of_denial() -> None:
+    rules = app_module._REPORT_WRITER_STABLE_RULES
+
+    assert "derive it from the cited evidence" in rules
+    assert "never claim the report does not assess risk" in rules
+    assert "If no rating was stated, say so" not in rules
+
+
 def test_narrative_batch_is_given_every_section_and_truth_fact() -> None:
     dossier = _dossier(confirmed=1, candidates=1, observations=3)
     dossier["verified_findings"][0].update(

@@ -304,7 +304,7 @@ def test_finish_is_rejected_until_a_discovered_input_is_disposed() -> None:
         },
     )
 
-    assert decision == "finish"
+    assert decision == ""
     assert update.loop_condition == ""
     assert update.budget["finish_coverage_rejections"] == 1
     feedback = json.loads(update.transcript[-1]["content"])

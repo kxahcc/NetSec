@@ -681,7 +681,9 @@ def test_control_plane_api_persists_prepared_host_runs_with_sql_store() -> None:
         assert host_runs.json()["host_runs"][0]["run_id"] == run_id
         event_types = [event["event_type"] for event in events_response.json()["events"]]
         assert "host_run.prepared" in event_types
-        assert "agent_runtime.host_stage_materialized" in event_types
+        # The retired per-node Host materializer must not reappear as a
+        # second execution identity for one persistent target session.
+        assert "agent_runtime.host_stage_materialized" not in event_types
         assert "action_request.created" in event_types
         assert "host_runs.prepared" in event_types
         restarted_client.app.state.store.engine.dispose()

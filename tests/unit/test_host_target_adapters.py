@@ -1097,6 +1097,25 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
     assert classify_event_type("host.tool_batch.completed") == "execution"
 
 
+def test_budget_terminal_uses_the_single_host_finished_event_identity() -> None:
+    from netsec_control_plane.host_target_session import (
+        HOST_TARGET_LOOP_EVENT_TYPES,
+    )
+
+    events: list[tuple[str, dict]] = []
+    sink = HostTargetTransitionEventSink(
+        lambda event_type, payload, _state: events.append((event_type, payload))
+    )
+    state = _state(terminal_status="budget_exhausted")
+
+    sink(state, "budget_exhausted")
+
+    assert HOST_TARGET_LOOP_EVENT_TYPES["budget_exhausted"] == "host.session.finished"
+    assert events[0][0] == "host.session.finished"
+    assert events[0][1]["completion_status"] == "budget_exhausted"
+    assert events[0][1]["terminal_status"] == "budget_exhausted"
+
+
 def test_event_emitter_binds_store_identity_without_creating_a_second_run() -> None:
     calls: list[dict] = []
 

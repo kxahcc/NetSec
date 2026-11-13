@@ -53,13 +53,16 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _input_unit_key,
     _update_surface_focus,
     _record_durable_mutation_outcome,
+    _durable_mutation_endpoints,
     _record_typed_evidence_facts,
     _record_evidence_opportunities,
     _missing_claim_lane_evidence,
     _record_read_receipts,
     _record_target_reachability_outcomes,
+    _claims_share_surface,
     _bounded_resource_read_batch,
     _MAX_HOST_RESOURCE_READS,
+    _MAX_CLAIMS_PER_TURN,
     exploration_frontier,
     _canonical_endpoint,
     _bind_target_session_identity,
@@ -70,6 +73,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _bound_hypotheses,
     ensure_hypothesis_obligations,
     host_read_receipt_for,
+    _is_transient_target_context_message,
 )
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 
@@ -779,7 +783,56 @@ def test_durable_mutation_binds_request_targets_not_html_links() -> None:
     ]
 
 
-def test_transactional_mutation_requires_change_readback_and_verified_rollback() -> None:
+def test_durable_mutation_ignores_urls_inside_command_and_body_payloads() -> None:
+    endpoints = _durable_mutation_endpoints(
+        {
+            "baseline": {"url": "http://target.test/upload", "method": "GET"},
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "body": "ip=127.0.0.1; curl http://example.com/",
+            },
+            "rollback": {"url": "http://target.test/upload", "method": "DELETE"},
+            "readback": {"url": "http://target.test/uploaded.php", "method": "GET"},
+        }
+    )
+
+    assert endpoints == [
+        "http://target.test/upload",
+        "http://target.test/uploaded.php",
+    ]
+
+
+def test_upload_transaction_without_baseline_uses_semantic_cleanup_proof() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "request_arguments": {
+                "change": {"url": "http://target.test/upload"},
+                "rollback": {"url": "http://target.test/uploaded.php"},
+                "readback": {"url": "http://target.test/uploaded.php"},
+            },
+            "payload": {
+                "baseline": None,
+                "change_verified": True,
+                "rollback_verified": True,
+                "readback_verified": True,
+                "rollback_semantic_assertion_present": True,
+                "readback_semantic_assertion_present": True,
+                "restored_to_baseline": None,
+            },
+        },
+    )
+
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
+    assert state.durable_mutations[0]["baseline_verified"] is None
+    assert state.durable_mutations[0]["restored_to_baseline"] is None
+
+
+def test_later_transaction_does_not_retroactively_clear_prior_mutation_debt() -> None:
     state = _state(obligations={})
     _record_durable_mutation_outcome(
         state,
@@ -812,11 +865,53 @@ def test_transactional_mutation_requires_change_readback_and_verified_rollback()
         },
     )
 
-    assert settlement_reading(state)["complete"] is True
-    assert all(row["cleanup_status"] == "verified" for row in state.durable_mutations)
-    assert state.durable_mutations[0]["resolved_by_mutation_id"] == (
-        state.durable_mutations[1]["mutation_id"]
+    assert settlement_reading(state)["complete"] is False
+    assert [row["cleanup_status"] for row in state.durable_mutations] == [
+        "unresolved",
+        "verified",
+    ]
+    assert "resolved_by_mutation_id" not in state.durable_mutations[0]
+
+
+def test_claim_surface_deduplication_never_collapses_get_and_post() -> None:
+    assert not _claims_share_surface(
+        {
+            "target": "http://target.test/account",
+            "method": "GET",
+            "parameter": "role",
+            "claim_class": "access_control",
+        },
+        {
+            "target": "http://target.test/account?role=admin",
+            "method": "POST",
+            "parameter": "role",
+            "claim_class": "access_control",
+        },
     )
+
+
+def test_baseline_failure_does_not_create_a_phantom_mutation_debt() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "failed",
+            "request_arguments": {
+                "baseline": {"url": "http://target.test/account"},
+                "change": {"url": "http://target.test/account"},
+                "rollback": {"url": "http://target.test/account"},
+                "readback": {"url": "http://target.test/account"},
+            },
+            "payload": {
+                "stage": "baseline",
+                "change_executed": False,
+                "baseline_verified": False,
+            },
+        },
+    )
+
+    assert state.durable_mutations == []
 
 
 def test_invalid_transaction_arguments_do_not_create_cleanup_debt() -> None:
@@ -2589,15 +2684,16 @@ def test_terminal_claim_resubmission_is_absorbed_without_killing_the_loop() -> N
     )
 
 
-def test_empty_claim_submission_is_a_noop_instead_of_a_fatal_contract_repair() -> None:
-    updated, condition = validate_agent_decision_turn(
-        _state(),
-        {"decision": "submit_claims", "claim_submissions": []},
-    )
+def test_empty_claim_submission_requires_a_bounded_contract_repair() -> None:
+    with pytest.raises(ValueError, match="submit_claims_requires_non_empty"):
+        validate_agent_decision_turn(
+            _state(),
+            {"decision": "submit_claims", "claim_submissions": []},
+        )
 
-    assert condition == ""
-    assert updated.claim_submissions == []
-    assert updated.memory[-1]["kind"] == "empty_claim_submission_ignored"
+
+def test_host_claim_batches_allow_eight_claims() -> None:
+    assert _MAX_CLAIMS_PER_TURN == 8
 
 
 def test_tool_batch_transcript_is_bounded_as_one_cached_context_unit() -> None:
@@ -3273,7 +3369,7 @@ def test_claim_repair_can_run_tools_before_settlement() -> None:
     assert updated.pending_tool_calls[0]["tool_id"] == "browser_verify"
 
 
-def test_typed_state_snapshot_is_transient_and_does_not_accumulate() -> None:
+def test_typed_state_snapshot_is_recorded_once_for_prefix_reuse() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
     first_prompt = assembler(state)
@@ -3292,9 +3388,9 @@ def test_typed_state_snapshot_is_transient_and_does_not_accumulate() -> None:
     updated, _condition = validate_agent_decision_turn(state, first_turn)
     second_prompt = assembler(updated)
 
-    # The latest typed snapshot is a provider-only tail. Persisting every
-    # snapshot made each request append another full workboard, so a 10-turn
-    # claim multiplied the same context and forced cache-breaking compactions.
+    # The exact snapshot the model saw is recorded once. It becomes part of the
+    # next provider prefix, so the following request can reuse the prior prompt
+    # instead of replacing a mutable tail and paying for the whole suffix again.
     assert first_prompt.messages[0] == second_prompt.messages[0]
     assert sum(
         1
@@ -3303,10 +3399,19 @@ def test_typed_state_snapshot_is_transient_and_does_not_accumulate() -> None:
     ) == 1
     assert second_prompt.messages[-1] != first_prompt.messages[-1]
     assert second_prompt.segment_metrics["transient_contexts_omitted"] == 0
-    assert first_prompt.context_message not in updated.transcript
+    context_content = first_prompt.context_message["content"]
+    assert any(
+        row.get("content") == context_content
+        for row in updated.transcript
+        if isinstance(row, dict)
+    )
+    assert any(
+        message.get("content") == context_content
+        for message in second_prompt.messages
+    )
 
 
-def test_repeated_turns_keep_only_one_volatile_state_snapshot() -> None:
+def test_repeated_turns_keep_replay_safe_context_deltas_once() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
     context_sizes: list[int] = []
@@ -3345,14 +3450,32 @@ def test_repeated_turns_keep_only_one_volatile_state_snapshot() -> None:
         state.pending_tool_calls = []
 
     assert max(context_sizes) - min(context_sizes) < 1_000
-    assert not any(
-        isinstance(row.get("content"), str)
-        and '"kind": "current_target_state"' in row["content"]
-        for row in state.transcript
-    )
+    replayable = [
+        row for row in state.transcript if row.get("context_replay_safe")
+    ]
+    assert len(replayable) == 8
+    assert len({
+        (row.get("context_turn_index"), row.get("content"))
+        for row in replayable
+    }) == 8
 
 
-def test_host_turns_keep_durable_history_append_only_without_replaying_state_tails() -> None:
+def test_resume_filter_keeps_replay_safe_context_and_drops_legacy_snapshots() -> None:
+    legacy = {
+        "role": "user",
+        "content": json.dumps({"kind": "current_target_state", "turn_index": 1}),
+    }
+    replayable = {
+        **legacy,
+        "context_replay_safe": True,
+        "context_turn_index": 1,
+    }
+
+    assert _is_transient_target_context_message(legacy) is True
+    assert _is_transient_target_context_message(replayable) is False
+
+
+def test_host_turns_keep_durable_history_and_context_tails_append_only() -> None:
     assembler = HostTargetPromptAssembler()
     prompts: list[tuple[dict[str, Any], ...]] = []
     calls = 0
@@ -3399,14 +3522,13 @@ def test_host_turns_keep_durable_history_append_only_without_replaying_state_tai
 
     assert result.status == "finished", result.reason
     assert len(prompts) == 2
-    # The volatile state tail is regenerated, while all durable history before
-    # it remains a byte-stable provider prefix.
-    assert prompts[1][: len(prompts[0]) - 1] == prompts[0][:-1]
-    assert not any(
-        row.get("role") == "user"
-        and json.loads(str(row.get("content") or "{}")).get("kind")
-        == "current_target_state"
+    # The complete prior provider request is now a byte-stable prefix. The next
+    # prompt appends the new decision/tool context after it.
+    assert prompts[1][: len(prompts[0])] == prompts[0]
+    assert any(
+        row.get("context_replay_safe")
         for row in result.state.transcript
+        if isinstance(row, dict)
     )
 
 
@@ -5387,16 +5509,12 @@ def test_new_evidence_at_the_proof_boundary_gets_one_bounded_proof_tail() -> Non
 
     assert state.budget.get("settlement_mode") is not True
     assert state.budget["proof_tail_used"] is True
-    assert state.budget["proof_tail_turns"] == 12
+    assert state.budget["proof_tail_turns"] == 6
     assert state.budget["proof_tail_segments"] == 1
-    assert runner._effective_turn_limit(state) == 14
+    assert runner._effective_turn_limit(state) == 8
     assert state.memory[-1]["kind"] == "proof_tail_granted"
 
-    state.turn_index = 13
-    runner._enter_settlement_after_proof_budget(state)
-    assert state.budget.get("settlement_mode") is not True
-
-    state.turn_index = 14
+    state.turn_index = 9
     runner._enter_settlement_after_proof_budget(state)
     assert state.budget["settlement_mode"] is True
 
@@ -5426,11 +5544,11 @@ def test_unvisited_endpoint_at_the_proof_boundary_gets_a_breadth_tail() -> None:
 
     assert state.budget.get("settlement_mode") is not True
     assert state.budget["proof_tail_used"] is True
-    assert state.budget["proof_tail_turns"] == 12
+    assert state.budget["proof_tail_turns"] == 6
     assert state.budget["proof_tail_reason"] == (
         "unvisited_surface_frontier_before_settlement"
     )
-    assert runner._effective_turn_limit(state) == 14
+    assert runner._effective_turn_limit(state) == 8
 
 
 def test_new_evidence_during_proof_tail_gets_one_final_bounded_segment() -> None:
@@ -5463,19 +5581,12 @@ def test_new_evidence_during_proof_tail_gets_one_final_bounded_segment() -> None
     state.obligations["obligation:accepted"]["judged_turn_index"] = 10
     runner._enter_settlement_after_proof_budget(state)
 
-    assert state.budget["proof_tail_segments"] == 2
-    assert state.budget["proof_tail_end_turn"] == 26
-    assert state.budget["proof_tail_reason"] == (
-        "accepted_evidence_during_proof_tail"
-    )
-    assert state.budget.get("settlement_mode") is not True
+    assert state.budget["proof_tail_segments"] == 1
+    assert state.budget["proof_tail_end_turn"] == 8
+    assert state.budget.get("settlement_mode") is True
 
-    state.turn_index = 26
-    runner._enter_settlement_after_proof_budget(state)
-
-    assert state.budget["settlement_mode"] is True
-    assert state.budget["proof_budget_handoff_turn"] == 26
-    assert runner._effective_turn_limit(state) == 42
+    assert state.budget["proof_budget_handoff_turn"] == 14
+    assert runner._effective_turn_limit(state) == 30
 
 
 def test_recent_evidence_shortly_before_the_boundary_still_gets_a_proof_tail() -> None:
@@ -6793,6 +6904,90 @@ def test_namespaced_skill_source_is_attributed_to_an_observed_skill_call() -> No
     assert updated.source_usage[0]["no_source_reason"] == ""
 
 
+def test_bare_loaded_skill_name_is_attributed_instead_of_rejected() -> None:
+    state = _state(
+        obligations={},
+        loaded_skills={
+            "wstg-sess-05": {
+                "name": "wstg-sess-05",
+                "summary": "CSRF methodology",
+                "guidance": "Use a state transaction.",
+            }
+        },
+        source_tools_used=["skill"],
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/",
+                    "method": "GET",
+                    "disposition": "not_applicable",
+                    "basis": ["ev-1"],
+                    "reason": "No state-changing GET was present.",
+                }
+            ],
+            "source_usage": [
+                {
+                    "claim_id": "session",
+                    "scope": "session",
+                    "sources": ["wstg-sess-05"],
+                    "outcome": "Shaped the CSRF transaction design.",
+                }
+            ],
+        },
+    )
+
+    row = updated.source_usage[-1]
+    assert row["sources"] == ["skill"]
+    assert row["source_refs"] == ["skill:wstg-sess-05"]
+    assert row["no_source_reason"] == ""
+
+
+def test_bare_knowledge_source_id_is_attributed() -> None:
+    state = _state(
+        obligations={},
+        target_state={
+            "knowledge_hints": [
+                {"source_id": "kb-session-cookie", "chunk_id": "kb-session-cookie:1:abc"}
+            ]
+        },
+        source_tools_used=["knowledge"],
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/",
+                    "method": "GET",
+                    "disposition": "not_applicable",
+                    "basis": ["ev-1"],
+                    "reason": "No state-changing GET was present.",
+                }
+            ],
+            "source_usage": [
+                {
+                    "claim_id": "session",
+                    "scope": "session",
+                    "sources": ["kb-session-cookie"],
+                    "outcome": "Explained the cookie review.",
+                }
+            ],
+        },
+    )
+
+    row = updated.source_usage[-1]
+    assert row["sources"] == ["knowledge"]
+    assert row["source_refs"] == ["knowledge:kb-session-cookie"]
+    assert row["no_source_reason"] == ""
+
+
 def test_namespaced_skill_source_without_skill_load_is_not_presented_as_used() -> None:
     state = _state(
         obligations={
@@ -7674,7 +7869,7 @@ def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
         assert model_states[1].budget["tool_action_contract_repair_attempts"] == 1
     else:
         assert "contract_repair_without_tools" not in model_states[1].budget
-        assert any(
+        assert not any(
             row["kind"] == "empty_claim_submission_ignored"
             for row in model_states[1].memory
         )

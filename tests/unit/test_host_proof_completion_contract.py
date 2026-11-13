@@ -81,4 +81,4 @@ def test_seen_endpoint_alone_does_not_make_the_frontier_complete() -> None:
     reading = settlement_reading(state)
 
     assert reading["complete"] is False
-    assert reading["counts"]["unvisited_surface_endpoints"] == 1
+    assert reading["counts"]["surface_review"] == 1

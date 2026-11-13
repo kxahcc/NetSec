@@ -50,7 +50,7 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # The persistent Host target session added its state read plus the checkpoint
 # and completion writes.  Those are product capabilities, so the alarm moves
 # with them instead of staying red on the live route surface.
-_EXPECTED_ROUTE_COUNT = 431
+_EXPECTED_ROUTE_COUNT = 425
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure

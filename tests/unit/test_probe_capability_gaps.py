@@ -84,5 +84,5 @@ def test_no_mangled_guidance_question_marks():
     app_text = open("services/api/netsec_control_plane/app.py", encoding="utf-8-sig").read()
     # The guidance must point at structured verdicts + evidence, not at a
     # magic marker the system would "auto-confirm" from.
-    assert "channel_verdicts" in app_text
+    assert "evidence_judgements" in app_text
     assert "evidence_refs" in app_text

@@ -71,9 +71,12 @@ def test_the_digest_carries_exactly_the_six_items_from_one_source() -> None:
 
 def test_each_item_reflects_the_recorded_facts() -> None:
     digest = build_status_digest(_events())
-    # 1. coverage: the input point exists and no class has a claim yet
+    # 1. coverage: the input point is recorded, but location alone is not a
+    # vulnerability obligation.  The digest must not recreate the deleted
+    # fixed class floor without a semantic mechanism fact.
     assert digest["coverage"]["input_point_count"] >= 1
-    assert digest["coverage"]["untried_class_count"] >= 1
+    assert digest["coverage"]["untried_class_count"] == 0
+    assert digest["coverage"]["work_order_count"] == 0
     # 2. open claims: the judgement we recorded is not closed
     assert digest["open_claims"]["needs_evidence"] == 1
     assert any("readback" in row for row in digest["open_claims"]["top_missing"])

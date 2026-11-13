@@ -782,3 +782,120 @@ def test_surface_semantics_are_debt_until_the_model_narrows_them() -> None:
         debt.kind == "mechanism" and debt.mechanism_class in {"open_redirect", "ssrf"}
         for debt in narrowed.coverage_debt
     )
+
+
+def test_terminal_finding_for_one_method_does_not_review_the_same_name_on_another_method() -> None:
+    endpoint = "http://target.test/profile"
+    get_unit = {
+        "endpoint": endpoint,
+        "method": "GET",
+        "location": "query",
+        "name": "role",
+    }
+    post_unit = {
+        "endpoint": endpoint,
+        "method": "POST",
+        "location": "body_form",
+        "name": "role",
+    }
+    state = HostTargetLoopState(
+        engagement_id="eng-method-identity",
+        host_run_id="run-method-identity",
+        target="http://target.test/",
+        input_points=[get_unit, post_unit],
+        hypotheses=[
+            {
+                "id": "hyp-get-role",
+                "claim": "The GET role value is trusted.",
+                "claim_class": "access_control",
+                "target": endpoint,
+                "method": "GET",
+                "location": "query",
+                "parameter": "role",
+                "status": "accepted",
+                "evidence_refs": ["ev-get"],
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    surfaces = {
+        (row.method, row.name): row
+        for row in ledger.surface_facts
+        if row.kind == "input"
+    }
+    assert surfaces[("GET", "role")].review_status == "reviewed"
+    assert surfaces[("POST", "role")].review_status != "reviewed"
+    assert any(
+        debt.kind == "surface_review"
+        and debt.metadata.get("basis") == "unreviewed_input"
+        and debt.metadata.get("unit", {}).get("method") == "POST"
+        for debt in ledger.coverage_debt
+    )
+
+
+def test_upload_finding_inherits_the_only_semantic_request_subject() -> None:
+    endpoint = "http://target.test/upload"
+    state = HostTargetLoopState(
+        engagement_id="eng-subject-inference",
+        host_run_id="run-subject-inference",
+        target="http://target.test/",
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "upload",
+                "name": "uploaded",
+                "declared_type": "file",
+            }
+        ],
+        obligations={
+            "obligation:upload": {
+                "id": "obligation:upload",
+                "claim_kind": "finding",
+                "claim_class": "file_upload",
+                "target": endpoint,
+                "method": "GET",
+                "parameter": "",
+                "status": "accepted",
+                "evidence_refs": ["ev-upload"],
+                "report_fields": {
+                    "title": "Arbitrary file upload",
+                    "risk_level": "high",
+                    "impact": "Uploaded PHP executes.",
+                    "poc": "POST /upload",
+                    "remediation": "Validate uploads.",
+                },
+            }
+        },
+        evidence_refs=["ev-upload"],
+        evidence_index={
+            "ev-upload": {
+                "tool_id": "http_state_change_workflow",
+                "target_binding": {"url": endpoint},
+                "agent_read": True,
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert ledger.findings[0].method == "POST"
+    assert ledger.findings[0].parameter == "uploaded"
+    assert any(
+        row.kind == "input"
+        and row.method == "POST"
+        and row.name == "uploaded"
+        and row.review_status == "reviewed"
+        for row in ledger.surface_facts
+    )
+    assert not any(
+        debt.kind == "surface_review"
+        and debt.metadata.get("unit", {}).get("name") == "uploaded"
+        for debt in ledger.coverage_debt
+    )
+    assert not any(
+        debt.kind == "mechanism" and debt.mechanism_class == "file_upload"
+        for debt in ledger.coverage_debt
+    )

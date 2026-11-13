@@ -54,7 +54,17 @@ def canonical_channel_entries(
     )
     merged = merge_channel_entries(obligations, host_entries)
     if merged:
-        return merged, "obligation_ledger"
+        canonical_ids = {entry.channel_id for entry in merged}
+        # API-contract planning is an explicit operator/agent work order, not
+        # historical attempt noise. Keep those finding-backed journal rows when
+        # the obligation/Host ledger is non-empty; otherwise planning appears
+        # to succeed but the planned channels are immediately hidden.
+        explicit_work_orders = tuple(
+            entry
+            for entry in persisted
+            if entry.finding_id and entry.channel_id not in canonical_ids
+        )
+        return merge_channel_entries(merged, explicit_work_orders), "obligation_ledger"
 
     if mission_id:
         host_ids = {entry.channel_id for entry in host_entries}

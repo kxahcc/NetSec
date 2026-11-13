@@ -119,7 +119,7 @@ def test_worker_plan_prioritizes_host_run_agent() -> None:
 
 def test_service_handler_turn_cap_is_bounded() -> None:
     runner = _read("services/api/netsec_control_plane/agent_worker_runner.py")
-    assert 'service_handler_or_host_stage' in runner
+    assert 'is_persistent_run_agent(task)' in runner
     assert 'auto_continue_count >= 1' in runner
 
 

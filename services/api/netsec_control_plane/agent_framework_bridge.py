@@ -989,8 +989,8 @@ def _stage2_eligible_selection(
     if batch_source:
         # A recorded model batch is authoritative about what it chose. If it
         # names no eligible target, handing over every ready asset converts a
-        # model gap into a platform decision and hides that failure on
-        # single-target labs such as DVWA.
+        # model gap into a platform decision and hides that failure on a
+        # single-target lab.
         return (), batch_source
     return declared, declared_source
 

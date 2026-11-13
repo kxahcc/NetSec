@@ -12,7 +12,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import time
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,7 +27,15 @@ PAYLOAD_SCHEMA_VERSION = "netsec.payload_generator/1"
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PAYLOAD_LIBRARY_PATH = _PROJECT_ROOT / "configs" / "payload-library.json"
 LEARNED_PAYLOAD_PATH = _PROJECT_ROOT / "runtime" / "state" / "payload-learned.json"
-_payload_library_cache: tuple[str, dict[str, tuple[tuple[str, str], ...]], float] | None = None
+_payload_library_cache: (
+    tuple[
+        str,
+        int,
+        int,
+        dict[str, tuple[tuple[str, str, str], ...]],
+    ]
+    | None
+) = None
 PayloadClass = Literal[
     "sqli",
     "xss",
@@ -133,14 +140,18 @@ def _load_payload_library() -> dict[str, tuple[tuple[str, str, str], ...]]:
     """Load the reviewed per-class payload baseline from the data file."""
     global _payload_library_cache
     path = _library_path()
-    now = time.time()
+    try:
+        file_stat = path.stat()
+        signature = (str(path), file_stat.st_mtime_ns, file_stat.st_size)
+    except OSError:
+        signature = (str(path), 0, -1)
     if _payload_library_cache is not None:
-        cached_path, library, loaded_at = _payload_library_cache
-        try:
-            mtime = path.stat().st_mtime
-        except OSError:
-            mtime = 0.0
-        if cached_path == str(path) and now - loaded_at < 60.0 and mtime <= loaded_at:
+        cached_path, cached_mtime_ns, cached_size, library = _payload_library_cache
+        if (
+            cached_path == signature[0]
+            and cached_mtime_ns == signature[1]
+            and cached_size == signature[2]
+        ):
             return library
     try:
         payload_text = path.read_text(encoding="utf-8")
@@ -170,7 +181,12 @@ def _load_payload_library() -> dict[str, tuple[tuple[str, str, str], ...]]:
                 rows.append((name, str(item["value"]), source or "baseline"))
         if rows:
             library[str(cls)] = tuple(rows)
-    _payload_library_cache = (str(path), library, time.time())
+    try:
+        file_stat = path.stat()
+        signature = (str(path), file_stat.st_mtime_ns, file_stat.st_size)
+    except OSError:
+        signature = (str(path), 0, -1)
+    _payload_library_cache = (*signature, library)
     return library
 
 

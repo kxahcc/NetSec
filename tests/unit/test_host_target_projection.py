@@ -215,9 +215,10 @@ def test_target_session_projects_live_surface_coverage() -> None:
     assert projection.discovered_endpoint_count == 3
     assert projection.visited_endpoint_count == 1
     assert projection.unvisited_endpoint_count == 2
-    # The unreviewed input, the unvisited endpoint and the observed `id` query
-    # semantics are three distinct obligations.
-    assert projection.settlement_debt_count == 3
+    # The unreviewed input, the visited-but-unreviewed input endpoint, the
+    # unvisited endpoint and the observed `id` query semantics are four distinct
+    # obligations. Visited is discovery; it is not a completed surface review.
+    assert projection.settlement_debt_count == 4
     # The id query shape creates one concrete SQLi review question. The model
     # may test it or explicitly narrow it, but the projection may not hide it.
     assert projection.unresolved_coverage_requirement_count == 1

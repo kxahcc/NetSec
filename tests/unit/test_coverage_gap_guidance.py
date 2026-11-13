@@ -24,7 +24,13 @@ def test_untried_classes_and_samples_are_reported() -> None:
     events = [
         _assessed_event(
             {"endpoint": "http://h/item", "method": "GET", "location": "query", "name": "id"},
-            {"endpoint": "http://h/upload", "method": "POST", "location": "upload", "name": "file"},
+                {
+                    "endpoint": "http://h/upload",
+                    "method": "POST",
+                    "location": "upload",
+                    "name": "file",
+                    "declared_type": "file",
+                },
         )
     ]
     guidance = _coverage_gap_guidance(events)

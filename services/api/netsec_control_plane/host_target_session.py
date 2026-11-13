@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     ensure_hypothesis_obligations,
+    host_tool_reuse_key,
     model_visible_budget_snapshot,
     settlement_reading,
     tool_result_summary,
@@ -33,7 +34,7 @@ HOST_TARGET_LOOP_EVENT_TYPES = {
     "verify_claims": "host.evidence.judged",
     "finish": "host.session.finished",
     "cancelled": "host.session.cancelled",
-    "budget_exhausted": "host.session.budget_exhausted",
+    "budget_exhausted": "host.session.finished",
     "gate_resolved": "host.gate.resolved",
 }
 
@@ -547,6 +548,13 @@ def _event_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         "status": str(result.get("status") or ""),
         "summary": tool_result_summary(result, limit=600),
         "request_arguments_preview": rendered_arguments,
+        "argument_fingerprint": host_tool_reuse_key(
+            str(result.get("tool_id") or ""),
+            arguments,
+        ),
+        "observation_control": dict(result.get("observation_control") or {})
+        if isinstance(result.get("observation_control"), Mapping)
+        else {},
         "evidence_refs": list(result.get("evidence_refs") or ())[:8],
         "artifact_refs": dict(list((result.get("artifact_refs") or {}).items())[:4])
         if isinstance(result.get("artifact_refs"), Mapping)
@@ -567,7 +575,6 @@ def host_target_event_payload(
 ) -> dict[str, Any]:
     state_document = state.model_dump(mode="json")
     domain_ledger = build_canonical_domain_ledger(state)
-    report_snapshot = build_host_report_snapshot(state, domain_ledger)
     settlement = settlement_reading(state)
     recent_results = state.recent_results[-12:]
     if node_id == "tool_actions":
@@ -579,6 +586,11 @@ def host_target_event_payload(
             for result in recent_results
             if int(result.get("turn_index") or 0) == int(state.turn_index)
         ]
+    elif node_id in {"agent_turn", "verify_claims"}:
+        # The preceding tool batch event already owns the result audit rows.
+        # Repeating their signed envelopes on every decision doubled the event
+        # log and made the events API the slowest report dependency.
+        recent_results = []
     payload = {
         "schema_version": "netsec.host_target_session_event/1",
         "transition": node_id,
@@ -660,6 +672,75 @@ def host_target_event_payload(
             ),
         },
     }
+    if node_id in {"agent_turn", "verify_claims"}:
+        # Decision events are deltas for the UI/audit trail. The LangGraph
+        # checkpoint and state endpoint already own the full typed state; copying
+        # every obligation/verdict/finding onto every turn made /events tens of
+        # megabytes and multiple seconds slow.
+        payload["hypotheses"] = [
+            {
+                key: row.get(key)
+                for key in (
+                    "id",
+                    "claim",
+                    "claim_class",
+                    "target",
+                    "method",
+                    "location",
+                    "parameter",
+                    "status",
+                    "evidence_refs",
+                    "reason",
+                )
+                if row.get(key) not in (None, "", [], {})
+            }
+            for row in state.hypotheses[-16:]
+            if isinstance(row, Mapping)
+        ]
+        payload["obligations"] = [
+            {
+                key: row.get(key)
+                for key in (
+                    "id",
+                    "source_hypothesis_id",
+                    "claim_kind",
+                    "claim_class",
+                    "target",
+                    "method",
+                    "parameter",
+                    "status",
+                    "evidence_refs",
+                    "reason",
+                    "duplicate_of",
+                    "retry_open",
+                )
+                if row.get(key) not in (None, "", [], {})
+            }
+            for row in list(state.obligations.values())[-48:]
+            if isinstance(row, Mapping)
+        ]
+        payload["evidence_refs"] = []
+        payload["input_points"] = []
+        payload["discovered_endpoints"] = []
+        payload["visited_endpoints"] = []
+        payload["surface_review_records"] = []
+        payload["durable_mutations"] = []
+        payload["coverage_debt"] = []
+        payload["domain_verdicts"] = []
+        payload["domain_findings"] = []
+        if node_id == "verify_claims":
+            # Verification deltas carry the judgement rows below. The canonical
+            # ledger remains in the checkpoint/state endpoint instead of being
+            # copied wholesale onto every claim batch.
+            payload["recent_results"] = []
+            payload["evidence_refs"] = []
+            payload["input_points"] = []
+            payload["discovered_endpoints"] = []
+            payload["visited_endpoints"] = []
+            payload["surface_review_records"] = []
+            payload["durable_mutations"] = []
+            payload["metadata"]["applicability_records"] = []
+            payload["metadata"]["source_usage"] = []
     if node_id not in {
         "initialize",
         "agent_turn",
@@ -685,15 +766,24 @@ def host_target_event_payload(
             "domain_findings",
         ):
             payload[key] = []
-    if node_id in {
-        "verify_claims",
-        "finish",
-        "cancelled",
-        "budget_exhausted",
-    }:
+    if node_id in {"finish", "cancelled", "budget_exhausted"}:
         # Report truth is frozen at meaningful report boundaries, not copied
-        # into every high-frequency agent/tool event.
+        # into every high-frequency verify/tool event. The terminal snapshot is
+        # also available through the Host state/report projection.
+        report_snapshot = build_host_report_snapshot(state, domain_ledger)
         payload["report_snapshot"] = report_snapshot.model_dump(mode="json")
+        # The snapshot already contains the canonical verdict, finding,
+        # evidence and debt collections. Keep only compact workboard identity
+        # beside it rather than duplicating every ledger row in the same event.
+        payload["evidence_refs"] = []
+        payload["input_points"] = []
+        payload["discovered_endpoints"] = []
+        payload["visited_endpoints"] = []
+        payload["surface_review_records"] = []
+        payload["durable_mutations"] = []
+        payload["coverage_debt"] = []
+        payload["domain_verdicts"] = []
+        payload["domain_findings"] = []
     if include_state:
         payload["state"] = state_document
     if node_id == "verify_claims":

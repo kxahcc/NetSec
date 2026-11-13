@@ -46,6 +46,9 @@ def test_cross_site_scripting_aliases_share_one_judge_identity() -> None:
     assert canonical_class_name("exposure_of_sensitive_information") == "info_disclosure"
     assert canonical_class_name("sensitive_information_disclosure") == "info_disclosure"
     assert canonical_class_name("exposed_config") == "info_disclosure"
+    assert canonical_class_name("exposure") == "info_disclosure"
+    assert canonical_class_name("insufficient_session_entropy") == "weak_session"
+    assert canonical_class_name("insecure_session_cookie") == "weak_session"
 
 
 def scope() -> ScopePolicySnapshot:

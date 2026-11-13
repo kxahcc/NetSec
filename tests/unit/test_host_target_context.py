@@ -51,14 +51,14 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     policy = str(prompt.messages[0]["content"])
 
     assert len(policy) <= 5_300
-    assert "Successful target requests record exercised fields automatically" in policy
+    assert "Exercised fields are recorded automatically" in policy
     assert "Never return decision=execute_tools" in policy
     assert "finish remains forbidden until every obligation is terminal" in policy
     assert "budget.settlement_mode is true" in policy
-    assert "bounded transactional workflow" in policy
-    assert "session identifiers" in policy
+    assert "Use http_state_change_workflow for durable writes" in policy
+    assert "Reuse ready sessions" in policy
     assert "authenticated_session_count" in policy
-    assert "reflection alone is not browser execution" in policy
+    assert "Reflection alone is not browser execution" in policy
     assert "decision=record_state" in policy
     assert "long finish payloads can be truncated" in policy
     assert "record_state|finish" in policy
@@ -69,7 +69,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "independent obligation" in policy
     assert "open a new, precisely scoped hypothesis" in policy
     assert "do not build a fixed class matrix" in policy
-    assert "preserve rollback/restoration evidence" in policy
+    assert "same readback after rollback" in policy
 
 
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
@@ -453,7 +453,7 @@ def test_body_bearing_output_is_not_repeated_in_summary() -> None:
     assert message["content"].count("BODY_MARKER") == 1
 
 
-def test_model_turn_preserves_the_stable_prefix_and_replaces_the_state_tail() -> None:
+def test_model_turn_preserves_the_stable_prefix_and_appends_a_new_state_tail() -> None:
     calls: list[tuple[dict, ...]] = []
     tool_calls: list[tuple[dict, ...]] = []
 
@@ -500,7 +500,21 @@ def test_model_turn_preserves_the_stable_prefix_and_replaces_the_state_tail() ->
     assert second_prompt.messages[0] == first_prompt.messages[0]
     assert second_prompt.messages[-1] == second_prompt.context_message
     assert second_prompt.segment_metrics["transient_contexts_omitted"] == 0
-    assert first_prompt.context_message not in second_state.transcript
+    context_content = first_prompt.context_message["content"]
+    assert any(
+        row.get("content") == context_content
+        for row in second_state.transcript
+        if isinstance(row, dict)
+    )
+    prior_messages = [
+        message
+        for message in second_prompt.messages
+        if message.get("content") == context_content
+    ]
+    assert prior_messages
+    assert second_prompt.messages.index(prior_messages[0]) < len(
+        second_prompt.messages
+    ) - 1
     assert calls[0] == first_prompt.messages
     assert tool_calls[0] == tools
     assert first_prompt.segment_metrics["tool_count"] == 1
@@ -848,6 +862,11 @@ def test_new_proof_frontier_exposes_specialist_discovery_hints() -> None:
                 "browser_session_observe",
                 "dalfox_xss_scan",
             ],
+                "skill_refs": [
+                    "wstg-injection",
+                    "wstg-inpv-01",
+                    "wstg-inpv-02",
+                ],
             "evidence_shape": (
                 "control/payload differential plus browser execution for "
                 "client-side sinks"
@@ -1415,6 +1434,25 @@ def test_host_compaction_can_keep_only_the_recent_quarter() -> None:
     assert report["transcript_tokens_after"] < 5_000
 
 
+def test_host_compaction_honours_a_ten_percent_target_window() -> None:
+    transcript = [
+        {
+            "role": "user" if index % 2 else "assistant",
+            "content": json.dumps({"turn": index, "reason": "r" * 2_000}),
+        }
+        for index in range(80)
+    ]
+
+    _compacted, report = compact_host_target_transcript(
+        _state(transcript=transcript, budget={"transcript_max_tokens": 12_000}),
+        compact_to_ratio=0.10,
+    )
+
+    assert report["compacted"] is True
+    assert report["target_tokens"] == 1_200
+    assert report["transcript_tokens_after"] <= report["target_tokens"]
+
+
 def test_large_context_window_uses_an_absolute_working_set_not_full_capacity() -> None:
     transcript = [
         {
@@ -1710,7 +1748,7 @@ def test_assistant_tool_call_without_all_results_is_omitted() -> None:
     )
 
 
-def test_runner_keeps_the_typed_state_out_of_durable_provider_history() -> None:
+def test_runner_replays_one_provider_context_snapshot() -> None:
     adapter = HostTargetPromptModelAdapter(
         lambda _messages, _tools: {"decision": "finish"}
     )
@@ -1743,7 +1781,7 @@ def test_runner_keeps_the_typed_state_out_of_durable_provider_history() -> None:
         for row in result.state.transcript
         if isinstance(row.get("content"), str)
         and row["content"].startswith("{")
-    ) == 0
+    ) == 1
     assert result.state.context_metrics[-1]["kind"] == "host_target_prompt"
 
 

@@ -243,14 +243,14 @@ class CanonicalDomainLedger(DomainLedgerModel):
         accepted_finding_surfaces = {
             (
                 verdict.claim_class,
-                _canonical_target(verdict.target).casefold(),
+                _coverage_target(verdict.target).casefold(),
             )
             for verdict in accepted_finding_verdicts
         }
         finding_surfaces = {
             (
                 finding.claim_class,
-                _canonical_target(finding.target).casefold(),
+                _coverage_target(finding.target).casefold(),
             )
             for finding in self.findings
         }
@@ -325,11 +325,13 @@ def _mapping_copy(value: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _canonical_target(value: Any) -> str:
-    return str(value or "").strip().rstrip("/")
+    """Return the one endpoint identity used by every ledger projection.
 
-
-def _coverage_target(value: Any) -> str:
-    """Stable endpoint identity used by coverage, not report display text."""
+    Query strings are request inputs, not endpoint identity.  Keeping
+    ``/sqli/?id=1`` on a Judge verdict while the corresponding finding stored
+    ``/sqli`` made one accepted result look simultaneously matched and
+    unmatched depending on which reducer was reading it.
+    """
 
     text = str(value or "").strip()
     if " -> " in text:
@@ -340,7 +342,13 @@ def _coverage_target(value: Any) -> str:
             f"{parsed.scheme.casefold()}://{parsed.netloc.casefold()}"
             f"{parsed.path or '/'}"
         ).rstrip("/") or f"{parsed.scheme.casefold()}://{parsed.netloc.casefold()}/"
-    return _canonical_target(text)
+    return text.rstrip("/")
+
+
+def _coverage_target(value: Any) -> str:
+    """Stable endpoint identity used by coverage, not report display text."""
+
+    return _canonical_target(value)
 
 
 def _surface_key(target: Any, method: Any, location: Any, name: Any) -> tuple[str, str, str, str]:
@@ -897,6 +905,63 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             )
         canonical_verdicts[identity] = verdict
 
+    # A terminal Judge verdict owns the security truth, while the executed
+    # input fact owns the request subject.  Models frequently omit method or
+    # parameter when the evidence itself contains an unambiguous upload/query
+    # form.  Recover that subject from the canonical semantic surface instead of
+    # leaving a confirmed finding beside an open sibling input obligation.
+    semantic_subjects: dict[
+        tuple[str, str],
+        list[dict[str, Any]],
+    ] = {}
+    for hint in infer_mechanism_requirements(
+        getattr(state, "input_points", ()) or ()
+    ):
+        unit = hint.get("unit") if isinstance(hint.get("unit"), Mapping) else {}
+        class_name = canonical_class_name(hint.get("class"))
+        target = _coverage_target(unit.get("endpoint")).casefold()
+        method = str(unit.get("method") or "GET").strip().upper()
+        parameter = str(unit.get("name") or "").strip()
+        if class_name and target and parameter:
+            semantic_subjects.setdefault((class_name, target), []).append(
+                {
+                    "method": method,
+                    "parameter": parameter,
+                }
+            )
+
+    bound_verdicts: dict[str, EvidenceVerdict] = {}
+    for identity, verdict in canonical_verdicts.items():
+        candidates = semantic_subjects.get(
+            (
+                verdict.claim_class,
+                _coverage_target(verdict.target).casefold(),
+            ),
+            [],
+        )
+        subjects = {
+            (row["method"], row["parameter"])
+            for row in candidates
+            if row.get("method") and row.get("parameter")
+        }
+        inferred = next(iter(subjects)) if len(subjects) == 1 else ("", "")
+        inferred_method, inferred_parameter = inferred
+        update: dict[str, Any] = {}
+        if inferred_parameter and (
+            not verdict.parameter
+            or verdict.parameter.casefold() == inferred_parameter.casefold()
+        ):
+            update["parameter"] = inferred_parameter
+        if inferred_method and (
+            not verdict.parameter
+            or verdict.parameter.casefold() == inferred_parameter.casefold()
+        ):
+            update["method"] = inferred_method
+        bound_verdicts[identity] = (
+            verdict.model_copy(update=update) if update else verdict
+        )
+    canonical_verdicts = bound_verdicts
+
     report_fields_by_hypothesis: dict[str, dict[str, Any]] = {}
     for raw in obligations.values():
         if not isinstance(raw, Mapping):
@@ -1051,21 +1116,90 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         for row in getattr(state, "input_points", ()) or ()
         if isinstance(row, Mapping)
     }
+    # Canonical verdicts may have had an omitted/wrong request subject filled
+    # from the one unambiguous semantic input.  The raw obligation retains the
+    # pre-Judge text, so it cannot be the only source used to close surface
+    # review debt: doing that left the finding corrected to POST /upload while
+    # the POST input still appeared unreviewed.
+    for verdict in canonical_verdicts.values():
+        if str(verdict.status or "").strip().lower() not in terminal_statuses:
+            continue
+        target = _coverage_target(verdict.target).casefold()
+        claim_class = canonical_class_name(verdict.claim_class)
+        parameter = str(verdict.parameter or "").strip().casefold()
+        method = str(verdict.method or "GET").strip().upper()
+        if claim_class:
+            terminal_mechanisms.add((target, claim_class, parameter))
+        if not target or not parameter:
+            continue
+        terminal_endpoints.add((target, method))
+        matching_inputs = {
+            key
+            for key in input_keys
+            if key[0].casefold() == target
+            and key[1] == method
+            and key[3] == parameter
+        }
+        # A verdict without a location can identify one observed subject.  If
+        # two transports use the same method/name, leave both unreviewed rather
+        # than silently closing the one the finding did not identify.
+        if len(matching_inputs) == 1:
+            terminal_input_keys.update(matching_inputs)
     for row in terminal_rows:
         target = _coverage_target(row.get("target")).casefold()
-        method = str(row.get("method") or "GET").strip().upper()
+        raw_method = str(row.get("method") or "").strip().upper()
+        method = raw_method or "GET"
+        location = _input_location(method, row.get("location"))
         name = str(row.get("parameter") or row.get("param") or "").strip().casefold()
         if target:
             terminal_endpoints.add((target, method))
         if not target or not name:
             continue
         for key in input_keys:
-            if key[0].casefold() == target and key[3] == name:
+            if (
+                key[0].casefold() == target
+                and key[1] == method
+                and key[3] == name
+                and (not location or key[2] == location)
+            ):
                 terminal_input_keys.add(key)
 
     coverage_debt: list[CoverageDebt] = []
     applicability_by_key: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
     reviewed_input_keys = set(terminal_input_keys)
+    reviewed_endpoint_keys = set(terminal_endpoints)
+    cleaned_mutation_endpoints = {
+        _coverage_target(endpoint)
+        for raw in getattr(state, "durable_mutations", ()) or ()
+        if isinstance(raw, Mapping)
+        and str(raw.get("cleanup_status") or "").lower() == "verified"
+        for endpoint in (raw.get("endpoints") or ())
+        if _coverage_target(endpoint)
+    }
+    root_endpoint = _coverage_target(state.target)
+    not_found_targets = {
+        _coverage_target(row.get("target")).casefold()
+        for row in getattr(state, "evidence_facts", ()) or ()
+        if isinstance(row, Mapping)
+        and str(row.get("kind") or "").strip().lower() == "http_response"
+        and str(row.get("summary") or "").strip().upper().startswith("HTTP 404")
+        and _coverage_target(row.get("target"))
+    }
+    for raw in getattr(state, "surface_review_records", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        disposition = str(raw.get("disposition") or "").strip().lower()
+        if disposition not in {
+            "tested",
+            "not_applicable",
+            "out_of_scope",
+            "duplicate",
+        }:
+            continue
+        endpoint = _coverage_target(raw.get("endpoint")).casefold()
+        method = str(raw.get("method") or "GET").strip().upper()
+        if endpoint and (str(raw.get("basis") or "").strip() or raw.get("evidence_refs")):
+            reviewed_endpoint_keys.add((endpoint, method))
     for raw in getattr(state, "applicability_records", ()) or ():
         if not isinstance(raw, Mapping):
             continue
@@ -1081,6 +1215,38 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
 
     for surface_id, surface in surfaces.items():
         if surface.kind != "input":
+            if (
+                surface.kind == "endpoint"
+                and surface.review_status == "visited"
+                and _coverage_target(surface.target)
+                != _coverage_target(getattr(state, "target", ""))
+            ):
+                endpoint_key = (
+                    _coverage_target(surface.target).casefold(),
+                    str(surface.method or "GET").upper(),
+                )
+                if (
+                    endpoint_key not in reviewed_endpoint_keys
+                    and _coverage_target(surface.target)
+                    not in cleaned_mutation_endpoints
+                    and _coverage_target(surface.target).casefold()
+                    not in not_found_targets
+                ):
+                    coverage_debt.append(
+                        CoverageDebt(
+                            debt_id=_stable_id(
+                                "debt", "surface_review", *endpoint_key
+                            ),
+                            kind="surface_review",
+                            target=_coverage_target(surface.target),
+                            surface_fact_id=surface_id,
+                            reason="visited endpoint has not received a surface review",
+                            metadata={
+                                "basis": "visited_without_surface_review",
+                                "method": endpoint_key[1],
+                            },
+                        )
+                    )
             continue
         key = _surface_key(
             surface.target,
@@ -1143,7 +1309,6 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             )
         )
 
-    reviewed_endpoint_keys = set(terminal_endpoints)
     for raw in getattr(state, "surface_review_records", ()) or ():
         if not isinstance(raw, Mapping):
             continue
@@ -1180,15 +1345,6 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 )
             )
 
-    cleaned_mutation_endpoints = {
-        _coverage_target(endpoint)
-        for raw in getattr(state, "durable_mutations", ()) or ()
-        if isinstance(raw, Mapping)
-        and str(raw.get("cleanup_status") or "").lower() == "verified"
-        for endpoint in (raw.get("endpoints") or ())
-        if _coverage_target(endpoint)
-    }
-    root_endpoint = _coverage_target(state.target)
     visited_endpoints = {
         _coverage_target(endpoint)
         for endpoint in getattr(state, "visited_endpoints", ()) or ()
@@ -1206,6 +1362,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             or not _same_origin(endpoint, root_endpoint)
             or endpoint == root_endpoint
             or endpoint in visited_endpoints
+            or (
+                not str(raw.get("source_ref") or "").strip()
+                and endpoint.casefold() in not_found_targets
+            )
             or endpoint in cleaned_mutation_endpoints
             or key in reviewed_endpoint_keys
             or key in seen_endpoint_debt
@@ -1228,17 +1388,29 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         )
 
     accepted_surface_evidence: dict[tuple[str, str, str], set[str]] = {}
+    # An explicit parameter finding proves the mechanism for that unit.  A
+    # generic module finding (for example stored XSS on /xss_s) can also close
+    # sibling units of the same target/class when the evidence aliases overlap;
+    # it must not leave two POST form fields open merely because the Judge did
+    # not repeat their names in the verdict parameter field.
+    broad_surface_evidence: dict[tuple[str, str], set[str]] = {}
     for verdict in canonical_verdicts.values():
         if verdict.status != "accepted" or not verdict.claim_class:
             continue
+        target = _coverage_target(verdict.target).casefold()
         accepted_surface_evidence.setdefault(
             (
-                _coverage_target(verdict.target).casefold(),
+                target,
                 str(verdict.method or "GET").strip().upper(),
                 verdict.claim_class,
             ),
             set(),
         ).update(verdict.evidence_refs)
+        if not str(verdict.parameter or "").strip():
+            broad_surface_evidence.setdefault(
+                (target, verdict.claim_class),
+                set(),
+            ).update(verdict.evidence_refs)
 
     mechanism_groups: dict[tuple[str, str, str], dict[str, Any]] = {}
     mechanism_candidate_count = 0
@@ -1285,6 +1457,16 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             )
             if _evidence_aliases(basis).intersection(
                 _evidence_aliases(accepted_refs)
+            ):
+                resolved_mechanism_candidate_count += 1
+                continue
+            if _evidence_aliases(basis).intersection(
+                _evidence_aliases(
+                    broad_surface_evidence.get(
+                        (key[0].casefold(), mechanism_class),
+                        set(),
+                    )
+                )
             ):
                 resolved_mechanism_candidate_count += 1
                 continue
@@ -1349,6 +1531,16 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         ):
             resolved_mechanism_candidate_count += 1
             continue
+        if _evidence_aliases(basis).intersection(
+            _evidence_aliases(
+                broad_surface_evidence.get(
+                    (key[0].casefold(), mechanism_class),
+                    set(),
+                )
+            )
+        ):
+            resolved_mechanism_candidate_count += 1
+            continue
         narrowed = {
             canonical_class_name(item)
             for item in _strings(
@@ -1363,11 +1555,12 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         ):
             resolved_mechanism_candidate_count += 1
             continue
-        if (
-            mechanism_class == "auth"
-            and str(record.get("decided_by") or "").strip().lower()
-            == "tool_effect"
-            and "successful_session_aware_form_login" in basis
+        if mechanism_class == "auth" and any(
+            str(candidate.get("endpoint") or "").casefold() == key[0].casefold()
+            and str(candidate.get("method") or "GET").strip().upper() == key[1]
+            and "successful_session_aware_form_login"
+            in set(_strings(candidate.get("basis")))
+            for candidate in applicability_by_key.values()
         ):
             resolved_mechanism_candidate_count += 1
             continue

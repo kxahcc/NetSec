@@ -68,6 +68,23 @@ _SESSION_NAMES = frozenset(
 _IDENTITY_NAMES = frozenset({"email", "login", "user", "username"})
 _PASSWORD_NAMES = frozenset({"pass", "passwd", "password", "user_password"})
 
+_METHODOLOGY_SKILL_REFS: dict[str, tuple[str, ...]] = {
+    "sqli": ("wstg-injection", "wstg-inpv-05"),
+    "xss": ("wstg-injection", "wstg-inpv-01", "wstg-inpv-02"),
+    "command_injection": ("wstg-injection", "wstg-inpv-12"),
+    "path_traversal": ("wstg-injection", "wstg-inpv-11"),
+    "ssti": ("wstg-injection",),
+    "ssrf": ("wstg-injection",),
+    "xxe": ("wstg-injection",),
+    "csrf": ("wstg-sess-05",),
+    "file_upload": ("wstg-busl-09",),
+    "auth": ("wstg-athn-05",),
+    "brute_force": ("wstg-athn-05",),
+    "weak_session": ("wstg-sess-02",),
+    "access_control": ("wstg-authz-01",),
+    "info_disclosure": ("wstg-info-05",),
+}
+
 _FRONTIER_TOKEN_WEIGHTS: tuple[tuple[frozenset[str], int, str], ...] = (
     (
         frozenset({"admin", "account", "user", "tenant", "role", "permission", "auth", "login", "password", "session", "cookie", "profile"}),
@@ -458,4 +475,5 @@ def proof_lane_contract(
         "browser_execution_required": browser_required,
         "verified_change_readback_rollback_required": transaction_required,
         "generic_http_is_fallback_only": bool(_CANDIDATE_TOOLS.get(class_name)),
+        "methodology_skill_refs": list(_METHODOLOGY_SKILL_REFS.get(class_name, ())),
     }
