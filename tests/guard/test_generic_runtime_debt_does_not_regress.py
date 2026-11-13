@@ -305,7 +305,11 @@ def test_channel_journal_is_attempt_history_not_a_verdict_authority() -> None:
     assert "def obligation_channel_entries(" in journal
     assert "def set_verdict(" not in journal
     assert "obligation_ledger_from_events" in projection
-    assert 'return merged, "obligation_ledger"' in projection
+    assert 'merge_channel_entries(host_entries), "obligation_ledger"' in projection
+    assert (
+        'merge_channel_entries(merged, explicit_work_orders),\n'
+        '            "obligation_ledger",'
+    ) in projection
     assert "Channel journal cannot record a security verdict" in route
     assert "set_verdict(" not in _source(
         "services/api/netsec_control_plane/route_engagements_api_contracts.py"

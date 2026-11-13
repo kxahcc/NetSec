@@ -1571,6 +1571,191 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     assert prefixes[-1]["head"]["segments"]["durable_transcript"]["chars"] > 0
 
 
+def test_settlement_native_submit_claims_reaches_the_independent_judge(
+    tmp_path,
+) -> None:
+    artifact = tmp_path / "settlement-evidence.json"
+    artifact.write_text('{"status":200,"marker":"settled"}\n', encoding="utf-8")
+    evidence_id = "ev-settlement"
+    state = HostTargetLoopState(
+        engagement_id="eng-settlement-worker",
+        mission_id="mission-settlement-worker",
+        host_run_id="run-settlement-worker",
+        target="http://target.test/",
+        evidence_refs=[evidence_id],
+        evidence_index={
+            evidence_id: {
+                "evidence_id": evidence_id,
+                "artifact_uri": str(artifact),
+                "artifact_hash": (
+                    "sha256:" + hashlib.sha256(artifact.read_bytes()).hexdigest()
+                ),
+                "agent_read": True,
+            }
+        },
+        obligations={
+            "obligation:settlement-proof": {
+                "id": "obligation:settlement-proof",
+                "status": "pending",
+                "claim_kind": "finding",
+                "claim_class": "custom_mechanism",
+                "claim": "The settled evidence proves a target effect.",
+                "target": "http://target.test/effect",
+                "method": "GET",
+                "parameter": "marker",
+            }
+        },
+        budget={"settlement_mode": True},
+    )
+    client = _Client(state)
+
+    class AgentProvider:
+        def __init__(self) -> None:
+            self.kwargs_history: list[dict] = []
+
+        def chat(self, **kwargs):
+            self.kwargs_history.append(dict(kwargs))
+            if len(self.kwargs_history) == 1:
+                return LLMResult(
+                    raw={},
+                    message={"role": "assistant", "content": ""},
+                    tool_calls=(
+                        {
+                            "id": "call-submit-settlement",
+                            "function": {
+                                "name": "submit_claims",
+                                "arguments": json.dumps(
+                                    {
+                                        "reason": "The cited evidence is ready for judgement.",
+                                        "phase_label": "close",
+                                        "claim_submissions": [
+                                            {
+                                                "obligation_id": (
+                                                    "obligation:settlement-proof"
+                                                ),
+                                                "target": "http://target.test/effect",
+                                                "method": "GET",
+                                                "parameter": "marker",
+                                                "claim_class": "custom_mechanism",
+                                                "claim": (
+                                                    "The settled evidence proves a "
+                                                    "target effect."
+                                                ),
+                                                "evidence_refs": [evidence_id],
+                                                "report_fields": {
+                                                    "title": "Settled target effect",
+                                                    "description": (
+                                                        "The cited artifact contains "
+                                                        "the target marker."
+                                                    ),
+                                                    "risk_level": "low",
+                                                    "impact": "A target effect is observable.",
+                                                    "poc": "GET /effect HTTP/1.1",
+                                                    "remediation": "Remove the effect.",
+                                                },
+                                            }
+                                        ],
+                                    }
+                                ),
+                            },
+                        },
+                    ),
+                    usage={"prompt_tokens": 100, "cached_prompt_tokens": 90},
+                )
+            return LLMResult(
+                raw={},
+                message={
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "decision": "finish",
+                            "reason": "The settlement claim was judged.",
+                        }
+                    ),
+                },
+                tool_calls=(),
+                usage={"prompt_tokens": 80, "cached_prompt_tokens": 70},
+            )
+
+    class JudgeProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(self, **kwargs):
+            self.calls += 1
+            payload = json.loads(kwargs["messages"][-1]["content"])
+            claim = payload["claims"][0]
+            return LLMResult(
+                raw={},
+                message={
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "verdicts": [
+                                {
+                                    "obligation_id": claim["obligation_id"],
+                                    "status": "accepted",
+                                    "claim_kind": "finding",
+                                    "evidence_shape": "readback",
+                                    "evidence_refs": [evidence_id],
+                                    "reason": "The cited artifact contains the marker.",
+                                    "self_review": {
+                                        "counter_hypothesis": (
+                                            "An unrelated static artifact explains it."
+                                        ),
+                                        "ruled_out": True,
+                                    },
+                                }
+                            ]
+                        }
+                    ),
+                },
+                tool_calls=(),
+                usage={"prompt_tokens": 50, "cached_prompt_tokens": 40},
+            )
+
+    agent_provider = AgentProvider()
+    judge_provider = JudgeProvider()
+    result = host_target_worker.run_host_target_session(
+        client=client,
+        config=SimpleNamespace(
+            engagement_id="eng-settlement-worker",
+            actor_id="unit-test",
+        ),
+        task={
+            "engagement_id": "eng-settlement-worker",
+            "host_run_id": "run-settlement-worker",
+        },
+        envelope={},
+        runtime=SimpleNamespace(
+            registry=_Registry(),
+            _call_tool_runtime=lambda _tool_id, _arguments: None,
+            _native_tool_cancellation=None,
+        ),
+        provider=agent_provider,
+        provider_meta={"temperature": 0.2},
+        judge_provider=judge_provider,
+        judge_provider_meta={"temperature": 0.0},
+        tools=(),
+        max_turns=4,
+    )
+
+    assert result.status == "finished", result.reason
+    assert judge_provider.calls == 1
+    assert (
+        result.state.obligations["obligation:settlement-proof"]["status"]
+        == "accepted"
+    )
+    first_provider_tools = agent_provider.kwargs_history[0]["tools"]
+    assert {tool["function"]["name"] for tool in first_provider_tools} == {
+        "submit_claims",
+        "record_state",
+        "finish",
+    }
+    assert agent_provider.kwargs_history[0]["tool_choice"] == "auto"
+    assert "response_format" not in agent_provider.kwargs_history[0]
+
+
 def test_claim_judge_repairs_malformed_output_before_accepting(
     monkeypatch,
     tmp_path,

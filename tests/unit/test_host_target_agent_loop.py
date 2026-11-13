@@ -5777,6 +5777,29 @@ def test_host_settlement_stays_closed_when_a_different_budget_changes() -> None:
     assert state.budget["settlement_mode"] is True
 
 
+def test_legacy_settlement_without_a_recorded_phase_reopens_in_a_valid_phase() -> None:
+    state = _state(
+        phase_label="close",
+        budget={
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "settlement_basis_per_run_token_budget": 100_000,
+            "settlement_basis_max_turns": 48,
+            "per_run_token_budget": 140_000,
+            "max_turns": 48,
+        },
+    )
+    previous = {**state.budget, "per_run_token_budget": 100_000}
+
+    assert (
+        reopen_host_settlement_after_budget_raise(state, previous)
+        == "per_run_token_budget_increased"
+    )
+    assert "settlement_mode" not in state.budget
+    assert state.phase_label == "verify"
+    HostTargetLoopState.model_validate(state.model_dump(mode="json"))
+
+
 def test_no_tool_contract_repair_rejects_tool_actions_even_if_provider_surfaces_one() -> None:
     state = _state(
         turn_index=12,

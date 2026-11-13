@@ -2112,7 +2112,7 @@ class HostTargetLoopRunner:
         if not bool(state.budget.get("settlement_mode")):
             state.budget["settlement_mode"] = True
             state.budget["max_settlement_turns"] = self.max_settlement_turns
-            state.budget["settlement_phase_before"] = state.phase_label or "prove"
+            state.budget["settlement_phase_before"] = state.phase_label or "verify"
             state.budget["settlement_basis_per_run_token_budget"] = (
                 _non_negative_int(state.budget.get("per_run_token_budget"))
             )
@@ -2857,7 +2857,12 @@ def reopen_host_settlement_after_budget_raise(
         )
     if not reopen_reason:
         return ""
-    previous_phase = str(state.budget.get("settlement_phase_before") or "prove")
+    # ``prove`` is a claim goal, not a Host phase label.  Legacy settlement
+    # checkpoints without a recorded phase must reopen in a valid proof phase;
+    # writing the old fallback made the next state validation fail at close.
+    previous_phase = str(state.budget.get("settlement_phase_before") or "verify")
+    if previous_phase not in _PHASE_LABELS:
+        previous_phase = "verify"
     for key in (
         "settlement_mode",
         "max_settlement_turns",
