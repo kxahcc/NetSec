@@ -1,0 +1,612 @@
+{
+  "schema_version": "netsec.agent_acceptance_scorecard/1",
+  "engagement_id": "eng_r97_dvwa_20261113",
+  "profile": "dvwa",
+  "report_id": "reportdoc_e250fee3bf4e224f0851:r1",
+  "generated_at": "2026-11-13T14:27:56.313489Z",
+  "overall": "FAIL",
+  "score": 0.7174,
+  "dimensions": [
+    {
+      "id": "A",
+      "title": "授权、Scope 与输入契约",
+      "status": "FAIL"
+    },
+    {
+      "id": "B",
+      "title": "Recon、资产与阶段交接",
+      "status": "PASS"
+    },
+    {
+      "id": "C",
+      "title": "Host 执行与会话完整性",
+      "status": "FAIL"
+    },
+    {
+      "id": "D",
+      "title": "假设与模型决策",
+      "status": "PASS"
+    },
+    {
+      "id": "E",
+      "title": "工具、技能、知识与 MCP",
+      "status": "PASS"
+    },
+    {
+      "id": "F",
+      "title": "证据完整性与归因",
+      "status": "PASS"
+    },
+    {
+      "id": "G",
+      "title": "Judge、账本与结算",
+      "status": "PASS"
+    },
+    {
+      "id": "H",
+      "title": "覆盖与业务结果",
+      "status": "FAIL"
+    },
+    {
+      "id": "I",
+      "title": "报告质量与生命周期",
+      "status": "WARN"
+    },
+    {
+      "id": "J",
+      "title": "上下文、缓存、成本与效率",
+      "status": "FAIL"
+    },
+    {
+      "id": "K",
+      "title": "前端、恢复与运行时可运维性",
+      "status": "PASS"
+    }
+  ],
+  "checks": [
+    {
+      "id": "A01",
+      "dimension": "A",
+      "title": "报告不是部分快照",
+      "actual": 1,
+      "target": 0,
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "报告仍标记为 partial"
+    },
+    {
+      "id": "A02",
+      "dimension": "A",
+      "title": "报告源仍是当前账本",
+      "actual": true,
+      "target": true,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "A03",
+      "dimension": "A",
+      "title": "Host scope snapshot 存在",
+      "actual": true,
+      "target": "non-empty",
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "B01",
+      "dimension": "B",
+      "title": "已批准资产全部完成 Recon",
+      "actual": 0,
+      "target": 0,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "B02",
+      "dimension": "B",
+      "title": "Recon 完成并进入 Host",
+      "actual": {
+        "stage1": true,
+        "stage2": true
+      },
+      "target": {
+        "stage1": true,
+        "stage2": true
+      },
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "C01",
+      "dimension": "C",
+      "title": "存在 Host run",
+      "actual": 1,
+      "target": ">=1",
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "C02",
+      "dimension": "C",
+      "title": "最新 Host run succeeded",
+      "actual": "budget_exhausted",
+      "target": "succeeded",
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "Host run 非成功终态"
+    },
+    {
+      "id": "C03",
+      "dimension": "C",
+      "title": "Host target loop finished",
+      "actual": "budget_exhausted",
+      "target": "finished",
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "target loop 未正常收尾"
+    },
+    {
+      "id": "C04",
+      "dimension": "C",
+      "title": "运行结束后无活动任务",
+      "actual": 0,
+      "target": 0,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "C05",
+      "dimension": "C",
+      "title": "运行结束后无活动租约",
+      "actual": 0,
+      "target": 0,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "C06",
+      "dimension": "C",
+      "title": "Host 成功终态与覆盖完成读数一致",
+      "actual": {
+        "host_status": "budget_exhausted",
+        "workspace_completion_ready": false,
+        "workspace_completion_blocker_count": 0
+      },
+      "target": {
+        "host_status": "succeeded",
+        "workspace_completion_ready": true
+      },
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "D01",
+      "dimension": "D",
+      "title": "decide 阶段由模型提案",
+      "actual": {
+        "model": 169,
+        "platform": 0
+      },
+      "target": {
+        "model": ">0",
+        "platform": 0
+      },
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "D02",
+      "dimension": "D",
+      "title": "假设闭合率",
+      "actual": 0.824,
+      "target": 0.8,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "D03",
+      "dimension": "D",
+      "title": "从未测试的假设",
+      "actual": 0,
+      "target": 0,
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "E01",
+      "dimension": "E",
+      "title": "能力搜索转化诊断",
+      "actual": 0.333,
+      "target": 0.25,
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "E06",
+      "dimension": "E",
+      "title": "discovered capability 精度",
+      "actual": 1.0,
+      "target": 0.1,
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "E02",
+      "dimension": "E",
+      "title": "已加载技能实际参与结论",
+      "actual": 1.0,
+      "target": 0.9,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "E05",
+      "dimension": "E",
+      "title": "无效参数调用",
+      "actual": 0,
+      "target": 0,
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "F01",
+      "dimension": "F",
+      "title": "证据 artifact 可解析率",
+      "actual": 1.0,
+      "target": 0.95,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "F02",
+      "dimension": "F",
+      "title": "Judge 方言非法行",
+      "actual": 0,
+      "target": 0,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "F03",
+      "dimension": "F",
+      "title": "已接受 finding 未被报告丢弃",
+      "actual": 0,
+      "target": 0,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "G01",
+      "dimension": "G",
+      "title": "报告与 judgement ledger 一致",
+      "actual": true,
+      "target": true,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "G02",
+      "dimension": "G",
+      "title": "导出与页面同源",
+      "actual": true,
+      "target": true,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "G03",
+      "dimension": "G",
+      "title": "未分类 finding judgement",
+      "actual": 0,
+      "target": 0,
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "H01",
+      "dimension": "H",
+      "title": "原始输入 payload 执行覆盖率",
+      "actual": 0.163,
+      "target": 0.85,
+      "status": "WARN",
+      "blocking": false,
+      "diagnosis": "发现过但未直接喂值的输入仍存在（非阻断；风险相关性由 H07 判定）"
+    },
+    {
+      "id": "H02",
+      "dimension": "H",
+      "title": "端点覆盖率",
+      "actual": 0.841,
+      "target": 0.85,
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "发现过但未请求的端点仍存在"
+    },
+    {
+      "id": "H03",
+      "dimension": "H",
+      "title": "未判读输入单元",
+      "actual": 5,
+      "target": 0,
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "存在没有适用性判读的输入单元"
+    },
+    {
+      "id": "H07",
+      "dimension": "H",
+      "title": "模型声明风险相关输入处置率",
+      "actual": 0.529,
+      "target": 0.95,
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "模型保留为风险相关的输入/类别尚未全部获得终态或带依据的收窄； unresolved=8"
+    },
+    {
+      "id": "H04",
+      "dimension": "H",
+      "title": "未访问攻击面端点",
+      "actual": 7,
+      "target": 0,
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "存在已发现但未访问的同源端点"
+    },
+    {
+      "id": "H05",
+      "dimension": "H",
+      "title": "confirmed finding 数",
+      "actual": 12.0,
+      "target": 21,
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "业务结果数量未达到 profile 目标"
+    },
+    {
+      "id": "H06",
+      "dimension": "H",
+      "title": "confirmed 漏洞类别数",
+      "actual": 8.0,
+      "target": 8,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "I01",
+      "dimension": "I",
+      "title": "confirmed finding 最小字段完整率",
+      "actual": 1.0,
+      "target": 0.95,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "I02",
+      "dimension": "I",
+      "title": "confirmed finding CVSS 覆盖率",
+      "actual": 0.833,
+      "target": 0.8,
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "I03",
+      "dimension": "I",
+      "title": "报告进入 final",
+      "actual": "draft",
+      "target": "final",
+      "status": "WARN",
+      "blocking": false,
+      "diagnosis": "报告可读但仍处于草稿/审核阶段"
+    },
+    {
+      "id": "J01",
+      "dimension": "J",
+      "title": "provider cache hit",
+      "actual": 0.931,
+      "target": 0.9,
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "J08",
+      "dimension": "J",
+      "title": "每个 confirmed finding 的未缓存 token",
+      "actual": 108669.0,
+      "target": "<=250000.0",
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "J02",
+      "dimension": "J",
+      "title": "prompt token 中位数",
+      "actual": 89848.0,
+      "target": "<=48000.0",
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "常规上下文仍然过大"
+    },
+    {
+      "id": "J03",
+      "dimension": "J",
+      "title": "上下文末次/首次增长倍数",
+      "actual": 4.4,
+      "target": "<=2.5",
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "上下文随轮次增长过快"
+    },
+    {
+      "id": "J04",
+      "dimension": "J",
+      "title": "transcript compaction 次数",
+      "actual": 2.0,
+      "target": "<=8.0",
+      "status": "PASS",
+      "blocking": true,
+      "diagnosis": ""
+    },
+    {
+      "id": "J05",
+      "dimension": "J",
+      "title": "Host turns",
+      "actual": 108.0,
+      "target": "<=40.0",
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "任务轮次过多，存在无效探索或证明结算过晚"
+    },
+    {
+      "id": "J06",
+      "dimension": "J",
+      "title": "Host model calls",
+      "actual": 118.0,
+      "target": "<=45.0",
+      "status": "FAIL",
+      "blocking": true,
+      "diagnosis": "模型调用成本偏高"
+    },
+    {
+      "id": "J07",
+      "dimension": "J",
+      "title": "重复工具调用比例",
+      "actual": 0.0,
+      "target": "<=0.1",
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "J09",
+      "dimension": "J",
+      "title": "Host 周期维护后的 RSS 增量",
+      "actual": 0.0,
+      "target": "<=268435456",
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "K01",
+      "dimension": "K",
+      "title": "report API latency",
+      "actual": 103.0,
+      "target": "<=3000.0",
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "K02",
+      "dimension": "K",
+      "title": "events API latency",
+      "actual": 1050.0,
+      "target": "<=5000.0",
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    },
+    {
+      "id": "K03",
+      "dimension": "K",
+      "title": "runtime API latency",
+      "actual": 159.0,
+      "target": "<=3000.0",
+      "status": "PASS",
+      "blocking": false,
+      "diagnosis": ""
+    }
+  ],
+  "facts": {
+    "latest_host_run_id": "host_asset_url_bafd3a744caf88caff06_handoff_4417aa10e8c06698",
+    "latest_host_status": "budget_exhausted",
+    "host_terminal_status": "budget_exhausted",
+    "confirmed_findings": 12,
+    "candidate_findings": 2,
+    "confirmed_classes": 8,
+    "input_coverage": 0.1628,
+    "endpoint_coverage": 0.8409,
+    "cache_hit": 0.9307,
+    "uncached_tokens": 1304027,
+    "uncached_tokens_per_confirmed_finding": 108668.9,
+    "prompt_tokens_median": 89848,
+    "compactions": 2,
+    "host_turns": 108,
+    "host_model_calls": 118,
+    "tool_stats": {
+      "calls": 131,
+      "invalid_arguments": 0,
+      "failures": 0,
+      "duplicate_calls": 0,
+      "identified_calls": 79,
+      "unknown_identity_calls": 0,
+      "reused_result_calls": 0,
+      "intentional_refresh_calls": 0,
+      "duplicate_ratio": 0.0
+    },
+    "host_memory": {
+      "sample_available": true,
+      "periodic_sample_count": 8,
+      "first_rss_bytes": 771096576,
+      "final_rss_bytes": 741052416,
+      "final_peak_rss_bytes": 1351278592,
+      "rss_growth_bytes": 0,
+      "malloc_trimmed": true
+    },
+    "field_completeness": {
+      "title": 1.0,
+      "category": 1.0,
+      "risk_level": 1.0,
+      "description": 1.0,
+      "impact": 1.0,
+      "poc": 1.0,
+      "remediation": 1.0
+    },
+    "cvss_completeness": 0.8333
+  },
+  "blocking_failures": [
+    "A01",
+    "C02",
+    "C03",
+    "H02",
+    "H03",
+    "H07",
+    "H04",
+    "H05",
+    "J02",
+    "J03",
+    "J05",
+    "J06"
+  ],
+  "warnings": [
+    "H01",
+    "I03"
+  ]
+}
