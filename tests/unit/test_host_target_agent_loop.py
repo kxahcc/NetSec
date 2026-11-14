@@ -812,6 +812,57 @@ def test_coverage_lane_checkpoint_surfaces_observed_but_unopened_mechanisms() ->
     state.turn_index = 12
     _append_coverage_lane_checkpoint(state)
     assert len(state.transcript) == before
+    state.turn_index = 18
+    _append_coverage_lane_checkpoint(state)
+    escalation = json.loads(state.transcript[-1]["content"])
+    assert escalation["kind"] == "coverage_lane_starvation_escalation"
+    assert state.budget["coverage_lane_required_candidates"]
+
+
+def test_coverage_lane_starvation_requires_a_grounded_breadth_action() -> None:
+    candidate = {
+        "class": "xss",
+        "unit": {
+            "endpoint": "http://target.test/comment",
+            "method": "POST",
+            "location": "body_form",
+            "name": "body",
+        },
+    }
+    state = _state(
+        obligations={},
+        budget={"coverage_lane_required_candidates": [candidate]},
+    )
+
+    with pytest.raises(ValueError, match="coverage_lane_starvation_ignored"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/unrelated"},
+                    }
+                ],
+            },
+        )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/comment"},
+                }
+            ],
+        },
+    )
+
+    assert condition == "execute_tools"
+    assert "coverage_lane_required_candidates" not in updated.budget
 
 
 def test_local_tool_paths_do_not_become_target_routes() -> None:
@@ -819,6 +870,29 @@ def test_local_tool_paths_do_not_become_target_routes() -> None:
     assert _canonical_endpoint(
         "http://target.test/home/kali/.local/share/sqlmap/output/results.csv"
     ) == ""
+
+
+def test_state_change_stage_urls_count_as_surface_focus() -> None:
+    surfaces = _surface_focus_from_turn(
+        {
+            "tool_calls": [
+                {
+                    "tool_id": "http_state_change_workflow",
+                    "arguments": {
+                        "baseline": {"url": "http://target.test/account"},
+                        "change": {"url": "http://target.test/account/password"},
+                        "rollback": {"url": "http://target.test/account/password"},
+                        "readback": {"url": "http://target.test/account"},
+                    },
+                }
+            ]
+        }
+    )
+
+    assert surfaces == (
+        "http://target.test/account",
+        "http://target.test/account/password",
+    )
 
 
 def test_resource_read_budget_is_enforced_for_the_whole_host_session() -> None:
@@ -8597,11 +8671,11 @@ def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
         assert model_states[1].budget["contract_repair_without_tools"] is True
         assert model_states[1].budget["tool_action_contract_repair_attempts"] == 1
     else:
-        assert "contract_repair_without_tools" not in model_states[1].budget
-        assert not any(
-            row["kind"] == "empty_claim_submission_ignored"
-            for row in model_states[1].memory
-        )
+        assert model_states[1].budget["contract_repair_without_tools"] is True
+    assert not any(
+        row["kind"] == "empty_claim_submission_ignored"
+        for row in model_states[1].memory
+    )
     assert len(model_states) == 2
     assert result.state.budget["settlement_auto_finish_reason"] == (
         "canonical_frontier_clean_after_record_state"
@@ -9056,7 +9130,7 @@ def test_content_readback_satisfies_information_disclosure_lane() -> None:
     assert updated.claim_submissions[0]["obligation_id"] == "obligation:config"
 
 
-def test_missing_claim_with_open_proof_keeps_target_tools_enabled() -> None:
+def test_missing_claim_with_open_proof_gets_one_control_only_repair() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
         execute_tools=lambda _calls, _state: (),
@@ -9076,11 +9150,16 @@ def test_missing_claim_with_open_proof_keeps_target_tools_enabled() -> None:
     updated = runner._model_contract_repair_state(
         state,
         {},
-        ValueError("submit_claims requires at least one claim"),
+        ValueError(
+            "submit_claims_requires_non_empty_claim_submissions: emit at least one"
+        ),
     )
 
-    assert "contract_repair_without_tools" not in updated.budget
+    assert updated.budget["contract_repair_without_tools"] is True
     assert updated.budget.get("claim_repair_active") is not True
+    assert updated.budget["model_contract_failure_signature"] == (
+        "submit_claims_without_claims"
+    )
 
 
 def test_no_tool_contract_repair_is_cleared_after_one_repair_turn() -> None:

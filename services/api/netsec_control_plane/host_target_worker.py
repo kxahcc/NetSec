@@ -150,28 +150,17 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
         "tool_detail",
         "tool_call",
         "resource_read",
-        "knowledge_search",
-        "skill_search",
-        "skill_suggest",
-        "skill_chain",
         "skill_load",
-        "skill_unload",
+        "knowledge_search",
         "run_history_search",
         "curl_http_probe",
-        "cve_lookup",
         "http_state_change_workflow",
         # These are the first-choice evidence producers for the core Web
         # mechanisms. Keeping them resident avoids an extra search/detail round
         # trip on every run while remaining stable, cacheable prompt prefixes.
         "sqlmap_safe_probe",
         "browser_verify",
-        "http_intruder",
         "web_login_form",
-        "agent_spawn",
-        "agent_view_graph",
-        "agent_wait",
-        "agent_send_message",
-        "agent_stop",
     }
 )
 _HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT = 2
@@ -711,8 +700,24 @@ def run_host_target_session(
                 # control actions. JSON mode is intentionally not combined with
                 # tools because DeepSeek can return empty structured payloads
                 # when both modes are requested together.
-                chat_arguments["tool_choice"] = "auto"
-                result = provider.chat(**chat_arguments)
+                chat_arguments["tool_choice"] = _provider_tool_choice(
+                    context_mode,
+                    actual_provider_tools,
+                )
+                prompt_diagnostics["provider_tool_choice"] = chat_arguments[
+                    "tool_choice"
+                ]
+                try:
+                    result = provider.chat(**chat_arguments)
+                except Exception:
+                    if chat_arguments["tool_choice"] != "required":
+                        raise
+                    # Some compatible gateways reject OpenAI's required-tool
+                    # choice while still supporting tools. Retry once with auto;
+                    # this call has not produced a response or executed a tool.
+                    chat_arguments["tool_choice"] = "auto"
+                    prompt_diagnostics["provider_tool_choice_fallback"] = True
+                    result = provider.chat(**chat_arguments)
         except Exception as exc:
             _record_target_model_call(
                 client=client,
@@ -1750,6 +1755,17 @@ def _provider_tools_for_mode(
     return [dict(tool) for tool in tools]
 
 
+def _provider_tool_choice(
+    context_mode: str,
+    tools: list[dict[str, Any]],
+) -> str:
+    """Force native control calls where free-form JSON has repeatedly failed."""
+
+    if tools and context_mode in {"settlement", "contract_repair_no_tools"}:
+        return "required"
+    return "auto"
+
+
 def _provider_response_diagnostics(result: Any) -> dict[str, Any]:
     """Record non-sensitive response shape for contract-failure diagnosis."""
 
@@ -1762,6 +1778,18 @@ def _provider_response_diagnostics(result: Any) -> dict[str, Any]:
     content = _provider_message_text(message.get("content", ""))
     reasoning = _provider_message_text(message.get("reasoning_content", ""))
     tool_calls = tuple(getattr(result, "tool_calls", ()) or ())
+    parsed_content = _parse_json_value(content)
+    decision_keys: list[str] = []
+    decision_name = ""
+    claim_submission_count = 0
+    if isinstance(parsed_content, Mapping):
+        decision_keys = sorted(str(key) for key in parsed_content)[:40]
+        decision_name = str(parsed_content.get("decision") or "")[:80]
+        raw_claims = parsed_content.get("claim_submissions")
+        if isinstance(raw_claims, (list, tuple)):
+            claim_submission_count = len(raw_claims)
+        elif isinstance(raw_claims, Mapping):
+            claim_submission_count = 1
     # Response heads can contain echoed credentials, bearer tokens or cookies.
     # Diagnostics are persisted as runtime events, so they follow the same
     # redaction boundary as tool arguments and evidence previews.
@@ -1773,6 +1801,9 @@ def _provider_response_diagnostics(result: Any) -> dict[str, Any]:
         "reasoning_head": str(redact_secrets(reasoning[:240])),
         "message_keys": sorted(str(key) for key in message),
         "tool_call_count": len(tool_calls),
+        "decision_name": decision_name,
+        "decision_keys": decision_keys,
+        "claim_submission_count": claim_submission_count,
     }
 
 
@@ -1801,27 +1832,53 @@ def _normalize_decision_claim_aliases(
 ) -> dict[str, Any]:
     """Recover equivalent claim-array names without inventing claim content."""
 
+    def _rows(value: Any, *, depth: int = 0) -> list[dict[str, Any]]:
+        if depth > 2:
+            return []
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except (TypeError, ValueError):
+                return []
+            return _rows(parsed, depth=depth + 1)
+        if isinstance(value, (list, tuple)):
+            return [dict(row) for row in value if isinstance(row, Mapping)]
+        if not isinstance(value, Mapping):
+            return []
+        for key in (
+            "claim_submissions",
+            "claims",
+            "submissions",
+            "items",
+            "rows",
+            "claim_rows",
+            "claim_summaries",
+        ):
+            if key not in value:
+                continue
+            recovered = _rows(value.get(key), depth=depth + 1)
+            if recovered:
+                return recovered
+        if value.get("obligation_id") or value.get("obligation_ref"):
+            return [dict(value)]
+        return []
+
     normalized = dict(decision)
-    raw_claims = normalized.get("claim_submissions")
-    if not isinstance(raw_claims, (list, tuple)) or not raw_claims:
-        recovered: Any = None
+    recovered_claims = _rows(normalized.get("claim_submissions"))
+    if not recovered_claims:
         for alias in (
             "claims",
+            "claim_submission",
             "claims_submissions",
             "submitted_claims",
+            "submission",
             "claim_rows",
         ):
-            candidate = normalized.get(alias)
-            if isinstance(candidate, (list, tuple)) and candidate:
-                recovered = candidate
+            recovered_claims = _rows(normalized.get(alias))
+            if recovered_claims:
                 break
-            if isinstance(candidate, Mapping) and candidate:
-                recovered = [candidate]
-                break
-        if recovered is not None:
-            normalized["claim_submissions"] = [
-                dict(row) for row in recovered if isinstance(row, Mapping)
-            ]
+    if recovered_claims:
+        normalized["claim_submissions"] = recovered_claims
     return normalized
 
 

@@ -259,6 +259,29 @@ def test_claim_array_aliases_are_recovered_without_inventing_claims() -> None:
     ).get("claim_submissions") is None
 
 
+def test_nested_and_singular_claim_envelopes_are_recovered() -> None:
+    claim = {"obligation_id": "obligation:test", "claim": "proof"}
+
+    for decision in (
+        {"claim_submissions": {"claims": [claim]}},
+        {"claim_submission": claim},
+        {"claim_submissions": '{"claims":[{"obligation_id":"obligation:test","claim":"proof"}]}'},
+    ):
+        normalized = host_target_worker._normalize_decision_claim_aliases(decision)
+        assert normalized["claim_submissions"] == [claim]
+
+
+def test_control_repair_forces_native_tool_choice() -> None:
+    tools = [{"type": "function", "function": {"name": "submit_claims"}}]
+
+    assert host_target_worker._provider_tool_choice(
+        "contract_repair_no_tools", tools
+    ) == "required"
+    assert host_target_worker._provider_tool_choice("settlement", tools) == "required"
+    assert host_target_worker._provider_tool_choice("normal", tools) == "auto"
+    assert host_target_worker._provider_tool_choice("settlement", []) == "auto"
+
+
 def test_provider_response_diagnostics_redacts_persisted_heads() -> None:
     secret = "sk-live-should-never-be-persisted"
     result = SimpleNamespace(
@@ -488,28 +511,25 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
     assert [row["function"]["name"] for row in selected] == [
         "tool_search",
         "curl_http_probe",
-        "cve_lookup",
-        "skill_search",
         "sqlmap_safe_probe",
         "external_mcp:cve:get_cve",
     ]
     # The direct curl capability is carried so the Host policy can name the
     # session-aware HTTP fallback it expects without relying on dynamic dispatch.
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 23
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 12
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
     assert {
-        "skill_search",
         "skill_load",
-        "skill_unload",
         "knowledge_search",
-        "agent_spawn",
-        "agent_wait",
         "http_state_change_workflow",
     } <= host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert "curl_http_probe" in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert "browser_verify" in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
+    assert "sqlmap_safe_probe" in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
+    assert "skill_search" not in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
+    assert "cve_lookup" not in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert "kali_bash_exec" not in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
 
 

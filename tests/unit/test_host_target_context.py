@@ -90,7 +90,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     prompt = HostTargetPromptAssembler()(_state())
     policy = str(prompt.messages[0]["content"])
 
-    assert len(policy) <= 5_300
+    assert len(policy) <= 5_900
     assert "Exercised fields are recorded automatically" in policy
     assert "Never return decision=execute_tools" in policy
     assert "finish remains forbidden until every obligation is terminal" in policy
@@ -257,7 +257,9 @@ def test_no_tool_contract_repair_disables_execution_but_keeps_tool_prefix_stable
     assert prompt.segment_metrics["provider_tool_execution_disabled_for_contract_repair"] is True
     assert prompt.messages[0] == normal.messages[0]
     context = json.loads(prompt.context_message["content"])
-    assert "execute_tools without a provider-native tool call" in context["contract_repair_policy"]
+    assert "without a valid provider-native control call" in context[
+        "contract_repair_policy"
+    ]
     assert context["work_mode"] == "contract_repair_no_tools"
 
 

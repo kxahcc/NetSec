@@ -1489,6 +1489,7 @@ class HostTargetLoopRunner:
             update,
             {
                 "kind": "model_contract_repair",
+                "turn_index": update.turn_index,
                 "attempt": consecutive,
                 "max_attempts": _MAX_MODEL_CONTRACT_REPAIRS,
                 "total_failures": failures,
@@ -1503,15 +1504,19 @@ class HostTargetLoopRunner:
             and open_proof_obligations
         )
         submit_claims_needs_evidence = (
-            "submit_claims requires at least one claim" in str(error)
+            _is_missing_claim_contract_error(str(error))
             and bool(open_obligation_ids(update))
             and not bool(update.budget.get("settlement_mode"))
         )
         if submit_claims_needs_evidence:
-            update.budget.pop("contract_repair_without_tools", None)
+            # The model intended to submit evidence it had already gathered but
+            # omitted claim_submissions. A one-turn control-only repair gives it
+            # the three typed control schemas instead of all target tools and
+            # prevents another broad JSON generation from repeating the defect.
+            update.budget["contract_repair_without_tools"] = True
         if (
             "execute_tools requires at least one tool call" in str(error)
-            or "submit_claims requires at least one claim" in str(error)
+            or _is_missing_claim_contract_error(str(error))
             or "submit_claims_without_open_obligations" in str(error)
             or "terminal_obligation_cannot_be_resubmitted" in str(error)
             or "ready_obligation_action_stalled" in str(error)
@@ -5086,6 +5091,10 @@ def _model_contract_failure_signature(error: str) -> str:
     text = " ".join(str(error or "").split())
     for phrase, signature in (
         ("submit_claims requires at least one claim", "submit_claims_without_claims"),
+        (
+            "submit_claims_requires_non_empty_claim_submissions",
+            "submit_claims_without_claims",
+        ),
         ("execute_tools requires at least one tool call", "execute_tools_without_calls"),
         ("request_gate_forbidden_in_open_mode", "request_gate_forbidden_in_open_mode"),
         ("record_state_no_progress", "record_state_no_progress"),
@@ -5095,6 +5104,16 @@ def _model_contract_failure_signature(error: str) -> str:
         if phrase in text:
             return signature
     return text.split(":", 1)[0].strip()[:160] or "unknown_contract_error"
+
+
+def _is_missing_claim_contract_error(error: str) -> bool:
+    """Recognize both historical spellings of the empty-claim contract error."""
+
+    text = str(error or "")
+    return (
+        "submit_claims requires at least one claim" in text
+        or "submit_claims_requires_non_empty_claim_submissions" in text
+    )
 
 
 def _contract_repair_correction(error: str) -> str:
@@ -5314,7 +5333,7 @@ def _contract_repair_correction(error: str) -> str:
             "surface_review_records, or use finish after those records are already in the "
             "ledger. Do not emit an empty tool batch."
         )
-    if error.startswith("submit_claims requires at least one claim"):
+    if _is_missing_claim_contract_error(error):
         return (
             "submit_claims is only for one or more ready obligations. Include a "
             "claim_submissions list whose entries name a known obligation_id and "
@@ -5322,6 +5341,14 @@ def _contract_repair_correction(error: str) -> str:
             "claim is ready yet, do not choose submit_claims: use record_state for "
             "coverage/applicability facts already observed, then continue probing "
             "on the next tool-enabled turn."
+        )
+    if error.startswith("coverage_lane_starvation_ignored"):
+        return (
+            "Observed live mechanisms have remained unowned across repeated breadth "
+            "checkpoints. Use this turn to open one precise hypothesis for a listed "
+            "unit, probe one listed observed surface, record a target-bound applicability "
+            "disposition, or submit a non-empty evidence-ready claim. Do not continue "
+            "only on unrelated obligations."
         )
     if error.startswith("settlement_proof_budget_exhausted"):
         return (
@@ -7739,16 +7766,29 @@ def _surface_focus_from_turn(turn: Mapping[str, Any]) -> tuple[str, ...]:
                     nested = {}
             if isinstance(nested, Mapping):
                 arguments = nested
-        for key in ("url", "target", "url_template", "csrf_url"):
-            endpoint = _canonical_endpoint(arguments.get(key))
-            if endpoint:
-                surfaces.append(endpoint)
-        urls = arguments.get("urls_or_hosts")
-        if isinstance(urls, (list, tuple)):
-            for value in urls:
-                endpoint = _canonical_endpoint(value)
+        request_stages = [arguments]
+        request_stages.extend(
+            stage
+            for key in (
+                "baseline",
+                "change",
+                "rollback",
+                "readback",
+                "post_change_readback",
+            )
+            if isinstance((stage := arguments.get(key)), Mapping)
+        )
+        for request in request_stages:
+            for key in ("url", "target", "url_template", "csrf_url"):
+                endpoint = _canonical_endpoint(request.get(key))
                 if endpoint:
                     surfaces.append(endpoint)
+            urls = request.get("urls_or_hosts")
+            if isinstance(urls, (list, tuple)):
+                for value in urls:
+                    endpoint = _canonical_endpoint(value)
+                    if endpoint:
+                        surfaces.append(endpoint)
     return tuple(dict.fromkeys(surfaces))
 
 
@@ -8045,9 +8085,39 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     ).hexdigest()
     if str(state.budget.get("coverage_lane_checkpoint_signature") or "") == signature:
         state.budget["coverage_lane_checkpoint_bucket"] = bucket
+        starved = _non_negative_int(
+            state.budget.get("coverage_lane_starvation_count")
+        ) + 1
+        state.budget["coverage_lane_starvation_count"] = starved
+        if starved >= 2 and not state.budget.get("coverage_lane_required_candidates"):
+            state.budget["coverage_lane_required_candidates"] = candidates
+            state.budget["coverage_lane_required_signature"] = signature
+            state.transcript.append(
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "kind": "coverage_lane_starvation_escalation",
+                            "candidates": candidates,
+                            "instruction": (
+                                "These live mechanisms repeated across breadth checkpoints "
+                                "without model-owned work. The next decision must open one "
+                                "of them as a precise hypothesis, probe one listed surface, "
+                                "record a grounded disposition, or submit a non-empty "
+                                "evidence-ready claim. Continuing unrelated work is invalid."
+                            ),
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
         return
     state.budget["coverage_lane_checkpoint_bucket"] = bucket
     state.budget["coverage_lane_checkpoint_signature"] = signature
+    state.budget["coverage_lane_starvation_count"] = 0
+    state.budget.pop("coverage_lane_required_candidates", None)
+    state.budget.pop("coverage_lane_required_signature", None)
     state.transcript.append(
         {
             "role": "user",
@@ -8068,6 +8138,63 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
             ),
         }
     )
+
+
+def _turn_addresses_coverage_lane(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> bool:
+    """Whether a decision moves one repeated observed mechanism forward."""
+
+    candidates = [
+        dict(row)
+        for row in state.budget.get("coverage_lane_required_candidates") or ()
+        if isinstance(row, Mapping)
+    ]
+    if not candidates:
+        return True
+    if list(turn.get("claim_submissions") or ()):
+        return True
+
+    endpoints: set[str] = set()
+    for row in turn.get("applicability_records") or ():
+        if isinstance(row, Mapping):
+            endpoint = _canonical_endpoint(row.get("endpoint") or row.get("target"))
+            if endpoint:
+                endpoints.add(endpoint)
+    for row in turn.get("surface_review_records") or ():
+        if isinstance(row, Mapping):
+            endpoint = _canonical_endpoint(row.get("endpoint") or row.get("target"))
+            if endpoint:
+                endpoints.add(endpoint)
+    endpoints.update(_surface_focus_from_turn(turn))
+
+    hypotheses = [
+        dict(row)
+        for row in turn.get("hypothesis_updates") or ()
+        if isinstance(row, Mapping)
+    ]
+    for candidate in candidates:
+        unit = candidate.get("unit") if isinstance(candidate.get("unit"), Mapping) else {}
+        endpoint = _canonical_endpoint(unit.get("endpoint"))
+        candidate_class = canonical_class_name(candidate.get("class"))
+        if endpoint and endpoint in endpoints:
+            return True
+        for hypothesis in hypotheses:
+            hypothesis_class = canonical_class_name(
+                hypothesis.get("claim_class") or hypothesis.get("class")
+            )
+            hypothesis_target = _canonical_endpoint(
+                hypothesis.get("target") or hypothesis.get("endpoint")
+            )
+            if (
+                candidate_class
+                and hypothesis_class == candidate_class
+                and endpoint
+                and hypothesis_target == endpoint
+            ):
+                return True
+    return False
 
 
 def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
@@ -9881,6 +10008,19 @@ def validate_agent_decision_turn(
         raise ValueError("contract_repair_without_tools_forbids_tool_actions")
     if decision in {"execute_tools", "request_gate"} and settlement_mode:
         raise ValueError("settlement_proof_budget_exhausted")
+    if (
+        update.budget.get("coverage_lane_required_candidates")
+        and not settlement_mode
+    ):
+        addressed = _turn_addresses_coverage_lane(update, turn)
+        if not addressed and not no_tool_repair and not bool(
+            update.budget.get("claim_repair_active")
+        ):
+            raise ValueError("coverage_lane_starvation_ignored")
+        if addressed:
+            update.budget.pop("coverage_lane_required_candidates", None)
+            update.budget.pop("coverage_lane_required_signature", None)
+            update.budget["coverage_lane_starvation_count"] = 0
     if (
         decision == "request_gate"
         and str(update.risk_mode or "").strip().lower()
