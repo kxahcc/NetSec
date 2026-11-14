@@ -558,6 +558,66 @@ def test_writer_model_usage_reaches_the_engagement_ledger() -> None:
     assert calls[0]["duration_ms"] >= 0
 
 
+def test_reasoning_only_stream_recovers_through_non_stream_completion() -> None:
+    class _ReasoningOnlyStreamProvider:
+        def __init__(self) -> None:
+            self.stream_calls = 0
+            self.chat_calls = 0
+
+        def chat_stream(self, messages, temperature=0.1):  # noqa: ANN001
+            self.stream_calls += 1
+            yield SimpleNamespace(
+                content="",
+                reasoning="internal reasoning only",
+                tool_call_deltas=(),
+                usage={"prompt_tokens": 100, "completion_tokens": 80},
+                done=False,
+                result=None,
+            )
+            yield SimpleNamespace(
+                content="",
+                reasoning="",
+                tool_call_deltas=(),
+                usage={},
+                done=True,
+                result=None,
+            )
+
+        def chat(self, messages, temperature=0.1):  # noqa: ANN001
+            self.chat_calls += 1
+            return SimpleNamespace(
+                message={
+                    "content": (
+                        _COMPLETE_REPORT_ZH
+                        + "<!-- coverage: confirmed=1 candidate=1 -->\n"
+                    )
+                },
+                usage={
+                    "prompt_tokens": 120,
+                    "completion_tokens": 40,
+                    "cached_prompt_tokens": 20,
+                },
+            )
+
+    calls: list[dict] = []
+    provider = _ReasoningOnlyStreamProvider()
+
+    markdown = _report_writer_full_markdown(
+        provider,
+        _dossier(),
+        "results",
+        "zh-CN",
+        usage_sink=calls.append,
+    )
+
+    assert "SQL 注入" in markdown
+    assert provider.stream_calls == 1
+    assert provider.chat_calls == 1
+    assert calls[0]["stream_recovery"] is True
+    assert calls[0]["usage"]["completion_tokens"] == 120
+    assert calls[0]["usage"]["prompt_tokens"] == 220
+
+
 def test_writer_report_kinds_share_a_stable_cache_prefix() -> None:
     captured: list[list[dict]] = []
 

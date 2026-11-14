@@ -345,6 +345,114 @@ def test_exact_open_obligation_is_not_merged_into_an_accepted_semantic_duplicate
     )
 
 
+def test_exact_claim_backfills_missing_transport_fields_before_identity_check() -> None:
+    obligation_id = "obligation:hypothesis:hyp-captcha"
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "source_hypothesis_id": "hyp-captcha",
+                "claim_class": "csrf",
+                "effect_kind": "custom",
+                "claim": "The captcha password change lacks a CSRF token.",
+                "target": "http://target.test/vulnerabilities/captcha",
+                "status": "ready_for_claim",
+            }
+        }
+    )
+    claim = {
+        "obligation_id": obligation_id,
+        "claim_class": "csrf",
+        "claim_kind": "finding",
+        "target": "http://target.test/vulnerabilities/captcha/",
+        "method": "POST",
+        "parameter": "password_new,password_conf",
+        "evidence_refs": ["ev-csrf"],
+    }
+
+    resolved = _ensure_claim_obligation(
+        state,
+        claim,
+        requested_obligation_id=obligation_id,
+    )
+
+    assert resolved == obligation_id
+    assert state.obligations[obligation_id]["method"] == "POST"
+    assert state.obligations[obligation_id]["parameter"] == (
+        "password_new,password_conf"
+    )
+
+
+def test_one_claim_identity_conflict_does_not_discard_valid_batch_siblings() -> None:
+    bad_id = "obligation:hypothesis:hyp-bad"
+    good_id = "obligation:hypothesis:hyp-good"
+    state = _state(
+        obligations={
+            bad_id: {
+                "id": bad_id,
+                "source_hypothesis_id": "hyp-bad",
+                "claim_class": "novel_bad_effect",
+                "effect_kind": "custom",
+                "claim": "The bad lane changes target state.",
+                "target": "http://target.test/bad",
+                "method": "POST",
+                "parameter": "mode",
+                "status": "testing",
+            },
+            good_id: {
+                "id": good_id,
+                "source_hypothesis_id": "hyp-good",
+                "claim_class": "novel_good_effect",
+                "effect_kind": "custom",
+                "claim": "The good lane changes target state.",
+                "target": "http://target.test/good",
+                "method": "POST",
+                "parameter": "mode",
+                "status": "testing",
+            },
+        }
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": bad_id,
+                    "claim_class": "novel_bad_effect",
+                    "target": "http://target.test/wrong",
+                    "method": "POST",
+                    "parameter": "mode",
+                    "evidence_refs": ["ev-bad"],
+                },
+                {
+                    "obligation_id": good_id,
+                    "claim_class": "novel_good_effect",
+                    "target": "http://target.test/good",
+                    "method": "POST",
+                    "parameter": "mode",
+                    "evidence_refs": ["ev-good"],
+                },
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert [row["obligation_id"] for row in updated.claim_submissions] == [good_id]
+    assert any(
+        row.get("kind") == "claim_binding_deferred"
+        and row.get("obligation_id") == bad_id
+        for row in updated.memory
+    )
+    assert any(
+        json.loads(message["content"]).get("kind") == "claim_binding_partitioned"
+        for message in updated.transcript
+        if message.get("role") == "user"
+        and str(message.get("content") or "").lstrip().startswith("{")
+    )
+
+
 def test_repeated_semantic_duplicate_submission_trips_a_circuit_breaker() -> None:
     state = _state(
         obligations={
@@ -6555,6 +6663,28 @@ def test_unknown_surface_review_disposition_has_a_specific_contract_error() -> N
                 ],
             },
         )
+
+
+def test_mechanism_deferred_is_a_nonterminal_block_not_a_contract_failure() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/vulnerabilities/csp",
+                    "method": "GET",
+                    "disposition": "mechanism_deferred",
+                    "basis": ["ev_csp"],
+                    "evidence_refs": ["ev_csp"],
+                    "reason": "The CSP lane needs a separate bounded proof attempt.",
+                }
+            ],
+        },
+    )
+
+    assert state.surface_review_records[0]["disposition"] == "blocked"
+    assert settlement_reading(state)["complete"] is False
 
 
 def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() -> None:

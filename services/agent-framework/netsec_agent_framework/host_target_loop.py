@@ -296,6 +296,9 @@ _SURFACE_REVIEW_DISPOSITION_ALIASES = {
     "not_tested": "blocked",
     "deferred": "blocked",
     "defer": "blocked",
+    "mechanism_deferred": "blocked",
+    "mechanism_blocked": "blocked",
+    "pending": "blocked",
     "skipped": "blocked",
     "out_of_scope_surface": "out_of_scope",
     "duplicated": "duplicate",
@@ -7076,7 +7079,17 @@ def _ensure_claim_obligation(
     exact_requested = requested_obligation_id in state.obligations
     claim_for_resolution = dict(claim)
     if exact_requested:
-        exact_row = state.obligations[requested_obligation_id]
+        exact_row = dict(state.obligations[requested_obligation_id])
+        # A hypothesis and its first claim can be emitted in one model turn.
+        # The hypothesis may omit transport fields while the claim names them
+        # explicitly. Backfill only missing obligation fields; an explicit
+        # conflict remains fail-closed below.
+        for key in ("target", "method", "parameter"):
+            claim_value = str(claim_for_resolution.get(key) or "").strip()
+            obligation_value = str(exact_row.get(key) or "").strip()
+            if claim_value and not obligation_value:
+                exact_row[key] = claim_value
+                state.obligations[requested_obligation_id] = exact_row
         for key in ("target", "method", "parameter"):
             if not str(claim_for_resolution.get(key) or "").strip():
                 claim_for_resolution[key] = exact_row.get(key) or ""
@@ -7089,7 +7102,9 @@ def _ensure_claim_obligation(
         ):
             raise ValueError(
                 "claim_obligation_semantic_mismatch:"
-                f"{requested_obligation_id}"
+                f"{requested_obligation_id}:expected="
+                f"{json.dumps(obligation_identity, ensure_ascii=False)}:submitted="
+                f"{json.dumps(claim_identity, ensure_ascii=False)}"
             )
     resolved = _resolve_obligation_reference(
         state,
@@ -10842,6 +10857,7 @@ def validate_agent_decision_turn(
         claims_by_surface: list[tuple[str, dict[str, Any]]] = []
         deduped_claims: list[dict[str, Any]] = []
         contract_deferred_claims: list[dict[str, str]] = []
+        claim_binding_deferred_claims: list[dict[str, str]] = []
         cooldown_until_turn = _non_negative_int(
             update.budget.get("claim_lane_cooldown_until_turn")
         )
@@ -10877,11 +10893,32 @@ def validate_agent_decision_turn(
             )
             if not requested_obligation_id and len(ready_claim_obligations) == 1:
                 requested_obligation_id = ready_claim_obligations[0]
-            obligation_id = _ensure_claim_obligation(
-                update,
-                claim,
-                requested_obligation_id=requested_obligation_id,
-            )
+            try:
+                obligation_id = _ensure_claim_obligation(
+                    update,
+                    claim,
+                    requested_obligation_id=requested_obligation_id,
+                )
+            except ValueError as exc:
+                if not str(exc).startswith(
+                    "claim_obligation_semantic_mismatch:"
+                ):
+                    raise
+                claim_binding_deferred_claims.append(
+                    {
+                        "obligation_id": requested_obligation_id,
+                        "reason": str(exc),
+                    }
+                )
+                update.memory.append(
+                    {
+                        "kind": "claim_binding_deferred",
+                        "obligation_id": requested_obligation_id,
+                        "reason": str(exc),
+                        "turn_index": update.turn_index,
+                    }
+                )
+                continue
             if not obligation_id or obligation_id not in update.obligations:
                 raise ValueError(
                     f"claim_requires_known_obligation:{requested_obligation_id or '<empty>'}"
@@ -11199,6 +11236,40 @@ def validate_agent_decision_turn(
                         + 1
                     )
             deduped_claims.append(claim)
+        if claim_binding_deferred_claims:
+            has_nonclaim_state_progress = bool(
+                hypothesis_updates
+                or memory_updates
+                or input_unit_updates
+                or surface_endpoint_updates
+                or target_resource_updates
+                or target_relation_updates
+                or target_flow_updates
+                or surface_review_updates
+            )
+            update.transcript.append(
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "kind": "claim_binding_partitioned",
+                            "deferred_claims": claim_binding_deferred_claims,
+                            "submitted_claim_count": len(deduped_claims),
+                            "instruction": (
+                                "Only claims whose exact obligation identity "
+                                "conflicted were deferred. Valid claims in this "
+                                "batch proceed to the Judge. Repair the named "
+                                "target/method/parameter/class identity or open "
+                                "a distinct correctly scoped hypothesis."
+                            ),
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
+            if not deduped_claims and not has_nonclaim_state_progress:
+                raise ValueError(claim_binding_deferred_claims[0]["reason"])
         if contract_deferred_claims:
             deferred_ids = [
                 row["obligation_id"] for row in contract_deferred_claims

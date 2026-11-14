@@ -7630,6 +7630,9 @@ def _report_writer_full_markdown(
 
         started = time.perf_counter()
         stream_call = getattr(provider, "chat_stream", None)
+        stream_usage: dict[str, int] = {}
+        stream_recovery = False
+        measured_completion_tokens = 0
         if not callable(stream_call):
             result = provider.chat(messages, temperature=0.1)
         else:
@@ -7647,14 +7650,51 @@ def _report_writer_full_markdown(
                     result = chunk_result
                 if getattr(chunk, "done", False) and result is not None:
                     break
+            stream_usage = dict(usage)
             if result is None:
-                result = SimpleNamespace(
-                    raw={},
-                    message={"content": "".join(chunks)},
-                    tool_calls=(),
-                    usage=usage,
-                )
+                streamed_content = "".join(chunks).strip()
+                if not streamed_content:
+                    # Some OpenAI-compatible reasoning streams can finish with
+                    # reasoning deltas and no assistant-content delta. A second
+                    # stream attempt repeats the same token burn. Recover through
+                    # the provider's non-stream completion, which may expose the
+                    # final body that streaming omitted.
+                    stream_recovery = True
+                    result = provider.chat(messages, temperature=0.1)
+                else:
+                    result = SimpleNamespace(
+                        raw={},
+                        message={"content": streamed_content},
+                        tool_calls=(),
+                        usage=stream_usage,
+                    )
         call_usage = dict(getattr(result, "usage", None) or {})
+        fallback_usage = (
+            dict(call_usage)
+            if stream_recovery and isinstance(call_usage, dict)
+            else {}
+        )
+        if stream_recovery:
+            call_usage = {
+                key: int(stream_usage.get(key) or 0)
+                + int(fallback_usage.get(key) or 0)
+                for key in set(stream_usage) | set(fallback_usage)
+                if isinstance(
+                    stream_usage.get(key, fallback_usage.get(key)),
+                    (int, float),
+                )
+                and not isinstance(
+                    stream_usage.get(key, fallback_usage.get(key)),
+                    bool,
+                )
+            }
+        measured_completion_tokens = max(
+            int(stream_usage.get("completion_tokens") or 0),
+            int(fallback_usage.get("completion_tokens") or 0),
+            int(call_usage.get("completion_tokens") or 0)
+            if not stream_recovery
+            else 0,
+        )
         if usage_sink is not None:
             usage_sink(
                 {
@@ -7665,12 +7705,16 @@ def _report_writer_full_markdown(
                     "usage": call_usage,
                     "duration_ms": max(0, round((time.perf_counter() - started) * 1000)),
                     "report_kind": kind,
+                    "stream_recovery": stream_recovery,
                 }
             )
-        completion_tokens = int(call_usage.get("completion_tokens") or 0)
-        if output_token_limit > 0 and completion_tokens >= output_token_limit:
+        if (
+            output_token_limit > 0
+            and measured_completion_tokens >= output_token_limit
+        ):
             raise _ReportWriterOutputExhausted(
-                f"completion budget exhausted ({completion_tokens}/{output_token_limit})"
+                "completion budget exhausted "
+                f"({measured_completion_tokens}/{output_token_limit})"
             )
         return str((result.message or {}).get("content") or "").strip()
 
