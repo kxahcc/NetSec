@@ -62,6 +62,27 @@ class CompletionPolicy(DomainContractModel):
         )
 
 
+class ProofArchetypeContract(DomainContractModel):
+    """Evidence contract selected by effect, not vulnerability vocabulary."""
+
+    schema_version: Literal["netsec.proof_archetype/1"] = (
+        "netsec.proof_archetype/1"
+    )
+    effect_kind: str = "custom"
+    claim_class_hint: str = ""
+    required_evidence_kinds: tuple[str, ...] = Field(default_factory=tuple)
+    one_of_evidence_kinds: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_shape: str = "target-bound control and effect evidence"
+    candidate_tools: tuple[str, ...] = Field(default_factory=tuple)
+    methodology_skill_refs: tuple[str, ...] = Field(default_factory=tuple)
+    contract_origin: Literal[
+        "model_declared", "effect_default", "class_compatibility", "unresolved"
+    ] = "unresolved"
+    browser_execution_required: bool = False
+    verified_change_readback_rollback_required: bool = False
+    generic_http_is_fallback_only: bool = False
+
+
 class TargetActor(DomainContractModel):
     actor_id: str
     kind: Literal["anonymous", "identity", "service", "agent", "unknown"] = "unknown"
@@ -74,11 +95,27 @@ class TargetResource(DomainContractModel):
     resource_id: str
     locator: str
     kind: Literal[
-        "endpoint", "input", "file", "service", "session", "state_object", "unknown"
+        "endpoint",
+        "input",
+        "file",
+        "service",
+        "session",
+        "state_object",
+        "async_job",
+        "callback",
+        "dependency",
+        "cloud_resource",
+        "binary_module",
+        "data_store",
+        "identity_provider",
+        "unknown",
     ] = "unknown"
     method: str = ""
     dynamic: bool = True
     sensitive: bool = False
+    external_id: str = ""
+    label: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class TrustBoundary(DomainContractModel):
@@ -104,8 +141,25 @@ class TargetRelation(DomainContractModel):
         "shares_state",
         "authenticates",
         "authorizes",
+        "triggers",
+        "notifies",
+        "executes",
+        "reaches",
+        "owns",
+        "stores",
         "unknown",
     ] = "unknown"
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class TargetFlow(DomainContractModel):
+    flow_id: str
+    source_resource_id: str
+    sink_resource_id: str
+    kind: Literal[
+        "request", "response", "file", "data", "control", "event", "unknown"
+    ] = "unknown"
+    data_class: str = ""
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
 
 
@@ -117,24 +171,30 @@ class TargetGraph(DomainContractModel):
     resources: tuple[TargetResource, ...] = Field(default_factory=tuple)
     boundaries: tuple[TrustBoundary, ...] = Field(default_factory=tuple)
     relations: tuple[TargetRelation, ...] = Field(default_factory=tuple)
+    flows: tuple[TargetFlow, ...] = Field(default_factory=tuple)
 
     def summary(self, *, limit: int = 12) -> dict[str, Any]:
         """Return a compact projection, never the full graph dump."""
 
         bounded = max(0, limit)
         relation_kind_counts: dict[str, int] = {}
+        resource_kind_counts: dict[str, int] = {}
         for row in self.relations:
             relation_kind_counts[row.kind] = relation_kind_counts.get(row.kind, 0) + 1
+        for row in self.resources:
+            resource_kind_counts[row.kind] = resource_kind_counts.get(row.kind, 0) + 1
         return {
             "schema_version": self.schema_version,
             "actor_count": len(self.actors),
             "resource_count": len(self.resources),
             "boundary_count": len(self.boundaries),
             "relation_count": len(self.relations),
+            "flow_count": len(self.flows),
             "actor_ids": [row.actor_id for row in self.actors[:bounded]],
             "resource_ids": [row.resource_id for row in self.resources[:bounded]],
             "boundary_ids": [row.boundary_id for row in self.boundaries[:bounded]],
             "relation_kind_counts": dict(sorted(relation_kind_counts.items())),
+            "resource_kind_counts": dict(sorted(resource_kind_counts.items())),
         }
 
     def context_summary(self, *, limit: int = 2) -> dict[str, Any]:
@@ -146,6 +206,19 @@ class TargetGraph(DomainContractModel):
             projected.pop("actor_ids", None)
         if not projected["resource_count"]:
             projected.pop("resource_ids", None)
+        else:
+            bounded = max(0, limit)
+            prioritized = [
+                row.resource_id
+                for row in self.resources
+                if row.kind not in {"endpoint", "input"}
+            ]
+            prioritized.extend(
+                row.resource_id
+                for row in self.resources
+                if row.kind in {"endpoint", "input"}
+            )
+            projected["resource_ids"] = prioritized[:bounded]
         if not projected["boundary_count"]:
             projected.pop("boundary_count", None)
             projected.pop("boundary_ids", None)
@@ -153,6 +226,17 @@ class TargetGraph(DomainContractModel):
             projected.pop("relation_count", None)
         else:
             projected.pop("relation_kind_counts", None)
+        if not projected["flow_count"]:
+            projected.pop("flow_count", None)
+        non_web_resource_counts = {
+            kind: count
+            for kind, count in projected.get("resource_kind_counts", {}).items()
+            if kind not in {"endpoint", "input"}
+        }
+        if non_web_resource_counts:
+            projected["resource_kind_counts"] = non_web_resource_counts
+        else:
+            projected.pop("resource_kind_counts", None)
         return projected
 
 
@@ -188,6 +272,7 @@ def derive_target_graph(
     discovered_endpoints: Iterable[Mapping[str, Any]] = (),
     visited_endpoints: Iterable[Any] = (),
     input_points: Iterable[Mapping[str, Any]] = (),
+    evidence_facts: Iterable[Mapping[str, Any]] = (),
     target_state: Mapping[str, Any] | None = None,
 ) -> TargetGraph:
     """Derive the durable actor/resource/boundary graph from typed observations."""
@@ -270,6 +355,16 @@ def derive_target_graph(
         name = str(raw.get("name") or "").strip()
         if not endpoint:
             continue
+        resources.setdefault(
+            endpoint,
+            TargetResource(
+                resource_id=endpoint,
+                locator=endpoint,
+                kind="endpoint",
+                method=str(raw.get("method") or "GET").strip().upper(),
+                dynamic=True,
+            ),
+        )
         resource_id = f"{endpoint}#{str(raw.get('method') or 'GET').upper()}:{name or '*'}"
         resources[resource_id] = TargetResource(
             resource_id=resource_id,
@@ -277,6 +372,153 @@ def derive_target_graph(
             kind="input",
             method=str(raw.get("method") or "GET").strip().upper(),
             dynamic=True,
+        )
+
+    typed_resource_fields = {
+        "dependencies": "dependency",
+        "async_jobs": "async_job",
+        "callbacks": "callback",
+        "cloud_resources": "cloud_resource",
+        "binary_modules": "binary_module",
+        "data_stores": "data_store",
+        "identity_providers": "identity_provider",
+        "target_resources": "",
+    }
+    for field_name, kind in typed_resource_fields.items():
+        rows = target_state.get(field_name)
+        if not isinstance(rows, (list, tuple)):
+            continue
+        for index, raw in enumerate(rows):
+            if not isinstance(raw, Mapping):
+                if not str(raw or "").strip():
+                    continue
+                raw = {"id": str(raw)}
+            kind = str(kind or raw.get("kind") or "unknown").strip().lower()
+            if kind not in {
+                "file",
+                "service",
+                "session",
+                "state_object",
+                "async_job",
+                "callback",
+                "dependency",
+                "cloud_resource",
+                "binary_module",
+                "data_store",
+                "identity_provider",
+                "unknown",
+            }:
+                kind = "unknown"
+            external_id = str(
+                raw.get("resource_id")
+                or raw.get("id")
+                or raw.get("name")
+                or raw.get("locator")
+                or f"{kind}:{index}"
+            ).strip()
+            locator = str(
+                raw.get("locator")
+                or raw.get("url")
+                or raw.get("endpoint")
+                or raw.get("host")
+                or raw.get("name")
+                or external_id
+            ).strip()
+            resource_id = str(raw.get("resource_id") or f"{kind}:{external_id}")
+            resources[resource_id] = TargetResource(
+                resource_id=resource_id,
+                locator=locator,
+                kind=kind,
+                external_id=external_id,
+                label=str(raw.get("label") or raw.get("name") or ""),
+                dynamic=bool(raw.get("dynamic", True)),
+                sensitive=bool(raw.get("sensitive")),
+                metadata={
+                    str(key): value
+                    for key, value in raw.items()
+                    if str(key)
+                    not in {
+                        "resource_id",
+                        "id",
+                        "name",
+                        "locator",
+                        "url",
+                        "endpoint",
+                        "host",
+                        "label",
+                        "dynamic",
+                        "sensitive",
+                    }
+                    and isinstance(value, (str, int, float, bool))
+                },
+            )
+
+    service_findings = target_state.get("service_findings")
+    if isinstance(service_findings, (list, tuple)):
+        for index, raw in enumerate(service_findings):
+            if not isinstance(raw, Mapping):
+                continue
+            host = str(raw.get("host") or raw.get("ip") or "").strip()
+            port = raw.get("port")
+            service = str(raw.get("service") or raw.get("name") or "").strip()
+            external_id = str(
+                raw.get("service_id")
+                or ":".join(str(item) for item in (host, port, service) if item)
+                or f"service:{index}"
+            )
+            resource_id = str(raw.get("resource_id") or f"service:{external_id}")
+            resources[resource_id] = TargetResource(
+                resource_id=resource_id,
+                locator=str(raw.get("url") or (f"{host}:{port}" if port else host)),
+                kind="service",
+                external_id=external_id,
+                label=service or external_id,
+                dynamic=False,
+                metadata={
+                    str(key): value
+                    for key, value in raw.items()
+                    if str(key)
+                    not in {"resource_id", "host", "ip", "port", "url", "service", "name"}
+                    and isinstance(value, (str, int, float, bool))
+                },
+            )
+
+    for raw in evidence_facts:
+        if not isinstance(raw, Mapping):
+            continue
+        kind = str(raw.get("resource_kind") or raw.get("object_type") or "").strip().lower()
+        if kind not in {
+            "file",
+            "service",
+            "async_job",
+            "callback",
+            "dependency",
+            "cloud_resource",
+            "binary_module",
+            "data_store",
+            "identity_provider",
+        }:
+            continue
+        external_id = str(
+            raw.get("resource_id")
+            or raw.get("external_id")
+            or raw.get("fact_id")
+            or ""
+        ).strip()
+        if not external_id:
+            continue
+        resource_id = str(raw.get("resource_id") or f"{kind}:{external_id}")
+        resources[resource_id] = TargetResource(
+            resource_id=resource_id,
+            locator=str(raw.get("target") or raw.get("locator") or external_id),
+            kind=kind,
+            external_id=external_id,
+            label=str(raw.get("label") or ""),
+            dynamic=kind in {"async_job", "callback"},
+            metadata={
+                "fact_kind": str(raw.get("kind") or ""),
+                "summary": str(raw.get("summary") or "")[:240],
+            },
         )
 
     relations: list[TargetRelation] = []
@@ -304,6 +546,67 @@ def derive_target_graph(
                             kind="contains",
                         )
                     )
+            elif resource.kind not in {"endpoint", "input"}:
+                relations.append(
+                    TargetRelation(
+                        relation_id=f"relation:contains:{root}->{resource.resource_id}",
+                        source_id=root,
+                        target_id=resource.resource_id,
+                        kind="contains",
+                    )
+                )
+
+    raw_relations = target_state.get("target_relations")
+    if isinstance(raw_relations, (list, tuple)):
+        allowed_relation_kinds = {
+            "contains",
+            "invokes",
+            "reads",
+            "writes",
+            "depends_on",
+            "shares_state",
+            "authenticates",
+            "authorizes",
+            "triggers",
+            "notifies",
+            "executes",
+            "reaches",
+            "owns",
+            "stores",
+            "unknown",
+        }
+        for index, raw in enumerate(raw_relations):
+            if not isinstance(raw, Mapping):
+                continue
+            source_id = str(raw.get("source_id") or raw.get("source") or "").strip()
+            target_id = str(raw.get("target_id") or raw.get("target") or "").strip()
+            if not source_id or not target_id:
+                continue
+            for resource_id in (source_id, target_id):
+                resources.setdefault(
+                    resource_id,
+                    TargetResource(
+                        resource_id=resource_id,
+                        locator=resource_id,
+                        kind="unknown",
+                    ),
+                )
+            relation_kind = str(raw.get("kind") or "unknown").strip().lower()
+            if relation_kind not in allowed_relation_kinds:
+                relation_kind = "unknown"
+            relations.append(
+                TargetRelation(
+                    relation_id=str(raw.get("relation_id") or f"relation:{index}"),
+                    source_id=source_id,
+                    target_id=target_id,
+                    kind=relation_kind,
+                    evidence_refs=tuple(
+                        str(item)
+                        for item in raw.get("evidence_refs") or ()
+                        if str(item).strip()
+                    ),
+                )
+            )
 
     boundaries: list[TrustBoundary] = []
     authenticated = [row for row in actors.values() if row.authenticated]
@@ -329,11 +632,59 @@ def derive_target_graph(
                     kind="authenticates",
                 )
             )
+    flows: list[TargetFlow] = []
+    raw_flows = target_state.get("data_flows")
+    if isinstance(raw_flows, (list, tuple)):
+        for index, raw in enumerate(raw_flows):
+            if not isinstance(raw, Mapping):
+                continue
+            source_id = str(
+                raw.get("source_resource_id") or raw.get("source") or ""
+            ).strip()
+            sink_id = str(
+                raw.get("sink_resource_id") or raw.get("sink") or ""
+            ).strip()
+            if not source_id or not sink_id:
+                continue
+            flow_kind = str(raw.get("kind") or "data").strip().lower()
+            if flow_kind not in {
+                "request",
+                "response",
+                "file",
+                "data",
+                "control",
+                "event",
+            }:
+                flow_kind = "unknown"
+            for resource_id in (source_id, sink_id):
+                resources.setdefault(
+                    resource_id,
+                    TargetResource(
+                        resource_id=resource_id,
+                        locator=resource_id,
+                        kind="unknown",
+                    ),
+                )
+            flows.append(
+                TargetFlow(
+                    flow_id=str(raw.get("flow_id") or f"flow:{index}"),
+                    source_resource_id=source_id,
+                    sink_resource_id=sink_id,
+                    kind=flow_kind,
+                    data_class=str(raw.get("data_class") or ""),
+                    evidence_refs=tuple(
+                        str(item)
+                        for item in raw.get("evidence_refs") or ()
+                        if str(item).strip()
+                    ),
+                )
+            )
     return TargetGraph(
         actors=tuple(actors.values()),
         resources=tuple(resources.values()),
         boundaries=tuple(boundaries),
         relations=tuple(relations),
+        flows=tuple(flows),
     )
 
 
@@ -367,7 +718,9 @@ def effect_kind_for_claim(claim: Mapping[str, Any]) -> str:
 
 __all__ = [
     "CompletionPolicy",
+    "ProofArchetypeContract",
     "TargetActor",
+    "TargetFlow",
     "TargetGraph",
     "TargetRelation",
     "TargetResource",

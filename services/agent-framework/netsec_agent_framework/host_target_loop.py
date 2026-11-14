@@ -38,6 +38,7 @@ from .host_domain_contract import (
     derive_target_graph,
     effect_kind_for_claim,
 )
+from .host_preflight import HostPreflightError, build_host_preflight_report
 from .subject_identity import subject_key, subject_tokens
 from .sdk_message_window import message_token_count, trim_message_window
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
@@ -135,6 +136,7 @@ _MAX_DISCOVERED_ENDPOINTS = 2_048
 # One durable review receipt can be retained per observed input unit. A smaller
 # cap silently forgot earlier reviews and recreated false coverage debt.
 _MAX_APPLICABILITY_RECORDS = _MAX_INPUT_POINTS
+_MAX_TARGET_GRAPH_RECORDS = 512
 _MAX_TOOL_SHORTLIST = 32
 _MAX_LOADED_SKILLS = 4
 # Full procedure text remains addressable through the loaded skill path. The
@@ -648,6 +650,24 @@ class HostTargetLoopRunner:
         ]
         _synchronize_coverage_guidance(state)
         _bind_target_session_identity(state)
+        preflight = build_host_preflight_report(
+            state,
+            strict=bool(state.budget.get("preflight_strict", False)),
+        )
+        state.budget["preflight_at_start"] = preflight.model_dump(mode="json")
+        if not preflight.passed:
+            failure_codes = ",".join(
+                issue.code for issue in preflight.issues if issue.severity == "error"
+            )
+            state.terminal_status = "failed"
+            state.budget["failure_reason"] = (
+                "host_preflight_failed:" + (failure_codes or "unknown")
+            )
+            return HostTargetLoopResult(
+                status="failed",
+                state=state,
+                reason=state.budget["failure_reason"],
+            )
         state = _enforce_finished_state_consistency(state)
         terminal = self._terminal_result(state)
         if terminal is not None:
@@ -1804,6 +1824,15 @@ class HostTargetLoopRunner:
     def _finish_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         update = state.model_copy(deep=True)
         _synchronize_target_graph(update)
+        preflight = build_host_preflight_report(update)
+        update.budget["preflight"] = preflight.model_dump(mode="json")
+        if not preflight.passed:
+            failures = ", ".join(
+                issue.code for issue in preflight.issues if issue.severity == "error"
+            )
+            raise HostPreflightError(
+                f"host_finish_preflight_failed: {failures or 'unknown invariant failure'}"
+            )
         completion = settlement_reading(update)
         update.terminal_status = "finished"
         update.loop_condition = ""
@@ -3751,6 +3780,69 @@ def _record_typed_evidence_facts(
         evidence_refs = _string_values(
             result.get("evidence_refs") or result.get("evidence_ref")
         )
+        explicit_facts = result.get("typed_evidence_facts")
+        if not isinstance(explicit_facts, list):
+            explicit_facts = payload.get("typed_evidence_facts")
+        if isinstance(explicit_facts, list):
+            for raw_fact in explicit_facts[:24]:
+                if not isinstance(raw_fact, Mapping):
+                    continue
+                fact_kind = str(raw_fact.get("kind") or "").strip().lower()
+                fact_target = _canonical_endpoint(
+                    raw_fact.get("target") or raw_fact.get("endpoint") or target
+                )
+                fact_summary = _bounded_text(
+                    raw_fact.get("summary") or raw_fact.get("description") or "",
+                    limit=360,
+                )
+                fact_refs = _string_values(
+                    raw_fact.get("evidence_refs") or evidence_refs
+                )[:8]
+                if not fact_kind or not fact_target or not fact_summary or not fact_refs:
+                    continue
+                fact_id = str(raw_fact.get("fact_id") or "").strip()
+                if not fact_id:
+                    fact_id = hashlib.sha256(
+                        "|".join((fact_kind, fact_target, fact_refs[0])).encode(
+                            "utf-8"
+                        )
+                    ).hexdigest()[:20]
+                if fact_id in existing:
+                    continue
+                facts.append(
+                    {
+                        "fact_id": fact_id,
+                        "kind": fact_kind,
+                        "target": fact_target,
+                        "summary": fact_summary,
+                        "evidence_refs": fact_refs,
+                        "artifact_refs": (
+                            {
+                                str(name): str(uri)
+                                for name, uri in list(
+                                    raw_fact.get("artifact_refs") or {}
+                                ).items()
+                            }
+                            if isinstance(raw_fact.get("artifact_refs"), Mapping)
+                            else {}
+                        ),
+                        "turn_index": _non_negative_int(
+                            raw_fact.get("turn_index") or result.get("turn_index")
+                        ),
+                        **{
+                            key: str(raw_fact.get(key) or "").strip()[:240]
+                            for key in (
+                                "resource_kind",
+                                "resource_id",
+                                "external_id",
+                                "label",
+                                "data_class",
+                            )
+                            if str(raw_fact.get(key) or "").strip()
+                        },
+                    }
+                )
+                existing.add(fact_id)
         if not summary or not evidence_refs:
             continue
         dynamic_source_target = bool(target) and not _is_static_source_target(target)
@@ -3993,6 +4085,20 @@ def _record_typed_evidence_facts(
             ).hexdigest()[:20]
             if fact_id in existing:
                 continue
+            typed_resource = result.get("resource")
+            if not isinstance(typed_resource, Mapping):
+                typed_resource = payload.get("resource")
+            if not isinstance(typed_resource, Mapping):
+                typed_resource = {
+                    key: result.get(key) or payload.get(key)
+                    for key in (
+                        "resource_kind",
+                        "resource_id",
+                        "external_id",
+                        "label",
+                        "data_class",
+                    )
+                }
             facts.append(
                 {
                     "fact_id": fact_id,
@@ -4009,6 +4115,17 @@ def _record_typed_evidence_facts(
                         else {}
                     ),
                     "turn_index": _non_negative_int(result.get("turn_index")),
+                    **{
+                        key: str(value).strip()[:240]
+                        for key, value in (
+                            ("resource_kind", typed_resource.get("resource_kind") or typed_resource.get("kind")),
+                            ("resource_id", typed_resource.get("resource_id") or typed_resource.get("id")),
+                            ("external_id", typed_resource.get("external_id")),
+                            ("label", typed_resource.get("label") or typed_resource.get("name")),
+                            ("data_class", typed_resource.get("data_class")),
+                        )
+                        if str(value or "").strip()
+                    },
                 }
             )
             existing.add(fact_id)
@@ -4434,6 +4551,7 @@ def _missing_claim_lane_evidence(
     state: HostTargetLoopState,
     *,
     claim_class: str,
+    effect_kind: str = "",
     target: str,
     evidence_refs: Iterable[Any],
     claim_goal: str = "prove",
@@ -4446,6 +4564,7 @@ def _missing_claim_lane_evidence(
     contract = contract if isinstance(contract, Mapping) else {}
     lane = proof_lane_contract(
         class_name,
+        effect_kind=effect_kind or str(contract.get("effect_kind") or ""),
         required_evidence_kinds=_string_values(contract.get("required_evidence_kinds")),
         one_of_evidence_kinds=_string_values(
             contract.get("one_of_evidence_kinds")
@@ -5055,12 +5174,14 @@ def _contract_repair_correction(error: str) -> str:
         )
     if error.startswith("record_state"):
         return (
-            "record_state is a coverage-only settlement action. Include a bounded batch of "
+            "record_state is a typed-state settlement action. Include a bounded batch of "
             "applicability_records, surface_review_records, input_unit_updates, or "
-            "surface_endpoint_updates, and do not include tools, claims, hypotheses, or "
-            "obligation updates in that turn. Open obligations may remain open while these "
-            "coverage facts are recorded, but finish is still forbidden until every obligation "
-            "has an independent Judge terminal verdict."
+            "surface_endpoint_updates; for non-Web targets also use target_resource_updates, "
+            "target_relation_updates, or target_flow_updates with resource-kind, locator, "
+            "source and sink identities. Do not include tools, claims, hypotheses, or "
+            "obligation updates in a pure record_state turn. Open obligations may remain open "
+            "while these facts are recorded, but finish is still forbidden until every "
+            "obligation has an independent Judge terminal verdict."
         )
     if error.startswith("execute_tools requires at least one tool call"):
         return (
@@ -5466,6 +5587,11 @@ def _typed_evidence_fact_preview(
                 "target": target,
                 "summary": summary,
                 "evidence_refs": _string_values(fact.get("evidence_refs"))[:4],
+                **{
+                    key: str(fact.get(key) or "")
+                    for key in ("resource_kind", "resource_id", "external_id", "label", "data_class")
+                    if str(fact.get(key) or "").strip()
+                },
             }
         )
         if len(rows) >= limit:
@@ -6458,6 +6584,7 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                     state_reads=("target", "scope_snapshot_id"),
                     state_writes=(
                         "target_state",
+                        "target_graph",
                         "obligations",
                         "evidence_refs",
                         "memory",
@@ -6488,6 +6615,7 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                         "pending_tool_calls",
                         "pending_gate",
                         "claim_submissions",
+                        "target_graph",
                     ),
                 ),
                 AgentGraphNode(
@@ -6498,11 +6626,13 @@ def build_host_target_agent_loop_graph_spec() -> AgentGraphSpec:
                     netsec_service="netsec_control_plane.tool_gateway",
                     owns_tools=True,
                     owns_attack_tools=True,
-                    state_reads=("pending_tool_calls", "target_state"),
+                    state_reads=("pending_tool_calls", "target_state", "target_graph"),
                     state_writes=(
                         "recent_results",
                         "evidence_refs",
                         "evidence_index",
+                        "evidence_facts",
+                        "target_graph",
                     ),
                 ),
                 AgentGraphNode(
@@ -7217,6 +7347,160 @@ def _merge_discovered_endpoints(
     return added
 
 
+def _merge_target_resource_updates(
+    state: HostTargetLoopState,
+    rows: Iterable[Any],
+) -> int:
+    """Merge model/tool-observed non-endpoint resources into durable state."""
+
+    target_state = dict(state.target_state)
+    existing = {
+        str(row.get("resource_id") or ""): dict(row)
+        for row in target_state.get("target_resources") or ()
+        if isinstance(row, Mapping) and str(row.get("resource_id") or "").strip()
+    }
+    allowed_kinds = {
+        "file",
+        "service",
+        "session",
+        "state_object",
+        "async_job",
+        "callback",
+        "dependency",
+        "cloud_resource",
+        "binary_module",
+        "data_store",
+        "identity_provider",
+        "unknown",
+    }
+    added = 0
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        kind = str(raw.get("kind") or raw.get("resource_kind") or "").strip().lower()
+        if kind not in allowed_kinds:
+            raise ValueError(f"unsupported_target_resource_kind:{kind or 'missing'}")
+        external_id = str(
+            raw.get("external_id")
+            or raw.get("resource_id")
+            or raw.get("id")
+            or raw.get("locator")
+            or ""
+        ).strip()
+        locator = str(
+            raw.get("locator") or raw.get("url") or raw.get("target") or external_id
+        ).strip()
+        if not external_id or not locator:
+            raise ValueError("target_resource_requires_identity_and_locator")
+        resource_id = str(raw.get("resource_id") or f"{kind}:{external_id}").strip()
+        if resource_id not in existing:
+            added += 1
+        existing[resource_id] = {
+            **existing.get(resource_id, {}),
+            "resource_id": resource_id,
+            "external_id": external_id,
+            "kind": kind,
+            "locator": locator,
+            "label": _bounded_text(
+                raw.get("label") or raw.get("name") or "", limit=240
+            ),
+            "data_class": _bounded_text(raw.get("data_class") or "", limit=160),
+            "sensitive": bool(raw.get("sensitive")),
+            "dynamic": bool(raw.get("dynamic", kind in {"async_job", "callback"})),
+            "evidence_refs": _string_values(
+                raw.get("evidence_refs") or raw.get("evidence_ref")
+            )[:12],
+            "metadata": (
+                dict(raw.get("metadata"))
+                if isinstance(raw.get("metadata"), Mapping)
+                else {}
+            ),
+        }
+    target_state["target_resources"] = list(existing.values())[
+        -_MAX_TARGET_GRAPH_RECORDS:
+    ]
+    state.target_state = target_state
+    return added
+
+
+def _merge_target_relation_updates(
+    state: HostTargetLoopState,
+    rows: Iterable[Any],
+) -> int:
+    target_state = dict(state.target_state)
+    existing = {
+        str(row.get("relation_id") or ""): dict(row)
+        for row in target_state.get("target_relations") or ()
+        if isinstance(row, Mapping) and str(row.get("relation_id") or "").strip()
+    }
+    added = 0
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        source_id = str(raw.get("source_id") or raw.get("source") or "").strip()
+        target_id = str(raw.get("target_id") or raw.get("target") or "").strip()
+        if not source_id or not target_id:
+            raise ValueError("target_relation_requires_source_and_target")
+        relation_id = str(
+            raw.get("relation_id")
+            or f"relation:{source_id}:{target_id}:{raw.get('kind') or ''}"
+        ).strip()
+        if relation_id not in existing:
+            added += 1
+        existing[relation_id] = {
+            **existing.get(relation_id, {}),
+            "relation_id": relation_id,
+            "source_id": source_id,
+            "target_id": target_id,
+            "kind": str(raw.get("kind") or "unknown").strip().lower(),
+            "evidence_refs": _string_values(raw.get("evidence_refs"))[:12],
+        }
+    target_state["target_relations"] = list(existing.values())[
+        -_MAX_TARGET_GRAPH_RECORDS:
+    ]
+    state.target_state = target_state
+    return added
+
+
+def _merge_target_flow_updates(
+    state: HostTargetLoopState,
+    rows: Iterable[Any],
+) -> int:
+    target_state = dict(state.target_state)
+    existing = {
+        str(row.get("flow_id") or ""): dict(row)
+        for row in target_state.get("data_flows") or ()
+        if isinstance(row, Mapping) and str(row.get("flow_id") or "").strip()
+    }
+    added = 0
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        source_id = str(
+            raw.get("source_resource_id") or raw.get("source") or ""
+        ).strip()
+        sink_id = str(raw.get("sink_resource_id") or raw.get("sink") or "").strip()
+        if not source_id or not sink_id:
+            raise ValueError("target_flow_requires_source_and_sink")
+        flow_id = str(raw.get("flow_id") or f"flow:{source_id}:{sink_id}").strip()
+        if flow_id not in existing:
+            added += 1
+        existing[flow_id] = {
+            **existing.get(flow_id, {}),
+            "flow_id": flow_id,
+            "source_resource_id": source_id,
+            "sink_resource_id": sink_id,
+            "kind": str(raw.get("kind") or "data").strip().lower(),
+            "data_class": _bounded_text(raw.get("data_class") or "", limit=160),
+            "evidence_refs": _string_values(raw.get("evidence_refs"))[:12],
+        }
+    target_state["data_flows"] = list(existing.values())[
+        -_MAX_TARGET_GRAPH_RECORDS:
+    ]
+    state.target_state = target_state
+    return added
+
+
 def _coverage_ledger_signature(state: HostTargetLoopState) -> str:
     """Stable fingerprint for record_state progress, not volatile reasoning."""
 
@@ -7226,6 +7510,9 @@ def _coverage_ledger_signature(state: HostTargetLoopState) -> str:
             "discovered_endpoints": state.discovered_endpoints,
             "surface_review_records": state.surface_review_records,
             "applicability_records": state.applicability_records,
+            "target_resources": state.target_state.get("target_resources") or (),
+            "target_relations": state.target_state.get("target_relations") or (),
+            "data_flows": state.target_state.get("data_flows") or (),
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -7578,7 +7865,11 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
                 "unit": dict(unit),
                 "basis": row.get("basis") or "",
                 "why": row.get("why") or "",
-                "proof_lane": proof_lane_contract(class_name),
+                "effect_kind": str(row.get("effect_kind") or "custom"),
+                "proof_lane": proof_lane_contract(
+                    class_name,
+                    effect_kind=str(row.get("effect_kind") or ""),
+                ),
             }
         )
         if len(candidates) >= 6:
@@ -8597,9 +8888,10 @@ def coverage_resolution_reading(
                     "evidence_shape": (
                         tuple(debt.metadata.get("evidence_shapes") or ())[0]
                         if debt.metadata.get("evidence_shapes")
-                        else proof_lane_contract(debt.mechanism_class).get(
-                            "evidence_shape", ""
-                        )
+                        else proof_lane_contract(
+                            debt.mechanism_class,
+                            effect_kind=debt.effect_kind,
+                        ).get("evidence_shape", "")
                     ),
                     "why": "; ".join(debt.metadata.get("observed_basis") or ()),
                 }
@@ -8695,6 +8987,7 @@ def _synchronize_target_graph(state: HostTargetLoopState) -> None:
         discovered_endpoints=state.discovered_endpoints,
         visited_endpoints=state.visited_endpoints,
         input_points=state.input_points,
+        evidence_facts=state.evidence_facts,
         target_state=state.target_state,
     )
 
@@ -9275,6 +9568,9 @@ def validate_agent_decision_turn(
         "source_usage",
         "input_unit_updates",
         "surface_endpoint_updates",
+        "target_resource_updates",
+        "target_relation_updates",
+        "target_flow_updates",
         "surface_review_records",
         "applicability_records",
     )
@@ -9311,6 +9607,9 @@ def validate_agent_decision_turn(
                 "applicability_records",
                 "input_unit_updates",
                 "surface_endpoint_updates",
+                "target_resource_updates",
+                "target_relation_updates",
+                "target_flow_updates",
             )
         ):
             decision = "record_state"
@@ -9417,6 +9716,9 @@ def validate_agent_decision_turn(
     source_usage_updates = list(turn.get("source_usage") or ())
     input_unit_updates = list(turn.get("input_unit_updates") or ())
     surface_endpoint_updates = list(turn.get("surface_endpoint_updates") or ())
+    target_resource_updates = list(turn.get("target_resource_updates") or ())
+    target_relation_updates = list(turn.get("target_relation_updates") or ())
+    target_flow_updates = list(turn.get("target_flow_updates") or ())
     surface_review_updates = list(turn.get("surface_review_records") or ())
     if decision == "record_state" and any(
         _non_negative_int(turn.get(key)) > 0
@@ -9425,6 +9727,9 @@ def validate_agent_decision_turn(
             "surface_review_update_count",
             "input_unit_update_count",
             "surface_endpoint_update_count",
+            "target_resource_update_count",
+            "target_relation_update_count",
+            "target_flow_update_count",
         )
     ) and not any(
         isinstance(turn.get(key), list) and bool(turn.get(key))
@@ -9433,6 +9738,9 @@ def validate_agent_decision_turn(
             "surface_review_records",
             "input_unit_updates",
             "surface_endpoint_updates",
+            "target_resource_updates",
+            "target_relation_updates",
+            "target_flow_updates",
         )
     ):
         raise ValueError("record_state_summary_without_records")
@@ -9476,6 +9784,9 @@ def validate_agent_decision_turn(
             or surface_review_updates
             or input_unit_updates
             or surface_endpoint_updates
+                or target_resource_updates
+                or target_relation_updates
+                or target_flow_updates
         )
         memory_text = " ".join(
             str(
@@ -9521,6 +9832,9 @@ def validate_agent_decision_turn(
                 memory_updates,
                 input_unit_updates,
                 surface_endpoint_updates,
+                    target_resource_updates,
+                    target_relation_updates,
+                    target_flow_updates,
                 surface_review_updates,
                 turn.get("applicability_records"),
             )
@@ -9958,6 +10272,9 @@ def validate_agent_decision_turn(
     # parser cannot see.  Both producers land in the same durable set.
     _merge_input_points(update, input_unit_updates, target=update.target)
     _merge_discovered_endpoints(update, surface_endpoint_updates, target=update.target)
+    _merge_target_resource_updates(update, target_resource_updates)
+    _merge_target_relation_updates(update, target_relation_updates)
+    _merge_target_flow_updates(update, target_flow_updates)
     if surface_review_updates:
         reviews = {
             (
@@ -10055,6 +10372,9 @@ def validate_agent_decision_turn(
             has_other_typed_coverage = bool(
                 input_unit_updates
                 or surface_endpoint_updates
+                or target_resource_updates
+                or target_relation_updates
+                or target_flow_updates
                 or raw_applicability_for_gate
                 or hypothesis_updates
             )
@@ -10623,6 +10943,11 @@ def validate_agent_decision_turn(
                     or claim.get("class")
                     or ""
                 ),
+                effect_kind=str(
+                    obligation.get("effect_kind")
+                    or claim.get("effect_kind")
+                    or ""
+                ),
                 target=str(obligation.get("target") or claim.get("target") or ""),
                 evidence_refs=_string_values(
                     claim.get("evidence_refs") or claim.get("evidence_ref")
@@ -10957,6 +11282,9 @@ def validate_agent_decision_turn(
         "surface_review_update_count": len(surface_review_updates),
         "input_unit_update_count": len(input_unit_updates),
         "surface_endpoint_update_count": len(surface_endpoint_updates),
+        "target_resource_update_count": len(target_resource_updates),
+        "target_relation_update_count": len(target_relation_updates),
+        "target_flow_update_count": len(target_flow_updates),
         "applicability_record_total": len(update.applicability_records),
         "surface_review_record_total": len(update.surface_review_records),
         "input_point_total": len(update.input_points),

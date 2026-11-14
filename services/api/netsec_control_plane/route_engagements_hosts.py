@@ -34,6 +34,7 @@ from netsec_agent_framework.host_target_loop import (
     reconcile_host_terminal_outcome,
     settlement_reading,
 )
+from netsec_agent_framework.host_preflight import build_host_preflight_report
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
 from .host_report_snapshot import build_host_report_snapshot
 from .recovery import build_host_run_recovery_response
@@ -266,6 +267,10 @@ def register_engagement_host_routes(
         state = state.model_copy(deep=True)
         _synchronize_coverage_guidance(state)
         state_payload = state.model_dump(mode="json")
+        state_payload["preflight"] = build_host_preflight_report(
+            state,
+            strict=bool(state.budget.get("preflight_strict", False)),
+        ).model_dump(mode="json")
         canonical_ledger = build_canonical_domain_ledger(state)
         state_payload["domain_ledger"] = canonical_ledger.model_dump(mode="json")
         report_snapshot = build_host_report_snapshot(state, canonical_ledger)
@@ -288,6 +293,7 @@ def register_engagement_host_routes(
                     "loop_condition",
                     "terminal_status",
                     "budget",
+                    "preflight",
                     "model_usage",
                     "pending_gate",
                     "coverage_gaps",

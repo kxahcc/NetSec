@@ -408,6 +408,7 @@ def build_initial_host_target_state(
             "max_tool_calls": 256,
             "max_turns": 32,
             "scope": "host_target_session",
+            "preflight_strict": True,
         },
     )
 

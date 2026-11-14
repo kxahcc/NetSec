@@ -15,6 +15,8 @@ from urllib.parse import unquote, urlparse
 from netsec_v2_contracts.class_names import canonical_class_name
 from netsec_v2_contracts.input_semantics import context_only_input_reason
 
+from .host_domain_contract import ProofArchetypeContract, effect_kind_for_claim
+
 
 _TEXT_XSS_NAMES = frozenset(
     {
@@ -202,6 +204,117 @@ _CANDIDATE_TOOLS = {
     "access_control": ("curl_http_probe", "http_replay_workflow", "browser_verify"),
     "session_fixation": ("browser_session_create", "browser_verify", "curl_http_probe"),
     "weak_session": ("browser_verify", "curl_http_probe", "http_replay_workflow"),
+}
+
+# Effect-level contracts remain useful when the target exposes a mechanism that
+# is not in the class compatibility vocabulary. They describe the minimum
+# observable effect, not a preferred vulnerability name or a fixed payload.
+_EFFECT_PROOF_CONTRACTS: dict[str, dict[str, Any]] = {
+    "data_access": {
+        "one_of": (
+            "file_readback",
+            "content_readback",
+            "sql_injection_signal",
+            "sql_error_signal",
+            "http_differential",
+        ),
+        "shape": "a target-bound data readback or control/payload access difference",
+        "tools": ("http_replay_workflow", "curl_http_probe", "resource_read"),
+        "skills": ("wstg-injection",),
+    },
+    "execution": {
+        "one_of": (
+            "command_output",
+            "process_effect",
+            "callback_received",
+            "http_differential",
+        ),
+        "shape": "control versus payload with target-side execution evidence",
+        "tools": (
+            "http_intruder",
+            "http_replay_workflow",
+            "curl_http_probe",
+            "webshell_probe",
+            "kali_bash_exec",
+        ),
+        "skills": ("wstg-injection",),
+    },
+    "client_execution": {
+        "all": ("browser_execution",),
+        "shape": "control/payload differential plus browser execution at a client sink",
+        "tools": ("browser_verify", "browser_session_observe", "dalfox_xss_scan"),
+        "skills": ("wstg-injection", "wstg-inpv-01", "wstg-inpv-02"),
+    },
+    "state_change": {
+        "one_of": (
+            "csrf_state_change",
+            "state_change_readback",
+            "upload_readback",
+        ),
+        "shape": "authorized control, target-side state change, independent readback and restoration where applicable",
+        "tools": ("http_state_change_workflow", "curl_http_probe"),
+        "skills": ("wstg-sess-05", "wstg-busl-09"),
+    },
+    "authentication": {
+        "one_of": (
+            "credential_accepted",
+            "authenticated_session",
+            "session_fixation_signal",
+        ),
+        "shape": "a credential or session claim is accepted by the target with a concrete before/after identity effect",
+        "tools": ("web_login_form", "browser_session_create", "http_intruder"),
+        "skills": ("wstg-athn-05", "wstg-sess-02"),
+    },
+    "authorization": {
+        "one_of": (
+            "cross_identity_access",
+            "unauthorized_resource_access",
+            "http_differential",
+        ),
+        "shape": "second-identity or unauthenticated resource-access differential",
+        "tools": ("http_replay_workflow", "curl_http_probe", "browser_verify"),
+        "skills": ("wstg-authz-01",),
+    },
+    "disclosure": {
+        "one_of": ("content_readback", "file_readback", "http_differential"),
+        "shape": "target-bound sensitive content with independent readback",
+        "tools": ("curl_http_probe", "resource_read"),
+        "skills": ("wstg-info-05",),
+    },
+    "redirection": {
+        "one_of": ("redirect_observation", "http_differential"),
+        "shape": "control destination versus attacker-chosen destination behavior",
+        "tools": ("curl_http_probe", "browser_verify"),
+        "skills": (),
+    },
+    "server_side_request": {
+        "one_of": ("callback_received", "out_of_band_http", "http_differential"),
+        "shape": "server-side request to an independently observed destination",
+        "tools": ("canary_http_callback", "curl_http_probe", "browser_verify"),
+        "skills": ("wstg-injection",),
+    },
+    "dependency_compromise": {
+        "one_of": (
+            "dependency_effect",
+            "version_to_vulnerability",
+            "callback_received",
+        ),
+        "shape": "dependency identity bound to a demonstrated downstream effect",
+        "tools": ("dependency_probe", "version_correlate", "http_replay_workflow"),
+        "skills": (),
+    },
+    "race_condition": {
+        "one_of": ("race_observation", "state_change_readback", "http_differential"),
+        "shape": "ordered/concurrent control evidence with a reproducible state effect",
+        "tools": ("http_replay_workflow", "http_intruder"),
+        "skills": (),
+    },
+    "parser_confusion": {
+        "one_of": ("parser_differential", "file_readback", "content_readback"),
+        "shape": "parser-specific representation difference with independent readback",
+        "tools": ("http_replay_workflow", "resource_read"),
+        "skills": (),
+    },
 }
 
 
@@ -423,19 +536,24 @@ def infer_mechanism_requirements(
 def proof_lane_contract(
     claim_class: str,
     *,
+    effect_kind: str = "",
     required_evidence_kinds: Iterable[Any] = (),
     one_of_evidence_kinds: Iterable[Any] = (),
     evidence_shape: str = "",
 ) -> dict[str, Any]:
-    """Return capability hints and a class-neutral evidence contract.
+    """Return capability hints and an effect-first evidence contract.
 
     The JSON field names are retained for compatibility with existing callers,
-    but ``required_evidence_kinds`` is the executable contract. A model can
-    declare those effect kinds for an unknown mechanism; the platform does not
-    need to add another vulnerability class to its vocabulary.
+    while effect selection is authoritative. A model may declare its own
+    evidence kinds; otherwise the effect archetype supplies the minimum proof
+    shape. Class defaults remain only as compatibility hints for legacy states
+    that predate an explicit effect.
     """
 
     class_name = canonical_class_name(claim_class)
+    normalized_effect = str(effect_kind or "").strip().lower()
+    if not normalized_effect:
+        normalized_effect = effect_kind_for_claim({"claim_class": class_name})
     explicit_all = tuple(
         dict.fromkeys(
             str(item).strip() for item in required_evidence_kinds if str(item).strip()
@@ -446,34 +564,74 @@ def proof_lane_contract(
             str(item).strip() for item in one_of_evidence_kinds if str(item).strip()
         )
     )
-    required = explicit_all or _REQUIRED_EVIDENCE_KINDS.get(class_name, ())
-    any_required = explicit_any or _ONE_OF_EVIDENCE_KINDS.get(class_name, ())
+    effect_contract = _EFFECT_PROOF_CONTRACTS.get(normalized_effect, {})
+    effect_required = tuple(effect_contract.get("all") or ())
+    effect_any_required = tuple(effect_contract.get("one_of") or ())
+    class_required = _REQUIRED_EVIDENCE_KINDS.get(class_name, ())
+    class_any_required = _ONE_OF_EVIDENCE_KINDS.get(class_name, ())
+    if explicit_all or explicit_any:
+        # A model can add stricter evidence requirements, but it cannot remove
+        # the minimum invariant of a recognized effect archetype.
+        required = tuple(dict.fromkeys((*effect_required, *explicit_all)))
+        any_required = effect_any_required or explicit_any
+        contract_origin = "model_declared"
+    elif effect_contract:
+        required = effect_required
+        any_required = effect_any_required
+        contract_origin = "effect_default"
+    elif class_required or class_any_required:
+        required = class_required
+        any_required = class_any_required
+        contract_origin = "class_compatibility"
+    else:
+        required = ()
+        any_required = ()
+        contract_origin = "unresolved"
+    candidate_tools = tuple(
+        dict.fromkeys(
+            (
+                *_CANDIDATE_TOOLS.get(class_name, ()),
+                *(effect_contract.get("tools") or ()),
+            )
+        )
+    )
     browser_required = (
         "browser_execution" in required
         or "browser_execution" in any_required
-        or class_name == "xss"
+        or (not effect_contract and class_name == "xss")
     )
     transaction_required = (
         "csrf_state_change" in required
         or class_name in {"file_upload", "csrf"}
     )
-    return {
-        "class": class_name,
-        "candidate_tools": list(_CANDIDATE_TOOLS.get(class_name, ())),
-        "evidence_shape": (
+    methodology_skills = tuple(
+        dict.fromkeys(
+            (
+                *(effect_contract.get("skills") or ()),
+                *_METHODOLOGY_SKILL_REFS.get(class_name, ()),
+            )
+        )
+    )
+    contract = ProofArchetypeContract(
+        effect_kind=normalized_effect,
+        claim_class_hint=class_name,
+        required_evidence_kinds=required,
+        one_of_evidence_kinds=any_required,
+        evidence_shape=(
             evidence_shape.strip()
             or _EVIDENCE_SHAPES.get(
                 class_name,
-                "target-bound control and effect evidence",
+                str(effect_contract.get("shape") or "")
+                or "target-bound control and effect evidence",
             )
         ),
-        "required_evidence_kinds": list(required),
-        "one_of_evidence_kinds": list(any_required),
-        "contract_origin": (
-            "model_declared" if explicit_all or explicit_any else "class_default"
-        ),
-        "browser_execution_required": browser_required,
-        "verified_change_readback_rollback_required": transaction_required,
-        "generic_http_is_fallback_only": bool(_CANDIDATE_TOOLS.get(class_name)),
-        "methodology_skill_refs": list(_METHODOLOGY_SKILL_REFS.get(class_name, ())),
-    }
+        candidate_tools=candidate_tools,
+        methodology_skill_refs=methodology_skills,
+        contract_origin=contract_origin,
+        browser_execution_required=browser_required,
+        verified_change_readback_rollback_required=transaction_required,
+        generic_http_is_fallback_only=bool(candidate_tools),
+    )
+    payload = contract.model_dump(mode="json")
+    payload["class"] = class_name
+    return payload

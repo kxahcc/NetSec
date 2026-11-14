@@ -70,7 +70,7 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
                             "A caller can select another tenant's cached feed by "
                             "combining X-Tenant and X-Cache-Scope."
                         ),
-                        "claim_class": "tenant_cache_scope_confusion",
+                        "effect_kind": "data_access",
                         "target": f"{base_url}/api/feed",
                         "method": "GET",
                         "parameter": "X-Tenant",
@@ -131,8 +131,7 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
                 if "CACHE_SCOPE_CONFUSION_MARKER_7A" in body
                 else "ev_holdout_baseline"
             )
-            results.append(
-                {
+            result = {
                     "call_id": call.get("call_id") or "",
                     "tool_id": call.get("tool_id") or "",
                     "status": "success",
@@ -148,7 +147,22 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
                         }
                     ],
                 }
-            )
+            if evidence_id == "ev_holdout_tenant_cache":
+                result["typed_evidence_facts"] = [
+                    {
+                        "kind": "http_differential",
+                        "target": f"{base_url}/api/feed",
+                        "summary": (
+                            "The combined tenant/cache headers returned a blue "
+                            "tenant marker absent from the baseline response."
+                        ),
+                        "evidence_refs": [evidence_id],
+                        "resource_kind": "data_store",
+                        "resource_id": "tenant-feed-cache",
+                        "label": "tenant feed cache",
+                    }
+                ]
+            results.append(result)
         return tuple(results)
 
     def verify_claims(claims: list[dict], _state: HostTargetLoopState) -> tuple[dict, ...]:
@@ -188,11 +202,16 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
     ]
     assert result.status == "finished"
     assert obligation["status"] == "accepted"
-    assert obligation["claim_class"] == "tenant_cache_scope_confusion"
-    assert obligation["effect_kind"] == "custom"
+    assert obligation["claim_class"] == "custom_data_access"
+    assert obligation["effect_kind"] == "data_access"
     assert obligation["evidence_refs"] == ["ev_holdout_tenant_cache"]
     assert "ev_holdout_tenant_cache" in result.state.evidence_refs
     assert any(
         resource.locator == f"{base_url}/api/feed"
         for resource in result.state.target_graph.resources
     ), [resource.locator for resource in result.state.target_graph.resources]
+    assert any(
+        resource.kind == "data_store"
+        and resource.external_id == "tenant-feed-cache"
+        for resource in result.state.target_graph.resources
+    )

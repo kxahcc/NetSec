@@ -587,7 +587,10 @@ def _proof_frontier_rows(
         claim_class = canonical_class_name(group.get("class"))
         if not endpoint or not claim_class:
             continue
-        contract = proof_lane_contract(claim_class)
+        contract = proof_lane_contract(
+            claim_class,
+            effect_kind=str(group.get("effect_kind") or ""),
+        )
         required = set(_string_values(contract.get("required_evidence_kinds")))
         one_of = set(_string_values(contract.get("one_of_evidence_kinds")))
         observed = facts_by_target.get(_canonical_endpoint(endpoint).casefold(), set())
@@ -1062,7 +1065,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                 "debt_id": debt.debt_id,
                 "kind": debt.kind,
                 "target": debt.target,
-                "class": debt.mechanism_class,
+                **(
+                    {"class": debt.mechanism_class}
+                    if debt.mechanism_class
+                    else {}
+                ),
+                **(
+                    {"effect_kind": debt.effect_kind}
+                    if debt.kind in {"mechanism", "proof", "evidence_triage"}
+                    else {}
+                ),
                 "reason": debt.reason,
             }
             for debt in domain_ledger.coverage_debt[: limits["coverage"]]
@@ -1139,6 +1151,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             "mutation": "Use http_state_change_workflow; credential changes require asserted baseline + identical readback after rollback.",
             "negative": "Close mechanism debt only with applicability_records.narrowed=[class], evidence basis and reason.",
             "test_artifact": "Payload/control paths are not target endpoints; disposition them, do not create endpoint debt.",
+            "target_graph": "record_state: target_resource_updates, target_relation_updates, target_flow_updates.",
         },
         "subagents": _bounded_json_value(
             list(state.subagents.values())[:limits["subagents"]]
@@ -2180,6 +2193,47 @@ def _compact_capability(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _live_class_effects(state: HostTargetLoopState) -> dict[str, str]:
+    """Return live mechanism classes with their effect-first identity."""
+
+    terminal = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+    rows: list[Mapping[str, Any]] = [
+        row
+        for row in unresolved_coverage_requirements(state)
+        if isinstance(row, Mapping)
+    ]
+    rows.extend(
+        row
+        for row in state.obligations.values()
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").lower() not in terminal
+    )
+    rows.extend(
+        row
+        for row in state.hypotheses
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").lower() not in terminal
+    )
+    effects: dict[str, str] = {}
+    for row in rows:
+        class_name = canonical_class_name(
+            row.get("class")
+            or row.get("claim_class")
+            or row.get("category")
+        )
+        if not class_name:
+            continue
+        effect_kind = effect_kind_for_claim(
+            {
+                **dict(row),
+                "claim_class": class_name,
+            }
+        )
+        if effects.get(class_name) in {None, "", "custom"}:
+            effects[class_name] = effect_kind
+    return effects
+
+
 def _frontier_capability_rows(
     state: HostTargetLoopState,
     *,
@@ -2198,32 +2252,14 @@ def _frontier_capability_rows(
         for row in state.tool_shortlist
         if isinstance(row, Mapping) and str(row.get("tool_id") or "")
     }
-    live_classes = {
-        canonical_class_name(row.get("class"))
-        for row in unresolved_coverage_requirements(state)
-        if isinstance(row, Mapping) and str(row.get("class") or "").strip()
-    }
-    live_classes.update(
-        canonical_class_name(
-            row.get("claim_class") or row.get("class") or row.get("category")
-        )
-        for row in state.obligations.values()
-        if isinstance(row, Mapping)
-        and str(row.get("status") or "").lower()
-        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
-        and str(row.get("claim_class") or row.get("class") or "").strip()
-    )
-    live_classes.update(
-        canonical_class_name(row.get("claim_class") or row.get("class"))
-        for row in state.hypotheses
-        if isinstance(row, Mapping)
-        and str(row.get("status") or "").lower()
-        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
-        and str(row.get("claim_class") or row.get("class") or "").strip()
-    )
+    live_effects = _live_class_effects(state)
     rows: list[dict[str, Any]] = []
-    for class_name in sorted(live_classes):
-        contract = proof_lane_contract(class_name)
+    for class_name in sorted(live_effects):
+        effect_kind = live_effects[class_name]
+        contract = proof_lane_contract(
+            class_name,
+            effect_kind=effect_kind,
+        )
         candidates = [
             str(tool_id)
             for tool_id in contract.get("candidate_tools") or ()
@@ -2234,6 +2270,7 @@ def _frontier_capability_rows(
         rows.append(
             {
                 "class": class_name,
+                "effect_kind": effect_kind,
                 "tool_ids": candidates[:4],
                 "skill_refs": list(contract.get("methodology_skill_refs") or ())[:3],
                 "evidence_shape": str(contract.get("evidence_shape") or "")[:180],
@@ -2252,24 +2289,13 @@ def _ranked_capability_rows(
 ) -> list[dict[str, Any]]:
     """Rank shortlisted tools by the live proof frontier, then recency."""
 
-    live_classes = {
-        canonical_class_name(row.get("class"))
-        for row in unresolved_coverage_requirements(state)
-        if isinstance(row, Mapping) and str(row.get("class") or "").strip()
-    }
-    live_classes.update(
-        canonical_class_name(
-            row.get("claim_class") or row.get("class") or row.get("category")
-        )
-        for row in state.obligations.values()
-        if isinstance(row, Mapping)
-        and str(row.get("status") or "").lower()
-        not in {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
-        and str(row.get("claim_class") or row.get("class") or "").strip()
-    )
+    live_effects = _live_class_effects(state)
     classes_by_tool: dict[str, set[str]] = {}
-    for class_name in live_classes:
-        for tool_id in proof_lane_contract(class_name).get("candidate_tools") or ():
+    for class_name, effect_kind in live_effects.items():
+        for tool_id in proof_lane_contract(
+            class_name,
+            effect_kind=effect_kind,
+        ).get("candidate_tools") or ():
             classes_by_tool.setdefault(str(tool_id), set()).add(class_name)
     ranked: list[dict[str, Any]] = []
     for raw in state.tool_shortlist:

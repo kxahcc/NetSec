@@ -86,6 +86,7 @@ def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None
 
     assert state.target == "http://target.test/login.php"
     assert state.risk_mode == "open_mode"
+    assert state.budget["preflight_strict"] is True
     assert len(state.obligations) == 1
     obligation = next(iter(state.obligations.values()))
     assert obligation["claim_class"] == "target_review"

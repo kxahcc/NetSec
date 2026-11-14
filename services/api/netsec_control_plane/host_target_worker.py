@@ -181,6 +181,9 @@ _HOST_TARGET_PROVIDER_STATE_FIELDS = frozenset(
         "surface_review_records",
         "input_unit_updates",
         "surface_endpoint_updates",
+        "target_resource_updates",
+        "target_relation_updates",
+        "target_flow_updates",
         "hypothesis_updates",
     }
 )

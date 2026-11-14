@@ -2227,7 +2227,15 @@ def test_claim_without_id_binds_to_the_single_ready_obligation() -> None:
                 "status": "ready_for_claim",
                 "evidence_refs": ["ev-auth"],
             }
-        }
+        },
+        evidence_facts=[
+            {
+                "kind": "credential_accepted",
+                "target": "http://target.test/login",
+                "summary": "The login form established an authenticated session.",
+                "evidence_refs": ["ev-auth"],
+            }
+        ],
     )
 
     updated, condition = validate_agent_decision_turn(
@@ -9211,4 +9219,122 @@ def test_proof_loop_injects_periodic_claim_checkpoint() -> None:
     assert any(
         "proof_claim_checkpoint" in str(message.get("content") or "")
         for message in model_states[8].transcript
+    )
+
+
+def test_typed_tool_resource_metadata_reaches_the_durable_evidence_fact() -> None:
+    state = _state()
+    result = {
+        "tool_id": "async_job_probe",
+        "status": "completed",
+        "summary": "HTTP/1.1 202 Accepted for background job",
+        "evidence_refs": ["ev-job"],
+        "request_arguments": {"url": "http://target.test/jobs/reindex"},
+        "payload": {},
+        "resource": {
+            "resource_kind": "async_job",
+            "resource_id": "job-reindex",
+            "label": "tenant reindex",
+            "data_class": "tenant_record",
+        },
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+
+    fact = next(row for row in state.evidence_facts if row.get("evidence_refs") == ["ev-job"])
+    assert fact["resource_kind"] == "async_job"
+    assert fact["resource_id"] == "job-reindex"
+    assert fact["label"] == "tenant reindex"
+    assert fact["data_class"] == "tenant_record"
+
+
+def test_tool_can_emit_a_cross_domain_effect_fact_without_regex_guessing() -> None:
+    state = _state()
+    result = {
+        "tool_id": "dependency_analyzer",
+        "status": "completed",
+        "summary": "dependency analysis completed",
+        "evidence_refs": ["ev-dependency"],
+        "request_arguments": {"target": "http://target.test/updates"},
+        "typed_evidence_facts": [
+            {
+                "kind": "dependency_effect",
+                "target": "http://target.test/updates",
+                "summary": "A trusted update path can execute code supplied by a dependency.",
+                "evidence_refs": ["ev-dependency"],
+                "resource_kind": "dependency",
+                "resource_id": "pkg:update-lib@1.2.3",
+                "label": "update-lib",
+            }
+        ],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+
+    fact = next(
+        row for row in state.evidence_facts if row["kind"] == "dependency_effect"
+    )
+    assert fact["resource_kind"] == "dependency"
+    assert fact["resource_id"] == "pkg:update-lib@1.2.3"
+
+
+def test_model_can_record_non_web_resources_relations_and_data_flows() -> None:
+    state = _state(obligations={})
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "target_resource_updates": [
+                {
+                    "kind": "async_job",
+                    "resource_id": "job-report-export",
+                    "locator": "http://target.test/jobs/export",
+                    "label": "report export",
+                    "data_class": "tenant_report",
+                    "evidence_refs": ["ev-job"],
+                },
+                {
+                    "kind": "data_store",
+                    "resource_id": "tenant-db",
+                    "locator": "postgres://tenant-db",
+                    "label": "tenant database",
+                },
+            ],
+            "target_relation_updates": [
+                {
+                    "source_id": "job-report-export",
+                    "target_id": "tenant-db",
+                    "kind": "reads",
+                    "evidence_refs": ["ev-job"],
+                }
+            ],
+            "target_flow_updates": [
+                {
+                    "source_resource_id": "job-report-export",
+                    "sink_resource_id": "tenant-db",
+                    "kind": "data",
+                    "data_class": "tenant_report",
+                    "evidence_refs": ["ev-job"],
+                }
+            ],
+        },
+    )
+    _synchronize_coverage_guidance(updated)
+
+    assert condition == ""
+    assert any(
+        row.resource_id == "job-report-export"
+        for row in updated.target_graph.resources
+    )
+    assert any(
+        row.source_id == "job-report-export"
+        and row.target_id == "tenant-db"
+        and row.kind == "reads"
+        for row in updated.target_graph.relations
+    )
+    assert any(
+        row.source_resource_id == "job-report-export"
+        and row.sink_resource_id == "tenant-db"
+        for row in updated.target_graph.flows
     )

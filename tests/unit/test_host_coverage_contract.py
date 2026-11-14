@@ -258,3 +258,55 @@ def test_unknown_mechanism_can_declare_a_generic_effect_contract() -> None:
     assert contract["one_of_evidence_kinds"] == ["callback", "http_differential"]
     assert contract["evidence_shape"].startswith("a target-specific")
     assert contract["candidate_tools"] == []
+
+
+def test_effect_archetype_is_authoritative_over_the_claim_class() -> None:
+    contract = proof_lane_contract("xss", effect_kind="state_change")
+
+    assert contract["contract_origin"] == "effect_default"
+    assert contract["effect_kind"] == "state_change"
+    assert contract["browser_execution_required"] is False
+    assert "csrf_state_change" in contract["one_of_evidence_kinds"]
+    assert "browser_execution" not in contract["required_evidence_kinds"]
+
+
+def test_effect_registry_covers_cross_domain_mechanisms_without_new_classes() -> None:
+    dependency = proof_lane_contract(
+        "novel_update_workflow",
+        effect_kind="dependency_compromise",
+    )
+    race = proof_lane_contract(
+        "novel_workflow_race",
+        effect_kind="race_condition",
+    )
+
+    assert dependency["contract_origin"] == "effect_default"
+    assert "dependency_effect" in dependency["one_of_evidence_kinds"]
+    assert race["contract_origin"] == "effect_default"
+    assert "race_observation" in race["one_of_evidence_kinds"]
+
+
+def test_model_declared_evidence_cannot_weaken_an_effect_invariant() -> None:
+    contract = proof_lane_contract(
+        "novel_client_effect",
+        effect_kind="client_execution",
+        required_evidence_kinds=("custom_render_trace",),
+    )
+
+    assert contract["contract_origin"] == "model_declared"
+    assert contract["required_evidence_kinds"] == [
+        "browser_execution",
+        "custom_render_trace",
+    ]
+
+
+def test_unknown_effect_without_declared_evidence_is_explicitly_unresolved() -> None:
+    contract = proof_lane_contract(
+        "novel_future_protocol_behavior",
+        effect_kind="future_protocol_effect",
+    )
+
+    assert contract["contract_origin"] == "unresolved"
+    assert contract["effect_kind"] == "future_protocol_effect"
+    assert contract["required_evidence_kinds"] == []
+    assert contract["one_of_evidence_kinds"] == []

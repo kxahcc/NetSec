@@ -901,6 +901,7 @@ def test_new_proof_frontier_exposes_specialist_discovery_hints() -> None:
     assert frontier == [
         {
             "class": "xss",
+                "effect_kind": "client_execution",
             "tool_ids": [
                 "browser_verify",
                 "browser_session_observe",
@@ -912,8 +913,8 @@ def test_new_proof_frontier_exposes_specialist_discovery_hints() -> None:
                     "wstg-inpv-02",
                 ],
             "evidence_shape": (
-                "control/payload differential plus browser execution for "
-                "client-side sinks"
+                    "control/payload differential plus browser execution for "
+                    "client-side sinks"
             ),
             "generic_http_is_fallback_only": True,
         }
@@ -1193,7 +1194,7 @@ def test_proof_frontier_prioritizes_existing_ready_evidence_and_missing_deltas()
     assert xss["missing"] == ""
     assert "browser_execution" in xss["observed"]
     assert "browser_verify" in xss["tools"]
-    assert auth["readiness"] == "needs_model_effect"
+    assert auth["readiness"] == "needs_effect_evidence"
     assert "web_login_form" in auth["tools"]
 
 

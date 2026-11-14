@@ -77,3 +77,56 @@ def test_completion_policy_is_a_typed_depth_contract() -> None:
     assert canonical_completion_depth("direct") == "discovery"
     assert canonical_completion_depth("standard") == "validation"
     assert canonical_completion_depth("deep") == "impact"
+
+
+def test_target_graph_accepts_non_web_nodes_and_data_flows() -> None:
+    graph = derive_target_graph(
+        target="https://app.target.test/",
+        evidence_facts=[
+            {
+                "fact_id": "fact-callback",
+                "kind": "callback_received",
+                "resource_kind": "callback",
+                "resource_id": "callback:worker-1",
+                "target": "https://worker.target.test/hook",
+            }
+        ],
+        target_state={
+            "service_findings": [
+                {"host": "10.0.0.8", "port": 5432, "service": "postgresql", "version": "16"}
+            ],
+            "dependencies": [{"id": "pkg:cache-client@2.1", "locator": "package.json"}],
+            "async_jobs": [{"id": "job-reindex", "locator": "https://app.target.test/jobs/reindex"}],
+            "callbacks": [{"id": "worker-1", "locator": "https://worker.target.test/hook"}],
+            "cloud_resources": [{"id": "bucket-public", "locator": "s3://tenant-bucket"}],
+            "binary_modules": [{"id": "native-parser", "locator": "/usr/lib/parser.so"}],
+            "data_stores": [{"id": "tenant-db", "locator": "postgres://tenant-db"}],
+            "identity_providers": [{"id": "idp-main", "locator": "https://idp.target.test"}],
+            "data_flows": [
+                {
+                    "flow_id": "flow-request-read",
+                    "source": "https://app.target.test/jobs/reindex",
+                    "sink": "tenant-db",
+                    "kind": "data",
+                    "data_class": "tenant_record",
+                    "evidence_refs": ["ev-flow"],
+                }
+            ],
+        },
+    )
+
+    kinds = {resource.kind for resource in graph.resources}
+    assert {
+        "service",
+        "dependency",
+        "async_job",
+        "callback",
+        "cloud_resource",
+        "binary_module",
+        "data_store",
+        "identity_provider",
+    } <= kinds
+    assert any(resource.resource_id == "callback:worker-1" for resource in graph.resources)
+    assert graph.flows[0].data_class == "tenant_record"
+    assert graph.flows[0].evidence_refs == ("ev-flow",)
+    assert graph.summary()["resource_kind_counts"]["service"] == 1
