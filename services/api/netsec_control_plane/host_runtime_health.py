@@ -112,6 +112,12 @@ def summarize_host_runtime_health(events: Iterable[Any]) -> dict[str, Any]:
                 tool_choices[choice] += 1
 
     source_rows = tuple(source_usage_rows.values())
+    for row in source_rows:
+        source_tools_used.update(
+            str(source).strip()
+            for source in row.get("sources") or ()
+            if str(source).strip()
+        )
     source_citations = [
         row
         for row in source_rows

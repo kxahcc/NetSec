@@ -112,6 +112,7 @@ def test_host_runtime_health_reads_legacy_metadata_skill_attribution() -> None:
 
     assert reading["host_loaded_skills"] == ["wstg-injection"]
     assert reading["host_loaded_skill_count"] == 1
+    assert reading["host_source_tools_used"] == ["skill"]
     assert reading["host_source_usage_row_count"] == 1
     assert reading["host_source_citation_count"] == 1
     assert reading["host_skill_citation_count"] == 1
