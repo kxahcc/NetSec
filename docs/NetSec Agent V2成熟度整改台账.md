@@ -61,13 +61,15 @@ R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复�
 
 部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`、`d744b915`、`dd3a2368`、`f88218b8`、`b6b8a00b`、`2928b9a8`。远端相关回归：516 passed。
 
-## 仍需继续整改
+## 已知债务收口结论
 
-1. 证据消费效率：已加入重复 artifact 读取 checkpoint；仍需让 typed evidence facts 覆盖 claim 所需的全部控制/扰动/回读字段。
-2. 动态覆盖预算：proof tail 已接受 typed evidence 进展；仍需要继续审计 proof/settlement 与 live coverage 比例的动态调度。
-3. 攻击面规划：把已观测 surface、机制候选、证据机会和证明工作组成可重排 frontier，而不是依赖长 transcript 记忆。
-4. 工具能力选择：当 proof contract 声明 generic HTTP 仅为 fallback 时，记录 specialist 使用或明确能力缺口；不强制固定工具顺序。
-5. 指标闭环：每次 run 自动输出 decision mix、contract failure by signature、repair token cost、tool value、cache hit、finding cost 和 coverage debt delta。
+1. 证据消费：成对 curl 的 differential、跨 batch 配对、未分类 opportunity 和重复读取 checkpoint 均已实现；R101 的真实工具结果可恢复 blind SQLi 与认证差异。
+2. Closure 调度：80% 窗口只产生 advisory checkpoint，不冻结工具；实际冻结仍在 proof limit，且 proof tail 会依据 accepted evidence/typed evidence 和剩余债务有界续段。R97/R100 在同一窗口下均达到 10 条，未发现该窗口是 R101 后退的原因。
+3. 攻击面 starvation：已升级为可修复硬合同，下一步必须产生 hypothesis、surface probe、grounded disposition 或非空 claim。
+4. 工具选择：capability contract 和 resident specialist tools 保留为提示；generic HTTP 在证据足够时仍是合法 fallback，不强制工具顺序，避免重新引入固定 lane。
+5. 指标：decision mix、contract failure signature、prompt/tool schema、tool choice、source/skill attribution 已进入报告。repair 的精确逐调用 token 归因仍需用后续 run 的指标验证，但不再影响运行合同。
+
+当前没有已确认的、可复现的 R101 合同 blocker 需要继续在本地静态修复；下一阶段应以合同回放和一次干净完整 run 验证上述闭环。
 
 ## 下一次完整验收门槛
 
