@@ -284,6 +284,101 @@ def test_projection_does_not_replay_a_terminal_task_into_open_state() -> None:
     assert task.status == "cancelled"
 
 
+def test_control_plane_host_rearm_can_reopen_a_failed_target_agent_task() -> None:
+    from netsec_control_plane import InMemoryControlPlaneStore
+    from netsec_control_plane.engagements import EngagementCreateRequest
+
+    store = InMemoryControlPlaneStore()
+    engagement_id = "eng-projection-host-rearm-1"
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id=engagement_id,
+            root_domains=("example.test",),
+        )
+    )
+    created = task_from_create_request(
+        engagement_id=engagement_id,
+        current_phase="host_pentest",
+        request=AgentRuntimeTaskCreateRequest(
+            agent_role="host_pentest",
+            status="ready",
+            mission_id="",
+            conversation_id="host-conversation",
+            graph_run_id="host-graph",
+            parent_mission_id="",
+            title="Host target run agent",
+            objective="continue host target loop",
+            phase="host_pentest",
+            worker_kind="host_pentest",
+            parent_task_id=None,
+            target_asset_ids=(),
+            host_run_id="host-run-1",
+            context_fingerprint="",
+            priority=50,
+            actor_id="agent_worker",
+            metadata={
+                "source": "host_target_loop_bootstrap",
+                "target_agent_task": True,
+                "host_target_loop": True,
+                "agent_loop": "host_target_session_v1",
+            },
+        ),
+    )
+    events = [
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_created",
+            actor="agent_worker",
+            payload={"task": created.model_dump(mode="json")},
+        ),
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor="agent_worker",
+            payload={
+                "task_id": created.task_id,
+                "update": {
+                    "status": "failed",
+                    "metadata": {"failure_category": "contract_repair_exhausted"},
+                },
+            },
+        ),
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor="operator",
+            payload={
+                "authority": "control_plane_host_stage_sync",
+                "task_id": created.task_id,
+                "update": {
+                    "status": "ready",
+                    "blockers": [],
+                    "next_action": "start_host_target_goal_loop",
+                    "metadata": {
+                        "failure_category": "",
+                        "host_target_rearm_reason": "activate_host_mission_graph",
+                    },
+                },
+            },
+        ),
+    ]
+
+    tasks = build_runtime_explicit_tasks(
+        engagement_id=engagement_id,
+        events=tuple(events),
+        current_phase="host_pentest",
+        context_window=_window(),
+    )
+    task = next(item for item in tasks if item.task_id == created.task_id)
+
+    assert task.status == "ready"
+    assert task.next_action == "start_host_target_goal_loop"
+    assert task.metadata["failure_category"] == ""
+    assert task.metadata["host_target_rearm_reason"] == (
+        "activate_host_mission_graph"
+    )
+
+
 def test_api_runtime_snapshot_consistent_across_projection_warmup() -> None:
     """First call rebuilds the projection; second call must return identical tasks."""
     from fastapi.testclient import TestClient

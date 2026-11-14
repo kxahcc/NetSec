@@ -2648,7 +2648,10 @@ def _apply_task_runtime_events(
             requested_status = str(update.get("status") or "")
             authoritative_rearm = (
                 str(event.payload.get("authority") or "")
-                == "host_target_loop_materializer"
+                in {
+                    "host_target_loop_materializer",
+                    "control_plane_host_stage_sync",
+                }
                 and is_target_agent_task(current)
             )
             status = (
