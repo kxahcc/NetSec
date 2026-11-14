@@ -97,18 +97,26 @@ _TOOL_SEMANTIC_OVERRIDES: dict[str, dict[str, Any]] = {
     },
     "http_replay_workflow": {
         "capabilities": ("http.request", "http.replay", "http.response_compare"),
-        "evidence_shapes": ("response_bound", "differential"),
+        "evidence_shapes": ("http_differential", "response_bound", "differential"),
+    },
+    "http_intruder": {
+        "capabilities": ("http.request", "http.response_compare", "http.fuzz"),
+        "evidence_shapes": ("http_differential", "differential"),
     },
     "http_state_change_workflow": {
         "capabilities": ("http.request", "http.state_change", "http.response_compare"),
-        "evidence_shapes": ("state_change_readback", "differential"),
+        "evidence_shapes": (
+            "state_change_readback",
+            "csrf_state_change",
+            "differential",
+        ),
         "mutates_target_state": True,
         "repeatable": False,
     },
     "web_login_form": {
         "capabilities": ("auth.login", "auth.session", "http.request"),
         "preconditions": ("operator_supplied_or_configured_credentials",),
-        "evidence_shapes": ("credential_accepted", "response_bound"),
+        "evidence_shapes": ("credential_accepted", "authenticated_session", "response_bound"),
         "auth_requirement": "required",
     },
     "browser_verify": {
@@ -128,7 +136,16 @@ _TOOL_SEMANTIC_OVERRIDES: dict[str, dict[str, Any]] = {
     },
     "sqlmap_safe_probe": {
         "capabilities": ("http.request", "http.response_compare", "injection.probe"),
-        "evidence_shapes": ("differential", "readback"),
+        "evidence_shapes": (
+            "sql_injection_signal",
+            "http_differential",
+            "differential",
+            "readback",
+        ),
+    },
+    "cve_lookup": {
+        "capabilities": ("vulnerability.correlate", "dependency.version_match"),
+        "evidence_shapes": ("version_to_vulnerability",),
     },
     "nuclei_safe_templates": {
         "capabilities": ("service.fingerprint", "vulnerability.template_scan"),
@@ -157,7 +174,7 @@ _TOOL_SEMANTIC_OVERRIDES: dict[str, dict[str, Any]] = {
     "interaction_poll": {
         "capabilities": ("callback.observe",),
         "preconditions": ("registered_interaction",),
-        "evidence_shapes": ("callback",),
+        "evidence_shapes": ("callback_received", "callback"),
     },
     "resource_read": {
         "capabilities": ("evidence.read", "artifact.read"),

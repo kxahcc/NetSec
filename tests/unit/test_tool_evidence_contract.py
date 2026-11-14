@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.host_coverage_contract import proof_lane_contract  # noqa: E402
+from netsec_agent_framework.tool_evidence_contract import (  # noqa: E402
+    normalize_tool_typed_evidence_facts,
+)
+
+
+def _facts(
+    tool_id: str,
+    payload: dict,
+    *,
+    arguments: dict | None = None,
+) -> tuple[dict, ...]:
+    return normalize_tool_typed_evidence_facts(
+        tool_id=tool_id,
+        payload=payload,
+        request_arguments=arguments or {"url": "https://target.test/item?id=1"},
+        evidence_refs=["ev-contract"],
+    )
+
+
+def test_browser_and_login_payloads_become_typed_effect_facts() -> None:
+    browser = _facts("browser_verify", {"execution_observed": True})
+    login = _facts(
+        "web_login_form",
+        {"outcome": "established", "session_id": "session-42"},
+        arguments={"target": "https://target.test/login"},
+    )
+
+    assert {row["kind"] for row in browser} == {"browser_execution"}
+    assert {row["kind"] for row in login} == {
+        "credential_accepted",
+        "authenticated_session",
+    }
+    assert all(row["resource_kind"] == "session" for row in login)
+
+
+def test_transaction_and_differential_tools_emit_their_structural_evidence() -> None:
+    transaction = _facts(
+        "http_state_change_workflow",
+        {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "rollback_verified": True,
+        },
+        arguments={"change": {"url": "https://target.test/settings"}},
+    )
+    intruder = _facts("http_intruder", {"matched_count": 1})
+    replay = _facts("http_replay_workflow", {"evidence_ready": True})
+
+    assert {"state_change_readback", "csrf_state_change"} <= {
+        row["kind"] for row in transaction
+    }
+    assert intruder[0]["kind"] == "http_differential"
+    assert replay[0]["kind"] == "http_differential"
+
+
+def test_cve_and_callback_tools_emit_cross_domain_resource_facts() -> None:
+    cve = _facts(
+        "cve_lookup",
+        {"component": "cache-client", "version": "2.1", "count": 2},
+        arguments={"target": "https://target.test/"},
+    )
+    callback = _facts(
+        "interaction_poll",
+        {"token": "callback-token", "records": [{"method": "GET"}]},
+        arguments={"token": "callback-token"},
+    )
+
+    assert cve[0]["kind"] == "version_to_vulnerability"
+    assert cve[0]["resource_kind"] == "dependency"
+    assert callback[0]["kind"] == "callback_received"
+    assert callback[0]["resource_kind"] == "callback"
+
+
+def test_tool_normalizer_never_invents_facts_without_evidence_or_structure() -> None:
+    assert (
+        normalize_tool_typed_evidence_facts(
+            tool_id="browser_verify",
+            payload={"execution_observed": True},
+            request_arguments={"url": "https://target.test/"},
+            evidence_refs=(),
+        )
+        == ()
+    )
+    assert _facts("curl_http_probe", {"body": "ordinary response"}) == ()
+
+
+def test_every_proof_contract_candidate_tool_is_registered() -> None:
+    registry = yaml.safe_load(
+        (ROOT / "configs" / "tool-registry.yaml").read_text(encoding="utf-8")
+    )
+    registered = {str(row["id"]) for row in registry["tools"]}
+    registered.update(
+        {"tool_search", "tool_detail", "resource_read", "prompt_get", "online_search", "tool_call"}
+    )
+    contracts = [
+        proof_lane_contract(claim_class)
+        for claim_class in (
+            "xss",
+            "file_upload",
+            "csrf",
+            "sqli",
+            "command_injection",
+            "path_traversal",
+            "auth",
+            "default_credentials",
+            "brute_force",
+            "ssrf",
+            "ssti",
+            "access_control",
+            "session_fixation",
+            "weak_session",
+            "open_redirect",
+        )
+    ]
+    contracts.extend(
+        proof_lane_contract("novel_effect", effect_kind=effect_kind)
+        for effect_kind in (
+            "data_access",
+            "execution",
+            "client_execution",
+            "state_change",
+            "authentication",
+            "authorization",
+            "disclosure",
+            "redirection",
+            "server_side_request",
+            "dependency_compromise",
+            "race_condition",
+            "parser_confusion",
+        )
+    )
+    candidates = {
+        str(tool_id)
+        for contract in contracts
+        for tool_id in contract["candidate_tools"]
+    }
+
+    assert candidates <= registered, sorted(candidates - registered)
+
+
+def test_class_compatibility_constraints_are_additive_not_weakened() -> None:
+    upload = proof_lane_contract("file_upload")
+    dependency = proof_lane_contract(
+        "novel_dependency_effect",
+        effect_kind="dependency_compromise",
+    )
+
+    assert {"upload_acceptance", "upload_readback"} <= set(
+        upload["required_evidence_kinds"]
+    )
+    assert dependency["required_evidence_kinds"] == ["version_to_vulnerability"]
+    assert "dependency_effect" in dependency["one_of_evidence_kinds"]

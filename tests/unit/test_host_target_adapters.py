@@ -105,6 +105,51 @@ def test_tool_gateway_adapter_preserves_canonical_evidence_identity(tmp_path: Pa
     assert adapter.calls[0]["evidence_refs"] == results[0]["evidence_refs"]
 
 
+def test_tool_gateway_adapter_emits_structured_effect_facts() -> None:
+    class EvidenceGateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={
+                    "ok": True,
+                    "execution_observed": True,
+                    "final_url": arguments["url"],
+                },
+                evidence_refs=("ev-browser-adapter",),
+                evidence_records=(
+                    {
+                        "evidence_id": "ev-browser-adapter",
+                        "target_binding": {"url": arguments["url"]},
+                        "summary": "browser marker executed",
+                    },
+                ),
+                request_arguments=dict(arguments),
+                envelope={"envelope_id": "toolenv-browser-adapter"},
+            )
+
+    adapter = HostToolGatewayAdapter(EvidenceGateway())
+    result = adapter(
+        (
+            {
+                "call_id": "browser-proof",
+                "tool_id": "browser_verify",
+                "arguments": {"url": "http://target.test/guestbook"},
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["typed_evidence_facts"] == [
+        {
+            "kind": "browser_execution",
+            "target": "http://target.test/guestbook",
+            "summary": "Browser execution assertion was satisfied at the observed client-side sink.",
+            "evidence_refs": ["ev-browser-adapter"],
+        }
+    ]
+
+
 def test_identical_resource_reads_in_one_batch_execute_once() -> None:
     class CountingGateway:
         def __init__(self) -> None:

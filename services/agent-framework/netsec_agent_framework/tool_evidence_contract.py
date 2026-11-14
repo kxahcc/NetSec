@@ -1,0 +1,248 @@
+"""Normalize native tool payloads into target-bound typed evidence facts."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+
+def _bounded(value: Any, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
+def _target(*values: Any) -> str:
+    for value in values:
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def _bool_flag(payload: Mapping[str, Any], *names: str) -> bool:
+    for name in names:
+        value = payload.get(name)
+        if value is True:
+            return True
+        if str(value or "").strip().lower() in {"true", "yes", "1", "success", "completed"}:
+            return True
+    return False
+
+
+def _structured_sqli_signal(payload: Mapping[str, Any]) -> bool:
+    for name in ("injection_detected", "injectable", "vulnerable", "is_vulnerable"):
+        if payload.get(name) is True:
+            return True
+    for key in ("findings", "vulnerabilities", "results"):
+        rows = payload.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows[:32]:
+            if not isinstance(row, Mapping):
+                continue
+            classes = " ".join(
+                str(row.get(name) or "")
+                for name in ("class", "claim_class", "category", "type", "title")
+            ).casefold()
+            if any(token in classes for token in ("sql", "sqli", "injection")):
+                return True
+    return False
+
+
+def normalize_tool_typed_evidence_facts(
+    *,
+    tool_id: str,
+    payload: Mapping[str, Any] | None,
+    request_arguments: Mapping[str, Any] | None,
+    evidence_refs: Iterable[Any],
+) -> tuple[dict[str, Any], ...]:
+    """Return only structured, target-bound facts supported by the payload.
+
+    Native adapters are the authority for interpretation. The Host Agent only
+    consumes the resulting facts; it must not infer them again from prose.
+    """
+
+    payload = payload if isinstance(payload, Mapping) else {}
+    arguments = request_arguments if isinstance(request_arguments, Mapping) else {}
+    refs = tuple(str(item).strip() for item in evidence_refs if str(item).strip())
+    if not refs:
+        return ()
+    nested_requests = [
+        value
+        for value in (
+            arguments.get("baseline"),
+            arguments.get("change"),
+            arguments.get("post_change_readback"),
+            arguments.get("rollback"),
+            arguments.get("readback"),
+        )
+        if isinstance(value, Mapping)
+    ]
+    target = _target(
+        arguments.get("url"),
+        arguments.get("target"),
+        *(value.get("url") or value.get("target") for value in nested_requests),
+        payload.get("final_url"),
+        payload.get("url"),
+        payload.get("callback_url"),
+    )
+    rows: list[dict[str, Any]] = []
+
+    def add(
+        kind: str,
+        summary: str,
+        *,
+        fact_target: str | None = None,
+        resource_kind: str = "",
+        resource_id: str = "",
+        label: str = "",
+        data_class: str = "",
+    ) -> None:
+        row = {
+            "kind": kind,
+            "target": _target(fact_target, target),
+            "summary": _bounded(summary, 360),
+            "evidence_refs": list(refs[:8]),
+        }
+        for key, value in (
+            ("resource_kind", resource_kind),
+            ("resource_id", resource_id),
+            ("label", label),
+            ("data_class", data_class),
+        ):
+            if str(value or "").strip():
+                row[key] = _bounded(value, 240)
+        if row["target"] and row["summary"]:
+            rows.append(row)
+
+    explicit = payload.get("typed_evidence_facts")
+    if isinstance(explicit, list):
+        for raw in explicit[:24]:
+            if not isinstance(raw, Mapping):
+                continue
+            kind = _bounded(raw.get("kind"), 120).lower()
+            target_value = _target(raw.get("target"), raw.get("endpoint"), target)
+            summary = _bounded(raw.get("summary") or raw.get("description"), 360)
+            if not kind or not target_value or not summary:
+                continue
+            row = {
+                "kind": kind,
+                "target": target_value,
+                "summary": summary,
+                "evidence_refs": list(
+                    tuple(str(item) for item in raw.get("evidence_refs") or refs if str(item))[:8]
+                ),
+            }
+            for key in ("resource_kind", "resource_id", "external_id", "label", "data_class"):
+                value = raw.get(key)
+                if str(value or "").strip():
+                    row[key] = _bounded(value, 240)
+            rows.append(row)
+
+    if tool_id == "browser_verify" and _bool_flag(payload, "execution_observed"):
+        add(
+            "browser_execution",
+            "Browser execution assertion was satisfied at the observed client-side sink.",
+        )
+    if tool_id == "web_login_form":
+        outcome = str(payload.get("outcome") or "").strip().lower()
+        session_id = _bounded(payload.get("session_id"), 240)
+        if outcome in {"success", "established", "authenticated"} and session_id:
+            add(
+                "credential_accepted",
+                "The target accepted the submitted credential and established a session.",
+                resource_kind="session",
+                resource_id=session_id,
+                label="authenticated browser session",
+            )
+            add(
+                "authenticated_session",
+                "A target-bound authenticated browser session is available for replay.",
+                resource_kind="session",
+                resource_id=session_id,
+            )
+    if tool_id == "http_state_change_workflow":
+        changed = _bool_flag(payload, "change_verified")
+        readback = _bool_flag(payload, "post_change_readback_verified", "readback_verified")
+        restored = _bool_flag(payload, "rollback_verified", "restored_to_baseline")
+        if changed and readback:
+            add(
+                "state_change_readback",
+                "A target-side state change was independently read back.",
+                resource_kind="state_object",
+                resource_id=_target(arguments.get("change", {}).get("url") if isinstance(arguments.get("change"), Mapping) else ""),
+            )
+        if changed and readback and restored:
+            add(
+                "csrf_state_change",
+                "A tokenless state transition completed, was read back, and was restored.",
+                resource_kind="state_object",
+                resource_id=_target(arguments.get("change", {}).get("url") if isinstance(arguments.get("change"), Mapping) else ""),
+            )
+    if tool_id == "http_intruder" and int(payload.get("matched_count") or 0) > 0:
+        add(
+            "http_differential",
+            "At least one payload produced a matched control/payload response difference.",
+        )
+    if tool_id == "http_replay_workflow" and _bool_flag(payload, "evidence_ready"):
+        add(
+            "http_differential",
+            "Replay workflow observed a structured control/modified response differential.",
+        )
+    if tool_id == "sqlmap_safe_probe" and _structured_sqli_signal(payload):
+        add("sql_injection_signal", "Structured SQL injection evidence was reported.")
+    if tool_id == "cve_lookup" and int(payload.get("count") or 0) > 0:
+        component = _bounded(payload.get("component"), 160)
+        version = _bounded(payload.get("version"), 80)
+        add(
+            "version_to_vulnerability",
+            f"A versioned component {component} {version} has known CVE candidates; this is context until a target effect is proven.",
+            resource_kind="dependency",
+            resource_id=f"{component}@{version}" if component else "",
+            label=component,
+        )
+    if tool_id in {"interaction_poll", "canary_observe"}:
+        records = payload.get("records") if isinstance(payload.get("records"), list) else payload.get("events")
+        if isinstance(records, list) and records:
+            token = _bounded(payload.get("token") or arguments.get("token"), 160)
+            callback_target = _target(
+                payload.get("callback_url"),
+                payload.get("target"),
+                next(
+                    (
+                        row.get("target") or row.get("url") or row.get("source")
+                        for row in records
+                        if isinstance(row, Mapping)
+                        and (row.get("target") or row.get("url") or row.get("source"))
+                    ),
+                    "",
+                ),
+                f"interaction:{token}" if token else "",
+            )
+            add(
+                "callback_received",
+                f"Interaction service recorded {len(records)} target-originated callback event(s).",
+                fact_target=callback_target,
+                resource_kind="callback",
+                resource_id=token,
+                label="interaction callback token",
+            )
+    if tool_id == "webshell_probe" and _bool_flag(payload, "success", "command_executed"):
+        output = payload.get("stdout") or payload.get("output")
+        if str(output or "").strip():
+            add("command_output", "A target-bound command primitive returned execution output.")
+
+    deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in rows:
+        identity = (row["kind"], row["target"], ",".join(row["evidence_refs"]))
+        deduped[identity] = row
+    return tuple(deduped.values())
+
+
+def typed_evidence_fact_signature(facts: Iterable[Mapping[str, Any]]) -> str:
+    material = json.dumps(list(facts), ensure_ascii=False, sort_keys=True, default=str)
+    return material
+
+
+__all__ = ["normalize_tool_typed_evidence_facts", "typed_evidence_fact_signature"]

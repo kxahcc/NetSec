@@ -199,7 +199,7 @@ _CANDIDATE_TOOLS = {
     "auth": ("web_login_form", "http_intruder", "browser_session_create"),
     "default_credentials": ("web_login_form", "http_intruder"),
     "brute_force": ("hydra_wordlist_brute", "web_login_form", "http_intruder"),
-    "ssrf": ("canary_http_callback", "curl_http_probe", "browser_verify"),
+    "ssrf": ("interaction_start", "interaction_poll", "curl_http_probe", "browser_verify"),
     "ssti": ("curl_http_probe", "http_intruder", "http_replay_workflow"),
     "access_control": ("curl_http_probe", "http_replay_workflow", "browser_verify"),
     "session_fixation": ("browser_session_create", "browser_verify", "curl_http_probe"),
@@ -290,17 +290,18 @@ _EFFECT_PROOF_CONTRACTS: dict[str, dict[str, Any]] = {
     "server_side_request": {
         "one_of": ("callback_received", "out_of_band_http", "http_differential"),
         "shape": "server-side request to an independently observed destination",
-        "tools": ("canary_http_callback", "curl_http_probe", "browser_verify"),
+        "tools": ("interaction_start", "interaction_poll", "curl_http_probe", "browser_verify"),
         "skills": ("wstg-injection",),
     },
     "dependency_compromise": {
+        "all": ("version_to_vulnerability",),
         "one_of": (
             "dependency_effect",
-            "version_to_vulnerability",
             "callback_received",
+            "http_differential",
         ),
         "shape": "dependency identity bound to a demonstrated downstream effect",
-        "tools": ("dependency_probe", "version_correlate", "http_replay_workflow"),
+        "tools": ("cve_lookup", "http_replay_workflow", "knowledge_search", "resource_read"),
         "skills": (),
     },
     "race_condition": {
@@ -551,9 +552,9 @@ def proof_lane_contract(
     """
 
     class_name = canonical_class_name(claim_class)
-    normalized_effect = str(effect_kind or "").strip().lower()
-    if not normalized_effect:
-        normalized_effect = effect_kind_for_claim({"claim_class": class_name})
+    explicit_effect = str(effect_kind or "").strip().lower()
+    derived_effect = effect_kind_for_claim({"claim_class": class_name})
+    normalized_effect = explicit_effect or derived_effect
     explicit_all = tuple(
         dict.fromkeys(
             str(item).strip() for item in required_evidence_kinds if str(item).strip()
@@ -569,23 +570,34 @@ def proof_lane_contract(
     effect_any_required = tuple(effect_contract.get("one_of") or ())
     class_required = _REQUIRED_EVIDENCE_KINDS.get(class_name, ())
     class_any_required = _ONE_OF_EVIDENCE_KINDS.get(class_name, ())
+    compatible_class_contract = (
+        not explicit_effect or normalized_effect == derived_effect
+    )
+    required = tuple(
+        dict.fromkeys(
+            (
+                *effect_required,
+                *(class_required if compatible_class_contract else ()),
+                *explicit_all,
+            )
+        )
+    )
+    any_required = tuple(
+        dict.fromkeys(
+            (
+                *effect_any_required,
+                *(class_any_required if compatible_class_contract else ()),
+                *explicit_any,
+            )
+        )
+    )
     if explicit_all or explicit_any:
-        # A model can add stricter evidence requirements, but it cannot remove
-        # the minimum invariant of a recognized effect archetype.
-        required = tuple(dict.fromkeys((*effect_required, *explicit_all)))
-        any_required = effect_any_required or explicit_any
         contract_origin = "model_declared"
     elif effect_contract:
-        required = effect_required
-        any_required = effect_any_required
         contract_origin = "effect_default"
     elif class_required or class_any_required:
-        required = class_required
-        any_required = class_any_required
         contract_origin = "class_compatibility"
     else:
-        required = ()
-        any_required = ()
         contract_origin = "unresolved"
     candidate_tools = tuple(
         dict.fromkeys(

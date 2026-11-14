@@ -26,6 +26,7 @@ from .host_target_loop import (
     open_evidence_opportunities,
     tool_result_summary,
 )
+from .tool_evidence_contract import normalize_tool_typed_evidence_facts
 from .tool_gateway import (
     ExecutionCancellation,
     ExecutionCancelledError,
@@ -524,6 +525,7 @@ class HostToolGatewayAdapter:
             "artifact_refs": {},
             "evidence_refs": [],
             "evidence_records": [],
+            "typed_evidence_facts": [],
             "request_arguments": {},
             "envelope_id": "",
             "envelope": {},
@@ -630,6 +632,13 @@ class HostToolGatewayAdapter:
                     details.append(f"{key}={','.join(str(item) for item in values)}")
             if details:
                 summary = "tool_arguments_invalid: " + "; ".join(details)
+        request_arguments = dict(result.request_arguments or call["arguments"])
+        typed_evidence_facts = normalize_tool_typed_evidence_facts(
+            tool_id=effective_tool_id,
+            payload=result.payload,
+            request_arguments=request_arguments,
+            evidence_refs=evidence_refs,
+        )
         return {
             "call_id": str(call.get("call_id") or call.get("id") or f"call-{index + 1}"),
             "tool_id": effective_tool_id,
@@ -639,7 +648,8 @@ class HostToolGatewayAdapter:
             "artifact_refs": dict(result.artifact_refs),
             "evidence_refs": list(evidence_refs),
             "evidence_records": list(evidence_records),
-            "request_arguments": dict(result.request_arguments or call["arguments"]),
+            "request_arguments": request_arguments,
+            "typed_evidence_facts": list(typed_evidence_facts),
             "envelope_id": str(result.envelope.get("envelope_id") or ""),
             "envelope": dict(result.envelope),
             "error": result.error,
