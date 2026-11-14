@@ -33,6 +33,8 @@ Host Agent 必须围绕目标持续观察、形成可证伪假设、选择合适
 
 R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复，最终少 4 条确认。缺失项为 blind SQLi、stored XSS、DOM XSS 和认证边界；其中 stored/DOM XSS 已在 R100 验证成立。该后退与空 claim 错误分类不一致导致的 11 次重复提交直接吻合，不是能力设计本身倒退。
 
+用 R101 保存的真实工具结果离线回放新的 differential 提取器，成功恢复 5 组证据差异：command injection、brute-force/auth、SQLi、blind SQLi、LFI。说明 blind SQLi 和认证边界当时已经产生了可判定差异，只是没有被结构化为可直接消费的 proof fact。
+
 ## 本轮已收口
 
 | 问题 | 根因 | 状态 |
@@ -53,8 +55,9 @@ R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复�
 | CVSS 结构化指标丢失 | 组合字符串只进入 vector，score 保持 null | 已修：同时解析 score 与 CVSS 3.1 vector |
 | Proof tail 只看 accepted finding | 新 typed evidence 不能证明 tail 有进展 | 已修：typed evidence turn 与 accepted evidence 共同决定有界续段 |
 | Curl control/payload 只生成两条普通响应 | 成对请求没有汇总为 differential，模型需重读原始 artifacts | 已修：同 endpoint、method、参数集的响应差异自动生成 `http_differential`，支持跨相邻 tool batch 配对 |
+| 未分类 differential 没有 triage 入口 | 新 differential 只有 typed fact，没有进入 evidence opportunity | 已修：保留为无预设 class 的 opportunity，由模型负责归因，平台不猜漏洞类型 |
 
-部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`、`d744b915`、`dd3a2368`。远端相关回归：468 passed。
+部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`、`d744b915`、`dd3a2368`、`f88218b8`。远端相关回归：469 passed。
 
 ## 仍需继续整改
 
