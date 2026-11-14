@@ -29,6 +29,7 @@ from .host_evidence import (
     collect_host_run_evidence_sync_records,
     merge_evidence_refs,
 )
+from .host_runtime_health import summarize_host_runtime_health
 from .agent_actions import collect_agent_action_candidates
 from .endpoint_coverage import MAX_UNPROBED_LISTED
 from .skill_usage import build_skill_usage
@@ -1954,6 +1955,47 @@ def build_engagement_report(
     metrics["model_proposal_absent_count"] = _participation["model_proposal_absent_count"]
     metrics["model_proposal_illegal_count"] = _participation["model_proposal_illegal_count"]
     metrics["model_proposal_recovered_count"] = _participation["model_proposal_recovered_count"]
+    _host_runtime_health = summarize_host_runtime_health(events)
+    metrics["host_decision_mix"] = json.dumps(
+        _host_runtime_health["host_decision_mix"], ensure_ascii=False, sort_keys=True
+    )
+    metrics["host_decision_author_mix"] = json.dumps(
+        _host_runtime_health["host_decision_author_mix"],
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    metrics["host_contract_failure_by_signature"] = json.dumps(
+        _host_runtime_health["host_contract_failure_by_signature"],
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    metrics["host_contract_repair_attempt_count"] = _host_runtime_health[
+        "host_contract_repair_attempt_count"
+    ]
+    metrics["host_prompt_observation_count"] = _host_runtime_health[
+        "host_prompt_observation_count"
+    ]
+    metrics["host_prompt_chars_median"] = _host_runtime_health[
+        "host_prompt_chars_median"
+    ]
+    metrics["host_prompt_chars_max"] = _host_runtime_health["host_prompt_chars_max"]
+    metrics["host_tool_schema_chars_median"] = _host_runtime_health[
+        "host_tool_schema_chars_median"
+    ]
+    metrics["host_tool_schema_chars_max"] = _host_runtime_health[
+        "host_tool_schema_chars_max"
+    ]
+    metrics["host_provider_tool_count_median"] = _host_runtime_health[
+        "host_provider_tool_count_median"
+    ]
+    metrics["host_provider_tool_count_max"] = _host_runtime_health[
+        "host_provider_tool_count_max"
+    ]
+    metrics["host_tool_choice_counts"] = json.dumps(
+        _host_runtime_health["host_tool_choice_counts"],
+        ensure_ascii=False,
+        sort_keys=True,
+    )
     _limitations = summarize_platform_limitations(events)
     metrics["platform_limitation_total"] = _limitations["platform_limitation_total"]
     metrics["platform_limitation_counts"] = json.dumps(

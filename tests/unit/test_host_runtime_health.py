@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.host_runtime_health import (  # noqa: E402
+    summarize_host_runtime_health,
+)
+
+
+def test_host_runtime_health_summarizes_decisions_and_repairs() -> None:
+    context_metrics = [
+        {
+            "kind": "model_contract_repair",
+            "turn_index": 3,
+            "attempt": 1,
+            "total_failures": 1,
+            "failure_signature": "submit_claims_without_claims",
+            "error": "empty claim",
+        }
+    ]
+    events = (
+        SimpleNamespace(
+            event_type="host.agent_turn.completed",
+            payload={
+                "last_decision": {"decision": "execute_tools", "decided_by": "model"},
+                "context_metrics": context_metrics,
+            },
+        ),
+        SimpleNamespace(
+            event_type="host.agent_turn.completed",
+            payload={
+                "last_decision": {"decision": "submit_claims", "decided_by": "model"},
+                "context_metrics": context_metrics,
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.model_call_completed",
+            payload={
+                "metadata": {
+                    "prompt_prefix": {
+                        "full_prompt_chars": 1000,
+                        "actual_provider_tool_schema_chars": 200,
+                        "actual_provider_tool_count": 13,
+                        "provider_tool_choice": "auto",
+                    }
+                }
+            },
+        ),
+    )
+
+    reading = summarize_host_runtime_health(events)
+
+    assert reading["host_decision_mix"] == {
+        "execute_tools": 1,
+        "submit_claims": 1,
+    }
+    assert reading["host_decision_author_mix"] == {"model": 2}
+    assert reading["host_contract_failure_by_signature"] == {
+        "submit_claims_without_claims": 1
+    }
+    assert reading["host_contract_repair_attempt_count"] == 1
+    assert reading["host_prompt_chars_max"] == 1000
+    assert reading["host_tool_schema_chars_max"] == 200
+    assert reading["host_provider_tool_count_max"] == 13
+    assert reading["host_tool_choice_counts"] == {"auto": 1}
