@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -511,24 +512,25 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
     assert [row["function"]["name"] for row in selected] == [
         "tool_search",
         "curl_http_probe",
+        "skill_search",
         "sqlmap_safe_probe",
         "external_mcp:cve:get_cve",
     ]
     # The direct curl capability is carried so the Host policy can name the
     # session-aware HTTP fallback it expects without relying on dynamic dispatch.
-    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 12
+    assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 13
     assert {"tool_detail", "tool_call", "resource_read"} <= (
         host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     )
     assert {
         "skill_load",
+        "skill_search",
         "knowledge_search",
         "http_state_change_workflow",
     } <= host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert "curl_http_probe" in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert "browser_verify" in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert "sqlmap_safe_probe" in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
-    assert "skill_search" not in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert "cve_lookup" not in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
     assert "kali_bash_exec" not in host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS
 
@@ -1774,9 +1776,12 @@ def test_settlement_native_submit_claims_reaches_the_independent_judge(
     class JudgeProvider:
         def __init__(self) -> None:
             self.calls = 0
+            self.kwargs_history: list[dict[str, Any]] = []
+            self.supports_json_object = True
 
         def chat(self, **kwargs):
             self.calls += 1
+            self.kwargs_history.append(dict(kwargs))
             payload = json.loads(kwargs["messages"][-1]["content"])
             claim = payload["claims"][0]
             return LLMResult(
@@ -1836,6 +1841,9 @@ def test_settlement_native_submit_claims_reaches_the_independent_judge(
 
     assert result.status == "finished", result.reason
     assert judge_provider.calls == 1
+    assert judge_provider.kwargs_history[0]["response_format"] == {
+        "type": "json_object"
+    }
     assert (
         result.state.obligations["obligation:settlement-proof"]["status"]
         == "accepted"

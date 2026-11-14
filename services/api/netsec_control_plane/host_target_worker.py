@@ -150,6 +150,7 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
         "tool_detail",
         "tool_call",
         "resource_read",
+        "skill_search",
         "skill_load",
         "knowledge_search",
         "run_history_search",
@@ -1017,12 +1018,20 @@ def run_host_target_session(
                     turn_index=max(1, current.turn_index),
                     activity="judge",
                 ):
-                    result = effective_judge_provider.chat(
-                        messages=messages,
-                        tools=None,
-                        temperature=0.0,
-                        tool_choice="none",
-                    )
+                    judge_arguments: dict[str, Any] = {
+                        "messages": messages,
+                        "tools": None,
+                        "temperature": 0.0,
+                        "tool_choice": "none",
+                    }
+                    if bool(
+                        getattr(effective_judge_provider, "supports_json_object", False)
+                    ):
+                        # The Judge has no tools and must return one JSON verdict
+                        # object. Use provider-native JSON mode instead of relying
+                        # on prose following a schema instruction.
+                        judge_arguments["response_format"] = {"type": "json_object"}
+                    result = effective_judge_provider.chat(**judge_arguments)
                 usage = _usage_with_estimated_cost(
                     dict(getattr(result, "usage", {}) or {}),
                     effective_judge_provider_meta,

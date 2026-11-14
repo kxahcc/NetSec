@@ -105,6 +105,19 @@ def test_the_row_publishes_the_models_rating_not_a_class_baseline() -> None:
     assert unstated["cvss_vector"] == ""
 
 
+def test_combined_cvss_text_keeps_both_score_and_vector() -> None:
+    row = _host_finding_row(
+        _host_row(
+            risk_level="high",
+            cvss="7.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N)",
+        ),
+        "zh-CN",
+    )
+
+    assert row["cvss_score"] == 7.1
+    assert row["cvss_vector"] == "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+
+
 def test_the_row_publishes_the_models_impact_and_remediation() -> None:
     stated = _host_finding_row(
         _host_row(

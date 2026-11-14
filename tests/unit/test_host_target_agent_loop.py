@@ -811,9 +811,7 @@ def test_coverage_lane_checkpoint_surfaces_observed_but_unopened_mechanisms() ->
     before = len(state.transcript)
     state.turn_index = 12
     _append_coverage_lane_checkpoint(state)
-    assert len(state.transcript) == before
-    state.turn_index = 18
-    _append_coverage_lane_checkpoint(state)
+    assert len(state.transcript) == before + 1
     escalation = json.loads(state.transcript[-1]["content"])
     assert escalation["kind"] == "coverage_lane_starvation_escalation"
     assert state.budget["coverage_lane_required_candidates"]

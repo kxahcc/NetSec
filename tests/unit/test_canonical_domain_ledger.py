@@ -353,6 +353,7 @@ def test_accepted_duplicate_hypotheses_collapse_to_one_canonical_truth() -> None
         "impact": "The backend database is readable.",
         "poc": "GET /item?id=payload",
         "remediation": "Use a parameterized query.",
+        "cvss": "7.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N)",
     }
     for suffix in ("a", "b"):
         hypothesis_id = f"hyp-sqli-{suffix}"
@@ -370,6 +371,9 @@ def test_accepted_duplicate_hypotheses_collapse_to_one_canonical_truth() -> None
                 "evidence_refs": [duplicate_evidence],
             }
         )
+        row_report_fields = dict(duplicate_report_fields)
+        if suffix == "b":
+            row_report_fields["cvss"] = ""
         state.obligations[obligation_id] = {
             "id": obligation_id,
             "source_hypothesis_id": hypothesis_id,
@@ -382,7 +386,7 @@ def test_accepted_duplicate_hypotheses_collapse_to_one_canonical_truth() -> None
             "evidence_refs": [duplicate_evidence],
             "decided_by": "evidence_judge",
             "reason": "The independent proof reproduced the SQL effect.",
-            "report_fields": duplicate_report_fields,
+            "report_fields": row_report_fields,
         }
 
     ledger = build_canonical_domain_ledger(state)
@@ -399,6 +403,7 @@ def test_accepted_duplicate_hypotheses_collapse_to_one_canonical_truth() -> None
         duplicate_evidence,
     }
     assert len(sqli_verdicts[0].proof_attempt_ids) == 3
+    assert ledger.findings[0].cvss.startswith("7.5")
 
 
 def test_distinct_parameters_on_one_surface_remain_distinct_truths() -> None:

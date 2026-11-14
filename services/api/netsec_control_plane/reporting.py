@@ -4490,22 +4490,37 @@ def _stated_cvss(row: Mapping[str, Any]) -> tuple[float | None, str]:
     filling in.
     """
 
+    def _extract_vector(text: str) -> str:
+        match = re.search(r"CVSS:3\.1/[A-Za-z0-9:/._-]+", text)
+        return match.group(0) if match is not None else ""
+
+    def _extract_score(text: str, vector: str) -> Any:
+        without_vector = text.replace(vector, " ") if vector else text
+        match = re.search(
+            r"(?<![\d.])(10(?:\.0)?|[0-9](?:\.[0-9])?)(?![\d.])",
+            without_vector,
+        )
+        return match.group(1) if match is not None else None
+
     score: Any = row.get("cvss_score")
-    vector = str(row.get("cvss_vector") or "").strip()
+    raw_vector = str(row.get("cvss_vector") or "").strip()
+    vector = _extract_vector(raw_vector)
+    if score is None and raw_vector:
+        score = _extract_score(raw_vector, vector)
     raw = row.get("cvss")
     if isinstance(raw, Mapping):
         if score is None:
             score = raw.get("score")
-        vector = vector or str(raw.get("vector") or "").strip()
+        vector = vector or _extract_vector(str(raw.get("vector") or "").strip())
     elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
         if score is None:
             score = raw
     elif isinstance(raw, str):
         text = raw.strip()
-        if "AV:" in text.upper():
-            vector = vector or text
-        elif score is None and _LOOKS_NUMERIC.match(text):
-            score = text
+        raw_text_vector = _extract_vector(text)
+        vector = vector or raw_text_vector
+        if score is None:
+            score = _extract_score(text, raw_text_vector)
     if isinstance(score, bool):
         score = None
     if isinstance(score, str):

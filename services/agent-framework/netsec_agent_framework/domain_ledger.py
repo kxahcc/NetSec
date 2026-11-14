@@ -348,6 +348,32 @@ def _mapping_copy(value: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _has_report_value(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple, set, Mapping)):
+        return bool(value)
+    return True
+
+
+def _merge_report_fields(*values: Any) -> dict[str, Any]:
+    """Merge model-authored retries without letting a blank erase a fact."""
+
+    merged: dict[str, Any] = {}
+    for value in values:
+        if not isinstance(value, Mapping):
+            continue
+        for key, item in value.items():
+            key_text = str(key)
+            if _has_report_value(item) or key_text not in merged:
+                merged[key_text] = (
+                    _mapping_copy(item) if isinstance(item, Mapping) else item
+                )
+    return merged
+
+
 def _canonical_target(value: Any) -> str:
     """Return the one endpoint identity used by every ledger projection.
 
@@ -876,12 +902,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                         )
                     ),
                     "report_fields": {
-                        **existing.report_fields,
-                        **(
-                            _mapping_copy(report_fields)
-                            if isinstance(report_fields, Mapping)
-                            else {}
-                        ),
+                        **_merge_report_fields(
+                            existing.report_fields,
+                            report_fields,
+                        )
                     },
                 }
             )
@@ -963,8 +987,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                         )
                     ),
                     "report_fields": {
-                        **loser.report_fields,
-                        **winner.report_fields,
+                        **_merge_report_fields(
+                            loser.report_fields,
+                            winner.report_fields,
+                        )
                     },
                 }
             )
@@ -1082,8 +1108,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     dict.fromkeys((*winner.missing, *loser.missing))
                 ),
                 "report_fields": {
-                    **loser.report_fields,
-                    **winner.report_fields,
+                    **_merge_report_fields(
+                        loser.report_fields,
+                        winner.report_fields,
+                    )
                 },
             }
         )
@@ -1107,10 +1135,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         ).strip()
         report_fields = raw.get("report_fields")
         if hypothesis_id and isinstance(report_fields, Mapping):
-            report_fields_by_hypothesis[hypothesis_id] = {
-                **report_fields_by_hypothesis.get(hypothesis_id, {}),
-                **_mapping_copy(report_fields),
-            }
+            report_fields_by_hypothesis[hypothesis_id] = _merge_report_fields(
+                report_fields_by_hypothesis.get(hypothesis_id, {}),
+                report_fields,
+            )
 
     finding_contract_debts: list[CoverageDebt] = []
     finding_candidates: dict[tuple[str, str], list[dict[str, Any]]] = {}

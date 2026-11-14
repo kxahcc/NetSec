@@ -8089,7 +8089,7 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
             state.budget.get("coverage_lane_starvation_count")
         ) + 1
         state.budget["coverage_lane_starvation_count"] = starved
-        if starved >= 2 and not state.budget.get("coverage_lane_required_candidates"):
+        if starved >= 1 and not state.budget.get("coverage_lane_required_candidates"):
             state.budget["coverage_lane_required_candidates"] = candidates
             state.budget["coverage_lane_required_signature"] = signature
             state.transcript.append(
