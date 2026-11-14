@@ -29,18 +29,23 @@ Host Agent 必须围绕目标持续观察、形成可证伪假设、选择合适
 | 空 claim 连续重复 | 实际错误名为 `submit_claims_requires_non_empty_claim_submissions`，修复分支却匹配另一条文案 | 已修：统一错误识别并进入单回合 control-only repair |
 | Claim 表结构漂移 | 模型可能返回嵌套对象、单数键或 JSON 字符串 | 已修：递归归一化，不凭空生成 claim 内容 |
 | Control action 不走原生 tool | 自由 JSON 与目标 tools 混在同一大 schema 中 | 已修：control repair/settlement 使用 control tools，并优先 `tool_choice=required`，不兼容时回退 `auto` |
-| 工具清单膨胀 | 每回合常驻 23 个 schema，约 3.3 万字符 | 已修：常驻工具收敛到 12 个；长尾通过 tool_search/tool_detail/tool_call 获取 |
+| 工具清单膨胀 | 每回合常驻 23 个 schema，约 3.3 万字符 | 已修：常驻工具收敛到 13 个；长尾通过 tool_search/tool_detail/tool_call 获取 |
 | 观测机制长期未开启 | breadth checkpoint 只提示，不保证下一步产生进度 | 已修：重复 starvation 后，下一步必须产生 hypothesis、surface probe、grounded disposition 或非空 claim |
 | accepted 重复义务形成假 debt | `duplicate_of` 未被 canonical ledger 识别 | 已修 |
 | 已回滚 mutation 仍形成 debt | 外层 `failed` 覆盖了已验证的 rollback/readback | 已修，并在 resume 时幂等收敛旧记录 |
 | 终态与原因不一致 | budget 收尾未覆盖旧 `terminal_reason` | 已修 |
 | 英文报告无法生成 | 分段组装一直输出中文标题，校验要求英文标题 | 已修 |
+| 重复 artifact read | 同一 artifact 为相邻字段反复 grep；R101 为 31 个 URI 读取 65 次 | 已修：重复读取生成效率 checkpoint，要求消费 typed facts 或合并 regex/range |
+| Claim 报告字段合同过松 | `report_fields` 是没有内部字段约束的自由对象 | 已修：原生 submit schema 要求 title/description/risk_level/impact/poc/remediation |
+| Judge 自由文本 JSON 漂移 | 无 tool 的 Judge 仍靠提示词保证 JSON | 已修：provider 支持时使用 native JSON object mode |
+| 报告事实被空白重试覆盖 | 后一次空 `report_fields` 可覆盖前一次有效 CVSS 等字段 | 已修：非空模型字段优先合并 |
+| CVSS 结构化指标丢失 | 组合字符串只进入 vector，score 保持 null | 已修：同时解析 score 与 CVSS 3.1 vector |
 
-部署提交：`63ae031bf`、`b7f5a5997`。远端相关回归：465 passed。
+部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`。远端相关回归：466 passed。
 
 ## 仍需继续整改
 
-1. 证据消费效率：`resource_read` 仍接近工具调用的一半。需要让 typed evidence facts 覆盖 claim 所需的控制/扰动/回读字段，并减少相邻 grep。
+1. 证据消费效率：已加入重复 artifact 读取 checkpoint；仍需让 typed evidence facts 覆盖 claim 所需的全部控制/扰动/回读字段。
 2. 动态覆盖预算：按 live surface、未决机制和已有证据动态决定 proof/tail/settlement 比例，不再只使用固定 80% closure window。
 3. 攻击面规划：把已观测 surface、机制候选、证据机会和证明工作组成可重排 frontier，而不是依赖长 transcript 记忆。
 4. 工具能力选择：当 proof contract 声明 generic HTTP 仅为 fallback 时，记录 specialist 使用或明确能力缺口；不强制固定工具顺序。
