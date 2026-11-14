@@ -87,9 +87,31 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                                 "method": {"type": "string"},
                                 "parameter": {"type": "string"},
                                 "claim_class": {"type": "string"},
-                                "claim": {"type": "string"},
+                                "claim": {"type": "string", "maxLength": 3000},
                                 "evidence_refs": {"type": "array", "items": {"type": "string"}},
-                                "report_fields": {"type": "object"}
+                                "report_fields": {
+                                    "type": "object",
+                                    "additionalProperties": True,
+                                    "properties": {
+                                        "title": {"type": "string", "maxLength": 300},
+                                        "description": {"type": "string", "maxLength": 2400},
+                                        "risk_level": {"type": "string", "maxLength": 80},
+                                        "cwe": {"type": "string", "maxLength": 80},
+                                        "cvss": {"type": "string", "maxLength": 300},
+                                        "impact": {"type": "string", "maxLength": 1600},
+                                        "poc": {"type": "string", "maxLength": 2800},
+                                        "repro": {"type": "string", "maxLength": 2800},
+                                        "remediation": {"type": "string", "maxLength": 1600},
+                                    },
+                                    "required": [
+                                        "title",
+                                        "description",
+                                        "risk_level",
+                                        "impact",
+                                        "poc",
+                                        "remediation",
+                                    ],
+                                },
                             },
                             "required": ["obligation_id", "target", "method", "parameter", "claim_class", "claim", "evidence_refs", "report_fields"]
                         }

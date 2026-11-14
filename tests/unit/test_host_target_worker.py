@@ -242,6 +242,15 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
         "claim_submissions"
     ]
     assert claims_schema["minItems"] == 1
+    report_schema = claims_schema["items"]["properties"]["report_fields"]
+    assert set(report_schema["required"]) == {
+        "title",
+        "description",
+        "risk_level",
+        "impact",
+        "poc",
+        "remediation",
+    }
     assert host_target_worker._provider_tools_for_mode(
         tools,
         tool_free_output=False,
