@@ -84,7 +84,18 @@ R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复�
 | R102 空 claim 仍出现 | 非 settlement 状态始终向模型广告 `submit_claims`，即使没有任何 ready obligation | 已修：该动作仅在存在 evidence-ready obligation 时进入 `allowed_decisions`，并保持 control schema 字节稳定以保护缓存 |
 | R102 skill/source 报告仍为 0 | runtime-health 只读事件顶层字段，而 Host 决策事件曾只把 source 信息放入 metadata | 已修：agent-turn 事件写顶层 loaded skills/source usage；报告读取兼容旧事件 metadata |
 
-部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`、`d744b915`、`dd3a2368`、`f88218b8`、`b6b8a00b`、`2928b9a8`。远端相关回归：516 passed。
+R102 修复部署后，历史事件重放恢复 `wstg-injection`、`source_tools_used=skill`、1 条模型 skill citation；刷新后的全量报告同时满足 `canonical_confirmed_finding_count=11`、`report_ledger_consistent=true`、`export_consistent=true`。
+
+部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`、`d744b915`、`dd3a2368`、`f88218b8`、`b6b8a00b`、`2928b9a8`、`8edd071a5`、`54380b190`。远端 Host/Worker/报告相关回归：480 passed；指标增量回归：42 passed。
+
+## R102 仍未达标
+
+- 目标在验证中停止监听，35 条 CoverageDebt 中相当一部分是 transport 中断造成的 blocked review；这轮不能用于判断完整覆盖能力。
+- 契约修复仍为 18 次，其中空 claim 7 次。新 allowed-decision 边界需要在下一轮验证是否降至 0-1 次，不能仅凭静态测试宣称已消失。
+- Cache hit 88.1%，未达到 90% 目标；总 token 10.49M，但成本已降至 $0.411。下一轮重点仍是 `每 confirmed finding 的 uncached token/cost`，不是单看总 token。
+- artifact repeat 16 次；同一 artifact 的多字段深读仍有合并空间。
+- 4 条候选仍是未证实观察，不应进入 confirmed 统计。
+- 强制全量 `report-writer:run?regenerate=true` 在生成 project + mission 文档时可能超过 180 秒；Web UI 使用异步 enqueue，不受此阻塞，但同步维护接口仍应返回 operation/report handle 而不是长时间挂住 HTTP 请求。
 
 ## 已知债务收口结论
 
