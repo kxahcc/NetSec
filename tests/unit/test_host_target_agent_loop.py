@@ -54,6 +54,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _input_unit_key,
     _update_surface_focus,
     _record_durable_mutation_outcome,
+    _record_artifact_read_efficiency,
     reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
@@ -915,6 +916,34 @@ def test_resource_read_budget_is_enforced_for_the_whole_host_session() -> None:
     assert [row["call_id"] for row in allowed] == ["call-curl"]
     assert blocked[0]["status"] == "blocked"
     assert blocked[0]["error"] == "resource_read_budget_exhausted"
+
+
+def test_repeated_artifact_reads_emit_an_efficiency_checkpoint() -> None:
+    uri = "artifacts/runs/test/evidence/000001.stdout.txt"
+    state = _state()
+
+    _record_artifact_read_efficiency(
+        state,
+        (
+            {
+                "tool_id": "resource_read",
+                "status": "success",
+                "request_arguments": {"uri": uri, "query": "first marker"},
+            },
+            {
+                "tool_id": "resource_read",
+                "status": "success",
+                "request_arguments": {"uri": uri, "query": "second marker"},
+            },
+        ),
+        prior_resource_uris={uri},
+    )
+
+    message = json.loads(state.transcript[-1]["content"])
+    assert message["kind"] == "artifact_read_efficiency_checkpoint"
+    assert message["repeated_artifact_uris"] == [uri]
+    assert message["repeat_count"] == 2
+    assert state.budget["artifact_repeat_read_count"] == 2
 
 
 def test_tool_actions_increment_session_resource_read_usage() -> None:

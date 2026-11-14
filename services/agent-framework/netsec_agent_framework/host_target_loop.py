@@ -918,6 +918,7 @@ class HostTargetLoopRunner:
     def _tool_actions_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         self._remember(state)
         self.cancellation.raise_if_cancelled()
+        prior_resource_uris = _resource_read_uris_from_receipts(state)
         allowed_calls, blocked_calls = _bounded_resource_read_batch(
             state,
             state.pending_tool_calls,
@@ -1011,6 +1012,11 @@ class HostTargetLoopRunner:
             for result in results
         )
         update.transcript.extend(_tool_transcript_messages(transcript_results))
+        _record_artifact_read_efficiency(
+            update,
+            results,
+            prior_resource_uris=prior_resource_uris,
+        )
         update.recent_results = [
             _compact_durable_tool_result(result)
             for result in update.recent_results[-_MAX_RECENT_RESULTS:]
@@ -2717,6 +2723,100 @@ def _record_read_receipts(
         "epoch": epoch,
         "items": dict(list(items.items())[-_MAX_READ_RECEIPTS:]),
     }
+
+
+def _resource_read_uris_from_receipts(
+    state: HostTargetLoopState,
+) -> set[str]:
+    receipts = state.budget.get("read_receipts")
+    items = receipts.get("items") if isinstance(receipts, Mapping) else {}
+    if not isinstance(items, Mapping):
+        return set()
+    uris: set[str] = set()
+    for value in items.values():
+        if not isinstance(value, Mapping):
+            continue
+        if str(value.get("tool_id") or "") != "resource_read":
+            continue
+        arguments = value.get("request_arguments")
+        uri = (
+            str(arguments.get("uri") or "").strip()
+            if isinstance(arguments, Mapping)
+            else ""
+        )
+        if uri:
+            uris.add(uri)
+    return uris
+
+
+def _record_artifact_read_efficiency(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+    *,
+    prior_resource_uris: set[str],
+) -> None:
+    """Warn on repeated artifact reads without blocking legitimate deep reads."""
+
+    repeated: list[str] = []
+    seen_now: set[str] = set()
+    for result in results:
+        if str(result.get("tool_id") or "") != "resource_read":
+            continue
+        if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+            continue
+        arguments = result.get("request_arguments")
+        uri = (
+            str(arguments.get("uri") or "").strip()
+            if isinstance(arguments, Mapping)
+            else ""
+        )
+        if not uri:
+            continue
+        if uri in prior_resource_uris or uri in seen_now:
+            repeated.append(uri)
+        seen_now.add(uri)
+    if not repeated:
+        return
+    unique_repeated = sorted(set(repeated))
+    total = _non_negative_int(state.budget.get("artifact_repeat_read_count")) + len(
+        repeated
+    )
+    state.budget["artifact_repeat_read_count"] = total
+    signature = hashlib.sha256(
+        json.dumps(unique_repeated, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    if (
+        str(state.budget.get("artifact_read_efficiency_signature") or "")
+        == signature
+        and total
+        - _non_negative_int(
+            state.budget.get("artifact_read_efficiency_notice_count")
+        )
+        < 2
+    ):
+        return
+    state.budget["artifact_read_efficiency_signature"] = signature
+    state.budget["artifact_read_efficiency_notice_count"] = total
+    state.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "artifact_read_efficiency_checkpoint",
+                    "repeated_artifact_uris": unique_repeated[:6],
+                    "repeat_count": len(repeated),
+                    "instruction": (
+                        "These artifacts were already read. Consume their typed evidence "
+                        "facts or prior excerpts first. If exact bytes are still required, "
+                        "combine every remaining marker into one bounded regex/range read "
+                        "instead of issuing adjacent reads."
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
 
 
 def _result_is_target_facing(
