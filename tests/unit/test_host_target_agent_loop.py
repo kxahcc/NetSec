@@ -1195,6 +1195,31 @@ def test_resume_reconciliation_closes_legacy_no_change_mutation_debt() -> None:
     assert settlement_reading(state)["unresolved_durable_mutations"] == []
 
 
+def test_resume_reconciliation_closes_legacy_verified_rollback_debt() -> None:
+    state = _state(
+        obligations={},
+        durable_mutations=[
+            {
+                "mutation_id": "legacy-verified-rollback",
+                "cleanup_status": "unresolved",
+                "baseline_verified": True,
+                "change_verified": True,
+                "restored_to_baseline": True,
+                "rollback_verified": True,
+            }
+        ],
+    )
+
+    reconciled = reconcile_durable_mutation_cleanup(state)
+
+    assert reconciled == 1
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
+    assert state.durable_mutations[0]["cleanup_basis"] == (
+        "change_readback_rollback_verified_reconciled"
+    )
+    assert settlement_reading(state)["unresolved_durable_mutations"] == []
+
+
 def test_later_transaction_does_not_retroactively_clear_prior_mutation_debt() -> None:
     state = _state(obligations={})
     _record_durable_mutation_outcome(

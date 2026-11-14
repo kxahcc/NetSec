@@ -8326,7 +8326,7 @@ def _record_durable_mutation_outcome(
 
 
 def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
-    """Close legacy false debt for workflows whose change never applied."""
+    """Close legacy false debt when the workflow's own cleanup is proven."""
 
     reconciled = 0
     rows: list[dict[str, Any]] = []
@@ -8334,11 +8334,29 @@ def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
         if not isinstance(raw, Mapping):
             continue
         row = dict(raw)
-        if (
-            str(row.get("cleanup_status") or "").lower() != "verified"
-            and not bool(row.get("change_verified"))
-            and bool(row.get("baseline_verified"))
+        if str(row.get("cleanup_status") or "").lower() == "verified":
+            rows.append(row)
+            continue
+        cleanup_proven = bool(
+            row.get("change_verified")
+            and row.get("rollback_verified")
             and row.get("restored_to_baseline") is True
+            and row.get("baseline_verified")
+        )
+        change_not_applied = bool(
+            not row.get("change_verified")
+            and row.get("baseline_verified")
+            and row.get("restored_to_baseline") is True
+        )
+        if cleanup_proven:
+            row["cleanup_status"] = "verified"
+            row["cleanup_basis"] = (
+                "change_readback_rollback_verified_reconciled"
+            )
+            reconciled += 1
+        elif (
+            str(row.get("cleanup_status") or "").lower() != "verified"
+            and change_not_applied
         ):
             row["cleanup_status"] = "verified"
             row["cleanup_basis"] = (
