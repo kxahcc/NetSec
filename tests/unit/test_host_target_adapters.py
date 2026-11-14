@@ -118,9 +118,15 @@ def test_resource_read_gateway_result_emits_target_bound_content_readback() -> N
                 tool_id=tool_id,
                 status="success",
                 payload={
-                    "status": "success",
-                    "resolved_uri": "netsec://evidence/ev-config",
-                    "content": "database_user = dvwa\\ndatabase_password = secret\\n",
+                    "type": "resource_read_result",
+                    "resource": {
+                        "uri": "netsec://evidence/ev-config",
+                        "mimeType": "text/plain",
+                        "text": (
+                            "database_user = dvwa\n"
+                            "database_password = secret\n"
+                        ),
+                    },
                 },
                 evidence_refs=("ev-config",),
                 request_arguments=dict(arguments),
@@ -1321,6 +1327,26 @@ def test_checkpoint_fork_does_not_rewrite_the_source_thread() -> None:
     assert fork.thread_id == "fork-thread"
     assert fork.load().hypotheses == [{"id": "hyp-1"}]
     assert adapter.load().hypotheses == [{"id": "hyp-1"}, {"id": "hyp-2"}]
+
+
+def test_contract_repair_terminal_state_can_be_forked_for_a_clean_retry() -> None:
+    adapter = LangGraphHostTargetCheckpointAdapter(
+        MemorySaver(),
+        thread_id="contract-source",
+    )
+    source = _state(
+        terminal_status="contract_repair_exhausted",
+        budget={"terminal_reason": "contract_repair_loop_no_progress"},
+        turn_index=4,
+    )
+    checkpoint = adapter.save(source, node_id="contract_repair_exhausted")
+
+    fork = adapter.fork_to("contract-fork", checkpoint_id=checkpoint)
+
+    assert fork.load().terminal_status == "contract_repair_exhausted"
+    assert fork.load().budget["terminal_reason"] == (
+        "contract_repair_loop_no_progress"
+    )
 
 
 def test_resume_continues_pending_tool_batch_without_new_model_turn() -> None:

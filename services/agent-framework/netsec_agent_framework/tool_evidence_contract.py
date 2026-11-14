@@ -101,6 +101,17 @@ def _payload_text(payload: Mapping[str, Any]) -> str:
     matches = payload.get("matches")
     if isinstance(matches, list) and matches:
         return json.dumps(matches, ensure_ascii=False, default=str)
+    # Tool-runtime wrappers commonly return ``{"resource": {...}}`` or
+    # ``{"result": {...}}`` rather than promoting the content to the top level.
+    # Inspect these envelopes so a real governed resource read is not mistaken
+    # for an empty read merely because of the transport wrapper.
+    for key in ("resource", "result", "data", "prompt"):
+        nested = payload.get(key)
+        if not isinstance(nested, Mapping):
+            continue
+        text = _payload_text(nested)
+        if text.strip():
+            return text
     return ""
 
 
@@ -111,6 +122,7 @@ def normalize_tool_typed_evidence_facts(
     request_arguments: Mapping[str, Any] | None,
     evidence_refs: Iterable[Any],
     target_binding: Mapping[str, Any] | None = None,
+    tool_status: str = "",
 ) -> tuple[dict[str, Any], ...]:
     """Return only structured, target-bound facts supported by the payload.
 
@@ -291,9 +303,18 @@ def normalize_tool_typed_evidence_facts(
         output = payload.get("stdout") or payload.get("output")
         if str(output or "").strip():
             add("command_output", "A target-bound command primitive returned execution output.")
-    resource_status = str(payload.get("status") or "").strip().lower()
+    resource_payload = payload.get("resource")
+    if not isinstance(resource_payload, Mapping):
+        resource_payload = {}
+    resource_status = str(
+        payload.get("status") or resource_payload.get("status") or tool_status
+    ).strip().lower()
     resource_uri = _bounded(
-        payload.get("resolved_uri") or payload.get("uri") or arguments.get("uri"),
+        resource_payload.get("resolved_uri")
+        or resource_payload.get("uri")
+        or payload.get("resolved_uri")
+        or payload.get("uri")
+        or arguments.get("uri"),
         240,
     )
     resource_text = _payload_text(payload)

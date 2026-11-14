@@ -462,6 +462,7 @@ def complete_host_target_session(
     if result.status not in {
         "finished",
         "budget_exhausted",
+        "contract_repair_exhausted",
         "failed",
         "cancelled",
     }:
@@ -509,8 +510,7 @@ def run_host_target_session(
     # This entrypoint is invoked only after an explicit Host-run start/claim.
     # A failed target loop must be reopened here; relying on task metadata for
     # the rearm marker raced the task update and made prepare-resume a no-op.
-    if state.terminal_status == "failed":
-        reopen_failed_host_target_after_resume(state)
+    reopen_failed_host_target_after_resume(state)
     live_coverage = _load_host_coverage_gaps(
         client,
         engagement_id=str(task.get("engagement_id") or config.engagement_id),

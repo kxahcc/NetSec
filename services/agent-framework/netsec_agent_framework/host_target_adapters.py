@@ -643,6 +643,7 @@ class HostToolGatewayAdapter:
                 if isinstance(result.envelope.get("target_binding"), Mapping)
                 else {}
             ),
+            tool_status=result.status,
         )
         return {
             "call_id": str(call.get("call_id") or call.get("id") or f"call-{index + 1}"),
@@ -1043,7 +1044,6 @@ class LangGraphHostTargetCheckpointAdapter:
             "finished",
             "cancelled",
             "budget_exhausted",
-            "contract_repair_exhausted",
         }:
             raise HostTargetAdapterContractError(
                 f"cannot fork terminal Host target state {source.terminal_status!r}"

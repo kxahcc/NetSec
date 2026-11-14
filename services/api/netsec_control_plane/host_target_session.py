@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from typing import Any
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlparse
 
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
@@ -47,6 +47,42 @@ HOST_TARGET_LOOP_EVENT_TYPES = {
 }
 
 _HOST_TARGET_EVENT_TYPE_SET = frozenset(HOST_TARGET_LOOP_EVENT_TYPES.values())
+
+
+def _normalize_handoff_surface_target(value: Any, fallback: str) -> str:
+    """Resolve a Stage-1 host/path lead against the approved target origin."""
+
+    text = str(value or "").strip()
+    fallback = str(fallback or "").strip()
+    if not text:
+        return fallback
+    parsed = urlparse(text)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        return text
+    fallback_parsed = urlparse(fallback)
+    if fallback_parsed.scheme not in {"http", "https"} or not fallback_parsed.netloc:
+        return text
+    scheme = fallback_parsed.scheme.casefold()
+    origin = f"{scheme}://{fallback_parsed.netloc}"
+    if text.startswith("//"):
+        candidate = urlparse(f"{scheme}:{text}")
+        return (
+            f"{scheme}:{text}"
+            if str(candidate.hostname or "").casefold()
+            == str(fallback_parsed.hostname or "").casefold()
+            else ""
+        )
+    if text.startswith("/"):
+        return origin + text
+    candidate = urlparse(f"//{text}")
+    if not candidate.hostname or candidate.hostname.casefold() != str(
+        fallback_parsed.hostname or ""
+    ).casefold():
+        # A scheme-less host from another origin is not silently promoted into
+        # this approved Host session. Stage-1 may retain it as context, but it
+        # must not create a target obligation or endpoint debt here.
+        return ""
+    return f"{scheme}://{text}"
 
 
 def build_initial_host_target_state(
@@ -119,11 +155,25 @@ def build_initial_host_target_state(
 
     for hypothesis in handoff.asm_hypotheses:
         claim_class = class_alias(hypothesis.claim_code)
+        surface_target = _normalize_handoff_surface_target(
+            hypothesis.target_binding,
+            target_value,
+        )
+        if not surface_target:
+            continue
         surface_row = {
             "surface_id": hypothesis.hypothesis_id,
             "claim_class": claim_class,
             "claim": hypothesis.claim,
-            "target": hypothesis.target_binding or target_value,
+            "target": surface_target,
+            "parameter": str(
+                getattr(hypothesis, "parameter", "")
+                or getattr(hypothesis, "param", "")
+                or ""
+            ).strip(),
+            "method": str(
+                getattr(hypothesis, "method", "") or "GET"
+            ).strip().upper(),
             "why": list(hypothesis.why),
             "evidence_refs": [
                 ref.evidence_id for ref in hypothesis.evidence_refs
@@ -137,14 +187,20 @@ def build_initial_host_target_state(
         collect_surface(surface_row, claim_class)
     for candidate in handoff.hypotheses:
         claim_class = class_alias(candidate.category)
+        surface_target = _normalize_handoff_surface_target(
+            candidate.url,
+            target_value,
+        )
+        if not surface_target:
+            continue
         row = {
             "surface_id": candidate.finding_id,
             "claim_class": claim_class,
             "claim_kind": candidate.channel_type or "candidate",
             "claim": candidate.title,
-            "target": candidate.url or target_value,
+            "target": surface_target,
             "parameter": candidate.param,
-            "method": candidate.method,
+            "method": str(candidate.method or "GET").strip().upper(),
             "evidence_refs": [
                 ref.evidence_id for ref in candidate.evidence_refs
             ],
@@ -332,19 +388,47 @@ def build_initial_host_target_state(
             ],
         }
 
-    evidence_refs = {
-        ref.evidence_id: {
+    evidence_targets: dict[str, set[str]] = {}
+    for surface in candidate_surfaces:
+        surface_target = _normalize_handoff_surface_target(
+            surface.get("target"),
+            target_value,
+        )
+        if not surface_target:
+            continue
+        for evidence_id in surface.get("evidence_refs") or ():
+            evidence_id = str(evidence_id or "").strip()
+            if evidence_id:
+                evidence_targets.setdefault(evidence_id, set()).add(surface_target)
+    for finding in handoff.service_findings:
+        if not isinstance(finding, Mapping):
+            continue
+        finding_target = _normalize_handoff_surface_target(
+            finding.get("url") or finding.get("endpoint"),
+            target_value,
+        )
+        raw_ids = finding.get("evidence_ids") or finding.get("evidence_refs") or ()
+        if isinstance(raw_ids, str):
+            raw_ids = raw_ids.split()
+        for evidence_id in raw_ids:
+            evidence_id = str(evidence_id or "").strip()
+            if evidence_id and finding_target:
+                evidence_targets.setdefault(evidence_id, set()).add(finding_target)
+
+    evidence_refs: dict[str, dict[str, Any]] = {}
+    for ref in (*handoff.evidence_refs, *handoff.chain_evidence_refs):
+        if not ref.evidence_id:
+            continue
+        record = {
             "evidence_id": ref.evidence_id,
             "artifact_uri": ref.artifact_uri,
             "artifact_hash": ref.artifact_hash,
             "observed_at": ref.observed_at.isoformat() if ref.observed_at else "",
         }
-        for ref in (
-            *handoff.evidence_refs,
-            *handoff.chain_evidence_refs,
-        )
-        if ref.evidence_id
-    }
+        targets = evidence_targets.get(ref.evidence_id, set())
+        if len(targets) == 1:
+            record["target_binding"] = {"url": next(iter(targets))}
+        evidence_refs[ref.evidence_id] = record
     risk_mode = str(getattr(handoff.risk_mode, "value", handoff.risk_mode))
     target_state = {
         "asset_id": target.asset_id,

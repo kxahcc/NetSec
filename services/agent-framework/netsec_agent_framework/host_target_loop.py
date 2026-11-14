@@ -3029,7 +3029,7 @@ def reopen_failed_host_target_after_resume(state: HostTargetLoopState) -> bool:
     repair tail; durable evidence, obligations and coverage remain intact.
     """
 
-    if state.terminal_status != "failed":
+    if state.terminal_status not in {"failed", "contract_repair_exhausted"}:
         return False
     failure_signature = str(
         state.budget.get("model_contract_failure_signature")
@@ -3080,8 +3080,16 @@ def reopen_failed_host_target_after_resume(state: HostTargetLoopState) -> bool:
     state.pending_gate = {}
     for key in (
         "failure_reason",
+        "terminal_reason",
+        "exhausted_reason",
         "model_contract_failure_signature",
         "contract_repair_without_tools",
+        "contract_repair_cycles_without_ledger_progress",
+        "contract_repair_ledger_fingerprint",
+        "semantic_duplicate_submit_signature",
+        "semantic_duplicate_submit_count",
+        "semantic_duplicate_breaker_tripped",
+        "semantic_duplicate_breaker_turn",
         "claim_repair_active",
         "claim_repair_obligation_ids",
     ):
@@ -3638,6 +3646,28 @@ def _artifact_source_target(state: HostTargetLoopState, uri: Any) -> str:
             target = str(arguments.get("url") or arguments.get("target") or "").strip()
             if target:
                 return target
+    wanted_evidence_id = _evidence_uri_id(wanted)
+    for evidence_id, record in (state.evidence_index or {}).items():
+        if not isinstance(record, Mapping):
+            continue
+        if not (
+            (wanted_evidence_id and str(evidence_id) == wanted_evidence_id)
+            or _matches({"artifact_uri": record.get("artifact_uri")})
+            or wanted.endswith(str(evidence_id))
+        ):
+            continue
+        binding = record.get("target_binding")
+        if isinstance(binding, Mapping):
+            target = str(
+                binding.get("url")
+                or binding.get("target")
+                or binding.get("endpoint")
+                or binding.get("host")
+                or binding.get("ip")
+                or ""
+            ).strip()
+            if target:
+                return target
     for fact in reversed(state.evidence_facts):
         if isinstance(fact, Mapping) and _matches(fact.get("artifact_refs")):
             return str(fact.get("target") or "").strip()
@@ -3845,9 +3875,23 @@ def _record_typed_evidence_facts(
                 if not isinstance(raw_fact, Mapping):
                     continue
                 fact_kind = str(raw_fact.get("kind") or "").strip().lower()
-                fact_target = _canonical_endpoint(
+                raw_fact_target = (
                     raw_fact.get("target") or raw_fact.get("endpoint") or target
                 )
+                fact_target = _canonical_endpoint(raw_fact_target)
+                source_target = (
+                    _canonical_endpoint(target)
+                    if tool_id == "resource_read"
+                    else ""
+                )
+                if source_target and (
+                    not fact_target
+                    or not str(raw_fact_target).startswith(("http://", "https://"))
+                ):
+                    # A resource handle is not the target that produced it.
+                    # Inherit the HTTP artifact provenance so the Judge can bind
+                    # a governed readback to the observed endpoint.
+                    fact_target = source_target
                 fact_summary = _bounded_text(
                     raw_fact.get("summary") or raw_fact.get("description") or "",
                     limit=360,
@@ -3870,17 +3914,24 @@ def _record_typed_evidence_facts(
                     {
                         "fact_id": fact_id,
                         "kind": fact_kind,
+                        "durable": True,
                         "target": fact_target,
                         "summary": fact_summary,
                         "evidence_refs": fact_refs,
                         "artifact_refs": (
                             {
                                 str(name): str(uri)
-                                for name, uri in list(
-                                    raw_fact.get("artifact_refs") or {}
+                                for name, uri in (
+                                    raw_fact.get("artifact_refs")
+                                    or result.get("artifact_refs")
+                                    or {}
                                 ).items()
                             }
-                            if isinstance(raw_fact.get("artifact_refs"), Mapping)
+                            if isinstance(
+                                raw_fact.get("artifact_refs")
+                                or result.get("artifact_refs"),
+                                Mapping,
+                            )
                             else {}
                         ),
                         "turn_index": _non_negative_int(
@@ -4231,7 +4282,8 @@ def bounded_typed_evidence_facts(
     durable = [
         item
         for item in ordered
-        if str(item[1].get("kind") or "") in _DURABLE_EVIDENCE_FACT_KINDS
+        if bool(item[1].get("durable"))
+        or str(item[1].get("kind") or "") in _DURABLE_EVIDENCE_FACT_KINDS
     ][-32:]
     durable_indexes = {index for index, _row in durable}
     remaining = max(0, limit - len(durable))
@@ -4462,7 +4514,8 @@ def priority_typed_evidence_facts(
     durable = [
         row
         for row in materialized
-        if str(row.get("kind") or "") in _DURABLE_EVIDENCE_FACT_KINDS
+        if bool(row.get("durable"))
+        or str(row.get("kind") or "") in _DURABLE_EVIDENCE_FACT_KINDS
     ][-min(limit, 12):]
     durable_ids = {id(row) for row in durable}
     remaining = max(0, limit - len(durable))

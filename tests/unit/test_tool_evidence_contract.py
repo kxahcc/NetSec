@@ -22,6 +22,7 @@ def _facts(
     *,
     arguments: dict | None = None,
     target_binding: dict | None = None,
+    tool_status: str = "",
 ) -> tuple[dict, ...]:
     return normalize_tool_typed_evidence_facts(
         tool_id=tool_id,
@@ -29,6 +30,7 @@ def _facts(
         request_arguments=arguments or {"url": "https://target.test/item?id=1"},
         evidence_refs=["ev-contract"],
         target_binding=target_binding or {},
+        tool_status=tool_status,
     )
 
 
@@ -90,13 +92,16 @@ def test_resource_read_and_file_like_http_response_emit_content_readback() -> No
     artifact = _facts(
         "resource_read",
         {
-            "status": "ok",
-            "uri": "artifacts/runs/sample/evidence/1.txt",
-            "resolved_uri": "artifacts/runs/sample/evidence/1.txt",
-            "text": "CMDI_MARK_7c4a\nuid=33(www-data)\n",
+            "type": "resource_read_result",
+            "resource": {
+                "uri": "artifacts/runs/sample/evidence/1.txt",
+                "mimeType": "text/plain",
+                "text": "CMDI_MARK_7c4a\nuid=33(www-data)\n",
+            },
         },
         arguments={"uri": "artifacts/runs/sample/evidence/1.txt"},
         target_binding={"url": "https://target.test/exec"},
+        tool_status="success",
     )
     config = _facts(
         "curl_http_probe",

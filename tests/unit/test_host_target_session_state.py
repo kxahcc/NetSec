@@ -110,6 +110,135 @@ def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None
     }
 
 
+def test_scheme_less_candidate_surface_is_bound_to_the_approved_origin() -> None:
+    host_run = _host_run()
+    host_run.handoff.asm_hypotheses = ()
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-cookie-flags",
+            category="exposed-config",
+            channel_type="candidate",
+            title="Cookie flags should be reviewed",
+            url="target.test",
+            param="",
+            method="",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+    surface = next(
+        row
+        for row in state.target_state["candidate_surfaces"]
+        if row["surface_id"] == "finding-cookie-flags"
+    )
+
+    assert surface["target"] == "http://target.test"
+    assert surface["method"] == "GET"
+    assert any(
+        row["endpoint"] == "http://target.test" for row in state.discovered_endpoints
+    )
+
+
+def test_asm_and_candidate_rows_with_the_same_default_surface_are_merged() -> None:
+    host_run = _host_run()
+    host_run.handoff.asm_hypotheses = (
+        SimpleNamespace(
+            hypothesis_id="hyp-login",
+            claim_code="auth",
+            claim="Login form is reachable",
+            target_binding="http://target.test/login.php",
+            why=("login form observed",),
+            evidence_criteria=(),
+            falsification_criteria=(),
+            suggested_probes=(),
+            required_depth="l1",
+            evidence_refs=(),
+        ),
+    )
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-login",
+            category="auth",
+            channel_type="login_form",
+            title="Login form is reachable",
+            url="http://target.test/login.php",
+            param="",
+            method="GET",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+    surfaces = [
+        row
+        for row in state.target_state["candidate_surfaces"]
+        if row["target"] == "http://target.test/login.php"
+    ]
+
+    assert len(surfaces) == 1
+    assert surfaces[0]["source"] == "candidate_finding"
+    assert surfaces[0]["method"] == "GET"
+
+
+def test_stage1_evidence_retains_unique_target_provenance_for_later_reads() -> None:
+    host_run = _host_run()
+    evidence_ref = SimpleNamespace(
+        evidence_id="ev-login",
+        artifact_uri="runtime/evidence/login.json",
+        artifact_hash="sha256:login",
+        observed_at=None,
+    )
+    host_run.handoff.asm_hypotheses = ()
+    host_run.handoff.evidence_refs = (evidence_ref,)
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-login-only",
+            category="auth",
+            channel_type="login_form",
+            title="Login form observed",
+            url="http://target.test/login.php",
+            param="username,password",
+            method="POST",
+            evidence_refs=(evidence_ref,),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+
+    assert state.evidence_index["ev-login"]["target_binding"] == {
+        "url": "http://target.test/login.php"
+    }
+
+
+def test_scheme_less_candidate_from_another_origin_is_not_promoted_into_scope() -> None:
+    host_run = _host_run()
+    host_run.handoff.asm_hypotheses = ()
+    host_run.handoff.hypotheses = (
+        SimpleNamespace(
+            finding_id="finding-external",
+            category="exposed-config",
+            channel_type="candidate",
+            title="External configuration lead",
+            url="outside.test/config",
+            param="",
+            method="GET",
+            evidence_refs=(),
+        ),
+    )
+
+    state = build_initial_host_target_state(host_run, task=None)
+
+    assert not any(
+        row["surface_id"] == "finding-external"
+        for row in state.target_state["candidate_surfaces"]
+    )
+    assert not any(
+        str(row.get("endpoint") or "").startswith("http://outside.test")
+        for row in state.discovered_endpoints
+    )
+
+
 def test_intake_depth_reaches_host_completion_policy() -> None:
     plan = build_operator_intake_plan(
         OperatorIntakeRequest(

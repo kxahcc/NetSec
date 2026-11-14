@@ -1677,6 +1677,36 @@ def test_authentication_fact_survives_a_long_http_observation_tail() -> None:
     assert any(row["kind"] == "authentication_success" for row in visible)
 
 
+def test_adapter_declared_durable_fact_survives_without_a_class_whitelist() -> None:
+    rows = [
+        {
+            "fact_id": "future-effect",
+            "kind": "future_unknown_effect",
+            "durable": True,
+            "target": "http://target.test/workflow",
+            "summary": "A future typed effect proved target-side behavior.",
+            "evidence_refs": ["ev-future"],
+        },
+        *[
+            {
+                "fact_id": f"noise-{index}",
+                "kind": "http_response",
+                "target": "http://target.test/item",
+                "summary": f"HTTP {200 + index % 3}",
+                "evidence_refs": [f"ev-{index}"],
+            }
+            for index in range(120)
+        ],
+    ]
+
+    bounded = bounded_typed_evidence_facts(rows, limit=96)
+    visible = priority_typed_evidence_facts(bounded, limit=24)
+
+    assert len(bounded) == 96
+    assert any(row.get("fact_id") == "future-effect" for row in bounded)
+    assert any(row.get("fact_id") == "future-effect" for row in visible)
+
+
 def test_evidence_opportunities_reach_the_decision_surface_compactly() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(

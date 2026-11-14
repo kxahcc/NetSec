@@ -1294,6 +1294,15 @@ def test_resource_read_inherits_the_artifact_target_for_typed_evidence() -> None
                         "text": "uid=33(www-data) gid=33(www-data)",
                     }
                 },
+                "typed_evidence_facts": [
+                    {
+                        "kind": "content_readback",
+                        "target": f"netsec://evidence/{artifact}",
+                        "summary": "Governed artifact read returned command output.",
+                        "evidence_refs": ["ev-readback"],
+                        "resource_kind": "file",
+                    }
+                ],
                 "evidence_refs": ["ev-readback"],
             },
         ),
@@ -1304,6 +1313,63 @@ def test_resource_read_inherits_the_artifact_target_for_typed_evidence() -> None
     )
     assert fact["target"] == "http://target.test/exec"
     assert fact["evidence_refs"] == ["ev-readback"]
+    readback = next(
+        row
+        for row in state.evidence_facts
+        if row["kind"] == "content_readback"
+    )
+    assert readback["target"] == "http://target.test/exec"
+
+
+def test_resource_read_uses_durable_evidence_provenance_after_recent_window_eviction() -> None:
+    state = _state(
+        obligations={},
+        evidence_index={
+            "ev-old": {
+                "evidence_id": "ev-old",
+                "artifact_uri": "artifacts/run/evidence/old-config.txt",
+                "target_binding": {
+                    "url": "http://target.test/config/config.inc.php.bak"
+                },
+                "agent_read": True,
+            }
+        },
+    )
+
+    _record_typed_evidence_facts(
+        state,
+        (
+            {
+                "tool_id": "resource_read",
+                "status": "success",
+                "summary": "Governed artifact read completed.",
+                "request_arguments": {"uri": "netsec://evidence/ev-old"},
+                "artifact_refs": {
+                    "body": "artifacts/run/evidence/old-config.txt"
+                },
+                "typed_evidence_facts": [
+                    {
+                        "kind": "content_readback",
+                        "target": "netsec://evidence/ev-old",
+                        "summary": "Configuration bytes were read back.",
+                        "evidence_refs": ["ev-old"],
+                        "resource_kind": "file",
+                    }
+                ],
+                "evidence_refs": ["ev-old"],
+            },
+        ),
+    )
+
+    readback = next(
+        row
+        for row in state.evidence_facts
+        if row["kind"] == "content_readback"
+    )
+    assert readback["target"] == "http://target.test/config/config.inc.php.bak"
+    assert readback["artifact_refs"] == {
+        "body": "artifacts/run/evidence/old-config.txt"
+    }
 
 
 def test_replay_differential_and_sqlmap_findings_become_typed_facts() -> None:
@@ -5501,6 +5567,44 @@ def test_failed_contract_repair_is_reopened_for_an_explicit_resume() -> None:
     assert "contract_repair_without_tools" not in state.budget
     assert state.budget["model_contract_failures"] == 0
     assert state.budget["resume_count"] == 1
+    assert json.loads(state.transcript[-1]["content"])["kind"] == (
+        "host_target_resumed_after_contract_failure"
+    )
+
+
+def test_contract_repair_exhaustion_is_reopenable_without_replaying_old_loop() -> None:
+    state = _state(
+        terminal_status="contract_repair_exhausted",
+        loop_condition="",
+        transcript=[
+            {"role": "assistant", "content": '{"decision":"record_state"}'},
+            {
+                "role": "user",
+                "content": (
+                    '{"kind":"host_target_contract_repair",'
+                    '"error":"record_state_no_progress"}'
+                ),
+            },
+        ],
+        budget={
+            "terminal_reason": "contract_repair_loop_no_progress",
+            "exhausted_reason": "contract_repair_loop_no_progress",
+            "model_contract_failures": 3,
+            "consecutive_model_contract_failures": 3,
+            "contract_repair_cycles_without_ledger_progress": 2,
+            "semantic_duplicate_submit_count": 2,
+            "semantic_duplicate_breaker_tripped": True,
+        },
+    )
+
+    assert reopen_failed_host_target_after_resume(state) is True
+    assert state.terminal_status == ""
+    assert "terminal_reason" not in state.budget
+    assert "exhausted_reason" not in state.budget
+    assert "contract_repair_cycles_without_ledger_progress" not in state.budget
+    assert "semantic_duplicate_submit_count" not in state.budget
+    assert "semantic_duplicate_breaker_tripped" not in state.budget
+    assert state.budget["model_contract_failures"] == 0
     assert json.loads(state.transcript[-1]["content"])["kind"] == (
         "host_target_resumed_after_contract_failure"
     )

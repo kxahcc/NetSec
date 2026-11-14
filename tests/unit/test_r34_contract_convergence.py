@@ -122,6 +122,39 @@ def test_failed_target_loop_publishes_terminal_status_and_model_usage() -> None:
     assert readings["host_target_tool_call_count"] == 30
 
 
+def test_contract_repair_terminal_is_not_collapsed_to_generic_failed() -> None:
+    events = (
+        SimpleNamespace(
+            event_type="host.session.finished",
+            payload={
+                "host_run_id": "run-contract",
+                "terminal_status": "contract_repair_exhausted",
+                "completion_status": "contract_repair_exhausted",
+                "turn_index": 12,
+                "obligations": [
+                    {
+                        "id": "obligation:open",
+                        "status": "not_attempted",
+                    }
+                ],
+                "model_usage": {"calls": 12},
+                "budget": {"tool_calls_used": 20},
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            payload={
+                "host_run_id": "run-contract",
+                "status": "failed",
+            },
+        ),
+    )
+
+    readings = _writer_coverage_readings(ledger=None, events=events)
+
+    assert readings["host_target_terminal_status"] == "contract_repair_exhausted"
+
+
 def test_host_recovery_usage_reads_model_call_events() -> None:
     event = SimpleNamespace(
         event_type="agent_runtime.model_call_completed",

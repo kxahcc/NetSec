@@ -1057,6 +1057,41 @@ def test_failed_target_loop_also_closes_the_host_run() -> None:
     assert client.posts[0][1]["status"] == "failed"
 
 
+def test_contract_repair_exhaustion_is_reported_as_its_own_terminal_status() -> None:
+    class _Client:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {}
+
+    client = _Client()
+    result = host_target_worker.HostTargetLoopResult(
+        status="contract_repair_exhausted",
+        state=HostTargetLoopState(
+            engagement_id="eng-1",
+            host_run_id="run-1",
+            target="http://target.test/",
+            terminal_status="contract_repair_exhausted",
+            budget={"terminal_reason": "coverage_contract_repair_exhausted"},
+        ),
+        reason="coverage_contract_repair_exhausted",
+    )
+
+    host_target_worker.complete_host_target_session(
+        client=client,
+        task={"engagement_id": "eng-1", "host_run_id": "run-1"},
+        result=result,
+    )
+
+    assert client.posts[0][0].endswith("/target-loop:complete")
+    assert client.posts[0][1]["status"] == "contract_repair_exhausted"
+    assert client.posts[0][1]["state"]["terminal_status"] == (
+        "contract_repair_exhausted"
+    )
+
+
 def test_superseded_duplicate_never_terminalizes_the_host_run() -> None:
     class _Client:
         def __init__(self) -> None:

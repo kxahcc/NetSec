@@ -1471,7 +1471,18 @@ def build_engagement_report(
             "canceled": "cancelled",
         }.get(run_status)
         if terminal_status:
-            _host_coverage_readings["host_target_terminal_status"] = terminal_status
+            prior_terminal_status = str(
+                _host_coverage_readings.get("host_target_terminal_status") or ""
+            )
+            # The Host event retains the precise reason. A generic terminal run
+            # status of ``failed`` must not erase ``contract_repair_exhausted``
+            # from the report and collapse it back into an opaque runtime
+            # failure.
+            if not (
+                terminal_status == "failed"
+                and prior_terminal_status == "contract_repair_exhausted"
+            ):
+                _host_coverage_readings["host_target_terminal_status"] = terminal_status
     # The legacy graph projection remains useful as an audit reading, but it is
     # not the terminal truth once a Host run exists. Mixing the two produced a
     # report that simultaneously said "Host settlement complete" and "workspace
@@ -1496,6 +1507,7 @@ def build_engagement_report(
         host_phase = {
             "finished": "reporting",
             "budget_exhausted": "blocked",
+            "contract_repair_exhausted": "failed",
             "failed": "failed",
             "cancelled": "cancelled",
         }.get(host_terminal_status, "validation")
@@ -1507,7 +1519,11 @@ def build_engagement_report(
                     "reason": (
                         "host_runtime_budget_exhausted"
                         if host_terminal_status == "budget_exhausted"
-                        else "host_settlement_incomplete"
+                        else (
+                            "host_contract_repair_exhausted"
+                            if host_terminal_status == "contract_repair_exhausted"
+                            else "host_settlement_incomplete"
+                        )
                     ),
                     "settlement_debt_count": int(
                         _host_coverage_readings.get(
