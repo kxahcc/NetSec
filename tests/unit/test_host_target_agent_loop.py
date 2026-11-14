@@ -32,6 +32,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     unreviewed_visited_endpoints,
     unvisited_surface_endpoints,
     settlement_reading,
+    settlement_ready_for_finish,
     reconcile_host_terminal_outcome,
     validate_agent_decision_turn,
     _merge_tool_shortlist,
@@ -8989,7 +8990,7 @@ def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited
                 }
             },
             discovered_endpoints=[
-                {"endpoint": "http://target.test/unvisited", "method": "GET"}
+                {"endpoint": "http://target.test/admin/unvisited", "method": "GET"}
             ],
             budget={
                 "max_turns": 2,
@@ -9007,6 +9008,67 @@ def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited
         "partial_after_settlement_budget"
     )
     assert result.state.budget["settlement_unvisited_endpoints"]
+
+
+def test_low_value_visited_page_debt_finishes_as_truthful_partial() -> None:
+    endpoint = "http://target.test/docs/guide.pdf"
+    state = _state(
+        obligations={},
+        discovered_endpoints=[{"endpoint": endpoint, "method": "GET"}],
+        visited_endpoints=[endpoint],
+        input_points=[],
+        budget={"settlement_mode": True},
+    )
+    reading = settlement_reading(state)
+    assert reading["debt_count"] > 0
+    assert reading["blocking_debt_count"] == 0
+    assert reading["deferrable_debt_count"] > 0
+    assert reading["safe_to_finish"] is True
+    assert settlement_ready_for_finish(state) is True
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+    )
+    result = HostTargetLoopState.model_validate(runner._budget_node(state))
+
+    assert result.terminal_status == "finished"
+    assert result.budget["completion_mode"] == "deferred_low_value_coverage"
+    assert result.budget["coverage_disposition"] == (
+        "partial_after_deferred_coverage"
+    )
+    assert result.budget["completion_blocking_debt_count"] == 0
+    assert result.budget["completion_deferred_debt_count"] > 0
+    assert "exhausted_reason" not in result.budget
+
+
+def test_high_value_unvisited_endpoint_still_blocks_normal_finish() -> None:
+    endpoint = "http://target.test/admin/users"
+    state = _state(
+        obligations={},
+        discovered_endpoints=[{"endpoint": endpoint, "method": "POST"}],
+        visited_endpoints=[],
+        input_points=[],
+        budget={"settlement_mode": True},
+    )
+    reading = settlement_reading(state)
+    assert reading["blocking_debt_count"] > 0
+    assert reading["safe_to_finish"] is False
+    assert settlement_ready_for_finish(state) is False
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+    )
+    result = HostTargetLoopState.model_validate(runner._budget_node(state))
+
+    assert result.terminal_status == "budget_exhausted"
+    assert result.budget["completion_blocking_debt_count"] > 0
+    assert result.budget["exhausted_reason"] == "settlement_coverage_incomplete"
 
 
 def test_finished_state_cannot_bypass_open_coverage() -> None:

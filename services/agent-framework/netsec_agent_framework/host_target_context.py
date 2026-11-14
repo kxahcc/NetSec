@@ -853,7 +853,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         allowed_decisions = ["record_state"]
         if ready_obligation_ids:
             allowed_decisions.insert(0, "submit_claims")
-        if settlement.get("complete"):
+        if settlement.get("complete") or settlement.get("safe_to_finish"):
             allowed_decisions = ["finish"]
     else:
         allowed_decisions = [
@@ -1128,9 +1128,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "allowed_decisions": allowed_decisions,
         "ready_obligation_ids": ready_obligation_ids[:32],
         "settlement_complete": bool(settlement.get("complete")),
+        "settlement_safe_to_finish": bool(settlement.get("safe_to_finish")),
+        "settlement_blocking_debt_count": int(
+            settlement.get("blocking_debt_count") or 0
+        ),
+        "settlement_deferrable_debt_count": int(
+            settlement.get("deferrable_debt_count") or 0
+        ),
         "decision_guidance": (
-            "Choose only from allowed_decisions. If settlement_complete is true, "
-            "return finish. If coverage debt remains and no ready obligation exists, "
+            "Choose only from allowed_decisions. If settlement_safe_to_finish is true, "
+            "finish and preserve any deferrable debt as partial. If blocking debt remains and no ready obligation exists, "
             "return record_state with typed coverage rows; never submit an empty claim list. "
             "Do not resubmit claim_repair_deferred_obligation_ids with the same evidence; "
             "continue other observed surfaces until the missing typed lane evidence exists."

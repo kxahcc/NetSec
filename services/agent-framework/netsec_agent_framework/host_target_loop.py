@@ -266,6 +266,7 @@ _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
 _MAX_PROOF_TAIL_SEGMENTS = 3
+_COMPLETION_DEFERRED_ENDPOINT_PRIORITY = 30
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 2_000
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
@@ -1795,8 +1796,31 @@ class HostTargetLoopRunner:
 
     def _finish_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         update = state.model_copy(deep=True)
+        completion = settlement_reading(update)
         update.terminal_status = "finished"
         update.loop_condition = ""
+        update.budget["completion_mode"] = (
+            "coverage_complete"
+            if completion["complete"]
+            else "deferred_low_value_coverage"
+        )
+        if completion["complete"]:
+            existing_disposition = str(
+                update.budget.get("coverage_disposition") or ""
+            )
+            if not existing_disposition or existing_disposition.startswith("partial_"):
+                update.budget["coverage_disposition"] = "complete"
+        else:
+            update.budget["coverage_disposition"] = (
+                "partial_after_deferred_coverage"
+            )
+        update.budget["completion_blocking_debt_count"] = completion[
+            "blocking_debt_count"
+        ]
+        update.budget["completion_deferred_debt_count"] = completion[
+            "deferrable_debt_count"
+        ]
+        update.budget.pop("exhausted_reason", None)
         self._remember(update)
         self._save_checkpoint(update, FINISH)
         return update.model_dump(mode="json")
@@ -1831,20 +1855,13 @@ class HostTargetLoopRunner:
             unresolved_coverage = unresolved_coverage_requirements(update)
             unreviewed_units = unreviewed_applicability_units(update)
             unvisited_endpoints = unvisited_surface_endpoints(update)
-            partially_settled = bool(
-                unresolved_obligation_ids
-                or remaining_coverage_gap_count > 0
-                or unresolved_coverage
-                or unreviewed_units
-                or unvisited_endpoints
-            )
-            update.terminal_status = (
-                "budget_exhausted" if partially_settled else "finished"
-            )
+            completion = settlement_reading(update)
+            blocked = bool(completion["blocking_debt_count"])
+            update.terminal_status = "budget_exhausted" if blocked else "finished"
             # This is a derived reading, not a historical preference.  A stale
             # partial disposition from an earlier projection must not survive a
             # settlement turn whose canonical frontier is now clean.
-            if partially_settled:
+            if blocked:
                 # Preserve the more specific partial cause already recorded by
                 # contract repair or the terminal guard.  Only a clean frontier
                 # is allowed to replace a stale partial reading.
@@ -1854,14 +1871,26 @@ class HostTargetLoopRunner:
                     update.budget["coverage_disposition"] = (
                         "partial_after_settlement_budget"
                     )
-            else:
+            elif completion["complete"]:
                 update.budget["coverage_disposition"] = (
                     "complete_after_settlement_budget"
                 )
+                update.budget["completion_mode"] = "coverage_complete"
+            else:
+                update.budget["coverage_disposition"] = (
+                    "partial_after_deferred_coverage"
+                )
+                update.budget["completion_mode"] = "deferred_low_value_coverage"
             update.budget["settlement_unresolved_obligation_ids"] = list(
                 unresolved_obligation_ids
             )
-            if partially_settled:
+            update.budget["completion_blocking_debt_count"] = completion[
+                "blocking_debt_count"
+            ]
+            update.budget["completion_deferred_debt_count"] = completion[
+                "deferrable_debt_count"
+            ]
+            if blocked:
                 update.budget["exhausted_reason"] = (
                     "target_unreachable"
                     if bool(update.budget.get("target_unreachable"))
@@ -9063,10 +9092,55 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "total": len(domain_ledger.coverage_debt),
     }
     debt_count = len(domain_ledger.coverage_debt)
+    peer_endpoints = tuple(
+        _canonical_endpoint(row.get("endpoint"))
+        for row in canonical_state.discovered_endpoints
+        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+    )
+    blocking_debts: list[dict[str, Any]] = []
+    deferrable_debts: list[dict[str, Any]] = []
+    for debt in domain_ledger.coverage_debt:
+        metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
+        basis = str(metadata.get("basis") or "").strip().lower()
+        deferrable = False
+        if debt.kind == "surface_review" and basis == "visited_without_surface_review":
+            # A fetched page is already observed. Requiring model-authored
+            # disposition for every static page creates unbounded bookkeeping.
+            deferrable = True
+        elif debt.kind == "endpoint_visit":
+            priority, _reasons = surface_frontier_priority(
+                debt.target,
+                method=str(metadata.get("method") or "GET"),
+                peer_endpoints=peer_endpoints,
+                source_ref=str(metadata.get("source_ref") or ""),
+            )
+            deferrable = priority < _COMPLETION_DEFERRED_ENDPOINT_PRIORITY
+        compact_debt = {
+            "debt_id": debt.debt_id,
+            "kind": debt.kind,
+            "target": debt.target,
+            "mechanism_class": debt.mechanism_class,
+            "reason": debt.reason,
+        }
+        (deferrable_debts if deferrable else blocking_debts).append(compact_debt)
     return {
         "schema_version": "netsec.host_settlement_reading/1",
         "complete": debt_count == 0,
+        "safe_to_finish": not blocking_debts,
         "debt_count": debt_count,
+        "blocking_debt_count": len(blocking_debts),
+        "deferrable_debt_count": len(deferrable_debts),
+        "blocking_debts": blocking_debts[:64],
+        "deferrable_debts": deferrable_debts[:64],
+        "completion_policy": {
+            "mode": "risk_saturation",
+            "deferred_endpoint_priority_floor": _COMPLETION_DEFERRED_ENDPOINT_PRIORITY,
+            "deferred_surface_review_basis": "visited_without_surface_review",
+            "blocking": (
+                "mechanism, proof, input review, evidence triage, mutation, "
+                "finding contract, unreachable target, and higher-priority endpoints"
+            ),
+        },
         "counts": counts,
         "open_obligation_ids": open_ids,
         "uncovered_candidate_inputs": uncovered,
@@ -9085,7 +9159,8 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
 def settlement_ready_for_finish(state: HostTargetLoopState) -> bool:
     """Whether every live completion condition is already satisfied."""
 
-    return bool(settlement_reading(state)["complete"])
+    reading = settlement_reading(state)
+    return bool(reading["complete"] or reading["safe_to_finish"])
 
 
 def reconcile_host_terminal_outcome(

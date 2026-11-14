@@ -1196,6 +1196,26 @@ def test_proof_frontier_prioritizes_existing_ready_evidence_and_missing_deltas()
     assert "web_login_form" in auth["tools"]
 
 
+def test_deferred_low_value_debt_exposes_finish_as_the_only_settlement_action() -> None:
+    endpoint = "http://target.test/docs/guide.pdf"
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            obligations={},
+            budget={"settlement_mode": True},
+            discovered_endpoints=[{"endpoint": endpoint, "method": "GET"}],
+            visited_endpoints=[endpoint],
+            input_points=[],
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["allowed_decisions"] == ["finish"]
+    assert context["settlement_complete"] is False
+    assert context["settlement_safe_to_finish"] is True
+    assert context["settlement_blocking_debt_count"] == 0
+    assert context["settlement_deferrable_debt_count"] > 0
+
+
 def test_context_exposes_a_model_owned_breadth_queue() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(
