@@ -2126,7 +2126,10 @@ class HostTargetLoopRunner:
         }
         if in_granted_tail and not safety_handoff:
             return
-        last_evidence_turn = _latest_accepted_evidence_turn(state)
+        last_evidence_turn = max(
+            _latest_accepted_evidence_turn(state),
+            _latest_typed_evidence_turn(state),
+        )
         tail_baseline_evidence_turn = _non_negative_int(
             state.budget.get("proof_tail_baseline_evidence_turn")
         )
@@ -2236,7 +2239,7 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_baseline_debt_count"] = current_debt_count
             state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
-            state.budget["proof_tail_reason"] = "accepted_evidence_before_settlement"
+            state.budget["proof_tail_reason"] = "recent_evidence_before_settlement"
             state.memory.append(
                 {
                     "kind": "proof_tail_granted",
@@ -3017,6 +3020,19 @@ def _latest_accepted_evidence_turn(state: HostTargetLoopState) -> int:
         if turn > 0:
             turns.append(turn)
     return max(turns, default=0)
+
+
+def _latest_typed_evidence_turn(state: HostTargetLoopState) -> int:
+    """Latest turn that produced a durable typed target fact."""
+
+    return max(
+        (
+            _non_negative_int(row.get("turn_index"))
+            for row in state.evidence_facts
+            if isinstance(row, Mapping)
+        ),
+        default=0,
+    )
 
 
 def _settlement_budget_reserve(

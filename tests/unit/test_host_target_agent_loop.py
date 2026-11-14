@@ -6336,6 +6336,50 @@ def test_new_evidence_during_proof_tail_gets_a_progress_bounded_segment() -> Non
     assert runner._effective_turn_limit(state) == 37
 
 
+def test_typed_evidence_during_proof_tail_also_gets_a_bounded_segment() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=16,
+    )
+    state = _state(
+        turn_index=2,
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "target": "http://target.test/not-yet-visited",
+                "turn_index": 2,
+            }
+        ],
+        discovered_endpoints=[
+            {
+                "endpoint": "http://target.test/not-yet-visited",
+                "method": "GET",
+                "source_ref": "ev-surface",
+            }
+        ],
+        budget={"max_turns": 2},
+    )
+    runner._enter_settlement_after_proof_budget(state)
+    assert state.budget["proof_tail_segments"] == 1
+
+    state.turn_index = 8
+    state.evidence_facts.append(
+        {
+            "kind": "content_readback",
+            "target": "http://target.test/not-yet-visited",
+            "turn_index": 7,
+        }
+    )
+    runner._enter_settlement_after_proof_budget(state)
+
+    assert state.budget["proof_tail_segments"] == 2
+    assert state.budget["proof_tail_reason"] == "accepted_evidence_during_proof_tail"
+
+
 def test_recent_evidence_shortly_before_the_boundary_still_gets_a_proof_tail() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -6371,7 +6415,7 @@ def test_recent_evidence_shortly_before_the_boundary_still_gets_a_proof_tail() -
 
     assert state.budget.get("settlement_mode") is not True
     assert state.budget["proof_tail_used"] is True
-    assert state.budget["proof_tail_reason"] == "accepted_evidence_before_settlement"
+    assert state.budget["proof_tail_reason"] == "recent_evidence_before_settlement"
 
 
 def test_accepted_evidence_without_remaining_work_does_not_burn_a_proof_tail() -> None:
