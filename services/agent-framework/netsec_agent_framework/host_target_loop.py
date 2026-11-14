@@ -4617,6 +4617,21 @@ def _record_evidence_opportunities(
             )
             if fact is not None:
                 jobs.append((_EVIDENCE_OPPORTUNITY_HINTS[kind], kind, fact))
+        if "http_differential" in fact_kinds:
+            differential = next(
+                (
+                    row
+                    for row in reversed(facts)
+                    if str(row.get("kind") or "") == "http_differential"
+                ),
+                None,
+            )
+            if differential is not None:
+                # The platform can preserve the differential without deciding
+                # which vulnerability class explains it. The model owns that
+                # attribution; keeping an unclassified opportunity prevents the
+                # evidence from disappearing when transcript compaction occurs.
+                jobs.append(("", "http_differential", differential))
         if {"upload_acceptance", "upload_readback"}.issubset(fact_kinds):
             fact = next(
                 (
@@ -4693,7 +4708,7 @@ def _record_evidence_opportunities(
             ).hexdigest()[:16]
             opportunity_id = f"evidence-opportunity-{candidate_id}"
             suggestions = []
-            if class_name not in excluded_classes and (
+            if class_name and class_name not in excluded_classes and (
                 not allowed_classes or class_name in allowed_classes
             ):
                 suggestions.append(class_name)

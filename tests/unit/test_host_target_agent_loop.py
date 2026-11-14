@@ -2449,6 +2449,37 @@ def test_evidence_opportunity_never_creates_a_platform_vulnerability_hypothesis(
     assert open_evidence_opportunities(state)[0]["evidence_refs"] == ["ev-xss"]
 
 
+def test_unclassified_http_differential_is_preserved_for_model_triage() -> None:
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "http_differential",
+                "target": "http://target.test/item",
+                "summary": "control and payload responses differ",
+                "evidence_refs": ["ev-control", "ev-effect"],
+            }
+        ],
+    )
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": "HTTP/1.1 200 OK",
+        "request_arguments": {
+            "method": "GET",
+            "url": "http://target.test/item?id=payload",
+        },
+        "evidence_refs": ["ev-effect"],
+    }
+
+    _record_evidence_opportunities(state, (result,))
+
+    opportunity = open_evidence_opportunities(state)[0]
+    assert "http_differential" in opportunity["fact_kinds"]
+    assert opportunity["suggested_claim_classes"] == []
+    assert state.hypotheses == []
+
+
 def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> None:
     result = {
         "tool_id": "http_state_change_workflow",
