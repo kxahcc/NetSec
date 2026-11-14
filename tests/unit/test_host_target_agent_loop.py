@@ -69,6 +69,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _canonical_endpoint,
     _bind_target_session_identity,
     _normalize_report_fields,
+    _normalize_hypothesis_update,
     _tool_transcript_messages,
     _resolve_obligation_reference,
     _bound_obligations,
@@ -1734,6 +1735,63 @@ def test_terminal_obligation_closes_an_earlier_sparse_hypothesis() -> None:
         "obligation:claim-upload"
     )
     assert state.hypotheses[0]["evidence_refs"] == ["ev-upload"]
+
+
+def test_unknown_effect_hypothesis_does_not_require_a_fixed_claim_class() -> None:
+    normalized = _normalize_hypothesis_update(
+        {},
+        {
+            "id": "hyp-supply-chain",
+            "claim": "A dependency changes the effect of a trusted update.",
+            "effect_kind": "dependency_compromise",
+            "target": "http://target.test/update",
+            "required_evidence_kinds": ["cross_identity"],
+        },
+        index=0,
+        objective_scope={},
+    )
+
+    assert normalized["claim_class"] == "custom_dependency_compromise"
+    assert normalized["effect_kind"] == "dependency_compromise"
+    assert normalized["required_evidence_kinds"] == ["cross_identity"]
+
+
+def test_coverage_sync_builds_the_durable_target_graph() -> None:
+    state = _state(
+        obligations={},
+        target_state={
+            "auth_context": {
+                "identities": [{"identity_id": "admin", "roles": ["admin"]}],
+                "sessions": [
+                    {
+                        "session_id": "session-admin",
+                        "identity_id": "admin",
+                        "authenticated": True,
+                    }
+                ],
+            }
+        },
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/admin/users", "method": "POST"}
+        ],
+        input_points=[
+            {
+                "endpoint": "http://target.test/admin/users",
+                "method": "POST",
+                "location": "body_form",
+                "name": "role",
+            }
+        ],
+    )
+
+    _synchronize_coverage_guidance(state)
+
+    assert {actor.actor_id for actor in state.target_graph.actors} == {
+        "actor:anonymous",
+        "admin",
+    }
+    assert any(resource.kind == "input" for resource in state.target_graph.resources)
+    assert state.target_graph.boundaries
 
 
 def test_cleanup_assertion_absence_is_not_browser_execution_proof() -> None:
@@ -6297,6 +6355,7 @@ def test_hypothesis_updates_merge_by_identity_instead_of_growing_duplicates() ->
         "id": "hyp-custom",
         "claim": "refined wording",
         "claim_class": "custom_abuse",
+            "effect_kind": "custom",
         "claim_kind": "finding",
         "target": "http://target.test/",
         "status": "testing",

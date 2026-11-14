@@ -1188,6 +1188,7 @@ def test_proof_frontier_prioritizes_existing_ready_evidence_and_missing_deltas()
     xss = next(row for row in frontier if row["class"] == "xss")
     auth = next(row for row in frontier if row["class"] == "auth")
     assert frontier[0]["class"] == "xss"
+    assert xss["effect_kind"] == "client_execution"
     assert xss["readiness"] == "ready_for_claim"
     assert xss["missing"] == ""
     assert "browser_execution" in xss["observed"]
@@ -1369,7 +1370,7 @@ def test_one_million_token_window_batches_the_frontier_but_keeps_counts_complete
     assert len(context["target_state"]["observations"]) == 2
     # Keep the volatile state tail small enough that the append-only
     # system/scope/transcript prefix dominates provider prompt-cache credit.
-    assert len(prompt.context_message["content"]) < 12_000
+    assert len(prompt.context_message["content"]) < 12_500
 
 
 def test_dense_host_state_keeps_the_hard_context_cap_and_all_mechanism_classes() -> None:

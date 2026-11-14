@@ -23,6 +23,10 @@ from .host_target_session import (
     host_target_event_payload,
     latest_host_target_state,
 )
+from .app_helpers import (
+    _latest_operator_intake_event,
+    _operator_intake_plan_from_event,
+)
 from netsec_agent_framework.host_target_loop import (
     HostTargetLoopState,
     _synchronize_coverage_guidance,
@@ -244,7 +248,17 @@ def register_engagement_host_routes(
             )
             source = "event_checkpoint"
         if state is None:
-            state = build_initial_host_target_state(record, task=None)
+            intake_plan = _operator_intake_plan_from_event(
+                _latest_operator_intake_event(
+                    active_store.list_events(engagement_id)
+                )
+            )
+            intake_task = (
+                {"metadata": dict(intake_plan.agent_context_defaults)}
+                if intake_plan is not None
+                else None
+            )
+            state = build_initial_host_target_state(record, task=intake_task)
             source = "handoff"
         # Read APIs return a normalized projection without mutating the stored
         # checkpoint: old context controls/tool paths and stale hypothesis

@@ -26,6 +26,7 @@ from netsec_v2_contracts.input_semantics import context_only_input_reason
 from pydantic import BaseModel, ConfigDict, Field
 
 from .host_coverage_contract import infer_mechanism_requirements
+from .host_domain_contract import effect_kind_for_claim
 from .subject_identity import subject_key
 
 
@@ -61,6 +62,7 @@ class MechanismHypothesis(DomainLedgerModel):
     surface_fact_ids: tuple[str, ...] = Field(default_factory=tuple)
     claim: str
     claim_class: str = ""
+    effect_kind: str = "custom"
     target: str = ""
     method: str = ""
     parameter: str = ""
@@ -105,6 +107,7 @@ class EvidenceVerdict(DomainLedgerModel):
     claim_kind: str = ""
     proof_attempt_ids: tuple[str, ...] = Field(default_factory=tuple)
     claim_class: str = ""
+    effect_kind: str = "custom"
     target: str = ""
     method: str = ""
     parameter: str = ""
@@ -121,6 +124,7 @@ class Finding(DomainLedgerModel):
     hypothesis_id: str = ""
     verdict_id: str = ""
     claim_class: str = ""
+    effect_kind: str = "custom"
     target: str = ""
     method: str = ""
     parameter: str = ""
@@ -143,6 +147,7 @@ class CoverageDebt(DomainLedgerModel):
     surface_fact_id: str = ""
     hypothesis_id: str = ""
     mechanism_class: str = ""
+    effect_kind: str = "custom"
     reason: str = ""
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -229,8 +234,20 @@ class CanonicalDomainLedger(DomainLedgerModel):
 
     def summary(self) -> dict[str, Any]:
         verdict_counts: dict[str, int] = {}
+        hypothesis_effect_kind_counts: dict[str, int] = {}
+        finding_effect_kind_counts: dict[str, int] = {}
         for verdict in self.verdicts:
             verdict_counts[verdict.status] = verdict_counts.get(verdict.status, 0) + 1
+        for hypothesis in self.mechanism_hypotheses:
+            kind = hypothesis.effect_kind or "custom"
+            hypothesis_effect_kind_counts[kind] = (
+                hypothesis_effect_kind_counts.get(kind, 0) + 1
+            )
+        for finding in self.findings:
+            kind = finding.effect_kind or "custom"
+            finding_effect_kind_counts[kind] = (
+                finding_effect_kind_counts.get(kind, 0) + 1
+            )
         coverage = self.coverage_summary()
         accepted_finding_verdicts = [
             verdict
@@ -280,6 +297,12 @@ class CanonicalDomainLedger(DomainLedgerModel):
             ),
             "coverage_debt_count": len(self.coverage_debt),
             "verdict_status_counts": dict(sorted(verdict_counts.items())),
+            "hypothesis_effect_kind_counts": dict(
+                sorted(hypothesis_effect_kind_counts.items())
+            ),
+            "finding_effect_kind_counts": dict(
+                sorted(finding_effect_kind_counts.items())
+            ),
             "coverage_complete": not self.coverage_debt,
             **coverage,
         }
@@ -675,6 +698,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 claim_class=canonical_class_name(
                     raw.get("claim_class") or raw.get("class") or raw.get("category")
                 ),
+                effect_kind=effect_kind_for_claim(raw),
                 target=_canonical_target(raw.get("target")),
                 method=str(raw.get("method") or "GET").upper(),
                 parameter=str(raw.get("parameter") or raw.get("param") or ""),
@@ -773,6 +797,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 claim_class=canonical_class_name(
                     raw.get("claim_class") or raw.get("class")
                 ),
+                effect_kind=effect_kind_for_claim(raw),
                 target=_canonical_target(raw.get("target")),
                 method=str(raw.get("method") or "GET").upper(),
                 parameter=str(
@@ -807,6 +832,11 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     "claim_id": existing.claim_id or str(raw.get("claim_id") or "").strip(),
                     "claim_kind": existing.claim_kind
                     or str(raw.get("claim_kind") or raw.get("kind") or "").strip().lower(),
+                    "effect_kind": (
+                        existing.effect_kind
+                        if existing.effect_kind != "custom"
+                        else effect_kind_for_claim(raw)
+                    ),
                     "evidence_refs": tuple(
                         dict.fromkeys(
                             (*existing.evidence_refs, *_strings(raw.get("evidence_refs") or raw.get("evidence_ref")))
@@ -829,6 +859,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             claim_id=str(raw.get("claim_id") or "").strip(),
             claim_kind=str(raw.get("claim_kind") or raw.get("kind") or "").strip().lower(),
             claim_class=canonical_class_name(raw.get("class") or raw.get("claim_class")),
+            effect_kind=effect_kind_for_claim(raw),
             target=_canonical_target(raw.get("target")),
             method=str(raw.get("method") or "GET").upper(),
             parameter=str(
@@ -1055,6 +1086,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     hypothesis_id=verdict.hypothesis_id,
                     verdict_id=verdict.verdict_id,
                     claim_class=verdict.claim_class,
+                    effect_kind=verdict.effect_kind,
                     target=candidate["target"],
                     method=candidate["method"],
                     parameter=candidate["parameter"],
@@ -1412,6 +1444,14 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     # it must not leave two POST form fields open merely because the Judge did
     # not repeat their names in the verdict parameter field.
     broad_surface_evidence: dict[tuple[str, str], set[str]] = {}
+    hypothesis_effect_by_class = {
+        hypothesis.claim_class: hypothesis.effect_kind
+        for hypothesis in hypotheses
+        if hypothesis.claim_class
+    }
+    hypothesis_effect_by_id = {
+        hypothesis.hypothesis_id: hypothesis.effect_kind for hypothesis in hypotheses
+    }
     for verdict in canonical_verdicts.values():
         if verdict.status != "accepted" or not verdict.claim_class:
             continue
@@ -1498,6 +1538,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     "target": key[0],
                     "method": key[1],
                     "mechanism_class": mechanism_class,
+                    "effect_kind": "",
                     "surface_fact_ids": [],
                     "units": [],
                     "basis": [],
@@ -1505,6 +1546,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     "origins": {"model_applicability"},
                 },
             )
+            record_effect_kind = str(record.get("effect_kind") or "").strip().lower()
+            if record_effect_kind and group.get("effect_kind") in {"", "custom"}:
+                group["effect_kind"] = record_effect_kind
             group["surface_fact_ids"].append(surface_id)
             group["units"].append(
                 {
@@ -1589,6 +1633,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 "target": key[0],
                 "method": key[1],
                 "mechanism_class": mechanism_class,
+                "effect_kind": "",
                 "surface_fact_ids": [],
                 "units": [],
                 "basis": [],
@@ -1596,6 +1641,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 "origins": set(),
             },
         )
+        hint_effect_kind = str(hint.get("effect_kind") or "").strip().lower()
+        if hint_effect_kind and group.get("effect_kind") in {"", "custom"}:
+            group["effect_kind"] = hint_effect_kind
         group.setdefault("origins", set()).add("surface_semantics")
         group["surface_fact_ids"].append(
             (surface_ids_by_key.get(key) or [""])[0]
@@ -1642,6 +1690,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     "",
                 ),
                 mechanism_class=group["mechanism_class"],
+                effect_kind=(
+                    str(group.get("effect_kind") or "").strip().lower()
+                    or hypothesis_effect_by_class.get(group["mechanism_class"], "")
+                    or effect_kind_for_claim(
+                        {"claim_class": group["mechanism_class"]}
+                    )
+                ),
                 reason=(
                     "surface_semantics_requires_review_or_justified_narrowing"
                     if group.get("origins") == {"surface_semantics"}
@@ -1649,6 +1704,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 ),
                 metadata={
                     "units": units,
+                    "effect_kind": str(group.get("effect_kind") or ""),
                     "unit_count": len(units),
                     "observed_basis": list(
                         dict.fromkeys(item for item in group["basis"] if item)
@@ -1728,6 +1784,19 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 hypothesis_id=str(raw.get("source_hypothesis_id") or ""),
                 mechanism_class=canonical_class_name(
                     raw.get("claim_class") or raw.get("class")
+                ),
+                effect_kind=(
+                    str(raw.get("effect_kind") or "").strip().lower()
+                    or hypothesis_effect_by_id.get(
+                        str(raw.get("source_hypothesis_id") or ""), ""
+                    )
+                    or hypothesis_effect_by_class.get(
+                        canonical_class_name(
+                            raw.get("claim_class") or raw.get("class")
+                        ),
+                        "",
+                    )
+                    or effect_kind_for_claim(raw)
                 ),
                 reason=str(raw.get("reason") or "obligation has no terminal verdict"),
             )

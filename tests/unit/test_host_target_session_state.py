@@ -20,6 +20,10 @@ from netsec_control_plane.agent_task_contract import host_target_task_id  # noqa
 from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
     _is_host_graph_runtime_task,
 )
+from netsec_control_plane.operator_intake import (  # noqa: E402
+    OperatorIntakeRequest,
+    build_operator_intake_plan,
+)
 
 
 def _host_run():
@@ -103,6 +107,51 @@ def test_initial_state_preserves_unknown_hypotheses_and_target_context() -> None
         "http://target.test/login.php",
         "http://target.test/item",
     }
+
+
+def test_intake_depth_reaches_host_completion_policy() -> None:
+    plan = build_operator_intake_plan(
+        OperatorIntakeRequest(
+            message="Perform authorized deep impact validation against the lab.",
+            explicit_targets=("https://target.test/",),
+            requested_intensity="deep",
+            risk_mode="open_mode",
+        )
+    )
+
+    state = build_initial_host_target_state(
+        _host_run(),
+        task={"metadata": dict(plan.agent_context_defaults)},
+    )
+
+    assert plan.agent_context_defaults["requested_depth"] == "impact"
+    assert state.completion_policy.requested_depth == "impact"
+    assert state.completion_policy.deferred_endpoint_priority_floor == 10
+    assert state.completion_policy.mode == "risk_saturation"
+
+
+def test_serialized_completion_policy_is_the_initial_state_authority() -> None:
+    state = build_initial_host_target_state(
+        _host_run(),
+        task={
+            "metadata": {
+                "requested_intensity": "deep",
+                "completion_policy": {
+                    "schema_version": "netsec.host_completion_policy/1",
+                    "mode": "coverage_complete",
+                    "requested_depth": "discovery",
+                    "deferred_endpoint_priority_floor": 55,
+                    "defer_visited_static_surfaces": False,
+                    "allow_partial_completion": False,
+                    "blocking_debt_kinds": ["proof", "mechanism"],
+                },
+            }
+        },
+    )
+
+    assert state.completion_policy.mode == "coverage_complete"
+    assert state.completion_policy.requested_depth == "discovery"
+    assert state.completion_policy.allow_partial_completion is False
 
 
 def test_chinese_operator_classes_become_completion_obligations() -> None:

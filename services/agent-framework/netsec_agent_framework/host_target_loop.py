@@ -32,6 +32,12 @@ from .host_coverage_contract import (
     proof_lane_contract,
     surface_frontier_priority,
 )
+from .host_domain_contract import (
+    CompletionPolicy,
+    TargetGraph,
+    derive_target_graph,
+    effect_kind_for_claim,
+)
 from .subject_identity import subject_key, subject_tokens
 from .sdk_message_window import message_token_count, trim_message_window
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
@@ -266,7 +272,6 @@ _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
 _MAX_PROOF_TAIL_SEGMENTS = 3
-_COMPLETION_DEFERRED_ENDPOINT_PRIORITY = 30
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 2_000
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
@@ -442,6 +447,8 @@ class HostTargetLoopState(BaseModel):
     scope_snapshot_id: str = ""
     risk_mode: str = ""
     objective_scope: dict[str, Any] = Field(default_factory=dict)
+    completion_policy: CompletionPolicy = Field(default_factory=CompletionPolicy)
+    target_graph: TargetGraph = Field(default_factory=TargetGraph)
     target_state: dict[str, Any] = Field(default_factory=dict)
     coverage_gaps: dict[str, Any] = Field(default_factory=dict)
     hypotheses: list[dict[str, Any]] = Field(default_factory=list)
@@ -1796,6 +1803,7 @@ class HostTargetLoopRunner:
 
     def _finish_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         update = state.model_copy(deep=True)
+        _synchronize_target_graph(update)
         completion = settlement_reading(update)
         update.terminal_status = "finished"
         update.loop_condition = ""
@@ -1827,6 +1835,7 @@ class HostTargetLoopRunner:
 
     def _budget_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         update = state.model_copy(deep=True)
+        _synchronize_target_graph(update)
         update.loop_condition = ""
         if bool(update.budget.get("settlement_mode")):
             # A consumed closure budget must not turn accepted findings into a
@@ -3220,6 +3229,12 @@ def _normalize_hypothesis_update(
         or existing.get("category")
         or ""
     ).strip()
+    if not claim_class and str(
+        row.get("effect_kind") or existing.get("effect_kind") or ""
+    ).strip():
+        claim_class = "custom_" + str(
+            row.get("effect_kind") or existing.get("effect_kind")
+        ).strip().lower()
     target = str(
         row.get("target")
         or row.get("endpoint")
@@ -3296,6 +3311,13 @@ def _normalize_hypothesis_update(
                 or existing.get("status")
                 or "testing"
             ).strip().lower(),
+            "effect_kind": effect_kind_for_claim(
+                {
+                    "claim_class": claim_class,
+                    "effect_kind": row.get("effect_kind")
+                    or existing.get("effect_kind"),
+                }
+            ),
         }
     )
     for key in (
@@ -4679,6 +4701,15 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
                 or hypothesis.get("class")
                 or existing.get("claim_class")
                 or ""
+            ),
+            "effect_kind": effect_kind_for_claim(
+                {
+                    "claim_class": hypothesis.get("claim_class")
+                    or hypothesis.get("class")
+                    or existing.get("claim_class"),
+                    "effect_kind": hypothesis.get("effect_kind")
+                    or existing.get("effect_kind"),
+                }
             ),
             "claim_kind": (
                 hypothesis.get("claim_kind")
@@ -6827,6 +6858,8 @@ def _ensure_claim_obligation(
     claim_class = canonical_class_name(
         claim.get("claim_class") or claim.get("class") or claim.get("category")
     )
+    if not claim_class and str(claim.get("effect_kind") or "").strip():
+        claim_class = "custom_" + str(claim.get("effect_kind")).strip().lower()
     target = _canonical_endpoint(claim.get("target") or claim.get("url"))
     if not claim_class or not target:
         return ""
@@ -6893,6 +6926,7 @@ def _ensure_claim_obligation(
                 "id": hypothesis_id,
                 "claim": claim_text,
                 "claim_class": claim_class,
+                "effect_kind": effect_kind_for_claim(claim),
                 "target": target,
                 "method": method,
                 "parameter": parameter,
@@ -6921,6 +6955,7 @@ def _ensure_claim_obligation(
         "source_hypothesis_id": hypothesis_id,
         "claim": claim_text,
         "claim_class": claim_class,
+        "effect_kind": effect_kind_for_claim(claim),
         "claim_kind": str(claim.get("claim_kind") or "finding"),
         "target": target,
         "method": method,
@@ -8555,6 +8590,7 @@ def coverage_resolution_reading(
             unresolved.append(
                 {
                     "class": debt.mechanism_class,
+                    "effect_kind": debt.effect_kind or "custom",
                     "unit": dict(unit),
                     "basis": debt.reason
                     or "model applicability requires a verdict or justified narrowing",
@@ -8649,6 +8685,18 @@ def _normalize_model_coverage_requirements(state: HostTargetLoopState) -> None:
     state.applicability_records = list(applicability.values())[
         -_MAX_APPLICABILITY_RECORDS:
     ]
+
+
+def _synchronize_target_graph(state: HostTargetLoopState) -> None:
+    """Refresh the durable actor/resource graph from current typed facts."""
+
+    state.target_graph = derive_target_graph(
+        target=state.target,
+        discovered_endpoints=state.discovered_endpoints,
+        visited_endpoints=state.visited_endpoints,
+        input_points=state.input_points,
+        target_state=state.target_state,
+    )
 
 
 def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
@@ -8746,6 +8794,7 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         rows=discovered.values(),
         limit=_MAX_DISCOVERED_ENDPOINTS,
     )
+    _synchronize_target_graph(state)
     guidance["discovered_endpoint_count"] = len(discovered)
     guidance["visited_endpoint_count"] = len(visited)
     unresolved_reviews = unresolved_surface_reviews(state, limit=None)
@@ -9097,13 +9146,23 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         for row in canonical_state.discovered_endpoints
         if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
     )
+    policy = canonical_state.completion_policy
     blocking_debts: list[dict[str, Any]] = []
     deferrable_debts: list[dict[str, Any]] = []
+    blocking_debt_kinds = set(policy.blocking_debt_kinds)
     for debt in domain_ledger.coverage_debt:
         metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
         basis = str(metadata.get("basis") or "").strip().lower()
         deferrable = False
-        if debt.kind == "surface_review" and basis == "visited_without_surface_review":
+        if policy.mode == "coverage_complete":
+            deferrable = False
+        elif debt.kind not in blocking_debt_kinds:
+            deferrable = True
+        elif (
+            policy.defer_visited_static_surfaces
+            and debt.kind == "surface_review"
+            and basis == "visited_without_surface_review"
+        ):
             # A fetched page is already observed. Requiring model-authored
             # disposition for every static page creates unbounded bookkeeping.
             deferrable = True
@@ -9114,7 +9173,7 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
                 peer_endpoints=peer_endpoints,
                 source_ref=str(metadata.get("source_ref") or ""),
             )
-            deferrable = priority < _COMPLETION_DEFERRED_ENDPOINT_PRIORITY
+            deferrable = priority < policy.deferred_endpoint_priority_floor
         compact_debt = {
             "debt_id": debt.debt_id,
             "kind": debt.kind,
@@ -9123,24 +9182,19 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
             "reason": debt.reason,
         }
         (deferrable_debts if deferrable else blocking_debts).append(compact_debt)
+    safe_to_finish = not blocking_debts and (
+        policy.allow_partial_completion or debt_count == 0
+    )
     return {
         "schema_version": "netsec.host_settlement_reading/1",
         "complete": debt_count == 0,
-        "safe_to_finish": not blocking_debts,
+        "safe_to_finish": safe_to_finish,
         "debt_count": debt_count,
         "blocking_debt_count": len(blocking_debts),
         "deferrable_debt_count": len(deferrable_debts),
         "blocking_debts": blocking_debts[:64],
         "deferrable_debts": deferrable_debts[:64],
-        "completion_policy": {
-            "mode": "risk_saturation",
-            "deferred_endpoint_priority_floor": _COMPLETION_DEFERRED_ENDPOINT_PRIORITY,
-            "deferred_surface_review_basis": "visited_without_surface_review",
-            "blocking": (
-                "mechanism, proof, input review, evidence triage, mutation, "
-                "finding contract, unreachable target, and higher-priority endpoints"
-            ),
-        },
+        "completion_policy": policy.model_dump(mode="json"),
         "counts": counts,
         "open_obligation_ids": open_ids,
         "uncovered_candidate_inputs": uncovered,

@@ -17,6 +17,7 @@ from .host_target_loop import (
     _compact_verdicts,
     _memory_identity,
     _string_values,
+    _synchronize_target_graph,
     context_only_input_units,
     exploration_frontier,
     model_visible_budget_snapshot,
@@ -33,6 +34,7 @@ from .host_target_loop import (
     unvisited_surface_endpoints,
 )
 from .host_coverage_contract import proof_lane_contract
+from .host_domain_contract import effect_kind_for_claim
 from .domain_ledger import build_canonical_domain_ledger
 from .subject_identity import subject_key
 
@@ -497,12 +499,16 @@ def _group_unresolved_coverage_requirements(
                 "endpoint": endpoint,
                 "method": method,
                 "class": claim_class,
+                "effect_kind": str(raw.get("effect_kind") or "").strip().lower(),
                 "units": [],
                 "basis": [],
                 "evidence_shape": [],
                 "why": [],
             },
         )
+        raw_effect_kind = str(raw.get("effect_kind") or "").strip().lower()
+        if raw_effect_kind and group.get("effect_kind") in {"", "custom"}:
+            group["effect_kind"] = raw_effect_kind
         group["units"].append(
             {
                 "location": str(unit.get("location") or "").strip().lower(),
@@ -531,6 +537,7 @@ def _group_unresolved_coverage_requirements(
             **group,
             "units": units,
             "unit_count": len(units),
+            "effect_kind": group.get("effect_kind") or "custom",
             "basis": basis[0] if len(basis) == 1 else basis,
             "evidence_shape": (
                 evidence_shapes[0] if len(evidence_shapes) == 1 else evidence_shapes
@@ -614,6 +621,12 @@ def _proof_frontier_rows(
         )
         rows.append(
             {
+                "effect_kind": effect_kind_for_claim(
+                    {
+                        "claim_class": claim_class,
+                        "effect_kind": str(group.get("effect_kind") or ""),
+                    }
+                ),
                 "class": claim_class,
                 "endpoint": _endpoint_path(endpoint),
                 "unit_count": int(group.get("unit_count") or len(units or ())),
@@ -685,6 +698,7 @@ def _endpoint_path(value: Any) -> str:
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     limits = _context_limits(state)
     settlement = settlement_reading(state)
+    _synchronize_target_graph(state)
     domain_ledger = build_canonical_domain_ledger(state)
     obligations = _obligation_context(
         state,
@@ -872,6 +886,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             turn_index=state.turn_index,
             limits=limits,
         ),
+        "target_graph": state.target_graph.context_summary(limit=2),
+        "completion_policy": {
+            key: getattr(state.completion_policy, key)
+            for key in (
+                "mode",
+                "requested_depth",
+                "deferred_endpoint_priority_floor",
+                "defer_visited_static_surfaces",
+                "allow_partial_completion",
+            )
+        },
         "auth_session_summary": _auth_session_summary(state.target_state),
         # Newest work products first.  Older hypotheses remain in durable state,
         # but repeating sixteen detailed rows every turn is not useful context.

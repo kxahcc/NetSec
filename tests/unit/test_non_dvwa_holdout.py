@@ -137,6 +137,7 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
                     "tool_id": call.get("tool_id") or "",
                     "status": "success",
                     "summary": body,
+                    "request_arguments": arguments,
                     "evidence_refs": [evidence_id],
                     "evidence_records": [
                         {
@@ -188,5 +189,10 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
     assert result.status == "finished"
     assert obligation["status"] == "accepted"
     assert obligation["claim_class"] == "tenant_cache_scope_confusion"
+    assert obligation["effect_kind"] == "custom"
     assert obligation["evidence_refs"] == ["ev_holdout_tenant_cache"]
     assert "ev_holdout_tenant_cache" in result.state.evidence_refs
+    assert any(
+        resource.locator == f"{base_url}/api/feed"
+        for resource in result.state.target_graph.resources
+    ), [resource.locator for resource in result.state.target_graph.resources]

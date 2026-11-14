@@ -54,6 +54,7 @@ def _state() -> HostTargetLoopState:
                 "id": "hyp-open",
                 "claim": "A newly observed mutation mechanism may apply.",
                 "claim_class": "novel-state-corruption",
+                "effect_kind": "state_corruption",
                 "target": target,
                 "method": "GET",
                 "location": "query",
@@ -152,6 +153,8 @@ def test_domain_ledger_reduces_all_security_objects_to_stable_identity() -> None
     assert len(first.findings) == 1
     assert len(first.coverage_debt) >= 2
     assert first.findings[0].claim_class == "sqli"
+    assert first.findings[0].effect_kind == "data_access"
+    assert first.summary()["finding_effect_kind_counts"] == {"data_access": 1}
     assert first.summary()["finding_count"] == 1
     assert first.summary()["coverage_complete"] is False
 
@@ -166,6 +169,18 @@ def test_unknown_mechanisms_are_preserved_without_a_fixed_class_matrix() -> None
     assert any(
         row.mechanism_class == "novel_state_corruption" for row in ledger.coverage_debt
     )
+    novel_hypothesis = next(
+        row
+        for row in ledger.mechanism_hypotheses
+        if row.claim_class == "novel_state_corruption"
+    )
+    novel_debt = next(
+        row
+        for row in ledger.coverage_debt
+        if row.mechanism_class == "novel_state_corruption"
+    )
+    assert novel_hypothesis.effect_kind == "state_corruption"
+    assert novel_debt.effect_kind == "state_corruption"
     assert not any(
         row.mechanism_class in {"ssti", "open_redirect"} for row in ledger.coverage_debt
     )

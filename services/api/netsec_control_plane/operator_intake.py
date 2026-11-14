@@ -15,6 +15,7 @@ from netsec_v2_contracts import AssetType, LayeredQuotas, RiskMode
 from netsec_web_intel_agent import DiscoveredAsset, PassiveDiscoveryProfile, WebSurfaceProbeProfile
 from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 from netsec_agent_framework import AgentIntakeRoute, AgentIntakeTargetHint, LLMIntakeRouter, route_operator_intake
+from netsec_agent_framework.host_domain_contract import CompletionPolicy
 
 from .engagements import EngagementCreateRequest, target_shape_problems, target_shape_warnings
 from .localization import ResponseLanguage, response_language_instruction
@@ -1157,10 +1158,23 @@ def _agent_context_defaults(
     autonomy_mode = request.autonomy_mode
     if autonomy_mode == "auto":
         autonomy_mode = "lab_expansive" if _looks_like_lab_request(request.message) else "bounded_exploration"
+    requested_depth = _normalized_requested_intensity(request.requested_intensity)
+    if requested_depth not in {"direct", "standard", "deep"}:
+        requested_depth = "standard"
+    completion_depth = {
+        "direct": "discovery",
+        "standard": "validation",
+        "deep": "impact",
+    }[requested_depth]
     return {
         "agent_role": selected_entry_role,
         "explicit_goal": _normalized_goal(request.message),
         "autonomy_mode_override": autonomy_mode,
+        "requested_depth": completion_depth,
+        "completion_policy": CompletionPolicy.default_for(
+            risk_mode=str(request.risk_mode or ""),
+            requested_depth=completion_depth,
+        ).model_dump(mode="json"),
         "max_knowledge_hits": request.max_knowledge_hits,
         "include_untrusted_knowledge": True,
         "include_expired_knowledge": False,

@@ -14647,6 +14647,15 @@ def _materialize_host_target_runtime_task(
         active_store=runtime.active_store,
     )
     host_run = runtime.active_store.get_host_run(engagement_id, run_id)
+    engagement_events = runtime.active_store.list_events(engagement_id)
+    intake_plan = _operator_intake_plan_from_event(
+        _latest_operator_intake_event(engagement_events)
+    )
+    intake_task = (
+        {"metadata": dict(intake_plan.agent_context_defaults)}
+        if intake_plan is not None
+        else None
+    )
     if host_run.graph_entrypoint != "host_target_loop":
         raise ContractViolation(
             "legacy_host_stage_graph_retired: target task materialization requires "
@@ -14663,7 +14672,7 @@ def _materialize_host_target_runtime_task(
         )
     )
     if state is None:
-        state = build_initial_host_target_state(host_run, task=None)
+        state = build_initial_host_target_state(host_run, task=intake_task)
         runtime.active_store.save_host_target_state(
             engagement_id,
             run_id,
@@ -14777,6 +14786,8 @@ def _materialize_host_target_runtime_task(
                 "host_graph_id": build_host_target_agent_loop_graph_spec().graph_id,
                 "handoff_id": host_run.handoff.handoff_id,
                 "risk_mode": state.risk_mode,
+                "requested_depth": state.completion_policy.requested_depth,
+                "completion_policy": state.completion_policy.model_dump(mode="json"),
                 "skill_refs": list(skill_refs),
                 "input_evidence_frozen": False,
                 **input_evidence_context,
@@ -14815,6 +14826,8 @@ def _materialize_host_target_runtime_task(
             "host_graph_id": build_host_target_agent_loop_graph_spec().graph_id,
             "handoff_id": host_run.handoff.handoff_id,
             "risk_mode": state.risk_mode,
+            "requested_depth": state.completion_policy.requested_depth,
+            "completion_policy": state.completion_policy.model_dump(mode="json"),
             "skill_refs": list(skill_refs),
             **input_evidence_context,
         }

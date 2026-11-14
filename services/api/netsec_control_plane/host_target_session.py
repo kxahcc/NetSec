@@ -17,6 +17,10 @@ from netsec_agent_framework.host_target_loop import (
     tool_result_summary,
 )
 from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger
+from netsec_agent_framework.host_domain_contract import (
+    CompletionPolicy,
+    derive_target_graph,
+)
 from agent.core.redaction import redact_secrets
 from netsec_v2_contracts import ContractViolation
 
@@ -61,6 +65,31 @@ def build_initial_host_target_state(
     objective_scope = ObjectiveScope.parse(
         handoff.scope_snapshot.objectives
     )
+    task_payload = task if isinstance(task, Mapping) else {}
+    task_metadata = task_payload.get("metadata")
+    if not isinstance(task_metadata, Mapping):
+        task_metadata = getattr(task, "metadata", {})
+    if not isinstance(task_metadata, Mapping):
+        task_metadata = {}
+    requested_depth = str(
+        task_metadata.get("requested_intensity")
+        or task_metadata.get("requested_depth")
+        or "validation"
+    ).strip().lower()
+    completion_policy = None
+    raw_completion_policy = task_metadata.get("completion_policy")
+    if isinstance(raw_completion_policy, Mapping):
+        try:
+            completion_policy = CompletionPolicy.model_validate(
+                dict(raw_completion_policy)
+            )
+        except ValueError:
+            completion_policy = None
+    if completion_policy is None:
+        completion_policy = CompletionPolicy.default_for(
+            risk_mode=str(getattr(handoff.risk_mode, "value", handoff.risk_mode)),
+            requested_depth=requested_depth,
+        )
     scoped_objective = bool(
         objective_scope.explicit
         or objective_scope.excluded_categories
@@ -315,13 +344,41 @@ def build_initial_host_target_state(
         )
         if ref.evidence_id
     }
+    risk_mode = str(getattr(handoff.risk_mode, "value", handoff.risk_mode))
+    target_state = {
+        "asset_id": target.asset_id,
+        "host": target.host,
+        "ip": target.ip,
+        "url": target.url,
+        "port": target.port,
+        "service": target.service,
+        "service_findings": [dict(item) for item in handoff.service_findings],
+        "attack_paths": [
+            item.model_dump(mode="json")
+            for item in handoff.attack_paths
+        ],
+        "prerequisite_context": prerequisite_context,
+        # Persist the complete handoff inventory.  The prompt assembler
+        # pages it deterministically per turn, so later input points are
+        # not lost merely because the first prompt has a bounded window.
+        "candidate_surfaces": candidate_surfaces,
+        "excluded_surface_candidates": excluded_surface_candidates,
+    }
     return HostTargetLoopState(
         engagement_id=str(host_run.engagement_id),
         mission_id=str(host_run.mission_id or ""),
         host_run_id=str(host_run.run_id),
         target=target_value,
         scope_snapshot_id=str(handoff.scope_snapshot.snapshot_id),
-        risk_mode=str(getattr(handoff.risk_mode, "value", handoff.risk_mode)),
+        risk_mode=risk_mode,
+        completion_policy=completion_policy,
+        target_graph=derive_target_graph(
+            target=target_value,
+            discovered_endpoints=initial_discovered_endpoints,
+            visited_endpoints=(),
+            input_points=initial_input_points,
+            target_state=target_state,
+        ),
         objective_scope={
             "objective": str(handoff.scope_snapshot.objectives or ""),
             "proof_channels": list(handoff.scope_snapshot.proof_channels),
@@ -336,25 +393,7 @@ def build_initial_host_target_state(
                 }
             ),
         },
-        target_state={
-            "asset_id": target.asset_id,
-            "host": target.host,
-            "ip": target.ip,
-            "url": target.url,
-            "port": target.port,
-            "service": target.service,
-            "service_findings": [dict(item) for item in handoff.service_findings],
-            "attack_paths": [
-                item.model_dump(mode="json")
-                for item in handoff.attack_paths
-            ],
-            "prerequisite_context": prerequisite_context,
-            # Persist the complete handoff inventory.  The prompt assembler
-            # pages it deterministically per turn, so later input points are
-            # not lost merely because the first prompt has a bounded window.
-            "candidate_surfaces": candidate_surfaces,
-            "excluded_surface_candidates": excluded_surface_candidates,
-        },
+        target_state=target_state,
         hypotheses=[],
         obligations=obligations,
         evidence_refs=list(evidence_refs),
