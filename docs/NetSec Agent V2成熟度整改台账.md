@@ -40,13 +40,14 @@ Host Agent 必须围绕目标持续观察、形成可证伪假设、选择合适
 | Judge 自由文本 JSON 漂移 | 无 tool 的 Judge 仍靠提示词保证 JSON | 已修：provider 支持时使用 native JSON object mode |
 | 报告事实被空白重试覆盖 | 后一次空 `report_fields` 可覆盖前一次有效 CVSS 等字段 | 已修：非空模型字段优先合并 |
 | CVSS 结构化指标丢失 | 组合字符串只进入 vector，score 保持 null | 已修：同时解析 score 与 CVSS 3.1 vector |
+| Proof tail 只看 accepted finding | 新 typed evidence 不能证明 tail 有进展 | 已修：typed evidence turn 与 accepted evidence 共同决定有界续段 |
 
-部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`。远端相关回归：466 passed。
+部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`。远端相关回归：467 passed。
 
 ## 仍需继续整改
 
 1. 证据消费效率：已加入重复 artifact 读取 checkpoint；仍需让 typed evidence facts 覆盖 claim 所需的全部控制/扰动/回读字段。
-2. 动态覆盖预算：按 live surface、未决机制和已有证据动态决定 proof/tail/settlement 比例，不再只使用固定 80% closure window。
+2. 动态覆盖预算：proof tail 已接受 typed evidence 进展；仍需要继续审计 proof/settlement 与 live coverage 比例的动态调度。
 3. 攻击面规划：把已观测 surface、机制候选、证据机会和证明工作组成可重排 frontier，而不是依赖长 transcript 记忆。
 4. 工具能力选择：当 proof contract 声明 generic HTTP 仅为 fallback 时，记录 specialist 使用或明确能力缺口；不强制固定工具顺序。
 5. 指标闭环：每次 run 自动输出 decision mix、contract failure by signature、repair token cost、tool value、cache hit、finding cost 和 coverage debt delta。
