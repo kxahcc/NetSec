@@ -1710,6 +1710,11 @@ class HostTargetLoopRunner:
                     ):
                         hypothesis["status"] = status
                         break
+            _reconcile_terminal_hypothesis_status(
+                update,
+                row,
+                status=status,
+            )
             judged_obligations.add(obligation_id)
         if (
             not submitted_obligations
@@ -3576,7 +3581,89 @@ def _browser_execution_signal(payload: Mapping[str, Any]) -> bool:
             re.I,
         ):
             return True
+        # Marker assertions commonly use a page/window flag and a numeric or
+        # boolean sentinel instead of a quoted title (``window.__xss===7``).
+        # These are still target-execution assertions: the expression only
+        # passes when target code executed the marker. Restrict this form to
+        # explicit probe/marker names so arbitrary truthy page state cannot be
+        # mistaken for XSS evidence.
+        if re.search(
+            r"\b(?:window|globalThis)\.(?P<name>__[A-Za-z_$][\w$]*|"
+            r"[A-Za-z_$][\w$]*(?:probe|marker|xss|poc|canary)[\w$]*)"
+            r"\s*===?\s*(?:-?\d+(?:\.\d+)?|true|false)\b",
+            expression,
+            re.I,
+        ):
+            return True
     return False
+
+
+def _reconcile_terminal_hypothesis_status(
+    state: HostTargetLoopState,
+    obligation: Mapping[str, Any],
+    *,
+    status: str,
+) -> None:
+    """Close sparse earlier hypotheses when their exact claim is terminal."""
+
+    terminal_status = str(status or "").strip().lower()
+    if terminal_status not in {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+        "closed",
+    }:
+        return
+    obligation_class = canonical_class_name(obligation.get("claim_class"))
+    obligation_target = _canonical_endpoint(obligation.get("target"))
+    obligation_method = str(obligation.get("method") or "").strip().upper()
+    obligation_parameter = _semantic_parameter_key(
+        obligation.get("parameter") or obligation.get("param")
+    )
+    if not obligation_class or not obligation_target:
+        return
+    for hypothesis in state.hypotheses:
+        if not isinstance(hypothesis, dict):
+            continue
+        if str(hypothesis.get("status") or "hypothesis").strip().lower() in {
+            "accepted",
+            "refuted",
+            "inconclusive",
+            "not_attempted",
+            "closed",
+        }:
+            continue
+        if canonical_class_name(
+            hypothesis.get("claim_class") or hypothesis.get("class")
+        ) != obligation_class:
+            continue
+        if _canonical_endpoint(hypothesis.get("target")) != obligation_target:
+            continue
+        hypothesis_method = str(hypothesis.get("method") or "").strip().upper()
+        if obligation_method and hypothesis_method and obligation_method != hypothesis_method:
+            continue
+        hypothesis_parameter = _semantic_parameter_key(
+            hypothesis.get("parameter") or hypothesis.get("param")
+        )
+        if (
+            obligation_parameter
+            and hypothesis_parameter
+            and obligation_parameter != hypothesis_parameter
+        ):
+            continue
+        hypothesis["status"] = terminal_status
+        hypothesis["matched_terminal_obligation_id"] = str(
+            obligation.get("id") or ""
+        )
+        hypothesis["evidence_refs"] = list(
+            dict.fromkeys(
+                (
+                    *_string_values(hypothesis.get("evidence_refs")),
+                    *_string_values(obligation.get("evidence_refs")),
+                )
+            )
+        )
 
 
 def _record_typed_evidence_facts(

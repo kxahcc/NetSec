@@ -56,6 +56,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
     _record_evidence_opportunities,
+    _reconcile_terminal_hypothesis_status,
     _missing_claim_lane_evidence,
     _record_read_receipts,
     _record_target_reachability_outcomes,
@@ -1667,6 +1668,71 @@ def test_satisfied_browser_marker_assertion_proves_stored_execution() -> None:
     assert any(
         row["kind"] == "browser_execution" for row in state.evidence_facts
     )
+
+
+def test_satisfied_numeric_probe_marker_proves_stored_execution() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "summary": "stored marker executed without payload in the verification URL",
+        "request_arguments": {"url": "http://target.test/guestbook"},
+        "payload": {
+            "execution_observed": True,
+            "execution_assertions": [
+                {
+                    "script": "window.__sxq===7",
+                    "trigger": "action:0:expect",
+                }
+            ],
+            "dialogs": [],
+            "page_errors": [],
+        },
+        "evidence_refs": ["ev-stored-xss-numeric-marker"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    assert any(
+        row["kind"] == "browser_execution" for row in state.evidence_facts
+    )
+    assert any(
+        "xss" in row["suggested_claim_classes"]
+        for row in open_evidence_opportunities(state)
+    )
+
+
+def test_terminal_obligation_closes_an_earlier_sparse_hypothesis() -> None:
+    state = _state(
+        hypotheses=[
+            {
+                "id": "hyp-sparse-upload",
+                "claim": "The upload module accepts attacker-selected files.",
+                "claim_class": "file_upload",
+                "target": "http://target.test/upload",
+                "status": "hypothesis",
+                "evidence_refs": [],
+            }
+        ]
+    )
+    obligation = {
+        "id": "obligation:claim-upload",
+        "claim_class": "file_upload",
+        "target": "http://target.test/upload",
+        "method": "POST",
+        "parameter": "uploaded",
+        "status": "accepted",
+        "evidence_refs": ["ev-upload"],
+    }
+
+    _reconcile_terminal_hypothesis_status(state, obligation, status="accepted")
+
+    assert state.hypotheses[0]["status"] == "accepted"
+    assert state.hypotheses[0]["matched_terminal_obligation_id"] == (
+        "obligation:claim-upload"
+    )
+    assert state.hypotheses[0]["evidence_refs"] == ["ev-upload"]
 
 
 def test_cleanup_assertion_absence_is_not_browser_execution_proof() -> None:
@@ -3458,6 +3524,9 @@ def test_repeated_turns_keep_replay_safe_context_deltas_once() -> None:
         (row.get("context_turn_index"), row.get("content"))
         for row in replayable
     }) == 8
+    final_prompt = assembler(state)
+    assert final_prompt.segment_metrics["replay_context_message_count"] == 2
+    assert final_prompt.segment_metrics["replay_contexts_omitted"] == 6
 
 
 def test_resume_filter_keeps_replay_safe_context_and_drops_legacy_snapshots() -> None:

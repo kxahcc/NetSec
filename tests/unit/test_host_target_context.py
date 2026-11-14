@@ -13,6 +13,7 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
     HostTargetPromptModelAdapter,
     _bounded_turn_context,
     _current_turn_context,
+    _proof_frontier_rows,
 )
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
@@ -1081,10 +1082,17 @@ def test_coverage_context_keeps_mechanism_units_and_executable_lane_contracts() 
     assert {
         row["class"] for row in gaps["unresolved_coverage_requirements"]
     } == {"xss", "file_upload", "csrf"}
-    lane_classes = {
-        row["class"] for row in gaps["proof_lane_contracts"]
+    assert {
+        row["class"] for row in gaps["proof_frontier"]
+    } == {"xss", "file_upload", "csrf"}
+    frontier_by_class = {
+        row["class"]: row for row in gaps["proof_frontier"]
     }
-    assert {"xss", "file_upload", "csrf"} <= lane_classes
+    assert "browser_verify" in frontier_by_class["xss"]["tools"]
+    assert (
+        "http_state_change_workflow"
+        in frontier_by_class["file_upload"]["tools"]
+    )
 
 
 def test_coverage_frontier_groups_shared_mechanism_units_without_losing_parameters() -> None:
@@ -1134,6 +1142,58 @@ def test_coverage_frontier_groups_shared_mechanism_units_without_losing_paramete
     }
     assert context["coverage_gaps"]["unresolved_coverage_requirement_count"] == 2
     assert context["coverage_gaps"]["unresolved_mechanism_group_count"] == 1
+
+
+def test_proof_frontier_prioritizes_existing_ready_evidence_and_missing_deltas() -> None:
+    state = _state(
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": "http://target.test/guestbook",
+                "summary": "stored marker executed",
+                "evidence_refs": ["ev-browser"],
+            }
+        ]
+    )
+    frontier = _proof_frontier_rows(
+        state,
+        [
+            {
+                "class": "xss",
+                "unit_count": 1,
+                "units": [
+                    {
+                        "endpoint": "http://target.test/guestbook",
+                        "method": "POST",
+                        "location": "body_form",
+                        "name": "message",
+                    }
+                ],
+            },
+            {
+                "class": "auth",
+                "unit_count": 1,
+                "units": [
+                    {
+                        "endpoint": "http://target.test/login",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "username",
+                    }
+                ],
+            },
+        ],
+        limit=10,
+    )
+    xss = next(row for row in frontier if row["class"] == "xss")
+    auth = next(row for row in frontier if row["class"] == "auth")
+    assert frontier[0]["class"] == "xss"
+    assert xss["readiness"] == "ready_for_claim"
+    assert xss["missing"] == ""
+    assert "browser_execution" in xss["observed"]
+    assert "browser_verify" in xss["tools"]
+    assert auth["readiness"] == "needs_model_effect"
+    assert "web_login_form" in auth["tools"]
 
 
 def test_context_exposes_a_model_owned_breadth_queue() -> None:
@@ -1347,8 +1407,7 @@ def test_dense_host_state_keeps_the_hard_context_cap_and_all_mechanism_classes()
     )
     context = json.loads(prompt.context_message["content"])
     classes = {
-        row["class"]
-        for row in context["coverage_gaps"]["unresolved_mechanisms_by_class"]
+        row["class"] for row in context["coverage_gaps"]["proof_frontier"]
     }
 
     assert len(prompt.context_message["content"]) <= 16_000

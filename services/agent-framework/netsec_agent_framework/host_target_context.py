@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from .host_target_loop import (
     HostTargetLoopState,
+    _canonical_endpoint,
     _compact_verdicts,
     _memory_identity,
     _string_values,
@@ -114,6 +115,7 @@ _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
 _OPEN_OBLIGATION_WINDOW = 4
 _RECENT_TERMINAL_OBLIGATIONS = 2
 _MAX_OPEN_OBLIGATION_IDS = 32
+_MAX_REPLAY_CONTEXT_MESSAGES = 2
 
 
 class HostTargetPrompt(BaseModel):
@@ -177,6 +179,8 @@ class HostTargetPromptAssembler:
         }
         raw_transcript: list[Mapping[str, Any]] = []
         omitted_transient_contexts = 0
+        omitted_replay_contexts = 0
+        kept_replay_contexts = 0
         replay_context_count = 0
         replay_context_chars = 0
         for message in state.transcript:
@@ -190,6 +194,14 @@ class HostTargetPromptAssembler:
                 omitted_transient_contexts += 1
                 continue
             if bool(message.get("context_replay_safe")):
+                if kept_replay_contexts >= _MAX_REPLAY_CONTEXT_MESSAGES:
+                    # Keep only a small stable cache-anchor set. Every later
+                    # full workboard is superseded by the current typed-state
+                    # tail; replaying all of them grew R98 to 135K prompt tokens
+                    # without adding decision-relevant facts.
+                    omitted_replay_contexts += 1
+                    continue
+                kept_replay_contexts += 1
                 replay_context_count += 1
                 replay_context_chars += len(str(message.get("content") or ""))
             raw_transcript.append(message)
@@ -265,6 +277,8 @@ class HostTargetPromptAssembler:
             "transcript_messages": len(transcript),
             "transcript_chars": len(json.dumps(transcript, ensure_ascii=False)),
             "transient_contexts_omitted": omitted_transient_contexts,
+            "replay_contexts_omitted": omitted_replay_contexts,
+            "replay_context_anchor_limit": _MAX_REPLAY_CONTEXT_MESSAGES,
             "replay_context_message_count": replay_context_count,
             "replay_context_chars": replay_context_chars,
             "replay_context_transcript_ratio": round(
@@ -529,81 +543,98 @@ def _group_unresolved_coverage_requirements(
     return grouped
 
 
-def _group_coverage_requirements_by_class(
-    rows: Iterable[Mapping[str, Any]],
+def _proof_frontier_rows(
+    state: HostTargetLoopState,
+    groups: Iterable[Mapping[str, Any]],
+    *,
+    limit: int,
 ) -> list[dict[str, Any]]:
-    """Give the model a bounded, class-level view of the complete frontier.
+    """Rank observed coverage debt by the next evidence delta.
 
-    Endpoint grouping answers "where should I act"; class grouping answers
-    "which observed mechanisms are still unaccounted for".  The latter must not
-    be truncated to the first few endpoints, otherwise a long target can hide
-    upload, XSS or CSRF debt merely because SQL injection endpoints appeared
-    earlier in the inventory.
+    This is scheduling metadata, not a vulnerability checklist. Rows exist only
+    for mechanisms already derived from target observations or model state. The
+    model still chooses whether to test, narrow or replace a mechanism.
     """
 
-    groups: dict[str, dict[str, Any]] = {}
-    for raw in rows:
-        if not isinstance(raw, Mapping):
+    facts_by_target: dict[str, set[str]] = {}
+    for fact in state.evidence_facts:
+        if not isinstance(fact, Mapping):
             continue
-        class_name = str(raw.get("class") or "").strip()
-        unit = raw.get("unit") if isinstance(raw.get("unit"), Mapping) else raw
-        endpoint = str(unit.get("endpoint") or "").strip()
-        if not class_name or not endpoint:
+        target = _canonical_endpoint(fact.get("target")).casefold()
+        kind = str(fact.get("kind") or "").strip().lower()
+        if not target or not kind:
             continue
-        group = groups.setdefault(
-            class_name,
-            {
-                "class": class_name,
-                "units": [],
-                "evidence_shape": [],
-                "why": [],
-            },
+        facts_by_target.setdefault(target, set()).add(kind)
+
+    rows: list[dict[str, Any]] = []
+    for group in groups:
+        if not isinstance(group, Mapping):
+            continue
+        units = group.get("units")
+        first_unit = units[0] if isinstance(units, (list, tuple)) and units else group
+        if not isinstance(first_unit, Mapping):
+            first_unit = group
+        endpoint = str(
+            first_unit.get("endpoint") or group.get("endpoint") or ""
+        ).strip()
+        claim_class = canonical_class_name(group.get("class"))
+        if not endpoint or not claim_class:
+            continue
+        contract = proof_lane_contract(claim_class)
+        required = set(_string_values(contract.get("required_evidence_kinds")))
+        one_of = set(_string_values(contract.get("one_of_evidence_kinds")))
+        observed = facts_by_target.get(_canonical_endpoint(endpoint).casefold(), set())
+        effect_observed = observed - {"http_response"}
+        missing_required = sorted(required - observed)
+        any_satisfied = bool(one_of.intersection(observed)) if one_of else True
+        missing_one_of = sorted(one_of) if one_of and not any_satisfied else []
+        evidence_ready = bool(effect_observed) and not missing_required and not missing_one_of
+        has_typed_contract = bool(required or one_of)
+        if not has_typed_contract:
+            readiness = "needs_model_effect" if not effect_observed else "evidence_present"
+        elif evidence_ready:
+            readiness = "ready_for_claim"
+        else:
+            readiness = "needs_effect_evidence"
+        candidate_tools = list(_string_values(contract.get("candidate_tools")))[:6]
+        missing = list(dict.fromkeys((*missing_required, *missing_one_of)))
+        action = (
+            "Triage existing target-bound evidence and submit or refute the mechanism."
+            if evidence_ready
+            else (
+                "Produce target-bound evidence for: " + ", ".join(missing)
+                if missing
+                else "Produce a target-bound effect matching the declared evidence shape."
+            )
         )
-        group["units"].append(
+        score = (
+            100
+            if evidence_ready
+            else 60 + min(20, len(effect_observed) * 5) - min(20, len(missing) * 5)
+        )
+        rows.append(
             {
-                "endpoint": endpoint,
-                "method": str(unit.get("method") or "GET").strip().upper(),
-                "location": str(unit.get("location") or "").strip().lower(),
-                "name": str(unit.get("name") or "").strip(),
+                "class": claim_class,
+                "endpoint": _endpoint_path(endpoint),
+                "unit_count": int(group.get("unit_count") or len(units or ())),
+                "readiness": readiness,
+                "observed": ",".join(sorted(effect_observed)[:8]),
+                "missing": ",".join(missing[:8]),
+                "tools": ",".join(candidate_tools),
+                "action": action,
+                "_score": score,
             }
         )
-        for field in ("evidence_shape", "why"):
-            value = raw.get(field)
-            if isinstance(value, Mapping):
-                value = json.dumps(value, ensure_ascii=False, sort_keys=True)
-            text = str(value or "").strip()
-            if text:
-                group[field].append(text)
-    result: list[dict[str, Any]] = []
-    for group in groups.values():
-        units = list(
-            {
-                (
-                    row["endpoint"],
-                    row["method"],
-                    row["location"],
-                    row["name"],
-                ): row
-                for row in group["units"]
-            }.values()
+    rows.sort(
+        key=lambda row: (
+            -int(row["_score"]),
+            row["class"],
+            row["endpoint"],
         )
-        evidence_shapes = list(dict.fromkeys(group["evidence_shape"]))
-        explanations = list(dict.fromkeys(group["why"]))
-        result.append(
-            {
-                "class": group["class"],
-                "unit_count": len(units),
-                "endpoint_count": len({row["endpoint"] for row in units}),
-                "units": units[:6],
-                "evidence_shape": (
-                    evidence_shapes[0]
-                    if len(evidence_shapes) == 1
-                    else evidence_shapes
-                ),
-                "why": explanations[0] if len(explanations) == 1 else explanations,
-            }
-        )
-    return sorted(result, key=lambda row: (-row["unit_count"], row["class"]))
+    )
+    for row in rows:
+        row.pop("_score", None)
+    return rows[: max(0, limit)]
 
 
 def _compact_coverage_for_hard_budget(value: Mapping[str, Any]) -> dict[str, Any]:
@@ -623,36 +654,14 @@ def _compact_coverage_for_hard_budget(value: Mapping[str, Any]) -> dict[str, Any
         "unreviewed_surface_review_count",
         "unresolved_coverage_requirement_count",
         "unresolved_mechanism_group_count",
+        "proof_frontier_policy",
     )
     compact = {key: value[key] for key in scalar_keys if key in value}
-    groups = value.get("unresolved_mechanisms_by_class")
-    groups = groups if isinstance(groups, list) else []
-    compact_groups: list[dict[str, Any]] = []
-    for raw in groups[:12]:
-        if not isinstance(raw, Mapping):
-            continue
-        compact_groups.append(
-            {
-                "class": str(raw.get("class") or ""),
-                "unit_count": int(raw.get("unit_count") or 0),
-                "endpoint_count": int(raw.get("endpoint_count") or 0),
-                "units": [
-                    {
-                        "endpoint_path": _endpoint_path(unit.get("endpoint")),
-                        "method": str(unit.get("method") or ""),
-                        "location": str(unit.get("location") or ""),
-                        "name": str(unit.get("name") or ""),
-                    }
-                    for unit in list(raw.get("units") or ())[:8]
-                    if isinstance(unit, Mapping)
-                ],
-                "evidence_shape": _bounded_text_value(
-                    raw.get("evidence_shape"),
-                    120,
-                ),
-            }
-        )
-    compact["unresolved_mechanisms_by_class"] = compact_groups
+    compact["proof_frontier"] = _bounded_json_value(
+        list(value.get("proof_frontier") or ())[:8],
+        max_string=180,
+        max_items=8,
+    )
     compact["unreviewed_units_compact"] = list(
         value.get("unreviewed_units_compact") or ()
     )[:32]
@@ -794,8 +803,18 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["unresolved_coverage_requirements"] = (
         grouped_coverage_requirements[: limits["coverage"]]
     )
-    coverage_context["unresolved_mechanisms_by_class"] = (
-        _group_coverage_requirements_by_class(derived_coverage_requirements)[:12]
+    coverage_context["proof_frontier"] = _proof_frontier_rows(
+        state,
+        grouped_coverage_requirements,
+        # Preserve a minimum cross-mechanism view even when the global context
+        # projection is under pressure. Endpoint-specific debt rows remain the
+        # authority; this compact action queue must not lose whole mechanisms.
+        limit=max(8, limits["coverage"]),
+    )
+    coverage_context["proof_frontier_policy"] = (
+        "Priority is derived only from observed coverage debt and existing typed "
+        "evidence. Pick from it, refute it, or add a model-authored unknown "
+        "mechanism; it is not a fixed vulnerability checklist."
     )
     coverage_context["unresolved_coverage_requirement_count"] = len(
         derived_coverage_requirements
@@ -808,16 +827,6 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     )
     coverage_context["unresolved_surface_reviews"] = unresolved_review_rows[:limits["coverage"]]
     coverage_context["unresolved_surface_review_count"] = len(unresolved_review_rows)
-    lane_classes = list(
-        dict.fromkeys(
-            str(row.get("class") or "")
-            for row in derived_coverage_requirements
-            if isinstance(row, Mapping) and str(row.get("class") or "")
-        )
-    )[:12]
-    coverage_context["proof_lane_contracts"] = [
-        proof_lane_contract(class_name) for class_name in lane_classes
-    ]
     # Stage-1 guidance can predate the structural input classifier. Replace its
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as
@@ -943,9 +952,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             coverage_context,
             max_string=180,
             # Mapping truncation counts keys, not rows.  The old limit of six
-            # could alphabetically discard proof_lane_contracts or the concrete
-            # unresolved unit list while still reporting a debt count, leaving
-            # the model with a warning but no executable lane to address it.
+            # could alphabetically discard the proof frontier or concrete
+            # unresolved units while still reporting a debt count, leaving the
+            # model with a warning but no executable lane to address it.
             max_items=max(32, limits["coverage"]),
         ),
         "applicability_records": _bounded_json_value(
@@ -1223,8 +1232,8 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "unreviewed_input_units": 4,
     "context_only_input_units": 2,
     "unresolved_coverage_requirements": 4,
+    "proof_frontier": 8,
     "unresolved_surface_reviews": 2,
-    "proof_lane_contracts": 4,
     "memory": 2,
     "project_memory": 2,
     "capability_shortlist": 4,
@@ -1321,8 +1330,16 @@ def _bounded_turn_context(
         serialized = json.dumps(projected, ensure_ascii=False, sort_keys=True, default=str)
         if len(serialized) <= max_chars:
             break
+        # Class breadth is a semantic invariant: a hard byte budget may trim
+        # long unit lists and history, but it must not alphabetically erase a
+        # whole mechanism from the proof frontier. Dedicated hard compaction
+        # below keeps these two rows compact after the breadth floor is applied.
+        breadth_floors = {
+            "proof_frontier": 8,
+            "unresolved_coverage_requirements": 6,
+        }
         tighter = {
-            key: min(value, keep)
+            key: min(value, max(keep, breadth_floors.get(key, keep)))
             for key, value in list_limits.items()
         }
         tighter_omitted: dict[str, int] = {}
