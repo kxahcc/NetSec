@@ -1206,6 +1206,24 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
             }
         ],
         turn_index=3,
+        source_tools_used=["skill"],
+        source_usage=[
+            {
+                "claim_id": "session",
+                "scope": "session",
+                "sources": ["skill"],
+                "source_refs": ["skill:wstg-inpv-05"],
+                "decided_by": "model",
+            }
+        ],
+        loaded_skills={
+            "wstg-inpv-05": {
+                "name": "wstg-inpv-05",
+                "summary": "injection methodology",
+                "path": "/skills/wstg-inpv-05/SKILL.md",
+                "loaded_by": "model",
+            }
+        },
         recent_results=[
             {
                 "call_id": "call-1",
@@ -1228,6 +1246,9 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
     assert events[0][1]["hypothesis_ids"] == ["hyp-1"]
     assert events[0][1]["evidence_refs"] == ["ev-1"]
     assert events[0][1]["recent_results"][0]["tool_id"] == "resource_read"
+    assert events[0][1]["source_tools_used"] == ["skill"]
+    assert events[0][1]["source_usage"][0]["source_refs"] == ["skill:wstg-inpv-05"]
+    assert events[0][1]["loaded_skill_names"] == ["wstg-inpv-05"]
     assert events[0][1]["recent_results"][0]["request_arguments"]["uri"].endswith(
         "env-1"
     )

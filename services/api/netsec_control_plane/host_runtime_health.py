@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
+import json
 from statistics import median
 from typing import Any
 
@@ -31,11 +32,25 @@ def summarize_host_runtime_health(events: Iterable[Any]) -> dict[str, Any]:
     tool_schema_chars: list[int] = []
     provider_tool_counts: list[int] = []
     tool_choices: Counter[str] = Counter()
+    loaded_skills: set[str] = set()
+    source_tools_used: set[str] = set()
+    source_usage_rows: dict[str, Mapping[str, Any]] = {}
 
     for event in events:
         event_type = str(getattr(event, "event_type", "") or "")
         payload = _payload(event)
         if event_type == "host.agent_turn.completed":
+            loaded_skills.update(
+                str(name) for name in payload.get("loaded_skill_names") or () if str(name)
+            )
+            source_tools_used.update(
+                str(name) for name in payload.get("source_tools_used") or () if str(name)
+            )
+            for row in payload.get("source_usage") or ():
+                if not isinstance(row, Mapping):
+                    continue
+                key = json.dumps(dict(row), ensure_ascii=False, sort_keys=True, default=str)
+                source_usage_rows[key] = dict(row)
             decision = payload.get("last_decision")
             if isinstance(decision, Mapping) and decision:
                 decision_counts[str(decision.get("decision") or "unknown")] += 1
@@ -77,6 +92,18 @@ def summarize_host_runtime_health(events: Iterable[Any]) -> dict[str, Any]:
             if choice:
                 tool_choices[choice] += 1
 
+    source_rows = tuple(source_usage_rows.values())
+    source_citations = [
+        row
+        for row in source_rows
+        if str(row.get("scope") or "claim").strip().lower() in {"claim", "session"}
+        and str(row.get("decided_by") or "").strip().lower() == "model"
+        and bool([item for item in row.get("sources") or () if str(item).strip()])
+        and bool([item for item in row.get("source_refs") or () if str(item).strip()])
+    ]
+    skill_citations = [
+        row for row in source_citations if "skill" in set(row.get("sources") or ())
+    ]
     return {
         "host_decision_mix": dict(sorted(decision_counts.items())),
         "host_decision_author_mix": dict(sorted(decision_authors.items())),
@@ -92,6 +119,17 @@ def summarize_host_runtime_health(events: Iterable[Any]) -> dict[str, Any]:
         "host_provider_tool_count_median": _median(provider_tool_counts),
         "host_provider_tool_count_max": max(provider_tool_counts, default=0),
         "host_tool_choice_counts": dict(sorted(tool_choices.items())),
+        "host_loaded_skills": sorted(loaded_skills),
+        "host_loaded_skill_count": len(loaded_skills),
+        "host_source_tools_used": sorted(source_tools_used),
+        "host_source_usage_row_count": len(source_rows),
+        "host_source_citation_count": len(source_citations),
+        "host_skill_citation_count": len(skill_citations),
+        "host_capability_attribution_gap": (
+            "loaded_but_never_cited"
+            if loaded_skills and not source_citations
+            else ""
+        ),
     }
 
 

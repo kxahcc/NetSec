@@ -1996,6 +1996,23 @@ def build_engagement_report(
         ensure_ascii=False,
         sort_keys=True,
     )
+    metrics["host_loaded_skills"] = ", ".join(_host_runtime_health["host_loaded_skills"])
+    metrics["host_loaded_skill_count"] = _host_runtime_health["host_loaded_skill_count"]
+    metrics["host_source_tools_used"] = ", ".join(
+        _host_runtime_health["host_source_tools_used"]
+    )
+    metrics["host_source_usage_row_count"] = _host_runtime_health[
+        "host_source_usage_row_count"
+    ]
+    metrics["host_source_citation_count"] = _host_runtime_health[
+        "host_source_citation_count"
+    ]
+    metrics["host_skill_citation_count"] = _host_runtime_health[
+        "host_skill_citation_count"
+    ]
+    metrics["host_capability_attribution_gap"] = _host_runtime_health[
+        "host_capability_attribution_gap"
+    ]
     _limitations = summarize_platform_limitations(events)
     metrics["platform_limitation_total"] = _limitations["platform_limitation_total"]
     metrics["platform_limitation_counts"] = json.dumps(

@@ -29,6 +29,17 @@ def test_host_runtime_health_summarizes_decisions_and_repairs() -> None:
             payload={
                 "last_decision": {"decision": "execute_tools", "decided_by": "model"},
                 "context_metrics": context_metrics,
+                "loaded_skill_names": ["wstg-inpv-05"],
+                "source_tools_used": ["skill"],
+                "source_usage": [
+                    {
+                        "claim_id": "session",
+                        "scope": "session",
+                        "sources": ["skill"],
+                        "source_refs": ["skill:wstg-inpv-05"],
+                        "decided_by": "model",
+                    }
+                ],
             },
         ),
         SimpleNamespace(
@@ -68,3 +79,9 @@ def test_host_runtime_health_summarizes_decisions_and_repairs() -> None:
     assert reading["host_tool_schema_chars_max"] == 200
     assert reading["host_provider_tool_count_max"] == 13
     assert reading["host_tool_choice_counts"] == {"auto": 1}
+    assert reading["host_loaded_skills"] == ["wstg-inpv-05"]
+    assert reading["host_source_tools_used"] == ["skill"]
+    assert reading["host_source_usage_row_count"] == 1
+    assert reading["host_source_citation_count"] == 1
+    assert reading["host_skill_citation_count"] == 1
+    assert reading["host_capability_attribution_gap"] == ""

@@ -849,6 +849,28 @@ class HostTargetTransitionEventSink:
             "visited_endpoint_count": len(set(state.visited_endpoints)),
             "surface_review_records": list(state.surface_review_records)[:64],
             "tool_shortlist": list(state.tool_shortlist)[:32],
+            "tool_usage": {
+                str(tool_id): dict(row)
+                for tool_id, row in list(state.tool_usage.items())[:64]
+                if isinstance(row, Mapping)
+            },
+            "source_tools_used": list(state.source_tools_used)[:64],
+            "source_usage": [
+                dict(row)
+                for row in list(state.source_usage)[-64:]
+                if isinstance(row, Mapping)
+            ],
+            "loaded_skill_names": sorted(str(name) for name in state.loaded_skills)[:64],
+            "loaded_skills": [
+                {
+                    "name": str(name),
+                    "summary": str(row.get("summary") or "")[:500],
+                    "path": str(row.get("path") or "")[:500],
+                    "loaded_by": str(row.get("loaded_by") or "")[:120],
+                }
+                for name, row in list(state.loaded_skills.items())[:64]
+                if isinstance(row, Mapping)
+            ],
             "last_decision": dict(state.last_decision),
             "recent_result_count": len(state.recent_results),
             # The projection and report readers need the *facts* of this batch,
