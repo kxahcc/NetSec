@@ -56,8 +56,9 @@ R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复�
 | Proof tail 只看 accepted finding | 新 typed evidence 不能证明 tail 有进展 | 已修：typed evidence turn 与 accepted evidence 共同决定有界续段 |
 | Curl control/payload 只生成两条普通响应 | 成对请求没有汇总为 differential，模型需重读原始 artifacts | 已修：同 endpoint、method、参数集的响应差异自动生成 `http_differential`，支持跨相邻 tool batch 配对 |
 | 未分类 differential 没有 triage 入口 | 新 differential 只有 typed fact，没有进入 evidence opportunity | 已修：保留为无预设 class 的 opportunity，由模型负责归因，平台不猜漏洞类型 |
+| 运行指标无法直接定位退化 | 报告缺少 decision mix、contract failure 分类和 prompt/tool-schema 压力读数 | 已修：报告新增 Host runtime health 指标组 |
 
-部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`、`d744b915`、`dd3a2368`、`f88218b8`。远端相关回归：469 passed。
+部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`、`d744b915`、`dd3a2368`、`f88218b8`、`b6b8a00b`。远端相关回归：470 passed。
 
 ## 仍需继续整改
 
