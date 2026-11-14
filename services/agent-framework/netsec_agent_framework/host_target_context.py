@@ -698,6 +698,52 @@ def _endpoint_path(value: Any) -> str:
     return text[path_start:] if path_start >= 0 else "/"
 
 
+_COVERAGE_DEBT_KIND_PRIORITY = {
+    "target_unreachable": 1_000,
+    "proof": 950,
+    "evidence_triage": 900,
+    "finding_contract": 850,
+    "mechanism": 800,
+    "mutation": 750,
+    "endpoint_visit": 500,
+    "surface_review": 300,
+    "inventory_overflow": 100,
+}
+
+
+def _rank_coverage_debt(
+    rows: Iterable[Any],
+    *,
+    limit: int,
+) -> list[Any]:
+    """Keep executable proof debt ahead of low-value bookkeeping.
+
+    Completion still reads every debt row. This ranking controls only the
+    bounded model-facing window. A long tail of surface-review records must not
+    hide ready evidence, open proof attempts or testable mechanism candidates.
+    """
+
+    def rank(row: Any) -> tuple[int, int, int, str, str]:
+        kind = str(getattr(row, "kind", "") or "").strip().lower()
+        metadata = getattr(row, "metadata", {}) or {}
+        units = metadata.get("units") if isinstance(metadata, Mapping) else ()
+        unit_count = len(units) if isinstance(units, (list, tuple)) else 0
+        evidence_refs = metadata.get("evidence_refs") if isinstance(metadata, Mapping) else ()
+        evidence_count = len(evidence_refs) if isinstance(evidence_refs, (list, tuple)) else 0
+        return (
+            -_COVERAGE_DEBT_KIND_PRIORITY.get(kind, 200),
+            -unit_count,
+            -evidence_count,
+            str(getattr(row, "target", "") or ""),
+            str(getattr(row, "debt_id", "") or ""),
+        )
+
+    return sorted(
+        (row for row in rows if row is not None),
+        key=rank,
+    )[: max(0, limit)]
+
+
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     limits = _context_limits(state)
     settlement = settlement_reading(state)
@@ -1077,7 +1123,10 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
                 ),
                 "reason": debt.reason,
             }
-            for debt in domain_ledger.coverage_debt[: limits["coverage"]]
+            for debt in _rank_coverage_debt(
+                domain_ledger.coverage_debt,
+                limit=limits["coverage"],
+            )
         ],
         "evidence_ref_count": len(set(state.evidence_refs)),
         "evidence_access": [

@@ -5,6 +5,29 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from typing import Any
+from urllib.parse import urlparse
+
+
+_CONTENT_KEYS = ("text", "body", "content", "stdout", "output", "result_preview", "summary")
+_FILE_SUFFIXES = (
+    ".bak",
+    ".backup",
+    ".conf",
+    ".config",
+    ".dist",
+    ".env",
+    ".ini",
+    ".json",
+    ".key",
+    ".log",
+    ".old",
+    ".pem",
+    ".sql",
+    ".txt",
+    ".xml",
+    ".yaml",
+    ".yml",
+)
 
 
 def _bounded(value: Any, limit: int) -> str:
@@ -50,12 +73,44 @@ def _structured_sqli_signal(payload: Mapping[str, Any]) -> bool:
     return False
 
 
+def _file_like_http_resource(value: Any) -> bool:
+    text = str(value or "").strip()
+    if not text:
+        return False
+    parsed = urlparse(text)
+    path = (parsed.path or text).casefold()
+    return (
+        any(path.endswith(suffix) for suffix in _FILE_SUFFIXES)
+        or "/config/" in path
+        or "/.git/" in path
+    )
+
+
+def _payload_text(payload: Mapping[str, Any]) -> str:
+    for key in _CONTENT_KEYS:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+        if isinstance(value, (Mapping, list, tuple)):
+            encoded = json.dumps(value, ensure_ascii=False, default=str)
+            if encoded.strip() not in {"{}", "[]"}:
+                return encoded
+    json_value = payload.get("json_value")
+    if json_value not in (None, "", {}, []):
+        return json.dumps(json_value, ensure_ascii=False, default=str)
+    matches = payload.get("matches")
+    if isinstance(matches, list) and matches:
+        return json.dumps(matches, ensure_ascii=False, default=str)
+    return ""
+
+
 def normalize_tool_typed_evidence_facts(
     *,
     tool_id: str,
     payload: Mapping[str, Any] | None,
     request_arguments: Mapping[str, Any] | None,
     evidence_refs: Iterable[Any],
+    target_binding: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], ...]:
     """Return only structured, target-bound facts supported by the payload.
 
@@ -65,6 +120,7 @@ def normalize_tool_typed_evidence_facts(
 
     payload = payload if isinstance(payload, Mapping) else {}
     arguments = request_arguments if isinstance(request_arguments, Mapping) else {}
+    binding = target_binding if isinstance(target_binding, Mapping) else {}
     refs = tuple(str(item).strip() for item in evidence_refs if str(item).strip())
     if not refs:
         return ()
@@ -86,6 +142,9 @@ def normalize_tool_typed_evidence_facts(
         payload.get("final_url"),
         payload.get("url"),
         payload.get("callback_url"),
+        binding.get("url"),
+        binding.get("host"),
+        binding.get("ip"),
     )
     rows: list[dict[str, Any]] = []
 
@@ -232,6 +291,37 @@ def normalize_tool_typed_evidence_facts(
         output = payload.get("stdout") or payload.get("output")
         if str(output or "").strip():
             add("command_output", "A target-bound command primitive returned execution output.")
+    resource_status = str(payload.get("status") or "").strip().lower()
+    resource_uri = _bounded(
+        payload.get("resolved_uri") or payload.get("uri") or arguments.get("uri"),
+        240,
+    )
+    resource_text = _payload_text(payload)
+    if (
+        tool_id == "resource_read"
+        and resource_status in {"ok", "success", "completed", "truncated"}
+        and resource_text.strip()
+    ):
+        add(
+            "content_readback",
+            f"Governed resource read returned {len(resource_text)} character(s) of content.",
+            resource_kind="file",
+            resource_id=resource_uri,
+            label=resource_uri.rsplit("/", 1)[-1] if resource_uri else "resource",
+        )
+    if (
+        tool_id in {"curl_http_probe", "http_replay", "http_replay_workflow"}
+        and _file_like_http_resource(target)
+        and resource_text.strip()
+        and len(resource_text.strip()) >= 40
+    ):
+        add(
+            "content_readback",
+            f"File-like HTTP resource {target} returned {len(resource_text)} character(s) of content.",
+            resource_kind="file",
+            resource_id=target,
+            label=urlparse(target).path.rsplit("/", 1)[-1],
+        )
 
     deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
     for row in rows:

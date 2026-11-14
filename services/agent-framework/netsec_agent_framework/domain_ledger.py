@@ -458,6 +458,39 @@ def _finding_parameter(claim_class: Any, parameter: Any) -> str:
     return subject_key(normalized_parameter)
 
 
+def _verdict_semantic_identity(
+    verdict: EvidenceVerdict,
+) -> tuple[str, str, str, str, str, str]:
+    """Return the one subject identity represented by a Judge verdict.
+
+    Hypothesis and claim ids are workflow identities.  They may legitimately
+    change during retries, obligation repair and handoff.  They are not a
+    second vulnerability identity.  Keeping a separate authoritative verdict
+    for each hypothesis made one accepted effect appear as several verdicts and
+    then disappear during finding aggregation.
+    """
+
+    claim_class = canonical_class_name(verdict.claim_class)
+    target = _coverage_target(verdict.target).casefold()
+    method = str(verdict.method or "GET").strip().upper()
+    parameter = _finding_parameter(claim_class, verdict.parameter).casefold()
+    claim_kind = str(verdict.claim_kind or "").strip().lower()
+    if claim_kind == "finding" or (not claim_kind and bool(verdict.report_fields)):
+        claim_shape = "finding"
+    elif claim_kind:
+        claim_shape = claim_kind
+    else:
+        claim_shape = "unclassified"
+    # Unknown mechanisms remain open to extension.  Their effect distinguishes
+    # genuinely different mechanisms that happen to share a model class name.
+    effect_kind = (
+        str(verdict.effect_kind or "custom").strip().lower()
+        if claim_class in {"", "custom"}
+        else ""
+    )
+    return (claim_class, target, method, parameter, claim_shape, effect_kind)
+
+
 def evidence_opportunity_is_model_linked(
     state: Any,
     opportunity: Mapping[str, Any],
@@ -992,7 +1025,76 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         bound_verdicts[identity] = (
             verdict.model_copy(update=update) if update else verdict
         )
-    canonical_verdicts = bound_verdicts
+    # Workflow identity is not vulnerability identity.  A repaired or retried
+    # hypothesis can produce another accepted verdict for exactly the same
+    # class and request subject.  Collapse that at the canonical ledger, before
+    # findings and report metrics are projected, so one effect cannot appear as
+    # two authoritative verdicts and then be silently removed during reporting.
+    semantic_verdicts: dict[
+        tuple[str, str, str, str, str, str],
+        EvidenceVerdict,
+    ] = {}
+    for verdict in bound_verdicts.values():
+        semantic_identity = _verdict_semantic_identity(verdict)
+        if not semantic_identity[0] and semantic_identity[5] == "custom":
+            # An entirely unclassified custom judgment has no safe semantic
+            # key.  Preserve it under workflow identity rather than merging two
+            # genuinely different unknown mechanisms.
+            semantic_identity = (
+                "",
+                "",
+                "",
+                "",
+                f"workflow:{verdict.verdict_id}",
+                "",
+            )
+        prior = semantic_verdicts.get(semantic_identity)
+        if prior is None:
+            semantic_verdicts[semantic_identity] = verdict
+            continue
+        winner, loser = (
+            (prior, verdict)
+            if status_priority.get(prior.status, 0)
+            >= status_priority.get(verdict.status, 0)
+            else (verdict, prior)
+        )
+        semantic_verdicts[semantic_identity] = winner.model_copy(
+            update={
+                "claim_class": winner.claim_class or loser.claim_class,
+                "effect_kind": (
+                    winner.effect_kind
+                    if winner.effect_kind != "custom"
+                    else loser.effect_kind
+                ),
+                "target": winner.target or loser.target,
+                "method": winner.method or loser.method,
+                "parameter": winner.parameter or loser.parameter,
+                "claim_kind": winner.claim_kind or loser.claim_kind,
+                "proof_attempt_ids": tuple(
+                    dict.fromkeys(
+                        (*winner.proof_attempt_ids, *loser.proof_attempt_ids)
+                    )
+                ),
+                "evidence_refs": tuple(
+                    dict.fromkeys((*winner.evidence_refs, *loser.evidence_refs))
+                ),
+                "missing": tuple(
+                    dict.fromkeys((*winner.missing, *loser.missing))
+                ),
+                "report_fields": {
+                    **loser.report_fields,
+                    **winner.report_fields,
+                },
+            }
+        )
+    canonical_verdicts = {
+        _stable_id("verdict", "semantic", *identity): verdict.model_copy(
+            update={
+                "verdict_id": _stable_id("verdict", "semantic", *identity),
+            }
+        )
+        for identity, verdict in semantic_verdicts.items()
+    }
 
     report_fields_by_hypothesis: dict[str, dict[str, Any]] = {}
     for raw in obligations.values():

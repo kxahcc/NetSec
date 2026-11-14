@@ -388,7 +388,12 @@ def register_engagement_host_routes(
             raise ContractViolation(
                 f"host run {run_id} is terminal: {record.status.value}"
             )
-        if node_id in {"finish", "budget_exhausted", "cancelled"}:
+        if node_id in {
+            "finish",
+            "budget_exhausted",
+            "contract_repair_exhausted",
+            "cancelled",
+        }:
             if node_id == "finish" and open_obligation_ids(state):
                 raise ContractViolation(
                     "Host target loop has open required obligations"
@@ -485,7 +490,12 @@ def register_engagement_host_routes(
         elif node_id == "human_gate":
             task_status = "waiting_user"
             next_action = "review_host_target_gate"
-        elif node_id in {"finish", "cancelled", "budget_exhausted"}:
+        elif node_id in {
+            "finish",
+            "cancelled",
+            "budget_exhausted",
+            "contract_repair_exhausted",
+        }:
             # The transition checkpoint runs before the worker's final audit
             # turn.  Keep the runtime task writable until that row has landed;
             # closing it here made the final write fail with
@@ -495,6 +505,7 @@ def register_engagement_host_routes(
                 "finish": "finalize_host_target_loop",
                 "cancelled": "record_host_target_cancellation",
                 "budget_exhausted": "record_host_target_budget_stop",
+                "contract_repair_exhausted": "inspect_host_target_contract_exhaustion",
             }[node_id]
         task_id = _stable_task_id("host_target", engagement_id, run_id, "run_agent")
         emit_control_plane_event(active_store,
@@ -565,11 +576,19 @@ def register_engagement_host_routes(
                     f"{run_id}: {type(exc).__name__}: {exc}",
                     flush=True,
                 )
-            if record.status.value in {"succeeded", "budget_exhausted"}:
-                stored_terminal_state = active_store.get_host_target_state(
-                    engagement_id,
-                    run_id,
-                )
+            stored_terminal_state = active_store.get_host_target_state(
+                engagement_id,
+                run_id,
+            )
+            stored_terminal_status = (
+                str(stored_terminal_state.get("terminal_status") or "")
+                if isinstance(stored_terminal_state, Mapping)
+                else ""
+            )
+            if record.status.value in {
+                "succeeded",
+                "budget_exhausted",
+            } or stored_terminal_status == "contract_repair_exhausted":
                 _close_terminal_host_endpoint_coverage(
                     active_store,
                     engagement_id=engagement_id,
@@ -656,6 +675,7 @@ def register_engagement_host_routes(
         outcome = {
             "finished": HostRunStatus.SUCCEEDED,
             "budget_exhausted": HostRunStatus.BUDGET_EXHAUSTED,
+            "contract_repair_exhausted": HostRunStatus.FAILED,
             "failed": HostRunStatus.FAILED,
             "cancelled": HostRunStatus.CANCELLED,
         }.get(loop_status)
@@ -677,11 +697,23 @@ def register_engagement_host_routes(
                 "turn_index": state.turn_index,
                 "model_usage": dict(state.model_usage),
                 "open_obligation_ids": list(open_obligation_ids(state)),
+                "host_terminal_status": state.terminal_status,
+                "host_terminal_reason": str(
+                    state.budget.get("terminal_reason")
+                    or state.budget.get("exhausted_reason")
+                    or payload.get("reason")
+                    or loop_status
+                ),
+                "coverage_disposition": coverage_disposition,
             },
             outcome=outcome,
         )
         endpoint_closure: dict[str, Any] = {}
-        if loop_status in {"finished", "budget_exhausted"}:
+        if loop_status in {
+            "finished",
+            "budget_exhausted",
+            "contract_repair_exhausted",
+        }:
             # Publish the terminal run before the bounded endpoint sweep. The
             # sweep can take minutes on a real target and previously made an
             # already-decided Host loop appear to remain `running`/`waiting_user`.

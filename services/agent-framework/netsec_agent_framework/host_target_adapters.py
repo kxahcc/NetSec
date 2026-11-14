@@ -638,6 +638,11 @@ class HostToolGatewayAdapter:
             payload=result.payload,
             request_arguments=request_arguments,
             evidence_refs=evidence_refs,
+            target_binding=(
+                dict(result.envelope.get("target_binding") or {})
+                if isinstance(result.envelope.get("target_binding"), Mapping)
+                else {}
+            ),
         )
         return {
             "call_id": str(call.get("call_id") or call.get("id") or f"call-{index + 1}"),
@@ -776,6 +781,7 @@ class HostTargetTransitionEventSink:
         "finish": "host.session.finished",
         "cancelled": "host.session.cancelled",
         "budget_exhausted": "host.session.finished",
+        "contract_repair_exhausted": "host.session.finished",
         "fork": "host.session.forked",
     }
 
@@ -799,6 +805,7 @@ class HostTargetTransitionEventSink:
             "finish",
             "cancelled",
             "budget_exhausted",
+            "contract_repair_exhausted",
             "fork",
         }
         if not terminal_transition:
@@ -816,7 +823,8 @@ class HostTargetTransitionEventSink:
             "terminal_status": state.terminal_status,
             "completion_status": (
                 str(state.terminal_status or normalized_node)
-                if normalized_node in {"finish", "budget_exhausted"}
+                if normalized_node
+                in {"finish", "budget_exhausted", "contract_repair_exhausted"}
                 else ""
             ),
             "hypothesis_count": len(state.hypotheses),
@@ -982,6 +990,7 @@ class LangGraphHostTargetCheckpointAdapter:
             "cancelled",
             "finish",
             "budget_exhausted",
+            "contract_repair_exhausted",
         }
         if not terminal_write:
             self.cancellation.raise_if_cancelled()
@@ -1030,7 +1039,12 @@ class LangGraphHostTargetCheckpointAdapter:
         """Copy a recoverable state to a new thread without mutating the source."""
 
         source = self.load(checkpoint_id=checkpoint_id)
-        if source.terminal_status in {"finished", "cancelled", "budget_exhausted"}:
+        if source.terminal_status in {
+            "finished",
+            "cancelled",
+            "budget_exhausted",
+            "contract_repair_exhausted",
+        }:
             raise HostTargetAdapterContractError(
                 f"cannot fork terminal Host target state {source.terminal_status!r}"
             )

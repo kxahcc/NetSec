@@ -329,6 +329,126 @@ def test_duplicate_not_attempted_obligation_cannot_override_accepted_verdict() -
     assert len(ledger.findings) == 1
 
 
+def test_accepted_duplicate_hypotheses_collapse_to_one_canonical_truth() -> None:
+    state = _state()
+    duplicate_evidence = "ev-proof-duplicate"
+    state.evidence_refs.append(duplicate_evidence)
+    state.evidence_index[duplicate_evidence] = {
+        "evidence_id": duplicate_evidence,
+        "target_binding": {"url": state.target},
+        "tool_id": "http_workflow",
+        "kind": "http_differential",
+        "summary": "An independent proof attempt reproduced the same SQL effect.",
+        "agent_read": True,
+    }
+    duplicate_report_fields = {
+        "title": "SQL injection duplicate",
+        "description": "The id parameter reaches SQL.",
+        "risk_level": "high",
+        "impact": "The backend database is readable.",
+        "poc": "GET /item?id=payload",
+        "remediation": "Use a parameterized query.",
+    }
+    for suffix in ("a", "b"):
+        hypothesis_id = f"hyp-sqli-{suffix}"
+        obligation_id = f"obligation:hypothesis:{hypothesis_id}"
+        state.hypotheses.append(
+            {
+                "id": hypothesis_id,
+                "claim": "The id parameter reaches a SQL expression.",
+                "claim_class": "sqli",
+                "target": state.target,
+                "method": "GET",
+                "location": "query",
+                "parameter": "id",
+                "status": "accepted",
+                "evidence_refs": [duplicate_evidence],
+            }
+        )
+        state.obligations[obligation_id] = {
+            "id": obligation_id,
+            "source_hypothesis_id": hypothesis_id,
+            "claim_class": "sqli",
+            "claim_kind": "finding",
+            "target": state.target,
+            "method": "GET",
+            "parameter": "id",
+            "status": "accepted",
+            "evidence_refs": [duplicate_evidence],
+            "decided_by": "evidence_judge",
+            "reason": "The independent proof reproduced the SQL effect.",
+            "report_fields": duplicate_report_fields,
+        }
+
+    ledger = build_canonical_domain_ledger(state)
+    summary = ledger.summary()
+    sqli_verdicts = [row for row in ledger.verdicts if row.claim_class == "sqli"]
+
+    assert len(sqli_verdicts) == 1
+    assert len(ledger.findings) == 1
+    assert summary["accepted_verdict_count"] == 1
+    assert summary["accepted_finding_verdict_count"] == 1
+    assert summary["accepted_verdict_without_finding_count"] == 0
+    assert set(sqli_verdicts[0].evidence_refs) == {
+        "ev-proof",
+        duplicate_evidence,
+    }
+    assert len(sqli_verdicts[0].proof_attempt_ids) == 3
+
+
+def test_distinct_parameters_on_one_surface_remain_distinct_truths() -> None:
+    state = _state()
+    state.input_points.append(
+        {
+            "endpoint": state.target,
+            "method": "GET",
+            "location": "query",
+            "name": "sort",
+            "source_ref": "ev-proof",
+        }
+    )
+    state.hypotheses.append(
+        {
+            "id": "hyp-sqli-sort",
+            "claim": "The sort parameter reaches a SQL expression.",
+            "claim_class": "sqli",
+            "target": state.target,
+            "method": "GET",
+            "location": "query",
+            "parameter": "sort",
+            "status": "accepted",
+            "evidence_refs": ["ev-proof"],
+        }
+    )
+    state.obligations["obligation:hypothesis:hyp-sqli-sort"] = {
+        "id": "obligation:hypothesis:hyp-sqli-sort",
+        "source_hypothesis_id": "hyp-sqli-sort",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": state.target,
+        "method": "GET",
+        "parameter": "sort",
+        "status": "accepted",
+        "evidence_refs": ["ev-proof"],
+        "decided_by": "evidence_judge",
+        "report_fields": {
+            "title": "SQL injection in sort",
+            "description": "The sort parameter reaches SQL.",
+            "risk_level": "high",
+            "impact": "The backend database is readable.",
+            "poc": "GET /item?sort=payload",
+            "remediation": "Use a parameterized query.",
+        },
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+    sqli_verdicts = [row for row in ledger.verdicts if row.claim_class == "sqli"]
+    sqli_findings = [row for row in ledger.findings if row.claim_class == "sqli"]
+
+    assert {row.parameter for row in sqli_verdicts} == {"id", "sort"}
+    assert {row.parameter for row in sqli_findings} == {"id", "sort"}
+
+
 def test_implicit_and_parameterised_findings_coalesce_to_one_truth() -> None:
     state = _state()
     state.obligations["obligation:hypothesis:sqli-implicit"] = {

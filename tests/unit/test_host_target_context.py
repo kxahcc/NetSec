@@ -739,6 +739,57 @@ def test_current_turn_context_is_bounded_without_losing_identity_fields() -> Non
     assert len(prompt.context_message["content"]) < 25_000
 
 
+def test_coverage_window_keeps_proof_frontier_ahead_of_surface_bookkeeping() -> None:
+    passive_inputs = [
+        {
+            "endpoint": f"http://target.test/page-{index}",
+            "method": "GET",
+            "location": "query",
+            "name": f"field{index}",
+        }
+        for index in range(20)
+    ]
+    state = _state(
+        input_points=[
+            {
+                "endpoint": "http://target.test/comment",
+                "method": "POST",
+                "location": "body_form",
+                "name": "message",
+            },
+            *passive_inputs,
+        ],
+        obligations={
+            "obligation:xss": {
+                "id": "obligation:xss",
+                "claim_class": "xss",
+                "target": "http://target.test/comment",
+                "method": "POST",
+                "parameter": "message",
+                "status": "testing",
+            }
+        },
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-xss",
+                "target": "http://target.test/comment",
+                "method": "POST",
+                "parameter": "message",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-xss"],
+                "suggested_claim_classes": ["xss"],
+            }
+        ],
+    )
+
+    coverage_debt = _current_turn_context(state)["coverage_debt"]
+    kinds = [row["kind"] for row in coverage_debt]
+
+    assert kinds[:3] == ["proof", "evidence_triage", "mechanism"]
+    assert any(row.get("class") == "xss" for row in coverage_debt)
+    assert kinds.index("mechanism") < kinds.index("surface_review")
+
+
 def test_memory_context_keeps_operator_instructions_before_bookkeeping() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(

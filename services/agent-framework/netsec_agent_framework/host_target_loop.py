@@ -516,7 +516,12 @@ class HostTargetLoopState(BaseModel):
         "waiting_subagent",
     ] = ""
     terminal_status: Literal[
-        "", "finished", "budget_exhausted", "failed", "cancelled"
+        "",
+        "finished",
+        "budget_exhausted",
+        "contract_repair_exhausted",
+        "failed",
+        "cancelled",
     ] = ""
 
 
@@ -537,6 +542,7 @@ class HostTargetLoopResult:
         "finished",
         "waiting_gate",
         "budget_exhausted",
+        "contract_repair_exhausted",
         "waiting_subagent",
         "cancelled",
         "superseded_duplicate",
@@ -747,6 +753,10 @@ class HostTargetLoopRunner:
         graph.add_node(VERIFY_CLAIMS, self._verify_claims_node)
         graph.add_node(FINISH, self._finish_node)
         graph.add_node("budget_exhausted", self._budget_node)
+        graph.add_node(
+            "contract_repair_exhausted",
+            self._contract_repair_exhausted_node,
+        )
         graph.add_node("cancelled", self._cancelled_node)
         graph.add_edge(START, INITIALIZE)
         graph.add_conditional_edges(
@@ -764,6 +774,7 @@ class HostTargetLoopRunner:
                 VERIFY_CLAIMS: VERIFY_CLAIMS,
                 FINISH: FINISH,
                 "budget_exhausted": "budget_exhausted",
+                "contract_repair_exhausted": "contract_repair_exhausted",
             },
         )
         graph.add_conditional_edges(
@@ -773,6 +784,7 @@ class HostTargetLoopRunner:
                 AGENT_TURN: AGENT_TURN,
                 FINISH: FINISH,
                 "budget_exhausted": "budget_exhausted",
+                "contract_repair_exhausted": "contract_repair_exhausted",
                 "waiting_subagent": END,
             },
         )
@@ -784,10 +796,12 @@ class HostTargetLoopRunner:
                 AGENT_TURN: AGENT_TURN,
                 FINISH: FINISH,
                 "budget_exhausted": "budget_exhausted",
+                "contract_repair_exhausted": "contract_repair_exhausted",
             },
         )
         graph.add_edge(FINISH, END)
         graph.add_edge("budget_exhausted", END)
+        graph.add_edge("contract_repair_exhausted", END)
         graph.add_edge("cancelled", END)
         return graph.compile(checkpointer=checkpointer) if checkpointer else graph.compile()
 
@@ -1325,8 +1339,8 @@ class HostTargetLoopRunner:
             # session into a runtime failure. Once every obligation has a
             # Judge-owned terminal state, exhaustion of a repair loop is a
             # settlement outcome: finish only when every frontier is clean,
-            # otherwise preserve the unresolved coverage debt as a partial
-            # budget-exhausted result.
+            # otherwise preserve the unresolved coverage debt as a distinct
+            # contract-repair outcome rather than a token/turn budget stop.
             if not open_obligation_ids(update):
                 unresolved_coverage = unresolved_coverage_requirements(update)
                 unreviewed_units = unreviewed_applicability_units(update)
@@ -1337,7 +1351,7 @@ class HostTargetLoopRunner:
                     or unvisited_endpoints
                 )
                 update.terminal_status = (
-                    "budget_exhausted" if coverage_debt else "finished"
+                    "contract_repair_exhausted" if coverage_debt else "finished"
                 )
                 update.loop_condition = FINISH if not coverage_debt else ""
                 update.budget["coverage_disposition"] = (
@@ -1358,6 +1372,9 @@ class HostTargetLoopRunner:
                     unvisited_endpoints
                 )
                 if coverage_debt:
+                    update.budget["terminal_reason"] = (
+                        "coverage_contract_repair_exhausted"
+                    )
                     update.budget["exhausted_reason"] = (
                         "coverage_contract_repair_exhausted"
                     )
@@ -1374,7 +1391,7 @@ class HostTargetLoopRunner:
                 self._remember(update)
                 self._save_checkpoint(
                     update,
-                    "budget_exhausted" if coverage_debt else FINISH,
+                    "contract_repair_exhausted" if coverage_debt else FINISH,
                 )
                 return update
             if bool(update.budget.get("settlement_mode")):
@@ -1382,7 +1399,10 @@ class HostTargetLoopRunner:
                     update,
                     reason="settlement_contract_repair_exhausted",
                 )
-                update.terminal_status = "budget_exhausted"
+                update.terminal_status = "contract_repair_exhausted"
+                update.budget["terminal_reason"] = (
+                    "settlement_contract_repair_exhausted"
+                )
                 update.loop_condition = ""
                 update.budget["coverage_disposition"] = (
                     "partial_after_settlement_contract_repairs"
@@ -1407,7 +1427,12 @@ class HostTargetLoopRunner:
                 self._remember(update)
                 self._save_checkpoint(update, AGENT_TURN)
                 return update
-            update.terminal_status = "budget_exhausted"
+            update.terminal_status = "contract_repair_exhausted"
+            update.budget["terminal_reason"] = (
+                "contract_repair_loop_no_progress"
+                if repair_loop_exhausted
+                else "coverage_contract_repair_exhausted"
+            )
             update.loop_condition = ""
             update.budget["coverage_disposition"] = (
                 "partial_after_contract_repair_no_ledger_progress"
@@ -1436,7 +1461,7 @@ class HostTargetLoopRunner:
                 }
             )
             self._remember(update)
-            self._save_checkpoint(update, "budget_exhausted")
+            self._save_checkpoint(update, "contract_repair_exhausted")
             return update
         update.turn_index += 1
         update.loop_condition = ""
@@ -1958,6 +1983,24 @@ class HostTargetLoopRunner:
         self._save_checkpoint(update, "budget_exhausted")
         return update.model_dump(mode="json")
 
+    def _contract_repair_exhausted_node(
+        self,
+        state: HostTargetLoopState,
+    ) -> dict[str, Any]:
+        """Finalize a model-contract stop without mislabelling it as a budget stop."""
+
+        update = state.model_copy(deep=True)
+        _synchronize_target_graph(update)
+        update.loop_condition = ""
+        update.terminal_status = "contract_repair_exhausted"
+        update.budget.setdefault(
+            "terminal_reason",
+            str(update.budget.get("exhausted_reason") or "contract_repair_exhausted"),
+        )
+        self._remember(update)
+        self._save_checkpoint(update, "contract_repair_exhausted")
+        return update.model_dump(mode="json")
+
     def _cancelled_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         update = state.model_copy(deep=True)
         update.terminal_status = "cancelled"
@@ -1978,6 +2021,8 @@ class HostTargetLoopRunner:
             and state.turn_index % 10 == 0
         ):
             self.maintenance_callback(state)
+        if state.terminal_status == "contract_repair_exhausted":
+            return "contract_repair_exhausted"
         if state.terminal_status == "budget_exhausted":
             return "budget_exhausted"
         if state.loop_condition == FINISH:
@@ -2009,6 +2054,8 @@ class HostTargetLoopRunner:
         )
 
     def _route_to_next_turn(self, state: HostTargetLoopState) -> str:
+        if state.terminal_status == "contract_repair_exhausted":
+            return "contract_repair_exhausted"
         if state.terminal_status == "budget_exhausted":
             return "budget_exhausted"
         if state.loop_condition == FINISH:
@@ -2380,6 +2427,16 @@ class HostTargetLoopRunner:
                     if state.budget.get("target_unreachable")
                     else state.budget.get("exhausted_reason")
                     or "max_turns_exhausted"
+                ),
+            )
+        if state.terminal_status == "contract_repair_exhausted":
+            return HostTargetLoopResult(
+                status="contract_repair_exhausted",
+                state=state,
+                reason=str(
+                    state.budget.get("terminal_reason")
+                    or state.budget.get("exhausted_reason")
+                    or "contract_repair_exhausted"
                 ),
             )
         if state.terminal_status == "failed":
@@ -6918,24 +6975,9 @@ def _resolve_obligation_reference(
     if not ref:
         return ""
     if ref in state.obligations:
-        row = state.obligations[ref]
-        claim_identity = (
-            _hypothesis_semantic_identity(claim)
-            if isinstance(claim, Mapping)
-            else None
-        )
-        obligation_identity = _hypothesis_semantic_identity(row)
-        if (
-            claim_identity is not None
-            and obligation_identity is not None
-            and claim_identity != obligation_identity
-        ):
-            # A stale provider turn can name the target-review obligation while
-            # submitting a concrete finding. Binding by the requested id would
-            # turn SQLi/command-injection into a coverage claim and lose the
-            # finding. Exact ids remain authoritative only when their semantic
-            # identity is compatible with the claim.
-            return ""
+        # An exact obligation id is the single authoritative reference. A stale
+        # display label or semantic alias must never replace it. Compatibility
+        # is validated by the caller before the claim reaches the Judge.
         return ref
     aliases = {ref}
     for prefix in ("obligation:hypothesis:", "hypothesis:"):
@@ -6978,10 +7020,28 @@ def _ensure_claim_obligation(
     from the model-authored claim. The Judge still decides its truth.
     """
 
+    exact_requested = requested_obligation_id in state.obligations
+    claim_for_resolution = dict(claim)
+    if exact_requested:
+        exact_row = state.obligations[requested_obligation_id]
+        for key in ("target", "method", "parameter"):
+            if not str(claim_for_resolution.get(key) or "").strip():
+                claim_for_resolution[key] = exact_row.get(key) or ""
+        claim_identity = _hypothesis_semantic_identity(claim_for_resolution)
+        obligation_identity = _hypothesis_semantic_identity(exact_row)
+        if (
+            claim_identity is not None
+            and obligation_identity is not None
+            and claim_identity != obligation_identity
+        ):
+            raise ValueError(
+                "claim_obligation_semantic_mismatch:"
+                f"{requested_obligation_id}"
+            )
     resolved = _resolve_obligation_reference(
         state,
         requested_obligation_id,
-        claim,
+        claim_for_resolution,
     )
     if resolved:
         return resolved
@@ -9528,7 +9588,13 @@ def reconcile_host_terminal_outcome(
     requested = (
         "finished" if str(worker_status or "").strip() == "finished" else str(worker_status or "").strip()
     )
-    if requested not in {"finished", "budget_exhausted", "failed", "cancelled"}:
+    if requested not in {
+        "finished",
+        "budget_exhausted",
+        "contract_repair_exhausted",
+        "failed",
+        "cancelled",
+    }:
         return state
     current = str(state.terminal_status or "").strip().lower()
     if current == requested or requested == "finished":
@@ -10753,6 +10819,9 @@ def validate_agent_decision_turn(
                 or ""
             ).strip()
             requested_was_explicit = bool(requested_obligation_id)
+            exact_requested_obligation = (
+                requested_was_explicit and requested_obligation_id in update.obligations
+            )
             if not requested_obligation_id and len(ready_claim_obligations) == 1:
                 requested_obligation_id = ready_claim_obligations[0]
             obligation_id = _ensure_claim_obligation(
@@ -10765,6 +10834,14 @@ def validate_agent_decision_turn(
                     f"claim_requires_known_obligation:{requested_obligation_id or '<empty>'}"
                 )
             claim["obligation_id"] = obligation_id
+            bound_obligation = update.obligations[obligation_id]
+            exact_revalidation = (
+                exact_requested_obligation
+                and bool(bound_obligation.get("retry_open"))
+            )
+            for key in ("target", "method", "parameter"):
+                if not str(claim.get(key) or "").strip():
+                    claim[key] = bound_obligation.get(key) or ""
             claim_goal = str(
                 claim.get("claim_goal")
                 or claim.get("goal")
@@ -10844,13 +10921,18 @@ def validate_agent_decision_turn(
             semantic_identity = _hypothesis_semantic_identity(
                 {**obligation, **claim}
             )
-            canonical_id = (
-                accepted_semantic_claims.get(semantic_identity)
-                or claims_by_semantic.get(semantic_identity)
-                if semantic_identity is not None
-                else None
-            )
-            if not canonical_id:
+            semantic_canonical_id = None
+            if semantic_identity is not None and not exact_revalidation:
+                semantic_canonical_id = (
+                    accepted_semantic_claims.get(semantic_identity)
+                    or claims_by_semantic.get(semantic_identity)
+                )
+            canonical_id = semantic_canonical_id
+            if not canonical_id and not exact_requested_obligation:
+                # A surface-only match is a broad duplicate heuristic. It may
+                # collapse a newly submitted sibling claim, but it must never
+                # override an exact requested obligation whose semantic identity
+                # (including parameter) differs from the accepted finding.
                 canonical_id = next(
                     (
                         existing_id
@@ -11130,6 +11212,41 @@ def validate_agent_decision_turn(
                 ),
             }
         elif not deduped_claims:
+            duplicate_signature = hashlib.sha256(
+                json.dumps(
+                    [
+                        {
+                            "obligation_id": str(claim.get("obligation_id") or ""),
+                            "claim_class": str(
+                                claim.get("claim_class") or claim.get("class") or ""
+                            ),
+                            "target": str(claim.get("target") or ""),
+                            "evidence_refs": sorted(
+                                _string_values(
+                                    claim.get("evidence_refs")
+                                    or claim.get("evidence_ref")
+                                )
+                            ),
+                        }
+                        for claim in claims
+                    ],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()
+            prior_signature = str(
+                update.budget.get("semantic_duplicate_submit_signature") or ""
+            )
+            duplicate_count = (
+                _non_negative_int(
+                    update.budget.get("semantic_duplicate_submit_count")
+                )
+                + 1
+                if prior_signature == duplicate_signature
+                else 1
+            )
+            update.budget["semantic_duplicate_submit_signature"] = duplicate_signature
+            update.budget["semantic_duplicate_submit_count"] = duplicate_count
             update.memory.append(
                 {
                     "kind": "submit_claims_all_semantic_duplicates",
@@ -11137,6 +11254,41 @@ def validate_agent_decision_turn(
                     "turn_index": update.turn_index,
                 }
             )
+            if duplicate_count >= 2:
+                # A second identical duplicate submission is a state-machine
+                # loop, not useful proof work. Stop the repair lane and return
+                # control to exploration so the model cannot burn the turn
+                # budget resubmitting the same terminal surface.
+                update.budget["semantic_duplicate_breaker_tripped"] = True
+                update.budget["semantic_duplicate_breaker_turn"] = update.turn_index
+                update.budget["claim_repair_active"] = False
+                update.budget["claim_repair_obligation_ids"] = []
+                update.budget["claim_repair_deferred_obligation_ids"] = []
+                update.memory.append(
+                    {
+                        "kind": "semantic_duplicate_breaker_tripped",
+                        "count": len(claims),
+                        "turn_index": update.turn_index,
+                    }
+                )
+                update.transcript.append(
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {
+                                "kind": "semantic_duplicate_breaker",
+                                "instruction": (
+                                    "The same claim batch has resolved to terminal "
+                                    "semantic duplicates twice. Do not resubmit it. "
+                                    "Continue a distinct proof frontier, record state, "
+                                    "or finish only if the canonical frontier permits."
+                                ),
+                            },
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        ),
+                    }
+                )
             update.loop_condition = ""
             all_claims_deduplicated = True
         update.claim_submissions = deduped_claims

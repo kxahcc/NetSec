@@ -86,6 +86,37 @@ def test_preflight_rejects_terminal_evidence_outside_the_ledger() -> None:
     assert "unknown_terminal_evidence" in {issue.code for issue in report.issues}
 
 
+def test_preflight_rejects_an_accepted_finding_that_never_became_a_finding() -> None:
+    state = _state()
+    _synchronize_target_graph(state)
+    state.evidence_refs = ["ev-novel"]
+    state.evidence_index = {
+        "ev-novel": {
+            "tool_id": "http_state_change_workflow",
+            "target_binding": {"url": "https://app.target.test/change"},
+        }
+    }
+    state.obligations["obligation:novel"].update(
+        {
+            "claim_class": "file_upload",
+            "claim_kind": "finding",
+            "target": "https://app.target.test/upload",
+            "method": "POST",
+            "parameter": "file",
+            "status": "accepted",
+            "evidence_refs": ["ev-novel"],
+            "report_fields": {},
+        }
+    )
+
+    report = build_host_preflight_report(state, strict=True)
+
+    assert report.passed is False
+    assert "accepted_finding_without_finding" in {
+        issue.code for issue in report.issues
+    }
+
+
 def test_preflight_rejects_an_active_mechanism_without_identity() -> None:
     state = _state()
     _synchronize_target_graph(state)

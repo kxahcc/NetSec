@@ -21,12 +21,14 @@ def _facts(
     payload: dict,
     *,
     arguments: dict | None = None,
+    target_binding: dict | None = None,
 ) -> tuple[dict, ...]:
     return normalize_tool_typed_evidence_facts(
         tool_id=tool_id,
         payload=payload,
         request_arguments=arguments or {"url": "https://target.test/item?id=1"},
         evidence_refs=["ev-contract"],
+        target_binding=target_binding or {},
     )
 
 
@@ -82,6 +84,35 @@ def test_cve_and_callback_tools_emit_cross_domain_resource_facts() -> None:
     assert cve[0]["resource_kind"] == "dependency"
     assert callback[0]["kind"] == "callback_received"
     assert callback[0]["resource_kind"] == "callback"
+
+
+def test_resource_read_and_file_like_http_response_emit_content_readback() -> None:
+    artifact = _facts(
+        "resource_read",
+        {
+            "status": "ok",
+            "uri": "artifacts/runs/sample/evidence/1.txt",
+            "resolved_uri": "artifacts/runs/sample/evidence/1.txt",
+            "text": "CMDI_MARK_7c4a\nuid=33(www-data)\n",
+        },
+        arguments={"uri": "artifacts/runs/sample/evidence/1.txt"},
+        target_binding={"url": "https://target.test/exec"},
+    )
+    config = _facts(
+        "curl_http_probe",
+        {
+            "status": "success",
+            "body": "$_DVWA['db_user'] = 'app';\n$_DVWA['db_password'] = 'test';",
+        },
+        arguments={"url": "https://target.test/config/config.inc.php.bak"},
+        target_binding={"url": "https://target.test/config/config.inc.php.bak"},
+    )
+
+    assert artifact[0]["kind"] == "content_readback"
+    assert artifact[0]["target"] == "https://target.test/exec"
+    assert artifact[0]["resource_kind"] == "file"
+    assert config[0]["kind"] == "content_readback"
+    assert config[0]["target"].endswith("/config/config.inc.php.bak")
 
 
 def test_tool_normalizer_never_invents_facts_without_evidence_or_structure() -> None:

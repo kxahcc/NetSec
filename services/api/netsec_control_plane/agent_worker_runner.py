@@ -1950,6 +1950,7 @@ def _host_target_loop_task_status(
             if str(risk_mode or "").strip().lower() == "open_mode"
             else "waiting_user"
         ),
+        "contract_repair_exhausted": "failed",
         "cancelled": "cancelled",
         "failed": "failed",
     }.get(str(loop_status or ""), "failed")
@@ -2197,6 +2198,7 @@ def _run_claimed_task_impl(
             "waiting_gate": "review_host_target_gate",
             "waiting_subagent": "wait_for_subagent_result",
             "budget_exhausted": "host_target_loop_budget_exhausted",
+            "contract_repair_exhausted": "inspect_host_target_contract_exhaustion",
             "cancelled": "host_run_cancelled",
             "failed": "inspect_host_target_loop_failure",
         }.get(loop_result.status, "inspect_host_target_loop_failure")

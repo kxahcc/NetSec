@@ -1102,6 +1102,13 @@ def test_budget_exhausted_is_an_operator_decision_not_a_runtime_failure() -> Non
         == "waiting_user"
     )
     assert agent_worker_runner._host_target_loop_task_status("failed") == "failed"
+    assert (
+        agent_worker_runner._host_target_loop_task_status(
+            "contract_repair_exhausted",
+            risk_mode="open_mode",
+        )
+        == "failed"
+    )
     assert agent_worker_runner._host_target_loop_task_status("finished") == "completed"
 
 

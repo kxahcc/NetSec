@@ -72,6 +72,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _normalize_hypothesis_update,
     _tool_transcript_messages,
     _resolve_obligation_reference,
+    _ensure_claim_obligation,
     _bound_obligations,
     _bound_hypotheses,
     ensure_hypothesis_obligations,
@@ -267,7 +268,130 @@ def test_claim_reference_cannot_bind_a_finding_to_the_target_review_obligation()
         state,
         claim["obligation_id"],
         claim,
-    ) == ""
+    ) == "obligation:objective:target_review"
+    with pytest.raises(ValueError, match="claim_obligation_semantic_mismatch"):
+        _ensure_claim_obligation(
+            state,
+            claim,
+            requested_obligation_id="obligation:objective:target_review",
+        )
+
+
+def test_exact_open_obligation_is_not_merged_into_an_accepted_semantic_duplicate() -> None:
+    state = _state(
+        evidence_facts=[
+            {
+                "kind": "command_output",
+                "target": "http://target.test/exec",
+                "summary": "Marker and uid output returned by the target.",
+                "evidence_refs": ["ev-command"],
+            }
+        ],
+        obligations={
+            "obligation:hypothesis:accepted-command": {
+                "id": "obligation:hypothesis:accepted-command",
+                "claim_class": "command_injection",
+                "effect_kind": "execution",
+                "target": "http://target.test/exec",
+                "method": "POST",
+                "parameter": "ip",
+                "status": "accepted",
+                "evidence_refs": ["ev-command"],
+            },
+            "obligation:hypothesis:open-command": {
+                "id": "obligation:hypothesis:open-command",
+                "claim_class": "command_injection",
+                "effect_kind": "execution",
+                "target": "http://target.test/exec",
+                "method": "POST",
+                "parameter": "ip",
+                "status": "needs_evidence",
+                "retry_open": True,
+            },
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:hypothesis:open-command",
+                    "evidence_refs": ["ev-command"],
+                    "report_fields": {
+                        "title": "Command injection",
+                        "description": "The ip parameter executes shell commands.",
+                        "risk_level": "high",
+                        "impact": "The target returned command output.",
+                        "poc": "POST ip=127.0.0.1;id",
+                        "remediation": "Use an allowlist and avoid shell concatenation.",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert [row["obligation_id"] for row in updated.claim_submissions] == [
+        "obligation:hypothesis:open-command"
+    ]
+    assert updated.obligations["obligation:hypothesis:open-command"]["status"] == (
+        "needs_evidence"
+    )
+    assert not any(
+        row.get("kind") == "duplicate_claim_merged"
+        for row in updated.memory
+    )
+
+
+def test_repeated_semantic_duplicate_submission_trips_a_circuit_breaker() -> None:
+    state = _state(
+        obligations={
+            "obligation:hypothesis:accepted-sqli": {
+                "id": "obligation:hypothesis:accepted-sqli",
+                "source_hypothesis_id": "hyp-accepted",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "accepted",
+                "evidence_refs": ["ev-sqli"],
+            },
+            "obligation:hypothesis:duplicate-sqli": {
+                "id": "obligation:hypothesis:duplicate-sqli",
+                "source_hypothesis_id": "hyp-duplicate",
+                "source_hypothesis_aliases": ["alias-duplicate-sqli"],
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-sqli"],
+            },
+        }
+    )
+    turn = {
+        "decision": "submit_claims",
+        "claim_submissions": [
+            {
+                "obligation_id": "alias-duplicate-sqli",
+                "evidence_refs": ["ev-sqli"],
+            }
+        ],
+    }
+
+    first, _condition = validate_agent_decision_turn(state, turn)
+    second, condition = validate_agent_decision_turn(first, turn)
+
+    assert condition == ""
+    assert second.budget["semantic_duplicate_submit_count"] == 2
+    assert second.budget["semantic_duplicate_breaker_tripped"] is True
+    assert second.budget["claim_repair_active"] is False
+    assert any(
+        row.get("kind") == "semantic_duplicate_breaker_tripped"
+        for row in second.memory
+    )
 
 
 def test_coverage_claim_is_deferred_when_a_ready_finding_exists() -> None:
@@ -5184,7 +5308,8 @@ def test_contract_repair_cycle_without_ledger_progress_stops_partial() -> None:
         ValueError("execute_tools requires at least one tool call"),
     )
 
-    assert state.terminal_status == "budget_exhausted"
+    assert state.terminal_status == "contract_repair_exhausted"
+    assert state.budget["terminal_reason"] == "contract_repair_loop_no_progress"
     assert state.budget["exhausted_reason"] == "contract_repair_loop_no_progress"
     assert state.budget["coverage_disposition"] == (
         "partial_after_contract_repair_no_ledger_progress"
@@ -8421,8 +8546,8 @@ def test_model_contract_repair_is_bounded() -> None:
 
     result = runner.run(_state())
 
-    assert result.status == "budget_exhausted"
-    assert result.state.terminal_status == "budget_exhausted"
+    assert result.status == "contract_repair_exhausted"
+    assert result.state.terminal_status == "contract_repair_exhausted"
     assert result.state.budget["exhausted_reason"] == "coverage_contract_repair_exhausted"
     assert calls == 4
 
@@ -8451,7 +8576,7 @@ def test_alternating_contract_failures_share_one_consecutive_limit() -> None:
     for error in errors:
         state = runner._model_contract_repair_state(state, {}, error)
 
-    assert state.terminal_status == "budget_exhausted"
+    assert state.terminal_status == "contract_repair_exhausted"
     assert state.budget["consecutive_model_contract_failures"] == 4
     assert state.budget["model_contract_failures"] == 4
 
@@ -8488,6 +8613,60 @@ def test_claim_lane_gap_enters_bounded_tool_repair_instead_of_json_retry() -> No
     correction = json.loads(state.transcript[-1]["content"])["correction"]
     assert "Do not resubmit" in correction
     assert "Chromium-observed" in correction
+
+
+def test_content_readback_satisfies_information_disclosure_lane() -> None:
+    target = "http://target.test/config/config.inc.php.bak"
+    state = _state(
+        evidence_refs=["ev-config"],
+        evidence_facts=[
+            {
+                "fact_id": "fact-config",
+                "kind": "content_readback",
+                "target": target,
+                "summary": "Configuration bytes were read back from the target.",
+                "evidence_refs": ["ev-config"],
+                "resource_kind": "file",
+            }
+        ],
+        obligations={
+            "obligation:config": {
+                "id": "obligation:config",
+                "claim_class": "info_disclosure",
+                "effect_kind": "disclosure",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-config"],
+            }
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:config",
+                    "evidence_refs": ["ev-config"],
+                    "report_fields": {
+                        "title": "Exposed configuration backup",
+                        "description": "The target served a PHP configuration backup.",
+                        "risk_level": "high",
+                        "impact": "Database configuration is readable.",
+                        "poc": "GET /config/config.inc.php.bak",
+                        "remediation": "Remove backup files and rotate secrets.",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert len(updated.claim_submissions) == 1
+    assert updated.claim_submissions[0]["obligation_id"] == "obligation:config"
 
 
 def test_missing_claim_with_open_proof_keeps_target_tools_enabled() -> None:
@@ -8581,8 +8760,8 @@ def test_coverage_repair_exhaustion_after_terminal_obligations_is_partial_not_ru
         )
     )
 
-    assert result.status == "budget_exhausted"
-    assert result.state.terminal_status == "budget_exhausted"
+    assert result.status == "contract_repair_exhausted"
+    assert result.state.terminal_status == "contract_repair_exhausted"
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_coverage_contract_repairs"
     )
@@ -8727,7 +8906,7 @@ def test_polluted_applicability_name_is_rejected_before_it_enters_the_ledger() -
                 ],
             },
         )
-def test_settlement_contract_repair_exhaustion_ends_budget_exhausted() -> None:
+def test_settlement_contract_repair_exhaustion_has_a_distinct_terminal_outcome() -> None:
     calls = 0
 
     def invalid_record_state(_state):
@@ -8777,7 +8956,7 @@ def test_settlement_contract_repair_exhaustion_ends_budget_exhausted() -> None:
         )
     )
 
-    assert result.status == "budget_exhausted"
+    assert result.status == "contract_repair_exhausted"
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_settlement_contract_repairs"
     )

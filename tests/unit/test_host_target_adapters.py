@@ -100,9 +100,97 @@ def test_tool_gateway_adapter_preserves_canonical_evidence_identity(tmp_path: Pa
     assert results[0]["call_id"] == "call-1"
     assert results[0]["evidence_refs"]
     assert results[0]["envelope_id"].startswith("toolenv_")
-    assert results[0]["evidence_records"][0]["evidence_id"] == results[0]["evidence_refs"][0]
-    assert results[0]["evidence_records"][0]["target_binding"]["asset_id"] == "asset-target"
+    assert (
+        results[0]["evidence_records"][0]["evidence_id"]
+        == results[0]["evidence_refs"][0]
+    )
+    assert (
+        results[0]["evidence_records"][0]["target_binding"]["asset_id"]
+        == "asset-target"
+    )
     assert adapter.calls[0]["evidence_refs"] == results[0]["evidence_refs"]
+
+
+def test_resource_read_gateway_result_emits_target_bound_content_readback() -> None:
+    class Gateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={
+                    "status": "success",
+                    "resolved_uri": "netsec://evidence/ev-config",
+                    "content": "database_user = dvwa\\ndatabase_password = secret\\n",
+                },
+                evidence_refs=("ev-config",),
+                request_arguments=dict(arguments),
+                envelope={
+                    "envelope_id": "env-config",
+                    "target_binding": {"host": "target.test"},
+                },
+                evidence_records=({"evidence_id": "ev-config"},),
+            )
+
+    adapter = HostToolGatewayAdapter(Gateway())
+    results = adapter(
+        (
+            {
+                "call_id": "call-read",
+                "tool_id": "resource_read",
+                "arguments": {"uri": "netsec://evidence/ev-config"},
+            },
+        ),
+        _state(),
+    )
+
+    facts = results[0]["typed_evidence_facts"]
+    readback = next(row for row in facts if row["kind"] == "content_readback")
+    assert readback["resource_kind"] == "file"
+    assert readback["resource_id"] == "netsec://evidence/ev-config"
+    assert readback["evidence_refs"] == ["ev-config"]
+
+
+def test_file_like_http_gateway_result_emits_content_readback() -> None:
+    target = "http://target.test/config/config.inc.php.bak"
+    response_body = (
+        "$_DVWA['db_user'] = 'root';\n"
+        "$_DVWA['db_password'] = 'p@ssw0rd';\n"
+    )
+
+    class Gateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"status": 200, "url": target, "body": response_body},
+                evidence_refs=("ev-backup",),
+                request_arguments=dict(arguments),
+                envelope={
+                    "envelope_id": "env-backup",
+                    "target_binding": {"url": target},
+                },
+                evidence_records=({"evidence_id": "ev-backup"},),
+            )
+
+    adapter = HostToolGatewayAdapter(Gateway())
+    results = adapter(
+        (
+            {
+                "call_id": "call-backup",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": target},
+            },
+        ),
+        _state(),
+    )
+
+    readback = next(
+        row
+        for row in results[0]["typed_evidence_facts"]
+        if row["kind"] == "content_readback"
+    )
+    assert readback["resource_id"] == target
+    assert readback["evidence_refs"] == ["ev-backup"]
 
 
 def test_tool_gateway_adapter_emits_structured_effect_facts() -> None:
@@ -1159,6 +1247,28 @@ def test_budget_terminal_uses_the_single_host_finished_event_identity() -> None:
     assert events[0][0] == "host.session.finished"
     assert events[0][1]["completion_status"] == "budget_exhausted"
     assert events[0][1]["terminal_status"] == "budget_exhausted"
+
+
+def test_contract_repair_terminal_has_a_distinct_completion_status() -> None:
+    from netsec_control_plane.host_target_session import (
+        HOST_TARGET_LOOP_EVENT_TYPES,
+    )
+
+    events: list[tuple[str, dict]] = []
+    sink = HostTargetTransitionEventSink(
+        lambda event_type, payload, _state: events.append((event_type, payload))
+    )
+    state = _state(terminal_status="contract_repair_exhausted")
+
+    sink(state, "contract_repair_exhausted")
+
+    assert (
+        HOST_TARGET_LOOP_EVENT_TYPES["contract_repair_exhausted"]
+        == "host.session.finished"
+    )
+    assert events[0][0] == "host.session.finished"
+    assert events[0][1]["completion_status"] == "contract_repair_exhausted"
+    assert events[0][1]["terminal_status"] == "contract_repair_exhausted"
 
 
 def test_event_emitter_binds_store_identity_without_creating_a_second_run() -> None:

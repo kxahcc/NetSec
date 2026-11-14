@@ -4265,6 +4265,107 @@ def test_host_target_budget_completion_reconciles_finished_state(
     assert terminal_events[-1].payload["completion_reconciled"] is True
 
 
+def test_host_target_contract_repair_completion_is_distinct_from_budget_stop(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from netsec_control_plane import route_engagements_hosts
+
+    endpoint_closures: list[str] = []
+    monkeypatch.setattr(
+        route_engagements_hosts,
+        "run_endpoint_coverage_closure",
+        lambda **kwargs: endpoint_closures.append(kwargs["engagement_id"])
+        or {"probed_endpoint_count": 1},
+    )
+    store = InMemoryControlPlaneStore()
+    client = TestClient(
+        create_app(
+            store=store,
+            host_run_executor=_FakeHostRunExecutor(),
+            model_config_store=_configured_recorded_model_store(tmp_path / "model"),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                langgraph_checkpoint_uri=(
+                    f"sqlite:///{tmp_path / 'host-contract-terminal.sqlite3'}"
+                ),
+            ),
+        )
+    )
+    engagement_id = "eng-host-contract-terminal"
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+        use_target_loop=True,
+    )
+    if not detect_agent_framework_stack().ready:
+        pytest.skip("LangGraph stack is required for terminal contract coverage")
+
+    host_run = store.get_host_run(engagement_id, run_id)
+    start_request = next(
+        item
+        for item in client.get(
+            f"/conversations/{host_run.conversation_id}/action-requests"
+        ).json()["action_requests"]
+        if item["gate_type"] == "host_runtime_start"
+    )
+    started = client.post(
+        f"/action-requests/{start_request['action_request_id']}:decide",
+        json={
+            "decision": "approve",
+            "actor_id": "operator",
+            "reason": "start a Host run for contract terminal coverage",
+        },
+    )
+    assert started.status_code == 200, started.text
+    state = client.get(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
+    ).json()["state"]
+    state["terminal_status"] = "contract_repair_exhausted"
+    state["loop_condition"] = ""
+    state["budget"]["coverage_disposition"] = (
+        "partial_after_coverage_contract_repairs"
+    )
+    state["budget"]["exhausted_reason"] = "coverage_contract_repair_exhausted"
+    state["budget"]["terminal_reason"] = "coverage_contract_repair_exhausted"
+
+    completed = client.post(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
+        json={
+            "status": "contract_repair_exhausted",
+            "reason": "coverage_contract_repair_exhausted",
+            "state": state,
+        },
+    )
+
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["status"] == "failed"
+    assert endpoint_closures == [engagement_id]
+    persisted = client.get(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop/state"
+    ).json()["state"]
+    assert persisted["terminal_status"] == "contract_repair_exhausted"
+    assert persisted["budget"]["terminal_reason"] == (
+        "coverage_contract_repair_exhausted"
+    )
+    terminal_events = [
+        event
+        for event in store.list_events_by_types(
+            engagement_id,
+            ("host.session.finished",),
+        )
+        if event.payload.get("host_run_id") == run_id
+    ]
+    assert terminal_events[-1].payload["terminal_status"] == (
+        "contract_repair_exhausted"
+    )
+    assert terminal_events[-1].payload["completion_status"] == (
+        "contract_repair_exhausted"
+    )
+
+
 def test_host_target_session_fork_clones_state_into_an_independent_run(
     tmp_path: Path,
 ) -> None:

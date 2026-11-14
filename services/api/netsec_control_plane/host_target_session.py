@@ -42,6 +42,7 @@ HOST_TARGET_LOOP_EVENT_TYPES = {
     "finish": "host.session.finished",
     "cancelled": "host.session.cancelled",
     "budget_exhausted": "host.session.finished",
+    "contract_repair_exhausted": "host.session.finished",
     "gate_resolved": "host.gate.resolved",
 }
 
@@ -791,6 +792,7 @@ def host_target_event_payload(
         "finish",
         "cancelled",
         "budget_exhausted",
+        "contract_repair_exhausted",
         "gate_resolved",
     }:
         # Tool batches are audit deltas, not another copy of the workboard.
@@ -809,7 +811,12 @@ def host_target_event_payload(
             "domain_findings",
         ):
             payload[key] = []
-    if node_id in {"finish", "cancelled", "budget_exhausted"}:
+    if node_id in {
+        "finish",
+        "cancelled",
+        "budget_exhausted",
+        "contract_repair_exhausted",
+    }:
         # Report truth is frozen at meaningful report boundaries, not copied
         # into every high-frequency verify/tool event. The terminal snapshot is
         # also available through the Host state/report projection.

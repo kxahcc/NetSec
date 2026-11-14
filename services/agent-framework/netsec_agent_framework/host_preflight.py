@@ -169,6 +169,9 @@ def build_host_preflight_report(
             for verdict in ledger.verdicts
             if verdict.status == "accepted"
         }
+        finding_verdict_ids = {
+            finding.verdict_id for finding in ledger.findings if finding.verdict_id
+        }
         for finding in ledger.findings:
             if not finding.evidence_refs:
                 error(
@@ -181,6 +184,21 @@ def build_host_preflight_report(
                     "finding_without_accepted_verdict",
                     "Finding is not backed by an accepted canonical verdict.",
                     finding.finding_id,
+                )
+        for verdict in ledger.verdicts:
+            if (
+                verdict.status == "accepted"
+                and bool(verdict.claim_class)
+                and (
+                    verdict.claim_kind == "finding"
+                    or (not verdict.claim_kind and bool(verdict.report_fields))
+                )
+                and verdict.verdict_id not in finding_verdict_ids
+            ):
+                error(
+                    "accepted_finding_without_finding",
+                    "Accepted finding verdict did not produce a canonical report finding.",
+                    verdict.verdict_id,
                 )
 
     active_hypotheses = [
