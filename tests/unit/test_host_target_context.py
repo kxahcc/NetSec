@@ -112,6 +112,32 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "same readback after rollback" in policy
 
 
+def test_submit_claims_is_advertised_only_for_evidence_ready_work() -> None:
+    waiting = json.loads(
+        HostTargetPromptAssembler()(
+            _state(budget={"max_turns": 96})
+        ).context_message["content"]
+    )
+    ready = json.loads(
+        HostTargetPromptAssembler()(
+            _state(
+                budget={"max_turns": 96},
+                obligations={
+                    "obligation:custom": {
+                        "id": "obligation:custom",
+                        "status": "ready_for_claim",
+                        "evidence_refs": ["ev-ready"],
+                    }
+                },
+            )
+        ).context_message["content"]
+    )
+
+    assert "submit_claims" not in waiting["allowed_decisions"]
+    assert ready["allowed_decisions"].count("submit_claims") == 1
+    assert ready["ready_obligation_ids"] == ["obligation:custom"]
+
+
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
     assembler = HostTargetPromptAssembler()
     first = assembler(_state(phase_label="observe", turn_index=1))

@@ -85,3 +85,33 @@ def test_host_runtime_health_summarizes_decisions_and_repairs() -> None:
     assert reading["host_source_citation_count"] == 1
     assert reading["host_skill_citation_count"] == 1
     assert reading["host_capability_attribution_gap"] == ""
+
+
+def test_host_runtime_health_reads_legacy_metadata_skill_attribution() -> None:
+    event = SimpleNamespace(
+        event_type="host.agent_turn.completed",
+        payload={
+            "last_decision": {"decision": "execute_tools", "decided_by": "model"},
+            "context_metrics": [],
+            "metadata": {
+                "seeded_skill_names": ["wstg-injection"],
+                "source_usage": [
+                    {
+                        "claim_id": "session",
+                        "scope": "session",
+                        "sources": ["skill"],
+                        "source_refs": ["skill:wstg-injection"],
+                        "decided_by": "model",
+                    }
+                ],
+            },
+        },
+    )
+
+    reading = summarize_host_runtime_health((event,))
+
+    assert reading["host_loaded_skills"] == ["wstg-injection"]
+    assert reading["host_loaded_skill_count"] == 1
+    assert reading["host_source_usage_row_count"] == 1
+    assert reading["host_source_citation_count"] == 1
+    assert reading["host_skill_citation_count"] == 1

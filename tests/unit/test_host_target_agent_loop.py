@@ -1526,6 +1526,55 @@ def test_target_review_closes_only_when_the_coverage_frontier_is_clean() -> None
     assert review["resolved_by"] == "coverage_frontier_complete"
 
 
+def test_rephrased_hypothesis_reuses_an_accepted_semantic_obligation() -> None:
+    accepted_id = "obligation:hypothesis:hyp-lfi-original"
+    state = _state(
+        obligations={
+            accepted_id: {
+                "id": accepted_id,
+                "source_hypothesis_id": "hyp-lfi-original",
+                "claim_class": "path_traversal",
+                "claim_kind": "finding",
+                "target": "http://target.test/fi",
+                "method": "GET",
+                "parameter": "page",
+                "status": "accepted",
+                "evidence_refs": ["ev-lfi"],
+                "claim": (
+                    "The page parameter is passed to a file include routine "
+                    "without confinement, so traversal discloses local files."
+                ),
+            }
+        },
+        hypotheses=[
+            {
+                "id": "hyp-lfi-rephrased",
+                "claim": (
+                    "The page parameter reaches a file include routine without "
+                    "path confinement and traversal can disclose local files."
+                ),
+                "claim_class": "path_traversal",
+                "target": "http://target.test/fi",
+                "method": "GET",
+                "parameter": "page",
+                "status": "hypothesis",
+            }
+        ],
+    )
+
+    ensure_hypothesis_obligations(state)
+
+    assert list(state.obligations) == [accepted_id]
+    duplicate = state.hypotheses[0]
+    assert duplicate["status"] == "accepted"
+    assert duplicate["duplicate_of"] == accepted_id
+    assert duplicate["evidence_refs"] == ["ev-lfi"]
+    assert state.obligations[accepted_id]["source_hypothesis_aliases"] == [
+        "hyp-lfi-original",
+        "hyp-lfi-rephrased",
+    ]
+
+
 def test_static_source_files_do_not_become_sql_or_readback_evidence() -> None:
     state = _state(obligations={})
     result = {

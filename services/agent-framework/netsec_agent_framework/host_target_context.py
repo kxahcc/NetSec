@@ -926,10 +926,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         allowed_decisions = [
             "execute_tools",
             "request_gate",
-            "submit_claims",
             "record_state",
             "finish",
         ]
+        if ready_obligation_ids:
+            allowed_decisions.insert(2, "submit_claims")
     payload = {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -1227,7 +1228,8 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             settlement.get("deferrable_debt_count") or 0
         ),
         "decision_guidance": (
-            "Choose only from allowed_decisions. If settlement_safe_to_finish is true, "
+            "Choose only from allowed_decisions; submit_claims requires a ready obligation. "
+            "If settlement_safe_to_finish is true, "
             "finish and preserve any deferrable debt as partial. If blocking debt remains and no ready obligation exists, "
             "return record_state with typed coverage rows; never submit an empty claim list. "
             "Do not resubmit claim_repair_deferred_obligation_ids with the same evidence; "

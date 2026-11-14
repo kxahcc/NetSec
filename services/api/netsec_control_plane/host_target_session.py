@@ -755,6 +755,17 @@ def host_target_event_payload(
             "counts": dict(settlement["counts"]),
         },
         "tool_shortlist": list(state.tool_shortlist)[:32],
+        "loaded_skill_names": sorted(str(name) for name in state.loaded_skills)[:64],
+        "source_tools_used": list(state.source_tools_used)[:64],
+        "source_usage": (
+            [
+                dict(row)
+                for row in state.source_usage
+                if int(row.get("turn_index") or 0) == state.turn_index
+            ][-32:]
+            if node_id == "agent_turn"
+            else []
+        ),
         "last_decision": dict(state.last_decision),
         "recent_results": [_event_tool_result(result) for result in recent_results],
         "context_metrics": state.context_metrics[-8:],

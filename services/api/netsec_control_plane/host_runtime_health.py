@@ -40,13 +40,32 @@ def summarize_host_runtime_health(events: Iterable[Any]) -> dict[str, Any]:
         event_type = str(getattr(event, "event_type", "") or "")
         payload = _payload(event)
         if event_type == "host.agent_turn.completed":
+            metadata = payload.get("metadata")
+            metadata = metadata if isinstance(metadata, Mapping) else {}
             loaded_skills.update(
-                str(name) for name in payload.get("loaded_skill_names") or () if str(name)
+                str(name)
+                for name in (
+                    payload.get("loaded_skill_names")
+                    or metadata.get("loaded_skill_names")
+                    or metadata.get("seeded_skill_names")
+                    or ()
+                )
+                if str(name)
             )
             source_tools_used.update(
-                str(name) for name in payload.get("source_tools_used") or () if str(name)
+                str(name)
+                for name in (
+                    payload.get("source_tools_used")
+                    or metadata.get("source_tools_used")
+                    or ()
+                )
+                if str(name)
             )
-            for row in payload.get("source_usage") or ():
+            for row in (
+                payload.get("source_usage")
+                or metadata.get("source_usage")
+                or ()
+            ):
                 if not isinstance(row, Mapping):
                     continue
                 key = json.dumps(dict(row), ensure_ascii=False, sort_keys=True, default=str)

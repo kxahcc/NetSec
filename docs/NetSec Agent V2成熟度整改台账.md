@@ -22,6 +22,27 @@ Host Agent 必须围绕目标持续观察、形成可证伪假设、选择合适
 
 结论：工具预算不是瓶颈；决策格式、无效 repair、攻击面 starvation 和上下文/证据消费效率是主要瓶颈。
 
+## R102 干净验收基线
+
+- 完整 run：`eng_r102_dvwa_20261115`
+- 终态：`budget_exhausted / target_unreachable`
+- canonical findings：11
+- 漏洞类别：命令注入、SQLi、布尔盲 SQLi、LFI/路径穿越、文件上传 RCE、CSRF、弱会话、reflected/stored/DOM/view-source XSS
+- Host 回合：106（96 proof + 10 settlement）
+- Host 模型调用：114
+- Host 工具调用：174 / 256，其中 resource reads 52
+- Token：10,487,719（Host prompt 9,809,082）
+- Cache hit：88.09%（Host 88.74%）
+- 成本：$0.410820
+- 契约修复尝试：18；空 claim 7 次
+- artifact repeat：16；prompt chars 中位数 301,613，最大 470,300
+- CoverageDebt：35；未访问 endpoint 1；未审查 input 3；surface review debt 9；未解决 mechanism requirement 1
+- 报告：模型生成中文草稿，11 findings，report/ledger/API consistency=true；`completion_ready=false`
+
+目标 `127.0.0.1:9100` 在 21:47 左右先出现 connection reset，随后连续 connection refused，终态时 `curl` 和监听端口均确认不可达。Runtime 在连续 transport failure 后停止 target tools，并把尚未完成的 surface/input 显式保留为 debt；没有将目标不可达伪装成覆盖完成。该终态属于靶场运行环境中断，不是 Agent 主动终止。
+
+R102 相对 R101 的关键改善是能力主路径恢复：11 条 finding 均来自 target-bound typed evidence，上传的写入、执行、回读和清理证据完整，反射/存储/DOM XSS 均消费了浏览器执行断言，blind SQLi 使用 true/false 响应差异，CSRF 使用 tokenless state change + readback + restore。报告正文没有使用平台拼接或伪造 finding。
+
 ## 跨 run 回归对照
 
 | Run | Findings | Turns | Tool calls | Contract failures | Debt | Cache | Cost |
@@ -30,6 +51,7 @@ Host Agent 必须围绕目标持续观察、形成可证伪假设、选择合适
 | R97 | 10 | 108 | 120 | 13 | 47 | 93.1% | $0.366 |
 | R100 | 10 | 102 | 156 | 11 | 18 | 85.8% | $0.473 |
 | R101 | 6 | 108 | 136 | 25 | 32 | 89.2% | $0.324 |
+| R102 | 11 | 106 | 174 | 18 | 35 | 88.1% | $0.411 |
 
 R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复，最终少 4 条确认。缺失项为 blind SQLi、stored XSS、DOM XSS 和认证边界；其中 stored/DOM XSS 已在 R100 验证成立。该后退与空 claim 错误分类不一致导致的 11 次重复提交直接吻合，不是能力设计本身倒退。
 
@@ -58,6 +80,9 @@ R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复�
 | 未分类 differential 没有 triage 入口 | 新 differential 只有 typed fact，没有进入 evidence opportunity | 已修：保留为无预设 class 的 opportunity，由模型负责归因，平台不猜漏洞类型 |
 | 运行指标无法直接定位退化 | 报告缺少 decision mix、contract failure 分类和 prompt/tool-schema 压力读数 | 已修：报告新增 Host runtime health 指标组 |
 | Skill/Knowledge 使用显示为 0 | Host state 有 source_usage，但事件投影丢失 loaded skills/source usage | 已修：Host 事件携带 tool/source/skill usage，能力归因进入报告指标 |
+| R102 末段重复证明 | accepted 同一 target/method/parameter/class 后，模型用新措辞再次生成 LFI/命令注入 hypothesis | 已修：语义 accepted unit 作为幂等边界；高重叠重述合并为 alias，真正更窄的新命题仍保留 revision |
+| R102 空 claim 仍出现 | 非 settlement 状态始终向模型广告 `submit_claims`，即使没有任何 ready obligation | 已修：该动作仅在存在 evidence-ready obligation 时进入 `allowed_decisions`，并保持 control schema 字节稳定以保护缓存 |
+| R102 skill/source 报告仍为 0 | runtime-health 只读事件顶层字段，而 Host 决策事件曾只把 source 信息放入 metadata | 已修：agent-turn 事件写顶层 loaded skills/source usage；报告读取兼容旧事件 metadata |
 
 部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`、`d744b915`、`dd3a2368`、`f88218b8`、`b6b8a00b`、`2928b9a8`。远端相关回归：516 passed。
 

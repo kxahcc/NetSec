@@ -5053,6 +5053,53 @@ def _hypothesis_semantic_identity(
     return target, method, parameter, claim_class
 
 
+def _hypothesis_claims_are_rephrasing(
+    left: Mapping[str, Any],
+    right: Mapping[str, Any],
+) -> bool:
+    """Whether two same-surface claims add no materially new proposition.
+
+    Surface identity alone is not enough: a narrower proposition may deserve a
+    revision obligation after the original claim was accepted. Compare the
+    claim vocabulary, but only fold high-overlap rewrites back into the accepted
+    unit. R102's late LFI/command-injection submissions were generic restatements
+    of already accepted proof, while a genuinely new proposition remains open.
+    """
+
+    ignored = {
+        "and",
+        "are",
+        "for",
+        "from",
+        "into",
+        "may",
+        "that",
+        "the",
+        "this",
+        "through",
+        "via",
+        "with",
+    }
+
+    def tokens(row: Mapping[str, Any]) -> set[str]:
+        return {
+            token
+            for token in re.findall(r"[a-z0-9_]+", str(row.get("claim") or "").lower())
+            if len(token) >= 3 and token not in ignored
+        }
+
+    left_tokens = tokens(left)
+    right_tokens = tokens(right)
+    if not left_tokens or not right_tokens:
+        return False
+    intersection = len(left_tokens & right_tokens)
+    union = len(left_tokens | right_tokens)
+    containment = intersection / min(len(left_tokens), len(right_tokens))
+    return intersection >= 4 and (
+        (intersection / union) >= 0.15 or containment >= 0.32
+    )
+
+
 def _claims_share_surface(
     left: Mapping[str, Any],
     right: Mapping[str, Any],
@@ -5177,6 +5224,26 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
             ):
                 existing_id = candidate_id
                 break
+        semantic_identity = _hypothesis_semantic_identity(hypothesis)
+        if semantic_identity is not None:
+            # An accepted proof already owns this target/transport/parameter/class
+            # unit. A later model-authored rephrasing is an audit alias, not new
+            # proof work. Reopening it as a revision created duplicate LFI and
+            # command-injection obligations at the end of R102 and consumed the
+            # settlement window without adding a finding.
+            for candidate_id, candidate in state.obligations.items():
+                if not isinstance(candidate, Mapping):
+                    continue
+                if str(candidate.get("status") or "").strip().lower() != "accepted":
+                    continue
+                if bool(candidate.get("retry_open")):
+                    continue
+                if _hypothesis_semantic_identity(candidate) != semantic_identity:
+                    continue
+                if not _hypothesis_claims_are_rephrasing(hypothesis, candidate):
+                    continue
+                existing_id = str(candidate_id)
+                break
         if not existing_id:
             claim_class = str(
                 hypothesis.get("claim_class")
@@ -5195,6 +5262,27 @@ def ensure_hypothesis_obligations(state: HostTargetLoopState) -> None:
         if status in _JUDGE_ONLY_OBLIGATION_STATUSES and not bool(
             existing.get("retry_open")
         ):
+            if status == "accepted":
+                aliases = list(
+                    dict.fromkeys(
+                        [
+                            *_string_values(existing.get("source_hypothesis_aliases")),
+                            *_string_values(existing.get("source_hypothesis_id")),
+                            *source_aliases,
+                            hypothesis_id,
+                        ]
+                    )
+                )
+                state.obligations[existing_id] = {
+                    **dict(existing),
+                    "source_hypothesis_aliases": aliases,
+                }
+                if isinstance(hypothesis, dict):
+                    hypothesis["status"] = "accepted"
+                    hypothesis["duplicate_of"] = existing_id
+                    hypothesis["evidence_refs"] = _string_values(
+                        existing.get("evidence_refs")
+                    )
             continue
         hypothesis_status = str(hypothesis.get("status") or "").strip().lower()
         model_status = (

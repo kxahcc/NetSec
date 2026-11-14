@@ -628,6 +628,14 @@ def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
                 "turn_index": 2,
             }
         ],
+        loaded_skills={
+            "wstg-injection": {
+                "summary": "input validation guidance",
+                "path": "/skills/wstg-injection/SKILL.md",
+                "loaded_by": "model",
+            }
+        },
+        source_tools_used=["skill"],
         recent_results=[
             {
                 "call_id": "call-old",
@@ -665,6 +673,9 @@ def test_tool_batch_event_contains_only_the_current_turn_results() -> None:
         include_state=False,
     )
     assert agent_payload["metadata"]["source_usage"][0]["sources"] == ["skill"]
+    assert agent_payload["loaded_skill_names"] == ["wstg-injection"]
+    assert agent_payload["source_tools_used"] == ["skill"]
+    assert agent_payload["source_usage"][0]["class"] == "sqli"
 
 
 def test_host_event_bounds_applicability_tail_without_losing_the_count() -> None:
