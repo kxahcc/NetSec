@@ -1138,6 +1138,38 @@ def test_failed_workflow_without_an_applied_change_does_not_create_cleanup_debt(
     assert settlement_reading(state)["unresolved_durable_mutations"] == []
 
 
+def test_failed_workflow_with_verified_rollback_does_not_create_cleanup_debt() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "failed",
+            "request_arguments": {
+                "baseline": {"url": "http://target.test/csrf"},
+                "change": {"url": "http://target.test/csrf"},
+                "rollback": {"url": "http://target.test/csrf"},
+                "readback": {"url": "http://target.test/csrf"},
+            },
+            "payload": {
+                "baseline": {"status_code": 200},
+                "baseline_verified": True,
+                "change_verified": True,
+                "readback_verified": True,
+                "rollback_verified": True,
+                "rollback_semantic_assertion_present": True,
+                "readback_semantic_assertion_present": True,
+                "restored_to_baseline": True,
+            },
+        },
+    )
+
+    record = state.durable_mutations[0]
+    assert record["cleanup_status"] == "verified"
+    assert record["cleanup_basis"] == "change_readback_rollback_verified"
+    assert settlement_reading(state)["unresolved_durable_mutations"] == []
+
+
 def test_resume_reconciliation_closes_legacy_no_change_mutation_debt() -> None:
     state = _state(
         obligations={},

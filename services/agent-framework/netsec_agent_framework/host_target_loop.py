@@ -8264,8 +8264,7 @@ def _record_durable_mutation_outcome(
         or payload.get("change_status") in {"success", "verified", "matched"}
     )
     verified = bool(
-        status in _TOOL_READ_COMPLETED_STATUSES
-        and (tool_id == "http_state_change_workflow" or signal)
+        (tool_id == "http_state_change_workflow" or signal)
         and rollback_verified
         and readback_present
         and transfer_verified

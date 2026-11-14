@@ -327,6 +327,11 @@ def test_duplicate_not_attempted_obligation_cannot_override_accepted_verdict() -
 
     assert verdict.status == "accepted"
     assert len(ledger.findings) == 1
+    assert not any(
+        debt.kind == "proof"
+        and debt.hypothesis_id == "hyp-sqli"
+        for debt in ledger.coverage_debt
+    )
 
 
 def test_accepted_duplicate_hypotheses_collapse_to_one_canonical_truth() -> None:

@@ -1872,6 +1872,18 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     for obligation_id, raw in obligations.items():
         if not isinstance(raw, Mapping):
             continue
+        duplicate_of = str(raw.get("duplicate_of") or "").strip()
+        if duplicate_of and duplicate_of != obligation_id:
+            canonical = obligations.get(duplicate_of)
+            if (
+                isinstance(canonical, Mapping)
+                and str(canonical.get("status") or "").lower()
+                in {"accepted", "refuted", "closed"}
+            ):
+                # Dedup aliases are bookkeeping receipts, not independent proof
+                # obligations. Counting a resolved alias as debt made an
+                # accepted finding block its own settlement.
+                continue
         if str(raw.get("status") or "").lower() in {
             "accepted",
             "refuted",
