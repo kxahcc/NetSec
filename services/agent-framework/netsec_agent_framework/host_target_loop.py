@@ -919,6 +919,7 @@ class HostTargetLoopRunner:
         self._remember(state)
         self.cancellation.raise_if_cancelled()
         prior_resource_uris = _resource_read_uris_from_receipts(state)
+        prior_recent_results = tuple(state.recent_results[-12:])
         allowed_calls, blocked_calls = _bounded_resource_read_batch(
             state,
             state.pending_tool_calls,
@@ -999,7 +1000,11 @@ class HostTargetLoopRunner:
         # Compose the model-facing preview from typed facts, so the model does
         # not need a second resource_read just to rediscover the effect of the
         # request it just made.
-        _record_typed_evidence_facts(update, results)
+        _record_typed_evidence_facts(
+            update,
+            results,
+            history=prior_recent_results,
+        )
         _record_evidence_opportunities(update, results)
         transcript_results = tuple(
             {
@@ -3970,6 +3975,8 @@ def _reconcile_terminal_hypothesis_status(
 def _record_typed_evidence_facts(
     state: HostTargetLoopState,
     results: Iterable[Mapping[str, Any]],
+    *,
+    history: Iterable[Mapping[str, Any]] = (),
 ) -> None:
     """Extract durable, compact facts from raw tool output."""
 
@@ -4371,7 +4378,7 @@ def _record_typed_evidence_facts(
                 }
             )
             existing.add(fact_id)
-    for differential in _paired_http_differential_facts(results):
+    for differential in _paired_http_differential_facts(results, history=history):
         if differential["fact_id"] not in existing:
             facts.append(differential)
             existing.add(differential["fact_id"])
@@ -4419,12 +4426,23 @@ def _http_response_signature(result: Mapping[str, Any]) -> tuple[int, int, str]:
 
 def _paired_http_differential_facts(
     results: Iterable[Mapping[str, Any]],
+    *,
+    history: Iterable[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     groups: dict[
         tuple[str, str, tuple[str, ...]],
         list[tuple[Mapping[str, Any], tuple[int, int, str], str]],
     ] = {}
-    for result in results:
+    current_results = tuple(results)
+    current_refs = {
+        evidence_ref
+        for result in current_results
+        for evidence_ref in _string_values(
+            result.get("evidence_refs") or result.get("evidence_ref")
+        )
+    }
+    seen_refs: set[str] = set()
+    for result in (*tuple(history), *current_results):
         tool_id = str(result.get("tool_id") or "")
         if tool_id not in {"curl_http_probe", "http_replay"}:
             continue
@@ -4445,13 +4463,20 @@ def _paired_http_differential_facts(
         )
         if not evidence_refs:
             continue
+        if evidence_refs[0] in seen_refs:
+            continue
+        seen_refs.add(evidence_refs[0])
         groups.setdefault((target, method, parameter_names), []).append(
             (result, _http_response_signature(result), evidence_refs[0])
         )
 
     facts: list[dict[str, Any]] = []
     for (target, method, parameter_names), rows in groups.items():
-        if len(rows) < 2 or len({row[1] for row in rows}) < 2:
+        if (
+            len(rows) < 2
+            or len({row[1] for row in rows}) < 2
+            or not any(row[2] in current_refs for row in rows)
+        ):
             continue
         evidence_refs = list(dict.fromkeys(row[2] for row in rows))[:8]
         fact_id = hashlib.sha256(

@@ -1651,6 +1651,13 @@ def test_paired_parameter_requests_create_a_generic_http_differential_fact() -> 
     assert facts[0]["target"] == "http://target.test/item"
     assert facts[0]["evidence_refs"] == ["ev-control", "ev-effect"]
 
+    assert _paired_http_differential_facts(
+        (
+            result("http://target.test/item?id=1%27", 180, "ev-effect"),
+        ),
+        history=(result("http://target.test/item?id=1", 100, "ev-control"),),
+    )[0]["kind"] == "http_differential"
+
     assert not _paired_http_differential_facts(
         (
             result("http://target.test/item?id=1", 100, "ev-a"),
