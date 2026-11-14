@@ -728,6 +728,28 @@ def test_large_report_is_composed_from_bounded_section_and_row_calls() -> None:
     assert len(provider.calls) == 6
 
 
+@pytest.mark.parametrize("kind", ["results", "audit"])
+def test_batched_english_report_uses_english_section_headings(kind: str) -> None:
+    provider = _BatchedSchemaProvider()
+
+    markdown = _report_writer_full_markdown(
+        provider,
+        _dossier(confirmed=3, candidates=3, observations=1),
+        kind,
+        "en-US",
+        output_token_limit=16384,
+    )
+
+    if kind == "results":
+        assert "## Executive Summary" in markdown
+        assert "## Vulnerability Findings" in markdown
+        assert "## 执行摘要" not in markdown
+    else:
+        assert "## Process Overview" in markdown
+        assert "## Agent Actions & Audit Events" in markdown
+        assert "## 过程概述" not in markdown
+
+
 def test_exhausted_section_is_retried_instead_of_aborting_the_report() -> None:
     class _ExhaustConfirmedOnceProvider(_BatchedSchemaProvider):
         def __init__(self) -> None:

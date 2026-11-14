@@ -54,6 +54,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _input_unit_key,
     _update_surface_focus,
     _record_durable_mutation_outcome,
+    reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
     _record_evidence_opportunities,
@@ -453,6 +454,45 @@ def test_one_claim_identity_conflict_does_not_discard_valid_batch_siblings() -> 
     )
 
 
+def test_exact_obligation_keeps_precise_parameter_when_claim_lists_form_companions() -> None:
+    obligation_id = "obligation:hypothesis:hyp-message"
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "source_hypothesis_id": "hyp-message",
+                "claim_class": "novel_message_effect",
+                "effect_kind": "custom",
+                "claim": "The message field reaches a vulnerable sink.",
+                "target": "http://target.test/guestbook",
+                "method": "POST",
+                "parameter": "message",
+                "status": "testing",
+            }
+        }
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": obligation_id,
+                    "claim_class": "novel_message_effect",
+                    "target": "http://target.test/guestbook",
+                    "method": "POST",
+                    "parameter": "submit,message",
+                    "evidence_refs": ["ev-message"],
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.claim_submissions[0]["parameter"] == "message"
+
+
 def test_repeated_semantic_duplicate_submission_trips_a_circuit_breaker() -> None:
     state = _state(
         obligations={
@@ -715,6 +755,7 @@ def test_target_unreachable_has_a_hard_settlement_model_call_cap() -> None:
     assert updated.budget["coverage_disposition"] == (
         "partial_after_settlement_model_call_limit"
     )
+    assert updated.budget["terminal_reason"] == "target_unreachable"
 
 
 def _sqli_proof_fact(target: str, evidence_ref: str) -> dict:
@@ -1065,6 +1106,61 @@ def test_upload_transaction_without_baseline_uses_semantic_cleanup_proof() -> No
     assert state.durable_mutations[0]["cleanup_status"] == "verified"
     assert state.durable_mutations[0]["baseline_verified"] is None
     assert state.durable_mutations[0]["restored_to_baseline"] is None
+
+
+def test_failed_workflow_without_an_applied_change_does_not_create_cleanup_debt() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "failed",
+            "request_arguments": {
+                "baseline": {"url": "http://target.test/vulnerabilities/captcha"},
+                "change": {"url": "http://target.test/vulnerabilities/captcha"},
+                "rollback": {"url": "http://target.test/vulnerabilities/captcha"},
+                "readback": {"url": "http://target.test/vulnerabilities/captcha"},
+            },
+            "payload": {
+                "baseline": {"status_code": 200},
+                "baseline_verified": True,
+                "change_verified": False,
+                "restored_to_baseline": True,
+                "rollback_verified": False,
+                "readback_verified": True,
+            },
+        },
+    )
+
+    record = state.durable_mutations[0]
+    assert record["cleanup_status"] == "verified"
+    assert record["cleanup_basis"] == "change_not_applied_baseline_verified"
+    assert settlement_reading(state)["unresolved_durable_mutations"] == []
+
+
+def test_resume_reconciliation_closes_legacy_no_change_mutation_debt() -> None:
+    state = _state(
+        obligations={},
+        durable_mutations=[
+            {
+                "mutation_id": "legacy-no-change",
+                "cleanup_status": "unresolved",
+                "baseline_verified": True,
+                "change_verified": False,
+                "restored_to_baseline": True,
+                "rollback_verified": False,
+            }
+        ],
+    )
+
+    reconciled = reconcile_durable_mutation_cleanup(state)
+
+    assert reconciled == 1
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
+    assert state.durable_mutations[0]["cleanup_basis"] == (
+        "change_not_applied_baseline_verified_reconciled"
+    )
+    assert settlement_reading(state)["unresolved_durable_mutations"] == []
 
 
 def test_later_transaction_does_not_retroactively_clear_prior_mutation_debt() -> None:
@@ -9522,6 +9618,7 @@ def test_low_value_visited_page_debt_finishes_as_truthful_partial() -> None:
     assert result.budget["completion_blocking_debt_count"] == 0
     assert result.budget["completion_deferred_debt_count"] > 0
     assert "exhausted_reason" not in result.budget
+    assert "terminal_reason" not in result.budget
 
 
 def test_high_value_unvisited_endpoint_still_blocks_normal_finish() -> None:
@@ -9549,6 +9646,7 @@ def test_high_value_unvisited_endpoint_still_blocks_normal_finish() -> None:
     assert result.terminal_status == "budget_exhausted"
     assert result.budget["completion_blocking_debt_count"] > 0
     assert result.budget["exhausted_reason"] == "settlement_coverage_incomplete"
+    assert result.budget["terminal_reason"] == "settlement_coverage_incomplete"
 
 
 def test_finished_state_cannot_bypass_open_coverage() -> None:

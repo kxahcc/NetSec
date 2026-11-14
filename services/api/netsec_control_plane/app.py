@@ -8352,6 +8352,23 @@ def _report_writer_full_markdown(
                 for name, instructions, facts in sections
             ]
             bodies = _narrative_bodies(list(sections))
+            results_heading_map = (
+                {
+                    "执行摘要": "Executive Summary",
+                    "范围与授权": "Scope & Authorization",
+                    "测试方法与限制": "Testing Approach & Limitations",
+                    "判定反馈": "Judgement Feedback",
+                    "修复建议汇总": "Remediation Summary",
+                }
+                if not zh
+                else {
+                    "执行摘要": "执行摘要",
+                    "范围与授权": "范围与授权",
+                    "测试方法与限制": "测试方法与限制",
+                    "判定反馈": "判定反馈",
+                    "修复建议汇总": "修复建议汇总",
+                }
+            )
             observation_lines = [
                 "| "
                 + " | ".join(
@@ -8375,7 +8392,13 @@ def _report_writer_full_markdown(
             title_suffix = "测试报告" if zh else "Test Report"
             pieces = [f"# {project} {title_suffix}", ""]
             for heading, _instructions, _facts in sections:
-                pieces.extend([f"## {heading}", bodies[heading].strip(), ""])
+                pieces.extend(
+                    [
+                        f"## {results_heading_map[heading]}",
+                        bodies[heading].strip(),
+                        "",
+                    ]
+                )
                 if heading == "测试方法与限制":
                     pieces.extend(
                         [
@@ -8431,11 +8454,32 @@ def _report_writer_full_markdown(
         ]
         project = str(dossier.get("project_name") or audit_facts.get("项目名") or "安全评估项目").strip()
         title_suffix = "过程审计报告" if zh else "Process Audit Report"
+        audit_heading_map = (
+            {
+                "过程概述": "Process Overview",
+                "执行时间线": "Execution Timeline",
+                "模型与成本": "Model & Cost",
+                "工具调用统计": "Tool Usage Statistics",
+                "证据与产物": "Evidence & Artifacts",
+                "Host 运行记录": "Host Run Records",
+                "Agent 动作与审计事件": "Agent Actions & Audit Events",
+            }
+            if not zh
+            else {
+                "过程概述": "过程概述",
+                "执行时间线": "执行时间线",
+                "模型与成本": "模型与成本",
+                "工具调用统计": "工具调用统计",
+                "证据与产物": "证据与产物",
+                "Host 运行记录": "Host 运行记录",
+                "Agent 动作与审计事件": "Agent 动作与审计事件",
+            }
+        )
         pieces = [f"# {project} {title_suffix}", ""]
         audit_bodies = _narrative_bodies(list(audit_sections))
         for heading, _instructions, _facts in audit_sections:
             body = audit_bodies[heading]
-            pieces.extend([f"## {heading}", body, ""])
+            pieces.extend([f"## {audit_heading_map[heading]}", body, ""])
         return "\n".join(pieces).strip()
 
     complexity = confirmed_total + candidate_total + observation_total

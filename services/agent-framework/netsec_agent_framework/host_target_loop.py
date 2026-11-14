@@ -652,6 +652,7 @@ class HostTargetLoopRunner:
 
     def run(self, initial: HostTargetLoopState) -> HostTargetLoopResult:
         state = initial.model_copy(deep=True)
+        reconcile_durable_mutation_cleanup(state)
         state.transcript = [
             row
             for row in state.transcript
@@ -834,6 +835,10 @@ class HostTargetLoopRunner:
                     update.budget.get("proof_budget_handoff_reason")
                     or "settlement_model_call_limit"
                 )
+                # terminal_status and terminal_reason are one atomic reading.
+                # A prior coverage-contract failure must not survive after the
+                # settlement model-call guard closes the run as a budget stop.
+                update.budget["terminal_reason"] = update.budget["exhausted_reason"]
                 update.budget["coverage_disposition"] = (
                     "partial_after_settlement_model_call_limit"
                 )
@@ -1886,6 +1891,7 @@ class HostTargetLoopRunner:
             "deferrable_debt_count"
         ]
         update.budget.pop("exhausted_reason", None)
+        update.budget.pop("terminal_reason", None)
         self._remember(update)
         self._save_checkpoint(update, FINISH)
         return update.model_dump(mode="json")
@@ -1962,6 +1968,7 @@ class HostTargetLoopRunner:
                     if bool(update.budget.get("target_unreachable"))
                     else "settlement_coverage_incomplete"
                 )
+                update.budget["terminal_reason"] = update.budget["exhausted_reason"]
                 update.budget["settlement_unresolved_coverage_gap_count"] = (
                     remaining_coverage_gap_count
                 )
@@ -1976,12 +1983,14 @@ class HostTargetLoopRunner:
                 )
             else:
                 update.budget.pop("exhausted_reason", None)
+                update.budget.pop("terminal_reason", None)
         else:
             update.terminal_status = "budget_exhausted"
             if not str(update.budget.get("exhausted_reason") or "").strip():
                 update.budget["exhausted_reason"] = (
                     self._budget_stop_reason(update) or "max_turns_exhausted"
                 )
+            update.budget["terminal_reason"] = update.budget["exhausted_reason"]
         self._remember(update)
         self._save_checkpoint(update, "budget_exhausted")
         return update.model_dump(mode="json")
@@ -1996,9 +2005,10 @@ class HostTargetLoopRunner:
         _synchronize_target_graph(update)
         update.loop_condition = ""
         update.terminal_status = "contract_repair_exhausted"
-        update.budget.setdefault(
-            "terminal_reason",
-            str(update.budget.get("exhausted_reason") or "contract_repair_exhausted"),
+        update.budget["terminal_reason"] = str(
+            update.budget.get("exhausted_reason")
+            or update.budget.get("terminal_reason")
+            or "contract_repair_exhausted"
         )
         self._remember(update)
         self._save_checkpoint(update, "contract_repair_exhausted")
@@ -7099,6 +7109,30 @@ def _ensure_claim_obligation(
             claim_identity is not None
             and obligation_identity is not None
             and claim_identity != obligation_identity
+            and claim_identity[:2] == obligation_identity[:2]
+            and claim_identity[3] == obligation_identity[3]
+        ):
+            submitted_parameters = _surface_parameter_tokens(
+                claim_identity[2]
+            )
+            exact_parameters = _surface_parameter_tokens(
+                obligation_identity[2]
+            )
+            if exact_parameters and exact_parameters.issubset(
+                submitted_parameters
+            ):
+                # A model often submits the whole form-field set while the
+                # falsifiable obligation names one sink parameter. The exact
+                # obligation remains authoritative; control/submit companions
+                # do not create a different proof identity.
+                claim_for_resolution["parameter"] = exact_row.get("parameter") or ""
+                claim_identity = _hypothesis_semantic_identity(
+                    claim_for_resolution
+                )
+        if (
+            claim_identity is not None
+            and obligation_identity is not None
+            and claim_identity != obligation_identity
         ):
             raise ValueError(
                 "claim_obligation_semantic_mismatch:"
@@ -8236,6 +8270,16 @@ def _record_durable_mutation_outcome(
         and readback_present
         and transfer_verified
     )
+    baseline_verified = (
+        bool(payload.get("baseline_verified"))
+        if payload.get("baseline") is not None
+        else None
+    )
+    change_not_applied = bool(
+        not transfer_verified
+        and baseline_verified
+        and payload.get("restored_to_baseline") is True
+    )
     # Only URLs that the tool actually attempted bind the mutation. Tool output
     # bodies routinely contain documentation links, DTD URLs and third-party
     # hyperlinks; treating every URL in a response as target state creates
@@ -8254,13 +8298,16 @@ def _record_durable_mutation_outcome(
         "turn_index": state.turn_index,
         "signal": signal or "transactional_workflow",
         "execution_status": status,
-        "cleanup_status": "verified" if verified else "unresolved",
-        "rollback_verified": rollback_verified,
-        "baseline_verified": (
-            bool(payload.get("baseline_verified"))
-            if payload.get("baseline") is not None
-            else None
+        "cleanup_status": "verified" if verified or change_not_applied else "unresolved",
+        "cleanup_basis": (
+            "change_readback_rollback_verified"
+            if verified
+            else "change_not_applied_baseline_verified"
+            if change_not_applied
+            else ""
         ),
+        "rollback_verified": rollback_verified,
+        "baseline_verified": baseline_verified,
         "restored_to_baseline": payload.get("restored_to_baseline"),
         "readback_present": readback_present,
         "change_verified": transfer_verified,
@@ -8277,6 +8324,31 @@ def _record_durable_mutation_outcome(
         and str(row.get("mutation_id") or "") != record["mutation_id"]
     ][-63:]
     state.durable_mutations.append(record)
+
+
+def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
+    """Close legacy false debt for workflows whose change never applied."""
+
+    reconciled = 0
+    rows: list[dict[str, Any]] = []
+    for raw in state.durable_mutations:
+        if not isinstance(raw, Mapping):
+            continue
+        row = dict(raw)
+        if (
+            str(row.get("cleanup_status") or "").lower() != "verified"
+            and not bool(row.get("change_verified"))
+            and bool(row.get("baseline_verified"))
+            and row.get("restored_to_baseline") is True
+        ):
+            row["cleanup_status"] = "verified"
+            row["cleanup_basis"] = (
+                "change_not_applied_baseline_verified_reconciled"
+            )
+            reconciled += 1
+        rows.append(row)
+    state.durable_mutations = rows
+    return reconciled
 
 
 def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any]) -> None:
@@ -10930,7 +11002,10 @@ def validate_agent_decision_turn(
                 and bool(bound_obligation.get("retry_open"))
             )
             for key in ("target", "method", "parameter"):
-                if not str(claim.get(key) or "").strip():
+                authoritative_value = str(bound_obligation.get(key) or "").strip()
+                if exact_requested_obligation and authoritative_value:
+                    claim[key] = authoritative_value
+                elif not str(claim.get(key) or "").strip():
                     claim[key] = bound_obligation.get(key) or ""
             claim_goal = str(
                 claim.get("claim_goal")
