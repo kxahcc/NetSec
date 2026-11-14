@@ -4371,10 +4371,120 @@ def _record_typed_evidence_facts(
                 }
             )
             existing.add(fact_id)
+    for differential in _paired_http_differential_facts(results):
+        if differential["fact_id"] not in existing:
+            facts.append(differential)
+            existing.add(differential["fact_id"])
     if facts:
         state.evidence_facts = bounded_typed_evidence_facts(
             [*state.evidence_facts, *facts]
         )
+
+
+def _http_parameter_names(arguments: Mapping[str, Any]) -> tuple[str, ...]:
+    names: set[str] = set()
+    for key in ("url", "target"):
+        value = str(arguments.get(key) or "").strip()
+        if value:
+            names.update(parse_qs(urlparse(value).query, keep_blank_values=True))
+    body = arguments.get("body")
+    if isinstance(body, str) and "=" in body:
+        names.update(parse_qs(body, keep_blank_values=True))
+    elif isinstance(body, Mapping):
+        names.update(str(key) for key in body)
+    form = arguments.get("form")
+    if isinstance(form, Mapping):
+        names.update(str(key) for key in form)
+    return tuple(
+        sorted(
+            name.casefold()
+            for name in names
+            if name.casefold() not in {"submit", "token", "csrf_token", "user_token"}
+        )
+    )
+
+
+def _http_response_signature(result: Mapping[str, Any]) -> tuple[int, int, str]:
+    summary = str(result.get("summary") or "")
+    statuses = re.findall(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
+    lengths = re.findall(r"(?im)^Content-Length:\s*(\d+)", summary)
+    header_break = summary.rfind("\n\n")
+    body = summary[header_break + 2 :] if header_break >= 0 else summary
+    return (
+        int(statuses[-1]) if statuses else 0,
+        int(lengths[-1]) if lengths else 0,
+        hashlib.sha256(" ".join(body.split()).encode("utf-8")).hexdigest()[:20],
+    )
+
+
+def _paired_http_differential_facts(
+    results: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    groups: dict[
+        tuple[str, str, tuple[str, ...]],
+        list[tuple[Mapping[str, Any], tuple[int, int, str], str]],
+    ] = {}
+    for result in results:
+        tool_id = str(result.get("tool_id") or "")
+        if tool_id not in {"curl_http_probe", "http_replay"}:
+            continue
+        if str(result.get("status") or "").strip().lower() not in _TOOL_READ_COMPLETED_STATUSES:
+            continue
+        arguments = (
+            result.get("request_arguments")
+            if isinstance(result.get("request_arguments"), Mapping)
+            else {}
+        )
+        target = _canonical_endpoint(arguments.get("url") or arguments.get("target"))
+        parameter_names = _http_parameter_names(arguments)
+        if not target or not parameter_names:
+            continue
+        method = str(arguments.get("method") or "GET").strip().upper()
+        evidence_refs = _string_values(
+            result.get("evidence_refs") or result.get("evidence_ref")
+        )
+        if not evidence_refs:
+            continue
+        groups.setdefault((target, method, parameter_names), []).append(
+            (result, _http_response_signature(result), evidence_refs[0])
+        )
+
+    facts: list[dict[str, Any]] = []
+    for (target, method, parameter_names), rows in groups.items():
+        if len(rows) < 2 or len({row[1] for row in rows}) < 2:
+            continue
+        evidence_refs = list(dict.fromkeys(row[2] for row in rows))[:8]
+        fact_id = hashlib.sha256(
+            "|".join(
+                (
+                    "http_differential",
+                    target,
+                    method,
+                    ",".join(parameter_names),
+                    evidence_refs[0],
+                )
+            ).encode("utf-8")
+        ).hexdigest()[:20]
+        facts.append(
+            {
+                "fact_id": fact_id,
+                "kind": "http_differential",
+                "durable": True,
+                "target": target,
+                "summary": (
+                    "Paired requests with the same target and parameter set produced "
+                    "different target-bound HTTP response signatures."
+                ),
+                "evidence_refs": evidence_refs,
+                "artifact_refs": {},
+                "turn_index": max(
+                    _non_negative_int(row[0].get("turn_index")) for row in rows
+                ),
+                "resource_kind": "http_request_pair",
+                "resource_id": target,
+            }
+        )
+    return facts
 
 
 def bounded_typed_evidence_facts(

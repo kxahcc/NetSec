@@ -55,6 +55,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _update_surface_focus,
     _record_durable_mutation_outcome,
     _record_artifact_read_efficiency,
+    _paired_http_differential_facts,
     reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
@@ -1622,6 +1623,40 @@ def test_tool_output_is_reduced_to_durable_typed_evidence_facts() -> None:
     assert kinds.count("http_response") == 1
     assert kinds.count("sql_error_signal") == 1
     assert state.evidence_facts[0]["evidence_refs"] == ["ev-sql-error"]
+
+
+def test_paired_parameter_requests_create_a_generic_http_differential_fact() -> None:
+    def result(url: str, length: int, ref: str) -> dict:
+        return {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "turn_index": 7,
+            "request_arguments": {"method": "GET", "url": url},
+            "summary": (
+                "HTTP/1.1 200 OK\nContent-Type: text/html\n"
+                f"Content-Length: {length}\n\nbody-{length}"
+            ),
+            "evidence_refs": [ref],
+        }
+
+    facts = _paired_http_differential_facts(
+        (
+            result("http://target.test/item?id=1", 100, "ev-control"),
+            result("http://target.test/item?id=1%27", 180, "ev-effect"),
+        )
+    )
+
+    assert len(facts) == 1
+    assert facts[0]["kind"] == "http_differential"
+    assert facts[0]["target"] == "http://target.test/item"
+    assert facts[0]["evidence_refs"] == ["ev-control", "ev-effect"]
+
+    assert not _paired_http_differential_facts(
+        (
+            result("http://target.test/item?id=1", 100, "ev-a"),
+            result("http://target.test/item?id=2", 100, "ev-b"),
+        )
+    )
 
 
 def test_resource_read_inherits_the_artifact_target_for_typed_evidence() -> None:
