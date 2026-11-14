@@ -52,8 +52,9 @@ R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复�
 | 报告事实被空白重试覆盖 | 后一次空 `report_fields` 可覆盖前一次有效 CVSS 等字段 | 已修：非空模型字段优先合并 |
 | CVSS 结构化指标丢失 | 组合字符串只进入 vector，score 保持 null | 已修：同时解析 score 与 CVSS 3.1 vector |
 | Proof tail 只看 accepted finding | 新 typed evidence 不能证明 tail 有进展 | 已修：typed evidence turn 与 accepted evidence 共同决定有界续段 |
+| Curl control/payload 只生成两条普通响应 | 成对请求没有汇总为 differential，模型需重读原始 artifacts | 已修：同 endpoint、method、参数集的响应差异自动生成 `http_differential` 事实 |
 
-部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`。远端相关回归：467 passed。
+部署提交：`63ae031bf`、`b7f5a5997`、`f9b949173`、`a9e8f40fb`、`fa5917ad8`、`d744b915`。远端相关回归：468 passed。
 
 ## 仍需继续整改
 
