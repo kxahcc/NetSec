@@ -31,9 +31,10 @@ Host Agent 必须围绕目标持续观察、形成可证伪假设、选择合适
 - Host 回合：106（96 proof + 10 settlement）
 - Host 模型调用：114
 - Host 工具调用：174 / 256，其中 resource reads 52
-- Token：10,487,719（Host prompt 9,809,082）
-- Cache hit：88.09%（Host 88.74%）
-- 成本：$0.410820
+- Host run token：10,487,719（Host prompt 9,809,082）
+- Host run cache hit：88.09%（Host 88.74%）
+- Host run 成本：$0.410820
+- 两次显式报告刷新后的项目报告读数：10,778,417 token、88.16% cache、$0.522621；增量来自验证报告 writer，不属于漏洞证明阶段
 - 契约修复尝试：18；空 claim 7 次
 - artifact repeat：16；prompt chars 中位数 301,613，最大 470,300
 - CoverageDebt：35；未访问 endpoint 1；未审查 input 3；surface review debt 9；未解决 mechanism requirement 1
