@@ -70,8 +70,11 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
             "description": (
                 "Submit one or more evidence-ready claims to the independent Judge. "
                 "Call only when current_target_state.allowed_decisions contains "
-                "submit_claims and ready_obligation_ids is non-empty; never emit an "
-                "empty claim_submissions array."
+                "submit_claims and either ready_obligation_ids or "
+                "claim_ready_opportunity_ids is non-empty; never emit an empty "
+                "claim_submissions array. For an evidence opportunity, set "
+                "obligation_id=opportunity:<id> and copy its exact target, input "
+                "identity and evidence_refs."
             ),
             "parameters": {
                 "type": "object",
@@ -142,8 +145,81 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                 "properties": {
                     "reason": {"type": "string"},
                     "phase_label": {"type": "string", "enum": ["validate", "verify", "close"]},
-                    "applicability_records": {"type": "array", "items": {"type": "object"}},
-                    "surface_review_records": {"type": "array", "items": {"type": "object"}},
+                    "applicability_records": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 16,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "endpoint": {"type": "string", "minLength": 1},
+                                "method": {"type": "string"},
+                                "location": {"type": "string"},
+                                "name": {"type": "string", "minLength": 1},
+                                "classes": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                                "narrowed": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                                "basis": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {"type": "string"},
+                                },
+                                "reason": {"type": "string", "minLength": 1},
+                            },
+                            "required": [
+                                "endpoint",
+                                "name",
+                                "basis",
+                                "reason",
+                            ],
+                        },
+                    },
+                    "surface_review_records": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 16,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "endpoint": {"type": "string", "minLength": 1},
+                                "method": {"type": "string", "minLength": 1},
+                                "disposition": {
+                                    "type": "string",
+                                    "enum": [
+                                        "tested",
+                                        "not_applicable",
+                                        "blocked",
+                                        "out_of_scope",
+                                        "duplicate",
+                                    ],
+                                },
+                                "basis": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "items": {"type": "string"},
+                                },
+                                "evidence_refs": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                                "reason": {"type": "string", "minLength": 1},
+                            },
+                            "required": [
+                                "endpoint",
+                                "method",
+                                "disposition",
+                                "basis",
+                                "reason",
+                            ],
+                        },
+                    },
                     "input_unit_updates": {"type": "array", "items": {"type": "object"}},
                     "surface_endpoint_updates": {"type": "array", "items": {"type": "object"}}
                 },
@@ -1194,7 +1270,7 @@ def run_host_target_session(
         # all 16 model turns repeatedly observing that tools were frozen while
         # no evidence-ready claim remained. Six turns still permit a claim
         # batch, bounded record_state batches and a final truthful finish.
-        max_settlement_turns=6,
+        max_settlement_turns=8,
         checkpoint=checkpoint,
         cancellation=cancellation,
         maintenance_callback=maintain_memory,

@@ -940,6 +940,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             )
         )
     ]
+    claim_ready_opportunities = [
+        row
+        for row in open_evidence_opportunities(state, limit=12)
+        if _string_values(row.get("evidence_refs"))
+    ]
+    claim_ready_opportunity_ids = [
+        str(row.get("opportunity_id") or "")
+        for row in claim_ready_opportunities
+        if str(row.get("opportunity_id") or "")
+    ]
     blocking_debt_counts = Counter(
         str(row.get("kind") or "unknown")
         for row in settlement.get("blocking_debts") or ()
@@ -966,7 +976,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     }
     if bool(state.budget.get("settlement_mode")):
         allowed_decisions = ["record_state"]
-        if ready_obligation_ids:
+        if ready_obligation_ids or claim_ready_opportunity_ids:
             allowed_decisions.insert(0, "submit_claims")
         if settlement.get("complete") or settlement.get("safe_to_finish"):
             allowed_decisions = ["finish"]
@@ -977,7 +987,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             "record_state",
             "finish",
         ]
-        if ready_obligation_ids:
+        if ready_obligation_ids or claim_ready_opportunity_ids:
             allowed_decisions.insert(2, "submit_claims")
     payload = {
         "kind": "current_target_state",
@@ -1266,7 +1276,20 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "model_usage": state.model_usage,
         "allowed_decisions": allowed_decisions,
-        "ready_obligation_ids": ready_obligation_ids[:32],
+        **(
+            {"ready_obligation_ids": ready_obligation_ids[:32]}
+            if ready_obligation_ids
+            else {}
+        ),
+        **(
+            {
+                "claim_ready_opportunity_ids": claim_ready_opportunity_ids[
+                    :16
+                ]
+            }
+            if claim_ready_opportunity_ids
+            else {}
+        ),
         "settlement_complete": bool(settlement.get("complete")),
         "settlement_safe_to_finish": bool(settlement.get("safe_to_finish")),
         "settlement_blocking_debt_count": int(
@@ -1285,10 +1308,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             else {}
         ),
         "decision_guidance": (
-            "Choose only from allowed_decisions; submit_claims requires a ready obligation. "
-            "If settlement_safe_to_finish is true, "
-            "finish and preserve any deferrable debt as partial. If blocking debt remains and no ready obligation exists, "
-            "return record_state with typed coverage rows; never submit an empty claim list. "
+            "Use allowed_decisions. submit_claims needs evidence-backed work; an "
+            "opportunity uses obligation_id=opportunity:<id>, exact evidence_refs and "
+            "a falsifiable claim. Finish when safe; deferrable debt is partial. "
+            "If blocking debt remains and no ready obligation exists, "
+            "return record_state with typed coverage rows; never submit empty claims. "
             "Do not resubmit claim_repair_deferred_obligation_ids with the same evidence; "
             "continue other observed surfaces until the missing typed lane evidence exists."
         ),

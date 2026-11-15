@@ -187,6 +187,8 @@ MODEL_VISIBLE_BUDGET_KEYS = (
     "proof_tail_end_turn",
     "proof_tail_reason",
     "proof_tail_baseline_debt_count",
+    "proof_tail_baseline_blocking_debt_count",
+    "proof_tail_baseline_accepted_count",
     "coverage_disposition",
     "exhausted_reason",
 )
@@ -2135,27 +2137,38 @@ class HostTargetLoopRunner:
             _latest_accepted_evidence_turn(state),
             _latest_typed_evidence_turn(state),
         )
-        tail_baseline_evidence_turn = _non_negative_int(
-            state.budget.get("proof_tail_baseline_evidence_turn")
+        current_settlement = settlement_reading(state)
+        current_debt_count = _non_negative_int(current_settlement.get("debt_count"))
+        current_blocking_debt_count = _non_negative_int(
+            current_settlement.get("blocking_debt_count")
         )
-        tail_baseline_debt_count = _non_negative_int(
-            state.budget.get("proof_tail_baseline_debt_count")
+        # Surface observations and recon obligations are accepted too. They
+        # prove that a page exists, not that the proof tail converted a
+        # mechanism into a confirmed finding. Use the canonical finding count so
+        # ordinary GET responses cannot keep extending proof work.
+        current_accepted_count = _non_negative_int(
+            current_settlement.get("accepted_finding_count")
         )
-        current_debt_count = _non_negative_int(
-            settlement_reading(state).get("debt_count")
+        tail_baseline_accepted_count = _non_negative_int(
+            state.budget.get("proof_tail_baseline_accepted_count")
         )
         remaining_work = bool(
             current_debt_count
             or open_obligation_ids(state)
             or unvisited_surface_endpoints(state, limit=1)
         )
-        tail_progress = bool(
-            last_evidence_turn > tail_baseline_evidence_turn
-            or (
-                tail_baseline_debt_count > 0
-                and current_debt_count < tail_baseline_debt_count
+        accepted_progress = current_accepted_count > tail_baseline_accepted_count
+        blocking_debt_progress = (
+            current_blocking_debt_count
+            < _non_negative_int(
+                state.budget.get("proof_tail_baseline_blocking_debt_count")
             )
         )
+        # A first tail may be opened by genuinely new evidence near the proof
+        # boundary. Once inside a tail, only a confirmed finding or a real drop
+        # in blocking debt earns another segment. Merely producing another HTTP
+        # response caused three low-value tails in R103.
+        tail_progress = bool(accepted_progress or blocking_debt_progress)
         if (
             not safety_handoff
             and proof_tail_segments > 0
@@ -2173,6 +2186,10 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_baseline_debt_count"] = current_debt_count
+            state.budget["proof_tail_baseline_blocking_debt_count"] = (
+                current_blocking_debt_count
+            )
+            state.budget["proof_tail_baseline_accepted_count"] = current_accepted_count
             state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = (
@@ -2183,7 +2200,11 @@ class HostTargetLoopRunner:
                     "kind": "proof_tail_granted",
                     "segment": next_segment,
                     "turns": _PROOF_TAIL_TURNS,
-                    "reason": "accepted evidence appeared during the bounded proof tail",
+                    "reason": (
+                        "proof progress appeared during the bounded proof tail "
+                        f"(accepted_findings={current_accepted_count}, "
+                        f"blocking_debt={current_blocking_debt_count})"
+                    ),
                     "turn_index": state.turn_index,
                 }
             )
@@ -2209,6 +2230,10 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_baseline_debt_count"] = current_debt_count
+            state.budget["proof_tail_baseline_blocking_debt_count"] = (
+                current_blocking_debt_count
+            )
+            state.budget["proof_tail_baseline_accepted_count"] = current_accepted_count
             state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = "unvisited_surface_frontier_before_settlement"
@@ -2242,6 +2267,10 @@ class HostTargetLoopRunner:
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_baseline_debt_count"] = current_debt_count
+            state.budget["proof_tail_baseline_blocking_debt_count"] = (
+                current_blocking_debt_count
+            )
+            state.budget["proof_tail_baseline_accepted_count"] = current_accepted_count
             state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = "recent_evidence_before_settlement"
@@ -3475,6 +3504,16 @@ def _normalize_hypothesis_update(
         or existing.get("target")
         or ""
     ).strip()
+    if not hypothesis_id and claim and claim_class and target:
+        hypothesis_id = "hyp:" + hashlib.sha256(
+            "\x1f".join(
+                (
+                    canonical_class_name(claim_class),
+                    _canonical_endpoint(target) or target,
+                    claim.casefold(),
+                )
+            ).encode("utf-8")
+        ).hexdigest()[:16]
     missing = [
         field
         for field, value in (
@@ -4573,6 +4612,50 @@ _EVIDENCE_OPPORTUNITY_HINTS = {
     "insecure_session_cookie": "weak_session",
 }
 
+#: Evidence opportunities are observations, not vulnerability guesses. The
+#: ordering below only prevents a bounded prompt window from being monopolised
+#: by old informational responses. Unknown differentials remain prominent so a
+#: model can reason about mechanisms that are not in this vocabulary.
+_EVIDENCE_OPPORTUNITY_KIND_PRIORITY = {
+    "browser_execution": 0,
+    "command_output": 0,
+    "file_readback": 0,
+    "sql_error_signal": 0,
+    "sql_injection_signal": 0,
+    "upload_readback": 0,
+    "csrf_state_change": 1,
+    "http_differential": 1,
+    "insecure_session_cookie": 1,
+    "session_cookie_reading": 2,
+    "state_change_readback": 2,
+    "setup-surface-exposure": 3,
+    "directory-listing": 4,
+    "http_response": 5,
+}
+
+
+def _evidence_opportunity_priority(row: Mapping[str, Any]) -> tuple[int, int, str]:
+    kinds = {
+        str(item).strip().lower()
+        for item in _string_values(row.get("fact_kinds"))
+        if str(item).strip()
+    }
+    rank = min(
+        (_EVIDENCE_OPPORTUNITY_KIND_PRIORITY.get(kind, 3) for kind in kinds),
+        default=3,
+    )
+    if not _string_values(row.get("suggested_claim_classes")) and (
+        "http_differential" in kinds
+    ):
+        # An unexplained differential may represent an unknown mechanism. It
+        # must not be pushed behind familiar informational observations.
+        rank = min(rank, 1)
+    return (
+        rank,
+        -_non_negative_int(row.get("turn_index")),
+        str(row.get("opportunity_id") or ""),
+    )
+
 
 def _record_evidence_opportunities(
     state: HostTargetLoopState,
@@ -4782,6 +4865,7 @@ def open_evidence_opportunities(
             used_evidence_refs=used,
         )
     ]
+    rows.sort(key=_evidence_opportunity_priority)
     return rows if limit is None else rows[: max(0, limit)]
 
 
@@ -4834,6 +4918,21 @@ def _validate_settlement_coverage_updates(
         if isinstance(row, Mapping)
         and _canonical_endpoint(row.get("endpoint"))
         and bool(row.get("source_ref") or row.get("evidence_refs"))
+    )
+    # A parsed form action is request-surface observation even when no POST has
+    # been sent yet. The method and parameter identities came from target-bound
+    # HTML, so settlement may disposition that exact surface. It still cannot
+    # invent a method from a class name or from an obligation label.
+    observed_surfaces.update(
+        (
+            _canonical_endpoint(row.get("endpoint")),
+            str(row.get("method") or "").strip().upper(),
+        )
+        for row in state.input_points
+        if isinstance(row, Mapping)
+        and _canonical_endpoint(row.get("endpoint"))
+        and str(row.get("method") or "").strip()
+        and bool(row.get("source_ref") or row.get("evidence_refs") or row.get("tool_id"))
     )
     existing_surfaces = observed_surfaces | {
         (
@@ -7371,6 +7470,11 @@ def _terminalize_unresolved_obligations(
             + (f" Previous detail: {prior_reason}" if prior_reason else "")
         )
         row["terminalized_by"] = "host_settlement"
+        _reconcile_terminal_hypothesis_status(
+            state,
+            row,
+            status="not_attempted",
+        )
     return targets
 
 
@@ -7471,6 +7575,18 @@ def _ensure_claim_obligation(
     claim_for_resolution = dict(claim)
     if exact_requested:
         exact_row = dict(state.obligations[requested_obligation_id])
+        source_hypothesis_id = str(
+            exact_row.get("source_hypothesis_id") or ""
+        ).strip()
+        source_hypothesis = next(
+            (
+                dict(row)
+                for row in state.hypotheses
+                if isinstance(row, Mapping)
+                and str(row.get("id") or "").strip() == source_hypothesis_id
+            ),
+            {},
+        )
         # A hypothesis and its first claim can be emitted in one model turn.
         # The hypothesis may omit transport fields while the claim names them
         # explicitly. Backfill only missing obligation fields; an explicit
@@ -7478,9 +7594,40 @@ def _ensure_claim_obligation(
         for key in ("target", "method", "parameter"):
             claim_value = str(claim_for_resolution.get(key) or "").strip()
             obligation_value = str(exact_row.get(key) or "").strip()
+            if (
+                claim_value
+                and not str(source_hypothesis.get(key) or "").strip()
+                and key in {"method", "parameter"}
+                and (key == "method" or not obligation_value)
+            ):
+                # ``GET`` and an empty parameter are materialization defaults,
+                # not observations. Let a claim's observed subject replace those
+                # defaults while preserving genuinely declared transport fields.
+                exact_row[key] = claim_value
+                state.obligations[requested_obligation_id] = exact_row
             if claim_value and not obligation_value:
                 exact_row[key] = claim_value
                 state.obligations[requested_obligation_id] = exact_row
+        if source_hypothesis_id and any(
+            not str(source_hypothesis.get(key) or "").strip()
+            and str(exact_row.get(key) or "").strip()
+            for key in ("target", "method", "parameter")
+        ):
+            # The claim and obligation must not acquire a more precise request
+            # subject while the source hypothesis retains a different/default
+            # one. Keep all three ledger projections on the observed identity.
+            for hypothesis in state.hypotheses:
+                if not isinstance(hypothesis, dict):
+                    continue
+                if str(hypothesis.get("id") or "").strip() != source_hypothesis_id:
+                    continue
+                for key in ("target", "method", "parameter"):
+                    if (
+                        not str(source_hypothesis.get(key) or "").strip()
+                        and str(exact_row.get(key) or "").strip()
+                    ):
+                        hypothesis[key] = exact_row.get(key)
+                break
         for key in ("target", "method", "parameter"):
             if not str(claim_for_resolution.get(key) or "").strip():
                 claim_for_resolution[key] = exact_row.get(key) or ""
@@ -7650,6 +7797,135 @@ def _ensure_claim_obligation(
         "reason": "materialized from the model's submitted claim",
     }
     return obligation_id
+
+
+def _observed_claim_subject(
+    state: HostTargetLoopState,
+    claim: Mapping[str, Any],
+) -> tuple[str, str]:
+    """Infer a request subject only when the observed inputs are unambiguous."""
+
+    target = _canonical_endpoint(claim.get("target") or claim.get("url"))
+    claim_class = canonical_class_name(
+        claim.get("claim_class") or claim.get("class") or claim.get("category")
+    )
+    if not target or not claim_class:
+        return "", ""
+    subjects: list[tuple[str, str]] = []
+    methods: set[str] = set()
+    for hint in infer_mechanism_requirements(
+        getattr(state, "input_points", ()) or ()
+    ):
+        if canonical_class_name(hint.get("class")) != claim_class:
+            continue
+        unit = hint.get("unit") if isinstance(hint.get("unit"), Mapping) else {}
+        if _canonical_endpoint(unit.get("endpoint")) != target:
+            continue
+        method = str(unit.get("method") or "").strip().upper()
+        parameter = str(unit.get("name") or "").strip()
+        if method:
+            methods.add(method)
+            if parameter:
+                subjects.append((method, parameter))
+    if not methods:
+        return "", ""
+    report_fields = (
+        claim.get("report_fields")
+        if isinstance(claim.get("report_fields"), Mapping)
+        else claim.get("report")
+        if isinstance(claim.get("report"), Mapping)
+        else {}
+    )
+    proof_methods = {
+        item.upper()
+        for item in re.findall(
+            r"\b(GET|POST|PUT|PATCH|DELETE)\b",
+            str(report_fields.get("poc") or ""),
+            re.IGNORECASE,
+        )
+    }
+    requested_method = str(claim.get("method") or "").strip().upper()
+    chosen_methods = proof_methods & methods
+    if len(chosen_methods) != 1 and requested_method in methods:
+        chosen_methods = {requested_method}
+    if (
+        len(chosen_methods) != 1
+        and len(methods) == 1
+        and requested_method in {"", "GET"}
+    ):
+        # GET is the materialization default, so a blank/default claim can be
+        # corrected to the sole observed method. An explicit non-GET request is
+        # never rewritten merely because an unrelated hint used another method.
+        chosen_methods = methods
+    if len(chosen_methods) != 1:
+        return "", ""
+    chosen_method = next(iter(chosen_methods))
+    parameters = {
+        parameter
+        for method, parameter in subjects
+        if method == chosen_method and parameter
+    }
+    if not parameters:
+        return chosen_method, ""
+    if len(parameters) != 1:
+        # Several parameters on one route is not enough information to name the
+        # sink. Keep the transport method, but require the evidence/model to
+        # identify the exact parameter.
+        return chosen_method, ""
+    return chosen_method, next(iter(parameters))
+
+
+def _bind_claim_to_evidence_opportunity(
+    state: HostTargetLoopState,
+    claim: dict[str, Any],
+    reference: str,
+) -> bool:
+    """Bind a claim authored directly from a durable evidence opportunity."""
+
+    prefix = "opportunity:"
+    if not reference.startswith(prefix):
+        return False
+    opportunity_id = reference[len(prefix) :].strip()
+    matches = [
+        dict(row)
+        for row in state.evidence_opportunities
+        if isinstance(row, Mapping)
+        and str(row.get("opportunity_id") or "").strip() == opportunity_id
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            "claim_requires_known_evidence_opportunity:"
+            f"{opportunity_id or '<empty>'}"
+        )
+    opportunity = matches[0]
+    claim_refs = set(
+        _string_values(claim.get("evidence_refs") or claim.get("evidence_ref"))
+    )
+    opportunity_refs = set(_string_values(opportunity.get("evidence_refs")))
+    if not claim_refs.intersection(opportunity_refs):
+        raise ValueError(
+            "claim_evidence_opportunity_mismatch:"
+            f"{opportunity_id}:claim_evidence_is_not_bound"
+        )
+    opportunity_target = _canonical_endpoint(opportunity.get("target"))
+    claim_target = _canonical_endpoint(claim.get("target") or claim.get("url"))
+    if claim_target and opportunity_target and claim_target != opportunity_target:
+        raise ValueError(
+            "claim_evidence_opportunity_mismatch:"
+            f"{opportunity_id}:target"
+        )
+    claim["target"] = claim_target or opportunity_target
+    opportunity_method = str(opportunity.get("method") or "").strip().upper()
+    if not str(claim.get("method") or "").strip() and opportunity_method:
+        claim["method"] = opportunity_method
+    if not str(claim.get("parameter") or claim.get("param") or "").strip():
+        parameter = str(
+            opportunity.get("parameter") or opportunity.get("param") or ""
+        ).strip()
+        if parameter:
+            claim["parameter"] = parameter
+    claim["source_opportunity_id"] = opportunity_id
+    return True
 
 
 def _canonical_endpoint(value: Any) -> str:
@@ -10285,6 +10561,7 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "debt_count": debt_count,
         "blocking_debt_count": len(blocking_debts),
         "deferrable_debt_count": len(deferrable_debts),
+        "accepted_finding_count": len(domain_ledger.findings),
         "blocking_debts": blocking_debts[:64],
         "deferrable_debts": deferrable_debts[:64],
         "completion_policy": policy.model_dump(mode="json"),
@@ -11572,11 +11849,34 @@ def validate_agent_decision_turn(
                 or claim.get("obligation_ref")
                 or ""
             ).strip()
-            requested_was_explicit = bool(requested_obligation_id)
+            bound_from_opportunity = _bind_claim_to_evidence_opportunity(
+                update,
+                claim,
+                requested_obligation_id,
+            )
+            if bound_from_opportunity:
+                requested_obligation_id = ""
+            observed_method, observed_parameter = _observed_claim_subject(
+                update,
+                claim,
+            )
+            if observed_method:
+                claim["method"] = observed_method
+            if observed_parameter and not str(
+                claim.get("parameter") or claim.get("param") or ""
+            ).strip():
+                claim["parameter"] = observed_parameter
+            requested_was_explicit = bool(
+                requested_obligation_id and not bound_from_opportunity
+            )
             exact_requested_obligation = (
                 requested_was_explicit and requested_obligation_id in update.obligations
             )
-            if not requested_obligation_id and len(ready_claim_obligations) == 1:
+            if (
+                not requested_obligation_id
+                and not bound_from_opportunity
+                and len(ready_claim_obligations) == 1
+            ):
                 requested_obligation_id = ready_claim_obligations[0]
             try:
                 obligation_id = _ensure_claim_obligation(

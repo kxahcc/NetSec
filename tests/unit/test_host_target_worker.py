@@ -242,12 +242,38 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
         "claim_submissions"
     ]
     assert claims_schema["minItems"] == 1
-    assert "ready_obligation_ids is non-empty" in submit["function"]["description"]
+    assert "claim_ready_opportunity_ids is non-empty" in submit[
+        "function"
+    ]["description"]
     record_state = next(
         tool for tool in control_tools
         if tool["function"]["name"] == "record_state"
     )
     assert "at least one actual record" in record_state["function"]["description"]
+    record_props = record_state["function"]["parameters"]["properties"]
+    assert record_props["applicability_records"]["items"]["required"] == [
+        "endpoint",
+        "name",
+        "basis",
+        "reason",
+    ]
+    assert record_props["applicability_records"]["items"][
+        "additionalProperties"
+    ] is False
+    assert record_props["surface_review_records"]["items"][
+        "additionalProperties"
+    ] is False
+    assert record_props["surface_review_records"]["items"]["properties"][
+        "basis"
+    ]["minItems"] == 1
+    review_item = record_props["surface_review_records"]["items"]
+    assert review_item["properties"]["disposition"]["enum"] == [
+        "tested",
+        "not_applicable",
+        "blocked",
+        "out_of_scope",
+        "duplicate",
+    ]
     finish = next(
         tool for tool in control_tools
         if tool["function"]["name"] == "finish"

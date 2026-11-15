@@ -135,10 +135,32 @@ def test_submit_claims_is_advertised_only_for_evidence_ready_work() -> None:
             )
         ).context_message["content"]
     )
+    opportunity = json.loads(
+        HostTargetPromptAssembler()(
+            _state(
+                budget={"max_turns": 96},
+                evidence_opportunities=[
+                    {
+                        "opportunity_id": "evidence-opportunity-browser",
+                        "target": "http://target.test/search",
+                        "method": "GET",
+                        "parameter": "q",
+                        "fact_kinds": ["browser_execution"],
+                        "evidence_refs": ["ev-browser"],
+                        "suggested_claim_classes": ["xss"],
+                    }
+                ],
+            )
+        ).context_message["content"]
+    )
 
     assert "submit_claims" not in waiting["allowed_decisions"]
     assert ready["allowed_decisions"].count("submit_claims") == 1
     assert ready["ready_obligation_ids"] == ["obligation:custom"]
+    assert opportunity["allowed_decisions"].count("submit_claims") == 1
+    assert opportunity["claim_ready_opportunity_ids"] == [
+        "evidence-opportunity-browser"
+    ]
 
 
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:

@@ -16,6 +16,7 @@ the independent Judge into stable identities.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -321,6 +322,172 @@ def _strings(value: Any) -> tuple[str, ...]:
             str(item).strip() for item in (value or ()) if str(item).strip()
         )
     )
+
+
+def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, ...]:
+    """Collapse equivalent observations without hiding distinct proof work.
+
+    Evidence can arrive more than once for the same effect (for example, the
+    same cookie issue extracted from adjacent tool envelopes). Those rows are
+    one triage obligation, not several. The grouping key still includes the
+    fact shape and suggested class: an XSS observation and a CSRF observation
+    on one endpoint require different model judgements. Mechanism debt is
+    already grouped by endpoint, method and class in its producer; preserving
+    method here prevents a GET query and a POST body on the same route from
+    being mistaken for one piece of work.
+    """
+
+    merged: dict[tuple[str, ...] | str, CoverageDebt] = {}
+    for row in rows:
+        target = _coverage_target(row.target).casefold()
+        mechanism_class = canonical_class_name(row.mechanism_class)
+        metadata = row.metadata if isinstance(row.metadata, Mapping) else {}
+        if target and row.kind == "evidence_triage":
+            fact_kinds = tuple(
+                sorted(
+                    {
+                        str(item).strip().casefold()
+                        for item in _strings(metadata.get("fact_kinds"))
+                        if str(item).strip()
+                    }
+                )
+            )
+            suggested_classes = tuple(
+                sorted(
+                    {
+                        canonical_class_name(item)
+                        for item in _strings(
+                            metadata.get("suggested_claim_classes")
+                        )
+                        if canonical_class_name(item)
+                    }
+                )
+            )
+            method = str(metadata.get("method") or "").strip().upper()
+            parameter = str(metadata.get("parameter") or "").strip().casefold()
+            resource_level = bool(suggested_classes) and set(
+                suggested_classes
+            ).issubset(_RESOURCE_LEVEL_FINDING_CLASSES)
+            surface_identity = (
+                ("resource",)
+                if resource_level
+                else (method, parameter)
+            )
+            fact_identity = () if resource_level else fact_kinds
+            key: tuple[str, ...] | str = (
+                row.kind,
+                target,
+                *surface_identity,
+                *suggested_classes,
+                "facts=" + ",".join(fact_identity),
+            )
+        elif target and row.kind == "mechanism":
+            methods = tuple(
+                sorted(
+                    {
+                        str(unit.get("method") or "GET").strip().upper()
+                        for unit in metadata.get("units") or ()
+                        if isinstance(unit, Mapping)
+                    }
+                )
+            )
+            key = (
+                row.kind,
+                target,
+                ",".join(methods),
+                mechanism_class,
+            )
+        else:
+            key = row.debt_id
+        existing = merged.get(key)
+        if existing is None:
+            merged[key] = row.model_copy(deep=True)
+            continue
+        row_opportunity_id = str(
+            (row.metadata if isinstance(row.metadata, Mapping) else {}).get(
+                "opportunity_id"
+            )
+            or ""
+        ).strip()
+        def unique_values(values: Iterable[Any]) -> list[Any]:
+            result: list[Any] = []
+            seen: set[str] = set()
+            for item in values:
+                identity = json.dumps(
+                    item,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    default=str,
+                )
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                result.append(item)
+            return result
+
+        metadata = dict(existing.metadata)
+        for name, value in row.metadata.items():
+            if isinstance(value, (list, tuple)):
+                metadata[name] = unique_values(
+                    [
+                        *(metadata.get(name) or ()),
+                        *value,
+                    ]
+                )
+            elif isinstance(value, Mapping):
+                metadata[name] = {
+                    **dict(metadata.get(name) or {}),
+                    **dict(value),
+                }
+            elif name not in metadata or metadata[name] in ("", None, [], {}):
+                metadata[name] = value
+        existing_opportunity_id = str(
+            metadata.get("opportunity_id") or ""
+        ).strip()
+        if existing_opportunity_id or row_opportunity_id:
+            metadata["opportunity_ids"] = list(
+                dict.fromkeys(
+                    [
+                        *(
+                            metadata.get("opportunity_ids")
+                            if isinstance(metadata.get("opportunity_ids"), list)
+                            else ()
+                        ),
+                        *(metadata.get("opportunity_ids") or ()),
+                        existing_opportunity_id,
+                        row_opportunity_id,
+                    ]
+                )
+            )
+        merged_ids = list(
+            dict.fromkeys(
+                [
+                    *(
+                        metadata.get("merged_debt_ids")
+                        if isinstance(metadata.get("merged_debt_ids"), list)
+                        else (existing.debt_id,)
+                    ),
+                    *(metadata.get("merged_debt_ids") or ()),
+                    row.debt_id,
+                ]
+            )
+        )
+        metadata["merged_debt_ids"] = merged_ids
+        merged[key] = existing.model_copy(
+            update={
+                "debt_id": _stable_id("debt", *key)
+                if isinstance(key, tuple)
+                else existing.debt_id,
+                "surface_fact_id": existing.surface_fact_id or row.surface_fact_id,
+                "hypothesis_id": existing.hypothesis_id or row.hypothesis_id,
+                "effect_kind": existing.effect_kind
+                if existing.effect_kind != "custom"
+                else row.effect_kind,
+                "metadata": metadata,
+            },
+            deep=True,
+        )
+    return tuple(sorted(merged.values(), key=lambda row: row.debt_id))
 
 
 def _evidence_aliases(value: Any) -> set[str]:
@@ -1994,6 +2161,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 ),
                 metadata={
                     "opportunity_id": opportunity_id,
+                    "method": str(raw.get("method") or "").strip().upper(),
+                    "parameter": str(
+                        raw.get("parameter") or raw.get("param") or ""
+                    ).strip(),
                     "fact_kinds": list(_strings(raw.get("fact_kinds"))),
                     "evidence_refs": list(refs),
                     "suggested_claim_classes": list(
@@ -2042,14 +2213,8 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         evidence=tuple(sorted(evidence, key=lambda row: row.evidence_id)),
         verdicts=tuple(sorted(canonical_verdicts.values(), key=lambda row: row.verdict_id)),
         findings=tuple(sorted(findings, key=lambda row: row.finding_id)),
-        coverage_debt=tuple(
-            sorted(
-                {
-                row.debt_id: row
-                for row in (*coverage_debt, *finding_contract_debts)
-                }.values(),
-                key=lambda row: row.debt_id,
-            )
+        coverage_debt=_merge_coverage_debts(
+            (*coverage_debt, *finding_contract_debts)
         ),
     )
 

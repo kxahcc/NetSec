@@ -8,7 +8,9 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_agent_framework.domain_ledger import (  # noqa: E402
+    CoverageDebt,
     build_canonical_domain_ledger,
+    _merge_coverage_debts,
 )
 from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
 
@@ -671,6 +673,152 @@ def test_untriaged_strong_evidence_is_coverage_debt_until_model_uses_it() -> Non
     linked = build_canonical_domain_ledger(state)
 
     assert not any(debt.kind == "evidence_triage" for debt in linked.coverage_debt)
+
+
+def test_duplicate_triage_evidence_collapses_only_for_the_same_input() -> None:
+    target = "http://target.test/xss-s"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        evidence_opportunities=[
+            {
+                "opportunity_id": f"opp-{index}",
+                "target": target,
+                "method": "POST",
+                "parameter": "txtName",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": [f"ev-{index}"],
+                "suggested_claim_classes": ["xss"],
+            }
+            for index in range(1, 4)
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    triage = [
+        debt for debt in ledger.coverage_debt if debt.kind == "evidence_triage"
+    ]
+
+    assert len(triage) == 1
+    assert set(triage[0].metadata["evidence_refs"]) == {"ev-1", "ev-2", "ev-3"}
+    assert len(triage[0].metadata["merged_debt_ids"]) == 3
+    assert triage[0].metadata["opportunity_ids"] == ["opp-1", "opp-2", "opp-3"]
+
+
+def test_distinct_parameters_remain_distinct_triage_work() -> None:
+    target = "http://target.test/xss-s"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        evidence_opportunities=[
+            {
+                "opportunity_id": f"opp-{name}",
+                "target": target,
+                "method": "POST",
+                "parameter": name,
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": [f"ev-{name}"],
+                "suggested_claim_classes": ["xss"],
+            }
+            for name in ("txtName", "mtxMessage")
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    triage = [
+        debt for debt in ledger.coverage_debt if debt.kind == "evidence_triage"
+    ]
+
+    assert len(triage) == 2
+    assert {row.metadata["parameter"] for row in triage} == {
+        "txtName",
+        "mtxMessage",
+    }
+
+
+def test_resource_level_evidence_collapses_request_parameter_noise() -> None:
+    target = "http://target.test/"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target=target,
+        evidence_opportunities=[
+            {
+                "opportunity_id": f"opp-{parameter or 'root'}",
+                "target": target,
+                "method": "GET",
+                "parameter": parameter,
+                "fact_kinds": [
+                    "browser_execution",
+                    "insecure_session_cookie",
+                    "session_cookie_reading",
+                    *(["html_execution_sink"] if index == 1 else []),
+                ],
+                "evidence_refs": [f"ev-{parameter or 'root'}"],
+                "suggested_claim_classes": ["weak_session"],
+            }
+            for index, parameter in enumerate(("", "name", "default", "phrase"))
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    triage = [
+        debt for debt in ledger.coverage_debt if debt.kind == "evidence_triage"
+    ]
+
+    assert len(triage) == 1
+    assert len(triage[0].metadata["merged_debt_ids"]) == 4
+
+
+def test_duplicate_mechanisms_collapse_only_with_the_same_method() -> None:
+    rows = [
+        CoverageDebt(
+            debt_id=f"mechanism-{index}",
+            kind="mechanism",
+            target="http://target.test/xss",
+            mechanism_class="xss",
+            metadata={
+                "units": [{"method": "GET", "name": name}],
+                "observed_basis": [name],
+            },
+        )
+        for index, name in enumerate(("name", "message"), 1)
+    ]
+
+    merged = _merge_coverage_debts(rows)
+
+    assert len(merged) == 1
+    assert [row["name"] for row in merged[0].metadata["units"]] == [
+        "name",
+        "message",
+    ]
+    assert merged[0].metadata["observed_basis"] == ["name", "message"]
+
+
+def test_mechanism_debt_preserves_method_boundaries() -> None:
+    rows = [
+        CoverageDebt(
+            debt_id=f"mechanism-{method}",
+            kind="mechanism",
+            target="http://target.test/javascript",
+            mechanism_class="xss",
+            metadata={
+                "units": [
+                    {"method": method, "location": location, "name": "phrase"}
+                ]
+            },
+        )
+        for method, location in (("GET", "query"), ("POST", "body_form"))
+    ]
+
+    merged = _merge_coverage_debts(rows)
+
+    assert len(merged) == 2
+    assert {
+        row.metadata["units"][0]["method"] for row in merged
+    } == {"GET", "POST"}
 
 
 def test_equivalent_evidence_on_the_same_mechanism_does_not_leave_triage_debt() -> None:

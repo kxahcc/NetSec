@@ -80,6 +80,23 @@ R103 仍暴露的问题：
 7. 报告执行摘要把 canonical command-injection 的 GET 事实原样写出，但同时保留 POST PoC；格式一致而语义不一致。
 8. cache 87.8%，未达到 90%；resource read 仍接近工具调用 35% 上限，artifact repeat 22。
 
+## R103 合同收口
+
+本轮不以“把 debt 数字降下来”为目标，而是修正 debt、claim 和执行资格的共同语义：
+
+| 问题 | 修正 | 合同验收 |
+| --- | --- | --- |
+| 同源证据重复 triage，不同输入/方法却被误合并 | triage 身份使用 target、method、parameter、fact shape 和 suggested class；`weak_session` 等资源级机制忽略请求参数噪声但保留全部 evidence/opportunity ids；mechanism 必须保留 method 边界 | 相同输入重复观测合并；`txtName`/`mtxMessage` 保持两条工作；GET query 与 POST form 保持两条工作 |
+| proof tail 只看“有新响应”便继续 | 首段可由边界附近的新证据开启；后续段必须有 canonical finding 增加或 blocking debt 真正下降 | 新 HTTP/typed evidence 单独出现不再续段；accepted finding 或 blocking 下降可续一段 |
+| opportunity 证据无法转成 finding | 已有 target-bound evidence opportunity 现在可以成为 claim 起点：`obligation_id=opportunity:<id>`，运行时会先物化 typed obligation，再由独立 Judge 判定；证据不匹配直接拒绝 | 无 ready obligation 但有浏览器执行机会时允许 submit；无绑定证据时拒绝；unknown differential 也保留 claim 起点 |
+| command-injection subject 与 PoC 脱节 | 仅在观测输入无歧义时归一化 method/parameter；显式冲突方法不被猜测覆盖；多参数不自动拼成伪参数；claim、hypothesis、obligation 同步 | R103 的 `GET/''` 可归一为 `POST/ip`；显式 DELETE 不被无关 GET hint 改写；多字段保持空 parameter 等待明确证据 |
+| settlement 把未执行 POST 当成凭空 surface | parsed form 的 target-bound method 属于已观测 surface；无 source/evidence/tool 的 inventory 行仍 fail closed | form POST 可 disposition；unbound POST 继续触发 `settlement_surface_review_requires_prior_observation` |
+| 上下文只取最早 opportunity，信息型记录挤掉高价值证据 | open opportunities 按 evidence directness、unknown differential、新近度排序，而不是只按写入顺序 | 目录列表/setup 不再挤掉浏览器执行和未知 differential |
+| native control schema 允许空 disposition/身份 | applicability 只强制 endpoint/name/basis/reason，method/location 由唯一观测补齐；surface review 强制非空 endpoint/method/disposition/basis/reason，拒绝额外字段 | 空 disposition、空 basis、空 endpoint、拼写漂移在 provider schema 层即被限制 |
+| 未决 obligation 终止后 hypothesis 留活 | settlement terminalization 同步 source hypothesis 为 `not_attempted` 并记录 matched obligation | 不再出现 obligation 已终止而 hypothesis 仍 testing |
+
+R103 使用新 reducer 离线回放：debt 34 → 33，blocking 18 → 17，evidence triage 9 → 8。减少项来自真实同源 cookie 观测合并；GET/POST、不同参数和真实 proof/mechanism 缺口全部保留。当前不会把该结果解释为“覆盖已经修好”，cache 87.74% 与 7 条 finding 的基线仍需新 run 验证，但不再以完整 run 代替合同回归。
+
 ## 跨 run 回归对照
 
 | Run | Findings | Turns | Tool calls | Contract failures | Debt | Cache | Cost |

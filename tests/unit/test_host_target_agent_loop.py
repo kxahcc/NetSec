@@ -76,6 +76,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _tool_transcript_messages,
     _resolve_obligation_reference,
     _ensure_claim_obligation,
+    _observed_claim_subject,
+    _terminalize_unresolved_obligations,
     _bound_obligations,
     _bound_hypotheses,
     ensure_hypothesis_obligations,
@@ -2260,6 +2262,60 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
     )
 
 
+def test_actionable_evidence_is_not_starved_by_old_informational_rows() -> None:
+    state = _state(
+        evidence_opportunities=[
+            {
+                "opportunity_id": "old-directory",
+                "target": "http://target.test/files",
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["directory-listing", "http_response"],
+                "evidence_refs": ["ev-dir"],
+                "suggested_claim_classes": ["info_disclosure"],
+                "turn_index": 1,
+            },
+            {
+                "opportunity_id": "old-setup",
+                "target": "http://target.test/setup",
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["setup-surface-exposure", "http_response"],
+                "evidence_refs": ["ev-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+                "turn_index": 2,
+            },
+            {
+                "opportunity_id": "browser-proof",
+                "target": "http://target.test/search",
+                "method": "GET",
+                "parameter": "q",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+                "turn_index": 8,
+            },
+            {
+                "opportunity_id": "unknown-diff",
+                "target": "http://target.test/item",
+                "method": "POST",
+                "parameter": "value",
+                "fact_kinds": ["http_differential", "http_response"],
+                "evidence_refs": ["ev-diff"],
+                "suggested_claim_classes": [],
+                "turn_index": 9,
+            },
+        ]
+    )
+
+    rows = open_evidence_opportunities(state, limit=2)
+
+    assert [row["opportunity_id"] for row in rows] == [
+        "browser-proof",
+        "unknown-diff",
+    ]
+
+
 def test_browser_assertion_without_injected_markup_is_not_xss_evidence() -> None:
     state = _state(obligations={})
     result = {
@@ -2422,6 +2478,30 @@ def test_unknown_effect_hypothesis_does_not_require_a_fixed_claim_class() -> Non
     assert normalized["claim_class"] == "custom_dependency_compromise"
     assert normalized["effect_kind"] == "dependency_compromise"
     assert normalized["required_evidence_kinds"] == ["cross_identity"]
+
+
+def test_hypothesis_without_id_gets_a_stable_identity() -> None:
+    row = {
+        "claim": "The redirect target may leave the approved origin.",
+        "claim_class": "open_redirect",
+        "target": "http://target.test/redirect",
+    }
+
+    first = _normalize_hypothesis_update(
+        {},
+        row,
+        index=0,
+        objective_scope={},
+    )
+    second = _normalize_hypothesis_update(
+        {},
+        row,
+        index=0,
+        objective_scope={},
+    )
+
+    assert first["id"].startswith("hyp:")
+    assert first["id"] == second["id"]
 
 
 def test_coverage_sync_builds_the_durable_target_graph() -> None:
@@ -3130,6 +3210,216 @@ def test_semantically_duplicate_claim_is_merged_without_another_judge() -> None:
     assert duplicate["status"] == "not_attempted"
     assert duplicate["duplicate_of"] == "obligation:accepted-auth"
     assert any(row.get("kind") == "duplicate_claim_merged" for row in updated.memory)
+
+
+def test_claim_method_and_parameter_follow_unambiguous_observed_inputs() -> None:
+    target = "http://target.test/exec"
+    state = _state(
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": "ip",
+            }
+        ],
+        evidence_facts=[
+            {
+                "kind": "command_output",
+                "target": target,
+                "summary": "uid=33(www-data)",
+                "evidence_refs": ["ev-cmdi"],
+            }
+        ],
+        hypotheses=[
+            {
+                "id": "hyp-cmdi",
+                "claim": "The ip field reaches a shell command.",
+                "claim_class": "command_injection",
+                "target": target,
+                "status": "hypothesis",
+            }
+        ],
+        obligations={
+            "obligation:hypothesis:hyp-cmdi": {
+                "id": "obligation:hypothesis:hyp-cmdi",
+                "source_hypothesis_id": "hyp-cmdi",
+                "claim_class": "command_injection",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-cmdi"],
+            }
+        },
+    )
+    claim = {
+        "obligation_id": "obligation:hypothesis:hyp-cmdi",
+        "target": target,
+        "method": "GET",
+        "parameter": "",
+        "claim_class": "command_injection",
+        "claim": "The ip field executes a shell command.",
+        "evidence_refs": ["ev-cmdi"],
+        "report_fields": {
+            "title": "OS command injection",
+            "description": "The ip field reaches a shell.",
+            "risk_level": "critical",
+            "impact": "Commands run as the web user.",
+            "poc": "POST ip=127.0.0.1;id",
+            "remediation": "Use a fixed command and validated address.",
+        },
+    }
+
+    assert _observed_claim_subject(state, claim) == ("POST", "ip")
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {"decision": "submit_claims", "claim_submissions": [claim]},
+    )
+
+    assert updated.claim_submissions[0]["method"] == "POST"
+    assert updated.claim_submissions[0]["parameter"] == "ip"
+    obligation = updated.obligations["obligation:hypothesis:hyp-cmdi"]
+    assert obligation["method"] == "POST"
+    assert obligation["parameter"] == "ip"
+    assert updated.hypotheses[0]["method"] == "POST"
+    assert updated.hypotheses[0]["parameter"] == "ip"
+
+
+def test_claim_subject_inference_does_not_rewrite_an_explicit_other_method() -> None:
+    target = "http://target.test/action"
+    state = _state(
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            }
+        ]
+    )
+    claim = {
+        "target": target,
+        "method": "DELETE",
+        "parameter": "resource",
+        "claim_class": "xss",
+        "report_fields": {"poc": "GET " + target},
+    }
+
+    assert _observed_claim_subject(state, claim) == ("", "")
+
+
+def test_claim_subject_inference_does_not_join_multiple_parameters() -> None:
+    target = "http://target.test/comment"
+    state = _state(
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": name,
+            }
+            for name in ("author", "message")
+        ]
+    )
+    claim = {
+        "target": target,
+        "method": "POST",
+        "parameter": "",
+        "claim_class": "xss",
+        "report_fields": {"poc": "POST " + target},
+    }
+
+    assert _observed_claim_subject(state, claim) == ("POST", "")
+
+
+def test_evidence_opportunity_can_materialize_a_judge_ready_claim() -> None:
+    target = "http://target.test/js"
+    state = _state(
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "summary": "browser marker executed",
+                "evidence_refs": ["ev-browser"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-browser",
+                "target": target,
+                "method": "POST",
+                "parameter": "phrase",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+            }
+        ]
+    )
+    claim = {
+        "obligation_id": "opportunity:evidence-opportunity-browser",
+        "target": target,
+        "claim_class": "xss",
+        "claim": "The phrase field executes in the target browser context.",
+        "evidence_refs": ["ev-browser"],
+        "report_fields": {
+            "title": "Client-side code execution",
+            "description": "The observed browser sink executed the submitted marker.",
+            "risk_level": "high",
+            "impact": "Target-origin script execution.",
+            "poc": "POST phrase=<marker assertion>",
+            "remediation": "Encode the value for its output context.",
+        },
+    }
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {"decision": "submit_claims", "claim_submissions": [claim]},
+    )
+
+    assert condition == "submit_claims"
+    submitted = updated.claim_submissions[0]
+    assert submitted["method"] == "POST"
+    assert submitted["parameter"] == "phrase"
+    assert submitted["source_opportunity_id"] == "evidence-opportunity-browser"
+    obligation = updated.obligations[submitted["obligation_id"]]
+    assert obligation["claim_class"] == "xss"
+    assert obligation["status"] in {"ready_for_claim", "testing"}
+    assert obligation["evidence_refs"] == ["ev-browser"]
+
+
+def test_evidence_opportunity_claim_rejects_unbound_evidence() -> None:
+    state = _state(
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-browser",
+                "target": "http://target.test/js",
+                "method": "POST",
+                "parameter": "phrase",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+            }
+        ]
+    )
+
+    with pytest.raises(ValueError, match="claim_evidence_opportunity_mismatch"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "opportunity:evidence-opportunity-browser",
+                        "target": "http://target.test/js",
+                        "claim_class": "xss",
+                        "claim": "The phrase field executes a marker.",
+                        "evidence_refs": ["ev-other"],
+                        "report_fields": {},
+                    }
+                ],
+            },
+        )
 
 
 def test_upload_claim_requires_acceptance_and_independent_readback() -> None:
@@ -6310,6 +6600,78 @@ def test_settlement_can_review_an_already_visited_surface_but_cannot_invent_inpu
         )
 
 
+def test_settlement_can_review_a_method_observed_in_a_parsed_form() -> None:
+    unit = {
+        "endpoint": "http://target.test/javascript",
+        "method": "POST",
+        "location": "body_form",
+        "name": "phrase",
+        "source_ref": "ev-form",
+        "tool_id": "curl_http_probe",
+    }
+    state = _state(
+        settlement_mode=True,
+        budget={"settlement_mode": True},
+        input_points=[unit],
+        visited_endpoints=[unit["endpoint"]],
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": unit["endpoint"],
+                    "method": "POST",
+                    "disposition": "not_applicable",
+                    "basis": ["form action and method were parsed from target HTML"],
+                    "evidence_refs": ["ev-form"],
+                    "reason": "The browser-only mechanism is outside the frozen proof segment.",
+                }
+            ],
+        },
+    )
+
+    assert updated.surface_review_records[0]["method"] == "POST"
+
+
+def test_settlement_still_rejects_a_method_without_target_observation() -> None:
+    state = _state(
+        settlement_mode=True,
+        budget={"settlement_mode": True},
+        input_points=[
+            {
+                "endpoint": "http://target.test/javascript",
+                "method": "POST",
+                "location": "body_form",
+                "name": "phrase",
+            }
+        ],
+        visited_endpoints=["http://target.test/javascript"],
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="settlement_surface_review_requires_prior_observation",
+    ):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "record_state",
+                "surface_review_records": [
+                    {
+                        "endpoint": "http://target.test/javascript",
+                        "method": "POST",
+                        "disposition": "not_applicable",
+                        "basis": ["unbound inventory row"],
+                        "reason": "No target observation supports this method.",
+                    }
+                ],
+            },
+        )
+
+
 def test_settlement_after_proof_budget_refuses_more_tools() -> None:
     state = _state(
         turn_index=36,
@@ -6443,7 +6805,7 @@ def test_unvisited_endpoint_at_the_proof_boundary_gets_a_breadth_tail() -> None:
     assert runner._effective_turn_limit(state) == 8
 
 
-def test_new_evidence_during_proof_tail_gets_a_progress_bounded_segment() -> None:
+def test_new_evidence_alone_does_not_extend_a_proof_tail() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
         execute_tools=lambda _calls, _state: (),
@@ -6481,18 +6843,11 @@ def test_new_evidence_during_proof_tail_gets_a_progress_bounded_segment() -> Non
     state.obligations["obligation:accepted"]["judged_turn_index"] = 10
     runner._enter_settlement_after_proof_budget(state)
 
-    assert state.budget["proof_tail_segments"] == 2
-    assert state.budget["proof_tail_end_turn"] == 20
-    assert state.budget.get("settlement_mode") is not True
-
-    state.turn_index = 21
-    runner._enter_settlement_after_proof_budget(state)
+    assert state.budget["proof_tail_segments"] == 1
     assert state.budget.get("settlement_mode") is True
-    assert state.budget["proof_budget_handoff_turn"] == 21
-    assert runner._effective_turn_limit(state) == 37
 
 
-def test_typed_evidence_during_proof_tail_also_gets_a_bounded_segment() -> None:
+def test_typed_evidence_alone_does_not_extend_a_proof_tail() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
         execute_tools=lambda _calls, _state: (),
@@ -6532,8 +6887,8 @@ def test_typed_evidence_during_proof_tail_also_gets_a_bounded_segment() -> None:
     )
     runner._enter_settlement_after_proof_budget(state)
 
-    assert state.budget["proof_tail_segments"] == 2
-    assert state.budget["proof_tail_reason"] == "accepted_evidence_during_proof_tail"
+    assert state.budget["proof_tail_segments"] == 1
+    assert state.budget.get("settlement_mode") is True
 
 
 def test_recent_evidence_shortly_before_the_boundary_still_gets_a_proof_tail() -> None:
@@ -6600,7 +6955,140 @@ def test_accepted_evidence_without_remaining_work_does_not_burn_a_proof_tail() -
     runner._enter_settlement_after_proof_budget(state)
 
     assert "proof_tail_segments" not in state.budget
+
+
+def test_proof_tail_requires_confirmed_progress_not_activity(monkeypatch) -> None:
+    import netsec_agent_framework.host_target_loop as host_loop
+
+    state = _state(
+        turn_index=12,
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "target": "http://target.test/item",
+                "turn_index": 5,
+            }
+        ],
+        obligations={
+            "obligation:open": {
+                "id": "obligation:open",
+                "status": "testing",
+            }
+        },
+        budget={
+            "max_turns": 6,
+            "proof_tail_used": True,
+            "proof_tail_turns": 6,
+            "proof_tail_end_turn": 12,
+            "proof_tail_segments": 1,
+            "proof_tail_baseline_evidence_turn": 5,
+            "proof_tail_baseline_debt_count": 10,
+            "proof_tail_baseline_blocking_debt_count": 5,
+            "proof_tail_baseline_accepted_count": 1,
+            "max_settlement_turns": 8,
+        },
+    )
+    monkeypatch.setattr(
+        host_loop,
+        "settlement_reading",
+        lambda _state: {
+            "debt_count": 4,
+            "blocking_debt_count": 5,
+            "accepted_finding_count": 1,
+        },
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=6,
+        max_settlement_turns=8,
+    )
+
+    runner._enter_settlement_after_proof_budget(state)
+
+    assert state.budget["proof_tail_segments"] == 1
     assert state.budget["settlement_mode"] is True
+
+
+def test_proof_tail_extends_after_a_confirmed_finding(monkeypatch) -> None:
+    import netsec_agent_framework.host_target_loop as host_loop
+
+    state = _state(
+        turn_index=12,
+        obligations={"obligation:open": {"id": "obligation:open", "status": "testing"}},
+        budget={
+            "max_turns": 6,
+            "proof_tail_used": True,
+            "proof_tail_turns": 6,
+            "proof_tail_end_turn": 12,
+            "proof_tail_segments": 1,
+            "proof_tail_baseline_blocking_debt_count": 5,
+            "proof_tail_baseline_accepted_count": 1,
+            "max_settlement_turns": 8,
+        },
+    )
+    monkeypatch.setattr(
+        host_loop,
+        "settlement_reading",
+        lambda _state: {
+            "debt_count": 4,
+            "blocking_debt_count": 5,
+            "accepted_finding_count": 2,
+        },
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=6,
+        max_settlement_turns=8,
+    )
+
+    runner._enter_settlement_after_proof_budget(state)
+
+    assert state.budget["proof_tail_segments"] == 2
+    assert state.budget.get("settlement_mode") is not True
+
+
+def test_proof_tail_extends_after_blocking_debt_really_drops(monkeypatch) -> None:
+    import netsec_agent_framework.host_target_loop as host_loop
+
+    state = _state(
+        turn_index=12,
+        obligations={"obligation:open": {"id": "obligation:open", "status": "testing"}},
+        budget={
+            "max_turns": 6,
+            "proof_tail_used": True,
+            "proof_tail_turns": 6,
+            "proof_tail_end_turn": 12,
+            "proof_tail_segments": 1,
+            "proof_tail_baseline_blocking_debt_count": 5,
+            "proof_tail_baseline_accepted_count": 1,
+            "max_settlement_turns": 8,
+        },
+    )
+    monkeypatch.setattr(
+        host_loop,
+        "settlement_reading",
+        lambda _state: {
+            "debt_count": 4,
+            "blocking_debt_count": 4,
+            "accepted_finding_count": 1,
+        },
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=6,
+        max_settlement_turns=8,
+    )
+
+    runner._enter_settlement_after_proof_budget(state)
+
+    assert state.budget["proof_tail_segments"] == 2
+    assert state.budget.get("settlement_mode") is not True
 
 
 def test_budget_handoff_converts_a_late_tool_decision_into_settlement() -> None:
@@ -9913,6 +10401,39 @@ def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
     assert result.state.budget["settlement_unresolved_obligation_ids"] == [
         "obligation:open"
     ]
+
+
+def test_terminalization_closes_the_source_hypothesis() -> None:
+    state = _state(
+        obligations={
+            "obligation:open": {
+                "id": "obligation:open",
+                "source_hypothesis_id": "hyp-open",
+                "claim_class": "xss",
+                "target": "http://target.test/xss",
+                "status": "testing",
+            }
+        },
+        hypotheses=[
+            {
+                "id": "hyp-open",
+                "claim": "The reflected value executes in the browser.",
+                "claim_class": "xss",
+                "target": "http://target.test/xss",
+                "status": "testing",
+            }
+        ],
+    )
+
+    terminalized = _terminalize_unresolved_obligations(
+        state,
+        reason="proof_budget_exhausted",
+    )
+
+    assert terminalized == ("obligation:open",)
+    assert state.obligations["obligation:open"]["status"] == "not_attempted"
+    assert state.hypotheses[0]["status"] == "not_attempted"
+    assert state.hypotheses[0]["matched_terminal_obligation_id"] == "obligation:open"
 
 
 def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited() -> None:
