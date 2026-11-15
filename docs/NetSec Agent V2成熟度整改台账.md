@@ -98,6 +98,31 @@ R103 仍暴露的问题：
 
 R103 使用新 reducer 离线回放：debt 34 → 33，blocking 18 → 17，evidence triage 9 → 8。减少项来自真实同源 cookie 观测合并；GET/POST、不同参数和真实 proof/mechanism 缺口全部保留。当前不会把该结果解释为“覆盖已经修好”。缓存指标现已按组件拆分：R103 Host Agent 实际为 90.65%，达到 Host 目标；41.25% 的 Evidence Judge 是独立判定上下文，不能与 Agent 主循环混为同一个退化信号。7 条 finding 的覆盖基线仍需新 run 验证，但不再以完整 run 代替合同回归。
 
+## R103 opportunity→claim bounded replay
+
+为避免再次用完整 run 当调试器，本轮只使用 R103 已保存状态、真实 settlement prompt、同一 DeepSeek 模型和 Evidence Judge，不执行目标工具：
+
+| 阶段 | 结果 |
+| --- | --- |
+| 初始 replay | 模型提出 3 条 claim，但 weak_session 和 info_disclosure 被 proof-lane 合同静默 deferred，仅 reflected XSS 进入 Judge |
+| proof-lane 修正后 | weak_session 的 cookie 属性证据、directory listing 的 readback 证据均可进入 Judge；resource-level opportunity 不再占用多个上下文槽位 |
+| 聚焦 stored/blind replay | 模型从 browser execution 与 control/payload differential 自主生成 stored XSS、blind SQLi claim，两条均 Judge accepted |
+| 全工作集 replay | 模型一次提交 reflected XSS、stored XSS、CSRF、blind SQLi、weak_session、directory listing 6 条 claim；6 条全部通过 runtime validation |
+| Judge 结果 | reflected XSS、blind SQLi、窄化后的 cookie finding、directory listing accepted；stored-XSS 字段过度绑定和 POST CSRF 被正确 refuted |
+| 确定性 finish replay | 应用上述 verdict 后 blocking debt 17 → 9、总 debt 22，但仍为 `safe_to_finish=false` |
+
+本轮由 replay 直接修正的通用合同：
+
+- opportunity 的 canonical 短 ID、唯一 alias、target/evidence 绑定和 claim materialization。
+- proof lane 只认可 claim 实际引用的 evidence，不再用同一 target 上未被 Judge 收到的 fact 补足。
+- 先 deferred/后通过的 sibling claim 不再污染 surface dedupe 基准。
+- `weak_session` 接受 `insecure_session_cookie` / `session_cookie_reading`；`info_disclosure` 接受 directory listing、setup exposure 和内容 readback。
+- opportunity 上下文带 bounded target-binding URLs 和脱敏结果摘要，使 bound differential 与 browser execution 在 settlement 时可自包含判断。
+- XSS 必须绑定实际观测字段；tokenless state change 不再自动等于 CSRF，只有验证了 SameSite/method 允许的跨站 ambient-session 请求才算 `csrf_state_change`。
+- Evidence Judge 输出上限从 8192 提升到 16384；CSRF reasoning 曾耗尽 8192 并在 correction 后仍无最终 JSON。
+
+仍有 9 条 blocking debt，主要是 javascript 的 GET/POST 机制、javascript 认证绕过 proof、setup triage、captcha CSRF、brute/auth、brute mutation 恢复和 xss_s sibling mechanism。它们不是本轮 claim 链失败，而是 R103 确实没有在预算内完成。当前可以用一次新 run 验证模型能否在新合同下于 proof 阶段提前处理这些工作，但不能把 bounded replay 或新的 claim 数量当作最终覆盖成功。
+
 ## 跨 run 回归对照
 
 | Run | Findings | Turns | Tool calls | Contract failures | Debt | Cache | Cost |

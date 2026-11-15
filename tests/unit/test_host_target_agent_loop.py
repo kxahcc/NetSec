@@ -84,6 +84,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     host_read_receipt_for,
     _is_transient_target_context_message,
 )
+from netsec_agent_framework.host_coverage_contract import proof_lane_contract  # noqa: E402
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler  # noqa: E402
 
 
@@ -2316,6 +2317,45 @@ def test_actionable_evidence_is_not_starved_by_old_informational_rows() -> None:
     ]
 
 
+def test_resource_level_opportunities_do_not_crowd_sibling_evidence() -> None:
+    root = "http://target.test/"
+    state = _state(
+        evidence_opportunities=[
+            {
+                "opportunity_id": f"weak-{index}",
+                "target": root,
+                "method": "GET",
+                "parameter": parameter,
+                "fact_kinds": ["insecure_session_cookie", "session_cookie_reading"],
+                "evidence_refs": [f"ev-weak-{index}"],
+                "suggested_claim_classes": ["weak_session"],
+                "turn_index": 10 + index,
+            }
+            for index, parameter in enumerate(("name", "phrase"), 1)
+        ]
+        + [
+            {
+                "opportunity_id": "blind-sqli",
+                "target": "http://target.test/blind",
+                "method": "GET",
+                "parameter": "id",
+                "fact_kinds": ["http_differential", "http_response"],
+                "evidence_refs": ["ev-blind"],
+                "suggested_claim_classes": [],
+                "turn_index": 20,
+            }
+        ]
+    )
+
+    rows = open_evidence_opportunities(state, limit=6)
+
+    assert len(rows) == 2
+    weak = next(row for row in rows if row["suggested_claim_classes"] == ["weak_session"])
+    assert weak["parameter"] == ""
+    assert weak["opportunity_ids"] == ["weak-1", "weak-2"]
+    assert {row["opportunity_id"] for row in rows} == {"weak-1", "blind-sqli"}
+
+
 def test_browser_assertion_without_injected_markup_is_not_xss_evidence() -> None:
     state = _state(obligations={})
     result = {
@@ -2600,7 +2640,9 @@ def test_evidence_opportunity_never_creates_a_platform_vulnerability_hypothesis(
     _record_evidence_opportunities(state, (result,))
 
     assert state.hypotheses == []
-    assert open_evidence_opportunities(state)[0]["evidence_refs"] == ["ev-xss"]
+    opportunity = open_evidence_opportunities(state)[0]
+    assert opportunity["evidence_refs"] == ["ev-xss"]
+    assert opportunity["evidence_preview"] == "browser command completed"
 
 
 def test_unclassified_http_differential_is_preserved_for_model_triage() -> None:
@@ -3357,7 +3399,7 @@ def test_evidence_opportunity_can_materialize_a_judge_ready_claim() -> None:
         ]
     )
     claim = {
-        "obligation_id": "opportunity:evidence-opportunity-browser",
+        "obligation_id": "opportunity:browser",
         "target": target,
         "claim_class": "xss",
         "claim": "The phrase field executes in the target browser context.",
@@ -3420,6 +3462,91 @@ def test_evidence_opportunity_claim_rejects_unbound_evidence() -> None:
                 ],
             },
         )
+
+
+def test_deferred_claim_does_not_poison_surface_dedupe_for_a_valid_sibling() -> None:
+    target = "http://target.test/xss_s"
+    state = _state(
+        evidence_facts=[
+            {
+                "kind": "http_differential",
+                "target": target,
+                "evidence_refs": ["ev-storage-diff"],
+            },
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "evidence_refs": ["ev-browser"],
+            },
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-storage-diff",
+                "target": target,
+                "method": "POST",
+                "parameter": "txtName",
+                "fact_kinds": ["http_differential"],
+                "evidence_refs": ["ev-storage-diff"],
+                "suggested_claim_classes": [],
+            },
+            {
+                "opportunity_id": "evidence-opportunity-browser",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+            },
+        ],
+    )
+    report_fields = {
+        "title": "Stored cross-site scripting",
+        "description": "Stored guestbook content executes in the target origin.",
+        "risk_level": "high",
+        "impact": "An authenticated viewer executes attacker-controlled JavaScript.",
+        "poc": "Open the stored guestbook page and observe the marker execute.",
+        "remediation": "Encode stored content for the HTML output context.",
+    }
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "opportunity:evidence-opportunity-storage-diff",
+                    "target": target,
+                    "method": "POST",
+                    "parameter": "txtName",
+                    "claim_class": "xss",
+                    "claim": "The guestbook stores an unencoded value.",
+                    "evidence_refs": ["ev-storage-diff"],
+                    "report_fields": report_fields,
+                },
+                {
+                    "obligation_id": "opportunity:evidence-opportunity-browser",
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "",
+                    "claim_class": "xss",
+                    "claim": "Stored guestbook content executes in the browser.",
+                    "evidence_refs": ["ev-browser"],
+                    "report_fields": report_fields,
+                },
+            ],
+        },
+    )
+
+    assert len(updated.claim_submissions) == 1
+    assert updated.claim_submissions[0]["evidence_refs"] == ["ev-browser"]
+    assert updated.claim_submissions[0]["source_opportunity_id"] == (
+        "evidence-opportunity-browser"
+    )
+    assert any(
+        row.get("kind") == "claim_deferred_for_missing_proof_lane"
+        for row in updated.memory
+    )
 
 
 def test_upload_claim_requires_acceptance_and_independent_readback() -> None:
@@ -5348,6 +5475,50 @@ def test_model_declared_unknown_evidence_contract_overrides_class_defaults() -> 
         evidence_refs=["ev-custom-effect"],
         contract={**contract, "required_evidence_kinds": ["different_effect"]},
     ).startswith("claim_evidence_contract_unsatisfied")
+
+
+def test_opportunity_facts_satisfy_evidence_contracts_after_fact_compaction() -> None:
+    weak_target = "http://target.test/"
+    docs_target = "http://target.test/docs"
+    state = _state(
+        obligations={},
+        evidence_facts=[],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "weak-session",
+                "target": weak_target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["insecure_session_cookie", "session_cookie_reading"],
+                "evidence_refs": ["ev-weak"],
+                "suggested_claim_classes": ["weak_session"],
+            },
+            {
+                "opportunity_id": "directory-listing",
+                "target": docs_target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["directory-listing", "http_response"],
+                "evidence_refs": ["ev-docs"],
+                "suggested_claim_classes": ["info_disclosure"],
+            },
+        ],
+    )
+
+    assert _missing_claim_lane_evidence(
+        state,
+        claim_class="weak_session",
+        target=weak_target,
+        evidence_refs=["ev-weak"],
+        contract=proof_lane_contract("weak_session"),
+    ) == ""
+    assert _missing_claim_lane_evidence(
+        state,
+        claim_class="info_disclosure",
+        target=docs_target,
+        evidence_refs=["ev-docs"],
+        contract=proof_lane_contract("info_disclosure"),
+    ) == ""
 
 
 def test_same_surface_class_evidence_can_close_an_equivalent_reviewed_unit() -> None:

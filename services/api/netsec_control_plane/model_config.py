@@ -1296,11 +1296,11 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
             "temperature": 0.0,
             # Reads the evidence dossier; 32k truncated the very refs it grades.
             "max_context_tokens": 65536,
-            # Reasoning-capable providers can spend the whole 2k completion
-            # budget before emitting final JSON (measured with GLM-5.3-flash:
-            # completion_tokens=2048 and empty content). Keep enough room for
-            # private reasoning plus the structured judgement contract.
-            "max_output_tokens": 8192,
+            # Reasoning-capable providers can spend the completion budget before
+            # emitting final JSON. R103 replay exhausted 8192 on a CSRF verdict
+            # and returned empty content twice. Keep separate room for private
+            # reasoning plus the complete structured judgement contract.
+            "max_output_tokens": 16384,
             "per_run_token_budget": 300000,
             # Measured across recorded runs: 4 claims, max 24 tool calls -- i.e.
             # the old 16 silently truncated a real judging pass (the judge walks

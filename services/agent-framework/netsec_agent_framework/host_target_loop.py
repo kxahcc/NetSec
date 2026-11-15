@@ -4692,6 +4692,9 @@ def _record_evidence_opportunities(
             and evidence_refs.intersection(_string_values(fact.get("evidence_refs")))
         ]
         fact_kinds = {str(fact.get("kind") or "") for fact in facts}
+        evidence_preview = redact_secrets(
+            tool_result_summary(result, limit=1_200)
+        )
         jobs: list[tuple[str, str, Mapping[str, Any]]] = []
         for kind in _EVIDENCE_OPPORTUNITY_HINTS:
             fact = next(
@@ -4819,6 +4822,7 @@ def _record_evidence_opportunities(
                 "fact_kinds": sorted(fact_kinds),
                 "evidence_refs": merged_refs[:8],
                 "observations": merged_observations,
+                "evidence_preview": evidence_preview,
                 "suggested_claim_classes": suggestions,
                 "turn_index": int(result.get("turn_index") or state.turn_index),
                 "policy": "triage only; the model owns hypothesis selection and the Judge owns verdicts",
@@ -4852,7 +4856,10 @@ def open_evidence_opportunities(
 ) -> list[dict[str, Any]]:
     """Strong evidence awaiting model attribution or explicit disposition."""
 
-    from .domain_ledger import evidence_opportunity_is_model_linked
+    from .domain_ledger import (
+        evidence_opportunity_is_model_linked,
+        is_resource_level_claim_class,
+    )
 
     used = _model_used_evidence_refs(state)
     rows = [
@@ -4865,6 +4872,69 @@ def open_evidence_opportunities(
             used_evidence_refs=used,
         )
     ]
+    merged: dict[tuple[str, ...] | str, dict[str, Any]] = {}
+    for row in rows:
+        suggested = {
+            canonical_class_name(item)
+            for item in _string_values(row.get("suggested_claim_classes"))
+            if canonical_class_name(item)
+        }
+        target = _canonical_endpoint(row.get("target"))
+        if target and suggested and all(
+            is_resource_level_claim_class(item) for item in suggested
+        ):
+            key: tuple[str, ...] | str = (
+                "resource",
+                target,
+                *sorted(suggested),
+            )
+        else:
+            key = str(row.get("opportunity_id") or id(row))
+        existing = merged.get(key)
+        if existing is None:
+            merged[key] = dict(row)
+            continue
+        existing["evidence_refs"] = sorted(
+            {
+                *_string_values(existing.get("evidence_refs")),
+                *_string_values(row.get("evidence_refs")),
+            }
+        )[:8]
+        existing["fact_kinds"] = sorted(
+            {
+                *_string_values(existing.get("fact_kinds")),
+                *_string_values(row.get("fact_kinds")),
+            }
+        )
+        existing["observations"] = list(
+            dict.fromkeys(
+                (
+                    *_string_values(existing.get("observations")),
+                    *_string_values(row.get("observations")),
+                )
+            )
+        )[:4]
+        existing["opportunity_ids"] = sorted(
+            {
+                *(
+                    existing.get("opportunity_ids")
+                    if isinstance(existing.get("opportunity_ids"), list)
+                    else (str(existing.get("opportunity_id") or ""),)
+                ),
+                *(row.get("opportunity_ids") or ()),
+                str(row.get("opportunity_id") or ""),
+            }
+            - {""}
+        )
+        existing["turn_index"] = max(
+            _non_negative_int(existing.get("turn_index")),
+            _non_negative_int(row.get("turn_index")),
+        )
+        if all(
+            is_resource_level_claim_class(item) for item in suggested
+        ):
+            existing["parameter"] = ""
+    rows = list(merged.values())
     rows.sort(key=_evidence_opportunity_priority)
     return rows if limit is None else rows[: max(0, limit)]
 
@@ -5074,6 +5144,9 @@ def _missing_claim_lane_evidence(
         return ""
     wanted_target = _canonical_endpoint(target)
     wanted_refs = set(_string_values(evidence_refs))
+    wanted_ref_aliases: set[str] = set()
+    for reference in wanted_refs:
+        wanted_ref_aliases.update(_evidence_reference_aliases(reference))
     matched_kinds: set[str] = set()
     matched_target_evidence = False
     for fact in state.evidence_facts:
@@ -5081,9 +5154,12 @@ def _missing_claim_lane_evidence(
             continue
         fact_target = _canonical_endpoint(fact.get("target"))
         fact_refs = set(_string_values(fact.get("evidence_refs")))
+        fact_ref_aliases: set[str] = set()
+        for reference in fact_refs:
+            fact_ref_aliases.update(_evidence_reference_aliases(reference))
         target_matched = (
-            (wanted_target and fact_target == wanted_target)
-            or bool(wanted_refs.intersection(fact_refs))
+            bool(wanted_ref_aliases.intersection(fact_ref_aliases))
+            or (not wanted_refs and wanted_target and fact_target == wanted_target)
         )
         if not target_matched:
             continue
@@ -5091,6 +5167,34 @@ def _missing_claim_lane_evidence(
         kind = str(fact.get("kind") or "")
         if kind in {*required_all, *required_any}:
             matched_kinds.add(kind)
+    # Evidence facts are intentionally bounded, while strong evidence
+    # opportunities are durable triage handles. A claim made after fact-tail
+    # compaction must still satisfy its proof lane from the opportunity's typed
+    # fact kinds, provided the cited evidence actually belongs to that
+    # opportunity.
+    for opportunity in state.evidence_opportunities:
+        if not isinstance(opportunity, Mapping):
+            continue
+        opportunity_refs = set(_string_values(opportunity.get("evidence_refs")))
+        opportunity_ref_aliases: set[str] = set()
+        for reference in opportunity_refs:
+            opportunity_ref_aliases.update(_evidence_reference_aliases(reference))
+        ref_matched = bool(
+            wanted_ref_aliases.intersection(opportunity_ref_aliases)
+        )
+        target_matched = bool(
+            not wanted_refs
+            and wanted_target
+            and _canonical_endpoint(opportunity.get("target")) == wanted_target
+        )
+        if not (ref_matched or target_matched):
+            continue
+        matched_target_evidence = True
+        matched_kinds.update(
+            str(kind)
+            for kind in _string_values(opportunity.get("fact_kinds"))
+            if kind in {*required_all, *required_any}
+        )
     if goal == "refute":
         if matched_target_evidence or wanted_refs:
             return ""
@@ -7886,11 +7990,20 @@ def _bind_claim_to_evidence_opportunity(
     if not reference.startswith(prefix):
         return False
     opportunity_id = reference[len(prefix) :].strip()
-    matches = [
+    exact_matches = [
         dict(row)
         for row in state.evidence_opportunities
         if isinstance(row, Mapping)
         and str(row.get("opportunity_id") or "").strip() == opportunity_id
+    ]
+    matches = exact_matches or [
+        dict(row)
+        for row in state.evidence_opportunities
+        if isinstance(row, Mapping)
+        and opportunity_id
+        and str(row.get("opportunity_id") or "").strip().endswith(
+            opportunity_id
+        )
     ]
     if len(matches) != 1:
         raise ValueError(
@@ -7898,6 +8011,9 @@ def _bind_claim_to_evidence_opportunity(
             f"{opportunity_id or '<empty>'}"
         )
     opportunity = matches[0]
+    resolved_opportunity_id = str(
+        opportunity.get("opportunity_id") or opportunity_id
+    ).strip()
     claim_refs = set(
         _string_values(claim.get("evidence_refs") or claim.get("evidence_ref"))
     )
@@ -7924,7 +8040,7 @@ def _bind_claim_to_evidence_opportunity(
         ).strip()
         if parameter:
             claim["parameter"] = parameter
-    claim["source_opportunity_id"] = opportunity_id
+    claim["source_opportunity_id"] = resolved_opportunity_id
     return True
 
 
@@ -12067,9 +12183,6 @@ def validate_agent_decision_turn(
                     }
                 )
                 continue
-            if semantic_identity is not None:
-                claims_by_semantic[semantic_identity] = obligation_id
-            claims_by_surface.append((obligation_id, dict(claim)))
             if (
                 str(obligation.get("status") or "")
                 in _JUDGE_ONLY_OBLIGATION_STATUSES
@@ -12223,6 +12336,9 @@ def validate_agent_decision_turn(
                         _non_negative_int(update.budget.get("source_usage_gap_count"))
                         + 1
                     )
+            if semantic_identity is not None:
+                claims_by_semantic[semantic_identity] = obligation_id
+            claims_by_surface.append((obligation_id, dict(claim)))
             deduped_claims.append(claim)
         if claim_binding_deferred_claims:
             has_nonclaim_state_progress = bool(

@@ -57,6 +57,7 @@ def test_transaction_and_differential_tools_emit_their_structural_evidence() -> 
             "change_verified": True,
             "post_change_readback_verified": True,
             "rollback_verified": True,
+            "cross_site_verified": True,
         },
         arguments={"change": {"url": "https://target.test/settings"}},
     )
@@ -68,6 +69,22 @@ def test_transaction_and_differential_tools_emit_their_structural_evidence() -> 
     }
     assert intruder[0]["kind"] == "http_differential"
     assert replay[0]["kind"] == "http_differential"
+
+
+def test_tokenless_state_change_is_not_csrf_without_cross_site_proof() -> None:
+    transaction = _facts(
+        "http_state_change_workflow",
+        {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "rollback_verified": True,
+        },
+        arguments={"change": {"url": "https://target.test/settings"}},
+    )
+
+    kinds = {row["kind"] for row in transaction}
+    assert "state_change_readback" in kinds
+    assert "csrf_state_change" not in kinds
 
 
 def test_cve_and_callback_tools_emit_cross_domain_resource_facts() -> None:

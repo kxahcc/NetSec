@@ -1073,8 +1073,8 @@ def test_new_proof_frontier_exposes_specialist_discovery_hints() -> None:
                     "wstg-inpv-02",
                 ],
             "evidence_shape": (
-                    "control/payload differential plus browser execution for "
-                    "client-side sinks"
+                    "browser execution at the exact observed client sink; "
+                    "the claimed field must be bound by the evidence"
             ),
             "generic_http_is_fallback_only": True,
         }
@@ -1534,6 +1534,70 @@ def test_one_million_token_window_batches_the_frontier_but_keeps_counts_complete
     assert len(prompt.context_message["content"]) < 12_500
 
 
+def test_hard_context_compaction_preserves_all_actionable_evidence_opportunities() -> None:
+    opportunities = [
+        {
+            "opportunity_id": "xss-browser",
+            "target": "http://target.test/xss",
+            "method": "GET",
+            "parameter": "q",
+            "fact_kinds": ["browser_execution"],
+            "evidence_refs": ["ev-xss"],
+            "suggested_claim_classes": ["xss"],
+        },
+        {
+            "opportunity_id": "post-diff",
+            "target": "http://target.test/comments",
+            "method": "POST",
+            "parameter": "message",
+            "fact_kinds": ["http_differential", "http_response"],
+            "evidence_refs": ["ev-post"],
+            "suggested_claim_classes": [],
+        },
+        {
+            "opportunity_id": "blind-diff",
+            "target": "http://target.test/blind",
+            "method": "GET",
+            "parameter": "id",
+            "fact_kinds": ["http_differential", "http_response"],
+            "evidence_refs": ["ev-blind"],
+            "suggested_claim_classes": [],
+        },
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            budget={"settlement_mode": True, "max_turns": 96},
+            evidence_opportunities=opportunities,
+            applicability_records=[
+                {
+                    "endpoint": f"http://target.test/items/{index}",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                    "classes": ["sqli"],
+                    "basis": ["ev-" + str(index)],
+                    "reason": "Observed input requires review.",
+                }
+                for index in range(40)
+            ],
+            target_state={
+                "observations": [
+                    {"summary": "x" * 800} for _ in range(20)
+                ]
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert [
+        row["opportunity_id"]
+        for row in context["evidence_opportunities"]
+    ] == ["xss-browser", "blind-diff", "post-diff"]
+    assert context["context_projection"]["omitted_lists"].get(
+        "evidence_opportunities", 0
+    ) == 0
+
+
 def test_dense_host_state_keeps_the_hard_context_cap_and_all_mechanism_classes() -> None:
     units = [
         {
@@ -1819,6 +1883,13 @@ def test_adapter_declared_durable_fact_survives_without_a_class_whitelist() -> N
 def test_evidence_opportunities_reach_the_decision_surface_compactly() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(
+            evidence_index={
+                "ev-diff": {
+                    "target_binding": {
+                        "url": "http://target.test/workflow?mode=control"
+                    }
+                }
+            },
             evidence_opportunities=[
                 {
                     "opportunity_id": "opp-1",
@@ -1839,6 +1910,9 @@ def test_evidence_opportunities_reach_the_decision_surface_compactly() -> None:
     opportunity = context["evidence_opportunities"][0]
     assert opportunity["opportunity_id"] == "opp-1"
     assert opportunity["evidence_refs"] == ["ev-diff"]
+    assert opportunity["evidence_urls"] == [
+        "http://target.test/workflow?mode=control"
+    ]
     assert opportunity["suggested_claim_classes"] == ["novel_workflow_confusion"]
     assert "raw_debug" not in opportunity
 

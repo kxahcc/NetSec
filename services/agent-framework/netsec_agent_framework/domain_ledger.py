@@ -365,9 +365,10 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
             )
             method = str(metadata.get("method") or "").strip().upper()
             parameter = str(metadata.get("parameter") or "").strip().casefold()
-            resource_level = bool(suggested_classes) and set(
-                suggested_classes
-            ).issubset(_RESOURCE_LEVEL_FINDING_CLASSES)
+            resource_level = bool(suggested_classes) and all(
+                is_resource_level_claim_class(item)
+                for item in suggested_classes
+            )
             surface_identity = (
                 ("resource",)
                 if resource_level
@@ -649,6 +650,12 @@ def _finding_parameter(claim_class: Any, parameter: Any) -> str:
     ):
         return ""
     return subject_key(normalized_parameter)
+
+
+def is_resource_level_claim_class(value: Any) -> bool:
+    """Whether a claim class is about the target resource, not one input."""
+
+    return canonical_class_name(value) in _RESOURCE_LEVEL_FINDING_CLASSES
 
 
 def _verdict_semantic_identity(

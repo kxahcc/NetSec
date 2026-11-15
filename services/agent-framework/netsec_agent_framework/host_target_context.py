@@ -64,7 +64,11 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "tool call: submit_claims, record_state, or finish. If native control calls are unavailable, "
     "return exactly one equivalent JSON object with no prose. Allowed decisions are only submit_claims, record_state, "
     "and finish; execute_tools and request_gate are invalid in this stage. Submit every "
-    "evidence-ready obligation to the independent Judge. A finding or objective claim must "
+    "evidence-ready obligation and every claim-ready opportunity whose visible target-bound "
+    "evidence supports a falsifiable claim. Do not leave such an opportunity untriaged merely "
+    "because another claim is already ready; a target-bound control/payload differential that isolates "
+    "one variable is direct evidence: author the narrowest falsifiable mechanism claim or a grounded "
+    "disposition instead of requiring a second unrelated signal. If the evidence is insufficient, keep it as explicit debt. A finding or objective claim must "
     "include target-bound evidence_refs and model-authored report_fields with title, "
     "risk_level, impact, poc and remediation; add description, cwe, cvss and repro when "
     "supported by the evidence. If skill or knowledge tools were used in this target session, "
@@ -1219,11 +1223,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "evidence_opportunities": _bounded_json_value(
             [
-                _compact_evidence_opportunity(row)
-                for row in open_evidence_opportunities(state, limit=6)
+                _compact_evidence_opportunity(row, state=state)
+                for row in open_evidence_opportunities(state, limit=8)
             ],
             max_string=180,
-            max_items=6,
+            max_items=8,
         ),
         "recent_results": [
             _bounded_json_value(
@@ -1518,6 +1522,7 @@ def _bounded_turn_context(
         breadth_floors = {
             "proof_frontier": 8,
             "unresolved_coverage_requirements": 6,
+            "evidence_opportunities": 8,
         }
         tighter = {
             key: min(value, max(keep, breadth_floors.get(key, keep)))
@@ -2468,9 +2473,25 @@ def _compact_source_usage(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _compact_evidence_opportunity(row: Mapping[str, Any]) -> dict[str, Any]:
+def _compact_evidence_opportunity(
+    row: Mapping[str, Any],
+    *,
+    state: HostTargetLoopState | None = None,
+) -> dict[str, Any]:
     """Keep the triage identity and effect, not raw opportunity bookkeeping."""
 
+    evidence_urls: list[str] = []
+    if state is not None:
+        for evidence_id in _string_values(row.get("evidence_refs"))[:3]:
+            record = state.evidence_index.get(evidence_id)
+            if not isinstance(record, Mapping):
+                continue
+            target_binding = record.get("target_binding")
+            if not isinstance(target_binding, Mapping):
+                continue
+            url = _bounded_text_value(target_binding.get("url"), 240)
+            if url and url not in evidence_urls:
+                evidence_urls.append(url)
     return {
         "opportunity_id": _bounded_text_value(row.get("opportunity_id"), 80),
         "target": _bounded_text_value(row.get("target"), 240),
@@ -2479,9 +2500,13 @@ def _compact_evidence_opportunity(row: Mapping[str, Any]) -> dict[str, Any]:
         "fact_kinds": _string_values(row.get("fact_kinds"))[:8],
         "evidence_refs": _string_values(row.get("evidence_refs"))[:4],
         "observations": _string_values(row.get("observations"))[:2],
+        "evidence_preview": _bounded_text_value(
+            row.get("evidence_preview"), 420
+        ),
         "suggested_claim_classes": _string_values(
             row.get("suggested_claim_classes")
         )[:3],
+        "evidence_urls": evidence_urls,
     }
 
 

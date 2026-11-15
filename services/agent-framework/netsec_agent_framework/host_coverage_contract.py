@@ -144,12 +144,12 @@ _LOW_VALUE_SEGMENTS = frozenset(
 
 _EVIDENCE_SHAPES = {
     "file_upload": "accepted write + independent readback/execution; cleanup is tracked as separate operational debt",
-    "xss": "control/payload differential plus browser execution for client-side sinks",
+    "xss": "browser execution at the exact observed client sink; the claimed field must be bound by the evidence",
     "path_traversal": "control selector versus traversal selector with file-content readback",
     "open_redirect": "control destination versus external destination response behavior",
-    "sqli": "control versus payload response difference and database-backed readback",
+    "sqli": "control/payload response difference with a target-bound truth/data signal, or database-backed readback",
     "command_injection": "control versus command payload with target-side stdout/effect",
-    "csrf": "tokenless state change, independent readback and verified restoration",
+    "csrf": "cross-site ambient-session state change allowed by cookie SameSite/method semantics, independent readback and verified restoration",
     "ssrf": "server-side fetch of an attacker-chosen destination with independent effect",
     "ssti": "template evaluation differential with target-side computed output",
     "access_control": "second-identity or unauthenticated access differential",
@@ -180,6 +180,28 @@ _ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
     ),
     "command_injection": ("command_output", "http_differential"),
     "path_traversal": ("file_readback", "http_differential"),
+    # A session cookie can be weak because its identifier is predictable or
+    # because the target exposes it to script/cleartext transport. The latter
+    # is directly observable and must not be forced through a login/fixation
+    # transition that adds no evidence.
+    "weak_session": (
+        "insecure_session_cookie",
+        "session_cookie_reading",
+        "credential_accepted",
+        "authenticated_session",
+        "session_fixation_signal",
+    ),
+    # A directory index or exposed setup/diagnostic page is already content
+    # disclosure. Requiring a second readback/differential for the same bytes
+    # made direct, target-bound evidence impossible to claim.
+    "info_disclosure": (
+        "directory-listing",
+        "directory_listing",
+        "setup-surface-exposure",
+        "content_readback",
+        "file_readback",
+        "http_differential",
+    ),
 }
 
 _CANDIDATE_TOOLS = {

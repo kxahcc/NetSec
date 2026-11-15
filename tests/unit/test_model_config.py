@@ -317,7 +317,7 @@ def test_evidence_judge_has_reasoning_output_headroom() -> None:
     from netsec_control_plane.model_config import default_role_profile
 
     profile = default_role_profile("evidence_judge")
-    assert profile.max_output_tokens >= 8192
+    assert profile.max_output_tokens >= 16_384
     assert profile.reasoning_effort == "low"
     assert default_role_profile("report_writer").reasoning_effort == "high"
     assert default_role_profile("report_writer").max_output_tokens >= 16384
@@ -362,7 +362,7 @@ def test_legacy_inherited_budget_snapshot_follows_current_default() -> None:
         environ={"ZHIPUAI_API_KEY": "secret"},
     )
 
-    assert inherited.max_output_tokens == 8192
+    assert inherited.max_output_tokens == 16_384
     assert custom.max_output_tokens == 2048
 
 def test_model_provider_tenant_override_is_isolated(tmp_path) -> None:

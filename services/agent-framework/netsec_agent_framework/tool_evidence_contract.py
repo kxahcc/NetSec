@@ -244,10 +244,16 @@ def normalize_tool_typed_evidence_facts(
                 resource_kind="state_object",
                 resource_id=_target(arguments.get("change", {}).get("url") if isinstance(arguments.get("change"), Mapping) else ""),
             )
-        if changed and readback and restored:
+        cross_site_verified = _bool_flag(
+            payload,
+            "cross_site_verified",
+            "csrf_verified",
+            "same_site_cross_request_verified",
+        )
+        if changed and readback and restored and cross_site_verified:
             add(
                 "csrf_state_change",
-                "A tokenless state transition completed, was read back, and was restored.",
+                "A cross-site state transition completed with the victim session, was read back, and was restored.",
                 resource_kind="state_object",
                 resource_id=_target(arguments.get("change", {}).get("url") if isinstance(arguments.get("change"), Mapping) else ""),
             )

@@ -170,7 +170,7 @@ def test_observed_script_and_csp_surfaces_infer_browser_xss_without_lfi_debt() -
     )
 
     assert _classes(rows) == {"xss"}
-    assert all(row["evidence_shape"].startswith("control/payload") for row in rows)
+    assert all(row["evidence_shape"].startswith("browser execution") for row in rows)
 
 
 def test_semantics_cover_identity_template_ssrf_and_session_channels() -> None:
@@ -233,6 +233,14 @@ def test_identity_and_session_lanes_name_their_effect_and_tools() -> None:
     assert "http_replay_workflow" in access["candidate_tools"]
     assert "accepted" in weak["evidence_shape"]
     assert "browser_verify" in weak["candidate_tools"]
+    assert "insecure_session_cookie" in weak["one_of_evidence_kinds"]
+
+
+def test_direct_disclosure_evidence_is_not_forced_through_a_differential() -> None:
+    disclosure = proof_lane_contract("info_disclosure")
+
+    assert "directory-listing" in disclosure["one_of_evidence_kinds"]
+    assert "setup-surface-exposure" in disclosure["one_of_evidence_kinds"]
 
 
 def test_command_injection_lane_names_registered_differential_tools() -> None:
@@ -241,6 +249,13 @@ def test_command_injection_lane_names_registered_differential_tools() -> None:
     assert command["candidate_tools"][0] == "http_intruder"
     assert "http_replay_workflow" in command["candidate_tools"]
     assert "curl_http_probe" in command["candidate_tools"]
+
+
+def test_boolean_sqli_differential_matches_the_declared_evidence_shape() -> None:
+    sqli = proof_lane_contract("sqli")
+
+    assert "http_differential" in sqli["one_of_evidence_kinds"]
+    assert "response difference" in sqli["evidence_shape"]
 
 
 def test_unknown_mechanism_can_declare_a_generic_effect_contract() -> None:
