@@ -1190,15 +1190,43 @@ class HostTargetLoopRunner:
         update.budget["model_contract_failures"] = failures
         update.budget["consecutive_model_contract_failures"] = consecutive
         update.budget["model_contract_failure_signature"] = signature
-        claim_repair_ids: list[str] = []
+        claim_repair_ids: list[str] = list(
+            dict.fromkeys(
+                str(item)
+                for item in update.budget.get("claim_repair_obligation_ids") or ()
+                if str(item)
+            )
+        ) if bool(update.budget.get("claim_repair_active")) else []
         if "claim_lane_evidence_missing:" in str(error):
             message = str(error)
-            claim_repair_ids = [
-                obligation_id
-                for obligation_id in update.obligations
-                if f":{obligation_id}:" in message
-                or message.endswith(f":{obligation_id}")
-            ]
+            error_claim_ids: list[str] = []
+            prefix = "claim_lane_evidence_missing:"
+            encoded = message.split(prefix, 1)[1] if prefix in message else ""
+            try:
+                payload = json.loads(encoded)
+            except (TypeError, ValueError):
+                payload = {}
+            if isinstance(payload, Mapping):
+                error_claim_ids = [
+                    str(row.get("obligation_id") or "")
+                    for row in payload.get("deferred_claims") or ()
+                    if isinstance(row, Mapping)
+                    and str(row.get("obligation_id") or "")
+                ]
+            claim_repair_ids = list(
+                dict.fromkeys(
+                    (
+                        *claim_repair_ids,
+                        *error_claim_ids,
+                        *[
+                            obligation_id
+                            for obligation_id in update.obligations
+                            if f":{obligation_id}:" in message
+                            or message.endswith(f":{obligation_id}")
+                        ],
+                    )
+                )
+            )
             if claim_repair_ids:
                 if bool(update.budget.get("settlement_mode")):
                     closed = _terminalize_unresolved_obligations(
@@ -1523,11 +1551,14 @@ class HostTargetLoopRunner:
             and not bool(update.budget.get("settlement_mode"))
             and open_proof_obligations
         )
-        claim_ready_obligations, claim_ready_opportunities = (
-            claim_ready_ids(update)
+        claim_ready_obligations, claim_ready_opportunities = claim_ready_ids(
+            update
         )
         submit_claims_needs_evidence = bool(
-            _is_missing_claim_contract_error(str(error))
+            (
+                _is_missing_claim_contract_error(str(error))
+                or _is_claim_binding_contract_error(str(error))
+            )
             and (claim_ready_obligations or claim_ready_opportunities)
         )
         if submit_claims_needs_evidence:
@@ -1582,6 +1613,9 @@ class HostTargetLoopRunner:
         correction = _contract_repair_correction(
             str(error),
             settlement_mode=bool(update.budget.get("settlement_mode")),
+            claim_submit_repair=bool(
+                update.budget.get("claim_submit_repair_active")
+            ),
         )
         if claim_repair_ids:
             correction = (
@@ -1907,18 +1941,21 @@ class HostTargetLoopRunner:
         completion = settlement_reading(update)
         update.terminal_status = "finished"
         update.loop_condition = ""
-        update.budget["completion_mode"] = (
-            "coverage_complete"
-            if completion["complete"]
-            else "deferred_low_value_coverage"
+        existing_disposition = str(
+            update.budget.get("coverage_disposition") or ""
         )
         if completion["complete"]:
-            existing_disposition = str(
-                update.budget.get("coverage_disposition") or ""
-            )
+            update.budget["completion_mode"] = "coverage_complete"
+        elif bool(update.budget.get("settlement_model_partial_finish")):
+            update.budget["completion_mode"] = "truthful_partial_finish"
+        elif bool(update.budget.get("settlement_contract_repair_partial_finish")):
+            update.budget["completion_mode"] = "contract_repair_partial_finish"
+        else:
+            update.budget["completion_mode"] = "deferred_low_value_coverage"
+        if completion["complete"]:
             if not existing_disposition or existing_disposition.startswith("partial_"):
                 update.budget["coverage_disposition"] = "complete"
-        else:
+        elif not existing_disposition.startswith("partial_"):
             update.budget["coverage_disposition"] = (
                 "partial_after_deferred_coverage"
             )
@@ -5506,10 +5543,28 @@ def _is_missing_claim_contract_error(error: str) -> bool:
     )
 
 
+def _is_claim_binding_contract_error(error: str) -> bool:
+    """Whether the model selected a claim action but missed its binding."""
+
+    text = str(error or "")
+    return any(
+        marker in text
+        for marker in (
+            "claim_requires_known_obligation:",
+            "claim_requires_known_evidence_opportunity:",
+            "claim_evidence_opportunity_mismatch:",
+            "claim_obligation_semantic_mismatch:",
+            "claim_report_fields_missing:",
+            "terminal_obligation_cannot_be_resubmitted",
+        )
+    )
+
+
 def _contract_repair_correction(
     error: str,
     *,
     settlement_mode: bool = False,
+    claim_submit_repair: bool = False,
 ) -> str:
     """Turn a fail-closed contract error into the next legal action."""
 
@@ -5535,6 +5590,23 @@ def _contract_repair_correction(
             "request_gate and record_state are frozen. Use only evidence and "
             "opportunity IDs already present in current_target_state; never "
             "invent a claim or coverage disposition."
+        )
+
+    if claim_submit_repair and error.startswith(
+        "claim_evidence_opportunity_mismatch:"
+    ):
+        return (
+            "Copy at least one exact evidence_refs value from the selected row in "
+            "claim_ready_opportunities. Use obligation_id=opportunity:<exact id>, "
+            "and copy that row's target, method and parameter. Do not substitute "
+            "another artifact or reconstruct an opportunity id."
+        )
+    if claim_submit_repair and _is_claim_binding_contract_error(error):
+        return (
+            "Use one exact ID from ready_obligation_ids or the obligation_id field "
+            "in claim_ready_opportunities. For an opportunity, copy its target, "
+            "method, parameter and at least one exact evidence_refs value. Preserve "
+            "all required report_fields; do not invent or alias an obligation id."
         )
 
     if error.startswith("obligation_status_requires_judge:"):
@@ -7880,9 +7952,13 @@ def _bind_claim_to_evidence_opportunity(
     )
     opportunity_refs = set(_string_values(opportunity.get("evidence_refs")))
     if not claim_refs.intersection(opportunity_refs):
+        expected_preview = ",".join(sorted(opportunity_refs)[:4])
+        submitted_preview = ",".join(sorted(claim_refs)[:4])
         raise ValueError(
             "claim_evidence_opportunity_mismatch:"
-            f"{opportunity_id}:claim_evidence_is_not_bound"
+            f"{opportunity_id}:claim_evidence_is_not_bound:"
+            f"expected={_bounded_text(expected_preview, limit=520)}:"
+            f"submitted={_bounded_text(submitted_preview, limit=520)}"
         )
     opportunity_target = _canonical_endpoint(opportunity.get("target"))
     claim_target = _canonical_endpoint(claim.get("target") or claim.get("url"))
@@ -12333,9 +12409,11 @@ def validate_agent_decision_turn(
         if not deduped_claims and contract_deferred_claims:
             raise ValueError(
                 "claim_lane_evidence_missing:"
-                + " ; ".join(
-                    f"{row['obligation_id']}:{row['reason']}"
-                    for row in contract_deferred_claims
+                + json.dumps(
+                    {"deferred_claims": contract_deferred_claims},
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
                 )
             )
         if not deduped_claims and cooldown_claim_ids:

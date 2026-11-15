@@ -252,6 +252,51 @@ def test_duplicate_tool_ratio_does_not_pass_without_tool_identity_coverage() -> 
     assert "不能作为通过结论" in checks["J07"]["diagnosis"]
 
 
+def test_successful_truthful_partial_host_is_consistently_reported() -> None:
+    state = scorecard.HostTargetLoopState(
+        engagement_id="eng-scorecard-partial",
+        host_run_id="host-scorecard-partial",
+        target="http://target.test/",
+        terminal_status="finished",
+        budget={
+            "settlement_model_partial_finish": True,
+            "coverage_disposition": "partial_after_model_finish",
+        },
+    )
+    report = {
+        "is_partial": True,
+        "sections": [
+            {
+                "section_id": "summary",
+                "items": [
+                    {
+                        "stage1_asm_completed": True,
+                        "stage2_host_started": True,
+                    }
+                ],
+            }
+        ],
+        "metrics": {
+            "workspace_completion_ready": False,
+            "workspace_completion_blocker_count": 3,
+        },
+    }
+
+    result = scorecard.evaluate_scorecard(
+        report,
+        host_runs=[{"run_id": "host-scorecard-partial", "status": "succeeded"}],
+        host_state=state.model_dump(mode="json"),
+        events=[],
+        runtime={"metrics": {"active_task_count": 0, "active_lease_count": 0}},
+        profile="generic",
+    )
+    checks = {row["id"]: row for row in result["checks"]}
+
+    assert checks["C06"]["status"] == "PASS"
+    assert checks["C06"]["actual"]["truthful_partial"] is True
+    assert checks["C06"]["actual"]["report_partial"] is True
+
+
 def test_tool_metric_reads_compact_request_argument_previews() -> None:
     events = [
         {

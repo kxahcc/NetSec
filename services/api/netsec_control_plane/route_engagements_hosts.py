@@ -64,6 +64,8 @@ from .app_models import (
 
 _PARTIAL_COVERAGE_DISPOSITIONS = frozenset(
     {
+        "partial_after_deferred_coverage",
+        "partial_after_model_finish",
         "partial_after_settlement_contract_repairs",
         "partial_after_settlement_budget",
         "partial_after_coverage_contract_repairs",
@@ -646,6 +648,14 @@ def register_engagement_host_routes(
         coverage_disposition = str(
             state.budget.get("coverage_disposition") or ""
         ).strip()
+        if bool(state.budget.get("settlement_model_partial_finish")):
+            # A model-authored partial finish may have passed through an older
+            # finish-node projection that labelled all residual debt as low
+            # value. Canonicalize it before lifecycle completion so the Host
+            # run, report and UI expose the same truthful blocking/deferred mix.
+            state.budget["coverage_disposition"] = "partial_after_model_finish"
+            state.budget["completion_mode"] = "truthful_partial_finish"
+            coverage_disposition = "partial_after_model_finish"
         if (
             loop_status == "finished"
             and coverage_disposition.startswith("partial_")
@@ -656,17 +666,32 @@ def register_engagement_host_routes(
                 f"{coverage_disposition!r}"
             )
         partial_coverage = coverage_disposition in _PARTIAL_COVERAGE_DISPOSITIONS
-        if loop_status == "finished" and partial_coverage:
+        settlement = settlement_reading(state)
+        truthful_partial_finish = bool(
+            partial_coverage
+            and (
+                state.budget.get("settlement_model_partial_finish")
+                or state.budget.get("settlement_contract_repair_partial_finish")
+                or (
+                    coverage_disposition == "partial_after_deferred_coverage"
+                    and settlement["safe_to_finish"]
+                )
+            )
+        )
+        if loop_status == "finished" and partial_coverage and not truthful_partial_finish:
             raise ContractViolation(
                 "Host target loop cannot finish with a partial coverage disposition; "
                 "report budget_exhausted instead"
             )
-        settlement = settlement_reading(state)
-        if loop_status == "finished" and settlement["open_obligation_ids"]:
+        if (
+            loop_status == "finished"
+            and settlement["open_obligation_ids"]
+            and not bool(state.budget.get("settlement_model_partial_finish"))
+        ):
             raise ContractViolation("Host target loop has open required obligations")
         if (
             loop_status == "finished"
-            and not partial_coverage
+            and not truthful_partial_finish
             and not settlement["complete"]
         ):
             raise ContractViolation(
@@ -705,6 +730,11 @@ def register_engagement_host_routes(
                     or loop_status
                 ),
                 "coverage_disposition": coverage_disposition,
+                "partial_coverage": partial_coverage,
+                "truthful_partial_finish": truthful_partial_finish,
+                "completion_mode": str(
+                    state.budget.get("completion_mode") or ""
+                ),
             },
             outcome=outcome,
         )

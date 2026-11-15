@@ -169,6 +169,45 @@ R104 仍不合格的地方：
 
 本地全量单元回归：`4190 passed, 4 skipped`。Kali 同一 `.venv` 的 Host/领域账本/调度/报告聚合回归：`661 passed`。控制面已显式重启，API `ok`、worker `running`、active Host/run/lane 均为 0、`has_ready=false`；本轮未启动新完整 run。
 
+## R105–R107 端到端验收
+
+R105 在 clean run 第 42 回合暴露新的 context contract：claim-ready opportunity ID 仍可见，但 exact `evidence_refs` 详情在 16K workboard 压缩时被丢弃，模型只能猜绑定；同时同一输入的 classified/unclassified opportunity 被当成两个 triage 单元。修复后：
+
+- `claim_ready_opportunities` 成为压缩时不可丢的最小合同，包含 exact `obligation_id`、target、method、parameter、class hints 和 evidence refs。
+- 同一 target/method/parameter 的 evidence opportunity 统一为一个 triage 单元，class 提示合并但不丢证据。
+- 空 claim、evidence 绑定错误和未知 claim id 进入单回合、只暴露精确 `submit_claims` schema 的修复。
+
+R106 在 resume 诊断中验证了单 claim 失败隔离：active claim repair 遇到后续空 claim 时，不再把整个 Host session 判成 contract failure，而是只把该 claim 放入 cooldown，其他目标工作继续，最终从 3 条 accepted 增长到 12 条。
+
+R107 是新的 clean run，也是第一条真正走到正常终态的完整验收：
+
+- Engagement：`eng_r107_dvwa_20261116`
+- Host run：`host_asset_url_798054e338c75cb22395_handoff_0bbcfc3a7bd5ae14`
+- 终态：Host run `succeeded`；target loop `finished`；报告 `is_partial=true`
+- 回合/模型调用：117 turns / 134 Host calls；另有 Judge 调用独立统计
+- Host usage：10,257,454 prompt，8,809,088 cached，1,448,366 uncached，314,982 completion；cache 85.88%；Host cost `$0.432674`
+- Canonical findings：12 unique confirmed，无重复 finding、无 surface 误分类，evidence-bound ratio 100%
+- Verdict：12 accepted、2 refuted；最终 1 testing、1 not_attempted，全部 open obligation 已 terminalize
+- Coverage debt：31；blocking 14、deferred 17
+- 外置 DVWA oracle：core recall 83.3%，extended recall 16.7%
+- Agent scorecard：`FAIL`，score 0.6979
+
+R107 已覆盖 SQLi、blind SQLi、命令注入、LFI、上传、reflected/stored/DOM/CSP XSS、默认认证、Brute Force 认证边界、weak session 和 upload directory listing。仍缺 setup exposure 的窄化 claim、CSRF 终态、source-viewer traversal 以及部分浏览器/JSONP 机制终态。
+
+这轮同时修复了三个派生层不一致：
+
+- succeeded Host run 不再必然掩盖 settlement blocking debt；truthful partial finish 使用 `partial_after_model_finish`，报告和 lifecycle event 都保留 partial 语义。
+- 报告 partial 判定现在读取 canonical settlement debt，不再出现 `is_partial=false` 但 blocking debt=14 的矛盾。
+- Host success + truthful partial 现在是验收脚本允许的显式状态；静默把 partial 当 success 仍然失败。
+
+尚未达标的主要维度：
+
+- E：知识库检索 9 次，但没有形成 claim citation；tool-search 发现的能力没有被实际使用。
+- H：4 个输入未审查、1 个同源端点未访问、9 个机制未终态；unique findings 12，低于 DVWA profile 21；confirmed classes 7，低于目标 8。
+- J：cache 85.9% 低于 90%；prompt median 69.5K 高于 48K；117 turns / 134 calls 远高于 40 / 45 目标；重复工具比例 10.7%。
+
+因此当前结论是：**runtime 主通路已经真正可正常结束，报告/生命周期真值也已收口；但自主覆盖面、上下文效率和工具/知识利用率仍未达到成熟系统标准。不会在这些指标未改善前继续用完整 run 作为主要调试手段。**
+
 ## 跨 run 回归对照
 
 | Run | Findings | Turns | Tool calls | Contract failures | Debt | Cache | Cost |

@@ -2375,9 +2375,9 @@ def test_identical_surface_opportunities_merge_across_tool_result_ids() -> None:
                 "target": "http://target.test/javascript",
                 "method": "GET",
                 "parameter": "phrase",
-                "fact_kinds": ["browser_execution", "html_execution_sink"],
+                "fact_kinds": ["http_differential", "http_response"],
                 "evidence_refs": ["ev-browser-b"],
-                "suggested_claim_classes": ["xss"],
+                "suggested_claim_classes": [],
                 "observations": ["same DOM sink"],
                 "turn_index": 9,
             },
@@ -3483,7 +3483,7 @@ def test_evidence_opportunity_claim_rejects_unbound_evidence() -> None:
         ]
     )
 
-    with pytest.raises(ValueError, match="claim_evidence_opportunity_mismatch"):
+    with pytest.raises(ValueError, match="claim_evidence_opportunity_mismatch") as exc:
         validate_agent_decision_turn(
             state,
             {
@@ -3500,6 +3500,45 @@ def test_evidence_opportunity_claim_rejects_unbound_evidence() -> None:
                 ],
             },
         )
+    assert "expected=ev-browser" in str(exc.value)
+    assert "submitted=ev-other" in str(exc.value)
+
+
+def test_claim_binding_error_becomes_a_targeted_submit_repair() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-browser",
+                "target": "http://target.test/js",
+                "method": "POST",
+                "parameter": "phrase",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "suggested_claim_classes": ["xss"],
+            }
+        ]
+    )
+
+    updated = runner._model_contract_repair_state(
+        state,
+        {},
+        ValueError(
+            "claim_evidence_opportunity_mismatch:"
+            "evidence-opportunity-browser:claim_evidence_is_not_bound:"
+            "expected=ev-browser:submitted=ev-other"
+        ),
+    )
+
+    assert updated.budget["contract_repair_without_tools"] is True
+    assert updated.budget["claim_submit_repair_active"] is True
+    assert updated.budget["claim_submit_repair_opportunity_ids"] == [
+        "evidence-opportunity-browser"
+    ]
 
 
 def test_deferred_claim_does_not_poison_surface_dedupe_for_a_valid_sibling() -> None:
@@ -6443,6 +6482,87 @@ def test_exhausted_claim_repair_defers_one_claim_without_killing_target_session(
     ]
     assert updated.budget["claim_repair_active"] is False
     assert updated.memory[-1]["kind"] == "claim_repair_deferred"
+
+
+def test_active_claim_repair_is_deferred_even_when_the_next_error_becomes_empty_claim() -> None:
+    obligation_id = "obligation:hyp-setup"
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            obligation_id: {
+                "id": obligation_id,
+                "claim_class": "info_disclosure",
+                "target": "http://target.test/setup.php",
+                "status": "ready_for_claim",
+                "ready_for_claim": True,
+            }
+        },
+        budget={
+            "consecutive_model_contract_failures": 3,
+            "claim_repair_active": True,
+            "claim_repair_obligation_ids": [obligation_id],
+            "claim_repair_tool_turns_remaining": 2,
+            "claim_repair_tool_calls_remaining": 8,
+        },
+    )
+
+    updated = runner._model_contract_repair_state(
+        state,
+        {},
+        ValueError(
+            "submit_claims_requires_non_empty_claim_submissions: emit at least one"
+        ),
+    )
+
+    assert updated.terminal_status == ""
+    assert updated.obligations[obligation_id]["status"] == "testing"
+    assert updated.budget["claim_repair_active"] is False
+    assert updated.budget["claim_repair_deferred_obligation_ids"] == [
+        obligation_id
+    ]
+    assert updated.memory[-1]["kind"] == "claim_repair_deferred"
+
+
+def test_structured_lane_gap_defers_a_claim_id_not_yet_materialized_in_state() -> None:
+    obligation_id = "obligation:hypothesis:claim_new_auth"
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={},
+        budget={"consecutive_model_contract_failures": 3},
+    )
+
+    updated = runner._model_contract_repair_state(
+        state,
+        {},
+        ValueError(
+            "claim_lane_evidence_missing:"
+            + json.dumps(
+                {
+                    "deferred_claims": [
+                        {
+                            "obligation_id": obligation_id,
+                            "reason": "authenticated_session_required",
+                        }
+                    ]
+                },
+                separators=(",", ":"),
+            )
+        ),
+    )
+
+    assert updated.terminal_status == ""
+    assert updated.budget["claim_repair_active"] is False
+    assert updated.budget["claim_repair_deferred_obligation_ids"] == [
+        obligation_id
+    ]
 
 
 def test_deferred_claim_is_not_resubmitted_during_its_cooldown() -> None:
@@ -10185,7 +10305,10 @@ def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> 
     assert result.status == "finished"
     assert result.state.terminal_status == "finished"
     assert result.state.budget["coverage_disposition"] == (
-        "partial_after_deferred_coverage"
+        "partial_after_settlement_contract_repairs"
+    )
+    assert result.state.budget["completion_mode"] == (
+        "contract_repair_partial_finish"
     )
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.obligations["obligation:open"]["retry_open"] is False
@@ -10235,7 +10358,10 @@ def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
     assert result.state.budget["settlement_model_partial_finish"] is True
     assert result.state.budget["terminal_guard_finished_partial"] is True
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
-    assert result.state.budget["coverage_disposition"] == "partial_after_deferred_coverage"
+    assert result.state.budget["coverage_disposition"] == (
+        "partial_after_model_finish"
+    )
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
 
 
 def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> None:
@@ -10534,8 +10660,9 @@ def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
     assert result.state.terminal_status == "finished"
     assert result.state.budget["terminal_guard_finished_partial"] is True
     assert result.state.budget["coverage_disposition"] == (
-        "partial_after_deferred_coverage"
+        "partial_after_model_finish"
     )
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.obligations["obligation:open"]["retry_open"] is False
     assert result.state.budget["settlement_unresolved_obligation_ids"] == [
@@ -10611,8 +10738,9 @@ def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited
     assert result.state.terminal_status == "finished"
     assert result.state.budget["terminal_guard_finished_partial"] is True
     assert result.state.budget["coverage_disposition"] == (
-        "partial_after_deferred_coverage"
+        "partial_after_model_finish"
     )
+    assert result.state.budget["completion_mode"] == "truthful_partial_finish"
     guard_reading = result.state.budget["terminal_guard_settlement_reading"]
     assert guard_reading["unvisited_surface_endpoints"][0]["endpoint"] == (
         "http://target.test/admin/unvisited"

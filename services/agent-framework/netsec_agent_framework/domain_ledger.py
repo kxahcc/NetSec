@@ -826,7 +826,6 @@ def canonical_evidence_opportunities(state: Any) -> list[dict[str, Any]]:
                 target,
                 str(row.get("method") or "GET").strip().upper(),
                 str(row.get("parameter") or row.get("param") or "").strip(),
-                *sorted(suggested),
             )
         else:
             key = str(row.get("opportunity_id") or id(row))

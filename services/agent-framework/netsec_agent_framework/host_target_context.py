@@ -1326,6 +1326,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             if claim_ready_opportunity_ids
             else {}
         ),
+        **(
+            {
+                "claim_ready_opportunities": [
+                    _compact_claim_ready_opportunity(row)
+                    for row in claim_ready_opportunities[:8]
+                ]
+            }
+            if claim_ready_opportunities
+            else {}
+        ),
         "settlement_complete": bool(settlement.get("complete")),
         "settlement_safe_to_finish": bool(settlement.get("safe_to_finish")),
         "settlement_blocking_debt_count": int(
@@ -1394,6 +1404,7 @@ _TURN_CONTEXT_VALUE_STRING_LIMITS = {
     "judge_feedback": 280,
     "evidence_facts": 240,
     "evidence_opportunities": 180,
+    "claim_ready_opportunities": 240,
     "evidence_access": 240,
     "memory": 180,
     "loaded_skills": 360,
@@ -1460,6 +1471,7 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "evidence_access": 3,
     "evidence_facts": 4,
     "evidence_opportunities": 6,
+    "claim_ready_opportunities": 8,
     "recent_results": 2,
     "judge_feedback": 1,
     "subagents": 1,
@@ -1555,6 +1567,7 @@ def _bounded_turn_context(
             "proof_frontier": 8,
             "unresolved_coverage_requirements": 6,
             "evidence_opportunities": 8,
+            "claim_ready_opportunities": 8,
         }
         tighter = {
             key: min(value, max(keep, breadth_floors.get(key, keep)))
@@ -2539,6 +2552,26 @@ def _compact_evidence_opportunity(
             row.get("suggested_claim_classes")
         )[:3],
         "evidence_urls": evidence_urls,
+    }
+
+
+def _compact_claim_ready_opportunity(
+    row: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Keep the exact fields required to author a bound opportunity claim."""
+
+    opportunity_id = _bounded_text_value(row.get("opportunity_id"), 80)
+    return {
+        "obligation_id": f"opportunity:{opportunity_id}",
+        "opportunity_id": opportunity_id,
+        "target": _bounded_text_value(row.get("target"), 240),
+        "method": _bounded_text_value(row.get("method"), 12),
+        "parameter": _bounded_text_value(row.get("parameter"), 120),
+        "fact_kinds": _string_values(row.get("fact_kinds"))[:8],
+        "suggested_claim_classes": _string_values(
+            row.get("suggested_claim_classes")
+        )[:4],
+        "evidence_refs": _string_values(row.get("evidence_refs"))[:4],
     }
 
 

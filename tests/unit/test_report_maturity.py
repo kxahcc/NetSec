@@ -287,6 +287,42 @@ def test_failed_host_run_and_open_obligations_make_results_partial() -> None:
     assert "1 Host obligation(s) remain open" in partial["partial_reason"]
 
 
+def test_successful_host_run_with_settlement_blocking_debt_is_still_partial() -> None:
+    from netsec_control_plane.reporting import _report_partial_state
+
+    partial = _report_partial_state(
+        (
+            SimpleNamespace(
+                run_id="host-run-partial",
+                status="succeeded",
+                last_message="truthful partial finish",
+            ),
+        ),
+        (
+            {
+                "event_type": "host.agent_turn.completed",
+                "payload": {
+                    "terminal_status": "finished",
+                    "obligations": {
+                        "obligation:one": {
+                            "id": "obligation:one",
+                            "status": "accepted",
+                        }
+                    },
+                    "settlement": {
+                        "complete": False,
+                        "blocking_debt_count": 3,
+                        "deferrable_debt_count": 2,
+                    },
+                },
+            },
+        ),
+    )
+
+    assert partial["is_partial"] is True
+    assert "3 blocking, 2 deferred debt" in partial["partial_reason"]
+
+
 def test_failed_fork_ancestor_does_not_make_successful_result_partial() -> None:
     from netsec_control_plane.reporting import _report_partial_state
 

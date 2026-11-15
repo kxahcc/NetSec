@@ -844,25 +844,35 @@ def evaluate_scorecard(
         diagnosis="终态 run 后仍有租约",
     )
     completion_ready = bool(metrics.get("workspace_completion_ready"))
+    state_budget = _as_mapping(state.get("budget"))
+    truthful_partial = bool(
+        state_budget.get("settlement_model_partial_finish")
+        or state_budget.get("settlement_contract_repair_partial_finish")
+    )
+    report_partial = bool(report.get("is_partial"))
+    completion_consistent = bool(
+        host_status == "succeeded"
+        and (completion_ready or (truthful_partial and report_partial))
+    )
     add(
         "C06",
         "C",
-        "Host 成功终态与覆盖完成读数一致",
+        "Host 成功终态与覆盖完成/真实 partial 读数一致",
         {
             "host_status": host_status or "missing",
             "workspace_completion_ready": completion_ready,
             "workspace_completion_blocker_count": _as_int(
                 metrics.get("workspace_completion_blocker_count")
             ),
+            "truthful_partial": truthful_partial,
+            "report_partial": report_partial,
         },
-        {"host_status": "succeeded", "workspace_completion_ready": True},
-        "PASS"
-        if host_status != "succeeded" or completion_ready
-        else "FAIL",
+        {"host_status": "succeeded", "completion_consistent": True},
+        "PASS" if completion_consistent else "FAIL",
         True,
         ""
-        if host_status != "succeeded" or completion_ready
-        else "Host 被标记为成功，但工作台完成读数仍存在阻断项，属于部分完成被误报为成功",
+        if completion_consistent
+        else "Host 成功终态既未完成覆盖，也没有一致的 truthful partial 报告",
     )
     add(
         "D01",

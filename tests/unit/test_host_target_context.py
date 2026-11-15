@@ -1673,6 +1673,53 @@ def test_hard_context_compaction_preserves_all_actionable_evidence_opportunities
     ) == 0
 
 
+def test_claim_ready_contracts_survive_the_standard_context_compression() -> None:
+    opportunities = [
+        {
+            "opportunity_id": f"opportunity-{index}",
+            "target": f"http://target.test/items/{index}",
+            "method": "POST",
+            "parameter": "value",
+            "fact_kinds": ["http_differential", "http_response"],
+            "evidence_refs": [f"ev-{index}"],
+            "suggested_claim_classes": ["sqli"] if index == 0 else [],
+        }
+        for index in range(10)
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            budget={"max_turns": 96},
+            evidence_opportunities=opportunities,
+            applicability_records=[
+                {
+                    "endpoint": f"http://target.test/other/{index}",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                    "classes": ["sqli"],
+                    "basis": ["ev-" + str(index)],
+                    "reason": "Observed input requires review.",
+                }
+                for index in range(40)
+            ],
+            target_state={
+                "observations": [{"summary": "x" * 800} for _ in range(20)]
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert len(context["claim_ready_opportunities"]) == 8
+    first = context["claim_ready_opportunities"][0]
+    assert first["obligation_id"] == "opportunity:opportunity-0"
+    assert first["target"] == "http://target.test/items/0"
+    assert first["method"] == "POST"
+    assert first["parameter"] == "value"
+    assert first["evidence_refs"] == ["ev-0"]
+    assert first["suggested_claim_classes"] == ["sqli"]
+    assert len(prompt.context_message["content"]) <= 16_000
+
+
 def test_dense_host_state_keeps_the_hard_context_cap_and_all_mechanism_classes() -> None:
     units = [
         {

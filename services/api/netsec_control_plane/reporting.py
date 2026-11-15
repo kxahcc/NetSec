@@ -1497,6 +1497,7 @@ def build_engagement_report(
     # phase: recon". Select one canonical completion projection for the metrics
     # the UI consumes, and retain the legacy values under explicit names.
     canonical_completion = completion_advisory
+    host_completion_safe = False
     if host_runs:
         host_terminal_status = str(
             _host_coverage_readings.get("host_target_terminal_status") or ""
@@ -1504,9 +1505,12 @@ def build_engagement_report(
         host_settlement_complete = bool(
             _host_coverage_readings.get("host_settlement_complete")
         )
+        host_blocking_debt = int(
+            _host_coverage_readings.get("host_completion_blocking_debt_count") or 0
+        )
         host_completion_safe = bool(
             _host_coverage_readings.get("host_completion_safe_to_finish")
-        )
+        ) and host_blocking_debt == 0
         host_open_obligations = int(
             _host_coverage_readings.get("obligation_open_count") or 0
         )
@@ -1582,9 +1586,7 @@ def build_engagement_report(
         "host_completion_deferred_debt_count": int(
             _host_coverage_readings.get("host_completion_deferred_debt_count") or 0
         ),
-        "host_completion_safe_to_finish": bool(
-            _host_coverage_readings.get("host_completion_safe_to_finish")
-        ),
+        "host_completion_safe_to_finish": host_completion_safe,
         "host_settlement_debt_count": int(
             _host_coverage_readings.get("host_settlement_debt_count") or 0
         ),
@@ -4036,6 +4038,22 @@ def _report_partial_state(
     if open_obligations:
         reasons.append(
             f"{open_obligations} Host obligation(s) remain open"
+        )
+    settlement = (
+        _host_payload.get("settlement")
+        if isinstance(_host_payload.get("settlement"), Mapping)
+        else {}
+    )
+    if settlement and not bool(settlement.get("complete")):
+        blocking_debt = int(settlement.get("blocking_debt_count") or 0)
+        deferred_debt = int(settlement.get("deferrable_debt_count") or 0)
+        reasons.append(
+            "Host settlement remains incomplete"
+            + (
+                f": {blocking_debt} blocking, {deferred_debt} deferred debt"
+                if blocking_debt or deferred_debt
+                else ""
+            )
         )
     return {
         "is_partial": bool(reasons),

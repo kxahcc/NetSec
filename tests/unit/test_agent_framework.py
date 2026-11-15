@@ -4128,23 +4128,32 @@ def test_host_start_gate_activates_one_persistent_target_session(
     )
     assert rejected_partial_finish.status_code == 400
     assert "partial coverage disposition" in rejected_partial_finish.text
-    loop_state["budget"].pop("coverage_disposition", None)
-    loop_state["input_points"] = []
-    loop_state["discovered_endpoints"] = []
-    loop_state["surface_review_records"] = []
-    loop_state["applicability_records"] = []
-    loop_state["coverage_gaps"] = {}
+    loop_state["budget"].update(
+        {
+            "coverage_disposition": "partial_after_model_finish",
+            "completion_mode": "truthful_partial_finish",
+            "settlement_model_partial_finish": True,
+            "terminal_guard_finished_partial": True,
+        }
+    )
     completed = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/target-loop:complete",
         json={
             "status": "finished",
-            "reason": "terminal Host target session test",
+            "reason": "truthful partial Host target session test",
             "state": loop_state,
         },
     )
     assert completed.status_code == 200
     assert completed.json()["status"] == "succeeded"
     assert store.get_host_run(engagement_id, run_id).status is HostRunStatus.SUCCEEDED
+    completion_event = next(
+        event
+        for event in reversed(store.list_events(engagement_id))
+        if event.event_type == "host_run.completed"
+    )
+    assert completion_event.payload["partial_coverage"] is True
+    assert completion_event.payload["truthful_partial_finish"] is True
     assert any(
         event.event_type == "host_run.evidence_synced"
         for event in store.list_events(engagement_id)
