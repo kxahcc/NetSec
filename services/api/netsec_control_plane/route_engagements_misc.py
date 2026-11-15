@@ -610,7 +610,11 @@ def register_engagement_misc_routes(
                 engagement_id,
                 actor_id=request.actor_id,
                 regenerate=regenerate,
-                include_missions=request.include_mission_reports,
+                # Mission writers own their results/audit documents at the Host
+                # boundary. The project writer produces the cross-mission view;
+                # regenerating every mission here duplicated four model calls and
+                # held a synchronous maintenance request open for minutes.
+                include_missions=False,
             )
     @app.post("/engagements/{engagement_id}/report-writer:enqueue", response_model=dict)
     def enqueue_report_writer(

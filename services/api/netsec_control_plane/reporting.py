@@ -623,6 +623,13 @@ def _writer_coverage_readings(
                 snapshot_counts.get("coverage_complete")
             )
             for key in (
+                "completion_blocking_debt_count",
+                "completion_deferred_debt_count",
+                "completion_safe_to_finish",
+            ):
+                if key in snapshot_counts:
+                    readings[f"host_{key}"] = snapshot_counts[key]
+            for key in (
                 "surface_fact_count",
                 "mechanism_hypothesis_count",
                 "proof_attempt_count",
@@ -1497,12 +1504,15 @@ def build_engagement_report(
         host_settlement_complete = bool(
             _host_coverage_readings.get("host_settlement_complete")
         )
+        host_completion_safe = bool(
+            _host_coverage_readings.get("host_completion_safe_to_finish")
+        )
         host_open_obligations = int(
             _host_coverage_readings.get("obligation_open_count") or 0
         )
         host_ready = bool(
             host_terminal_status == "finished"
-            and host_settlement_complete
+            and (host_settlement_complete or host_completion_safe)
             and host_open_obligations == 0
         )
         host_phase = {
@@ -1565,6 +1575,15 @@ def build_engagement_report(
         ),
         "host_settlement_complete": bool(
             _host_coverage_readings.get("host_settlement_complete")
+        ),
+        "host_completion_blocking_debt_count": int(
+            _host_coverage_readings.get("host_completion_blocking_debt_count") or 0
+        ),
+        "host_completion_deferred_debt_count": int(
+            _host_coverage_readings.get("host_completion_deferred_debt_count") or 0
+        ),
+        "host_completion_safe_to_finish": bool(
+            _host_coverage_readings.get("host_completion_safe_to_finish")
         ),
         "host_settlement_debt_count": int(
             _host_coverage_readings.get("host_settlement_debt_count") or 0

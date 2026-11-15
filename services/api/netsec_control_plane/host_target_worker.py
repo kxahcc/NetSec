@@ -67,7 +67,12 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "submit_claims",
-            "description": "Submit one or more evidence-ready claims to the independent Judge. Use only in proof or settlement mode.",
+            "description": (
+                "Submit one or more evidence-ready claims to the independent Judge. "
+                "Call only when current_target_state.allowed_decisions contains "
+                "submit_claims and ready_obligation_ids is non-empty; never emit an "
+                "empty claim_submissions array."
+            ),
             "parameters": {
                 "type": "object",
                 "additionalProperties": False,
@@ -126,7 +131,11 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "record_state",
-            "description": "Persist bounded applicability or surface-review facts without testing new target surfaces.",
+            "description": (
+                "Persist bounded applicability or surface-review facts without "
+                "testing new target surfaces. Include at least one actual record; "
+                "counts or a prose summary alone are invalid."
+            ),
             "parameters": {
                 "type": "object",
                 "additionalProperties": False,
@@ -146,7 +155,11 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "finish",
-            "description": "Finish only after obligations are terminal and the remaining coverage frontier is resolved or explicitly represented as debt.",
+            "description": (
+                "Finish only when settlement_safe_to_finish is true. Blocking debt "
+                "must be resolved; completion-policy deferrable debt may remain and "
+                "must be preserved truthfully in the partial report."
+            ),
             "parameters": {
                 "type": "object",
                 "additionalProperties": False,

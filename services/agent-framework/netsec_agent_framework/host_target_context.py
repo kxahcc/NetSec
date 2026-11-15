@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
@@ -829,9 +830,6 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         derived_coverage_requirements
     )
     unreviewed_units = unreviewed_applicability_units(state, ledger=domain_ledger)
-    unreviewed_count = len(
-        unreviewed_applicability_units(state, limit=None, ledger=domain_ledger)
-    )
     # The live frontier below is the only copy of unreviewed units,
     # unvisited endpoints and context-only controls the model needs.  Keeping
     # Stage-1's copies of those lists duplicated several thousand characters on
@@ -844,6 +842,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         for key in ("sources_available", "sources_used_in_this_run")
         if key in raw_guidance
     }
+    canonical_coverage = domain_ledger.coverage_summary()
     coverage_context["unreviewed_units_compact"] = [
         "|".join(
             (
@@ -889,19 +888,44 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["unresolved_mechanism_group_count"] = len(
         grouped_coverage_requirements
     )
-    unresolved_review_rows = unresolved_surface_reviews(
-        state, limit=None, ledger=domain_ledger
+    unresolved_review_rows = [
+        {
+            "debt_id": debt.debt_id,
+            "kind": debt.kind,
+            "target": debt.target,
+            "reason": debt.reason,
+            "basis": str((debt.metadata or {}).get("basis") or "")
+            if isinstance(debt.metadata, Mapping)
+            else "",
+        }
+        for debt in domain_ledger.coverage_debt
+        if debt.kind == "surface_review"
+        and not (
+            isinstance(debt.metadata, Mapping)
+            and debt.metadata.get("basis") == "unreviewed_input"
+        )
+    ]
+    # Unreviewed inputs already have a compact executable projection in
+    # ``unreviewed_units_compact``. Repeating those debt rows here consumed the
+    # volatile context budget without adding an action the model could take.
+    coverage_context["unresolved_surface_reviews"] = unresolved_review_rows[
+        : min(8, limits["coverage"])
+    ]
+    coverage_context["unresolved_surface_review_count"] = int(
+        canonical_coverage["surface_review_debt_count"]
     )
-    coverage_context["unresolved_surface_reviews"] = unresolved_review_rows[:limits["coverage"]]
-    coverage_context["unresolved_surface_review_count"] = len(unresolved_review_rows)
     # Stage-1 guidance can predate the structural input classifier. Replace its
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as
     # unfinished vulnerability obligations.
-    coverage_context["unreviewed_unit_count"] = unreviewed_count
+    coverage_context["unreviewed_unit_count"] = int(
+        canonical_coverage["input_review_debt_count"]
+    )
     coverage_context["open_hypothesis_count"] = len(active_hypotheses)
     coverage_context["context_only_input_count"] = len(context_only_inputs)
-    coverage_context["unvisited_endpoint_count"] = unvisited_count
+    coverage_context["unvisited_endpoint_count"] = int(
+        canonical_coverage["endpoint_visit_debt_count"]
+    )
     coverage_context["unreviewed_visited_endpoint_count"] = len(unreviewed_visited)
     exploration = exploration_frontier(state)
     ready_obligation_ids = [
@@ -916,6 +940,30 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             )
         )
     ]
+    blocking_debt_counts = Counter(
+        str(row.get("kind") or "unknown")
+        for row in settlement.get("blocking_debts") or ()
+        if isinstance(row, Mapping)
+    )
+    finish_readiness = {
+        "safe_to_finish": bool(settlement.get("safe_to_finish")),
+        "blocking_debt_count": int(settlement.get("blocking_debt_count") or 0),
+        "deferred_debt_count": int(settlement.get("deferrable_debt_count") or 0),
+        "blocking_debt_kinds": dict(sorted(blocking_debt_counts.items())),
+        "blocking_targets": [
+            {
+                "kind": str(row.get("kind") or ""),
+                "target": str(row.get("target") or "")[:220],
+            }
+            for row in (settlement.get("blocking_debts") or ())[:4]
+            if isinstance(row, Mapping)
+        ],
+        "policy": (
+            "When safe_to_finish is true in the final proof window, finish "
+            "instead of opening an unrelated surface. Deferred debt remains "
+            "visible in the partial report; it is not false completion."
+        ),
+    }
     if bool(state.budget.get("settlement_mode")):
         allowed_decisions = ["record_state"]
         if ready_obligation_ids:
@@ -1226,6 +1274,15 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "settlement_deferrable_debt_count": int(
             settlement.get("deferrable_debt_count") or 0
+        ),
+        **(
+            {"finish_readiness": finish_readiness}
+            if (
+                bool(settlement.get("safe_to_finish"))
+                or bool(state.budget.get("settlement_mode"))
+                or bool(exploration.get("closure_window"))
+            )
+            else {}
         ),
         "decision_guidance": (
             "Choose only from allowed_decisions; submit_claims requires a ready obligation. "

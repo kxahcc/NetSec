@@ -58,6 +58,19 @@ def build_host_report_snapshot(
     # Name the published finding count exactly once.  Other layers may keep
     # compatibility aliases, but they all resolve to this same collection.
     counts["confirmed_finding_count"] = len(ledger.findings)
+    counts["completion_blocking_debt_count"] = int(
+        budget.get("completion_blocking_debt_count") or 0
+    )
+    counts["completion_deferred_debt_count"] = int(
+        budget.get("completion_deferred_debt_count")
+        or budget.get("finished_deferred_debt_count")
+        or 0
+    )
+    counts["completion_safe_to_finish"] = bool(
+        budget.get("terminal_guard_completion_safe")
+        or budget.get("finish_decision_completion_safe")
+        or str(state.terminal_status or "") == "finished"
+    )
     return HostReportSnapshot(
         engagement_id=ledger.engagement_id,
         mission_id=ledger.mission_id,
@@ -93,6 +106,8 @@ def build_host_report_snapshot(
                     "total_tokens_used",
                     "target_unreachable",
                     "exhausted_reason",
+                    "coverage_disposition",
+                    "completion_mode",
                 )
                 if key in budget
             },

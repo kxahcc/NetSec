@@ -1526,6 +1526,31 @@ def test_target_review_closes_only_when_the_coverage_frontier_is_clean() -> None
     assert review["resolved_by"] == "coverage_frontier_complete"
 
 
+def test_target_review_accepts_deferred_static_surface_debt() -> None:
+    endpoint = "http://target.test/docs/guide.pdf"
+    state = _state(
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_class": "target_review",
+                "claim_kind": "coverage",
+                "status": "pending",
+                "evidence_refs": ["ev-surface"],
+            }
+        },
+        discovered_endpoints=[{"endpoint": endpoint, "method": "GET"}],
+        visited_endpoints=[endpoint],
+        input_points=[],
+    )
+
+    _synchronize_coverage_guidance(state)
+
+    review = state.obligations["obligation:objective:target_review"]
+    assert review["status"] == "accepted"
+    assert review["deferred_debt_counts"]["surface_review"] == 1
+    assert "No blocking coverage" in review["reason"]
+
+
 def test_rephrased_hypothesis_reuses_an_accepted_semantic_obligation() -> None:
     accepted_id = "obligation:hypothesis:hyp-lfi-original"
     state = _state(
@@ -4387,7 +4412,8 @@ def test_finish_rejects_untried_model_classes_and_unreviewed_units() -> None:
     assert condition == ""
     rejection = json.loads(updated.transcript[-1]["content"])
     assert rejection["kind"] == "finish_rejected"
-    assert rejection["reason"] == "class_or_applicability_coverage_open"
+    assert rejection["reason"] == "completion_policy_blocking_debt"
+    assert rejection["blocking_debt_count"] > 0
     assert {
         row["class"] for row in rejection["remaining_coverage_requirements"]
     }.issuperset({"open_redirect", "ssrf"})
@@ -4413,7 +4439,11 @@ def test_finish_rejects_unvisited_endpoints_discovered_from_tool_bytes() -> None
     )
 
     rejection = json.loads(updated.transcript[-1]["content"])
-    assert rejection["reason"] == "class_or_applicability_coverage_open"
+    assert rejection["reason"] == "completion_policy_blocking_debt"
+    assert any(
+        row["kind"] == "endpoint_visit"
+        for row in rejection["blocking_debts"]
+    )
     assert rejection["unvisited_surface_endpoints"] == [
         {
             "endpoint": "http://target.test/vulnerabilities/sqli",
@@ -4454,7 +4484,11 @@ def test_finish_rejects_model_applicable_class_without_a_verdict() -> None:
     )
 
     rejection = json.loads(updated.transcript[-1]["content"])
-    assert rejection["reason"] == "class_or_applicability_coverage_open"
+    assert rejection["reason"] == "completion_policy_blocking_debt"
+    assert any(
+        row["kind"] == "mechanism"
+        for row in rejection["blocking_debts"]
+    )
     requirements = rejection["remaining_coverage_requirements"]
     assert len(requirements) == 1
     requirement = requirements[0]
@@ -7773,12 +7807,16 @@ def test_finish_is_blocked_while_required_obligations_are_open() -> None:
     state = _state()
 
     assert open_obligation_ids(state) == ("obligation:custom",)
-    try:
-        validate_agent_decision_turn(state, {"decision": "finish"})
-    except ValueError as exc:
-        assert "forbidden" in str(exc)
-    else:  # pragma: no cover - assertion guard
-        raise AssertionError("an open target obligation must block finish")
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {"decision": "finish"},
+    )
+
+    assert condition == ""
+    rejection = json.loads(updated.transcript[-1]["content"])
+    assert rejection["kind"] == "finish_rejected"
+    assert rejection["reason"] == "completion_policy_blocking_debt"
+    assert any(row["kind"] == "proof" for row in rejection["blocking_debts"])
 
 
 def test_model_cannot_mark_an_obligation_terminal_without_the_judge() -> None:
@@ -8519,6 +8557,7 @@ def test_needs_evidence_cannot_reopen_tools_after_settlement_started() -> None:
                     {"obligation_id": "obligation:custom", "evidence_refs": ["ev-2"]}
                 ],
             },
+            {"decision": "finish"},
             {"decision": "finish"},
         )
     )
@@ -9948,6 +9987,37 @@ def test_low_value_visited_page_debt_finishes_as_truthful_partial() -> None:
     assert result.budget["completion_deferred_debt_count"] > 0
     assert "exhausted_reason" not in result.budget
     assert "terminal_reason" not in result.budget
+
+
+def test_normal_finish_closes_with_deferred_static_coverage() -> None:
+    endpoint = "http://target.test/docs/guide.pdf"
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+    )
+
+    result = runner.run(
+        _state(
+            obligations={
+                "obligation:custom": {
+                    "id": "obligation:custom",
+                    "status": "accepted",
+                }
+            },
+            discovered_endpoints=[{"endpoint": endpoint, "method": "GET"}],
+            visited_endpoints=[endpoint],
+            input_points=[],
+            budget={"max_turns": 4},
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["completion_blocking_debt_count"] == 0
+    assert result.state.budget["completion_deferred_debt_count"] > 0
+    assert result.state.budget["completion_mode"] == "deferred_low_value_coverage"
 
 
 def test_high_value_unvisited_endpoint_still_blocks_normal_finish() -> None:

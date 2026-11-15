@@ -1900,6 +1900,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     for obligation_id, raw in obligations.items():
         if not isinstance(raw, Mapping):
             continue
+        claim_kind = str(raw.get("claim_kind") or raw.get("kind") or "").strip().lower()
+        claim_class = canonical_class_name(raw.get("claim_class") or raw.get("class"))
+        if claim_kind == "coverage" or claim_class == "target_review":
+            # Target review is a derived completion gate, not proof work. Counting
+            # its temporary testing state as proof debt made the gate depend on
+            # itself and prevented a clean frontier from closing.
+            continue
         duplicate_of = str(raw.get("duplicate_of") or "").strip()
         if duplicate_of and duplicate_of != obligation_id:
             canonical = obligations.get(duplicate_of)

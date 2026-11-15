@@ -26,6 +26,9 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     priority_typed_evidence_facts,
     validate_agent_decision_turn,
 )
+from netsec_agent_framework.domain_ledger import (  # noqa: E402
+    build_canonical_domain_ledger,
+)
 
 
 def _state(**updates) -> HostTargetLoopState:
@@ -206,6 +209,62 @@ def test_turn_workboard_is_bounded_and_points_to_full_state() -> None:
     assert context["context_projection"]["expand_via"].startswith("resource_read(")
     assert sum(context["context_projection"]["omitted_lists"].values()) > 0
     assert context["allowed_decisions"] == ["execute_tools", "submit_claims", "finish"]
+
+
+def test_coverage_context_uses_the_canonical_debt_counts() -> None:
+    static_endpoint = "http://target.test/docs/guide.pdf"
+    state = _state(
+        discovered_endpoints=[
+            {"endpoint": static_endpoint, "method": "GET"},
+            {"endpoint": "http://target.test/search", "method": "GET"},
+        ],
+        visited_endpoints=[static_endpoint],
+        input_points=[
+            {
+                "endpoint": "http://target.test/search",
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+            }
+        ],
+    )
+
+    coverage = _current_turn_context(state)["coverage_gaps"]
+    canonical = build_canonical_domain_ledger(state).coverage_summary()
+
+    assert coverage["unresolved_surface_review_count"] == (
+        canonical["surface_review_debt_count"]
+    )
+    assert coverage["unreviewed_unit_count"] == (
+        canonical["input_review_debt_count"]
+    )
+    assert coverage["unvisited_endpoint_count"] == (
+        canonical["endpoint_visit_debt_count"]
+    )
+
+
+def test_final_window_exposes_finish_readiness_with_deferred_debt() -> None:
+    endpoint = "http://target.test/docs/guide.pdf"
+    state = _state(
+        turn_index=95,
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        },
+        discovered_endpoints=[{"endpoint": endpoint, "method": "GET"}],
+        visited_endpoints=[endpoint],
+        input_points=[],
+        budget={"max_turns": 96},
+    )
+
+    context = _current_turn_context(state)
+
+    assert context["finish_readiness"]["safe_to_finish"] is True
+    assert context["finish_readiness"]["blocking_debt_count"] == 0
+    assert context["finish_readiness"]["deferred_debt_count"] > 0
+    assert "finish" in context["finish_readiness"]["policy"]
 
 
 def test_settlement_keeps_provider_prefix_byte_stable() -> None:

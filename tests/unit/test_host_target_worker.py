@@ -242,6 +242,17 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
         "claim_submissions"
     ]
     assert claims_schema["minItems"] == 1
+    assert "ready_obligation_ids is non-empty" in submit["function"]["description"]
+    record_state = next(
+        tool for tool in control_tools
+        if tool["function"]["name"] == "record_state"
+    )
+    assert "at least one actual record" in record_state["function"]["description"]
+    finish = next(
+        tool for tool in control_tools
+        if tool["function"]["name"] == "finish"
+    )
+    assert "settlement_safe_to_finish is true" in finish["function"]["description"]
     report_schema = claims_schema["items"]["properties"]["report_fields"]
     assert set(report_schema["required"]) == {
         "title",

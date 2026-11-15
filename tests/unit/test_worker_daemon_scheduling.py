@@ -529,6 +529,33 @@ def test_engagement_has_active_work_detects_live_futures():
         daemon._pool.shutdown(wait=True)
 
 
+def test_removed_engagement_futures_do_not_pin_scheduler_capacity():
+    from concurrent.futures import Future
+    from netsec_control_plane.agent_worker_daemon import (
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000")
+    )
+    lane = Future()
+    lane.set_running_or_notify_cancel()
+    run = Future()
+    run.set_running_or_notify_cancel()
+    daemon._engagement_futures["eng-deleted"] = {lane}
+    daemon._lane_future_submitted_at[id(lane)] = 1.0
+    daemon._run_futures[("eng-deleted", "run-deleted")] = run
+    daemon._run_future_submitted_at[("eng-deleted", "run-deleted")] = 1.0
+
+    removed = daemon._reap_orphan_worker_futures({"eng-live"})
+
+    assert removed == 2
+    assert "eng-deleted" not in daemon._engagement_futures
+    assert ("eng-deleted", "run-deleted") not in daemon._run_futures
+    assert daemon._in_flight_worker_count() == 0
+
+
 def test_claimable_run_agent_matches_host_run_scope() -> None:
     snap = _snapshot_with_tasks(
         _rt_task("run-agent", run_id="A", node="poc_strategy_selection"),

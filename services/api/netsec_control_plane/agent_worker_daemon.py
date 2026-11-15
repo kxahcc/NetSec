@@ -716,6 +716,18 @@ class AgentWorkerDaemon:
         engagements_payload = client.get_json("/engagements?daemon=1")
         engagements = engagements_payload.get("engagements") if isinstance(engagements_payload, dict) else []
         rows = [item for item in engagements if isinstance(item, dict)] if isinstance(engagements, list) else []
+        live_engagement_ids = {
+            str(item.get("engagement_id") or "").strip()
+            for item in rows
+            if str(item.get("engagement_id") or "").strip()
+        }
+        orphaned_workers = self._reap_orphan_worker_futures(live_engagement_ids)
+        if orphaned_workers:
+            print(
+                f"[daemon] reaped {orphaned_workers} orphan worker future(s) "
+                "for removed engagements",
+                flush=True,
+            )
         global_running_hosts = sum(
             int((item.get("metrics") or {}).get("running_host_run_count") or 0)
             for item in rows
@@ -1424,6 +1436,34 @@ class AgentWorkerDaemon:
             )
             runs = sum(1 for future in self._run_futures.values() if not future.done())
         return lanes + runs
+
+    def _reap_orphan_worker_futures(self, live_engagement_ids: set[str]) -> int:
+        """Release scheduler accounting for engagements removed from the board."""
+
+        removed = 0
+        with self._pool_lock:
+            for engagement_id in tuple(self._engagement_futures):
+                if engagement_id in live_engagement_ids:
+                    continue
+                futures = self._engagement_futures.pop(engagement_id, set())
+                for future in futures:
+                    self._lane_future_submitted_at.pop(id(future), None)
+                    try:
+                        future.cancel()
+                    except Exception:  # noqa: BLE001 - best-effort cancellation
+                        pass
+                    removed += 1
+            for key, future in list(self._run_futures.items()):
+                if key[0] in live_engagement_ids:
+                    continue
+                self._run_futures.pop(key, None)
+                self._run_future_submitted_at.pop(key, None)
+                try:
+                    future.cancel()
+                except Exception:  # noqa: BLE001 - best-effort cancellation
+                    pass
+                removed += 1
+        return removed
 
     def _engagement_has_in_flight_worker(self, engagement_id: str) -> bool:
         """Whether this engagement currently owns a live worker future."""

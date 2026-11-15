@@ -8602,7 +8602,15 @@ def _enforce_finished_state_consistency(
     if state.terminal_status != "finished":
         return state
     settlement = settlement_reading(state)
-    if settlement["complete"]:
+    if settlement["safe_to_finish"]:
+        if int(settlement["deferrable_debt_count"] or 0) > 0:
+            state.budget["finished_deferred_debt_count"] = int(
+                settlement["deferrable_debt_count"]
+            )
+            state.budget["finished_deferred_debt"] = list(
+                settlement["deferrable_debts"]
+            )[:64]
+        state.budget["terminal_guard_completion_safe"] = True
         return state
     open_ids = settlement["open_obligation_ids"]
     update = state.model_copy(deep=True)
@@ -9882,7 +9890,113 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         "unresolved_coverage_requirements": derived_requirements[:64],
         "unresolved_coverage_requirement_count": len(derived_requirements),
     }
+    from .domain_ledger import build_canonical_domain_ledger
+
+    canonical_ledger = build_canonical_domain_ledger(state)
+    canonical_summary = canonical_ledger.coverage_summary()
+    canonical_surface_debts = [
+        debt
+        for debt in canonical_ledger.coverage_debt
+        if debt.kind == "surface_review"
+    ]
+    canonical_input_debts = [
+        debt
+        for debt in canonical_surface_debts
+        if isinstance(debt.metadata, Mapping)
+        and debt.metadata.get("basis") == "unreviewed_input"
+    ]
+    canonical_endpoint_debts = [
+        debt
+        for debt in canonical_ledger.coverage_debt
+        if debt.kind == "endpoint_visit"
+    ]
+    state.coverage_gaps = {
+        **state.coverage_gaps,
+        "canonical_coverage": canonical_summary,
+        "coverage_debt_by_kind": canonical_summary["coverage_debt_by_kind"],
+        "canonical_surface_review_debt_count": len(canonical_surface_debts),
+        "unresolved_surface_review_count": len(canonical_surface_debts),
+        "unresolved_surface_reviews": [
+            debt.model_dump(mode="json") for debt in canonical_surface_debts[:40]
+        ],
+        "unreviewed_unit_count": len(canonical_input_debts),
+        "unreviewed_units": [
+            dict(debt.metadata.get("unit") or {})
+            for debt in canonical_input_debts[:40]
+            if isinstance(debt.metadata, Mapping)
+        ],
+        "unvisited_endpoint_count": len(canonical_endpoint_debts),
+        "unvisited_endpoints": [
+            {
+                "endpoint": debt.target,
+                "method": str((debt.metadata or {}).get("method") or "GET")
+                if isinstance(debt.metadata, Mapping)
+                else "GET",
+            }
+            for debt in canonical_endpoint_debts[:64]
+        ],
+    }
     _synchronize_target_review_obligation(state)
+
+
+def _completion_debt_partition(
+    state: HostTargetLoopState,
+    coverage_debts: Iterable[Any],
+) -> tuple[list[Any], list[Any]]:
+    """Apply the completion policy once to canonical coverage debt.
+
+    The returned lists are the only blocking/deferrable split used by target
+    review, finish and terminal consistency checks. Keeping a second ad-hoc
+    interpretation in any one of those paths caused deferred static surfaces to
+    block forever after they had been intentionally deferred during proof.
+    """
+
+    policy = state.completion_policy
+    blocking_kinds = set(policy.blocking_debt_kinds)
+    peer_endpoints = tuple(
+        _canonical_endpoint(row.get("endpoint"))
+        for row in state.discovered_endpoints
+        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+    )
+    blocking: list[Any] = []
+    deferrable: list[Any] = []
+    for debt in coverage_debts:
+        metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
+        basis = str(metadata.get("basis") or "").strip().lower()
+        deferred = False
+        if policy.mode == "coverage_complete":
+            deferred = False
+        elif debt.kind not in blocking_kinds:
+            deferred = True
+        elif (
+            policy.defer_visited_static_surfaces
+            and debt.kind == "surface_review"
+            and basis == "visited_without_surface_review"
+        ):
+            deferred = True
+        elif debt.kind == "endpoint_visit":
+            priority, _reasons = surface_frontier_priority(
+                debt.target,
+                method=str(metadata.get("method") or "GET"),
+                peer_endpoints=peer_endpoints,
+                source_ref=str(metadata.get("source_ref") or ""),
+            )
+            deferred = priority < policy.deferred_endpoint_priority_floor
+        (deferrable if deferred else blocking).append(debt)
+    return blocking, deferrable
+
+
+def _compact_coverage_debt(debt: Any) -> dict[str, Any]:
+    return {
+        "debt_id": str(debt.debt_id or ""),
+        "kind": str(debt.kind or ""),
+        "target": str(debt.target or ""),
+        "mechanism_class": str(debt.mechanism_class or ""),
+        "reason": str(debt.reason or ""),
+        "basis": str((debt.metadata or {}).get("basis") or "")
+        if isinstance(debt.metadata, Mapping)
+        else "",
+    }
 
 
 def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
@@ -9900,18 +10014,34 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
     candidate_state = state.model_copy(deep=True)
     candidate_state.obligations.pop(review_id, None)
     ledger = build_canonical_domain_ledger(candidate_state)
+    blocking, deferrable = _completion_debt_partition(
+        candidate_state,
+        ledger.coverage_debt,
+    )
     debt_counts: dict[str, int] = {}
-    for debt in ledger.coverage_debt:
+    for debt in blocking:
         debt_counts[debt.kind] = debt_counts.get(debt.kind, 0) + 1
-    complete = not ledger.coverage_debt
+    deferred_counts: dict[str, int] = {}
+    for debt in deferrable:
+        deferred_counts[debt.kind] = deferred_counts.get(debt.kind, 0) + 1
+    complete = not blocking
     updated = dict(review)
     if complete:
         updated.update(
             {
                 "status": "accepted",
                 "decided_by": "coverage_gate",
-                "reason": "Every discovered surface and relevant mechanism has a terminal disposition.",
+                "reason": (
+                    "No blocking coverage or proof debt remains."
+                    + (
+                        " Deferred low-value debt: "
+                        + json.dumps(deferred_counts, sort_keys=True)
+                        if deferred_counts
+                        else ""
+                    )
+                ),
                 "resolved_by": "coverage_frontier_complete",
+                "deferred_debt_counts": deferred_counts,
             }
         )
     else:
@@ -9920,6 +10050,7 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
                 "status": "testing",
                 "decided_by": "coverage_gate",
                 "reason": "Coverage remains open: " + json.dumps(debt_counts, sort_keys=True),
+                "deferred_debt_counts": deferred_counts,
             }
         )
         updated.pop("resolved_by", None)
@@ -10132,47 +10263,13 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "total": len(domain_ledger.coverage_debt),
     }
     debt_count = len(domain_ledger.coverage_debt)
-    peer_endpoints = tuple(
-        _canonical_endpoint(row.get("endpoint"))
-        for row in canonical_state.discovered_endpoints
-        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
-    )
     policy = canonical_state.completion_policy
-    blocking_debts: list[dict[str, Any]] = []
-    deferrable_debts: list[dict[str, Any]] = []
-    blocking_debt_kinds = set(policy.blocking_debt_kinds)
-    for debt in domain_ledger.coverage_debt:
-        metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
-        basis = str(metadata.get("basis") or "").strip().lower()
-        deferrable = False
-        if policy.mode == "coverage_complete":
-            deferrable = False
-        elif debt.kind not in blocking_debt_kinds:
-            deferrable = True
-        elif (
-            policy.defer_visited_static_surfaces
-            and debt.kind == "surface_review"
-            and basis == "visited_without_surface_review"
-        ):
-            # A fetched page is already observed. Requiring model-authored
-            # disposition for every static page creates unbounded bookkeeping.
-            deferrable = True
-        elif debt.kind == "endpoint_visit":
-            priority, _reasons = surface_frontier_priority(
-                debt.target,
-                method=str(metadata.get("method") or "GET"),
-                peer_endpoints=peer_endpoints,
-                source_ref=str(metadata.get("source_ref") or ""),
-            )
-            deferrable = priority < policy.deferred_endpoint_priority_floor
-        compact_debt = {
-            "debt_id": debt.debt_id,
-            "kind": debt.kind,
-            "target": debt.target,
-            "mechanism_class": debt.mechanism_class,
-            "reason": debt.reason,
-        }
-        (deferrable_debts if deferrable else blocking_debts).append(compact_debt)
+    blocking_rows, deferrable_rows = _completion_debt_partition(
+        canonical_state,
+        domain_ledger.coverage_debt,
+    )
+    blocking_debts = [_compact_coverage_debt(debt) for debt in blocking_rows]
+    deferrable_debts = [_compact_coverage_debt(debt) for debt in deferrable_rows]
     safe_to_finish = not blocking_debts and (
         policy.allow_partial_completion or debt_count == 0
     )
@@ -12004,86 +12101,60 @@ def validate_agent_decision_turn(
         update.claim_submissions = deduped_claims
     elif decision == "finish":
         settlement = settlement_reading(update)
-        if settlement["open_obligation_ids"]:
-            raise ValueError(
-                "finish is forbidden while required obligations remain open"
-            )
-        uncovered_inputs = settlement["uncovered_candidate_inputs"]
-        if uncovered_inputs:
+        if not settlement["safe_to_finish"]:
             rejections = int(
                 update.budget.get("finish_coverage_rejections") or 0
             ) + 1
             update.budget["finish_coverage_rejections"] = rejections
             update.loop_condition = ""
+            blocking_debts = list(settlement["blocking_debts"])
             update.memory.append(
                 {
                     "kind": "coverage_requirement",
-                    "reason": "uncovered_candidate_inputs",
-                    "remaining": uncovered_inputs,
+                    "reason": "completion_policy_blocking_debt",
+                    "blocking_debts": blocking_debts[:32],
+                    "blocking_debt_count": len(blocking_debts),
                 }
             )
+            blocking_by_kind: dict[str, list[dict[str, Any]]] = {}
+            for row in blocking_debts:
+                blocking_by_kind.setdefault(str(row.get("kind") or ""), []).append(row)
             coverage_gap_message = {
                 "kind": "finish_rejected",
-                "reason": "uncovered_candidate_inputs",
+                "reason": "completion_policy_blocking_debt",
                 "attempt": rejections,
                 "instruction": (
-                    "Test each remaining input or use record_state with an "
-                    "evidence-backed not-applicable/deferred disposition before finishing."
+                    "Only completion_policy blocking debt prevents finish. Resolve the "
+                    "listed proof/mechanism/input/mutation/triage items with real evidence. "
+                    "Low-value visited surfaces already classified as deferrable must not "
+                    "consume another proof turn."
                 ),
-                "remaining": uncovered_inputs,
-            }
-        unresolved_coverage = settlement["unresolved_coverage_requirements"]
-        unreviewed_units = settlement["unreviewed_applicability_units"]
-        unvisited_endpoints = settlement["unvisited_surface_endpoints"]
-        unresolved_surface_reviews = settlement["unresolved_surface_reviews"]
-        unresolved_mutations = settlement["unresolved_durable_mutations"]
-        if (
-            unresolved_coverage
-            or unreviewed_units
-            or unvisited_endpoints
-            or unresolved_surface_reviews
-            or unresolved_mutations
-        ):
-            rejections = int(
-                update.budget.get("finish_coverage_rejections") or 0
-            ) + 1
-            update.budget["finish_coverage_rejections"] = rejections
-            update.loop_condition = ""
-            update.memory.append(
-                {
-                    "kind": "coverage_requirement",
-                    "reason": "class_or_applicability_coverage_open",
-                    "remaining_classes": unresolved_coverage,
-                    "unreviewed_units": unreviewed_units,
-                    "unvisited_endpoints": unvisited_endpoints,
-                    "unresolved_surface_reviews": unresolved_surface_reviews,
-                    "unresolved_durable_mutations": unresolved_mutations,
-                }
-            )
-            coverage_gap_message = {
-                "kind": "finish_rejected",
-                "reason": "class_or_applicability_coverage_open",
-                "attempt": rejections,
-                "instruction": (
-                    "Resolve each remaining unit/class with a Judge-owned verdict, or use "
-                    "record_state in bounded batches to persist applicability narrowing "
-                    "with a concrete reason and observed basis. Request every unvisited "
-                    "endpoint or explicitly disposition it. Also record applicability for "
-                    "every unreviewed input unit. For every durable mutation, use the "
-                    "transactional workflow and retain change, readback and verified rollback "
-                    "evidence before finishing. Finding one vulnerability never closes "
-                    "unrelated work; do not place a large record batch inside finish."
+                "blocking_debts": blocking_debts[:64],
+                "blocking_debt_count": len(blocking_debts),
+                "remaining_coverage_requirements": list(
+                    settlement["unresolved_coverage_requirements"]
+                )[:64],
+                "unreviewed_applicability_units": list(
+                    settlement["unreviewed_applicability_units"]
+                )[:40],
+                "unvisited_surface_endpoints": list(
+                    settlement["unvisited_surface_endpoints"]
                 ),
-                "remaining_coverage_requirements": unresolved_coverage[:64],
-                "unreviewed_applicability_units": unreviewed_units[:40],
-                "unvisited_surface_endpoints": unvisited_endpoints,
-                "unresolved_durable_mutations": unresolved_mutations,
-                **(
-                    {"earlier_gap": coverage_gap_message}
-                    if coverage_gap_message is not None
-                    else {}
+                "unresolved_surface_reviews": blocking_by_kind.get(
+                    "surface_review", []
+                ),
+                "unresolved_durable_mutations": blocking_by_kind.get(
+                    "mutation", []
+                ),
+                "deferrable_debt_count": int(
+                    settlement.get("deferrable_debt_count") or 0
                 ),
             }
+        else:
+            deferred_debts = list(settlement["deferrable_debts"])
+            update.budget["finish_decision_completion_safe"] = True
+            update.budget["finish_decision_deferred_debt_count"] = len(deferred_debts)
+            update.budget["finish_decision_deferred_debt"] = deferred_debts[:64]
     # Durable provenance for the model-authored decision.  The provider chooses
     # every Host action; without this record the participation reader can only
     # see older graph-level decisions and falsely reports that the platform
