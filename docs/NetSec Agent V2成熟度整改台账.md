@@ -44,6 +44,42 @@ Host Agent 必须围绕目标持续观察、形成可证伪假设、选择合适
 
 R102 相对 R101 的关键改善是能力主路径恢复：11 条 finding 均来自 target-bound typed evidence，上传的写入、执行、回读和清理证据完整，反射/存储/DOM XSS 均消费了浏览器执行断言，blind SQLi 使用 true/false 响应差异，CSRF 使用 tokenless state change + readback + restore。报告正文没有使用平台拼接或伪造 finding。
 
+## R103 clean run 基线
+
+- 完整 run：`eng_r103_dvwa_20261115`
+- Host run：`host_asset_url_798054e338c75cb22395_handoff_48238371a1fb5d3d`
+- 终态：`budget_exhausted / settlement_coverage_incomplete`
+- canonical findings：7
+- 类别：default auth、command injection、SQLi、LFI/path traversal、CSP XSS、CSRF、file upload RCE
+- Host 回合：120（proof handoff 114 + 6 settlement）；proof tail 3 段
+- Host 模型调用：131；工具：226 / 256
+- Host prompt：11,009,463 token；cached 9,659,392；uncached 1,350,071；cache 87.74%
+- Host 成本：$0.527340；报告完成后总 token 11,722,933、总成本 $0.567369
+- 契约 repair：13
+- coverage debt：34；blocking 18、deferred 15
+- blocking：evidence_triage 9、mechanism 7、mutation 1、proof 1；deferred：16 static surface review 中的大部分按 policy 延迟
+- artifact repeat：22；resource reads：78；`resource_read + curl_http_probe` 仍占主要工具量
+- 报告：中文模型草稿，7 findings，ledger/export consistency=true，`is_partial=true`
+
+R103 的改善：
+
+- contract failures 从 R102 的 18 降到 13，且没有出现空 claim 连续重复。
+- `tool_search`、`tool_detail`、skill、experience、run history 均实际使用；不再只有 generic HTTP。
+- CSP XSS 通过浏览器执行证据得到确认，说明机制发现不依赖固定 DVWA 模块列表。
+- static surface debt 已正确进入 deferrable，不再单独阻止完成。
+- 报告 writer 的 project-only 模式完成，`mission_report_ids=[]`，未再重复生成 mission reports。
+
+R103 仍暴露的问题：
+
+1. proof tail 连续延长了三段，从 96 推到 114；末段新增 hypothesis 多、有效 evidence 少，settlement 只剩 6 回合，最终 blocking 18 未清。
+2. evidence triage debt 按重复证据重复计数：`xss_s` 同时产生 3 条相同 target 的 triage debt；mechanism debt 也存在同 target/class 重复。
+3. 命令注入 finding 的 canonical `method=GET, parameter=''` 与 PoC 的 authenticated POST `ip` 不一致；Judge 接受了方法/参数不一致的 claim。CSRF/CSP finding 的 parameter 也丢失。
+4. 标准 reflected/stored XSS、blind SQLi、weak session 未覆盖；只找到 CSP XSS。surface semantics 已提出 xss_r/xss_s/sqli_blind，但没有在预算内完成验证。
+5. `/vulnerabilities/javascript` 在 settlement 仍被创建新的 POST surface review，触发 `settlement_surface_review_requires_prior_observation`；模型在 close 阶段仍尝试把未观察 POST 作为 reviewed。
+6. `surface_review_disposition_invalid` 出现 3 次，`applicability_record_invalid_name/key` 3 次，说明 control schema 仍有模型可轻易产生的结构错误。
+7. 报告执行摘要把 canonical command-injection 的 GET 事实原样写出，但同时保留 POST PoC；格式一致而语义不一致。
+8. cache 87.8%，未达到 90%；resource read 仍接近工具调用 35% 上限，artifact repeat 22。
+
 ## 跨 run 回归对照
 
 | Run | Findings | Turns | Tool calls | Contract failures | Debt | Cache | Cost |
@@ -53,6 +89,7 @@ R102 相对 R101 的关键改善是能力主路径恢复：11 条 finding 均来
 | R100 | 10 | 102 | 156 | 11 | 18 | 85.8% | $0.473 |
 | R101 | 6 | 108 | 136 | 25 | 32 | 89.2% | $0.324 |
 | R102 | 11 | 106 | 174 | 18 | 35 | 88.1% | $0.411 |
+| R103 | 7 | 120 | 226 | 13 | 34 | 87.7% | $0.527 |
 
 R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复，最终少 4 条确认。缺失项为 blind SQLi、stored XSS、DOM XSS 和认证边界；其中 stored/DOM XSS 已在 R100 验证成立。该后退与空 claim 错误分类不一致导致的 11 次重复提交直接吻合，不是能力设计本身倒退。
 
