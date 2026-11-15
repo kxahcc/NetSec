@@ -35,6 +35,7 @@ def summarize_host_runtime_health(events: Iterable[Any]) -> dict[str, Any]:
     loaded_skills: set[str] = set()
     source_tools_used: set[str] = set()
     source_usage_rows: dict[str, Mapping[str, Any]] = {}
+    model_usage_by_role: dict[str, dict[str, int]] = {}
 
     for event in events:
         event_type = str(getattr(event, "event_type", "") or "")
@@ -95,6 +96,51 @@ def summarize_host_runtime_health(events: Iterable[Any]) -> dict[str, Any]:
                     contract_failures[signature] += 1
         elif event_type == "agent_runtime.model_call_completed":
             metadata = payload.get("metadata")
+            task_id = str(payload.get("task_id") or "")
+            if task_id and not task_id.startswith("host_target."):
+                continue
+            usage = payload.get("usage")
+            if isinstance(usage, Mapping):
+                role = str(
+                    (
+                        metadata.get("role")
+                        if isinstance(metadata, Mapping)
+                        else ""
+                    )
+                    or payload.get("agent_role")
+                    or "unknown"
+                )
+                row = model_usage_by_role.setdefault(
+                    role,
+                    {
+                        "calls": 0,
+                        "prompt_tokens": 0,
+                        "cached_prompt_tokens": 0,
+                        "uncached_prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "duration_ms": 0,
+                    },
+                )
+                prompt_tokens = int(usage.get("prompt_tokens") or 0)
+                cached_tokens = int(
+                    usage.get("cached_prompt_tokens")
+                    or usage.get("prompt_cache_hit_tokens")
+                    or 0
+                )
+                row["calls"] += 1
+                row["prompt_tokens"] += prompt_tokens
+                row["cached_prompt_tokens"] += cached_tokens
+                row["uncached_prompt_tokens"] += max(
+                    0,
+                    int(
+                        usage.get("uncached_prompt_tokens")
+                        or prompt_tokens - cached_tokens
+                    ),
+                )
+                row["completion_tokens"] += int(
+                    usage.get("completion_tokens") or 0
+                )
+                row["duration_ms"] += int(payload.get("duration_ms") or 0)
             prefix = metadata.get("prompt_prefix") if isinstance(metadata, Mapping) else None
             if not isinstance(prefix, Mapping):
                 continue
@@ -129,6 +175,32 @@ def summarize_host_runtime_health(events: Iterable[Any]) -> dict[str, Any]:
     skill_citations = [
         row for row in source_citations if "skill" in set(row.get("sources") or ())
     ]
+    for usage in model_usage_by_role.values():
+        prompt_tokens = usage["prompt_tokens"]
+        usage["cache_hit_ratio"] = round(
+            usage["cached_prompt_tokens"] / prompt_tokens,
+            4,
+        ) if prompt_tokens else 0.0
+    agent_usage = {
+        key: sum(
+            values[key]
+            for role, values in model_usage_by_role.items()
+            if role != "evidence_judge"
+        )
+        for key in (
+            "calls",
+            "prompt_tokens",
+            "cached_prompt_tokens",
+            "uncached_prompt_tokens",
+            "completion_tokens",
+            "duration_ms",
+        )
+    }
+    agent_usage["cache_hit_ratio"] = round(
+        agent_usage["cached_prompt_tokens"] / agent_usage["prompt_tokens"],
+        4,
+    ) if agent_usage["prompt_tokens"] else 0.0
+    judge_usage = model_usage_by_role.get("evidence_judge")
     return {
         "host_decision_mix": dict(sorted(decision_counts.items())),
         "host_decision_author_mix": dict(sorted(decision_authors.items())),
@@ -155,6 +227,9 @@ def summarize_host_runtime_health(events: Iterable[Any]) -> dict[str, Any]:
             if loaded_skills and not source_citations
             else ""
         ),
+        "host_model_usage_by_role": dict(sorted(model_usage_by_role.items())),
+        "host_agent_model_usage": agent_usage,
+        "evidence_judge_model_usage": dict(judge_usage or {}),
     }
 
 

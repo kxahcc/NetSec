@@ -2032,6 +2032,35 @@ def build_engagement_report(
     metrics["host_capability_attribution_gap"] = _host_runtime_health[
         "host_capability_attribution_gap"
     ]
+    metrics["host_model_usage_by_role"] = json.dumps(
+        _host_runtime_health["host_model_usage_by_role"],
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    _agent_usage = _host_runtime_health["host_agent_model_usage"]
+    metrics["host_agent_model_call_count"] = _agent_usage["calls"]
+    metrics["host_agent_prompt_tokens"] = _agent_usage["prompt_tokens"]
+    metrics["host_agent_cached_prompt_tokens"] = _agent_usage[
+        "cached_prompt_tokens"
+    ]
+    metrics["host_agent_uncached_prompt_tokens"] = _agent_usage[
+        "uncached_prompt_tokens"
+    ]
+    metrics["host_agent_cache_hit_ratio"] = _agent_usage["cache_hit_ratio"]
+    _judge_usage = _host_runtime_health["evidence_judge_model_usage"]
+    metrics["evidence_judge_model_call_count"] = int(_judge_usage.get("calls") or 0)
+    metrics["evidence_judge_prompt_tokens"] = int(
+        _judge_usage.get("prompt_tokens") or 0
+    )
+    metrics["evidence_judge_cached_prompt_tokens"] = int(
+        _judge_usage.get("cached_prompt_tokens") or 0
+    )
+    metrics["evidence_judge_uncached_prompt_tokens"] = int(
+        _judge_usage.get("uncached_prompt_tokens") or 0
+    )
+    metrics["evidence_judge_cache_hit_ratio"] = float(
+        _judge_usage.get("cache_hit_ratio") or 0.0
+    )
     _limitations = summarize_platform_limitations(events)
     metrics["platform_limitation_total"] = _limitations["platform_limitation_total"]
     metrics["platform_limitation_counts"] = json.dumps(
@@ -7499,6 +7528,17 @@ _FIELD_LABELS: dict[str, str] = {
     "manifest_hash": "Manifest hash",
     "mode": "Mode",
     "model_call_count": "Model calls",
+    "host_model_usage_by_role": "Host model usage by role",
+    "host_agent_model_call_count": "Host Agent model calls",
+    "host_agent_prompt_tokens": "Host Agent prompt tokens",
+    "host_agent_cached_prompt_tokens": "Host Agent cached prompt tokens",
+    "host_agent_uncached_prompt_tokens": "Host Agent uncached prompt tokens",
+    "host_agent_cache_hit_ratio": "Host Agent cache hit ratio",
+    "evidence_judge_model_call_count": "Evidence Judge model calls",
+    "evidence_judge_prompt_tokens": "Evidence Judge prompt tokens",
+    "evidence_judge_cached_prompt_tokens": "Evidence Judge cached prompt tokens",
+    "evidence_judge_uncached_prompt_tokens": "Evidence Judge uncached prompt tokens",
+    "evidence_judge_cache_hit_ratio": "Evidence Judge cache hit ratio",
     "path": "Path",
     "phase": "Phase",
     "raw_artifact_count": "Raw artifacts",
@@ -7585,6 +7625,17 @@ _FIELD_LABELS_ZH: dict[str, str] = {
     "report_status": "报告状态",
     "report_id": "报告引用",
     "report_revision": "版本",
+    "host_model_usage_by_role": "Host 各角色模型用量",
+    "host_agent_model_call_count": "Host Agent 模型调用",
+    "host_agent_prompt_tokens": "Host Agent 提示词 token",
+    "host_agent_cached_prompt_tokens": "Host Agent 命中缓存 token",
+    "host_agent_uncached_prompt_tokens": "Host Agent 未命中缓存 token",
+    "host_agent_cache_hit_ratio": "Host Agent 缓存命中率",
+    "evidence_judge_model_call_count": "Evidence Judge 模型调用",
+    "evidence_judge_prompt_tokens": "Evidence Judge 提示词 token",
+    "evidence_judge_cached_prompt_tokens": "Evidence Judge 命中缓存 token",
+    "evidence_judge_uncached_prompt_tokens": "Evidence Judge 未命中缓存 token",
+    "evidence_judge_cache_hit_ratio": "Evidence Judge 缓存命中率",
     "title": "标题",
     "type": "类型",
     "cdn": "CDN",

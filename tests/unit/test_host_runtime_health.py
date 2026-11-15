@@ -52,7 +52,17 @@ def test_host_runtime_health_summarizes_decisions_and_repairs() -> None:
         SimpleNamespace(
             event_type="agent_runtime.model_call_completed",
             payload={
+                "task_id": "host_target.eng.run_agent",
+                "agent_role": "host_pentest",
+                "duration_ms": 1200,
+                "usage": {
+                    "prompt_tokens": 1000,
+                    "cached_prompt_tokens": 800,
+                    "uncached_prompt_tokens": 200,
+                    "completion_tokens": 100,
+                },
                 "metadata": {
+                    "role": "host_pentest",
                     "prompt_prefix": {
                         "full_prompt_chars": 1000,
                         "actual_provider_tool_schema_chars": 200,
@@ -60,6 +70,21 @@ def test_host_runtime_health_summarizes_decisions_and_repairs() -> None:
                         "provider_tool_choice": "auto",
                     }
                 }
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.model_call_completed",
+            payload={
+                "task_id": "host_target.eng.run_agent",
+                "agent_role": "host_pentest",
+                "duration_ms": 300,
+                "usage": {
+                    "prompt_tokens": 500,
+                    "cached_prompt_tokens": 100,
+                    "uncached_prompt_tokens": 400,
+                    "completion_tokens": 50,
+                },
+                "metadata": {"role": "evidence_judge"},
             },
         ),
     )
@@ -85,6 +110,24 @@ def test_host_runtime_health_summarizes_decisions_and_repairs() -> None:
     assert reading["host_source_citation_count"] == 1
     assert reading["host_skill_citation_count"] == 1
     assert reading["host_capability_attribution_gap"] == ""
+    assert reading["host_agent_model_usage"] == {
+        "calls": 1,
+        "prompt_tokens": 1000,
+        "cached_prompt_tokens": 800,
+        "uncached_prompt_tokens": 200,
+        "completion_tokens": 100,
+        "duration_ms": 1200,
+        "cache_hit_ratio": 0.8,
+    }
+    assert reading["evidence_judge_model_usage"] == {
+        "calls": 1,
+        "prompt_tokens": 500,
+        "cached_prompt_tokens": 100,
+        "uncached_prompt_tokens": 400,
+        "completion_tokens": 50,
+        "duration_ms": 300,
+        "cache_hit_ratio": 0.2,
+    }
 
 
 def test_host_runtime_health_reads_legacy_metadata_skill_attribution() -> None:

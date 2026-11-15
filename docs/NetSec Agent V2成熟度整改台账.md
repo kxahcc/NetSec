@@ -54,6 +54,7 @@ R102 相对 R101 的关键改善是能力主路径恢复：11 条 finding 均来
 - Host 回合：120（proof handoff 114 + 6 settlement）；proof tail 3 段
 - Host 模型调用：131；工具：226 / 256
 - Host prompt：11,009,463 token；cached 9,659,392；uncached 1,350,071；cache 87.74%
+- 模型组件拆分：Host Agent 120 次调用、10,359,334 prompt、9,391,232 cached、cache 90.65%；Evidence Judge 30 次调用、650,129 prompt、268,160 cached、cache 41.25%
 - Host 成本：$0.527340；报告完成后总 token 11,722,933、总成本 $0.567369
 - 契约 repair：13
 - coverage debt：34；blocking 18、deferred 15
@@ -95,7 +96,7 @@ R103 仍暴露的问题：
 | native control schema 允许空 disposition/身份 | applicability 只强制 endpoint/name/basis/reason，method/location 由唯一观测补齐；surface review 强制非空 endpoint/method/disposition/basis/reason，拒绝额外字段 | 空 disposition、空 basis、空 endpoint、拼写漂移在 provider schema 层即被限制 |
 | 未决 obligation 终止后 hypothesis 留活 | settlement terminalization 同步 source hypothesis 为 `not_attempted` 并记录 matched obligation | 不再出现 obligation 已终止而 hypothesis 仍 testing |
 
-R103 使用新 reducer 离线回放：debt 34 → 33，blocking 18 → 17，evidence triage 9 → 8。减少项来自真实同源 cookie 观测合并；GET/POST、不同参数和真实 proof/mechanism 缺口全部保留。当前不会把该结果解释为“覆盖已经修好”，cache 87.74% 与 7 条 finding 的基线仍需新 run 验证，但不再以完整 run 代替合同回归。
+R103 使用新 reducer 离线回放：debt 34 → 33，blocking 18 → 17，evidence triage 9 → 8。减少项来自真实同源 cookie 观测合并；GET/POST、不同参数和真实 proof/mechanism 缺口全部保留。当前不会把该结果解释为“覆盖已经修好”。缓存指标现已按组件拆分：R103 Host Agent 实际为 90.65%，达到 Host 目标；41.25% 的 Evidence Judge 是独立判定上下文，不能与 Agent 主循环混为同一个退化信号。7 条 finding 的覆盖基线仍需新 run 验证，但不再以完整 run 代替合同回归。
 
 ## 跨 run 回归对照
 
