@@ -946,7 +946,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     ]
     claim_ready_opportunities = [
         row
-        for row in open_evidence_opportunities(state, limit=12)
+        for row in open_evidence_opportunities(state, limit=8)
         if _string_values(row.get("evidence_refs"))
     ]
     claim_ready_opportunity_ids = [

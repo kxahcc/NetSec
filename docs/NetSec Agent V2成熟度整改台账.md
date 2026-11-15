@@ -123,6 +123,37 @@ R103 使用新 reducer 离线回放：debt 34 → 33，blocking 18 → 17，evid
 
 仍有 9 条 blocking debt，主要是 javascript 的 GET/POST 机制、javascript 认证绕过 proof、setup triage、captcha CSRF、brute/auth、brute mutation 恢复和 xss_s sibling mechanism。它们不是本轮 claim 链失败，而是 R103 确实没有在预算内完成。当前可以用一次新 run 验证模型能否在新合同下于 proof 阶段提前处理这些工作，但不能把 bounded replay 或新的 claim 数量当作最终覆盖成功。
 
+## R104 clean run 验收
+
+- Engagement：`eng_r104_dvwa_20261115`
+- Host run：`host_asset_url_798054e338c75cb22395_handoff_0024caf1b37bbcd4`
+- 运行前环境：open_mode、无人工 gate、控制面/daemon idle、DVWA 200
+- Proof：96 回合上限 + 2 个有效 proof-tail 段，到第 108 回合进入 settlement
+- Host：122 次模型调用、155 次工具调用
+- Token：10,647,308 prompt；9,437,696 cached；1,209,612 uncached；completion 352,341；cache 88.64%
+- 成本：Host `$0.421157`；Stage 1 + Host engagement 合计约 8.44M event-token 读数，报告阶段另计
+- Canonical findings：12
+- Verdict：12 accepted、1 refuted、1 testing；canonical debt 27，blocking 7、deferred 20
+- 主要 findings：默认认证、SQLi、blind SQLi、setup 信息泄露、LFI、CSRF、phpinfo/uploads 信息暴露、stored/reflected/DOM XSS、上传、命令注入
+- 旧终态：`contract_repair_exhausted / settlement_contract_repair_exhausted`
+- 合同 repair：32
+
+R104 的改善是能力结果不再退化：12 条 confirmed 覆盖了 R103 缺失的 reflected/stored XSS、blind SQLi 和多个认证后攻击面；proof tail 只续了 2 段，没有 R103 的三段无效延长。剩余 blocking debt 已经是 7 个 evidence triage，不再是 proof/mechanism/mutation 大面积未终态。
+
+R104 仍不合格的地方：
+
+1. claim-ready opportunity 对外公布的数量大于实际带详情进入上下文的数量，模型因此多次选择 `submit_claims` 却提交空数组。
+2. settlement 连续产生空 disposition、无 evidence 的 tested surface、甚至 `execute_tools`，共造成 32 次 repair。
+3. 有 12 条 accepted 时，settlement contract repair 耗尽仍被标成 `contract_repair_exhausted`，语义上应结束为 truthfully partial session。
+4. generated report 需要等运行记录结论修正后重新评估；旧 run 不追改历史记录。
+
+本轮随后已修正：
+
+- claim-ready IDs 与 context 中实际可见的 opportunity 集合统一为同一批 8 条，禁止模型看到“无详情 ID”。
+- opportunity 追加 target-binding URL 与脱敏 bounded evidence preview。
+- settlement contract repair 耗尽时 terminalize 未决 obligation 并走正式 `finish`，保留 blocking/deferred debt 和 partial disposition；不再转成 runtime contract failure。
+- terminal guard 仅在显式 `settlement_contract_repair_partial_finish` 标记存在时允许 `finished + partial`，target unreachable 等路径仍保持 truthful budget/outcome。
+
 ## 跨 run 回归对照
 
 | Run | Findings | Turns | Tool calls | Contract failures | Debt | Cache | Cost |
@@ -133,6 +164,7 @@ R103 使用新 reducer 离线回放：debt 34 → 33，blocking 18 → 17，evid
 | R101 | 6 | 108 | 136 | 25 | 32 | 89.2% | $0.324 |
 | R102 | 11 | 106 | 174 | 18 | 35 | 88.1% | $0.411 |
 | R103 | 7 | 120 | 226 | 13 | 34 | 87.7% | $0.527 |
+| R104 | 12 | 108 | 155 | 32 | 27 | 88.6% | $0.421 |
 
 R101 与 R100 使用同一 Host 主形态，但 R101 多出 14 次契约修复，最终少 4 条确认。缺失项为 blind SQLi、stored XSS、DOM XSS 和认证边界；其中 stored/DOM XSS 已在 R100 验证成立。该后退与空 claim 错误分类不一致导致的 11 次重复提交直接吻合，不是能力设计本身倒退。
 

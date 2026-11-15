@@ -7483,7 +7483,7 @@ def test_record_state_persists_settlement_coverage_without_tools() -> None:
             budget={
                 "max_turns": 36,
                 "settlement_mode": True,
-                "max_settlement_turns": 4,
+                "max_settlement_turns": 8,
             },
         ),
         {
@@ -10263,7 +10263,7 @@ def test_polluted_applicability_name_is_rejected_before_it_enters_the_ledger() -
                 ],
             },
         )
-def test_settlement_contract_repair_exhaustion_has_a_distinct_terminal_outcome() -> None:
+def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> None:
     calls = 0
 
     def invalid_record_state(_state):
@@ -10286,7 +10286,7 @@ def test_settlement_contract_repair_exhaustion_has_a_distinct_terminal_outcome()
         execute_tools=lambda _calls, _state: (),
         verify_claims=lambda _claims, _state: (),
         max_turns=2,
-        max_settlement_turns=4,
+        max_settlement_turns=8,
     )
 
     result = runner.run(
@@ -10308,14 +10308,15 @@ def test_settlement_contract_repair_exhaustion_has_a_distinct_terminal_outcome()
                 "settlement_mode": True,
                 "proof_budget_handoff_done": True,
                 "proof_budget_handoff_turn": 2,
-                "max_settlement_turns": 4,
+                "max_settlement_turns": 8,
             },
         )
     )
 
-    assert result.status == "contract_repair_exhausted"
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
     assert result.state.budget["coverage_disposition"] == (
-        "partial_after_settlement_contract_repairs"
+        "partial_after_deferred_coverage"
     )
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.obligations["obligation:open"]["retry_open"] is False

@@ -1420,14 +1420,18 @@ class HostTargetLoopRunner:
                     update,
                     reason="settlement_contract_repair_exhausted",
                 )
-                update.terminal_status = "contract_repair_exhausted"
-                update.budget["terminal_reason"] = (
-                    "settlement_contract_repair_exhausted"
-                )
-                update.loop_condition = ""
+                # Contract-repair exhaustion is an end of work, not a failed
+                # proof session. Route through the normal finish node so report
+                # and projection semantics expose a truthful partial session
+                # instead of converting twelve accepted findings into a runtime
+                # infrastructure failure.
+                update.terminal_status = "finished"
+                update.budget["terminal_reason"] = "settlement_contract_repair_exhausted"
+                update.loop_condition = FINISH
                 update.budget["coverage_disposition"] = (
                     "partial_after_settlement_contract_repairs"
                 )
+                update.budget["settlement_contract_repair_partial_finish"] = True
                 update.budget["exhausted_reason"] = (
                     "settlement_contract_repair_exhausted"
                 )
@@ -1446,7 +1450,7 @@ class HostTargetLoopRunner:
                     }
                 )
                 self._remember(update)
-                self._save_checkpoint(update, AGENT_TURN)
+                self._save_checkpoint(update, FINISH)
                 return update
             update.terminal_status = "contract_repair_exhausted"
             update.budget["terminal_reason"] = (
@@ -9019,6 +9023,28 @@ def _enforce_finished_state_consistency(
     # Persist the post-terminalisation reading so the final guard cannot report
     # one residual gap that no longer exists anywhere in the live ledger.
     settlement = settlement_reading(update)
+    forced_partial_finish = bool(
+        update.budget.get("settlement_contract_repair_partial_finish")
+    )
+    if forced_partial_finish:
+        update.terminal_status = "finished"
+        update.loop_condition = ""
+        update.budget["terminal_guard_completion_safe"] = False
+        update.budget["terminal_guard_finished_partial"] = True
+        update.budget["completion_blocking_debt_count"] = settlement[
+            "blocking_debt_count"
+        ]
+        update.budget["completion_deferred_debt_count"] = settlement[
+            "deferrable_debt_count"
+        ]
+        update.budget["terminal_guard_unresolved_obligation_ids"] = list(
+            dict.fromkeys((*open_ids, *unresolved_ids))
+        )
+        update.budget["terminal_guard_remaining_coverage_gap_count"] = (
+            settlement["debt_count"]
+        )
+        update.budget["terminal_guard_settlement_reading"] = settlement
+        return update
     update.terminal_status = "budget_exhausted"
     update.loop_condition = ""
     update.budget.setdefault(
