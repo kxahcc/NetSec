@@ -133,6 +133,8 @@ R102 修复部署后，历史事件重放恢复 `wstg-injection`、`source_tools
 
 这说明新实现已经消除“28 个静态页面必然阻止结束”的问题，同时没有把真实的 mutation、triage 或未验证 mechanism 洗成完成。R100 仍不能直接 finish，因为存在 4 条 evidence triage 和 2 条未恢复 mutation；后续真实 run 应优先清这些 blocking，而不是继续遍历静态页面。
 
+本轮代码部署提交：`29d05c9d2`、`efdbedaa2`。远端同一 Kali `.venv` 聚合回归：580 passed；DVWA/control-plane/daemon/preflight 全链路复验通过。
+
 ## 已知债务收口结论
 
 1. 证据消费：成对 curl 的 differential、跨 batch 配对、未分类 opportunity 和重复读取 checkpoint 均已实现；R101 的真实工具结果可恢复 blind SQLi 与认证差异。
