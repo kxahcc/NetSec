@@ -3,12 +3,19 @@ param(
     [string]$LabBase = "http://192.168.78.1:9100",
     [string]$LabUser = "admin",
     [string]$LabPassword = "password",
-    [string]$ScratchEngagement = "eng_preflight_dvwa"
+    [string]$ScratchEngagement = "eng_preflight_dvwa",
+    [string]$KaliHost = "kali@10.134.86.80",
+    [string]$ControlPlaneBase = "http://127.0.0.1:9100",
+    [string]$ControlPlaneTarget = ""
 )
 
 $ErrorActionPreference = "Stop"
 
 $base = $BaseUrl.TrimEnd("/")
+$controlPlaneBase = $ControlPlaneBase.TrimEnd("/")
+if (-not $ControlPlaneTarget) {
+    $ControlPlaneTarget = "$controlPlaneBase/login.php"
+}
 
 function Fail($message) {
     Write-Host "DVWA PRECHECK FAIL: $message"
@@ -37,6 +44,18 @@ foreach ($eng in $engagements.engagements) {
 }
 if ($activeLeases -ne 0) { Fail "active lease count=$activeLeases" }
 
+# The Agent tools run on Kali, not on this Windows host. Checking only the LAN
+# target path above can pass while the reverse tunnel used by the control plane is
+# down -- the exact condition that ended R102 as target_unreachable.
+if ($KaliHost) {
+    $controlPlaneCode = [string](& ssh -o BatchMode=yes -o ConnectTimeout=8 $KaliHost "curl -sS -o /dev/null -w '%{http_code}' --max-time 15 '$ControlPlaneTarget'")
+    $controlPlaneCode = $controlPlaneCode.Trim()
+    if ($LASTEXITCODE -ne 0 -or $controlPlaneCode -ne "200") {
+        Fail "control-plane target path is unavailable at $KaliHost $ControlPlaneTarget (http=$controlPlaneCode); run scripts/start_dvwa_tunnel.ps1"
+    }
+    Write-Host "control-plane target path: $ControlPlaneTarget via $KaliHost -> $controlPlaneCode"
+}
+
 # The target's own state is part of "ready to run".  Measured 2026-09-19: the platform's
 # form login drives the page's own CSRF token correctly and still cannot get in, because the
 # DVWA instance has no account with the documented password (its setup page offers
@@ -50,16 +69,16 @@ if ($probe.Content -notmatch 'name=["'']user_token["'']') {
 
 try {
     Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements" -ContentType "application/json" `
-        -Body (@{ engagement_id = $ScratchEngagement; root_urls = @($LabBase.TrimEnd('/') + '/'); risk_mode = "open_mode" } | ConvertTo-Json) | Out-Null
+        -Body (@{ engagement_id = $ScratchEngagement; root_urls = @($controlPlaneBase + '/'); risk_mode = "open_mode" } | ConvertTo-Json) | Out-Null
     $ingested = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements/$ScratchEngagement/assets:ingest" `
         -ContentType "application/json" `
-        -Body (@{ discoveries = @(@{ asset_type = "url"; value = "$LabBase/"; source_id = "preflight"; source_type = "operator_manual" }) } | ConvertTo-Json -Depth 4)
+        -Body (@{ discoveries = @(@{ asset_type = "url"; value = "$controlPlaneBase/"; source_id = "preflight"; source_type = "operator_manual" }) } | ConvertTo-Json -Depth 4)
     $assetId = $ingested.assets[0].asset_id
     Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements/$ScratchEngagement/assets:approve" `
         -ContentType "application/json" -Body (@{ asset_ids = @($assetId); actor_id = "operator" } | ConvertTo-Json) | Out-Null
     $login = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements/$ScratchEngagement/web-login:attempt" `
         -ContentType "application/json" `
-        -Body (@{ target = "$LabBase/login.php"; username = $LabUser; password = $LabPassword; reason = "preflight credential check"; actor_id = "operator" } | ConvertTo-Json)
+        -Body (@{ target = "$controlPlaneBase/login.php"; username = $LabUser; password = $LabPassword; reason = "preflight credential check"; actor_id = "operator" } | ConvertTo-Json)
     if ($login.outcome -ne "established") {
         Fail ("the lab login did not establish a session: outcome=$($login.outcome) reason=$($login.reason). " +
             "Open $LabBase/setup.php and press 'Create / Reset Database' (it restores admin // password), " +
@@ -68,6 +87,38 @@ try {
     Write-Host "lab login: established session=$($login.session_id) cookies=$($login.cookie_names -join ',')"
 } finally {
     try {
+        # Never delete a scratch engagement while its generic lane future is still
+        # running: the in-memory daemon future would no longer be polled for cleanup
+        # and could keep active_lane_count above zero until a process restart.
+        try {
+            $scratchRuntime = Invoke-RestMethod -UseBasicParsing -Uri "$base/engagements/$ScratchEngagement/agent-runtime"
+            foreach ($task in $scratchRuntime.tasks) {
+                if ($task.status -in @("planned", "ready", "running", "waiting_user", "deferred", "blocked")) {
+                    $taskId = [uri]::EscapeDataString($task.task_id)
+                    Invoke-RestMethod -UseBasicParsing -Method Post `
+                        -Uri "$base/engagements/$ScratchEngagement/agent-runtime/tasks/$taskId`:cancel" `
+                        -ContentType "application/json" `
+                        -Body (@{ actor_id = "operator"; reason = "preflight cleanup" } | ConvertTo-Json) | Out-Null
+                }
+            }
+        } catch {
+            Write-Host "warning: scratch runtime cleanup failed: $($_.Exception.Message)"
+        }
+        try {
+            $scratchRuns = Invoke-RestMethod -UseBasicParsing -Uri "$base/engagements/$ScratchEngagement/host-runs"
+            foreach ($run in $scratchRuns.host_runs) {
+                if ($run.status -in @("prepared", "running", "paused")) {
+                    $runId = [uri]::EscapeDataString($run.run_id)
+                    Invoke-RestMethod -UseBasicParsing -Method Post `
+                        -Uri "$base/engagements/$ScratchEngagement/host-runs/$runId`:cancel" `
+                        -ContentType "application/json" `
+                        -Body (@{ actor_id = "operator"; reason = "preflight cleanup"; terminate_process = $true } | ConvertTo-Json) | Out-Null
+                }
+            }
+        } catch {
+            Write-Host "warning: scratch Host-run cleanup failed: $($_.Exception.Message)"
+        }
+        Start-Sleep -Milliseconds 500
         Invoke-RestMethod -UseBasicParsing -Method Delete `
             -Uri "$base/engagements/$ScratchEngagement`?actor_id=operator&reason=preflight" | Out-Null
     } catch {

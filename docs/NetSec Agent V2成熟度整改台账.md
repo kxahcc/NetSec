@@ -98,6 +98,15 @@ R102 修复部署后，历史事件重放恢复 `wstg-injection`、`source_tools
 - 4 条候选仍是未证实观察，不应进入 confirmed 统计。
 - 强制全量 `report-writer:run?regenerate=true` 在生成 project + mission 文档时可能超过 180 秒；Web UI 使用异步 enqueue，不受此阻塞，但同步维护接口仍应返回 operation/report handle 而不是长时间挂住 HTTP 请求。
 
+## 环境恢复与 preflight 收口
+
+- R102 的 target_unreachable 根因不是 DVWA 崩溃。Windows 主机上的 `netsec-lab-dvwa` 容器持续运行且 9100 正常；失效的是 Windows -> Kali 的 SSH reverse tunnel，Agent 实际使用的 Kali `127.0.0.1:9100` 因此断开。
+- 已执行 DVWA 官方 setup reset，验证 `admin/password` 登录；上传目录文件数为 0。
+- 新增 `scripts/start_dvwa_tunnel.ps1`，使用 keepalive、ExitOnForwardFailure 和隐藏后台进程恢复并验证控制面路径。
+- `check_dvwa_preflight.ps1` 现在分别验证 Windows 直连靶场和控制面实际路径，避免“Windows 能访问但 Kali 不能访问”的假阳性。
+- preflight 的 scratch engagement 在删除前会取消非终态 runtime task/Host run。此前失败 preflight 直接删除 engagement，会让已 claim 的内存 lane future 失去轮询清理，导致 `active_lane_count=1` 直到控制面重启。
+- 当前复验：VM path 200、control-plane path 200、DVWA login established、daemon `active_run_count=0`、`active_lane_count=0`、`has_ready=false`、active leases 0，scratch engagement 已删除。
+
 ## 已知债务收口结论
 
 1. 证据消费：成对 curl 的 differential、跨 batch 配对、未分类 opportunity 和重复读取 checkpoint 均已实现；R101 的真实工具结果可恢复 blind SQLi 与认证差异。
