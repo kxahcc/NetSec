@@ -763,6 +763,134 @@ def evidence_opportunity_is_model_linked(
     return False
 
 
+def canonical_evidence_opportunities(state: Any) -> list[dict[str, Any]]:
+    """Return open evidence opportunities with one semantic triage identity.
+
+    Tool-result IDs are provenance, not coverage units. Multiple observations
+    of the same target, method, parameter and suggested mechanism must collapse
+    into one work item with all evidence refs preserved.
+    """
+
+    used_evidence_refs: set[str] = set()
+    obligations = getattr(state, "obligations", {})
+    obligation_rows = obligations.values() if isinstance(obligations, Mapping) else ()
+    for raw in (*getattr(state, "hypotheses", ()), *obligation_rows):
+        if not isinstance(raw, Mapping):
+            continue
+        if str(raw.get("status") or "").strip().lower() in {
+            "rejected",
+            "discarded",
+            "invalid",
+        }:
+            continue
+        used_evidence_refs.update(
+            item
+            for item in _strings(raw.get("evidence_refs") or raw.get("basis"))
+            if item
+            not in {
+                "model",
+                "successful_target_observation",
+                "successful_bounded_state_transaction",
+                "successful_session_aware_form_login",
+            }
+        )
+
+    merged: dict[tuple[str, ...] | str, dict[str, Any]] = {}
+    for raw in getattr(state, "evidence_opportunities", ()) or ():
+        if not isinstance(raw, Mapping):
+            continue
+        if evidence_opportunity_is_model_linked(
+            state,
+            raw,
+            used_evidence_refs=used_evidence_refs,
+        ):
+            continue
+        row = dict(raw)
+        target = _coverage_target(row.get("target"))
+        suggested = {
+            canonical_class_name(item)
+            for item in _strings(row.get("suggested_claim_classes"))
+            if canonical_class_name(item)
+        }
+        if target and suggested and all(
+            is_resource_level_claim_class(item) for item in suggested
+        ):
+            key: tuple[str, ...] | str = (
+                "resource",
+                target,
+                *sorted(suggested),
+            )
+        elif target:
+            key = (
+                "surface",
+                target,
+                str(row.get("method") or "GET").strip().upper(),
+                str(row.get("parameter") or row.get("param") or "").strip(),
+                *sorted(suggested),
+            )
+        else:
+            key = str(row.get("opportunity_id") or id(row))
+
+        existing = merged.get(key)
+        if existing is None:
+            merged[key] = row
+            continue
+        existing_refs = list(
+            dict.fromkeys(
+                (
+                    *_strings(existing.get("evidence_refs")),
+                    *_strings(row.get("evidence_refs")),
+                )
+            )
+        )[:8]
+        existing["evidence_refs"] = existing_refs
+        existing["fact_kinds"] = sorted(
+            {
+                *_strings(existing.get("fact_kinds")),
+                *_strings(row.get("fact_kinds")),
+            }
+        )
+        existing["observations"] = list(
+            dict.fromkeys(
+                (
+                    *_strings(existing.get("observations")),
+                    *_strings(row.get("observations")),
+                )
+            )
+        )[:4]
+        existing["suggested_claim_classes"] = sorted(
+            {
+                canonical_class_name(item)
+                for item in (
+                    *_strings(existing.get("suggested_claim_classes")),
+                    *_strings(row.get("suggested_claim_classes")),
+                )
+                if canonical_class_name(item)
+            }
+        )
+        existing["opportunity_ids"] = sorted(
+            {
+                *(
+                    existing.get("opportunity_ids")
+                    if isinstance(existing.get("opportunity_ids"), list)
+                    else (str(existing.get("opportunity_id") or ""),)
+                ),
+                *(row.get("opportunity_ids") or ()),
+                str(row.get("opportunity_id") or ""),
+            }
+            - {""}
+        )
+        existing["turn_index"] = max(
+            int(existing.get("turn_index") or 0),
+            int(row.get("turn_index") or 0),
+        )
+        if suggested and all(
+            is_resource_level_claim_class(item) for item in suggested
+        ):
+            existing["parameter"] = ""
+    return list(merged.values())
+
+
 def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     """Reduce one typed Host target state into the canonical domain ledger."""
 
@@ -866,10 +994,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 continue
             add_surface(
                 kind="candidate_surface",
-                target=raw.get("url") or raw.get("endpoint"),
+                target=raw.get("url") or raw.get("endpoint") or raw.get("target"),
                 method=raw.get("method") or "GET",
                 location=raw.get("location") or raw.get("channel_type") or "",
-                name=raw.get("param") or raw.get("name") or "",
+                name=raw.get("parameter") or raw.get("param") or raw.get("name") or "",
                 review_status="candidate",
                 evidence_refs=raw.get("evidence_refs") or raw.get("evidence_ref"),
                 metadata={
@@ -1567,8 +1695,53 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         if _strings(raw.get("basis")) and (classes or narrowed or reason):
             reviewed_input_keys.add(key)
 
+    seen_surface_review_keys: set[tuple[str, str, str, str]] = set()
     for surface_id, surface in surfaces.items():
         if surface.kind != "input":
+            if surface.kind == "candidate_surface":
+                normalized = {
+                    **surface.metadata,
+                    "endpoint": surface.target,
+                    "method": surface.method,
+                    "location": surface.location
+                    or (
+                        "query"
+                        if str(surface.method or "GET").upper() == "GET"
+                        else "body_form"
+                        if str(surface.method or "").upper() == "POST"
+                        else "request"
+                    ),
+                    "name": surface.name,
+                }
+                key = _input_surface_key(normalized)
+                if (
+                    all(key)
+                    and not context_only_input_reason(normalized)
+                    and key not in reviewed_input_keys
+                    and key not in seen_surface_review_keys
+                ):
+                    seen_surface_review_keys.add(key)
+                    coverage_debt.append(
+                        CoverageDebt(
+                            debt_id=_stable_id("debt", "surface_review", *key),
+                            kind="surface_review",
+                            target=key[0],
+                            surface_fact_id=surface_id,
+                            reason="discovered candidate surface has not been dispositioned",
+                            metadata={
+                                "basis": "candidate_surface_unreviewed",
+                                "unit": {
+                                    "endpoint": key[0],
+                                    "method": key[1],
+                                    "location": key[2],
+                                    "name": key[3],
+                                },
+                                "claim_class": canonical_class_name(
+                                    surface.metadata.get("class")
+                                ),
+                            },
+                        )
+                    )
             if (
                 surface.kind == "endpoint"
                 and surface.review_status == "visited"
@@ -1643,6 +1816,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         key = _input_surface_key(normalized)
         if not all(key) or key in reviewed_input_keys:
             continue
+        if key in seen_surface_review_keys:
+            continue
+        seen_surface_review_keys.add(key)
         surface_id = (surface_ids_by_key.get(key) or [""])[0]
         coverage_debt.append(
             CoverageDebt(
@@ -2125,38 +2301,14 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             )
         )
 
-    used_evidence_refs: set[str] = set()
-    for raw in (*getattr(state, "hypotheses", ()), *obligations.values()):
-        if not isinstance(raw, Mapping):
-            continue
-        if str(raw.get("status") or "").strip().lower() in {
-            "rejected",
-            "discarded",
-            "invalid",
-        }:
-            continue
-        used_evidence_refs.update(
-            item
-            for item in _strings(raw.get("evidence_refs") or raw.get("basis"))
-            if item
-            not in {
-                "model",
-                "successful_target_observation",
-                "successful_bounded_state_transaction",
-                "successful_session_aware_form_login",
-            }
-        )
-    for raw in getattr(state, "evidence_opportunities", ()) or ():
-        if not isinstance(raw, Mapping):
-            continue
+    for raw in canonical_evidence_opportunities(state):
         refs = _strings(raw.get("evidence_refs"))
-        if evidence_opportunity_is_model_linked(
-            state,
-            raw,
-            used_evidence_refs=used_evidence_refs,
-        ):
-            continue
         opportunity_id = str(raw.get("opportunity_id") or "")
+        opportunity_ids = list(
+            dict.fromkeys(
+                _strings(raw.get("opportunity_ids")) or (opportunity_id,)
+            )
+        )
         coverage_debt.append(
             CoverageDebt(
                 debt_id=_stable_id("debt", "evidence_triage", opportunity_id),
@@ -2168,6 +2320,12 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 ),
                 metadata={
                     "opportunity_id": opportunity_id,
+                    "opportunity_ids": opportunity_ids,
+                    "merged_debt_ids": [
+                        _stable_id("debt", "evidence_triage", item)
+                        for item in opportunity_ids
+                        if item
+                    ],
                     "method": str(raw.get("method") or "").strip().upper(),
                     "parameter": str(
                         raw.get("parameter") or raw.get("param") or ""

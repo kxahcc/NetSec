@@ -154,6 +154,21 @@ R104 仍不合格的地方：
 - settlement contract repair 耗尽时 terminalize 未决 obligation 并走正式 `finish`，保留 blocking/deferred debt 和 partial disposition；不再转成 runtime contract failure。
 - terminal guard 仅在显式 `settlement_contract_repair_partial_finish` 标记存在时允许 `finished + partial`，target unreachable 等路径仍保持 truthful budget/outcome。
 
+### R104 合同收口（离线回放与单测）
+
+- settlement 冻结后只允许 `submit_claims`、`finish`；`execute_tools`、`request_gate`、`record_state` 均由 canonical validator 拒绝。把 coverage 数组伪装成 `execute_tools` 的路径也被拦截。
+- settlement 的 provider 原生工具只下发 `submit_claims`、`finish`；tool-free repair 不再覆盖 work mode 或恢复 `record_state`。
+- proof 与 settlement 的连续合同失败计数分域。进入 settlement 时清空 proof 的 consecutive streak，但保留 lifetime telemetry；R104 的第一次截断不再继承前三连败而立即终止。
+- settlement claim 批次上限为 2。R104 把 6 条 opportunity 与 target_review 放进一次输出，在 12,288 completion token 处截断；现在由 Judge 在批次之间推进，而不是生成一个巨型 JSON。
+- 空 `submit_claims` 若已有 evidence-ready obligation/opportunity，会进入只暴露一个 `submit_claims` schema 的单回合 repair，并携带精确 ID；不再重新暴露宽泛目标工具。
+- evidence opportunity 以 target/method/parameter/class 形成唯一语义 triage 单元，tool-result ID 只作 provenance。同一表面的重复工具结果合并 evidence refs，canonical debt 也读取同一集合。
+- Stage 1 `candidate_surfaces` 统一接受 `target`/`endpoint`/`url` 与 `parameter`/`param`/`name`，并推断 GET query / POST body location；未处置 candidate 现在是可关闭的 surface-review debt，不再从 canonical coverage 中消失。
+- target unreachable 的 `finish` 仍以 `budget_exhausted/target_unreachable` 结束，不能被 settlement 的 truthful partial finish 吞成成功。
+
+上述修改只改变后续运行能力与历史状态回放，不追改 R104 的历史 run 记录。R104 回放仍显示 12 accepted 与 7 条 evidence-triage blocking debt；这 7 条是真实待归因机会，不是重复计数。
+
+本地全量单元回归：`4190 passed, 4 skipped`。Kali 同一 `.venv` 的 Host/领域账本/调度/报告聚合回归：`661 passed`。控制面已显式重启，API `ok`、worker `running`、active Host/run/lane 均为 0、`has_ready=false`；本轮未启动新完整 run。
+
 ## 跨 run 回归对照
 
 | Run | Findings | Turns | Tool calls | Contract failures | Debt | Cache | Cost |

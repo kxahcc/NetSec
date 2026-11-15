@@ -102,7 +102,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "Reuse ready sessions" in policy
     assert "authenticated_session_count" in policy
     assert "Reflection alone is not browser execution" in policy
-    assert "decision=record_state" in policy
+    assert "use record_state" in policy
     assert "long finish payloads can be truncated" in policy
     assert "record_state|finish" in policy
     assert "Batch 3-8 independent, safe tool calls" in policy
@@ -330,9 +330,16 @@ def test_settlement_keeps_provider_prefix_byte_stable() -> None:
     assert settlement.segment_metrics["tool_count"] == 1
     assert settlement.segment_metrics["system_sha"] == before.segment_metrics["system_sha"]
     assert settlement.segment_metrics["tools_sha"] == before.segment_metrics["tools_sha"]
+    settlement_context = json.loads(settlement.context_message["content"])
     assert "settlement" in settlement.context_message["content"]
-    assert "execute_tools and request_gate are invalid" in settlement.context_message["content"]
-    assert "submit_claims|record_state|finish" in settlement.context_message["content"]
+    settlement_policy = settlement_context["settlement_policy"]
+    assert (
+        "execute_tools, request_gate and record_state are invalid"
+        in settlement_policy
+    )
+    assert "submit_claims|finish" in settlement_policy
+    assert "at most two evidence-ready claims" in settlement_policy
+    assert settlement_context["allowed_decisions"] == ["finish"]
     assert "provider-native control" in settlement.context_message["content"]
     assert "source_usage" in settlement.context_message["content"]
     assert resumed.tools == (tool,)
@@ -368,6 +375,71 @@ def test_no_tool_contract_repair_disables_execution_but_keeps_tool_prefix_stable
         "contract_repair_policy"
     ]
     assert context["work_mode"] == "contract_repair_no_tools"
+
+
+def test_settlement_no_tool_repair_preserves_the_outer_safety_boundary() -> None:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "curl_http_probe",
+            "description": "HTTP request",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    prompt = HostTargetPromptAssembler(tools=(tool,))(
+        _state(
+            turn_index=36,
+            budget={
+                "max_turns": 36,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 36,
+                "contract_repair_without_tools": True,
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["work_mode"] == "settlement"
+    assert context["allowed_decisions"] == ["finish"]
+    assert "settlement" in context["contract_repair_policy"]
+    assert "coverage mutation are frozen" in context["contract_repair_policy"]
+    assert "submit_claims or finish" in context["contract_repair_policy"]
+    assert "record_state" not in context["contract_repair_policy"]
+
+
+def test_empty_claim_repair_exposes_only_the_typed_submit_action() -> None:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "curl_http_probe",
+            "description": "HTTP request",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    prompt = HostTargetPromptAssembler(tools=(tool,))(
+        _state(
+            obligations={
+                "obligation:ready": {
+                    "id": "obligation:ready",
+                    "status": "ready_for_claim",
+                    "claim_class": "sqli",
+                    "evidence_refs": ["ev-ready"],
+                }
+            },
+            budget={
+                "contract_repair_without_tools": True,
+                "claim_submit_repair_active": True,
+                "claim_submit_repair_obligation_ids": ["obligation:ready"],
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert context["work_mode"] == "claim_submit_repair"
+    assert context["allowed_decisions"] == ["submit_claims"]
+    assert context["claim_submit_repair_obligation_ids"] == ["obligation:ready"]
+    assert "one or two exact ready" in context["claim_submit_repair_policy"]
 
 
 def test_needs_evidence_repair_reenables_only_target_repair_contract() -> None:
@@ -425,7 +497,10 @@ def test_settlement_wins_over_stale_claim_repair() -> None:
     assert prompt.segment_metrics["claim_repair_active"] is True
     assert context["work_mode"] == "settlement"
     assert context["claim_repair_active"] is True
-    assert "execute_tools and request_gate are invalid" in prompt.context_message["content"]
+    assert (
+        "execute_tools, request_gate and record_state are invalid"
+        in context["settlement_policy"]
+    )
 
 
 def test_claim_repair_keeps_the_normal_system_prefix_byte_stable() -> None:

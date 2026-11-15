@@ -2356,6 +2356,44 @@ def test_resource_level_opportunities_do_not_crowd_sibling_evidence() -> None:
     assert {row["opportunity_id"] for row in rows} == {"weak-1", "blind-sqli"}
 
 
+def test_identical_surface_opportunities_merge_across_tool_result_ids() -> None:
+    state = _state(
+        evidence_opportunities=[
+            {
+                "opportunity_id": "browser-call-a",
+                "target": "http://target.test/javascript",
+                "method": "GET",
+                "parameter": "phrase",
+                "fact_kinds": ["browser_execution", "html_execution_sink"],
+                "evidence_refs": ["ev-browser-a"],
+                "suggested_claim_classes": ["xss"],
+                "observations": ["script executed"],
+                "turn_index": 8,
+            },
+            {
+                "opportunity_id": "browser-call-b",
+                "target": "http://target.test/javascript",
+                "method": "GET",
+                "parameter": "phrase",
+                "fact_kinds": ["browser_execution", "html_execution_sink"],
+                "evidence_refs": ["ev-browser-b"],
+                "suggested_claim_classes": ["xss"],
+                "observations": ["same DOM sink"],
+                "turn_index": 9,
+            },
+        ]
+    )
+
+    rows = open_evidence_opportunities(state, limit=None)
+
+    assert len(rows) == 1
+    assert rows[0]["opportunity_id"] == "browser-call-a"
+    assert rows[0]["opportunity_ids"] == ["browser-call-a", "browser-call-b"]
+    assert rows[0]["evidence_refs"] == ["ev-browser-a", "ev-browser-b"]
+    assert rows[0]["suggested_claim_classes"] == ["xss"]
+    assert rows[0]["turn_index"] == 9
+
+
 def test_browser_assertion_without_injected_markup_is_not_xss_evidence() -> None:
     state = _state(obligations={})
     result = {
@@ -3726,8 +3764,8 @@ def test_unreachable_target_forces_settlement_without_a_third_probe() -> None:
         model_turns["count"] += 1
         if state.budget.get("target_unreachable"):
             return {
-                "decision": "record_state",
-                "reason": "Target transport is unavailable; preserve the blocked disposition.",
+                "decision": "finish",
+                "reason": "Target transport is unavailable; preserve the blocked debt.",
             }
         return {
             "decision": "execute_tools",
@@ -3767,6 +3805,10 @@ def test_unreachable_target_forces_settlement_without_a_third_probe() -> None:
     assert executed_calls["count"] == 2
     assert result.state.budget["target_unreachable_streak"] == 2
     assert result.state.budget["proof_budget_handoff_reason"] == "target_unreachable"
+    assert result.state.budget.get("settlement_model_partial_finish") is not True
+    assert result.state.budget["coverage_disposition"] == (
+        "partial_after_target_unreachable"
+    )
     assert result.state.phase_label == "close"
 
 
@@ -6632,211 +6674,24 @@ def test_resume_strips_repair_tail_even_when_compaction_removed_failed_decision(
     assert state.budget["consecutive_model_contract_failures"] == 0
 
 
-def test_settlement_cannot_retain_unproven_applicability_classes() -> None:
-    unit = {
-        "endpoint": "http://target.test/search",
-        "method": "GET",
-        "location": "query",
-        "name": "q",
-    }
-    state = _state(
-        settlement_mode=True,
-        budget={"settlement_mode": True},
-        input_points=[unit],
-        coverage_gaps={"unreviewed_units": [unit], "unreviewed_unit_count": 1},
-        applicability_records=[
-            {
-                **unit,
-                "classes": ["xss"],
-                "basis": ["HTML sink observed"],
-                "narrowed": [],
-                "reason": "The observed response contained an HTML context.",
-            }
-        ],
-    )
-
-    retained, condition = validate_agent_decision_turn(
-        state,
-        {
-            "decision": "record_state",
-            "applicability_records": [
-                {
-                    **unit,
-                    "classes": ["xss"],
-                    "basis": ["HTML sink observed"],
-                    "reason": "A reflected sink remains applicable.",
-                }
-            ],
-        },
-    )
-    assert condition == ""
-    assert unresolved_coverage_requirements(retained)
-    assert retained.loop_condition != "finish"
-
-    updated, _ = validate_agent_decision_turn(
-        state,
-        {
-            "decision": "record_state",
-            "applicability_records": [
-                {
-                    **unit,
-                    "classes": [],
-                    "narrowed": ["xss"],
-                    "basis": ["control response contains no script context"],
-                    "reason": "The parameter is consumed as a numeric selector.",
-                }
-            ],
-        },
-    )
-    assert updated.applicability_records[0]["narrowed"] == ["xss"]
-
-
-def test_settlement_cannot_create_first_time_narrowing() -> None:
-    unit = {
-        "endpoint": "http://target.test/search",
-        "method": "GET",
-        "location": "query",
-        "name": "q",
-    }
-    state = _state(
-        settlement_mode=True,
-        budget={"settlement_mode": True},
-        input_points=[unit],
-    )
-
-    with pytest.raises(ValueError, match="settlement_applicability_requires_prior_review"):
+def test_settlement_rejects_coverage_mislabeled_as_execute_tools() -> None:
+    with pytest.raises(ValueError, match="settlement_decision_not_allowed:record_state"):
         validate_agent_decision_turn(
-            state,
+            _state(
+                settlement_mode=True,
+                budget={"settlement_mode": True},
+                visited_endpoints=["http://target.test/search"],
+            ),
             {
-                "decision": "record_state",
-                "applicability_records": [
-                    {
-                        **unit,
-                        "classes": [],
-                        "narrowed": ["xss"],
-                        "basis": ["the page looked static"],
-                        "reason": "No test lane had completed before settlement.",
-                    }
-                ],
-            },
-        )
-
-
-def test_settlement_can_review_an_already_visited_surface_but_cannot_invent_input_review() -> None:
-    unit = {
-        "endpoint": "http://target.test/search",
-        "method": "GET",
-        "location": "query",
-        "name": "q",
-    }
-    state = _state(
-        settlement_mode=True,
-        budget={"settlement_mode": True},
-        input_points=[unit],
-        visited_endpoints=[unit["endpoint"]],
-    )
-
-    updated, _condition = validate_agent_decision_turn(
-        state,
-        {
-            "decision": "record_state",
-            "surface_review_records": [
-                {
-                    "endpoint": unit["endpoint"],
-                    "method": "GET",
-                    "disposition": "tested",
-                    "basis": ["the page was fetched"],
-                    "evidence_refs": ["ev-page"],
-                    "reason": "The earlier observation was reviewed before settlement.",
-                }
-            ],
-        },
-    )
-    assert updated.surface_review_records[0]["endpoint"] == unit["endpoint"]
-
-    with pytest.raises(ValueError, match="settlement_applicability_requires_prior_review"):
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "record_state",
-                "applicability_records": [
-                    {
-                        **unit,
-                        "classes": ["xss"],
-                        "basis": ["HTML sink observed"],
-                        "reason": "This judgment was never persisted before settlement.",
-                    }
-                ],
-            },
-        )
-
-
-def test_settlement_can_review_a_method_observed_in_a_parsed_form() -> None:
-    unit = {
-        "endpoint": "http://target.test/javascript",
-        "method": "POST",
-        "location": "body_form",
-        "name": "phrase",
-        "source_ref": "ev-form",
-        "tool_id": "curl_http_probe",
-    }
-    state = _state(
-        settlement_mode=True,
-        budget={"settlement_mode": True},
-        input_points=[unit],
-        visited_endpoints=[unit["endpoint"]],
-    )
-
-    updated, _condition = validate_agent_decision_turn(
-        state,
-        {
-            "decision": "record_state",
-            "surface_review_records": [
-                {
-                    "endpoint": unit["endpoint"],
-                    "method": "POST",
-                    "disposition": "not_applicable",
-                    "basis": ["form action and method were parsed from target HTML"],
-                    "evidence_refs": ["ev-form"],
-                    "reason": "The browser-only mechanism is outside the frozen proof segment.",
-                }
-            ],
-        },
-    )
-
-    assert updated.surface_review_records[0]["method"] == "POST"
-
-
-def test_settlement_still_rejects_a_method_without_target_observation() -> None:
-    state = _state(
-        settlement_mode=True,
-        budget={"settlement_mode": True},
-        input_points=[
-            {
-                "endpoint": "http://target.test/javascript",
-                "method": "POST",
-                "location": "body_form",
-                "name": "phrase",
-            }
-        ],
-        visited_endpoints=["http://target.test/javascript"],
-    )
-
-    with pytest.raises(
-        ValueError,
-        match="settlement_surface_review_requires_prior_observation",
-    ):
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "record_state",
+                "decision": "execute_tools",
                 "surface_review_records": [
                     {
-                        "endpoint": "http://target.test/javascript",
-                        "method": "POST",
-                        "disposition": "not_applicable",
-                        "basis": ["unbound inventory row"],
-                        "reason": "No target observation supports this method.",
+                        "endpoint": "http://target.test/search",
+                        "method": "GET",
+                        "disposition": "tested",
+                        "basis": ["bounded GET completed"],
+                        "evidence_refs": ["ev-tool-1"],
+                        "reason": "Attempted post-freeze coverage mutation.",
                     }
                 ],
             },
@@ -6854,7 +6709,7 @@ def test_settlement_after_proof_budget_refuses_more_tools() -> None:
         },
     )
 
-    with pytest.raises(ValueError, match="settlement_proof_budget_exhausted"):
+    with pytest.raises(ValueError, match="settlement_decision_not_allowed:execute_tools"):
         validate_agent_decision_turn(
             state,
             {
@@ -6896,6 +6751,38 @@ def test_budget_handoff_reserves_a_final_settlement_tail() -> None:
     assert state.budget["proof_budget_handoff_done"] is True
     assert state.budget["settlement_token_reserve"] > 0
     assert runner._budget_stop_reason(state) == ""
+
+
+def test_settlement_boundary_resets_only_the_consecutive_repair_streak() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=96,
+        max_settlement_turns=4,
+    )
+    state = _state(
+        turn_index=96,
+        budget={
+            "max_turns": 96,
+            "model_contract_failures": 32,
+            "consecutive_model_contract_failures": 3,
+            "model_contract_failure_signature": "proof_failure",
+            "contract_repair_ledger_fingerprint": "stale",
+        },
+    )
+
+    runner._enter_settlement_after_proof_budget(
+        state,
+        force=True,
+        reason="proof_turn_budget_exhausted",
+    )
+
+    assert state.budget["settlement_mode"] is True
+    assert state.budget["model_contract_failures"] == 32
+    assert "consecutive_model_contract_failures" not in state.budget
+    assert "model_contract_failure_signature" not in state.budget
+    assert "contract_repair_ledger_fingerprint" not in state.budget
 
 
 def test_new_evidence_at_the_proof_boundary_gets_one_bounded_proof_tail() -> None:
@@ -7430,7 +7317,7 @@ def test_proof_handoff_stays_closed_even_if_resume_inflated_max_turns() -> None:
         },
     )
 
-    with pytest.raises(ValueError, match="settlement_proof_budget_exhausted"):
+    with pytest.raises(ValueError, match="settlement_decision_not_allowed:execute_tools"):
         validate_agent_decision_turn(
             state,
             {
@@ -7442,81 +7329,41 @@ def test_proof_handoff_stays_closed_even_if_resume_inflated_max_turns() -> None:
         )
 
 
-def test_record_state_persists_settlement_coverage_without_tools() -> None:
-    state, condition = validate_agent_decision_turn(
-        _state(
-            turn_index=36,
-            obligations={},
-            input_points=[
-                {
-                    "endpoint": "http://target.test/search",
-                    "method": "GET",
-                    "location": "query",
-                    "name": "q",
-                }
-            ],
-            discovered_endpoints=[
-                {"endpoint": "http://target.test/search", "method": "GET"}
-            ],
-            surface_review_records=[
-                {
-                    "endpoint": "http://target.test/search",
-                    "method": "GET",
-                    "disposition": "blocked",
-                    "basis": ["the endpoint was previously requested"],
-                    "evidence_refs": [],
-                    "reason": "Waiting for the coverage review to finish.",
-                }
-            ],
-            applicability_records=[
-                {
-                    "endpoint": "http://target.test/search",
-                    "method": "GET",
-                    "location": "query",
-                    "name": "q",
-                    "classes": ["xss"],
-                    "basis": ["baseline GET returned static content"],
-                    "narrowed": [],
-                    "reason": "The input is server-rendered without reflection.",
-                }
-            ],
-            budget={
-                "max_turns": 36,
-                "settlement_mode": True,
-                "max_settlement_turns": 8,
+def test_settlement_rejects_record_state_after_coverage_freeze() -> None:
+    with pytest.raises(ValueError, match="settlement_decision_not_allowed:record_state"):
+        validate_agent_decision_turn(
+            _state(
+                turn_index=36,
+                obligations={},
+                input_points=[
+                    {
+                        "endpoint": "http://target.test/search",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "q",
+                    }
+                ],
+                budget={
+                    "max_turns": 36,
+                    "settlement_mode": True,
+                    "max_settlement_turns": 8,
+                },
+            ),
+            {
+                "decision": "record_state",
+                "phase_label": "close",
+                "surface_review_records": [
+                    {
+                        "endpoint": "http://target.test/search",
+                        "method": "GET",
+                        "disposition": "tested",
+                        "basis": ["bounded GET completed"],
+                        "evidence_refs": ["ev-tool-1"],
+                        "reason": "The input was reviewed.",
+                    }
+                ],
             },
-        ),
-        {
-            "decision": "record_state",
-            "phase_label": "close",
-            "surface_review_records": [
-                {
-                    "endpoint": "http://target.test/search",
-                    "method": "GET",
-                    "disposition": "tested",
-                    "basis": ["bounded GET completed"],
-                    "evidence_refs": ["ev-tool-1"],
-                    "reason": "The input was reviewed.",
-                }
-            ],
-            "applicability_records": [
-                {
-                    "endpoint": "http://target.test/search",
-                    "method": "GET",
-                    "location": "query",
-                    "name": "q",
-                        "classes": ["xss"],
-                    "basis": ["baseline GET returned static content"],
-                    "narrowed": ["xss"],
-                    "reason": "The input is server-rendered without reflection.",
-                }
-            ],
-        },
-    )
-
-    assert condition == ""
-    assert state.turn_index == 37
-    assert state.applicability_records[0]["name"] == "q"
+        )
 
 
 def test_record_state_persists_coverage_and_ignores_mixed_tool_work() -> None:
@@ -9119,11 +8966,13 @@ def test_claim_settlement_records_unfixable_lane_gap_honestly() -> None:
         )
     )
 
-    assert result.status == "budget_exhausted"
+    assert result.status == "finished"
     assert result.state.turn_index == 4
     assert result.state.obligations["obligation:custom"]["status"] == "not_attempted"
     assert result.state.budget["claim_repair_active"] is False
     assert result.state.budget["settlement_mode"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_completion_safe"] is False
     assert not settlement_reading(result.state)["complete"]
 
 
@@ -9256,13 +9105,15 @@ def test_needs_evidence_cannot_reopen_tools_after_settlement_started() -> None:
         _state(budget={"max_turns": 1, "max_settlement_turns": 4})
     )
 
-    assert result.status == "budget_exhausted"
+    assert result.status == "finished"
     assert len(model_states) >= 1
     assert executed_calls == []
     assert result.state.turn_index >= 1
     assert result.state.obligations["obligation:custom"]["status"] == "not_attempted"
     assert result.state.budget["claim_repair_active"] is False
     assert result.state.budget["settlement_mode"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_completion_safe"] is False
     assert not settlement_reading(result.state)["complete"]
 
 
@@ -9574,7 +9425,7 @@ def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
     assert result.state.applicability_records[0]["name"] == "id"
 
 
-def test_terminal_claim_resubmit_repair_reaches_record_state_and_finish() -> None:
+def test_terminal_claim_resubmit_does_not_restore_settlement_coverage_mutation() -> None:
     unit = {
         "endpoint": "http://target.test/item",
         "method": "GET",
@@ -9643,10 +9494,10 @@ def test_terminal_claim_resubmit_repair_reaches_record_state_and_finish() -> Non
     )
 
     assert result.status == "finished"
-    assert result.state.applicability_records[0]["narrowed"] == ["sqli"]
+    assert result.state.applicability_records[0]["narrowed"] == []
 
 
-def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
+def test_settlement_finishes_without_a_record_state_turn() -> None:
     model_states: list[HostTargetLoopState] = []
     model_turns = iter(
         (
@@ -9661,19 +9512,6 @@ def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
                 "tool_calls": [
                     {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/next"}}
                 ],
-                "surface_review_records": [
-                    {
-                        "endpoint": "http://target.test/static",
-                        "method": "GET",
-                        "disposition": "not_applicable",
-                        "basis": ["baseline navigation"],
-                        "reason": "Static asset has no input channel.",
-                    }
-                ],
-            },
-            {
-                "decision": "record_state",
-                "phase_label": "close",
                 "surface_review_records": [
                     {
                         "endpoint": "http://target.test/static",
@@ -9714,9 +9552,7 @@ def test_record_state_consumes_a_settlement_turn_before_finish() -> None:
     assert model_states[2].budget["settlement_mode"] is True
     assert model_states[2].budget["proof_budget_handoff_done"] is True
     assert result.state.turn_index == 3
-    assert result.state.budget["settlement_auto_finish_reason"] == (
-        "canonical_frontier_clean_after_record_state"
-    )
+    assert result.state.budget.get("settlement_auto_finish_reason") is None
     assert result.state.surface_review_records[0]["endpoint"] == "http://target.test/static"
 
 
@@ -10053,6 +9889,39 @@ def test_missing_claim_with_open_proof_gets_one_control_only_repair() -> None:
     )
 
 
+def test_empty_claim_repair_targets_exact_evidence_ready_work() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            "obligation:ready": {
+                "id": "obligation:ready",
+                "claim_class": "sqli",
+                "status": "ready_for_claim",
+                "target": "http://target.test/item",
+                "evidence_refs": ["ev-ready"],
+            }
+        }
+    )
+
+    updated = runner._model_contract_repair_state(
+        state,
+        {},
+        ValueError(
+            "submit_claims_requires_non_empty_claim_submissions: emit at least one"
+        ),
+    )
+
+    assert updated.budget["contract_repair_without_tools"] is True
+    assert updated.budget["claim_submit_repair_active"] is True
+    assert updated.budget["claim_submit_repair_obligation_ids"] == [
+        "obligation:ready"
+    ]
+
+
 def test_no_tool_contract_repair_is_cleared_after_one_repair_turn() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -10327,6 +10196,101 @@ def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> 
     assert calls == 4
 
 
+def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "finish",
+            "reason": "Evidence supporting the remaining debt is unavailable.",
+            "phase_label": "close",
+        },
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=4,
+    )
+    result = runner.run(
+        _state(
+            turn_index=2,
+            obligations={
+                "obligation:open": {
+                    "id": "obligation:open",
+                    "claim_class": "xss",
+                    "target": "http://target.test/xss",
+                    "status": "needs_evidence",
+                    "retry_open": True,
+                }
+            },
+            budget={
+                "max_turns": 2,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 2,
+                "max_settlement_turns": 4,
+            },
+        )
+    )
+
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["settlement_model_partial_finish"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
+    assert result.state.budget["coverage_disposition"] == "partial_after_deferred_coverage"
+
+
+def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> None:
+    model_calls = 0
+
+    def model_turn(_state: HostTargetLoopState) -> dict:
+        nonlocal model_calls
+        model_calls += 1
+        return {
+            "decision": "finish",
+            "reason": "No further target tools are available.",
+            "phase_label": "close",
+        }
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=4,
+    )
+    result = runner.run(
+        _state(
+            turn_index=2,
+            obligations={
+                "obligation:ready": {
+                    "id": "obligation:ready",
+                    "status": "ready_for_claim",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item",
+                    "evidence_refs": ["ev-1"],
+                }
+            },
+            budget={
+                "max_turns": 2,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 2,
+                "max_settlement_turns": 4,
+            },
+        )
+    )
+
+    assert model_calls == 2
+    assert result.status == "finished"
+    assert result.state.budget["settlement_finish_triage_rejections"] == 1
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_completion_safe"] is False
+    assert any(
+        row.get("kind") == "settlement_finish_rejected_for_claim_triage"
+        for row in result.state.memory
+    )
+    assert result.state.obligations["obligation:ready"]["status"] == "not_attempted"
+
+
 def test_settlement_budget_finishes_when_every_obligation_is_terminal() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -10566,8 +10530,12 @@ def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
         )
     )
 
-    assert result.status == "budget_exhausted"
-    assert result.state.budget["coverage_disposition"] == "partial_after_settlement_budget"
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["coverage_disposition"] == (
+        "partial_after_deferred_coverage"
+    )
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.obligations["obligation:open"]["retry_open"] is False
     assert result.state.budget["settlement_unresolved_obligation_ids"] == [
@@ -10639,12 +10607,16 @@ def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited
         )
     )
 
-    assert result.status == "budget_exhausted"
-    assert result.state.terminal_status == "budget_exhausted"
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["terminal_guard_finished_partial"] is True
     assert result.state.budget["coverage_disposition"] == (
-        "partial_after_settlement_budget"
+        "partial_after_deferred_coverage"
     )
-    assert result.state.budget["settlement_unvisited_endpoints"]
+    guard_reading = result.state.budget["terminal_guard_settlement_reading"]
+    assert guard_reading["unvisited_surface_endpoints"][0]["endpoint"] == (
+        "http://target.test/admin/unvisited"
+    )
 
 
 def test_low_value_visited_page_debt_finishes_as_truthful_partial() -> None:

@@ -278,7 +278,33 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
         tool for tool in control_tools
         if tool["function"]["name"] == "finish"
     )
-    assert "settlement_safe_to_finish is true" in finish["function"]["description"]
+    assert "partial finish is valid" in finish["function"]["description"]
+    settlement_tools = host_target_worker._provider_tools_for_mode(
+        [],
+        tool_free_output=True,
+        context_mode="settlement",
+    )
+    settlement_tool_names = {tool["function"]["name"] for tool in settlement_tools}
+    assert settlement_tool_names == {"submit_claims", "finish"}
+    settlement_claim_tool = next(
+        tool
+        for tool in settlement_tools
+        if tool["function"]["name"] == "submit_claims"
+    )
+    assert settlement_claim_tool["function"]["parameters"]["properties"][
+        "claim_submissions"
+    ]["maxItems"] == 2
+    claim_repair_tools = host_target_worker._provider_tools_for_mode(
+        [],
+        tool_free_output=True,
+        context_mode="claim_submit_repair",
+    )
+    assert [tool["function"]["name"] for tool in claim_repair_tools] == [
+        "submit_claims"
+    ]
+    assert claim_repair_tools[0]["function"]["parameters"]["properties"][
+        "claim_submissions"
+    ]["maxItems"] == 2
     report_schema = claims_schema["items"]["properties"]["report_fields"]
     assert set(report_schema["required"]) == {
         "title",

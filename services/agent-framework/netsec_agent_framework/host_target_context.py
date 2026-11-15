@@ -49,7 +49,7 @@ _SYSTEM_POLICY = (
     "Endpoint visitation is discovery, not coverage. Exercised fields are recorded automatically; applicability and narrowing are model judgements. A negative browser/HTTP test closes a surface-semantic mechanism only through record_state.applicability_records with narrowed=[class], tested evidence in basis, and a reason; memory notes do not close coverage. Stage-1 class floors are not obligations. Preserve unknown mechanisms and do not build a fixed class matrix. Unknown mechanisms must declare effect kinds from evidence_facts or capability contracts. Tested requires target-bound effect evidence. Triage evidence_opportunities before finish; tool_effect receipts do not consume them. "
     "Only the independent Judge writes terminal obligation verdicts. Batch up to eight target-bound claims when they share a target state, with compact model-authored report_fields; put evidence IDs in evidence_refs instead of raw logs. Before the first claim for a live class with frontier skill_refs, load one matching methodology skill or record why it is not applicable. Do not infer privilege from labels. Continue justified breadth after a verdict. If evidence proves only a narrower condition, open a new, precisely scoped hypothesis; never convert a refutation into an unsupported acceptance. "
     "Explore by trust boundary and observed data flow. Compare a control with the smallest safe perturbation and require an independent readback, execution or callback signal for the effect. Resolve a ready claim or proof-complete evidence opportunity before opening an unrelated surface. While relevant unvisited endpoints remain, include a new observation in non-repair batches; repeat reads only for a changed control or explicit fresh reason, not by default. When exploration.switch_recommended is true and no active claim repair requires the current surface, switch to a recommended surface. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes only from that complete frontier. "
-    "Never return decision=execute_tools without a concrete provider-native tool call. Batch 3-8 independent, safe tool calls when useful. When budget.settlement_mode is true, tools are frozen: submit already-supported claims, or use decision=record_state only to attach evidence/reasons to pre-existing coverage judgments; do not create first-time coverage or narrow untested mechanisms. Do not repeat long disposition lists in finish; long finish payloads can be truncated. Use agent_spawn only for an independent obligation that needs separate context or capability; consume only evidence-backed child results. "
+    "Never return decision=execute_tools without a concrete provider-native tool call. Batch 3-8 independent, safe tool calls when useful. During proof, use record_state to persist only evidence-backed coverage judgments. When budget.settlement_mode is true, tools and coverage mutation are frozen: submit already-supported claims, or finish with truthful unresolved debt. Do not repeat long disposition lists in finish; long finish payloads can be truncated. Use agent_spawn only for an independent obligation that needs separate context or capability; consume only evidence-backed child results. "
     "When provider tools are available, submit_claims, record_state and finish are native control-tool calls: invoke the function with schema-complete arguments instead of serializing a control decision as free-form JSON. If a native control call is rejected, correct only the failed arguments; do not repeat the same prose decision. Consume typed_evidence_facts and effect receipts before reading an artifact. When exact bytes are still required, combine related markers into one bounded regex read rather than issuing adjacent resource_read calls for each field. "
     "When no tool is needed, return exactly one JSON object with no prose: "
     "{\"decision\":\"execute_tools|request_gate|submit_claims|record_state|finish\",\"reason\":\"...\",\"phase_label\":\"observe|hypothesize|validate|exploit|verify|close\",\"tool_calls\":[],\"hypothesis_updates\":[],\"obligation_updates\":[],\"claim_submissions\":[],\"memory_updates\":[],\"input_unit_updates\":[],\"surface_endpoint_updates\":[],\"surface_review_records\":[],\"applicability_records\":[],\"source_usage\":[],\"pending_gate\":{}}. "
@@ -61,9 +61,10 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "You are closing one authorized Host target session. Target tools are unavailable; "
     "all proof work is frozen. Use only facts, evidence references, open obligations and "
     "coverage gaps already present in current_target_state. Prefer one provider-native control "
-    "tool call: submit_claims, record_state, or finish. If native control calls are unavailable, "
-    "return exactly one equivalent JSON object with no prose. Allowed decisions are only submit_claims, record_state, "
-    "and finish; execute_tools and request_gate are invalid in this stage. Submit every "
+    "tool call: submit_claims or finish. If native control calls are unavailable, "
+    "return exactly one equivalent JSON object with no prose. Allowed decisions are only submit_claims "
+    "and finish; execute_tools, request_gate and record_state are invalid in this stage. Submit at most "
+    "two evidence-ready claims per closure turn, then return for the next bounded batch or finish. Submit every "
     "evidence-ready obligation and every claim-ready opportunity whose visible target-bound "
     "evidence supports a falsifiable claim. Do not leave such an opportunity untriaged merely "
     "because another claim is already ready; a target-bound control/payload differential that isolates "
@@ -73,23 +74,10 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "risk_level, impact, poc and remediation; add description, cwe, cvss and repro when "
     "supported by the evidence. If skill or knowledge tools were used in this target session, "
     "include source_usage with claim_id=session for source guidance that shaped the overall strategy, or a concrete claim id, plus sources, query and outcome, or a short "
-    "no_source_reason when those sources did not materially shape the claim. Use record_state only to attach already-read evidence to an existing applicability or surface row. Do not create a first-time row in settlement and do not narrow an unobserved mechanism; those remain explicit coverage debt. After the ledgers are current, use finish, which may truthfully end as partial when debt remains. Do not invent target "
+    "no_source_reason when those sources did not materially shape the claim. When evidence cannot support a claim, use finish and state the unresolved categories in reason. The platform terminalizes open work and preserves blocking/deferred debt in a truthful partial result. Do not invent target "
     "effects, evidence, or coverage dispositions. Required JSON shape: "
-    '{"decision":"submit_claims|record_state|finish","reason":"...",'
-    '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
-    '"surface_review_records":[],"input_unit_updates":[],"surface_endpoint_updates":[],'
-    '"source_usage":[]}. '
-    "record_state item shapes: surface_review_records=[{endpoint,method,disposition,basis,evidence_refs,reason}] "
-    "where disposition is tested|not_applicable|blocked|out_of_scope|duplicate and basis is a "
-    "non-empty observed-ref list; applicability_records=[{endpoint,method,location,name,classes,"
-    "basis,narrowed,reason}] where classes and narrowed are class-code lists, never booleans. "
-    "In settlement, a class retained in classes must already have a terminal obligation for the "
-    "same unit and class. First-time narrowing is invalid; leave it open and end partial. "
-    "Only unseen/unvisited endpoints (for example a GET page that was never requested) are "
-    "outside settlement closure scope; never fabricate a prior observation for them. "
-    "record_state may only close an already visited endpoint or an input unit present in the "
-    "pre-freeze frontier. Any remaining unvisited endpoint is explicit partial debt. "
-    "Persist valid records in batches of up to 10 and only then call finish."
+    '{"decision":"submit_claims|finish","reason":"...",'
+    '"phase_label":"verify|close","claim_submissions":[],"source_usage":[]}.'
 )
 
 _CLAIM_REPAIR_SYSTEM_POLICY = (
@@ -118,6 +106,25 @@ _NO_TOOL_CONTRACT_REPAIR_POLICY = (
     '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
     '"surface_review_records":[],"input_unit_updates":[],"surface_endpoint_updates":[]}. '
     "For record_state, tool_calls and hypothesis_updates are invalid."
+)
+
+_SETTLEMENT_NO_TOOL_CONTRACT_REPAIR_POLICY = (
+    "The previous settlement response omitted a schema-complete provider-native control "
+    "call. Target tools and coverage mutation are frozen. Return exactly one native "
+    "submit_claims or finish call. If native calls are unavailable, return exactly one "
+    "JSON object with decision submit_claims or finish and no prose. Use only evidence "
+    "and opportunity IDs already present in current_target_state; never invent target "
+    "effects, evidence, or coverage dispositions. A finish may truthfully end partial, "
+    "but it must not be used to bypass an evidence-ready claim or opportunity."
+)
+
+_CLAIM_SUBMIT_REPAIR_POLICY = (
+    "The previous response selected submit_claims without a usable claim object even "
+    "though current_target_state contains evidence-ready work. Target execution and "
+    "coverage mutation are disabled for this one repair turn. Return exactly one native "
+    "submit_claims call with one or two exact ready obligation or opportunity IDs and "
+    "their already-recorded evidence_refs. Do not return an empty array, infer new "
+    "evidence, or broaden reconnaissance."
 )
 
 _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
@@ -154,6 +161,9 @@ class HostTargetPromptAssembler:
     def __call__(self, state: HostTargetLoopState) -> HostTargetPrompt:
         proof_turn_limit = int(state.budget.get("max_turns") or 0)
         repair_active = bool(state.budget.get("claim_repair_active"))
+        claim_submit_repair_active = bool(
+            state.budget.get("claim_submit_repair_active")
+        )
         no_tool_contract_repair = bool(
             state.budget.get("contract_repair_without_tools")
         )
@@ -230,16 +240,38 @@ class HostTargetPromptAssembler:
             context_payload["claim_repair_active"] = True
             context_payload["claim_repair_policy"] = _CLAIM_REPAIR_SYSTEM_POLICY
         if no_tool_contract_repair:
-            context_payload["work_mode"] = "contract_repair_no_tools"
-            context_payload["contract_repair_policy"] = _NO_TOOL_CONTRACT_REPAIR_POLICY
+            if settlement_only:
+                # Settlement is the outer safety boundary. A repair turn may
+                # remove target execution, but it must never restore coverage
+                # mutation or change the provider's work mode back to a
+                # proof-era repair lane.
+                context_payload["contract_repair_policy"] = (
+                    _SETTLEMENT_NO_TOOL_CONTRACT_REPAIR_POLICY
+                )
+            elif claim_submit_repair_active:
+                context_payload["work_mode"] = "claim_submit_repair"
+                context_payload["claim_submit_repair_policy"] = (
+                    _CLAIM_SUBMIT_REPAIR_POLICY
+                )
+                context_payload["claim_submit_repair_obligation_ids"] = list(
+                    state.budget.get("claim_submit_repair_obligation_ids") or ()
+                )[:8]
+                context_payload["claim_submit_repair_opportunity_ids"] = list(
+                    state.budget.get("claim_submit_repair_opportunity_ids") or ()
+                )[:8]
+            else:
+                context_payload["work_mode"] = "contract_repair_no_tools"
+                context_payload["contract_repair_policy"] = (
+                    _NO_TOOL_CONTRACT_REPAIR_POLICY
+                )
         if isinstance(state.budget.get("target_unreachable"), dict):
             context_payload["target_unreachable_policy"] = (
                 "Target transport is closed after consecutive failures. Do not "
                 "retry target tools. Preserve accepted findings, submit only "
-                "already-evidenced claims, and use record_state to persist an "
-                "explicit blocked/disposition row for every remaining unreviewed "
-                "input and unvisited endpoint using the recorded liveness "
-                "evidence. Then finish; do not invent evidence."
+                "already-evidenced claims, and preserve every remaining input, "
+                "mechanism, and endpoint as explicit blocking debt. Finish only "
+                "after claim triage; the terminal outcome remains a truthful "
+                "transport-blocked budget stop, not a successful completion."
             )
         # Work-mode and repair/settlement policies are added after the typed
         # workboard is built. Re-apply the boundary now; otherwise 1-2K chars of
@@ -979,11 +1011,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
     }
     if bool(state.budget.get("settlement_mode")):
-        allowed_decisions = ["record_state"]
+        allowed_decisions = ["finish"]
         if ready_obligation_ids or claim_ready_opportunity_ids:
             allowed_decisions.insert(0, "submit_claims")
-        if settlement.get("complete") or settlement.get("safe_to_finish"):
-            allowed_decisions = ["finish"]
+    elif bool(state.budget.get("claim_submit_repair_active")):
+        allowed_decisions = ["submit_claims"]
     else:
         allowed_decisions = [
             "execute_tools",

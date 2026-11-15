@@ -1172,6 +1172,9 @@ class HostTargetLoopRunner:
         # repair from gathering the target evidence it had just requested and
         # produced alternating no-tool contract failures.
         update.budget.pop("contract_repair_without_tools", None)
+        update.budget.pop("claim_submit_repair_active", None)
+        update.budget.pop("claim_submit_repair_obligation_ids", None)
+        update.budget.pop("claim_submit_repair_opportunity_ids", None)
         failures = int(update.budget.get("model_contract_failures") or 0) + 1
         signature = _model_contract_failure_signature(str(error))
         # The repair allowance is consecutive failures since the last valid
@@ -1520,10 +1523,12 @@ class HostTargetLoopRunner:
             and not bool(update.budget.get("settlement_mode"))
             and open_proof_obligations
         )
-        submit_claims_needs_evidence = (
+        claim_ready_obligations, claim_ready_opportunities = (
+            claim_ready_ids(update)
+        )
+        submit_claims_needs_evidence = bool(
             _is_missing_claim_contract_error(str(error))
-            and bool(open_obligation_ids(update))
-            and not bool(update.budget.get("settlement_mode"))
+            and (claim_ready_obligations or claim_ready_opportunities)
         )
         if submit_claims_needs_evidence:
             # The model intended to submit evidence it had already gathered but
@@ -1531,6 +1536,14 @@ class HostTargetLoopRunner:
             # the three typed control schemas instead of all target tools and
             # prevents another broad JSON generation from repeating the defect.
             update.budget["contract_repair_without_tools"] = True
+            if not bool(update.budget.get("settlement_mode")):
+                update.budget["claim_submit_repair_active"] = True
+                update.budget["claim_submit_repair_obligation_ids"] = list(
+                    claim_ready_obligations
+                )[:8]
+                update.budget["claim_submit_repair_opportunity_ids"] = list(
+                    claim_ready_opportunities
+                )[:8]
         if (
             "execute_tools requires at least one tool call" in str(error)
             or _is_missing_claim_contract_error(str(error))
@@ -1566,7 +1579,10 @@ class HostTargetLoopRunner:
                     update.budget["contract_repair_without_tools"] = True
             elif not submit_claims_needs_evidence:
                 update.budget["contract_repair_without_tools"] = True
-        correction = _contract_repair_correction(str(error))
+        correction = _contract_repair_correction(
+            str(error),
+            settlement_mode=bool(update.budget.get("settlement_mode")),
+        )
         if claim_repair_ids:
             correction = (
                 "Do not resubmit the claim with the same evidence. Enter the bounded "
@@ -2296,6 +2312,18 @@ class HostTargetLoopRunner:
         if not bool(state.budget.get("settlement_mode")):
             state.budget["settlement_mode"] = True
             state.budget["max_settlement_turns"] = self.max_settlement_turns
+            # Proof and settlement have separate failure domains. A valid
+            # proof decision already cleared its repairs; however the final
+            # proof turn can legitimately fail and trigger handoff. Carrying
+            # that streak into settlement made the first malformed closure
+            # response inherit a nearly exhausted proof repair allowance.
+            state.budget.pop("consecutive_model_contract_failures", None)
+            state.budget.pop("model_contract_failure_signature", None)
+            state.budget.pop("contract_repair_ledger_fingerprint", None)
+            state.budget.pop(
+                "contract_repair_cycles_without_ledger_progress",
+                None,
+            )
             state.budget["settlement_phase_before"] = state.phase_label or "verify"
             state.budget["settlement_basis_per_run_token_budget"] = (
                 _non_negative_int(state.budget.get("per_run_token_budget"))
@@ -2351,12 +2379,12 @@ class HostTargetLoopRunner:
                         "instruction": (
                             "Target tools are closed and unavailable. Do not return "
                             "decision=execute_tools. Submit Judge-ready claims from the "
-                            "already recorded evidence, persist coverage records in bounded "
-                            "record_state turns, and finish on a later settlement turn."
+                            "already recorded evidence, or finish with every unresolved "
+                            "mechanism and endpoint preserved as truthful partial debt. "
+                            "record_state is unavailable after settlement starts."
                         ),
                         "allowed_decisions": [
                             "submit_claims",
-                            "record_state",
                             "finish",
                         ],
                         "prior_transcript_messages_dropped": previous_messages,
@@ -4836,23 +4864,6 @@ def _record_evidence_opportunities(
     ]
 
 
-def _model_used_evidence_refs(state: HostTargetLoopState) -> set[str]:
-    """Evidence references already consumed by model-owned state."""
-
-    used: set[str] = set()
-    for row in (*state.hypotheses, *state.obligations.values()):
-        if not isinstance(row, Mapping):
-            continue
-        if str(row.get("status") or "").strip().lower() in {
-            "rejected",
-            "discarded",
-            "invalid",
-        }:
-            continue
-        used.update(_string_values(row.get("evidence_refs")))
-    return used
-
-
 def open_evidence_opportunities(
     state: HostTargetLoopState,
     *,
@@ -4860,85 +4871,9 @@ def open_evidence_opportunities(
 ) -> list[dict[str, Any]]:
     """Strong evidence awaiting model attribution or explicit disposition."""
 
-    from .domain_ledger import (
-        evidence_opportunity_is_model_linked,
-        is_resource_level_claim_class,
-    )
+    from .domain_ledger import canonical_evidence_opportunities
 
-    used = _model_used_evidence_refs(state)
-    rows = [
-        dict(row)
-        for row in state.evidence_opportunities
-        if isinstance(row, Mapping)
-        and not evidence_opportunity_is_model_linked(
-            state,
-            row,
-            used_evidence_refs=used,
-        )
-    ]
-    merged: dict[tuple[str, ...] | str, dict[str, Any]] = {}
-    for row in rows:
-        suggested = {
-            canonical_class_name(item)
-            for item in _string_values(row.get("suggested_claim_classes"))
-            if canonical_class_name(item)
-        }
-        target = _canonical_endpoint(row.get("target"))
-        if target and suggested and all(
-            is_resource_level_claim_class(item) for item in suggested
-        ):
-            key: tuple[str, ...] | str = (
-                "resource",
-                target,
-                *sorted(suggested),
-            )
-        else:
-            key = str(row.get("opportunity_id") or id(row))
-        existing = merged.get(key)
-        if existing is None:
-            merged[key] = dict(row)
-            continue
-        existing["evidence_refs"] = sorted(
-            {
-                *_string_values(existing.get("evidence_refs")),
-                *_string_values(row.get("evidence_refs")),
-            }
-        )[:8]
-        existing["fact_kinds"] = sorted(
-            {
-                *_string_values(existing.get("fact_kinds")),
-                *_string_values(row.get("fact_kinds")),
-            }
-        )
-        existing["observations"] = list(
-            dict.fromkeys(
-                (
-                    *_string_values(existing.get("observations")),
-                    *_string_values(row.get("observations")),
-                )
-            )
-        )[:4]
-        existing["opportunity_ids"] = sorted(
-            {
-                *(
-                    existing.get("opportunity_ids")
-                    if isinstance(existing.get("opportunity_ids"), list)
-                    else (str(existing.get("opportunity_id") or ""),)
-                ),
-                *(row.get("opportunity_ids") or ()),
-                str(row.get("opportunity_id") or ""),
-            }
-            - {""}
-        )
-        existing["turn_index"] = max(
-            _non_negative_int(existing.get("turn_index")),
-            _non_negative_int(row.get("turn_index")),
-        )
-        if all(
-            is_resource_level_claim_class(item) for item in suggested
-        ):
-            existing["parameter"] = ""
-    rows = list(merged.values())
+    rows = canonical_evidence_opportunities(state)
     rows.sort(key=_evidence_opportunity_priority)
     return rows if limit is None else rows[: max(0, limit)]
 
@@ -4966,112 +4901,6 @@ def priority_typed_evidence_facts(
     ][-remaining:]
     selected_ids = {id(row) for row in (*durable, *recent)}
     return [row for row in materialized if id(row) in selected_ids]
-
-
-def _validate_settlement_coverage_updates(
-    state: HostTargetLoopState,
-    *,
-    surface_review_updates: Iterable[Any],
-    applicability_updates: Iterable[Any],
-) -> None:
-    """Reject first-time coverage judgments after target tools are frozen."""
-
-    if not bool(state.budget.get("settlement_mode")):
-        return
-    observed_surfaces = {
-        (_canonical_endpoint(endpoint), "GET")
-        for endpoint in state.visited_endpoints
-        if _canonical_endpoint(endpoint)
-    }
-    observed_surfaces.update(
-        (
-            _canonical_endpoint(row.get("endpoint")),
-            str(row.get("method") or "GET").strip().upper(),
-        )
-        for row in state.discovered_endpoints
-        if isinstance(row, Mapping)
-        and _canonical_endpoint(row.get("endpoint"))
-        and bool(row.get("source_ref") or row.get("evidence_refs"))
-    )
-    # A parsed form action is request-surface observation even when no POST has
-    # been sent yet. The method and parameter identities came from target-bound
-    # HTML, so settlement may disposition that exact surface. It still cannot
-    # invent a method from a class name or from an obligation label.
-    observed_surfaces.update(
-        (
-            _canonical_endpoint(row.get("endpoint")),
-            str(row.get("method") or "").strip().upper(),
-        )
-        for row in state.input_points
-        if isinstance(row, Mapping)
-        and _canonical_endpoint(row.get("endpoint"))
-        and str(row.get("method") or "").strip()
-        and bool(row.get("source_ref") or row.get("evidence_refs") or row.get("tool_id"))
-    )
-    existing_surfaces = observed_surfaces | {
-        (
-            _canonical_endpoint(row.get("endpoint")),
-            str(row.get("method") or "GET").strip().upper(),
-        )
-        for row in state.surface_review_records
-        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
-    }
-    for index, raw in enumerate(surface_review_updates):
-        if not isinstance(raw, Mapping):
-            continue
-        if not _string_values(raw.get("basis")) or not str(raw.get("reason") or "").strip():
-            continue
-        key = (
-            _canonical_endpoint(raw.get("endpoint")),
-            str(raw.get("method") or "GET").strip().upper(),
-        )
-        if key not in existing_surfaces:
-            raise ValueError(
-                "settlement_surface_review_requires_prior_observation:"
-                f"{index}:{key[0]}:{key[1]}"
-            )
-
-    existing_applicability = {
-        _input_unit_key(row): dict(row)
-        for row in state.applicability_records
-        if isinstance(row, Mapping)
-    }
-    for index, raw in enumerate(applicability_updates):
-        if not isinstance(raw, Mapping):
-            continue
-        key = _input_unit_key(raw)
-        prior = existing_applicability.get(key)
-        if prior is None:
-            raise ValueError(
-                "settlement_applicability_requires_prior_review:"
-                f"{index}:{key[0]}:{key[1]}:{key[3]}"
-            )
-        prior_classes = {
-            canonical_class_name(item)
-            for item in _string_values(prior.get("classes"))
-            if canonical_class_name(item)
-        }
-        proven_or_attempted = {
-            canonical_class_name(row.get("claim_class"))
-            for row in (*state.hypotheses, *state.obligations.values())
-            if isinstance(row, Mapping)
-            and _surface_key(
-                row.get("target"), row.get("method"), row.get("parameter")
-            )
-            == _surface_key(key[0], key[1], key[3])
-            and _string_values(row.get("evidence_refs"))
-        }
-        for class_name in (
-            canonical_class_name(item)
-            for item in _string_values(
-                raw.get("narrowed") or raw.get("narrowed_classes")
-            )
-        ):
-            if class_name and class_name not in prior_classes | proven_or_attempted:
-                raise ValueError(
-                    "settlement_narrowing_requires_prior_observation:"
-                    f"{index}:{key[0]}:{key[3]}:{class_name}"
-                )
 
 
 def _complete_applicability_identity(
@@ -5677,8 +5506,36 @@ def _is_missing_claim_contract_error(error: str) -> bool:
     )
 
 
-def _contract_repair_correction(error: str) -> str:
+def _contract_repair_correction(
+    error: str,
+    *,
+    settlement_mode: bool = False,
+) -> str:
     """Turn a fail-closed contract error into the next legal action."""
+
+    if settlement_mode:
+        if _is_missing_claim_contract_error(error) or error.startswith(
+            "terminal_obligation_cannot_be_resubmitted"
+        ):
+            return (
+                "Target tools and coverage mutation are frozen in settlement. "
+                "Submit only a known evidence-ready obligation or opportunity ID "
+                "with its existing target-bound evidence. Do not resubmit a "
+                "terminal claim. If no distinct ready claim remains, finish and "
+                "preserve unresolved work as explicit partial debt."
+            )
+        if error.startswith("submit_claims_without_open_obligations"):
+            return (
+                "No open obligation remains in settlement. submit_claims cannot "
+                "reopen a terminal finding. Use finish; any remaining coverage "
+                "debt will remain explicit in the partial result."
+            )
+        return (
+            "Settlement allows only submit_claims and finish. Target tools, "
+            "request_gate and record_state are frozen. Use only evidence and "
+            "opportunity IDs already present in current_target_state; never "
+            "invent a claim or coverage disposition."
+        )
 
     if error.startswith("obligation_status_requires_judge:"):
         return (
@@ -9025,6 +8882,7 @@ def _enforce_finished_state_consistency(
     settlement = settlement_reading(update)
     forced_partial_finish = bool(
         update.budget.get("settlement_contract_repair_partial_finish")
+        or update.budget.get("settlement_model_partial_finish")
     )
     if forced_partial_finish:
         update.terminal_status = "finished"
@@ -10729,6 +10587,37 @@ def settlement_ready_for_finish(state: HostTargetLoopState) -> bool:
     return bool(reading["complete"] or reading["safe_to_finish"])
 
 
+def claim_ready_ids(
+    state: HostTargetLoopState,
+) -> tuple[list[str], list[str]]:
+    """Return claim-ready obligations and target-bound opportunity IDs.
+
+    Settlement may end partial, but it must not discard evidence that is
+    already sufficient for independent Judge review. The prompt and finish
+    gate use this same definition of ready work.
+    """
+
+    obligation_ids = [
+        obligation_id
+        for obligation_id, row in state.obligations.items()
+        if isinstance(row, Mapping)
+        and (
+            str(row.get("status") or "").strip().lower() == "ready_for_claim"
+            or (
+                str(row.get("status") or "").strip().lower() == "needs_evidence"
+                and bool(row.get("retry_open"))
+            )
+        )
+    ]
+    opportunity_ids = [
+        str(row.get("opportunity_id") or "")
+        for row in open_evidence_opportunities(state, limit=None)
+        if str(row.get("opportunity_id") or "")
+        and _string_values(row.get("evidence_refs"))
+    ]
+    return obligation_ids, list(dict.fromkeys(opportunity_ids))
+
+
 def reconcile_host_terminal_outcome(
     state: HostTargetLoopState,
     *,
@@ -10840,6 +10729,12 @@ def validate_agent_decision_turn(
             decision = "record_state"
         elif list(turn.get("claim_submissions") or ()):
             decision = "submit_claims"
+    if bool(state.budget.get("settlement_mode")) and decision in {
+        "execute_tools",
+        "request_gate",
+        "record_state",
+    }:
+        raise ValueError(f"settlement_decision_not_allowed:{decision}")
 
     update = state.model_copy(deep=True)
     provider_context = turn.get("_host_target_context_message")
@@ -11119,16 +11014,6 @@ def validate_agent_decision_turn(
             for row in raw_applicability_for_gate
         ]
         turn = {**turn, "applicability_records": raw_applicability_for_gate}
-    if surface_review_updates or isinstance(raw_applicability_for_gate, list):
-        _validate_settlement_coverage_updates(
-            state,
-            surface_review_updates=surface_review_updates,
-            applicability_updates=(
-                raw_applicability_for_gate
-                if isinstance(raw_applicability_for_gate, list)
-                else ()
-            ),
-        )
     if any(
         len(rows) > _MAX_UPDATES_PER_TURN
         for rows in (
@@ -12548,7 +12433,88 @@ def validate_agent_decision_turn(
         update.claim_submissions = deduped_claims
     elif decision == "finish":
         settlement = settlement_reading(update)
-        if not settlement["safe_to_finish"]:
+        triage_obligation_ids, triage_opportunity_ids = claim_ready_ids(
+            update
+        )
+        triage_rejections = _non_negative_int(
+            update.budget.get("settlement_finish_triage_rejections")
+        )
+        target_unreachable = bool(settlement.get("target_unreachable")) or isinstance(
+            update.budget.get("target_unreachable"), Mapping
+        )
+        if (
+            bool(update.budget.get("settlement_mode"))
+            and (triage_obligation_ids or triage_opportunity_ids)
+            and triage_rejections < 1
+            and not target_unreachable
+        ):
+            update.budget["settlement_finish_triage_rejections"] = (
+                triage_rejections + 1
+            )
+            update.loop_condition = ""
+            update.memory.append(
+                {
+                    "kind": "settlement_finish_rejected_for_claim_triage",
+                    "obligation_ids": triage_obligation_ids[:24],
+                    "opportunity_ids": triage_opportunity_ids[:24],
+                    "turn_index": update.turn_index,
+                }
+            )
+            coverage_gap_message = {
+                "kind": "settlement_finish_rejected",
+                "reason": "evidence_ready_claim_triage_required",
+                "obligation_ids": triage_obligation_ids[:24],
+                "opportunity_ids": triage_opportunity_ids[:24],
+                "instruction": (
+                    "Submit the distinct evidence-ready obligation or opportunity "
+                    "with its existing evidence_refs. Do not invent evidence. "
+                    "A repeated finish after this one triage correction will be "
+                    "recorded as an explicit partial result; it cannot silently "
+                    "discard a ready finding."
+                ),
+            }
+        elif (
+            not settlement["safe_to_finish"]
+            and bool(update.budget.get("settlement_mode"))
+            and target_unreachable
+        ):
+            update.terminal_status = "budget_exhausted"
+            update.loop_condition = ""
+            update.budget["exhausted_reason"] = "target_unreachable"
+            update.budget["terminal_reason"] = "target_unreachable"
+            update.budget["coverage_disposition"] = "partial_after_target_unreachable"
+            update.memory.append(
+                {
+                    "kind": "settlement_target_unreachable_finish_rejected",
+                    "turn_index": update.turn_index,
+                    "blocking_debt_count": settlement["blocking_debt_count"],
+                    "deferrable_debt_count": settlement["deferrable_debt_count"],
+                }
+            )
+        elif (
+            not settlement["safe_to_finish"]
+            and bool(update.budget.get("settlement_mode"))
+        ):
+            unresolved_obligation_ids = _terminalize_unresolved_obligations(
+                update,
+                reason="model_finished_partial_after_tools_frozen",
+            )
+            update.budget["settlement_model_partial_finish"] = True
+            update.budget["coverage_disposition"] = "partial_after_model_finish"
+            update.budget["settlement_unresolved_obligation_ids"] = list(
+                unresolved_obligation_ids
+            )
+            update.memory.append(
+                {
+                    "kind": "settlement_model_partial_finish",
+                    "reason": str(turn.get("reason") or "model_finished_partial"),
+                    "unresolved_obligation_ids": list(unresolved_obligation_ids),
+                    "blocking_debt_count": settlement["blocking_debt_count"],
+                    "deferrable_debt_count": settlement["deferrable_debt_count"],
+                    "turn_index": update.turn_index,
+                }
+            )
+        elif not settlement["safe_to_finish"]:
             rejections = int(
                 update.budget.get("finish_coverage_rejections") or 0
             ) + 1
@@ -12570,6 +12536,9 @@ def validate_agent_decision_turn(
                 "kind": "finish_rejected",
                 "reason": "completion_policy_blocking_debt",
                 "attempt": rejections,
+                "remaining": list(
+                    settlement.get("uncovered_candidate_inputs") or ()
+                )[:64],
                 "instruction": (
                     "Only completion_policy blocking debt prevents finish. Resolve the "
                     "listed proof/mechanism/input/mutation/triage items with real evidence. "
@@ -12728,6 +12697,9 @@ def validate_agent_decision_turn(
             }
         )
     update.budget.pop("contract_repair_without_tools", None)
+    update.budget.pop("claim_submit_repair_active", None)
+    update.budget.pop("claim_submit_repair_obligation_ids", None)
+    update.budget.pop("claim_submit_repair_opportunity_ids", None)
     update.budget.pop("tool_action_contract_repair_attempts", None)
     # A valid decision proves the repair lane recovered.  The lifetime count is
     # retained for telemetry, but only a consecutive run of the same malformed

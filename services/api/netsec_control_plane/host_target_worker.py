@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import copy
 import threading
 import time
 import uuid
@@ -232,9 +233,10 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
         "function": {
             "name": "finish",
             "description": (
-                "Finish only when settlement_safe_to_finish is true. Blocking debt "
-                "must be resolved; completion-policy deferrable debt may remain and "
-                "must be preserved truthfully in the partial report."
+                "Finish when the canonical frontier is safe, or in settlement when no "
+                "remaining evidence supports another claim. A partial finish is valid "
+                "only in settlement; blocking and deferred debt are preserved explicitly "
+                "in the partial report. During proof, blocking debt must be resolved first."
             ),
             "parameters": {
                 "type": "object",
@@ -783,6 +785,7 @@ def run_host_target_session(
                 tool_free_output = context_mode in {
                     "settlement",
                     "contract_repair_no_tools",
+                    "claim_submit_repair",
                 } or not prompt_tools
                 # JSON-only repair/settlement turns must not carry tool
                 # schemas. ``tool_choice=none`` alone was insufficient on
@@ -793,6 +796,7 @@ def run_host_target_session(
                 actual_provider_tools = _provider_tools_for_mode(
                     prompt_tools,
                     tool_free_output=tool_free_output,
+                    context_mode=context_mode,
                 )
                 chat_arguments["tools"] = actual_provider_tools
                 prompt_diagnostics["actual_provider_tool_count"] = len(
@@ -1864,6 +1868,7 @@ def _provider_tools_for_mode(
     tools: tuple[dict[str, Any], ...] | list[dict[str, Any]],
     *,
     tool_free_output: bool,
+    context_mode: str = "",
 ) -> list[dict[str, Any]]:
     """Return the literal tool schema list sent to the provider."""
 
@@ -1871,7 +1876,36 @@ def _provider_tools_for_mode(
         # Target tools are frozen, but control actions still benefit from a
         # provider-native schema. Free-form JSON at settlement repeatedly
         # produced empty claim arrays even while the model claimed otherwise.
-        return [dict(tool) for tool in _HOST_TARGET_CONTROL_TOOLS]
+        controls = _HOST_TARGET_CONTROL_TOOLS
+        if context_mode in {"settlement", "claim_submit_repair"}:
+            control_subset: list[dict[str, Any]] = []
+            for tool in controls:
+                name = str(tool.get("function", {}).get("name") or "")
+                allowed_names = (
+                    {"submit_claims", "finish"}
+                    if context_mode == "settlement"
+                    else {"submit_claims"}
+                )
+                if name not in allowed_names:
+                    continue
+                copied = copy.deepcopy(tool)
+                if name == "submit_claims":
+                    claims_schema = copied["function"]["parameters"]["properties"][
+                        "claim_submissions"
+                    ]
+                    # Settlement is multi-turn and output-bounded. Asking one
+                    # native call to serialize every accumulated opportunity
+                    # repeatedly produced truncated tool arguments. Keep each
+                    # closure batch small while allowing Judge verification
+                    # between batches.
+                    claims_schema["maxItems"] = 2
+                    copied["function"]["description"] += (
+                        " Submit at most two claims per call and return for "
+                        "subsequent claim batches."
+                    )
+                control_subset.append(copied)
+            controls = tuple(control_subset)
+        return [dict(tool) for tool in controls]
     return [dict(tool) for tool in tools]
 
 
@@ -1881,7 +1915,11 @@ def _provider_tool_choice(
 ) -> str:
     """Force native control calls where free-form JSON has repeatedly failed."""
 
-    if tools and context_mode in {"settlement", "contract_repair_no_tools"}:
+    if tools and context_mode in {
+        "settlement",
+        "contract_repair_no_tools",
+        "claim_submit_repair",
+    }:
         return "required"
     return "auto"
 
