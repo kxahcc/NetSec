@@ -3402,7 +3402,7 @@ def test_normalized_tool_call_uses_tool_id_for_surface_focus() -> None:
     )
 
 
-def test_final_twenty_percent_emits_one_coverage_closure_checkpoint() -> None:
+def test_final_quarter_emits_one_coverage_closure_checkpoint() -> None:
     state = _state(
         turn_index=77,
         budget={"max_turns": 96},

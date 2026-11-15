@@ -8306,7 +8306,12 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         + len(unresolved_mutations)
     )
     proof_turn_limit = _non_negative_int(state.budget.get("max_turns"))
-    closure_turn = max(1, (proof_turn_limit * 4 + 4) // 5) if proof_turn_limit else 0
+    # Begin convergence in the final quarter, not the final fifth. Historical
+    # runs reached the advisory window with six or more blocking debt items and
+    # then exhausted the settlement tail before evidence triage/mutation cleanup
+    # could finish. The earlier runway does not close low-value surfaces; it only
+    # asks the Agent to stop opening unrelated work before the hard proof limit.
+    closure_turn = max(1, (proof_turn_limit * 3 + 3) // 4) if proof_turn_limit else 0
     return {
         "debt_count": debt_count,
         "unreviewed_input_count": len(unreviewed),
@@ -8574,7 +8579,7 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
                     "kind": "coverage_closure_checkpoint",
                     "frontier": frontier,
                     "instruction": (
-                        "The proof window is in its final 20%. Prioritize closing or "
+                        "The proof window is in its final quarter. Prioritize closing or "
                         "narrowing the listed live coverage debt. Any new hypothesis must "
                         "be justified by a concrete new target observation and stay within "
                         "the remaining budget. Do not replay already-read evidence."

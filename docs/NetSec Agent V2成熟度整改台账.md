@@ -107,6 +107,32 @@ R102 修复部署后，历史事件重放恢复 `wstg-injection`、`source_tools
 - preflight 的 scratch engagement 在删除前会取消非终态 runtime task/Host run。此前失败 preflight 直接删除 engagement，会让已 claim 的内存 lane future 失去轮询清理，导致 `active_lane_count=1` 直到控制面重启。
 - 当前复验：VM path 200、control-plane path 200、DVWA login established、daemon `active_run_count=0`、`active_lane_count=0`、`has_ready=false`、active leases 0，scratch engagement 已删除。
 
+## 十项系统收口
+
+| # | 问题 | 本轮修正 | 验收 |
+| --- | --- | --- | --- |
+| 1 | coverage 与 target_review 阻塞冲突 | completion policy 成为 target review、finish、terminal guard 共用的唯一 blocking/deferrable 分类 | deferred static debt 可正常 finish；真实 input/mechanism/proof 仍阻塞 |
+| 2 | 静态 visited surface 先 defer 后又阻塞 | `visited_without_surface_review` 在所有 completion 路径统一归入 deferrable | target review 和正常 finish 都有对应合同测试 |
+| 3 | coverage 双计数 | 模型上下文直接读取 canonical ledger summary；full count 与 compact actionable rows 分离 | context count 与 canonical surface/input/endpoint debt 相等 |
+| 4 | 空 claim / 合同漂移 | submit 仅在 ready obligation 下广告；native control schema 明确禁止空 claim、空 record 和 unsafe finish | 已有 7 次 R102 回归样本约束；新 run 继续观察 repair 数 |
+| 5 | 偏向耗完 proof budget | convergence 窗口从最后 20% 提前到最后 25%；safe frontier 明确给出 `finish_readiness` | contract run 可以 `finished` + deferred debt 正常结束 |
+| 6 | 上下文与重复调用成本 | canonical debt 使用紧凑行；input debt 不再在两个列表重复；更早收敛减少后续模型轮次 | 900k 窗口下 volatile context 边界测试仍通过 |
+| 7 | 工具 / skill / MCP 能力使用 | 保留核心专业工具常驻，长尾走 tool_search/tool_detail/tool_call；skill/source attribution 进入可读指标 | 不强制固定工具顺序；R102 skill/source 显示已恢复 |
+| 8 | report writer 重复 mission 生成 | project writer 只生成 cross-mission project reports；mission reports 由各自边界 writer 负责 | 强制 regenerate 不再重复四次 mission model calls |
+| 9 | 删除 engagement 后 stale lane | daemon 每轮删除无 live engagement 的 orphan lane/run future 记账；preflight 删除前先取消任务 | orphan future 单元测试和 preflight 复验通过 |
+| 10 | 进程无自恢复 | Kali 增加每分钟 cron supervisor；Windows 增加每分钟 DVWA tunnel scheduled task | `ensure_control_plane.sh`、scheduled task、preflight 均实测通过 |
+
+新 completion reducer 对历史终态离线回放的 blocking/deferred 结果：
+
+| Run | Blocking | Deferred | 主要 blocking |
+| --- | ---: | ---: | --- |
+| R95 | 6 | 28 | mechanism 5、mutation 1 |
+| R100 | 6 | 11 | evidence_triage 4、mutation 2 |
+| R101 | 19 | 12 | endpoint_visit 3、evidence_triage 3、mechanism 5、mutation 1、surface_review 7 |
+| R102 | 22 | 12 | evidence_triage 7、mechanism 1、proof 1、surface_review 12、target_unreachable 1 |
+
+这说明新实现已经消除“28 个静态页面必然阻止结束”的问题，同时没有把真实的 mutation、triage 或未验证 mechanism 洗成完成。R100 仍不能直接 finish，因为存在 4 条 evidence triage 和 2 条未恢复 mutation；后续真实 run 应优先清这些 blocking，而不是继续遍历静态页面。
+
 ## 已知债务收口结论
 
 1. 证据消费：成对 curl 的 differential、跨 batch 配对、未分类 opportunity 和重复读取 checkpoint 均已实现；R101 的真实工具结果可恢复 blind SQLi 与认证差异。
