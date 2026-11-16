@@ -564,4 +564,9 @@ R111 的 sanitized golden trace 保存在 `docs/r111-host-contract-trace.json.gz
   Ruff、compileall 和 `git diff --check` 全部通过。
 - 全量门额外发现 payload library 同路径、同大小、快速重写会因 mtime 粒度命中 stale
   cache；缓存签名已改为 exact-byte SHA-256，并单独回归通过。
-- 下一轮 run 前只允许部署和只读 preflight；任何本地/远端核心回归失败都不得启动真实 run。
+- 本地提交：`3ea190101`（`fix(agent): seal terminal truth and cache anchors`）。
+- Kali 同步后核心聚合 `579 passed`；control-plane 已重启，worker running、
+  active runs/lanes/leases 为 0、has_ready=false。
+- DVWA preflight 通过；Kali 工具 preflight `PASS=19 FAIL=0`，Chromium driver 可用，
+  `/hackable/uploads/` 目录为空。
+- 下一轮 run 前只允许 clean acceptance；任何本地/远端核心回归失败都不得启动真实 run。

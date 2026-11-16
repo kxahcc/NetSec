@@ -98,7 +98,9 @@
 - Ruff、Python compileall 与 `git diff --check` 通过。
 - R111 当前 state 用新 reducer 重算 coverage debt：42 → 22；减少项来自同 origin/method 静态访问 cohort 合并，真实 proof/mechanism/mutation/triage debt 保留。
 - R111 历史 trace 仍显示 turn 56–58 terminal resurrection；该 trace 只保留历史事实，新合同由对应 fail-first 单测验证。
+- Kali 同步后核心聚合：`579 passed`；control-plane 已重启，worker running、active runs/lanes/leases 均为 0、has_ready=false。
+- DVWA preflight 通过；Kali 工具 preflight `PASS=19 FAIL=0`，browser driver 可用，upload 目录为空。
 
 本地代码层没有已知阻塞下一次验收 run 的缺口。剩余未勾选项只能由真实 run 回答；
-远程部署和 preflight 完成后，下一次 clean run 只允许作为验收，不允许边跑边修合同。
+远程部署和 preflight 已完成；下一次 clean run 只允许作为验收，不允许边跑边修合同。
 下一次 run 只允许作为验收 run，不允许一边修改代码一边把该 run当调试器。
