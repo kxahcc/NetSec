@@ -1395,6 +1395,54 @@ def collect_scorecard(
     )
 
 
+def wait_for_report_writer(
+    engagement_id: str,
+    *,
+    base_url: str,
+    timeout_seconds: float = 300.0,
+    poll_seconds: float = 3.0,
+) -> dict[str, Any]:
+    """Wait until no asynchronous Report Writer task remains active."""
+
+    engagement = urllib.parse.quote(engagement_id, safe="")
+    started = time.monotonic()
+    deadline = started + max(0.0, float(timeout_seconds))
+    while True:
+        runtime, _latency = _fetch_json(
+            base_url,
+            f"/engagements/{engagement}/agent-runtime?lightweight=1",
+        )
+        tasks = _flatten(
+            runtime.get("tasks") if isinstance(runtime, Mapping) else ()
+        )
+        active = [
+            task
+            for task in tasks
+            if str(task.get("agent_role") or task.get("worker_kind") or "")
+            == "report_writer"
+            and str(task.get("status") or "").strip().lower()
+            in {"running", "ready", "queued", "pending"}
+        ]
+        if not active:
+            return {
+                "waited_seconds": round(time.monotonic() - started, 3),
+                "active_report_writer_tasks": [],
+            }
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                "report_writer_still_running:"
+                + ",".join(
+                    str(task.get("task_id") or "") for task in active
+                )
+            )
+        time.sleep(
+            max(
+                0.05,
+                min(float(poll_seconds), deadline - time.monotonic()),
+            )
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
@@ -1408,15 +1456,38 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="emit JSON instead of Markdown")
     parser.add_argument("--write-markdown", default="")
     parser.add_argument("--strict-warnings", action="store_true")
+    parser.add_argument(
+        "--report-timeout",
+        type=float,
+        default=300.0,
+        help="seconds to wait for an active Report Writer before scoring",
+    )
+    parser.add_argument(
+        "--no-wait-report",
+        action="store_true",
+        help="score immediately even if the Report Writer is still active",
+    )
     args = parser.parse_args(argv)
     try:
+        if not args.no_wait_report:
+            wait_for_report_writer(
+                args.engagement_id,
+                base_url=args.base_url,
+                timeout_seconds=args.report_timeout,
+            )
         scorecard = collect_scorecard(
             args.engagement_id,
             base_url=args.base_url,
             profile=args.profile,
             language=args.language,
         )
-    except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError) as exc:
+    except (
+        OSError,
+        TimeoutError,
+        urllib.error.URLError,
+        ValueError,
+        json.JSONDecodeError,
+    ) as exc:
         print(f"scorecard_failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     rendered = (

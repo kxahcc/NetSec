@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Offline invariant replay for a recorded Host target session.
+
+This script makes no model calls and mutates nothing. It reads the persisted
+Host turn events, replays state-invariant checks and prints capability,
+coverage and efficiency readings. Use it before a live acceptance run whenever
+the Host loop or context projection changes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import urllib.parse
+import urllib.request
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+
+_TERMINAL_HYPOTHESIS_STATUSES = frozenset(
+    {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+)
+_TERMINAL_OBLIGATION_STATUSES = frozenset(
+    {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
+)
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _rows(value: Any) -> list[Mapping[str, Any]]:
+    return [row for row in value or () if isinstance(row, Mapping)]
+
+
+def _values(value: Any) -> list[Any]:
+    if value in (None, "", (), [], {}):
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Iterable) and not isinstance(value, Mapping):
+        return list(value)
+    return []
+
+
+def _event_rows(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [dict(row) for row in payload if isinstance(row, Mapping)]
+    value = _mapping(payload)
+    return [
+        dict(row)
+        for row in _rows(value.get("events"))
+    ]
+
+
+def _hypothesis_rows(value: Any) -> list[Mapping[str, Any]]:
+    if isinstance(value, Mapping):
+        return _rows(value.values())
+    return _rows(value)
+
+
+def _obligation_rows(value: Any) -> list[Mapping[str, Any]]:
+    if isinstance(value, Mapping):
+        return _rows(value.values())
+    return _rows(value)
+
+
+def audit_events(payload: Any) -> dict[str, Any]:
+    """Replay one event list and return invariant violations plus metrics."""
+
+    envelope = _mapping(payload)
+    events = _event_rows(payload)
+    host_state = _mapping(envelope.get("host_state"))
+    if isinstance(host_state.get("state"), Mapping):
+        host_state = _mapping(host_state.get("state"))
+    turns = [
+        event
+        for event in events
+        if str(event.get("event_type") or "") == "host.agent_turn.completed"
+    ]
+    turns.sort(
+        key=lambda event: int(_mapping(event.get("payload")).get("turn_index") or 0)
+    )
+    violations: list[dict[str, Any]] = []
+    previous_turn = 0
+    hypothesis_terminal: dict[str, str] = {}
+    obligation_terminal: dict[str, str] = {}
+
+    for event in turns:
+        state = _mapping(event.get("payload"))
+        turn = int(state.get("turn_index") or 0)
+        if turn <= previous_turn:
+            violations.append(
+                {
+                    "kind": "turn_order_regression",
+                    "turn": turn,
+                    "previous_turn": previous_turn,
+                }
+            )
+        previous_turn = max(previous_turn, turn)
+        decision = _mapping(state.get("last_decision"))
+        if decision and str(decision.get("decided_by") or "") != "model":
+            violations.append(
+                {
+                    "kind": "non_model_decision",
+                    "turn": turn,
+                    "decision": str(decision.get("decision") or ""),
+                    "decided_by": str(decision.get("decided_by") or ""),
+                }
+            )
+        for row in _hypothesis_rows(state.get("hypotheses")):
+            identity = str(row.get("id") or row.get("hypothesis_id") or "")
+            status = str(row.get("status") or "").strip().lower()
+            if not identity or not status:
+                continue
+            prior = hypothesis_terminal.get(identity)
+            if prior and status not in _TERMINAL_HYPOTHESIS_STATUSES:
+                violations.append(
+                    {
+                        "kind": "terminal_hypothesis_resurrected",
+                        "turn": turn,
+                        "id": identity,
+                        "prior_status": prior,
+                        "status": status,
+                    }
+                )
+            if status in _TERMINAL_HYPOTHESIS_STATUSES:
+                hypothesis_terminal[identity] = status
+        for row in _obligation_rows(state.get("obligations")):
+            identity = str(row.get("id") or row.get("obligation_id") or "")
+            status = str(row.get("status") or "").strip().lower()
+            if not identity or not status:
+                continue
+            prior = obligation_terminal.get(identity)
+            if prior and status not in _TERMINAL_OBLIGATION_STATUSES:
+                violations.append(
+                    {
+                        "kind": "terminal_obligation_resurrected",
+                        "turn": turn,
+                        "id": identity,
+                        "prior_status": prior,
+                        "status": status,
+                    }
+                )
+            if status in _TERMINAL_OBLIGATION_STATUSES:
+                obligation_terminal[identity] = status
+
+    final_state = dict(
+        host_state
+        or (_mapping(turns[-1].get("payload")) if turns else {})
+    )
+    ledger = _mapping(final_state.get("domain_ledger"))
+    findings = _rows(ledger.get("findings")) or _rows(
+        final_state.get("domain_findings")
+    )
+    verdicts = _rows(ledger.get("verdicts")) or _rows(
+        final_state.get("domain_verdicts")
+    )
+    coverage_debt = _rows(ledger.get("coverage_debt")) or _rows(
+        final_state.get("coverage_debt")
+    )
+    finding_ids: dict[tuple[str, str, str], str] = {}
+    for row in findings:
+        identity = (
+            str(row.get("claim_class") or ""),
+            str(row.get("target") or "").casefold(),
+            str(row.get("parameter") or "").casefold(),
+        )
+        prior = finding_ids.get(identity)
+        finding_id = str(row.get("finding_id") or "")
+        if prior:
+            violations.append(
+                {
+                    "kind": "duplicate_finding",
+                    "finding_ids": [prior, finding_id],
+                    "identity": list(identity),
+                }
+            )
+        else:
+            finding_ids[identity] = finding_id
+        if not _values(row.get("evidence_refs")):
+            violations.append(
+                {
+                    "kind": "finding_without_evidence",
+                    "finding_id": finding_id,
+                }
+            )
+    for row in verdicts:
+        if str(row.get("status") or "").strip().lower() != "accepted":
+            continue
+        if not _values(row.get("evidence_refs")):
+            violations.append(
+                {
+                    "kind": "accepted_verdict_without_evidence",
+                    "verdict_id": str(row.get("verdict_id") or ""),
+                }
+            )
+
+    model_usage = _mapping(final_state.get("model_usage"))
+    budget = _mapping(final_state.get("budget"))
+    model_calls = [
+        _mapping(event.get("payload"))
+        for event in events
+        if str(event.get("event_type") or "")
+        == "agent_runtime.model_call_completed"
+        and str(_mapping(event.get("payload")).get("worker_kind") or "")
+        == "host_pentest"
+    ]
+    prompt_tokens = [
+        int(_mapping(row.get("usage")).get("prompt_tokens") or 0)
+        for row in model_calls
+        if int(_mapping(row.get("usage")).get("prompt_tokens") or 0) > 0
+    ]
+    prompt_tokens.sort()
+    terminal_status = str(final_state.get("terminal_status") or "")
+    terminal_event = next(
+        (
+            event
+            for event in reversed(events)
+            if str(event.get("event_type") or "")
+            in {"host_run.completed", "host.session.finished"}
+        ),
+        {},
+    )
+    if not terminal_status and terminal_event:
+        event_status = str(
+            _mapping(terminal_event.get("payload")).get("status") or ""
+        ).strip().lower()
+        terminal_status = (
+            "finished"
+            if event_status in {"succeeded", "completed", "finished"}
+            else event_status
+        )
+    if turns and terminal_status not in {
+        "finished",
+        "budget_exhausted",
+        "contract_repair_exhausted",
+        "failed",
+        "cancelled",
+    } and not terminal_event:
+        violations.append(
+            {
+                "kind": "host_turn_without_terminal_status",
+                "terminal_status": terminal_status,
+            }
+        )
+    return {
+        "schema_version": "netsec.host_contract_replay/1",
+        "turns": len(turns),
+        "terminal_status": terminal_status,
+        "findings": len(findings),
+        "verdicts": len(verdicts),
+        "coverage_debt": len(coverage_debt),
+        "model_calls": int(model_usage.get("calls") or 0),
+        "cache_hit_rate": model_usage.get("cache_hit_rate"),
+        "prompt_token_median": prompt_tokens[len(prompt_tokens) // 2]
+        if prompt_tokens
+        else None,
+        "contract_failures": int(budget.get("model_contract_failures") or 0),
+        "decision_loop_breaker_count": int(
+            budget.get("decision_loop_breaker_count") or 0
+        ),
+        "violations": violations,
+        "invariants_pass": not violations,
+    }
+
+
+def compare_baseline(replay: Mapping[str, Any], baseline: Mapping[str, Any]) -> list[str]:
+    failures: list[str] = []
+    checks = (
+        ("findings", "min_findings", ">="),
+        ("turns", "max_turns", "<="),
+        ("model_calls", "max_model_calls", "<="),
+        ("cache_hit_rate", "min_cache_hit", ">="),
+        ("prompt_token_median", "max_prompt_token_median", "<="),
+        ("coverage_debt", "max_coverage_debt", "<="),
+    )
+    for actual_key, baseline_key, operator in checks:
+        if baseline_key not in baseline:
+            continue
+        actual = replay.get(actual_key)
+        expected = baseline.get(baseline_key)
+        if actual is None:
+            failures.append(f"{actual_key}_missing")
+            continue
+        if operator == ">=" and float(actual) < float(expected):
+            failures.append(
+                f"{actual_key}_regressed:{actual}<{expected}"
+            )
+        if operator == "<=" and float(actual) > float(expected):
+            failures.append(
+                f"{actual_key}_regressed:{actual}>{expected}"
+            )
+    return failures
+
+
+def _fetch_events(base_url: str, engagement_id: str) -> list[dict[str, Any]]:
+    engagement = urllib.parse.quote(engagement_id, safe="")
+    with urllib.request.urlopen(
+        f"{base_url.rstrip('/')}/engagements/{engagement}/events?limit=5000",
+        timeout=60,
+    ) as response:
+        payload = json.load(response)
+    return _event_rows(payload)
+
+
+def _fetch_host_state(base_url: str, engagement_id: str) -> dict[str, Any]:
+    engagement = urllib.parse.quote(engagement_id, safe="")
+    with urllib.request.urlopen(
+        f"{base_url.rstrip('/')}/engagements/{engagement}/host-runs",
+        timeout=60,
+    ) as response:
+        payload = json.load(response)
+    host_runs = _rows(_mapping(payload).get("host_runs"))
+    if not host_runs:
+        return {}
+    run_id = str(host_runs[-1].get("run_id") or "")
+    if not run_id:
+        return {}
+    quoted_run = urllib.parse.quote(run_id, safe="")
+    with urllib.request.urlopen(
+        f"{base_url.rstrip('/')}/engagements/{engagement}/host-runs/"
+        f"{quoted_run}/target-loop/state",
+        timeout=60,
+    ) as response:
+        return dict(_mapping(json.load(response)))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("engagement_id", nargs="?")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--events-json", default="")
+    parser.add_argument("--baseline-json", default="")
+    parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    if args.events_json:
+        from pathlib import Path
+
+        payload = json.loads(Path(args.events_json).read_text(encoding="utf-8"))
+    elif args.engagement_id:
+        payload = {
+            "events": _fetch_events(args.base_url, args.engagement_id),
+            "host_state": _fetch_host_state(args.base_url, args.engagement_id),
+        }
+    else:
+        parser.error("engagement_id or --events-json is required")
+    replay = audit_events(payload)
+    failures: list[str] = []
+    if args.baseline_json:
+        from pathlib import Path
+
+        baseline = json.loads(
+            Path(args.baseline_json).read_text(encoding="utf-8")
+        )
+        failures = compare_baseline(replay, _mapping(baseline))
+    replay["baseline_failures"] = failures
+    if args.json:
+        print(json.dumps(replay, ensure_ascii=False, indent=2))
+    else:
+        for key, value in replay.items():
+            print(f"{key}: {value}")
+    if not replay["invariants_pass"]:
+        return 1
+    if failures and args.strict:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

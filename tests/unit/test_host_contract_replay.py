@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location(
+    "host_contract_replay",
+    ROOT / "scripts" / "host_contract_replay.py",
+)
+assert SPEC and SPEC.loader
+replay = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(replay)
+
+
+def _turn(index: int, **payload):
+    return {
+        "event_type": "host.agent_turn.completed",
+        "payload": {
+            "turn_index": index,
+            "last_decision": {
+                "decision": "execute_tools",
+                "decided_by": "model",
+            },
+            **payload,
+        },
+    }
+
+
+def test_replay_passes_a_consistent_evidence_bound_session() -> None:
+    events = [
+        _turn(1, hypotheses=[{"id": "h1", "status": "testing"}]),
+        _turn(
+            2,
+            hypotheses=[
+                {
+                    "id": "h1",
+                    "status": "accepted",
+                    "evidence_refs": ["ev1"],
+                }
+            ],
+            obligations={
+                "o1": {
+                    "id": "o1",
+                    "status": "accepted",
+                    "evidence_refs": ["ev1"],
+                }
+            },
+            domain_ledger={
+                "findings": [
+                    {
+                        "finding_id": "f1",
+                        "claim_class": "sqli",
+                        "target": "http://target.test/item",
+                        "parameter": "id",
+                        "evidence_refs": ["ev1"],
+                    }
+                ],
+                "verdicts": [
+                    {
+                        "verdict_id": "v1",
+                        "status": "accepted",
+                        "evidence_refs": ["ev1"],
+                    }
+                ],
+                "coverage_debt": [],
+            },
+            model_usage={"calls": 2, "cache_hit_rate": 0.91},
+            budget={"model_contract_failures": 0},
+        ),
+        {
+            "event_type": "agent_runtime.model_call_completed",
+            "payload": {
+                "worker_kind": "host_pentest",
+                "usage": {"prompt_tokens": 4000},
+            },
+        },
+        {
+            "event_type": "agent_runtime.model_call_completed",
+            "payload": {
+                "worker_kind": "host_pentest",
+                "usage": {"prompt_tokens": 6000},
+            },
+        },
+        {"event_type": "host_run.completed", "payload": {"status": "succeeded"}},
+    ]
+
+    result = replay.audit_events(events)
+
+    assert result["invariants_pass"] is True
+    assert result["violations"] == []
+    assert result["findings"] == 1
+    assert result["prompt_token_median"] == 6000
+
+
+def test_replay_detects_resurrection_duplicate_and_missing_evidence() -> None:
+    events = [
+        _turn(1, hypotheses=[{"id": "h1", "status": "accepted"}]),
+        _turn(
+            2,
+            last_decision={"decision": "record_state", "decided_by": "platform"},
+            hypotheses=[{"id": "h1", "status": "testing"}],
+            domain_ledger={
+                "findings": [
+                    {
+                        "finding_id": "f1",
+                        "claim_class": "xss",
+                        "target": "http://target.test/a",
+                        "parameter": "q",
+                        "evidence_refs": ["ev1"],
+                    },
+                    {
+                        "finding_id": "f2",
+                        "claim_class": "xss",
+                        "target": "http://target.test/a",
+                        "parameter": "q",
+                        "evidence_refs": [],
+                    },
+                ],
+                "verdicts": [
+                    {
+                        "verdict_id": "v1",
+                        "status": "accepted",
+                        "evidence_refs": [],
+                    }
+                ],
+            },
+        ),
+    ]
+
+    kinds = {row["kind"] for row in replay.audit_events(events)["violations"]}
+
+    assert "terminal_hypothesis_resurrected" in kinds
+    assert "non_model_decision" in kinds
+    assert "duplicate_finding" in kinds
+    assert "finding_without_evidence" in kinds
+    assert "accepted_verdict_without_evidence" in kinds
+
+
+def test_baseline_compares_quality_and_efficiency_as_a_ratchet() -> None:
+    failures = replay.compare_baseline(
+        {
+            "findings": 13,
+            "turns": 108,
+            "model_calls": 120,
+            "cache_hit_rate": 0.82,
+            "prompt_token_median": 62000,
+            "coverage_debt": 40,
+        },
+        {
+            "min_findings": 14,
+            "max_turns": 100,
+            "max_model_calls": 110,
+            "min_cache_hit": 0.83,
+            "max_prompt_token_median": 60000,
+            "max_coverage_debt": 38,
+        },
+    )
+
+    assert any(item.startswith("findings_regressed") for item in failures)
+    assert any(item.startswith("turns_regressed") for item in failures)
+    assert any(item.startswith("cache_hit_rate_regressed") for item in failures)

@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_agent_framework.proof_plan import (  # noqa: E402
+    build_proof_plan,
+    enrich_opportunity_with_proof_plan,
+)
+
+
+def test_client_execution_is_not_claim_ready_from_http_reflection() -> None:
+    plan = build_proof_plan(
+        claim_class="xss",
+        observed_evidence_kinds=("http_differential",),
+    )
+
+    assert plan["claim_ready"] is False
+    assert plan["missing_evidence"] == ["browser_execution"]
+    assert plan["next_action"] == "collect_missing_proof_evidence"
+    assert "browser_verify" in plan["candidate_tools"]
+
+
+def test_client_execution_is_claim_ready_after_target_browser_execution() -> None:
+    plan = build_proof_plan(
+        claim_class="xss",
+        observed_evidence_kinds=("http_differential", "browser_execution"),
+    )
+
+    assert plan["claim_ready"] is True
+    assert plan["missing_evidence"] == []
+    assert plan["next_action"] == "submit_evidence_backed_claim"
+
+
+def test_disclosure_accepts_one_direct_observation_shape() -> None:
+    plan = build_proof_plan(
+        claim_class="info_disclosure",
+        observed_evidence_kinds=("directory-listing",),
+    )
+
+    assert plan["claim_ready"] is True
+    assert plan["satisfied_evidence_kinds"] == ["directory-listing"]
+
+
+def test_unknown_mechanism_can_declare_its_own_contract() -> None:
+    plan = build_proof_plan(
+        claim_class="novel_workflow_confusion",
+        observed_evidence_kinds=("custom_trace",),
+        required_evidence_kinds=("custom_trace",),
+    )
+
+    assert plan["contract_origin"] == "model_declared"
+    assert plan["claim_ready"] is True
+
+
+def test_unknown_class_without_a_contract_is_not_claim_ready() -> None:
+    plan = build_proof_plan(
+        claim_class="novel_workflow_confusion",
+        observed_evidence_kinds=("http_differential",),
+    )
+
+    assert plan["contract_origin"] == "unresolved"
+    assert plan["claim_ready"] is False
+    assert plan["next_action"] == "declare_proof_contract"
+    assert "model_declared_proof_contract" in plan["missing_evidence"]
+
+
+def test_opportunity_keeps_unready_mechanism_as_actionable_proof_work() -> None:
+    opportunity = enrich_opportunity_with_proof_plan(
+        {
+            "opportunity_id": "evidence-opportunity-csp",
+            "suggested_claim_classes": ["xss"],
+            "fact_kinds": ["http_differential"],
+        }
+    )
+
+    assert opportunity["claim_ready"] is False
+    assert opportunity["claim_ready_classes"] == []
+    assert opportunity["next_action"] == "continue_proof"
+    assert opportunity["missing_proof_evidence"] == ["browser_execution"]
+
+
+def test_unclassified_opportunity_requires_a_model_owned_mechanism() -> None:
+    opportunity = enrich_opportunity_with_proof_plan(
+        {
+            "opportunity_id": "evidence-opportunity-unknown",
+            "suggested_claim_classes": [],
+            "fact_kinds": ["http_differential"],
+        }
+    )
+
+    assert opportunity["claim_ready"] is False
+    assert opportunity["proof_plans"] == []
+    assert opportunity["next_action"] == "declare_falsifiable_mechanism"

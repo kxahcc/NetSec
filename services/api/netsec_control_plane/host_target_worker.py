@@ -1720,12 +1720,11 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Derive an efficient working-set watermark below the provider maximum.
 
     Provider capacity is a safety ceiling, not a desirable execution budget.
-    R107 showed the cost tradeoff directly: a 316.8K watermark produced two
-    compactions, while a 79.2K watermark would cut the same append-only history
-    roughly four times as often and rewrite the cached middle each time. Keep a
-    broad safety ceiling; the typed workboard, compact context tail and exact
-    read receipts control repeated work without forcing cache-destructive
-    compaction.
+    R110's offline prefix replay showed that append-only calls predict a 96.14%
+    cache hit while three transcript rewrites reduced the measured hit to
+    85.65%. Lowering the watermark would add rewrites and make the primary cost
+    problem worse. Keep the broad 316.8K runway and reduce per-turn duplicate
+    deltas instead.
     """
 
     budget = _non_negative_int(context_budget)

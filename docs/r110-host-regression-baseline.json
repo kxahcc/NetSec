@@ -1,0 +1,10 @@
+{
+  "schema_version": "netsec.host_regression_baseline/1",
+  "source_engagement": "eng_r110_dvwa_20261116",
+  "min_findings": 14,
+  "max_turns": 107,
+  "max_model_calls": 120,
+  "min_cache_hit": 0.8294,
+  "max_prompt_token_median": 65305,
+  "max_coverage_debt": 38
+}

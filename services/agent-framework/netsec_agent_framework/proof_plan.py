@@ -1,0 +1,216 @@
+"""Typed, effect-first proof planning for Host evidence opportunities.
+
+Evidence readiness and claim readiness are deliberately separate. A strong
+observation can be worth retaining and investigating without satisfying the
+evidence contract for a vulnerability claim. This module turns the existing
+proof-lane archetypes into an actionable plan while keeping security reasoning
+model-owned: it reports missing evidence and candidate capabilities, but never
+creates a finding or chooses a verdict.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from netsec_v2_contracts.class_names import canonical_class_name
+
+from .host_coverage_contract import proof_lane_contract
+from .host_domain_contract import effect_kind_for_claim
+
+
+PROOF_PLAN_SCHEMA_VERSION = "netsec.host_proof_plan/1"
+
+
+def _strings(value: Any) -> tuple[str, ...]:
+    if value in (None, "", (), [], {}):
+        return ()
+    if isinstance(value, str):
+        values: Iterable[Any] = (value,)
+    elif isinstance(value, Iterable) and not isinstance(value, Mapping):
+        values = value
+    else:
+        return ()
+    return tuple(
+        dict.fromkeys(
+            str(item).strip()
+            for item in values
+            if str(item).strip()
+        )
+    )
+
+
+def _kind_key(value: Any) -> str:
+    return (
+        str(value or "")
+        .strip()
+        .casefold()
+        .replace(" ", "-")
+        .replace("_", "-")
+    )
+
+
+def build_proof_plan(
+    *,
+    claim_class: Any,
+    effect_kind: Any = "",
+    observed_evidence_kinds: Iterable[Any] = (),
+    required_evidence_kinds: Iterable[Any] = (),
+    one_of_evidence_kinds: Iterable[Any] = (),
+    evidence_shape: str = "",
+) -> dict[str, Any]:
+    """Return one actionable proof plan for a model-selected mechanism.
+
+    A plan is claim-ready only when every mandatory evidence kind is present and
+    at least one member of the declared alternative group is present. Unknown
+    mechanisms are not rejected: if the model declares explicit evidence kinds,
+    those become authoritative through ``proof_lane_contract``.
+    """
+
+    class_name = canonical_class_name(claim_class)
+    if not class_name:
+        return {
+            "schema_version": PROOF_PLAN_SCHEMA_VERSION,
+            "claim_class": "",
+            "effect_kind": "",
+            "contract_origin": "unresolved",
+            "evidence_shape": "",
+            "observed_evidence_kinds": [],
+            "required_evidence_kinds": [],
+            "one_of_evidence_kinds": [],
+            "satisfied_evidence_kinds": [],
+            "missing_evidence": [],
+            "candidate_tools": [],
+            "methodology_skill_refs": [],
+            "claim_ready": False,
+            "next_action": "declare_falsifiable_mechanism",
+        }
+
+    explicit_effect = str(effect_kind or "").strip().lower()
+    selected_effect = explicit_effect or str(
+        effect_kind_for_claim({"claim_class": class_name}) or ""
+    ).strip().lower()
+    contract = proof_lane_contract(
+        class_name,
+        effect_kind=selected_effect,
+        required_evidence_kinds=required_evidence_kinds,
+        one_of_evidence_kinds=one_of_evidence_kinds,
+        evidence_shape=evidence_shape,
+    )
+    observed = {
+        _kind_key(item)
+        for item in _strings(observed_evidence_kinds)
+        if _kind_key(item)
+    }
+    required = tuple(_strings(contract.get("required_evidence_kinds")))
+    one_of = tuple(_strings(contract.get("one_of_evidence_kinds")))
+    required_keys = {_kind_key(item) for item in required}
+    one_of_keys = {_kind_key(item) for item in one_of}
+    missing_required = tuple(
+        item for item in required if _kind_key(item) not in observed
+    )
+    missing_one_of: tuple[str, ...] = ()
+    if one_of and not observed.intersection(one_of_keys):
+        missing_one_of = one_of
+    missing = tuple(dict.fromkeys((*missing_required, *missing_one_of)))
+    relevant_kinds = required_keys | one_of_keys
+    satisfied = tuple(
+        item
+        for item in _strings(observed_evidence_kinds)
+        if _kind_key(item) in relevant_kinds
+    )
+    contract_origin = str(contract.get("contract_origin") or "unresolved")
+    unresolved_contract = contract_origin == "unresolved" and not (
+        required or one_of
+    )
+    if unresolved_contract:
+        missing = tuple(dict.fromkeys((*missing, "model_declared_proof_contract")))
+    claim_ready = not missing
+    if claim_ready:
+        next_action = "submit_evidence_backed_claim"
+    elif unresolved_contract:
+        next_action = "declare_proof_contract"
+    elif missing_one_of and not missing_required:
+        next_action = "collect_one_of_required_effect_evidence"
+    else:
+        next_action = "collect_missing_proof_evidence"
+    material = {
+        "claim_class": class_name,
+        "effect_kind": str(contract.get("effect_kind") or selected_effect),
+        "required": list(required),
+        "one_of": list(one_of),
+        "observed": sorted(observed),
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(material, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    return {
+        "schema_version": PROOF_PLAN_SCHEMA_VERSION,
+        "plan_id": f"proof-plan-{fingerprint}",
+        "claim_class": class_name,
+        "effect_kind": str(contract.get("effect_kind") or selected_effect),
+        "contract_origin": contract_origin,
+        "evidence_shape": str(contract.get("evidence_shape") or ""),
+        "observed_evidence_kinds": list(_strings(observed_evidence_kinds)),
+        "required_evidence_kinds": list(required),
+        "one_of_evidence_kinds": list(one_of),
+        "satisfied_evidence_kinds": list(satisfied),
+        "missing_evidence": list(missing),
+        "candidate_tools": list(_strings(contract.get("candidate_tools"))),
+        "methodology_skill_refs": list(
+            _strings(contract.get("methodology_skill_refs"))
+        ),
+        "claim_ready": claim_ready,
+        "next_action": next_action,
+    }
+
+
+def enrich_opportunity_with_proof_plan(
+    row: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Attach plans for all model-visible class suggestions on an opportunity."""
+
+    enriched = dict(row)
+    observed = _strings(row.get("fact_kinds"))
+    plans = [
+        build_proof_plan(
+            claim_class=claim_class,
+            observed_evidence_kinds=observed,
+        )
+        for claim_class in _strings(row.get("suggested_claim_classes"))
+        if canonical_class_name(claim_class)
+    ]
+    ready_classes = list(
+        dict.fromkeys(
+            str(plan.get("claim_class") or "")
+            for plan in plans
+            if bool(plan.get("claim_ready"))
+        )
+    )
+    missing = list(
+        dict.fromkeys(
+            item
+            for plan in plans
+            for item in _strings(plan.get("missing_evidence"))
+        )
+    )
+    enriched["proof_plans"] = plans
+    enriched["claim_ready_classes"] = ready_classes
+    enriched["missing_proof_evidence"] = missing
+    enriched["claim_ready"] = bool(ready_classes)
+    if plans and not ready_classes:
+        enriched["next_action"] = "continue_proof"
+    elif ready_classes:
+        enriched["next_action"] = "submit_evidence_backed_claim"
+    else:
+        enriched["next_action"] = "declare_falsifiable_mechanism"
+    return enriched
+
+
+__all__ = [
+    "PROOF_PLAN_SCHEMA_VERSION",
+    "build_proof_plan",
+    "enrich_opportunity_with_proof_plan",
+]

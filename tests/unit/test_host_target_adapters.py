@@ -339,7 +339,13 @@ def test_exact_resource_read_receipt_survives_result_window_compaction() -> None
         ({**call, "call_id": "read-after-compaction"},),
         state,
     )[0]
-    assert gateway.calls == 2
+    # Artifact/evidence reads are immutable observations. Re-reading the same
+    # bytes after transcript compaction would only re-bill the model and evict
+    # more useful history; dynamic workboard receipts are covered separately and
+    # still expire.
+    assert gateway.calls == 1
+    assert refreshed["status"] == "reused_prior_result"
+    assert refreshed["reused_from_call_id"] == "read-first"
     assert refreshed["call_id"] == "read-after-compaction"
 
 

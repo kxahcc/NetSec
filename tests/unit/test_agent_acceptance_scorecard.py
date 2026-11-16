@@ -59,6 +59,46 @@ def test_duplicate_tool_metric_uses_fingerprints_and_ignores_unknown_identity() 
     assert stats["duplicate_ratio"] == 1 / 3
 
 
+def test_scorecard_waits_for_report_writer_before_sampling(monkeypatch) -> None:
+    responses = iter(
+        [
+            {
+                "tasks": [
+                    {
+                        "task_id": "report-1",
+                        "agent_role": "report_writer",
+                        "status": "running",
+                    }
+                ]
+            },
+            {
+                "tasks": [
+                    {
+                        "task_id": "report-1",
+                        "agent_role": "report_writer",
+                        "status": "completed",
+                    }
+                ]
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        scorecard,
+        "_fetch_json",
+        lambda _base, _path: (next(responses), 1.0),
+    )
+    monkeypatch.setattr(scorecard.time, "sleep", lambda _seconds: None)
+
+    result = scorecard.wait_for_report_writer(
+        "eng-scorecard",
+        base_url="http://target.test",
+        timeout_seconds=5,
+        poll_seconds=0.01,
+    )
+
+    assert result["active_report_writer_tasks"] == []
+
+
 def test_tool_metric_accepts_runtime_tool_calls_and_deduplicates_call_ids() -> None:
     event = {
         "event_type": "agent_runtime.tool_call_completed",

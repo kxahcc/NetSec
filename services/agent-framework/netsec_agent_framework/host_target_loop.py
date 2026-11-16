@@ -39,6 +39,7 @@ from .host_domain_contract import (
     effect_kind_for_claim,
 )
 from .host_preflight import HostPreflightError, build_host_preflight_report
+from .proof_plan import enrich_opportunity_with_proof_plan
 from .subject_identity import subject_key, subject_tokens
 from .sdk_message_window import message_token_count, trim_message_window
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
@@ -280,7 +281,7 @@ _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
 _MAX_PROOF_TAIL_SEGMENTS = 3
-_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 600
+_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 480
 _HOST_TRANSCRIPT_COMPACT_TO_RATIO = 0.25
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
@@ -4881,7 +4882,9 @@ _EVIDENCE_OPPORTUNITY_KIND_PRIORITY = {
 }
 
 
-def _evidence_opportunity_priority(row: Mapping[str, Any]) -> tuple[int, int, str]:
+def _evidence_opportunity_priority(
+    row: Mapping[str, Any],
+) -> tuple[int, int, int, str]:
     kinds = {
         str(item).strip().lower()
         for item in _string_values(row.get("fact_kinds"))
@@ -4899,6 +4902,7 @@ def _evidence_opportunity_priority(row: Mapping[str, Any]) -> tuple[int, int, st
         rank = min(rank, 1)
     return (
         rank,
+        0 if bool(row.get("claim_ready")) else 1,
         -_non_negative_int(row.get("turn_index")),
         str(row.get("opportunity_id") or ""),
     )
@@ -5088,7 +5092,10 @@ def open_evidence_opportunities(
 
     from .domain_ledger import canonical_evidence_opportunities
 
-    rows = canonical_evidence_opportunities(state)
+    rows = [
+        enrich_opportunity_with_proof_plan(row)
+        for row in canonical_evidence_opportunities(state)
+    ]
     rows.sort(key=_evidence_opportunity_priority)
     return rows if limit is None else rows[: max(0, limit)]
 
@@ -10674,6 +10681,17 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         if isinstance(debt.metadata, Mapping)
         and debt.metadata.get("basis") == "unreviewed_input"
     ]
+    canonical_input_units = [
+        dict(unit)
+        for debt in canonical_input_debts
+        if isinstance(debt.metadata, Mapping)
+        for unit in (
+            debt.metadata.get("units")
+            if isinstance(debt.metadata.get("units"), (list, tuple))
+            else (debt.metadata.get("unit"),)
+        )
+        if isinstance(unit, Mapping)
+    ]
     canonical_endpoint_debts = [
         debt
         for debt in canonical_ledger.coverage_debt
@@ -10688,12 +10706,8 @@ def _synchronize_coverage_guidance(state: HostTargetLoopState) -> None:
         "unresolved_surface_reviews": [
             debt.model_dump(mode="json") for debt in canonical_surface_debts[:40]
         ],
-        "unreviewed_unit_count": len(canonical_input_debts),
-        "unreviewed_units": [
-            dict(debt.metadata.get("unit") or {})
-            for debt in canonical_input_debts[:40]
-            if isinstance(debt.metadata, Mapping)
-        ],
+        "unreviewed_unit_count": len(canonical_input_units),
+        "unreviewed_units": canonical_input_units[:40],
         "unvisited_endpoint_count": len(canonical_endpoint_debts),
         "unvisited_endpoints": [
             {
@@ -10880,18 +10894,25 @@ def unreviewed_applicability_units(
             or debt.metadata.get("basis") != "unreviewed_input"
         ):
             continue
-        unit = debt.metadata.get("unit") if isinstance(debt.metadata.get("unit"), Mapping) else {}
-        key = _input_unit_key(unit)
-        row = inventory.get(key, {})
-        unresolved.append(
-            {
-                "endpoint": key[0],
-                "method": key[1],
-                "location": key[2],
-                "name": key[3],
-                "source_ref": str(row.get("source_ref") or ""),
-            }
+        units = (
+            debt.metadata.get("units")
+            if isinstance(debt.metadata.get("units"), (list, tuple))
+            else (debt.metadata.get("unit"),)
         )
+        for unit in units:
+            if not isinstance(unit, Mapping):
+                continue
+            key = _input_unit_key(unit)
+            row = inventory.get(key, {})
+            unresolved.append(
+                {
+                    "endpoint": key[0],
+                    "method": key[1],
+                    "location": key[2],
+                    "name": key[3],
+                    "source_ref": str(row.get("source_ref") or ""),
+                }
+            )
     unresolved.sort(
         key=lambda row: input_order.get(
             _input_unit_key(row),
@@ -11103,6 +11124,11 @@ def claim_ready_ids(
         for row in open_evidence_opportunities(state, limit=None)
         if str(row.get("opportunity_id") or "")
         and _string_values(row.get("evidence_refs"))
+        # Strong evidence is not automatically claim-ready. A mechanism only
+        # enters the settlement triage queue once its typed proof plan has no
+        # missing evidence kinds. Unready opportunities stay visible as proof
+        # and coverage work instead of becoming unsupported claim obligations.
+        and bool(row.get("claim_ready"))
     ]
     return obligation_ids, list(dict.fromkeys(opportunity_ids))
 
@@ -12129,6 +12155,23 @@ def validate_agent_decision_turn(
         action_signature = hashlib.sha256(
             "|".join(action_keys).encode("utf-8")
         ).hexdigest()
+        refresh_requested = any(
+            isinstance(
+                call.get("arguments")
+                or call.get("parameters")
+                or call.get("input"),
+                Mapping,
+            )
+            and bool(
+                (
+                    call.get("arguments")
+                    or call.get("parameters")
+                    or call.get("input")
+                ).get("intentional_refresh")
+            )
+            for call in raw_calls
+            if isinstance(call, Mapping)
+        )
         ledger_fingerprint = hashlib.sha256(
             (
                 _coverage_ledger_signature(update)
@@ -12137,7 +12180,8 @@ def validate_agent_decision_turn(
             ).encode("utf-8")
         ).hexdigest()
         repeated = (
-            str(state.budget.get("agent_action_signature") or "")
+            not refresh_requested
+            and str(state.budget.get("agent_action_signature") or "")
             == action_signature
             and str(state.budget.get("agent_action_ledger_fingerprint") or "")
             == ledger_fingerprint
@@ -12150,10 +12194,29 @@ def validate_agent_decision_turn(
             if repeated
             else 1
         )
+        successful_prior_keys = {
+            host_tool_reuse_key(
+                str(result.get("tool_id") or ""),
+                result.get("request_arguments")
+                or result.get("arguments")
+                or {},
+            )
+            for result in state.recent_results
+            if isinstance(result, Mapping)
+            and str(result.get("status") or "").strip().lower()
+            in {"success", "completed", "ok", "reused_prior_result"}
+            and str(result.get("tool_id") or "")
+        }
+        same_action_already_succeeded = bool(action_keys) and all(
+            key in successful_prior_keys for key in action_keys
+        )
         stall_limit = (
             2
-            if ready_obligations
-            and not bool(update.budget.get("claim_repair_active"))
+            if (
+                ready_obligations
+                and not bool(update.budget.get("claim_repair_active"))
+            )
+            or same_action_already_succeeded
             else 3
         )
         if consecutive >= stall_limit:
@@ -12162,9 +12225,89 @@ def validate_agent_decision_turn(
                 if stall_limit == 2
                 else "agent_action_stalled_no_progress"
             )
-            raise ValueError(
-                marker + ":" + ",".join(ready_obligations[:8])
+            update.budget["agent_action_stall_count"] = consecutive
+            update.budget["decision_loop_breaker_count"] = (
+                _non_negative_int(update.budget.get("decision_loop_breaker_count"))
+                + 1
             )
+            update.loop_condition = ""
+            update.pending_tool_calls = []
+            update.last_decision = {
+                "schema_version": "netsec.host_model_decision/1",
+                "decision": "execute_tools",
+                "decided_by": "model",
+                "phase_label": update.phase_label,
+                "turn_index": update.turn_index,
+                "reason": "Blocked before execution by the no-progress action breaker.",
+                "tool_ids": [],
+                "hypothesis_ids": [],
+                "hypothesis_update_count": 0,
+                "claim_obligation_ids": [],
+            }
+            update.memory.append(
+                {
+                    "kind": "model_action_loop_blocked",
+                    "signature": action_signature,
+                    "repeat_count": consecutive,
+                    "ready_obligation_ids": ready_obligations[:8],
+                    "turn_index": update.turn_index,
+                    "instruction": marker,
+                }
+            )
+            prompt_metrics = turn.get("_host_target_prompt_metrics")
+            if isinstance(prompt_metrics, Mapping):
+                _record_context_metric(update, prompt_metrics)
+            model_usage = (
+                turn.get("_host_target_model_usage")
+                or turn.get("usage")
+            )
+            if isinstance(model_usage, Mapping):
+                update.model_usage = _merge_model_usage(
+                    update.model_usage,
+                    model_usage,
+                )
+            update.transcript.append(
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "decision": "execute_tools",
+                            "phase_label": update.phase_label,
+                            "reason": _bounded_text(
+                                str(turn.get("reason") or ""),
+                                limit=320,
+                            ),
+                            "tool_call_count": len(raw_calls),
+                            "execution_status": "blocked_by_no_progress_breaker",
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
+            update.transcript.append(
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "kind": "model_action_loop_breaker",
+                            "instruction": (
+                                "The identical action batch already ran without any "
+                                "typed-ledger progress and was not executed again. "
+                                "Choose a materially different tool, arguments, claim, "
+                                "or evidence-backed disposition. Set "
+                                "arguments.intentional_refresh=true only for a genuine "
+                                "fresh observation after a relevant state change."
+                            ),
+                            "repeat_count": consecutive,
+                            "ready_obligation_ids": ready_obligations[:8],
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
+            return update, ""
         update.budget["agent_action_signature"] = action_signature
         update.budget["agent_action_ledger_fingerprint"] = ledger_fingerprint
         update.budget["agent_action_stall_count"] = consecutive

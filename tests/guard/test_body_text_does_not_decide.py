@@ -102,7 +102,6 @@ TRIAGED: dict[str, str] = {
     "services/api/netsec_control_plane/operator_intake.py:://": "parse",
     "services/api/netsec_control_plane/recon_obligations.py:://": "parse",
     "services/api/netsec_control_plane/reporting.py: observation": "parse",
-    "services/api/netsec_control_plane/reporting.py:AV:": "parse",
     "services/api/netsec_control_plane/roe.py:://": "parse",
     "services/api/netsec_control_plane/route_knowledge.py:html": "parse",
     "services/api/netsec_control_plane/runner_tool_mixins.py:unknown agent": "parse",
@@ -123,6 +122,10 @@ TRIAGED: dict[str, str] = {
     # transaction record. Reading whether that field is present is contract
     # parsing, not a conclusion drawn from target-controlled prose.
     "services/agent-framework/netsec_agent_framework/host_target_loop.py:baseline_transport_status": "parse",
+    # These are the platform's own claim-contract blocker tokens. The match
+    # chooses a repair instruction; it does not infer a target verdict.
+    "services/agent-framework/netsec_agent_framework/host_target_loop.py:submit_claims requires at least one clai": "parse",
+    "services/agent-framework/netsec_agent_framework/host_target_loop.py:submit_claims_requires_non_empty_claim_s": "parse",
     # ``source -> landed artifact`` is a platform-owned endpoint identity
     # format. Splitting it parses the binding; it concludes nothing about the
     # target from body prose.

@@ -27,6 +27,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reopen_host_settlement_after_budget_raise,
     unresolved_coverage_requirements,
     open_evidence_opportunities,
+    claim_ready_ids,
     uncovered_candidate_inputs,
     unreviewed_applicability_units,
     unreviewed_visited_endpoints,
@@ -106,6 +107,92 @@ def _state(**updates) -> HostTargetLoopState:
     }
     values.update(updates)
     return HostTargetLoopState(**values)
+
+
+def test_identical_no_progress_tool_batch_is_blocked_without_contract_failure() -> None:
+    state = _state(obligations={})
+    turn = {
+        "decision": "execute_tools",
+        "phase_label": "validate",
+        "reason": "Probe the same request again.",
+        "tool_calls": [
+            {
+                "call_id": "same-action",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/item?id=1"},
+            }
+        ],
+    }
+
+    state, _ = validate_agent_decision_turn(state, turn)
+    state.pending_tool_calls = []
+    state.loop_condition = ""
+    state, _ = validate_agent_decision_turn(state, turn)
+    state.pending_tool_calls = []
+    state.loop_condition = ""
+    blocked, condition = validate_agent_decision_turn(state, turn)
+
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    assert blocked.loop_condition == ""
+    assert blocked.budget["decision_loop_breaker_count"] == 1
+    assert any(
+        row.get("kind") == "model_action_loop_blocked"
+        for row in blocked.memory
+    )
+    assert json.loads(blocked.transcript[-1]["content"])["kind"] == (
+        "model_action_loop_breaker"
+    )
+
+
+def test_claim_readiness_requires_the_effect_evidence_not_just_a_differential() -> None:
+    state = _state(
+        obligations={},
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-csp",
+                "target": "http://target.test/csp",
+                "method": "POST",
+                "parameter": "include",
+                "fact_kinds": ["http_differential"],
+                "evidence_refs": ["ev-csp"],
+                "suggested_claim_classes": ["xss"],
+            }
+        ],
+    )
+
+    opportunity = open_evidence_opportunities(state, limit=None)[0]
+    _obligations, claim_ready = claim_ready_ids(state)
+
+    assert opportunity["claim_ready"] is False
+    assert opportunity["missing_proof_evidence"] == ["browser_execution"]
+    assert claim_ready == []
+
+
+def test_explicit_refresh_allows_an_intentional_identical_observation() -> None:
+    state = _state(obligations={})
+    turn = {
+        "decision": "execute_tools",
+        "phase_label": "validate",
+        "reason": "Refresh after the target state changed.",
+        "tool_calls": [
+            {
+                "call_id": "refresh-action",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/item?id=1",
+                    "intentional_refresh": True,
+                },
+            }
+        ],
+    }
+
+    for _index in range(4):
+        state.pending_tool_calls = []
+        state.loop_condition = ""
+        state, condition = validate_agent_decision_turn(state, turn)
+        assert condition == "execute_tools"
+        assert state.pending_tool_calls
 
 
 def test_exact_get_receipts_survive_the_recent_result_tail_but_posts_do_not() -> None:
@@ -4725,8 +4812,14 @@ def test_ready_for_claim_does_not_block_other_coverage_during_proof() -> None:
     assert updated.obligations["obligation:ready"]["status"] == "ready_for_claim"
     assert updated.pending_tool_calls[0]["tool_id"] == "curl_http_probe"
     assert updated.memory[-1]["kind"] == "claim_ready_continued"
-    with pytest.raises(ValueError, match="ready_obligation_action_stalled"):
-        validate_agent_decision_turn(updated, turn)
+    blocked, condition = validate_agent_decision_turn(updated, turn)
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    assert blocked.budget["decision_loop_breaker_count"] == 1
+    assert any(
+        row.get("instruction") == "ready_obligation_action_stalled"
+        for row in blocked.memory
+    )
 
 
 def test_repeated_target_action_without_ledger_progress_is_stopped() -> None:
@@ -4746,8 +4839,47 @@ def test_repeated_target_action_without_ledger_progress_is_stopped() -> None:
 
     first, _ = validate_agent_decision_turn(state, turn)
     second, _ = validate_agent_decision_turn(first, turn)
-    with pytest.raises(ValueError, match="agent_action_stalled_no_progress"):
-        validate_agent_decision_turn(second, turn)
+    blocked, condition = validate_agent_decision_turn(second, turn)
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    assert blocked.budget["decision_loop_breaker_count"] == 1
+    assert any(
+        row.get("instruction") == "agent_action_stalled_no_progress"
+        for row in blocked.memory
+    )
+
+
+def test_repeating_an_action_that_already_succeeded_is_blocked_immediately() -> None:
+    recurring = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "request_arguments": {
+            "url": "http://target.test/item",
+            "method": "GET",
+        },
+        "summary": "HTTP/1.1 200 OK",
+    }
+    state = _state(obligations={}, recent_results=[recurring])
+    turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "call_id": "repeat-success",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/item",
+                    "method": "GET",
+                },
+            }
+        ],
+    }
+
+    first, _ = validate_agent_decision_turn(state, turn)
+    blocked, condition = validate_agent_decision_turn(first, turn)
+
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    assert blocked.budget["decision_loop_breaker_count"] == 1
 
 
 def test_ready_for_claim_requires_bound_evidence() -> None:
@@ -5054,8 +5186,8 @@ def test_repeated_turns_keep_replay_safe_context_deltas_once() -> None:
         for row in replayable
     }) == 8
     final_prompt = assembler(state)
-    assert final_prompt.segment_metrics["replay_context_message_count"] == 2
-    assert final_prompt.segment_metrics["replay_contexts_omitted"] == 6
+    assert final_prompt.segment_metrics["replay_context_message_count"] == 1
+    assert final_prompt.segment_metrics["replay_contexts_omitted"] == 7
 
 
 def test_resume_filter_keeps_replay_safe_context_and_drops_legacy_snapshots() -> None:

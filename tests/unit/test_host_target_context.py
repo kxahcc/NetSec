@@ -51,6 +51,31 @@ def _state(**updates) -> HostTargetLoopState:
     return HostTargetLoopState(**values)
 
 
+def test_unready_effect_opportunity_is_proof_work_not_a_claim_ready_offer() -> None:
+    state = _state(
+        obligations={},
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-csp",
+                "target": "http://target.test/csp",
+                "method": "POST",
+                "parameter": "include",
+                "fact_kinds": ["http_differential"],
+                "evidence_refs": ["ev-csp"],
+                "suggested_claim_classes": ["xss"],
+            }
+        ],
+    )
+
+    context = _current_turn_context(state)
+
+    assert "claim_ready_opportunities" not in context
+    assert context["evidence_opportunities"][0]["claim_ready"] is False
+    assert context["evidence_opportunities"][0]["missing_proof_evidence"] == [
+        "browser_execution"
+    ]
+
+
 def test_completed_hypotheses_are_projected_once_per_semantic_surface() -> None:
     state = _state(
         hypotheses=[
@@ -1787,7 +1812,7 @@ def test_claim_ready_contracts_survive_the_standard_context_compression() -> Non
             "parameter": "value",
             "fact_kinds": ["http_differential", "http_response"],
             "evidence_refs": [f"ev-{index}"],
-            "suggested_claim_classes": ["sqli"] if index == 0 else [],
+                "suggested_claim_classes": ["sqli"],
         }
         for index in range(10)
     ]

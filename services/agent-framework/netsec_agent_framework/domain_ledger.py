@@ -398,11 +398,43 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
                 ",".join(methods),
                 mechanism_class,
             )
+        elif target and row.kind == "surface_review":
+            unit = metadata.get("unit") if isinstance(metadata.get("unit"), Mapping) else {}
+            method = str(
+                metadata.get("method")
+                or unit.get("method")
+                or "GET"
+            ).strip().upper()
+            basis = str(metadata.get("basis") or "").strip().lower()
+            # A surface review is a page/form judgement, not one model turn per
+            # field. Keep the exact units in metadata while collapsing the live
+            # debt by endpoint, method and review basis.
+            key = (row.kind, target, basis, method)
         else:
             key = row.debt_id
         existing = merged.get(key)
         if existing is None:
-            merged[key] = row.model_copy(deep=True)
+            copy = row.model_copy(deep=True)
+            if row.kind == "surface_review":
+                units: list[dict[str, Any]] = []
+                for candidate in (
+                    copy.metadata.get("units"),
+                    copy.metadata.get("unit"),
+                ):
+                    if isinstance(candidate, Mapping):
+                        units.append(dict(candidate))
+                    elif isinstance(candidate, (list, tuple)):
+                        units.extend(
+                            dict(item) for item in candidate if isinstance(item, Mapping)
+                        )
+                if units:
+                    copy.metadata["units"] = list(
+                        {
+                            json.dumps(item, ensure_ascii=False, sort_keys=True, default=str): item
+                            for item in units
+                        }.values()
+                    )
+            merged[key] = copy
             continue
         row_opportunity_id = str(
             (row.metadata if isinstance(row.metadata, Mapping) else {}).get(
@@ -442,6 +474,27 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
                 }
             elif name not in metadata or metadata[name] in ("", None, [], {}):
                 metadata[name] = value
+        if row.kind == "surface_review":
+            units: list[dict[str, Any]] = []
+            for candidate in (
+                metadata.get("units"),
+                metadata.get("unit"),
+                row.metadata.get("units"),
+                row.metadata.get("unit"),
+            ):
+                if isinstance(candidate, Mapping):
+                    units.append(dict(candidate))
+                elif isinstance(candidate, (list, tuple)):
+                    units.extend(
+                        dict(item) for item in candidate if isinstance(item, Mapping)
+                    )
+            if units:
+                metadata["units"] = list(
+                    {
+                        json.dumps(item, ensure_ascii=False, sort_keys=True, default=str): item
+                        for item in units
+                    }.values()
+                )
         existing_opportunity_id = str(
             metadata.get("opportunity_id") or ""
         ).strip()

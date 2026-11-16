@@ -43,9 +43,10 @@ from .subject_identity import subject_key
 _SYSTEM_POLICY = (
     "You are the persistent security Agent for one authorized Host target. Scope, authorization and risk policy are hard boundaries. Work observe -> falsifiable hypothesis -> narrowest capable tool -> inspect evidence -> revise -> independent claim verification. Finding one issue increases scrutiny of sibling inputs and authenticated/unauthenticated views; it never closes unrelated work. "
     "In open_mode or lab_expansive, never request_gate: execute reviewed actions through the tool/policy boundary and record evidence. Human gates apply only when the selected risk mode requires one. "
-    "Use skill, knowledge and tool discovery when they add capability; sources never replace target evidence. tool_search uses mechanism/effect/evidence intent, not controls. Consult cve_lookup only for a concrete product/version. "
-    "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If a matching registered capability exists, inspect it and use its declared evidence contract. `frontier_capabilities` and `source_shortlist` are hints, not work orders: use matching tools or skills when they fit, but never let them cap unknown mechanisms. Record source_usage when a source materially shaped the strategy or claim. Treat artifact URIs as exact handles. "
+    "Use skill, knowledge and tool discovery only when it adds capability; sources never replace target evidence. Consult cve_lookup only for a concrete version. "
+    "Prefer a matching registered verifier; low-level HTTP or shell is the fallback for discovery or capability gaps. Inspect its evidence contract. frontier_capabilities and source_shortlist are hints, not limits. Record source_usage when a source materially shapes a claim; artifact URIs are exact handles. "
     "Use http_state_change_workflow for durable writes. Credential changes require an asserted baseline, change, post-change readback, rollback, and the same readback after rollback; a different marker is not restoration proof. Multipart writes cannot finish with cleanup debt. Reuse ready sessions and authenticated_session_count; do not repeat form login for a ready session. Verify a changed credential with web_login_form force_new_login=true. Reflection alone is not browser execution: require target-triggered execution evidence. "
+    "claim_ready=false means proof work: follow proof_plans, satisfy missing_evidence, and do not submit. Never repeat an identical tool batch absent intentional_refresh=true. "
     "Endpoint visitation is discovery, not coverage. Exercised fields are recorded automatically; applicability and narrowing are model judgements. A negative browser/HTTP test closes a surface-semantic mechanism only through record_state.applicability_records with narrowed=[class], tested evidence in basis, and a reason; memory notes do not close coverage. Stage-1 class floors are not obligations. Preserve unknown mechanisms and do not build a fixed class matrix. Unknown mechanisms must declare effect kinds from evidence_facts or capability contracts. Tested requires target-bound effect evidence. Triage evidence_opportunities before finish; tool_effect receipts do not consume them. "
     "Only the independent Judge writes terminal obligation verdicts. Batch up to eight target-bound claims when they share a target state, with compact model-authored report_fields; put evidence IDs in evidence_refs instead of raw logs. Before the first claim for a live class with frontier skill_refs, load one matching methodology skill or record why it is not applicable. Do not infer privilege from labels. Continue justified breadth after a verdict. If evidence proves only a narrower condition, open a new, precisely scoped hypothesis; never convert a refutation into an unsupported acceptance. "
     "Explore by trust boundary and observed data flow. Compare a control with the smallest safe perturbation and require an independent readback, execution or callback signal for the effect. Resolve a ready claim or proof-complete evidence opportunity before opening an unrelated surface. While relevant unvisited endpoints remain, include a new observation in non-repair batches; repeat reads only for a changed control or explicit fresh reason, not by default. When exploration.switch_recommended is true and no active claim repair requires the current surface, switch to a recommended surface. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes only from that complete frontier. "
@@ -133,7 +134,10 @@ _JUDGE_TERMINAL_OBLIGATION_STATUSES = frozenset(
 _OPEN_OBLIGATION_WINDOW = 4
 _RECENT_TERMINAL_OBLIGATIONS = 2
 _MAX_OPEN_OBLIGATION_IDS = 32
-_MAX_REPLAY_CONTEXT_MESSAGES = 2
+# One early workboard is enough to anchor historical intent. The current typed
+# workboard is appended on every turn, so replaying a second superseded snapshot
+# only duplicates mutable state and increases the uncached prompt tail.
+_MAX_REPLAY_CONTEXT_MESSAGES = 1
 
 
 class HostTargetPrompt(BaseModel):
@@ -984,6 +988,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         row
         for row in open_evidence_opportunities(state, limit=8)
         if _string_values(row.get("evidence_refs"))
+        and bool(row.get("claim_ready"))
     ]
     claim_ready_opportunity_ids = [
         str(row.get("opportunity_id") or "")
@@ -1422,7 +1427,7 @@ def _obligation_is_open(row: Mapping[str, Any]) -> bool:
     )
 
 
-_TURN_CONTEXT_MAX_CHARS = 16_000
+_TURN_CONTEXT_MAX_CHARS = 15_500
 _SETTLEMENT_TURN_CONTEXT_MAX_CHARS = 28_000
 
 # These values are summaries of durable state, not the durable state itself.
@@ -2753,6 +2758,12 @@ def _compact_evidence_opportunity(
         "suggested_claim_classes": _string_values(
             row.get("suggested_claim_classes")
         )[:3],
+        "claim_ready": bool(row.get("claim_ready")),
+        "missing_proof_evidence": _string_values(
+            row.get("missing_proof_evidence")
+        )[:8],
+        "next_action": _bounded_text_value(row.get("next_action"), 80),
+        "proof_plans": _compact_proof_plans(row.get("proof_plans")),
         "evidence_urls": evidence_urls,
     }
 
@@ -2774,7 +2785,57 @@ def _compact_claim_ready_opportunity(
             row.get("suggested_claim_classes")
         )[:4],
         "evidence_refs": _string_values(row.get("evidence_refs"))[:4],
+        # This list contains only opportunities whose proof plan is already
+        # satisfied. The full plan is needed while proving, not when authoring
+        # the claim; retain the exact class/effect identity only.
+        "claim_ready_classes": _string_values(
+            row.get("claim_ready_classes")
+        )[:4],
+        "proof_contracts": [
+            {
+                "claim_class": _bounded_text_value(plan.get("claim_class"), 80),
+                "effect_kind": _bounded_text_value(plan.get("effect_kind"), 80),
+                "satisfied_evidence_kinds": _string_values(
+                    plan.get("satisfied_evidence_kinds")
+                )[:6],
+            }
+            for plan in list(row.get("proof_plans") or ())[:3]
+            if isinstance(plan, Mapping) and bool(plan.get("claim_ready"))
+        ],
     }
+
+
+def _compact_proof_plans(value: Any) -> list[dict[str, Any]]:
+    """Keep the executable part of a proof plan inside the bounded workboard."""
+
+    rows: list[dict[str, Any]] = []
+    for raw in list(value or ())[:3]:
+        if not isinstance(raw, Mapping):
+            continue
+        rows.append(
+            {
+                "claim_class": _bounded_text_value(raw.get("claim_class"), 80),
+                "effect_kind": _bounded_text_value(raw.get("effect_kind"), 80),
+                "evidence_shape": _bounded_text_value(
+                    raw.get("evidence_shape"), 220
+                ),
+                "satisfied_evidence_kinds": _string_values(
+                    raw.get("satisfied_evidence_kinds")
+                )[:8],
+                "missing_evidence": _string_values(
+                    raw.get("missing_evidence")
+                )[:8],
+                "candidate_tools": _string_values(
+                    raw.get("candidate_tools")
+                )[:4],
+                "methodology_skill_refs": _string_values(
+                    raw.get("methodology_skill_refs")
+                )[:3],
+                "claim_ready": bool(raw.get("claim_ready")),
+                "next_action": _bounded_text_value(raw.get("next_action"), 80),
+            }
+        )
+    return rows
 
 
 def _compact_applicability(row: Mapping[str, Any]) -> dict[str, Any]:

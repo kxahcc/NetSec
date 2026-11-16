@@ -403,3 +403,67 @@ R102 修复部署后，历史事件重放恢复 `wstg-injection`、`source_tools
 - 每项 confirmed 有 target-bound evidence、判定记录、模型撰写报告字段和可复现 PoC。
 - Cache hit 目标不低于 90%；`resource_read` 占工具调用比例低于 35%。
 - canonical finding、verdict、API、报告和 UI 必须一致，不出现 accepted 结论被静默丢失。
+
+## R110 反馈基线（2026-11-16）
+
+Engagement：`eng_r110_dvwa_20261116`。该 run 已自然结束为
+`succeeded / finished`，但报告为 truthful partial，整体验收仍为 FAIL。
+
+- confirmed findings：14，外置 oracle 去重后仍为 14，重复 0。
+- 核心 DVWA recall：6/6；扩展 recall：3/6；endpoint coverage：93.18%。
+- Host turns：107；Host model calls：120；成本约 `$0.4598`。
+- provider cache：82.94%；prompt token median：约 61,887（scorecard 口径）。
+- transcript compaction：2；结束时无活动任务和租约。
+- CoverageDebt：38，其中 visited static surface review 24 条为 deferrable。
+- 21 次 model-contract recovery；turns 99–101 出现同一 action intent 重复。
+
+R110 回答了“是否只会做工程”这一问题：主能力路径成立，且 oracle 认为 finding
+唯一、证据绑定完整。剩余失败集中在证明合同、覆盖批处理、action loop、上下文
+增量、报告观察窗口和成本效率，不应通过增加漏洞类硬编码或降低验收阈值解决。
+
+## R110 收敛改造
+
+1. **Effect-first ProofPlan**
+   - 新增 `proof_plan.py`，把机制、effect、必需证据、候选工具和 skill 组成可执行合同。
+   - 强观测不再自动成为 claim-ready opportunity。只有必需证据与 one-of 证据都满足时
+     才进入 settlement claim triage。
+   - 未满足时保留 `missing_evidence`、`candidate_tools`、`next_action`，例如 XSS
+     仅有 `http_differential` 会明确要求 `browser_execution`，不再强迫提交不支持结论。
+2. **CoverageDebt 页面级批处理**
+   - 同一 endpoint/method/basis 的多 input review debt 合并为一个处置项。
+   - 所有 input unit 仍保留在 `metadata.units`，不减少真实覆盖数量。
+3. **No-progress action breaker**
+   - 完全相同的 tool batch 且 domain/typed ledger 无进展时，不再把问题升级成
+     contract failure；该批次不执行，向模型返回换策略指令，并计入
+     `decision_loop_breaker_count`。
+   - `arguments.intentional_refresh=true` 可执行有明确理由的刷新。
+4. **上下文与缓存增量收敛**
+   - transcript replay anchor 从 2 个降为 1 个；当前 typed workboard 已是动态状态真相。
+   - 单回合 workboard 硬上限从 16K 收紧到 15.5K 字符；历史 tool arguments 上限从
+     600 降到 480 字符。
+   - 保留 316.8K transcript 水位。R110 offline prefix replay 显示 append-only 预测
+     cache 为 96.14%，实际 85.65% 的损失主要来自 3 次 middle rewrite；继续压低水位
+     会增加 rewrite，方向错误。
+5. **离线验收门**
+   - 新增 `scripts/host_contract_replay.py`：不调用模型，检查 turn 顺序、
+     非模型决策、终态复活、accept 无证据、重复 finding、最终终态，并输出
+     findings/turns/calls/cache/prompt/debt。
+   - R110 基线保存为 `docs/r110-host-regression-baseline.json`。任何新结果不得低于
+     14 findings，或回退超过 R110 的 turns/calls/cache/prompt/debt 门槛。
+6. **报告观察窗口**
+   - acceptance scorecard 默认等待 active Report Writer 完成后再采样，避免把
+     “Host 已 terminal、报告仍在生成”的几十秒窗口误判为残留活动任务。
+
+离线门命令：
+
+```bash
+python scripts/host_contract_replay.py <engagement> \
+  --base-url http://127.0.0.1:18000 \
+  --baseline-json docs/r110-host-regression-baseline.json \
+  --strict
+```
+
+当前仍未宣称成熟。真实 run 前必须满足：本地 Host/context/worker/ledger/replay
+回归全部通过，R110 基线不回退，且下一轮真实指标至少不差于 R110；是否继续收紧
+turns、cache 和 prompt 目标，以真实事件的 cache-prefix replay 为准，而不是靠压缩
+次数或静态阈值猜测。

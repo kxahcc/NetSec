@@ -15,6 +15,48 @@ from netsec_agent_framework.domain_ledger import (  # noqa: E402
 from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
 
 
+def test_input_surface_review_debts_collapse_to_one_page_batch() -> None:
+    rows = _merge_coverage_debts(
+        (
+            CoverageDebt(
+                debt_id="debt-id",
+                kind="surface_review",
+                target="http://target.test/search",
+                reason="input semantics have not been reviewed",
+                metadata={
+                    "basis": "unreviewed_input",
+                    "unit": {
+                        "endpoint": "http://target.test/search",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "id",
+                    },
+                },
+            ),
+            CoverageDebt(
+                debt_id="debt-query",
+                kind="surface_review",
+                target="http://target.test/search",
+                reason="input semantics have not been reviewed",
+                metadata={
+                    "basis": "unreviewed_input",
+                    "unit": {
+                        "endpoint": "http://target.test/search",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "query",
+                    },
+                },
+            ),
+        )
+    )
+
+    assert len(rows) == 1
+    assert {
+        unit["name"] for unit in rows[0].metadata["units"]
+    } == {"id", "query"}
+
+
 def _state() -> HostTargetLoopState:
     target = "http://target.test/item"
     evidence_id = "ev-proof"
