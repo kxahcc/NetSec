@@ -1406,9 +1406,10 @@ class HostTargetLoopRunner:
                 self._remember(update)
                 self._save_checkpoint(update, AGENT_TURN)
                 return update
+            all_open_obligation_ids = open_obligation_ids(update)
             open_proof_obligation_ids = [
                 obligation_id
-                for obligation_id in open_obligation_ids(update)
+                for obligation_id in all_open_obligation_ids
                 if obligation_id != "obligation:objective:target_review"
             ]
             if (
@@ -1480,7 +1481,7 @@ class HostTargetLoopRunner:
                 update.budget.get("contract_recovery_count")
             )
             if (
-                open_proof_obligation_ids
+                all_open_obligation_ids
                 and recovery_count < _MAX_CONTRACT_RECOVERY_CYCLES
                 and not bool(update.budget.get("settlement_mode"))
             ):
@@ -1508,7 +1509,7 @@ class HostTargetLoopRunner:
                                 "recovery_cycle": recovery_count + 1,
                                 "max_recovery_cycles": _MAX_CONTRACT_RECOVERY_CYCLES,
                                 "last_failure_signature": signature,
-                                "open_proof_obligation_ids": open_proof_obligation_ids,
+                                "open_obligation_ids": all_open_obligation_ids,
                                 "instruction": (
                                     "Recovery cycle: return exactly one concise provider-native "
                                     "tool call or one valid control decision. Do not replay the "

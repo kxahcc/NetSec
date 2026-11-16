@@ -220,7 +220,7 @@ R107 之后只保留三个顶层问题，每项都包含实现合同和验收指
 
 本轮截至当前完成：
 
-- Host/context/worker/agent-framework/surface/tool-search、prompt-cache、MCP、tool-surface 与 acceptance 定向聚合回归：`727 passed`。
+- Host/context/worker/agent-framework/surface/tool-search、prompt-cache、MCP、tool-surface 与 acceptance 定向聚合回归：`728 passed`。
 - `ruff` 与 `git diff --check` 通过。
 - R108 已完成一次真实 clean run；其真实结果与失败根因见下一节，不能把本轮合同测试等同于最终能力通过。
 
@@ -262,6 +262,27 @@ R109 随后用于验证 breadth 修复。它在真实运行中触发过一次 br
 - 两次恢复都耗尽后才 fail-closed，避免无限重试。
 
 R109 真实失败 state 回放显示：turn 76 的原终止点现在保持 `terminal_status=""`、进入 recovery cycle 1，不再终止会话。
+
+### 故障域不变量
+
+这两次真实失败暴露的共同问题是：平台把“合同没有立刻满足”错误等同于“任务必须失败”。后续修改必须遵守以下不变量：
+
+| 故障类型 | 正确处理 | 禁止行为 |
+| --- | --- | --- |
+| Scope、授权、destructive/risk 边界 | fail-closed，立即阻止动作 | 不得靠重试绕过 |
+| Coverage breadth bookkeeping | 纠正、隔离 candidate、bounded cooldown，保留 debt | 不得杀死仍有 live proof 的 Host |
+| Provider 无 JSON、截断、tool-call 格式异常 | bounded recovery + 简化下一动作 | 不得把一次格式抖动当漏洞证明失败 |
+| Claim schema/证据绑定错误 | 有界 claim repair，只修受影响 claim | 不得重跑整个目标或丢弃其他证据 |
+| 单个 proof lane 缺证据 | 该 claim cooldown，继续其他 surface | 不得终止整个 session |
+| 真正没有 open/live work 且 frontier clean | 提交 Judge 或正常 finish | 不得无限 recovery |
+| Recovery 预算耗尽 | truthful partial / contract-repair outcome | 不得伪装成 completed |
+
+实现约束：
+
+- 所有 open obligations 都算 live work；不能只把非 `target_review` obligation 当成可恢复对象。
+- Coverage debt 只能被证据或明确 disposition 关闭，不能被 cooldown 清除。
+- Recovery 次数必须有界并持久化，防止 provider 持续性故障造成无限模型调用。
+- 新增任何“失败并终止 run”的分支前，必须先说明它属于哪个故障域、为什么不可恢复，并补充混合长链回归测试。
 
 ## 跨 run 回归对照
 

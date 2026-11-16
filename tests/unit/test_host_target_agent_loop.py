@@ -10192,6 +10192,30 @@ def test_proof_recovery_cycles_are_bounded() -> None:
     assert state.terminal_status == "contract_repair_exhausted"
 
 
+def test_target_review_alone_still_counts_as_live_work_for_recovery() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "status": "testing",
+            }
+        }
+    )
+    error = ValueError("Host target model did not return a JSON decision")
+
+    for _ in range(4):
+        state = runner._model_contract_repair_state(state, {}, error)
+
+    assert state.terminal_status == ""
+    assert state.budget["contract_recovery_count"] == 1
+    assert state.memory[-1]["kind"] == "contract_recovery_started"
+
+
 def test_repeated_breadth_misses_defer_coverage_instead_of_killing_proof() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
