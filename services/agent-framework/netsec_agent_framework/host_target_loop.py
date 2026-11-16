@@ -147,6 +147,7 @@ _MAX_SOURCE_USAGE_ROWS = 64
 _MAX_CONTEXT_METRICS = 192
 _MAX_MODEL_CONTRACT_REPAIRS = 3
 _COVERAGE_BREADTH_MAX_REPAIR_ATTEMPTS = 2
+_MAX_CONTRACT_RECOVERY_CYCLES = 2
 _MAX_REPAIR_CYCLES_WITHOUT_LEDGER_PROGRESS = 3
 _COVERAGE_CONTRACT_REPAIR_MARKERS = (
     "execute_tools requires at least one tool call",
@@ -1469,6 +1470,63 @@ class HostTargetLoopRunner:
                         "reason": "preserve active proof after repeated breadth misses",
                         "candidate_count": len(deferred_candidates),
                         "cooldown_turns": cooldown_turns,
+                        "turn_index": update.turn_index,
+                    }
+                )
+                self._remember(update)
+                self._save_checkpoint(update, AGENT_TURN)
+                return update
+            recovery_count = _non_negative_int(
+                update.budget.get("contract_recovery_count")
+            )
+            if (
+                open_proof_obligation_ids
+                and recovery_count < _MAX_CONTRACT_RECOVERY_CYCLES
+                and not bool(update.budget.get("settlement_mode"))
+            ):
+                # Provider-side malformed output is not proof failure. Start a
+                # fresh bounded recovery cycle with tools enabled while keeping
+                # all durable evidence and open obligations intact. If the same
+                # failure pattern survives every recovery cycle, the normal
+                # fail-closed terminal still applies.
+                update.budget["contract_recovery_count"] = recovery_count + 1
+                update.budget["contract_recovery_mode"] = "provider_native_retry"
+                update.budget["contract_recovery_reason"] = signature
+                update.budget.pop("consecutive_model_contract_failures", None)
+                update.budget.pop("model_contract_failure_signature", None)
+                update.budget.pop("contract_repair_without_tools", None)
+                update.pending_tool_calls = []
+                update.pending_gate = {}
+                update.turn_index += 1
+                update.loop_condition = ""
+                update.transcript.append(
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {
+                                "kind": "contract_recovery_checkpoint",
+                                "recovery_cycle": recovery_count + 1,
+                                "max_recovery_cycles": _MAX_CONTRACT_RECOVERY_CYCLES,
+                                "last_failure_signature": signature,
+                                "open_proof_obligation_ids": open_proof_obligation_ids,
+                                "instruction": (
+                                    "Recovery cycle: return exactly one concise provider-native "
+                                    "tool call or one valid control decision. Do not replay the "
+                                    "malformed response. Preserve all existing evidence and "
+                                    "continue an open proof obligation or submit an existing "
+                                    "evidence-ready claim."
+                                ),
+                            },
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        ),
+                    }
+                )
+                update.memory.append(
+                    {
+                        "kind": "contract_recovery_started",
+                        "failure_signature": signature,
+                        "recovery_cycle": recovery_count + 1,
                         "turn_index": update.turn_index,
                     }
                 )
@@ -13127,6 +13185,7 @@ def validate_agent_decision_turn(
     # decision should exhaust the repair allowance.
     update.budget.pop("consecutive_model_contract_failures", None)
     update.budget.pop("model_contract_failure_signature", None)
+    update.budget.pop("contract_recovery_mode", None)
     return update, (
         ""
         if (

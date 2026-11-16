@@ -220,7 +220,7 @@ R107 之后只保留三个顶层问题，每项都包含实现合同和验收指
 
 本轮截至当前完成：
 
-- Host/context/worker/agent-framework/surface/tool-search、prompt-cache、MCP、tool-surface 与 acceptance 定向聚合回归：`726 passed`。
+- Host/context/worker/agent-framework/surface/tool-search、prompt-cache、MCP、tool-surface 与 acceptance 定向聚合回归：`727 passed`。
 - `ruff` 与 `git diff --check` 通过。
 - R108 已完成一次真实 clean run；其真实结果与失败根因见下一节，不能把本轮合同测试等同于最终能力通过。
 
@@ -247,6 +247,21 @@ R108 在 Host turn 39 以 `contract_repair_exhausted / coverage_contract_repair_
 - cooldown 只暂停“强制 breadth gate”，不删除 canonical coverage debt，也不暂停其他 open proof obligations；冷却后同一 debt 会重新升级。
 - 冷却按 8/16/24 turn 有界退避，避免反复用 3-4 个模型回合撞同一 bookkeeping 门。
 - 用 R108 真实失败 state 回放新逻辑：原失败分支现在保持 `terminal_status=""`、记录 6 个 deferred candidates、进入 8-turn cooldown，不再终结整个 Host run。
+
+R109 随后用于验证 breadth 修复。它在真实运行中触发过一次 breadth cooldown，但 Host 继续工作到 turn 76；最终得到 12 条 unique confirmed、159 个 evidence refs、core recall 100%、endpoint coverage 97.3%、confirmed classes 9，hypothesis closure 93.8%，Host cache 84.13%、prompt median 66,048、87 Host model calls，证明 R108 的 breadth 致命失败已实际消除。R109 的剩余失败来自另一类通用故障域：
+
+- turn 74–76 出现连续 provider/格式异常：无 JSON、无效 applicability、`execute_tools` 空调用；
+- 连续 contract repair 再次把仍有 open proof obligations 的 Host session 终止；
+- 这不是覆盖 gate 回归，也不是模型没有产出证据。
+
+已增加有界通用恢复周期：
+
+- 连续 malformed output 达到 repair 上限后，最多启动 2 次 `contract_recovery_checkpoint`；
+- 恢复时清空 consecutive failure streak、重新启用正常 tool loop，并保留全部 evidence/open obligations；
+- 每次恢复要求返回一个 provider-native tool call 或一个有效 control decision；
+- 两次恢复都耗尽后才 fail-closed，避免无限重试。
+
+R109 真实失败 state 回放显示：turn 76 的原终止点现在保持 `terminal_status=""`、进入 recovery cycle 1，不再终止会话。
 
 ## 跨 run 回归对照
 

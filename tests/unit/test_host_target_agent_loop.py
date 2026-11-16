@@ -6417,7 +6417,7 @@ def test_successful_tool_without_top_level_summary_still_has_a_usable_observatio
         max_turns=1,
     )
 
-    result = runner.run(_state())
+    result = runner.run(_state(obligations={}))
 
     tool_message = next(
         row for row in result.state.transcript if row.get("role") == "tool"
@@ -6693,6 +6693,9 @@ def test_contract_repair_cycle_without_ledger_progress_stops_partial() -> None:
     )
     assert state.terminal_status == ""
     assert state.budget["contract_repair_cycles_without_ledger_progress"] == 2
+    # Simulate both bounded recovery cycles having already been used. The next
+    # no-progress cycle must still fail closed instead of recovering forever.
+    state.budget["contract_recovery_count"] = 2
 
     state = runner._model_contract_repair_state(
         state,
@@ -10123,10 +10126,11 @@ def test_model_contract_repair_is_bounded() -> None:
     assert result.status == "contract_repair_exhausted"
     assert result.state.terminal_status == "contract_repair_exhausted"
     assert result.state.budget["exhausted_reason"] == "coverage_contract_repair_exhausted"
-    assert calls == 4
+    assert result.state.budget["contract_recovery_count"] == 2
+    assert calls == 12
 
 
-def test_alternating_contract_failures_share_one_consecutive_limit() -> None:
+def test_alternating_contract_failures_enter_bounded_proof_recovery() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
         execute_tools=lambda _calls, _state: (),
@@ -10150,9 +10154,42 @@ def test_alternating_contract_failures_share_one_consecutive_limit() -> None:
     for error in errors:
         state = runner._model_contract_repair_state(state, {}, error)
 
-    assert state.terminal_status == "contract_repair_exhausted"
-    assert state.budget["consecutive_model_contract_failures"] == 4
+    assert state.terminal_status == ""
+    assert state.budget["contract_recovery_count"] == 1
+    assert "consecutive_model_contract_failures" not in state.budget
     assert state.budget["model_contract_failures"] == 4
+    assert state.memory[-1]["kind"] == "contract_recovery_started"
+
+
+def test_proof_recovery_cycles_are_bounded() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            "obligation:open": {
+                "id": "obligation:open",
+                "status": "testing",
+            }
+        }
+    )
+    error = ValueError("Host target model did not return a JSON decision")
+
+    for _ in range(4):
+        state = runner._model_contract_repair_state(state, {}, error)
+    assert state.budget["contract_recovery_count"] == 1
+    assert state.terminal_status == ""
+
+    for _ in range(4):
+        state = runner._model_contract_repair_state(state, {}, error)
+    assert state.budget["contract_recovery_count"] == 2
+    assert state.terminal_status == ""
+
+    for _ in range(4):
+        state = runner._model_contract_repair_state(state, {}, error)
+    assert state.terminal_status == "contract_repair_exhausted"
 
 
 def test_repeated_breadth_misses_defer_coverage_instead_of_killing_proof() -> None:
