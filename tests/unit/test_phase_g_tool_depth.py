@@ -639,9 +639,18 @@ def test_state_change_workflow_executes_rollback_and_readback(tmp_path) -> None:
 
     result = runtime._call_http_state_change_workflow(
         {
-            "change": {"url": "http://target.test/change"},
-            "rollback": {"url": "http://target.test/restore"},
-            "readback": {"url": "http://target.test/state"},
+            "change": {
+                "url": "http://target.test/change",
+                "assert_contains": ["ok"],
+            },
+            "rollback": {
+                "url": "http://target.test/restore",
+                "assert_contains": ["ok"],
+            },
+            "readback": {
+                "url": "http://target.test/state",
+                "assert_contains": ["ok"],
+            },
         }
     )
 
@@ -706,9 +715,13 @@ def test_credential_baseline_and_restore_readback_use_the_same_request(tmp_path)
         {
             "baseline": {"url": "http://target.test/state", "assert_contains": "ok"},
             "change": {
-                "url": "http://target.test/change?password_new=x&password_conf=x"
+                "url": "http://target.test/change?password_new=x&password_conf=x",
+                "assert_contains": ["ok"],
             },
-            "rollback": {"url": "http://target.test/rollback"},
+            "rollback": {
+                "url": "http://target.test/rollback",
+                "assert_contains": ["ok"],
+            },
             "readback": {"url": "http://target.test/state/restored", "assert_contains": "ok"},
         }
     )
@@ -735,9 +748,18 @@ def test_state_change_workflow_accepts_target_and_url_template_aliases(tmp_path)
 
     result = runtime._call_http_state_change_workflow(
         {
-            "change": {"target": "http://target.test/change"},
-            "rollback": {"url_template": "http://target.test/restore"},
-            "readback": {"target": "http://target.test/state"},
+            "change": {
+                "target": "http://target.test/change",
+                "assert_contains": ["ok"],
+            },
+            "rollback": {
+                "url_template": "http://target.test/restore",
+                "assert_contains": ["ok"],
+            },
+            "readback": {
+                "target": "http://target.test/state",
+                "assert_contains": ["ok"],
+            },
         }
     )
 
@@ -773,14 +795,23 @@ def test_state_change_workflow_accepts_nested_request_envelopes(tmp_path) -> Non
         {
             "change": {
                 "tool_id": "curl_http_probe",
-                "arguments": {"target": "http://target.test/change"},
+                    "arguments": {
+                        "target": "http://target.test/change",
+                        "assert_contains": ["ok"],
+                    },
             },
             "rollback": {
                 "tool_id": "curl_http_probe",
-                "request": {"url": "http://target.test/restore"},
+                    "request": {
+                        "url": "http://target.test/restore",
+                        "assert_contains": ["ok"],
+                    },
             },
             "readback": {
-                "arguments": {"url": "http://target.test/state"},
+                    "arguments": {
+                        "url": "http://target.test/state",
+                        "assert_contains": ["ok"],
+                    },
             },
         }
     )
@@ -961,6 +992,47 @@ def test_state_change_workflow_requires_rollback(tmp_path) -> None:
     )
     assert result.output.status == "invalid_arguments"
     assert "rollback" in result.output.summary
+
+
+def test_state_change_workflow_rejects_status_only_pseudo_mutations(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-status-only-mutation",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "assert_status": 200,
+            },
+            "rollback": {
+                "url": "http://target.test/cleanup",
+                "method": "DELETE",
+                "assert_status": 200,
+            },
+            "readback": {
+                "url": "http://target.test/uploads",
+                "assert_status": 200,
+            },
+        }
+    )
+
+    assert result.output.status == "invalid_arguments"
+    payload = json.loads(result.output.stdout)
+    assert payload["error"] == "content_assertion_required"
+    assert payload["missing_phases"] == ["change", "readback"]
+    assert client.calls == []
 
 
 def test_one_shot_state_change_requests_are_blocked(tmp_path) -> None:

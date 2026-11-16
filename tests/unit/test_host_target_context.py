@@ -295,7 +295,7 @@ def test_coverage_context_uses_the_canonical_debt_counts() -> None:
     )
 
 
-def test_final_window_exposes_finish_readiness_with_deferred_debt() -> None:
+def test_final_window_exposes_one_deferred_discovery_cohort() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     state = _state(
         turn_index=95,
@@ -315,7 +315,7 @@ def test_final_window_exposes_finish_readiness_with_deferred_debt() -> None:
 
     assert context["finish_readiness"]["safe_to_finish"] is True
     assert context["finish_readiness"]["blocking_debt_count"] == 0
-    assert context["finish_readiness"]["deferred_debt_count"] > 0
+    assert context["finish_readiness"]["deferred_debt_count"] == 1
     assert "finish" in context["finish_readiness"]["policy"]
 
 
@@ -1463,7 +1463,7 @@ def test_proof_frontier_prioritizes_existing_ready_evidence_and_missing_deltas()
     assert "web_login_form" in auth["tools"]
 
 
-def test_deferred_low_value_debt_exposes_finish_as_the_only_settlement_action() -> None:
+def test_discovery_cohort_keeps_truthful_settlement_partial() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     prompt = HostTargetPromptAssembler()(
         _state(
@@ -1480,7 +1480,34 @@ def test_deferred_low_value_debt_exposes_finish_as_the_only_settlement_action() 
     assert context["settlement_complete"] is False
     assert context["settlement_safe_to_finish"] is True
     assert context["settlement_blocking_debt_count"] == 0
-    assert context["settlement_deferrable_debt_count"] > 0
+    assert context["settlement_deferrable_debt_count"] == 1
+
+
+def test_discovery_cohort_exposes_each_endpoint_unit_for_batch_disposition() -> None:
+    endpoints = [
+        "http://target.test/docs",
+        "http://target.test/about",
+        "http://target.test/files",
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            obligations={},
+            discovered_endpoints=[
+                {"endpoint": endpoint, "method": "GET"}
+                for endpoint in endpoints
+            ],
+            visited_endpoints=endpoints,
+            input_points=[],
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+    reviews = context["coverage_gaps"]["unresolved_surface_reviews"]
+
+    assert len(reviews) == 1
+    assert reviews[0]["unit_count"] == 3
+    assert {
+        row["endpoint"] for row in reviews[0]["units_compact"]
+    } == set(endpoints)
 
 
 def test_context_exposes_a_model_owned_breadth_queue() -> None:

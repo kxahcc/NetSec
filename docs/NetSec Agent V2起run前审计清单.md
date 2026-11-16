@@ -1,6 +1,6 @@
 # NetSec Agent V2 起 run 前审计清单
 
-更新时间：2026-11-16
+更新时间：2026-11-17
 分支：`phase-r/v2`
 
 这份清单只回答一个问题：是否已经具备启动下一次真实 clean run 的理论条件。
@@ -9,7 +9,7 @@
 ## A. 单一状态真相与不变量
 
 - [x] Host turn、obligation、hypothesis、domain ledger、report 使用同一 canonical reducer。
-- [x] terminal hypothesis/obligation 不能复活。
+- [x] terminal hypothesis/obligation 不能复活；R111 的 accepted→needs_evidence 序列已由预判别名合并、Judge 后同源闭包和终态守卫三层合同阻断。
 - [x] accepted verdict 必须有 target-bound evidence refs。
 - [x] finding 必须与 verdict、PoC、report fields 一致且去重。
 - [x] blocked/not_attempted 不再显示为覆盖完成。
@@ -18,7 +18,7 @@
 ## B. Coverage 与 settlement
 
 - [x] input review debt 按 endpoint/method/basis 批量化，底层 units 不丢失。
-- [x] static visited surface 与真实 proof/mechanism debt 使用统一 completion policy。
+- [x] 成功 endpoint visit 是 discovery fact；同一 origin/method 的静态访问合并成一个 cohort surface-review debt 且保留 units，不再逐 URL 生成强制作业；input、mechanism、proof、mutation 和 evidence-triage debt 仍分别保留。
 - [x] target review 只由 canonical frontier 关闭，不由首个 finding 关闭。
 - [x] settlement 冻结后不能新增不存在的 surface/input judgement。
 - [x] partial finish 必须保留真实 blocking/deferred debt。
@@ -42,6 +42,8 @@
 - [x] batch 中一条合法、一条格式错误时，合法 row 可独立保留。
 - [x] 每条 Judge call 记录 batch size 与 stable-prefix SHA。
 - [x] Judge 输出结构错误是有界 repair，不丢弃所有已验证 claim。
+- [x] Judge stable prefix 只含静态规则、目标和持久化封存的 append-only evidence checkpoints；未封存事实只进入 claim-specific tail，typed fact prune 不会改写缓存锚点。
+- [x] 被 Judge 指出“核心成立但影响过宽”的 finding 会转成一次性的窄 revision requirement；再次失败后留下明确 limitation，不无限重提。
 - [ ] 真实 run 验证 Judge batching 后调用数、cache 与 completion 是否改善。
 
 ## E. 重复动作与工具合同
@@ -51,15 +53,16 @@
 - [x] intentional_refresh=true 是有界刷新出口。
 - [x] curl/browser durable mutation 的 resident schema 明确要求 state-change workflow。
 - [x] tool 参数错误不会被当作漏洞证据。
+- [x] state-change 的 change/rollback/readback 必须有内容断言；HTTP 200 本身不再证明服务端发生了写入。
 
 ## F. 上下文、缓存与成本
 
 - [x] current typed workboard 是唯一动态状态。
 - [x] 只保留一个历史 workboard cache anchor。
 - [x] 动态 workboard、tool arguments、decision reason 与历史 summary 均有硬上限。
-- [x] 不通过压低 transcript 水位换取表面 prompt 缩小；compaction prefix rewrite 优先优化。
+- [x] 不通过压低 transcript 水位换取表面 prompt 缩小；compaction prefix rewrite 优先优化。R111 的 Host system/scope/tools SHA 全程各只有 1 个版本。
 - [x] 回放按 Host/Judge/Web 组件拆分 prompt/cache/completion/duration。
-- [ ] 真实 run 验证 Host cache、Judge cache 和 prompt median。
+- [ ] 真实 run 验证 Host cache、Judge cache 和 prompt median。R111 为 Host 84.40%、Judge 27.02%、prompt median 50,357；Judge checkpoint 与 terminal guard 修复尚未进入真实 run。
 
 ## G. Skills、Knowledge、MCP 与能力选择
 
@@ -83,9 +86,19 @@
 - [x] scorecard 等待 active writer，并把 pending/blocked 作为失败。
 - [x] 报告来源必须是当前 ledger snapshot。
 - [x] R110 findings/turns/calls/cache/prompt/debt/contract failures 已形成回归 ratchet。
+- [x] R111 的 14→7 findings、core recall 100%→50%、Judge prefix 13 次变化和 terminal resurrection 已形成失败回归样本，不作为新基线。
 - [ ] 真实 run 验证最终报告能正常 final，而不是仅 truthful partial。
 
 ## 起 run 结论
 
-理论/实现层 blocker 已清空；剩余未勾选项必须由真实 run 产生数据，不能在静态阶段伪造通过。
+本地实现门已通过：
+
+- 核心 Host/agent/worker/context/ledger/proof/Judge/replay 聚合：`573 passed`。
+- 最终 `tests/unit` 全量：`4265 passed, 4 skipped`。
+- Ruff、Python compileall 与 `git diff --check` 通过。
+- R111 当前 state 用新 reducer 重算 coverage debt：42 → 22；减少项来自同 origin/method 静态访问 cohort 合并，真实 proof/mechanism/mutation/triage debt 保留。
+- R111 历史 trace 仍显示 turn 56–58 terminal resurrection；该 trace 只保留历史事实，新合同由对应 fail-first 单测验证。
+
+本地代码层没有已知阻塞下一次验收 run 的缺口。剩余未勾选项只能由真实 run 回答；
+远程部署和 preflight 完成后，下一次 clean run 只允许作为验收，不允许边跑边修合同。
 下一次 run 只允许作为验收 run，不允许一边修改代码一边把该 run当调试器。

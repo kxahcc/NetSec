@@ -64,6 +64,7 @@ _CLAIM_JUDGE_MAX_ATTEMPTS = 2
 _CLAIM_JUDGE_BATCH_SIZE = 2
 _CLAIM_JUDGE_BATCH_MAX_SOURCE_CHARS = 6_000
 _JUDGE_EVIDENCE_CATALOG_LIMIT = 64
+_JUDGE_EVIDENCE_CATALOG_CHUNK_SIZE = 16
 _HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
 _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
     {
@@ -1149,7 +1150,7 @@ def run_host_target_session(
                 read_bytes=lambda uri: _read_evidence_bytes(runtime, uri),
             )
             stable_prefix_payload = json.dumps(
-                list(base_messages[:2]),
+                list(base_messages[:-1]),
                 ensure_ascii=False,
                 sort_keys=True,
             ).encode("utf-8")
@@ -2423,29 +2424,50 @@ def _judge_messages(
         read_bytes=read_bytes,
     )
     coverage_missing, coverage_snapshot = _coverage_claim_gate(state)
-    # Keep a stable, bounded evidence index in the prefix. Judge calls for
-    # different claims in the same target state then share a useful provider
-    # cache prefix instead of caching only the tiny static system message.
-    evidence_catalog = [
-        {
-            "fact_id": str(row.get("fact_id") or ""),
-            "kind": str(row.get("kind") or ""),
-            "target": str(row.get("target") or ""),
-            "summary": str(redact_secrets(str(row.get("summary") or "")))[:240],
-            "evidence_refs": list(row.get("evidence_refs") or ())[:4],
-        }
-        # Keep the catalog append-stable. Sorting by id moved the prefix every
-        # time a lexically earlier fact arrived; copying the entire unbounded
-        # history also defeated the purpose of a compact cache anchor. Claim-
-        # specific evidence remains in the dynamic tail and is never omitted.
-        for row in (
-            dict(item)
-            for item in state.evidence_facts[:_JUDGE_EVIDENCE_CATALOG_LIMIT]
-            if isinstance(item, Mapping)
-        )
-    ]
-
-
+    # The evidence catalog grows as the run discovers facts. It therefore
+    # belongs in the dynamic claim request; putting it in the target prefix made
+    # every early Judge call rewrite the supposedly stable cache anchor.
+    persisted_chunks = [
+        [
+            dict(row)
+            for row in chunk
+            if isinstance(row, Mapping)
+        ]
+        for chunk in state.budget.get("judge_catalog_checkpoints") or ()
+        if isinstance(chunk, (list, tuple))
+        and len(chunk) == _JUDGE_EVIDENCE_CATALOG_CHUNK_SIZE
+    ][:4]
+    if persisted_chunks:
+        evidence_catalog_chunks = persisted_chunks
+    else:
+        evidence_catalog = [
+            {
+                "fact_id": str(row.get("fact_id") or ""),
+                "kind": str(row.get("kind") or ""),
+                "target": str(row.get("target") or ""),
+                "summary": str(redact_secrets(str(row.get("summary") or "")))[:240],
+                "evidence_refs": list(row.get("evidence_refs") or ())[:4],
+            }
+            # Legacy/in-memory states get deterministic sealed chunks. New Host
+            # runs persist checkpoints so fact pruning cannot rewrite the anchor.
+            for row in (
+                dict(item)
+                for item in state.evidence_facts[:_JUDGE_EVIDENCE_CATALOG_LIMIT]
+                if isinstance(item, Mapping)
+            )
+        ]
+        evidence_catalog_chunks = [
+            evidence_catalog[index : index + _JUDGE_EVIDENCE_CATALOG_CHUNK_SIZE]
+            for index in range(
+                0,
+                len(evidence_catalog),
+                _JUDGE_EVIDENCE_CATALOG_CHUNK_SIZE,
+            )
+            if len(
+                evidence_catalog[index : index + _JUDGE_EVIDENCE_CATALOG_CHUNK_SIZE]
+            )
+            == _JUDGE_EVIDENCE_CATALOG_CHUNK_SIZE
+        ]
     claim_rows = [dict(claim) for claim in claims]
     claim_is_coverage = any(
         str(claim.get("claim_kind") or claim.get("kind") or "").strip().lower()
@@ -2467,9 +2489,8 @@ def _judge_messages(
             "cite_only_target_bound_evidence": True,
             "reject_report_field_overclaim": True,
             "one_verdict_per_submission": True,
-            "stable_catalog_is_context_not_proof": True,
+            "catalog_is_context_not_proof": True,
         },
-        "evidence_catalog": evidence_catalog,
     }
     claim_payload: dict[str, Any] = {
         "schema_version": "netsec.claim_judge_request/2",
@@ -2481,7 +2502,7 @@ def _judge_messages(
     }
     if claim_is_coverage:
         claim_payload["live_coverage"] = coverage_snapshot
-    return [
+    messages = [
         {
             "role": "system",
             "content": (
@@ -2490,6 +2511,7 @@ def _judge_messages(
                 "Return JSON: {\"verdicts\":[{\"obligation_id\":\"...\","
                 "\"status\":\"accepted|refuted|inconclusive|needs_evidence|not_attempted\","
                 "\"evidence_refs\":[\"...\"],\"missing\":[\"...\"],\"reason\":\"...\","
+                "\"supported_core\":\"only the mechanism/effect the cited evidence actually establishes, or empty string\","
                 "\"claim_kind\":\"finding|observation|coverage\","
                 f"\"evidence_shape\":\"one of {', '.join(EVIDENCE_SHAPE_NAMES)} or {CUSTOM_SHAPE_PLACEHOLDER}\","
                 "\"sensitivity_basis\":[\"why an exposed value/function is sensitive, for exposure classes\"],"
@@ -2504,7 +2526,8 @@ def _judge_messages(
                 "For finding claims, verify that report_fields title, risk_level, impact, "
                 "poc, and remediation are supported at the stated depth. A technically valid "
                 "claim whose report_fields overstate impact must be refuted or returned as "
-                "needs_evidence; never invent replacement report text yourself. "
+                "needs_evidence and must populate supported_core with the exact narrower "
+                "mechanism the evidence does support; never invent replacement report text yourself. "
                 "A refuted verdict must include the counterexample object. One "
                 "reproducible control that contradicts the exact assertion is enough; "
                 "do not require exhaustive path variants or proof of a negative beyond "
@@ -2525,9 +2548,27 @@ def _judge_messages(
                 default=str,
             ),
         },
+        *(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "schema_version": "netsec.claim_judge_request/2",
+                        "message_kind": "evidence_catalog_checkpoint",
+                        "chunk_index": index,
+                        "chunk_size": len(chunk),
+                        "evidence_catalog": chunk,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    default=str,
+                ),
+            }
+            for index, chunk in enumerate(evidence_catalog_chunks)
+        ),
         # Keep target-wide context in its own message before the claim-specific
-        # request. Provider prefix caches then reuse the system prompt and
-        # evidence catalog across claims in the same target state.
+        # request. Provider prefix caches reuse immutable evidence checkpoints
+        # across claims and only pay for the claim-specific tail.
         {
             "role": "user",
             "content": json.dumps(
@@ -2538,6 +2579,7 @@ def _judge_messages(
             ),
         },
     ]
+    return messages
 
 
 def _claim_judge_batches(

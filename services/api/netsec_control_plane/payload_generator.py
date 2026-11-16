@@ -30,7 +30,7 @@ LEARNED_PAYLOAD_PATH = _PROJECT_ROOT / "runtime" / "state" / "payload-learned.js
 _payload_library_cache: (
     tuple[
         str,
-        int,
+        str,
         int,
         dict[str, tuple[tuple[str, str, str], ...]],
     ]
@@ -141,25 +141,31 @@ def _load_payload_library() -> dict[str, tuple[tuple[str, str, str], ...]]:
     global _payload_library_cache
     path = _library_path()
     try:
-        file_stat = path.stat()
-        signature = (str(path), file_stat.st_mtime_ns, file_stat.st_size)
-    except OSError:
-        signature = (str(path), 0, -1)
-    if _payload_library_cache is not None:
-        cached_path, cached_mtime_ns, cached_size, library = _payload_library_cache
-        if (
-            cached_path == signature[0]
-            and cached_mtime_ns == signature[1]
-            and cached_size == signature[2]
-        ):
-            return library
-    try:
-        payload_text = path.read_text(encoding="utf-8")
+        payload_bytes = path.read_bytes()
     except OSError as exc:
         raise FileNotFoundError(
             f"payload library baseline missing at {path}; "
             f"set NETSEC_PAYLOAD_LIBRARY_PATH to an existing data file"
         ) from exc
+    # mtime_ns can be coarser than rapid same-size rewrites. Hash exact bytes so
+    # a valid cache hit can never serve a stale payload library.
+    signature = (
+        str(path),
+        hashlib.sha256(payload_bytes).hexdigest(),
+        len(payload_bytes),
+    )
+    if _payload_library_cache is not None:
+        cached_path, cached_digest, cached_size, library = _payload_library_cache
+        if (
+            cached_path == signature[0]
+            and cached_digest == signature[1]
+            and cached_size == signature[2]
+        ):
+            return library
+    try:
+        payload_text = payload_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"payload library baseline {path} is not UTF-8") from exc
     try:
         payload = json.loads(payload_text)
     except json.JSONDecodeError as exc:
@@ -181,11 +187,6 @@ def _load_payload_library() -> dict[str, tuple[tuple[str, str, str], ...]]:
                 rows.append((name, str(item["value"]), source or "baseline"))
         if rows:
             library[str(cls)] = tuple(rows)
-    try:
-        file_stat = path.stat()
-        signature = (str(path), file_stat.st_mtime_ns, file_stat.st_size)
-    except OSError:
-        signature = (str(path), 0, -1)
     _payload_library_cache = (*signature, library)
     return library
 

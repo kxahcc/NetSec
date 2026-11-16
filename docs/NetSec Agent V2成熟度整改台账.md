@@ -499,3 +499,69 @@ python scripts/host_contract_replay.py <engagement> \
 回归全部通过，R110 基线不回退，且下一轮真实指标至少不差于 R110；是否继续收紧
 turns、cache 和 prompt 目标，以真实事件的 cache-prefix replay 为准，而不是靠压缩
 次数或静态阈值猜测。
+
+## R111 能力回退与根因收口（2026-11-17）
+
+Engagement：`eng_r111_dvwa_20261116`
+Host run：`host_asset_url_798054e338c75cb22395_handoff_7690eac0a95199fb`
+
+R111 自然 finished，但不能验收：
+
+| 指标 | R110 | R111 | 判定 |
+| --- | ---: | ---: | --- |
+| Confirmed findings | 14 | 7 | 回退 |
+| Core recall | 100% | 50% | 回退 |
+| Turns | 107 | 105 | 略降，但无效 |
+| Calls | 120 | 116 | 略降，但无效 |
+| Cache | 82.94% | 81.02% | 回退 |
+| Contract failures | - | 21 | 未达标 |
+| Coverage debt | - | 42 | 未达标 |
+| Cost | $0.4598 | $0.4499 | 不是改进证据 |
+
+R111 明确漏掉 canonical SQLi、file upload 和 setup exposure。离线事实表明这不全是
+发现能力缺失：
+
+1. 一个过宽 SQLi claim 同时包含已证明的 error/boolean 行为与未证明的取数、哈希破解和
+   横向影响。Judge 正确拒绝了过宽结论，但系统没有保存“核心成立、影响过宽”的窄修订
+   工作，最终整条 SQLi finding 丢失。
+2. weak-session 已 accepted 后，模型在同一回合生成了另一 hypothesis/obligation 别名。
+   平台只把旧 hypothesis 投影为 accepted，却保留旧 ready obligation，随后别名再次
+   Judge 成 needs_evidence，造成 accepted→needs_evidence→accepted 的“终态复活”。
+3. upload 的 state-change 回执只有 HTTP 200 与页面 marker 断言，响应正文实际写着
+   “Your image was not uploaded”，但仍被记成 change verified。
+4. setup exposure 与多个目录 listing 进入 evidence triage，但较低优先级和预算收尾
+   使其没有被归因。
+5. 22 条 `visited_without_surface_review` 把“成功访问页面”变成逐 URL 强制作业，污染
+   真实 proof/mechanism debt，并扩大结算长尾。
+6. Judge evidence catalog 位于稳定前缀内且随证据增长，R111 记录到 13 次 prefix 变化；
+   Judge cache 仅 27.02%，几乎都是单 claim call。
+
+本轮代码合同：
+
+| 根因 | 新合同 | 回归 |
+| --- | --- | --- |
+| accepted 终态被别名回写 | 提交前合并同表面 rephrasing；Judge 后关闭同源 open alias；终态 hypothesis 冲突 verdict 只记 duplicate，不回写 | 新增 weak-session 别名链与 terminal guard 单测 |
+| 宽 claim 整条丢失 | Judge 可返回 `supported_core`；finding 被 needs_evidence/refuted 时创建一个模型必须填写 claim 的 revision obligation，失败一次后转 limitation | 新增 SQLi 过宽 claim、revision submission 与有界重试单测 |
+| weak_session 参数污染 | cookie/session claim 不再从同源任意 form 参数推导 method/parameter | 新增 R111 参数污染回归 |
+| HTTP 200 伪写入 | state-change 的 change/rollback/readback 必须有内容断言；status-only workflow 在发请求前 rejected | 新增 R111 “Your image was not uploaded” 形态回归 |
+| 静态访问伪债务 | 所有 input/mechanism/proof/mutation/triage debt 保留，但同一 origin/method 的成功静态访问合并成一个 cohort review debt，units 不丢失 | 使用 R111 当前 state 重算 debt 42→22 |
+| Judge prefix 抖动 | evidence catalog 按 16 条持久封存为 append-only checkpoint，typed fact prune 后仍不变；未封存事实留在 claim tail | 新增跨 checkpoint、fact prune prefix 稳定性测试 |
+| setup 被低优先级淹没 | setup exposure 提升到与直接可行动证据同层级，仍由模型归因 | 现有优先级回归更新 |
+
+当前 R111 历史事件回放仍会显示 turn 56–58 的 terminal resurrection，因为回放工具检查的是
+已经落盘的历史迁移，不追改旧 run。新代码只能通过定向合同测试和后续状态投影验证；
+下一次真实 run 才可证明这些合同在模型真实决策链中生效。
+R111 的 sanitized golden trace 保存在 `docs/r111-host-contract-trace.json.gz`，用于
+后续离线回归和失败模式复现，不作为通过基线。
+
+### 当前判断
+
+- 已解决的是“状态为什么会污染”“过宽 claim 为什么会丢核心”“status-only 为什么会伪写入”
+  和“Judge 前缀为什么反复变化”的机制，而不是只补 DVWA 特例。
+- 尚未证明的是新代码在完整模型链路中的 recall、覆盖、缓存和轮次不会回退。R110 的 14
+  findings / 100% core recall 仍是下限。
+- 本地核心聚合为 `573 passed`；最终 `tests/unit` 全量为 `4265 passed, 4 skipped`；
+  Ruff、compileall 和 `git diff --check` 全部通过。
+- 全量门额外发现 payload library 同路径、同大小、快速重写会因 mtime 粒度命中 stale
+  cache；缓存签名已改为 exact-byte SHA-256，并单独回归通过。
+- 下一轮 run 前只允许部署和只读 preflight；任何本地/远端核心回归失败都不得启动真实 run。

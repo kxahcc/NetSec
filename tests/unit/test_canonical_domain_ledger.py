@@ -58,6 +58,33 @@ def test_input_surface_review_debts_collapse_to_one_page_batch() -> None:
     } == {"id", "query"}
 
 
+def test_visited_endpoint_review_debts_collapse_to_one_origin_cohort() -> None:
+    endpoints = [
+        "http://target.test/docs",
+        "http://target.test/about",
+        "http://target.test/files",
+    ]
+    rows = _merge_coverage_debts(
+        CoverageDebt(
+            debt_id=f"debt-{index}",
+            kind="surface_review",
+            target=endpoint,
+            reason="successful endpoint visit has not received a terminal surface review",
+            metadata={
+                "basis": "visited_without_surface_review",
+                "method": "GET",
+                "unit": {"endpoint": endpoint, "method": "GET"},
+            },
+        )
+        for index, endpoint in enumerate(endpoints)
+    )
+
+    assert len(rows) == 1
+    assert {
+        unit["endpoint"] for unit in rows[0].metadata["units"]
+    } == set(endpoints)
+
+
 def test_evidence_opportunity_merge_preserves_per_reference_fact_kinds() -> None:
     state = HostTargetLoopState(
         engagement_id="eng-ref-kinds",

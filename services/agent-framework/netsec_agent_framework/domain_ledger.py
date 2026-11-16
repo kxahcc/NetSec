@@ -409,7 +409,19 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
             # A surface review is a page/form judgement, not one model turn per
             # field. Keep the exact units in metadata while collapsing the live
             # debt by endpoint, method and review basis.
-            key = (row.kind, target, basis, method)
+            if basis == "visited_without_surface_review":
+                parsed = urlparse(row.target)
+                origin = (
+                    f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+                    if parsed.scheme and parsed.netloc
+                    else target
+                )
+                # Successful discovery visits are reviewed as one origin-level
+                # cohort. Every endpoint remains in metadata.units, so the debt
+                # count is one actionable batch rather than one fake per URL.
+                key = (row.kind, origin, basis, method)
+            else:
+                key = (row.kind, target, basis, method)
         else:
             key = row.debt_id
         existing = merged.get(key)
@@ -495,6 +507,14 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
                         for item in units
                     }.values()
                 )
+            if str(metadata.get("basis") or "").strip().lower() == (
+                "visited_without_surface_review"
+            ):
+                parsed = urlparse(row.target)
+                if parsed.scheme and parsed.netloc:
+                    existing.target = (
+                        f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+                    )
         existing_opportunity_id = str(
             metadata.get("opportunity_id") or ""
         ).strip()
@@ -1867,10 +1887,14 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                             kind="surface_review",
                             target=_coverage_target(surface.target),
                             surface_fact_id=surface_id,
-                            reason="visited endpoint has not received a surface review",
+                            reason="successful endpoint visit has not received a terminal surface review",
                             metadata={
                                 "basis": "visited_without_surface_review",
                                 "method": endpoint_key[1],
+                                "unit": {
+                                    "endpoint": _coverage_target(surface.target),
+                                    "method": endpoint_key[1],
+                                },
                             },
                         )
                     )

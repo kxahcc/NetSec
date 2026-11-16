@@ -1994,6 +1994,16 @@ class _WebTrafficToolMixin:
                 or request.get("assert_not_contains")
             )
 
+        def _phase_has_content_assertion(request: Mapping[str, Any]) -> bool:
+            # HTTP 200 only says that a request was transported. It does not
+            # say the server performed the requested effect. R111 labelled a
+            # rejected upload page ("Your image was not uploaded") as a verified
+            # state change because assert_status=200 was the sole assertion.
+            return bool(
+                request.get("assert_contains")
+                or request.get("assert_not_contains")
+            )
+
         def _phase_transport_identity(request: Mapping[str, Any]) -> str:
             transport = {
                 key: value
@@ -2025,6 +2035,34 @@ class _WebTrafficToolMixin:
                 stdout={"error": "credential_baseline_assertion_required"},
                 stderr="credential_baseline_assertion_required",
                 command=("web-traffic", "state-change-workflow", "baseline-assertion-required"),
+                request_arguments=arguments,
+            )
+
+        missing_semantic_phases = [
+            phase_name
+            for phase_name, request in (
+                ("change", change),
+                ("readback", readback),
+            )
+            if not _phase_has_content_assertion(request)
+        ]
+        if missing_semantic_phases:
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary=(
+                    "State-change workflow requires a content assertion for "
+                    + ", ".join(missing_semantic_phases)
+                    + "; assert_status alone cannot prove an effect."
+                ),
+                stdout={
+                    "type": "http_state_change_workflow",
+                    "stage": "preflight",
+                    "error": "content_assertion_required",
+                    "missing_phases": missing_semantic_phases,
+                },
+                stderr="state_change_content_assertion_required",
+                command=("web-traffic", "state-change-workflow", "assertion-required"),
                 request_arguments=arguments,
             )
         if credential_mutation and _phase_transport_identity(
@@ -2091,18 +2129,32 @@ class _WebTrafficToolMixin:
         readback_snapshot = (
             _snapshot(readback_result) if readback_result is not None else None
         )
-        change_ok = _request_verified(change_result, change, change_snapshot)
+        change_ok = _request_verified(
+            change_result,
+            change,
+            change_snapshot,
+        ) and _phase_has_content_assertion(change)
         post_change_ok = post_change_result is None or _request_verified(
             post_change_result,
             post_change_readback,
             post_change_snapshot or {},
+        ) and (
+            not post_change_readback
+            or _phase_has_content_assertion(post_change_readback)
         )
-        rollback_ok = _request_verified(rollback_result, rollback, rollback_snapshot)
+        # Rollback transport can be a bodyless DELETE/204. Its semantic proof is
+        # the independently asserted readback below, not a fabricated body
+        # marker on the deletion response.
+        rollback_ok = _request_verified(
+            rollback_result,
+            rollback,
+            rollback_snapshot,
+        )
         readback_ok = readback_result is None or _request_verified(
             readback_result,
             readback,
             readback_snapshot or {},
-        )
+        ) and (not readback or _phase_has_content_assertion(readback))
         restored_to_baseline: bool | None = None
         if baseline_snapshot is not None and readback_snapshot is not None:
             restored_to_baseline = bool(
@@ -2193,28 +2245,22 @@ class _WebTrafficToolMixin:
             "post_change_readback_verified": post_change_ok,
             "readback_verified": readback_ok,
             "change_semantic_assertion_present": bool(
-                change.get("assert_status")
-                or change.get("assert_contains")
-                or change.get("assert_not_contains")
+                change.get("assert_contains") or change.get("assert_not_contains")
             ),
             "baseline_semantic_assertion_present": bool(
-                baseline.get("assert_status")
-                or baseline.get("assert_contains")
+                baseline.get("assert_contains")
                 or baseline.get("assert_not_contains")
             ),
             "rollback_semantic_assertion_present": bool(
-                rollback.get("assert_status")
-                or rollback.get("assert_contains")
+                rollback.get("assert_contains")
                 or rollback.get("assert_not_contains")
             ),
             "post_change_readback_semantic_assertion_present": bool(
-                post_change_readback.get("assert_status")
-                or post_change_readback.get("assert_contains")
+                post_change_readback.get("assert_contains")
                 or post_change_readback.get("assert_not_contains")
             ),
             "readback_semantic_assertion_present": bool(
-                readback.get("assert_status")
-                or readback.get("assert_contains")
+                readback.get("assert_contains")
                 or readback.get("assert_not_contains")
             ),
             "assertions": {

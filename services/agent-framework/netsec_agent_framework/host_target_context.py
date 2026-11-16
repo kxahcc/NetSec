@@ -48,7 +48,7 @@ _SYSTEM_POLICY = (
     "Use http_state_change_workflow for durable writes. Credential changes require an asserted baseline, change, post-change readback, rollback, and the same readback after rollback; a different marker is not restoration proof. Multipart writes cannot finish with cleanup debt. Reuse ready sessions and authenticated_session_count; do not repeat form login for a ready session. Verify a changed credential with web_login_form force_new_login=true. Reflection alone is not browser execution: require target-triggered execution evidence. "
     "claim_ready=false means proof work: follow proof_plans, satisfy missing_evidence, and do not submit. Never repeat an identical tool batch absent intentional_refresh=true. "
     "Endpoint visitation is discovery, not coverage. Exercised fields are recorded automatically; applicability and narrowing are model judgements. A negative browser/HTTP test closes a surface-semantic mechanism only through record_state.applicability_records with narrowed=[class], tested evidence in basis, and a reason; memory notes do not close coverage. Stage-1 class floors are not obligations. Preserve unknown mechanisms and do not build a fixed class matrix. Unknown mechanisms must declare effect kinds from evidence_facts or capability contracts. Tested requires target-bound effect evidence. Triage evidence_opportunities before finish; tool_effect receipts do not consume them. "
-    "Only the independent Judge writes terminal obligation verdicts. Batch up to eight target-bound claims when they share a target state, with compact model-authored report_fields; put evidence IDs in evidence_refs instead of raw logs. Before the first claim for a live class with frontier skill_refs, load one matching methodology skill or record why it is not applicable. Do not infer privilege from labels. Continue justified breadth after a verdict. If evidence proves only a narrower condition, open a new, precisely scoped hypothesis; never convert a refutation into an unsupported acceptance. "
+    "Only the Judge writes terminal verdicts. Batch up to eight exact claims sharing target state and cite evidence. One claim is one falsifiable mechanism/effect; never bundle a proven core with speculative impact. For a live class, load matching methodology or record why it is not applicable; never infer privilege from labels. Continue justified breadth. If evidence supports only a narrower condition, open a new, precisely scoped hypothesis id. claim_revision_opportunities are Judge feedback, not acceptance: resolve each with a narrower claim or explicit limitation. "
     "Explore by trust boundary and observed data flow. Compare a control with the smallest safe perturbation and require an independent readback, execution or callback signal for the effect. Resolve a ready claim or proof-complete evidence opportunity before opening an unrelated surface. While relevant unvisited endpoints remain, include a new observation in non-repair batches; repeat reads only for a changed control or explicit fresh reason, not by default. When exploration.switch_recommended is true and no active claim repair requires the current surface, switch to a recommended surface. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes only from that complete frontier. "
     "Never return decision=execute_tools without a concrete provider-native tool call. Batch 3-8 independent, safe tool calls when useful. During proof, use record_state to persist only evidence-backed coverage judgments. When budget.settlement_mode is true, tools and coverage mutation are frozen: submit already-supported claims, or finish with truthful unresolved debt. Do not repeat long disposition lists in finish; long finish payloads can be truncated. Use agent_spawn only for an independent obligation that needs separate context or capability; consume only evidence-backed child results. "
     "When provider tools are available, submit_claims, record_state and finish are native control-tool calls: invoke the function with schema-complete arguments instead of serializing a control decision as free-form JSON. If a native control call is rejected, correct only the failed arguments; do not repeat the same prose decision. Consume typed_evidence_facts and effect receipts before reading an artifact. When exact bytes are still required, combine related markers into one bounded regex read rather than issuing adjacent resource_read calls for each field. "
@@ -902,9 +902,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     # ``sqli/xss/...`` work orders in the Host decision context biases the
     # autonomous agent toward a fixed checklist.  Host covers only live inputs,
     # model-authored applicability/hypotheses and derived obligations.
-    coverage_context["class_floor_policy"] = (
-        "excluded_from_host_decisions; derive hypotheses from observed target behavior"
-    )
+    coverage_context["class_floor_policy"] = "excluded_from_host_decisions"
     # The finish gate derives unresolved obligations from the latest
     # applicability records and Judge verdicts.  Keep that derived frontier in
     # the same model-visible ledger; showing only Stage-1's original
@@ -932,23 +930,32 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["unresolved_mechanism_group_count"] = len(
         grouped_coverage_requirements
     )
-    unresolved_review_rows = [
-        {
-            "debt_id": debt.debt_id,
-            "kind": debt.kind,
-            "target": debt.target,
-            "reason": debt.reason,
-            "basis": str((debt.metadata or {}).get("basis") or "")
-            if isinstance(debt.metadata, Mapping)
-            else "",
-        }
-        for debt in domain_ledger.coverage_debt
-        if debt.kind == "surface_review"
-        and not (
-            isinstance(debt.metadata, Mapping)
-            and debt.metadata.get("basis") == "unreviewed_input"
+    unresolved_review_rows: list[dict[str, Any]] = []
+    for debt in domain_ledger.coverage_debt:
+        if debt.kind != "surface_review":
+            continue
+        metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
+        if metadata.get("basis") == "unreviewed_input":
+            continue
+        units = [
+            {
+                "endpoint": str(unit.get("endpoint") or ""),
+                "method": str(unit.get("method") or "GET").upper(),
+            }
+            for unit in metadata.get("units") or ()
+            if isinstance(unit, Mapping) and str(unit.get("endpoint") or "")
+        ]
+        unresolved_review_rows.append(
+            {
+                "debt_id": debt.debt_id,
+                "kind": debt.kind,
+                "target": debt.target,
+                "reason": debt.reason,
+                "basis": str(metadata.get("basis") or ""),
+                "unit_count": len(units),
+                "units_compact": units[:8],
+            }
         )
-    ]
     # Unreviewed inputs already have a compact executable projection in
     # ``unreviewed_units_compact``. Repeating those debt rows here consumed the
     # volatile context budget without adding an action the model could take.
@@ -957,6 +964,9 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     ]
     coverage_context["unresolved_surface_review_count"] = int(
         canonical_coverage["surface_review_debt_count"]
+    )
+    coverage_context["discovery_cohort_policy"] = (
+        "Batch surface_review_records; one terminal record per listed unit."
     )
     # Stage-1 guidance can predate the structural input classifier. Replace its
     # stale "unreviewed" projection with the same live frontier used by finish.
@@ -995,6 +1005,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         for row in claim_ready_opportunities
         if str(row.get("opportunity_id") or "")
     ]
+    claim_revision_opportunities = [
+        dict(row)
+        for row in state.budget.get("claim_revision_opportunities") or ()
+        if isinstance(row, Mapping)
+    ][:8]
+    claim_revision_limitations = [
+        dict(row)
+        for row in state.budget.get("claim_revision_limitations") or ()
+        if isinstance(row, Mapping)
+    ][:8]
     blocking_debt_counts = Counter(
         str(row.get("kind") or "unknown")
         for row in settlement.get("blocking_debts") or ()
@@ -1021,7 +1041,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     }
     if bool(state.budget.get("settlement_mode")):
         allowed_decisions = ["finish"]
-        if ready_obligation_ids or claim_ready_opportunity_ids:
+        if (
+            ready_obligation_ids
+            or claim_ready_opportunity_ids
+            or claim_revision_opportunities
+        ):
             allowed_decisions.insert(0, "submit_claims")
     elif bool(state.budget.get("claim_submit_repair_active")):
         allowed_decisions = ["submit_claims"]
@@ -1032,7 +1056,11 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             "record_state",
             "finish",
         ]
-        if ready_obligation_ids or claim_ready_opportunity_ids:
+        if (
+            ready_obligation_ids
+            or claim_ready_opportunity_ids
+            or claim_revision_opportunities
+        ):
             allowed_decisions.insert(2, "submit_claims")
     payload = {
         "kind": "current_target_state",
@@ -1376,6 +1404,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             if claim_ready_opportunities
             else {}
         ),
+        **(
+            {"claim_revision_opportunities": claim_revision_opportunities}
+            if claim_revision_opportunities
+            else {}
+        ),
+        **(
+            {"claim_revision_limitations": claim_revision_limitations}
+            if claim_revision_limitations
+            else {}
+        ),
         "settlement_complete": bool(settlement.get("complete")),
         "settlement_safe_to_finish": bool(settlement.get("safe_to_finish")),
         "settlement_blocking_debt_count": int(
@@ -1394,13 +1432,13 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             else {}
         ),
         "decision_guidance": (
-            "Use allowed_decisions. submit_claims needs evidence-backed work; an "
-            "opportunity uses obligation_id=opportunity:<id>, exact evidence_refs and "
-            "a falsifiable claim. Finish when safe; deferrable debt is partial. "
-            "If blocking debt remains and no ready obligation exists, "
-            "return record_state with typed coverage rows; never submit empty claims. "
-            "Never resubmit deferred claims with unchanged evidence; continue observed "
-            "surfaces until typed lane evidence exists."
+            "Use allowed_decisions. Submit evidence-backed work. Opportunities "
+            "use opportunity:<id>, exact evidence_refs and a falsifiable claim. "
+            "A revision uses its listed obligation_id with a narrower claim for "
+            "only supported core; "
+            "never resubmit terminal broad claims. Finish when safe; deferrable debt "
+            "is partial. If blockers remain with no ready work, record typed coverage; "
+            "never submit empty claims or unchanged deferred evidence."
         ),
         "budget": _bounded_json_value(
             model_visible_budget_snapshot(state.budget),

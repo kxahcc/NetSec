@@ -1439,7 +1439,16 @@ def test_judge_evidence_catalog_is_bounded_and_append_stable() -> None:
         ],
     )
 
-    first = json.loads(host_target_worker._judge_messages((), state)[1]["content"])
+    first_messages = host_target_worker._judge_messages((), state)
+    first_catalog = [
+        row
+        for message in first_messages
+        for row in (
+            json.loads(message["content"]).get("evidence_catalog", [])
+            if "evidence_catalog" in message["content"]
+            else []
+        )
+    ]
     state.evidence_facts.append(
         {
             "fact_id": "fact-new",
@@ -1449,11 +1458,14 @@ def test_judge_evidence_catalog_is_bounded_and_append_stable() -> None:
             "evidence_refs": ["ev-new"],
         }
     )
-    second = json.loads(host_target_worker._judge_messages((), state)[1]["content"])
+    second_messages = host_target_worker._judge_messages((), state)
 
-    assert len(first["evidence_catalog"]) == 64
-    assert first["evidence_catalog"] == second["evidence_catalog"]
-    assert first["evidence_catalog"][0]["fact_id"] == "fact-0"
+    assert len(first_catalog) == 64
+    assert first_catalog[0]["fact_id"] == "fact-0"
+    # New facts belong to the dynamic request. The provider cache anchor is the
+    # system message plus immutable chunks and must not move.
+    assert first_messages[:2] == second_messages[:2]
+    assert first_messages[:-1] == second_messages[:-1]
 
 
 def test_judge_target_prefix_is_reused_across_claim_specific_requests() -> None:
@@ -1503,6 +1515,88 @@ def test_judge_target_prefix_is_reused_across_claim_specific_requests() -> None:
     assert json.loads(first[2]["content"])["message_kind"] == (
         "claim_specific_request"
     )
+
+
+def test_judge_evidence_checkpoints_are_append_only_cache_prefixes() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-judge-chunks",
+        host_run_id="run-judge-chunks",
+        target="http://target.test/",
+        evidence_facts=[
+            {
+                "fact_id": f"fact-{index}",
+                "kind": "http_response",
+                "target": "http://target.test/item",
+                "summary": f"fact {index}",
+                "evidence_refs": [f"ev-{index}"],
+            }
+            for index in range(16)
+        ],
+    )
+    first = host_target_worker._judge_messages((), state)
+    state.evidence_facts.append(
+        {
+            "fact_id": "fact-16",
+            "kind": "http_response",
+            "target": "http://target.test/item",
+            "summary": "unsealed tail",
+            "evidence_refs": ["ev-16"],
+        }
+    )
+    second = host_target_worker._judge_messages((), state)
+    state.evidence_facts.extend(
+        {
+            "fact_id": f"fact-{index}",
+            "kind": "http_response",
+            "target": "http://target.test/item",
+            "summary": f"fact {index}",
+            "evidence_refs": [f"ev-{index}"],
+        }
+        for index in range(17, 32)
+    )
+    third = host_target_worker._judge_messages((), state)
+
+    assert len(first) == 4
+    assert first[:-1] == second[:-1]
+    assert third[: len(first) - 1] == first[:-1]
+    assert json.loads(third[-2]["content"])["message_kind"] == (
+        "evidence_catalog_checkpoint"
+    )
+
+
+def test_persisted_judge_checkpoint_survives_typed_fact_pruning() -> None:
+    checkpoint = [
+        {
+            "fact_id": f"sealed-{index}",
+            "kind": "http_response",
+            "target": "http://target.test/item",
+            "summary": f"sealed {index}",
+            "evidence_refs": [f"ev-sealed-{index}"],
+        }
+        for index in range(16)
+    ]
+    state = HostTargetLoopState(
+        engagement_id="eng-judge-sealed",
+        host_run_id="run-judge-sealed",
+        target="http://target.test/",
+        budget={"judge_catalog_checkpoints": [checkpoint]},
+        evidence_facts=[
+            {
+                "fact_id": f"mutable-{index}",
+                "kind": "http_response",
+                "target": "http://target.test/item",
+                "summary": f"mutable {index}",
+                "evidence_refs": [f"ev-mutable-{index}"],
+            }
+            for index in range(4)
+        ],
+    )
+    first = host_target_worker._judge_messages((), state)
+    state.evidence_facts = state.evidence_facts[2:]
+    second = host_target_worker._judge_messages((), state)
+
+    assert first[:-1] == second[:-1]
+    assert json.loads(first[2]["content"])["evidence_catalog"] == checkpoint
 
 
 def test_provider_tool_call_without_an_id_gets_a_local_pairing_id() -> None:

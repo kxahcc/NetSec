@@ -101,6 +101,8 @@ _JUDGE_ONLY_OBLIGATION_STATUSES = frozenset(
 )
 _MAX_RECENT_RESULTS = 64
 _EVIDENCE_FACT_LIMIT = 96
+_JUDGE_CATALOG_CHUNK_SIZE = 16
+_JUDGE_CATALOG_MAX_CHECKPOINTS = 4
 _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
     {
         "authentication_success",
@@ -1937,6 +1939,52 @@ class HostTargetLoopRunner:
                     f"claim_judge_unknown_obligation:{obligation_id}"
                 )
             row = update.obligations[obligation_id]
+            source_hypothesis_id = str(
+                row.get("source_hypothesis_id") or ""
+            ).strip()
+            terminal_alias_id = _terminal_source_verdict_alias(
+                update,
+                source_hypothesis_id,
+                obligation_id=obligation_id,
+                incoming_status=status,
+            )
+            if terminal_alias_id:
+                # A Judge response may race a model-created alias of an
+                # already terminal identity. It is audit evidence only; it
+                # must never rewrite the source hypothesis or create a second
+                # accepted/refuted identity.
+                update.obligations[obligation_id] = {
+                    **dict(row),
+                    "status": "not_attempted",
+                    "retry_open": False,
+                    "duplicate_of": terminal_alias_id,
+                    "decided_by": "terminal_identity_guard",
+                    "reason": (
+                        "Judge response belongs to a semantic alias of terminal "
+                        f"identity {terminal_alias_id}; canonical verdict retained."
+                    ),
+                    "evidence_refs": list(
+                        dict.fromkeys(
+                            (
+                                *_string_values(row.get("evidence_refs")),
+                                *_string_values(
+                                    verdict.get("evidence_refs")
+                                    or verdict.get("evidence_ref")
+                                ),
+                            )
+                        )
+                    )[-24:],
+                }
+                update.memory.append(
+                    {
+                        "kind": "terminal_verdict_alias_ignored",
+                        "obligation_id": obligation_id,
+                        "canonical_obligation_id": terminal_alias_id,
+                        "incoming_status": status,
+                    }
+                )
+                judged_obligations.add(obligation_id)
+                continue
             row["status"] = status
             row["evidence_refs"] = _string_values(
                 verdict.get("evidence_refs")
@@ -1983,21 +2031,21 @@ class HostTargetLoopRunner:
                         if isinstance(value, (list, tuple))
                         else value
                     )
-            source_hypothesis_id = str(
-                row.get("source_hypothesis_id") or ""
-            ).strip()
-            if source_hypothesis_id:
-                for hypothesis in update.hypotheses:
-                    if (
-                        str(hypothesis.get("id") or "").strip()
-                        == source_hypothesis_id
-                    ):
-                        hypothesis["status"] = status
-                        break
             _reconcile_terminal_hypothesis_status(
                 update,
                 row,
                 status=status,
+            )
+            _apply_source_hypothesis_verdict(
+                update,
+                source_hypothesis_id,
+                status=status,
+            )
+            _record_claim_revision_requirement(
+                update,
+                row,
+                status=status,
+                verdict=verdict,
             )
             judged_obligations.add(obligation_id)
         if (
@@ -3905,15 +3953,27 @@ def _workflow_cleanup_verified(payload: Mapping[str, Any]) -> bool:
         "baseline_transport_status"
     ) and not bool(payload.get("baseline_verified")):
         return False
-    semantic_keys = (
-        "rollback_semantic_assertion_present",
-        "readback_semantic_assertion_present",
-    )
-    # Missing semantic assertions are unknown, not success.  Transport-level
-    # HTTP 200 from a delete request previously masqueraded as verified
-    # restoration precisely through a historical-compatibility fallback.
+    assertions = payload.get("assertions")
+    if not isinstance(assertions, Mapping):
+        return bool(
+            payload.get("readback_semantic_assertion_present")
+            and payload.get("readback_verified", False)
+        )
+
+    def content_assertion(phase: str) -> bool:
+        row = assertions.get(phase)
+        if not isinstance(row, Mapping):
+            return False
+        # Trust the actual assertion data, not a self-reported boolean that a
+        # malformed workflow could set to True alongside an empty assertion set.
+        return bool(
+            row.get("assert_contains") or row.get("assert_not_contains")
+        )
+
     return bool(
-        all(payload.get(key) for key in semantic_keys)
+        # A bodyless DELETE/204 is allowed; independent readback carries the
+        # semantic cleanup proof.
+        content_assertion("readback")
         and payload.get("readback_verified", False)
     )
 
@@ -4216,6 +4276,25 @@ def _reconcile_terminal_hypothesis_status(
     )
     if not obligation_class or not obligation_target:
         return
+    reconciled_hypothesis_ids: set[str] = set()
+    source_hypothesis_id = str(
+        obligation.get("source_hypothesis_id") or ""
+    ).strip()
+    obligation_claim = dict(obligation)
+    if not str(obligation_claim.get("claim") or "").strip() and source_hypothesis_id:
+        source_hypothesis = next(
+            (
+                row
+                for row in state.hypotheses
+                if isinstance(row, Mapping)
+                and str(row.get("id") or "").strip() == source_hypothesis_id
+            ),
+            {},
+        )
+        if isinstance(source_hypothesis, Mapping):
+            obligation_claim["claim"] = str(
+                source_hypothesis.get("claim") or ""
+            ).strip()
     for hypothesis in state.hypotheses:
         if not isinstance(hypothesis, dict):
             continue
@@ -4245,9 +4324,20 @@ def _reconcile_terminal_hypothesis_status(
             and obligation_parameter != hypothesis_parameter
         ):
             continue
+        # Same surface identity is not the same proposition. A genuinely
+        # narrower revision must remain model-open after its broader parent is
+        # judged; only close sparse restatements of the exact terminal claim.
+        if (
+            str(obligation_claim.get("claim") or "").strip()
+            and not _hypothesis_claims_are_rephrasing(hypothesis, obligation_claim)
+        ):
+            continue
         hypothesis["status"] = terminal_status
         hypothesis["matched_terminal_obligation_id"] = str(
             obligation.get("id") or ""
+        )
+        reconciled_hypothesis_ids.add(
+            str(hypothesis.get("id") or "").strip()
         )
         hypothesis["evidence_refs"] = list(
             dict.fromkeys(
@@ -4257,6 +4347,473 @@ def _reconcile_terminal_hypothesis_status(
                 )
             )
         )
+
+    # A model can materialize the same surface under a second hypothesis id in
+    # the same turn. Once one identity becomes terminal, every still-open
+    # obligation sourced from that identity is an alias, not new proof work.
+    # Leaving such aliases ready was the R111 cause of accepted work being
+    # resubmitted and then moved backwards to needs_evidence.
+    if not reconciled_hypothesis_ids:
+        return
+    terminal_obligation_id = str(obligation.get("id") or "").strip()
+    for obligation_id, candidate in tuple(state.obligations.items()):
+        if obligation_id == terminal_obligation_id or not isinstance(candidate, dict):
+            continue
+        candidate_status = str(candidate.get("status") or "").strip().lower()
+        if (
+            candidate_status in _JUDGE_ONLY_OBLIGATION_STATUSES
+            and not bool(candidate.get("retry_open"))
+        ):
+            continue
+        candidate_sources = {
+            str(candidate.get("source_hypothesis_id") or "").strip(),
+            *_string_values(candidate.get("source_hypothesis_aliases")),
+        } - {""}
+        if not reconciled_hypothesis_ids.intersection(candidate_sources):
+            continue
+        state.obligations[obligation_id] = {
+            **candidate,
+            "status": "not_attempted",
+            "retry_open": False,
+            "duplicate_of": terminal_obligation_id,
+            "decided_by": "terminal_identity_reconciler",
+            "reason": (
+                "Semantic alias of terminal hypothesis work "
+                f"{terminal_obligation_id}; no independent proof remains."
+            ),
+            "evidence_refs": list(
+                dict.fromkeys(
+                    (
+                        *_string_values(candidate.get("evidence_refs")),
+                        *_string_values(obligation.get("evidence_refs")),
+                    )
+                )
+            )[-24:],
+        }
+        state.memory.append(
+            {
+                "kind": "terminal_hypothesis_alias_closed",
+                "duplicate_obligation_id": obligation_id,
+                "canonical_obligation_id": terminal_obligation_id,
+            }
+        )
+
+
+def _terminal_source_verdict_alias(
+    state: HostTargetLoopState,
+    source_hypothesis_id: str,
+    *,
+    obligation_id: str,
+    incoming_status: str = "",
+) -> str:
+    """Return the canonical terminal obligation for an aliased submission."""
+
+    source_id = str(source_hypothesis_id or "").strip()
+    if not source_id:
+        return ""
+    hypothesis = next(
+        (
+            row
+            for row in state.hypotheses
+            if isinstance(row, Mapping)
+            and str(row.get("id") or "").strip() == source_id
+        ),
+        None,
+    )
+    if not isinstance(hypothesis, Mapping):
+        return ""
+    status = str(hypothesis.get("status") or "").strip().lower()
+    if status not in {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+        "closed",
+    }:
+        return ""
+    explicit = str(
+        hypothesis.get("matched_terminal_obligation_id") or ""
+    ).strip()
+    candidates = [
+        candidate_id
+        for candidate_id, row in state.obligations.items()
+        if isinstance(row, Mapping)
+        and str(row.get("status") or "").strip().lower() == status
+        and not bool(row.get("retry_open"))
+        and (
+            candidate_id == explicit
+            or str(row.get("source_hypothesis_id") or "").strip() == source_id
+            or source_id
+            in _string_values(row.get("source_hypothesis_aliases"))
+        )
+    ]
+    canonical_id = explicit if explicit in candidates else (
+        candidates[0] if candidates else ""
+    )
+    incoming = str(incoming_status or "").strip().lower()
+    if not canonical_id:
+        return ""
+    if canonical_id != obligation_id or (incoming and incoming != status):
+        return canonical_id
+    return ""
+
+
+def _apply_source_hypothesis_verdict(
+    state: HostTargetLoopState,
+    source_hypothesis_id: str,
+    *,
+    status: str,
+) -> None:
+    """Project a Judge verdict without reviving a terminal identity."""
+
+    source_id = str(source_hypothesis_id or "").strip()
+    incoming = str(status or "").strip().lower()
+    if not source_id or not incoming:
+        return
+    for hypothesis in state.hypotheses:
+        if not isinstance(hypothesis, dict):
+            continue
+        if str(hypothesis.get("id") or "").strip() != source_id:
+            continue
+        current = str(hypothesis.get("status") or "").strip().lower()
+        if current in {
+            "accepted",
+            "refuted",
+            "inconclusive",
+            "not_attempted",
+            "closed",
+        }:
+            if current != incoming:
+                state.memory.append(
+                    {
+                        "kind": "terminal_hypothesis_status_preserved",
+                        "hypothesis_id": source_id,
+                        "canonical_status": current,
+                        "discarded_status": incoming,
+                    }
+                )
+            return
+        hypothesis["status"] = incoming
+        return
+
+
+def _record_claim_revision_requirement(
+    state: HostTargetLoopState,
+    obligation: Mapping[str, Any],
+    *,
+    status: str,
+    verdict: Mapping[str, Any],
+) -> None:
+    """Keep a refuted broad claim visible as a bounded narrow-revision task."""
+
+    claim_kind = str(obligation.get("claim_kind") or "finding").strip().lower()
+    claim_class = canonical_class_name(obligation.get("claim_class"))
+    target = _canonical_endpoint(obligation.get("target"))
+    method = str(obligation.get("method") or "").strip().upper()
+    parameter = _semantic_parameter_key(
+        obligation.get("parameter") or obligation.get("param")
+    )
+    key = hashlib.sha256(
+        "\x1f".join((claim_class, target, method, parameter)).encode("utf-8")
+    ).hexdigest()[:16]
+    revision_id = f"claim-revision-{key}"
+    revision_obligation_id = f"obligation:claim-revision:{key}"
+    rows = [
+        dict(row)
+        for row in state.budget.get("claim_revision_opportunities") or ()
+        if isinstance(row, Mapping)
+    ]
+    if status == "accepted" and claim_class and target:
+        accepted_method = method
+        accepted_parameter = parameter
+        matched_rows = [
+            row
+            for row in rows
+            if (
+                canonical_class_name(row.get("claim_class")) == claim_class
+                and _canonical_endpoint(row.get("target")) == target
+                and (
+                    not str(row.get("method") or "").strip()
+                    or not accepted_method
+                    or str(row.get("method") or "").strip().upper()
+                    == accepted_method
+                )
+                and (
+                    not _semantic_parameter_key(row.get("parameter"))
+                    or not accepted_parameter
+                    or _semantic_parameter_key(row.get("parameter"))
+                    == accepted_parameter
+                )
+            )
+        ]
+        rows = [
+            row
+            for row in rows
+            if row not in matched_rows
+        ]
+        canonical_id = str(obligation.get("id") or "")
+        for revision_row in matched_rows:
+            pending_id = str(revision_row.get("obligation_id") or "")
+            pending = state.obligations.get(pending_id)
+            if not pending_id or pending_id == canonical_id or not isinstance(pending, Mapping):
+                continue
+            state.obligations[pending_id] = {
+                **dict(pending),
+                "status": "not_attempted",
+                "retry_open": False,
+                "duplicate_of": canonical_id,
+                "reason": f"Revision superseded by accepted claim {canonical_id}.",
+            }
+        source_obligation_id = str(
+            obligation.get("source_obligation_id") or ""
+        ).strip()
+        if source_obligation_id and source_obligation_id != canonical_id:
+            source = state.obligations.get(source_obligation_id)
+            if isinstance(source, Mapping):
+                state.obligations[source_obligation_id] = {
+                    **dict(source),
+                    "status": "not_attempted",
+                    "retry_open": False,
+                    "superseded_by": canonical_id,
+                    "reason": (
+                        "The independently accepted narrower revision supersedes "
+                        "this overbroad claim; unsupported impact remains unproven."
+                    ),
+                }
+                source_hypothesis_id = str(
+                    source.get("source_hypothesis_id") or ""
+                ).strip()
+                for hypothesis in state.hypotheses:
+                    if not isinstance(hypothesis, dict):
+                        continue
+                    if (
+                        str(hypothesis.get("id") or "").strip()
+                        != source_hypothesis_id
+                    ):
+                        continue
+                    if str(hypothesis.get("status") or "").strip().lower() in {
+                        "accepted",
+                        "refuted",
+                        "inconclusive",
+                        "not_attempted",
+                        "closed",
+                    }:
+                        break
+                    hypothesis["status"] = "not_attempted"
+                    hypothesis["superseded_by"] = canonical_id
+                    break
+        state.budget["claim_revision_opportunities"] = rows[-8:]
+        return
+    if (
+        str(status or "").strip().lower()
+        not in {"needs_evidence", "refuted", "inconclusive"}
+        or claim_kind != "finding"
+        or not claim_class
+        or not target
+    ):
+        return
+    evidence_refs = _string_values(
+        verdict.get("evidence_refs")
+        or verdict.get("evidence_ref")
+        or obligation.get("evidence_refs")
+    )
+    if not evidence_refs:
+        return
+    supported_core = str(verdict.get("supported_core") or "").strip()
+    missing = _string_values(verdict.get("missing") or obligation.get("missing"))
+    prior = next(
+        (
+            row
+            for row in rows
+            if str(row.get("revision_id") or "") == revision_id
+        ),
+        {},
+    )
+    if prior and _non_negative_int(prior.get("attempt_count")) >= 1:
+        rows = [
+            row
+            for row in rows
+            if str(row.get("revision_id") or "") != revision_id
+        ]
+        state.budget["claim_revision_opportunities"] = rows[-8:]
+        limitations = [
+            dict(row)
+            for row in state.budget.get("claim_revision_limitations") or ()
+            if isinstance(row, Mapping)
+        ]
+        limitations.append(
+            {
+                "revision_id": revision_id,
+                "claim_class": claim_class,
+                "target": target,
+                "source_obligation_id": str(obligation.get("id") or ""),
+                "supported_core": supported_core[:1200],
+                "unproven": list(missing[:12]),
+                "reason": (
+                    "The original exact claim and one narrower revision both "
+                    "failed Judge verification; retain truthful proof debt."
+                ),
+            }
+        )
+        state.budget["claim_revision_limitations"] = limitations[-8:]
+        pending = state.obligations.get(revision_obligation_id)
+        if isinstance(pending, Mapping):
+            state.obligations[revision_obligation_id] = {
+                **dict(pending),
+                "status": "not_attempted",
+                "retry_open": False,
+                "reason": (
+                    "Original and narrower revision both failed Judge verification."
+                ),
+            }
+        source_obligation_id = str(
+            prior.get("source_obligation_id") or ""
+        ).strip()
+        source = state.obligations.get(source_obligation_id)
+        if isinstance(source, Mapping):
+            state.obligations[source_obligation_id] = {
+                **dict(source),
+                "status": "not_attempted",
+                "retry_open": False,
+                "reason": (
+                    "Original broad claim and one narrower revision both failed; "
+                    "the unsupported proposition is explicitly unresolved."
+                ),
+            }
+        state.memory.append(
+            {
+                "kind": "claim_revision_attempt_exhausted",
+                "claim_class": claim_class,
+                "target": target,
+            }
+        )
+        return
+    attempt_count = min(
+        2,
+        _non_negative_int(prior.get("attempt_count")) + 1,
+    )
+    requirement = {
+        "schema_version": "netsec.claim_revision_requirement/1",
+        "revision_id": revision_id,
+        "obligation_id": revision_obligation_id,
+        "source_obligation_id": str(obligation.get("id") or ""),
+        "judge_status": str(status or "").strip().lower(),
+        "claim_class": claim_class,
+        "target": target,
+        "method": method,
+        "parameter": str(
+            obligation.get("parameter") or obligation.get("param") or ""
+        ).strip(),
+        "supported_core": supported_core[:1200],
+        "missing": list(missing[:12]),
+        "evidence_refs": list(evidence_refs[:24]),
+        "attempt_count": attempt_count,
+        "model_claim_text_required": True,
+        "new_identity_required": True,
+        "instruction": (
+            "Use this revision obligation id with a new, narrower model-authored "
+            "finding claim for only the independently demonstrated mechanism or "
+            "effect. Do not repeat unsupported impact or the terminal broad claim."
+            if attempt_count == 1
+            else "A narrow revision already failed once. Change the proof strategy "
+            "or stop this proposition and record the unresolved limitation."
+        ),
+    }
+    rows = [
+        row
+        for row in rows
+        if str(row.get("revision_id") or "") != requirement["revision_id"]
+    ]
+    rows.append(requirement)
+    state.budget["claim_revision_opportunities"] = rows[-8:]
+    state.obligations[revision_obligation_id] = {
+        "id": revision_obligation_id,
+        "claim_kind": "finding",
+        "claim_class": claim_class,
+        "effect_kind": effect_kind_for_claim(
+            {
+                "claim_class": claim_class,
+                "effect_kind": obligation.get("effect_kind"),
+            }
+        ),
+        "claim": "",
+        "target": target,
+        "method": method,
+        "parameter": str(
+            obligation.get("parameter") or obligation.get("param") or ""
+        ).strip(),
+        "status": "pending",
+        "source_obligation_id": str(obligation.get("id") or ""),
+        "revision_requirement_id": revision_id,
+        "revision_required": True,
+        "evidence_refs": list(evidence_refs[:24]),
+        "supported_core": supported_core[:1200],
+        "missing": list(missing[:12]),
+        "reason": "Model must author a narrower exact claim from the cited evidence.",
+    }
+
+
+def _append_judge_catalog_facts(
+    state: HostTargetLoopState,
+    facts: Iterable[Mapping[str, Any]],
+) -> None:
+    """Seal compact Judge evidence into immutable provider-cache checkpoints."""
+
+    checkpoints = [
+        [
+            dict(row)
+            for row in chunk
+            if isinstance(row, Mapping)
+        ]
+        for chunk in state.budget.get("judge_catalog_checkpoints") or ()
+        if isinstance(chunk, (list, tuple))
+    ][:_JUDGE_CATALOG_MAX_CHECKPOINTS]
+    pending = [
+        dict(row)
+        for row in state.budget.get("judge_catalog_pending") or ()
+        if isinstance(row, Mapping)
+    ][-_JUDGE_CATALOG_CHUNK_SIZE:]
+    seen = {
+        str(row.get("fact_id") or "")
+        for chunk in checkpoints
+        for row in chunk
+        if str(row.get("fact_id") or "")
+    } | {
+        str(row.get("fact_id") or "")
+        for row in pending
+        if str(row.get("fact_id") or "")
+    }
+    if len(checkpoints) >= _JUDGE_CATALOG_MAX_CHECKPOINTS:
+        # The catalog is a cache anchor, not proof. Cited evidence always stays
+        # in the claim-specific tail after the fixed checkpoint budget is full.
+        state.budget["judge_catalog_checkpoints"] = checkpoints
+        state.budget["judge_catalog_pending"] = pending
+        return
+    for fact in facts:
+        fact_id = str(fact.get("fact_id") or "").strip()
+        if not fact_id or fact_id in seen:
+            continue
+        row = {
+            "fact_id": fact_id,
+            "kind": str(fact.get("kind") or ""),
+            "target": str(fact.get("target") or ""),
+            "summary": str(
+                redact_secrets(str(fact.get("summary") or ""))
+            )[:240],
+            "evidence_refs": list(
+                _string_values(fact.get("evidence_refs"))[:4]
+            ),
+        }
+        pending.append(row)
+        seen.add(fact_id)
+        if len(pending) < _JUDGE_CATALOG_CHUNK_SIZE:
+            continue
+        checkpoints.append(pending[:_JUDGE_CATALOG_CHUNK_SIZE])
+        pending = []
+        if len(checkpoints) >= _JUDGE_CATALOG_MAX_CHECKPOINTS:
+            break
+    state.budget["judge_catalog_checkpoints"] = checkpoints
+    state.budget["judge_catalog_pending"] = pending
 
 
 def _record_typed_evidence_facts(
@@ -4277,14 +4834,71 @@ def _record_typed_evidence_facts(
         status = str(result.get("status") or "").strip().lower()
         payload = _result_payload_mapping(result)
         tool_id = str(result.get("tool_id") or "").strip()
+        arguments = _tool_request_arguments(result, payload)
+        change_request = (
+            arguments.get("change")
+            if isinstance(arguments.get("change"), Mapping)
+            else payload.get("change")
+            if isinstance(payload.get("change"), Mapping)
+            else {}
+        )
+        post_change_request = (
+            arguments.get("post_change_readback")
+            if isinstance(arguments.get("post_change_readback"), Mapping)
+            else payload.get("post_change_readback")
+            if isinstance(payload.get("post_change_readback"), Mapping)
+            else {}
+        )
+
+        workflow_assertions = payload.get("assertions")
+        workflow_assertions = (
+            workflow_assertions
+            if isinstance(workflow_assertions, Mapping)
+            else {}
+        )
+
+        def _phase_has_content_assertion(
+            phase: str,
+            request: Mapping[str, Any],
+            *,
+            reported_key: str,
+        ) -> bool:
+            assertion_row = workflow_assertions.get(phase)
+            if isinstance(assertion_row, Mapping):
+                return bool(
+                    assertion_row.get("assert_contains")
+                    or assertion_row.get("assert_not_contains")
+                )
+            if not workflow_assertions and bool(payload.get(reported_key)):
+                return True
+            return bool(
+                request.get("assert_contains")
+                or request.get("assert_not_contains")
+            )
+
+        change_semantic = bool(
+            _phase_has_content_assertion(
+                "change",
+                change_request,
+                reported_key="change_semantic_assertion_present",
+            )
+        )
+        post_change_semantic = bool(
+            _phase_has_content_assertion(
+                "post_change_readback",
+                post_change_request,
+                reported_key="post_change_readback_semantic_assertion_present",
+            )
+        )
         transaction_proof = bool(
             tool_id == "http_state_change_workflow"
             and payload.get("change_verified")
             and payload.get("post_change_readback_verified")
+            and change_semantic
+            and post_change_semantic
         )
         if status not in _TOOL_READ_COMPLETED_STATUSES and not transaction_proof:
             continue
-        arguments = _tool_request_arguments(result, payload)
         target = str(arguments.get("url") or arguments.get("target") or "").strip()
         if not target and str(result.get("tool_id") or "") == "resource_read":
             target = _artifact_source_target(state, arguments.get("uri"))
@@ -4670,6 +5284,7 @@ def _record_typed_evidence_facts(
             facts.append(differential)
             existing.add(differential["fact_id"])
     if facts:
+        _append_judge_catalog_facts(state, facts)
         state.evidence_facts = bounded_typed_evidence_facts(
             [*state.evidence_facts, *facts]
         )
@@ -4876,7 +5491,10 @@ _EVIDENCE_OPPORTUNITY_KIND_PRIORITY = {
     "insecure_session_cookie": 1,
     "session_cookie_reading": 2,
     "state_change_readback": 2,
-    "setup-surface-exposure": 3,
+    # A publicly reachable setup/install surface is a concrete exposure, not
+    # generic page metadata. Rank it with other immediately actionable evidence
+    # so it is triaged before the bounded context window fills with listings.
+    "setup-surface-exposure": 1,
     "directory-listing": 4,
     "http_response": 5,
 }
@@ -7898,6 +8516,11 @@ def _ensure_claim_obligation(
     claim_for_resolution = dict(claim)
     if exact_requested:
         exact_row = dict(state.obligations[requested_obligation_id])
+        if not str(exact_row.get("claim") or "").strip():
+            model_claim_text = str(claim.get("claim") or "").strip()
+            if model_claim_text:
+                exact_row["claim"] = model_claim_text
+                state.obligations[requested_obligation_id] = exact_row
         source_hypothesis_id = str(
             exact_row.get("source_hypothesis_id") or ""
         ).strip()
@@ -7997,7 +8620,11 @@ def _ensure_claim_obligation(
         claim_for_resolution,
     )
     if resolved:
-        return resolved
+        return _coalesce_open_claim_alias(
+            state,
+            resolved,
+            claim_for_resolution,
+        )
     claim_class = canonical_class_name(
         claim.get("claim_class") or claim.get("class") or claim.get("category")
     )
@@ -8122,6 +8749,129 @@ def _ensure_claim_obligation(
     return obligation_id
 
 
+def _coalesce_open_claim_alias(
+    state: HostTargetLoopState,
+    obligation_id: str,
+    claim: Mapping[str, Any],
+) -> str:
+    """Fold same-surface rephrasing submissions before they reach the Judge."""
+
+    requested = state.obligations.get(obligation_id)
+    if not isinstance(requested, Mapping):
+        return obligation_id
+    requested_status = str(requested.get("status") or "").strip().lower()
+    if requested_status in _JUDGE_ONLY_OBLIGATION_STATUSES and not bool(
+        requested.get("retry_open")
+    ):
+        return obligation_id
+    source_id = str(requested.get("source_hypothesis_id") or "").strip()
+    source = next(
+        (
+            row
+            for row in state.hypotheses
+            if isinstance(row, Mapping)
+            and str(row.get("id") or "").strip() == source_id
+        ),
+        {},
+    )
+    requested_claim = {
+        **dict(requested),
+        "claim": str(
+            requested.get("claim")
+            or source.get("claim")
+            or claim.get("claim")
+            or ""
+        ).strip(),
+    }
+    candidates: list[tuple[int, int, str, Mapping[str, Any]]] = []
+    for index, (candidate_id, row) in enumerate(state.obligations.items()):
+        if candidate_id == obligation_id or not isinstance(row, Mapping):
+            continue
+        candidate_status = str(row.get("status") or "").strip().lower()
+        terminal = (
+            candidate_status in _JUDGE_ONLY_OBLIGATION_STATUSES
+            and not bool(row.get("retry_open"))
+        )
+        if terminal and candidate_status != "accepted":
+            continue
+        if not _claims_share_surface(requested_claim, row):
+            continue
+        if not _hypothesis_claims_are_rephrasing(requested_claim, row):
+            continue
+        rank = (
+            0
+            if candidate_status == "accepted"
+            else 1
+            if candidate_status == "ready_for_claim"
+            else 2
+        )
+        candidates.append((rank, index, candidate_id, row))
+    if not candidates:
+        return obligation_id
+    _rank, _index, canonical_id, canonical = min(candidates)
+    canonical_status = str(canonical.get("status") or "").strip().lower()
+    merged_refs = list(
+        dict.fromkeys(
+            (
+                *_string_values(canonical.get("evidence_refs")),
+                *_string_values(requested.get("evidence_refs")),
+                *_string_values(claim.get("evidence_refs") or claim.get("evidence_ref")),
+            )
+        )
+    )[-24:]
+    state.obligations[canonical_id] = {
+        **dict(canonical),
+        "evidence_refs": merged_refs,
+        "source_hypothesis_aliases": list(
+            dict.fromkeys(
+                (
+                    *_string_values(canonical.get("source_hypothesis_aliases")),
+                    source_id,
+                    str(requested.get("source_hypothesis_id") or ""),
+                )
+            )
+        ),
+    }
+    state.obligations[obligation_id] = {
+        **dict(requested),
+        "status": "not_attempted",
+        "retry_open": False,
+        "duplicate_of": canonical_id,
+        "decided_by": "pre_judge_alias_gate",
+        "reason": (
+            "Same-surface rephrasing of existing obligation "
+            f"{canonical_id}; evidence was merged before judging."
+        ),
+        "evidence_refs": merged_refs,
+    }
+    if source_id:
+        for hypothesis in state.hypotheses:
+            if not isinstance(hypothesis, dict):
+                continue
+            if str(hypothesis.get("id") or "").strip() != source_id:
+                continue
+            hypothesis["duplicate_of"] = canonical_id
+            if canonical_status == "accepted":
+                hypothesis["status"] = "accepted"
+                hypothesis["matched_terminal_obligation_id"] = canonical_id
+            break
+    if canonical_status == "accepted":
+        _record_claim_revision_requirement(
+            state,
+            canonical,
+            status="accepted",
+            verdict={"evidence_refs": merged_refs},
+        )
+    state.memory.append(
+        {
+            "kind": "pre_judge_claim_alias_merged",
+            "duplicate_obligation_id": obligation_id,
+            "canonical_obligation_id": canonical_id,
+        }
+    )
+    return canonical_id
+
+
 def _observed_claim_subject(
     state: HostTargetLoopState,
     claim: Mapping[str, Any],
@@ -8133,6 +8883,12 @@ def _observed_claim_subject(
         claim.get("claim_class") or claim.get("class") or claim.get("category")
     )
     if not target or not claim_class:
+        return "", ""
+    # A cookie/session weakness binds to a cookie scope and target origin, not
+    # to an arbitrary form parameter discovered on that origin. Inferring a
+    # parameter here created a second R111 weak-session identity and let an
+    # accepted cookie finding be retried as a different obligation.
+    if claim_class in {"weak_session", "session_management"}:
         return "", ""
     subjects: list[tuple[str, str]] = []
     methods: set[str] = set()

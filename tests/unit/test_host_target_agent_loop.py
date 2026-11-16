@@ -62,8 +62,12 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
+    _append_judge_catalog_facts,
     _record_evidence_opportunities,
     _reconcile_terminal_hypothesis_status,
+    _apply_source_hypothesis_verdict,
+    _record_claim_revision_requirement,
+    _terminal_source_verdict_alias,
     _missing_claim_lane_evidence,
     _record_read_receipts,
     _record_target_reachability_outcomes,
@@ -1953,7 +1957,7 @@ def test_target_review_closes_only_when_the_coverage_frontier_is_clean() -> None
     assert review["resolved_by"] == "coverage_frontier_complete"
 
 
-def test_target_review_accepts_deferred_static_surface_debt() -> None:
+def test_target_review_keeps_one_batched_static_discovery_review() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     state = _state(
         obligations={
@@ -2659,9 +2663,11 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
                     "change_verified": True,
                     "readback_verified": True,
                     "rollback_verified": True,
-                        "post_change_readback_verified": True,
-                        "rollback_semantic_assertion_present": True,
-                        "readback_semantic_assertion_present": True,
+                    "post_change_readback_verified": True,
+                    "change_semantic_assertion_present": True,
+                    "post_change_readback_semantic_assertion_present": True,
+                    "rollback_semantic_assertion_present": True,
+                    "readback_semantic_assertion_present": True,
                 },
                 "evidence_refs": ["ev-upload-transaction"],
             },
@@ -2685,6 +2691,29 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
         row["policy"].startswith("triage only")
         for row in state.evidence_opportunities
     )
+
+
+def test_judge_catalog_checkpoints_are_sealed_before_fact_pruning() -> None:
+    state = _state(obligations={})
+    _append_judge_catalog_facts(
+        state,
+        (
+            {
+                "fact_id": f"fact-{index}",
+                "kind": "http_response",
+                "target": "http://target.test/item",
+                "summary": f"fact {index}",
+                "evidence_refs": [f"ev-{index}"],
+            }
+            for index in range(17)
+        ),
+    )
+
+    checkpoints = state.budget["judge_catalog_checkpoints"]
+    assert len(checkpoints) == 1
+    assert len(checkpoints[0]) == 16
+    assert state.budget["judge_catalog_pending"][0]["fact_id"] == "fact-16"
+    assert checkpoints[0][0]["fact_id"] == "fact-0"
 
 
 def test_actionable_evidence_is_not_starved_by_old_informational_rows() -> None:
@@ -2737,7 +2766,7 @@ def test_actionable_evidence_is_not_starved_by_old_informational_rows() -> None:
 
     assert [row["opportunity_id"] for row in rows] == [
         "browser-proof",
-        "unknown-diff",
+        "old-setup",
     ]
 
 
@@ -2963,6 +2992,281 @@ def test_terminal_obligation_closes_an_earlier_sparse_hypothesis() -> None:
     assert state.hypotheses[0]["evidence_refs"] == ["ev-upload"]
 
 
+def test_terminal_identity_closes_ready_alias_and_cannot_move_backwards() -> None:
+    target = "http://target.test/"
+    state = _state(
+        hypotheses=[
+            {
+                "id": "claim-session-canonical",
+                "claim": (
+                    "PHPSESSID lacks Secure and HttpOnly and is sent over "
+                    "plaintext HTTP."
+                ),
+                "claim_class": "weak_session",
+                "target": target,
+                "status": "testing",
+            },
+            {
+                "id": "hyp-session-alias",
+                "claim": (
+                    "The PHPSESSID session cookie lacks Secure, lacks HttpOnly "
+                    "and is transported over plaintext HTTP."
+                ),
+                "claim_class": "weak_session",
+                "target": target,
+                "status": "ready_for_claim",
+            },
+        ],
+        obligations={
+            "obligation:hypothesis:claim-session-canonical": {
+                "id": "obligation:hypothesis:claim-session-canonical",
+                "source_hypothesis_id": "claim-session-canonical",
+                "claim_class": "weak_session",
+                "claim": (
+                    "PHPSESSID lacks Secure and HttpOnly and is sent over "
+                    "plaintext HTTP."
+                ),
+                "target": target,
+                "status": "testing",
+            },
+            "obligation:hypothesis:hyp-session-alias": {
+                "id": "obligation:hypothesis:hyp-session-alias",
+                "source_hypothesis_id": "hyp-session-alias",
+                "claim_class": "weak_session",
+                "claim": (
+                    "The PHPSESSID session cookie lacks Secure, lacks HttpOnly "
+                    "and is transported over plaintext HTTP."
+                ),
+                "target": target,
+                "status": "ready_for_claim",
+            },
+        },
+    )
+    canonical_id = "obligation:hypothesis:claim-session-canonical"
+    canonical = state.obligations[canonical_id]
+    _reconcile_terminal_hypothesis_status(state, canonical, status="accepted")
+    state.obligations[canonical_id]["status"] = "accepted"
+    _apply_source_hypothesis_verdict(
+        state,
+        "claim-session-canonical",
+        status="accepted",
+    )
+
+    assert _terminal_source_verdict_alias(
+        state,
+        "hyp-session-alias",
+        obligation_id="obligation:hypothesis:hyp-session-alias",
+    ) == canonical_id
+    assert _terminal_source_verdict_alias(
+        state,
+        "claim-session-canonical",
+        obligation_id=canonical_id,
+        incoming_status="needs_evidence",
+    ) == canonical_id
+    _apply_source_hypothesis_verdict(
+        state,
+        "hyp-session-alias",
+        status="needs_evidence",
+    )
+    alias_hypothesis = next(
+        row for row in state.hypotheses if row["id"] == "hyp-session-alias"
+    )
+    assert alias_hypothesis["status"] == "accepted"
+    assert state.memory[-1]["kind"] == "terminal_hypothesis_status_preserved"
+
+
+def test_overbroad_needs_evidence_creates_bounded_narrow_revision_task() -> None:
+    state = _state(
+        obligations={
+            "obligation:sqli-broad": {
+                "id": "obligation:sqli-broad",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "needs_evidence",
+            }
+        }
+    )
+    obligation = state.obligations["obligation:sqli-broad"]
+    _record_claim_revision_requirement(
+        state,
+        obligation,
+        status="needs_evidence",
+        verdict={
+            "supported_core": "Boolean/error-based SQL injection is demonstrated.",
+            "missing": ["Credential-table extraction and lateral impact are unproven."],
+            "evidence_refs": ["ev-control", "ev-payload"],
+        },
+    )
+
+    requirement = state.budget["claim_revision_opportunities"][0]
+    assert requirement["supported_core"].startswith("Boolean/error-based")
+    assert requirement["model_claim_text_required"] is True
+    assert requirement["new_identity_required"] is True
+    assert requirement["evidence_refs"] == ["ev-control", "ev-payload"]
+    assert requirement["attempt_count"] == 1
+    revision_obligation_id = requirement["obligation_id"]
+    resolved = _ensure_claim_obligation(
+        state,
+        {
+            "obligation_id": revision_obligation_id,
+            "claim": "Boolean SQL comparison differs between control and payload.",
+            "claim_class": "sqli",
+            "target": "http://target.test/item",
+            "method": "GET",
+            "parameter": "id",
+            "evidence_refs": ["ev-control", "ev-payload"],
+        },
+        requested_obligation_id=revision_obligation_id,
+    )
+    assert resolved == revision_obligation_id
+    assert state.obligations[revision_obligation_id]["claim"].startswith(
+        "Boolean SQL comparison"
+    )
+
+    _record_claim_revision_requirement(
+        state,
+        {
+            **obligation,
+            "id": "obligation:sqli-narrow",
+            "status": "accepted",
+            "source_obligation_id": "obligation:sqli-broad",
+        },
+        status="accepted",
+        verdict={"evidence_refs": ["ev-control", "ev-payload"]},
+    )
+    assert state.budget["claim_revision_opportunities"] == []
+    assert state.obligations["obligation:sqli-broad"]["status"] == "not_attempted"
+    assert state.obligations["obligation:sqli-broad"]["superseded_by"] == (
+        "obligation:sqli-narrow"
+    )
+
+
+def test_claim_revision_attempt_stops_after_one_narrow_retry() -> None:
+    state = _state(
+        obligations={
+            "obligation:sqli-broad": {
+                "id": "obligation:sqli-broad",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "needs_evidence",
+            }
+        }
+    )
+    obligation = state.obligations["obligation:sqli-broad"]
+    verdict = {
+        "supported_core": "Boolean SQL comparison is demonstrated.",
+        "missing": ["Impact is unsupported."],
+        "evidence_refs": ["ev-control", "ev-payload"],
+    }
+    _record_claim_revision_requirement(
+        state,
+        obligation,
+        status="needs_evidence",
+        verdict=verdict,
+    )
+    _record_claim_revision_requirement(
+        state,
+        {**obligation, "id": "obligation:sqli-narrow"},
+        status="needs_evidence",
+        verdict=verdict,
+    )
+
+    assert state.budget["claim_revision_opportunities"] == []
+    assert state.budget["claim_revision_limitations"][0]["claim_class"] == "sqli"
+    assert state.obligations["obligation:sqli-broad"]["status"] == "not_attempted"
+    assert state.memory[-1]["kind"] == "claim_revision_attempt_exhausted"
+
+
+def test_weak_session_claim_does_not_inherit_an_unrelated_form_parameter() -> None:
+    state = _state(
+        input_points=[
+            {
+                "endpoint": "http://target.test/",
+                "method": "GET",
+                "location": "query",
+                "name": "name",
+            }
+        ]
+    )
+
+    assert _observed_claim_subject(
+        state,
+        {
+            "claim_class": "weak_session",
+            "target": "http://target.test/",
+            "claim": "PHPSESSID lacks Secure and HttpOnly.",
+        },
+    ) == ("", "")
+
+
+def test_same_surface_claim_alias_is_merged_before_the_judge() -> None:
+    target = "http://target.test/"
+    canonical_id = "obligation:hypothesis:hyp-session"
+    alias_id = "obligation:hypothesis:claim-session"
+    state = _state(
+        hypotheses=[
+            {
+                "id": "hyp-session",
+                "claim": "PHPSESSID lacks Secure and HttpOnly over plaintext HTTP.",
+                "claim_class": "weak_session",
+                "target": target,
+                "status": "ready_for_claim",
+            },
+            {
+                "id": "claim-session",
+                "claim": "The PHPSESSID cookie lacks Secure and HttpOnly and uses HTTP.",
+                "claim_class": "weak_session",
+                "target": target,
+                "status": "testing",
+            },
+        ],
+        obligations={
+            canonical_id: {
+                "id": canonical_id,
+                "source_hypothesis_id": "hyp-session",
+                "claim": "PHPSESSID lacks Secure and HttpOnly over plaintext HTTP.",
+                "claim_class": "weak_session",
+                "target": target,
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-cookie"],
+            },
+            alias_id: {
+                "id": alias_id,
+                "source_hypothesis_id": "claim-session",
+                "claim": "The PHPSESSID cookie lacks Secure and HttpOnly and uses HTTP.",
+                "claim_class": "weak_session",
+                "target": target,
+                "status": "testing",
+                "evidence_refs": ["ev-cookie"],
+            },
+        },
+    )
+
+    resolved = _ensure_claim_obligation(
+        state,
+        {
+            "obligation_id": alias_id,
+            "claim": "The PHPSESSID cookie lacks Secure and HttpOnly and uses HTTP.",
+            "claim_class": "weak_session",
+            "target": target,
+            "method": "GET",
+            "evidence_refs": ["ev-cookie"],
+        },
+        requested_obligation_id=alias_id,
+    )
+
+    assert resolved == canonical_id
+    assert state.obligations[alias_id]["status"] == "not_attempted"
+    assert state.obligations[alias_id]["duplicate_of"] == canonical_id
+    assert state.memory[-1]["kind"] == "pre_judge_claim_alias_merged"
+
+
 def test_unknown_effect_hypothesis_does_not_require_a_fixed_claim_class() -> None:
     normalized = _normalize_hypothesis_update(
         {},
@@ -3180,6 +3484,8 @@ def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> N
                 "payload": {
                     **result["payload"],
                     "post_change_readback_verified": True,
+                        "change_semantic_assertion_present": True,
+                        "post_change_readback_semantic_assertion_present": True,
                     "rollback_semantic_assertion_present": True,
                     "readback_semantic_assertion_present": True,
                 },
@@ -3189,6 +3495,55 @@ def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> N
     assert "upload_cleanup_verified" in {
         row["kind"] for row in verified_state.evidence_facts
     }
+
+
+def test_self_reported_semantic_flags_cannot_replace_actual_assertions() -> None:
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "summary": "workflow claimed success",
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "marker.txt",
+                    "content": "marker",
+                },
+            },
+            "rollback": {
+                "url": "http://target.test/cleanup",
+                "method": "DELETE",
+            },
+            "readback": {"url": "http://target.test/uploads"},
+        },
+        "payload": {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "readback_verified": True,
+            "rollback_verified": True,
+            "change_semantic_assertion_present": True,
+            "post_change_readback_semantic_assertion_present": True,
+            "rollback_semantic_assertion_present": True,
+            "readback_semantic_assertion_present": True,
+            "assertions": {
+                "change": {"assert_status": 200},
+                "post_change_readback": {"assert_status": 200},
+                "rollback": {"assert_status": 204},
+                "readback": {"assert_status": 200},
+            },
+        },
+        "evidence_refs": ["ev-r111-false-state-change"],
+    }
+    state = _state(obligations={})
+    _record_typed_evidence_facts(state, (result,))
+
+    kinds = {row["kind"] for row in state.evidence_facts}
+    assert "state_change_readback" not in kinds
+    assert "upload_acceptance" not in kinds
+    assert "upload_readback" not in kinds
+    assert "upload_cleanup_verified" not in kinds
 
 
 def test_failed_upload_cleanup_keeps_exploit_proof_and_separate_cleanup_debt() -> None:
@@ -3215,6 +3570,8 @@ def test_failed_upload_cleanup_keeps_exploit_proof_and_separate_cleanup_debt() -
         "payload": {
             "change_verified": True,
             "post_change_readback_verified": True,
+            "change_semantic_assertion_present": True,
+            "post_change_readback_semantic_assertion_present": True,
             "readback_verified": False,
             "rollback_verified": False,
             "rollback_semantic_assertion_present": False,
@@ -11319,7 +11676,7 @@ def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited
     )
 
 
-def test_low_value_visited_page_debt_finishes_as_truthful_partial() -> None:
+def test_static_visits_finish_as_one_deferred_discovery_cohort() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     state = _state(
         obligations={},
@@ -11329,9 +11686,10 @@ def test_low_value_visited_page_debt_finishes_as_truthful_partial() -> None:
         budget={"settlement_mode": True},
     )
     reading = settlement_reading(state)
-    assert reading["debt_count"] > 0
+    assert reading["debt_count"] == 1
+    assert reading["complete"] is False
     assert reading["blocking_debt_count"] == 0
-    assert reading["deferrable_debt_count"] > 0
+    assert reading["deferrable_debt_count"] == 1
     assert reading["safe_to_finish"] is True
     assert settlement_ready_for_finish(state) is True
 
@@ -11349,12 +11707,12 @@ def test_low_value_visited_page_debt_finishes_as_truthful_partial() -> None:
         "partial_after_deferred_coverage"
     )
     assert result.budget["completion_blocking_debt_count"] == 0
-    assert result.budget["completion_deferred_debt_count"] > 0
+    assert result.budget["completion_deferred_debt_count"] == 1
     assert "exhausted_reason" not in result.budget
     assert "terminal_reason" not in result.budget
 
 
-def test_normal_finish_closes_with_deferred_static_coverage() -> None:
+def test_normal_finish_closes_with_one_deferred_discovery_cohort() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -11381,7 +11739,7 @@ def test_normal_finish_closes_with_deferred_static_coverage() -> None:
     assert result.status == "finished"
     assert result.state.terminal_status == "finished"
     assert result.state.budget["completion_blocking_debt_count"] == 0
-    assert result.state.budget["completion_deferred_debt_count"] > 0
+    assert result.state.budget["completion_deferred_debt_count"] == 1
     assert result.state.budget["completion_mode"] == "deferred_low_value_coverage"
 
 
