@@ -4835,6 +4835,15 @@ def _record_typed_evidence_facts(
         payload = _result_payload_mapping(result)
         tool_id = str(result.get("tool_id") or "").strip()
         arguments = _tool_request_arguments(result, payload)
+        request_method = str(arguments.get("method") or "").strip().upper()
+        if not request_method and tool_id == "http_state_change_workflow":
+            change_arguments = arguments.get("change")
+            if isinstance(change_arguments, Mapping):
+                request_method = str(
+                    change_arguments.get("method") or ""
+                ).strip().upper()
+        if not request_method and tool_id not in {"resource_read"}:
+            request_method = "GET"
         change_request = (
             arguments.get("change")
             if isinstance(arguments.get("change"), Mapping)
@@ -4958,6 +4967,9 @@ def _record_typed_evidence_facts(
                         "kind": fact_kind,
                         "durable": True,
                         "target": fact_target,
+                        "method": str(
+                            raw_fact.get("method") or request_method or ""
+                        ).strip().upper(),
                         "summary": fact_summary,
                         "evidence_refs": fact_refs,
                         "artifact_refs": (
@@ -5254,6 +5266,7 @@ def _record_typed_evidence_facts(
                     "fact_id": fact_id,
                     "kind": kind,
                     "target": fact_target,
+                    "method": request_method,
                     "summary": _bounded_text(text, limit=360),
                     "evidence_refs": evidence_refs[:8],
                     "artifact_refs": (
@@ -5398,6 +5411,7 @@ def _paired_http_differential_facts(
                 "kind": "http_differential",
                 "durable": True,
                 "target": target,
+                "method": method,
                 "summary": (
                     "Paired requests with the same target and parameter set produced "
                     "different target-bound HTTP response signatures."
@@ -5881,12 +5895,14 @@ def _missing_claim_lane_evidence(
     if not required_all and not required_any and goal != "refute":
         return ""
     wanted_target = _canonical_endpoint(target)
+    desired_method = str(contract.get("method") or "").strip().upper()
     wanted_refs = set(_string_values(evidence_refs))
     wanted_ref_aliases: set[str] = set()
     for reference in wanted_refs:
         wanted_ref_aliases.update(_evidence_reference_aliases(reference))
     matched_kinds: set[str] = set()
     matched_target_evidence = False
+    matched_transport_method_mismatch = False
     for fact in state.evidence_facts:
         if not isinstance(fact, Mapping):
             continue
@@ -5895,11 +5911,26 @@ def _missing_claim_lane_evidence(
         fact_ref_aliases: set[str] = set()
         for reference in fact_refs:
             fact_ref_aliases.update(_evidence_reference_aliases(reference))
-        target_matched = (
-            bool(wanted_ref_aliases.intersection(fact_ref_aliases))
-            or (not wanted_refs and wanted_target and fact_target == wanted_target)
+        ref_matched = bool(wanted_ref_aliases.intersection(fact_ref_aliases))
+        target_matched = ref_matched or (
+            not wanted_refs and wanted_target and fact_target == wanted_target
         )
         if not target_matched:
+            continue
+        fact_method = str(
+            fact.get("method")
+            or fact.get("request_method")
+            or fact.get("http_method")
+            or ""
+        ).strip().upper()
+        method_matched = (
+            not desired_method
+            or fact_method == desired_method
+            or (not fact_method and desired_method == "GET")
+        )
+        if not method_matched:
+            if ref_matched:
+                matched_transport_method_mismatch = True
             continue
         matched_target_evidence = True
         kind = str(fact.get("kind") or "")
@@ -5926,6 +5957,16 @@ def _missing_claim_lane_evidence(
             and _canonical_endpoint(opportunity.get("target")) == wanted_target
         )
         if not (ref_matched or target_matched):
+            continue
+        opportunity_method = str(opportunity.get("method") or "").strip().upper()
+        method_matched = (
+            not desired_method
+            or opportunity_method == desired_method
+            or (not opportunity_method and desired_method == "GET")
+        )
+        if not method_matched:
+            if ref_matched:
+                matched_transport_method_mismatch = True
             continue
         matched_target_evidence = True
         ref_fact_kinds = (
@@ -5973,6 +6014,11 @@ def _missing_claim_lane_evidence(
         if matched_target_evidence or wanted_refs:
             return ""
         return "refutation_requires_target_bound_evidence"
+    if matched_transport_method_mismatch and not matched_kinds:
+        return (
+            "claim_evidence_transport_method_mismatch;"
+            f"required_method={desired_method}"
+        )
     if all(kind in matched_kinds for kind in required_all) and (
         not required_any or bool(matched_kinds.intersection(required_any))
     ):

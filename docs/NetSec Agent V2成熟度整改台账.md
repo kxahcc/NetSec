@@ -431,6 +431,8 @@ R110 回答了“是否只会做工程”这一问题：主能力路径成立，
      仅有 `http_differential` 会明确要求 `browser_execution`，不再强迫提交不支持结论。
    - claim-ready 现在按 evidence_ref 分组判定，不能用一个未引用的 sibling evidence 补足
      当前 claim 的合同；ready 行同时带出可共同满足合同的 exact refs。
+   - typed fact 与 opportunity 现在保留 request method。GET 观察不能满足 POST/state-change
+     obligation；同一 target/evidence kind 但 transport 不匹配时会在 Judge 前 fail closed。
 2. **CoverageDebt 页面级批处理**
    - 同一 endpoint/method/basis 的多 input review debt 合并为一个处置项。
    - 所有 input unit 仍保留在 `metadata.units`，不减少真实覆盖数量。
@@ -560,7 +562,7 @@ R111 的 sanitized golden trace 保存在 `docs/r111-host-contract-trace.json.gz
   和“Judge 前缀为什么反复变化”的机制，而不是只补 DVWA 特例。
 - 尚未证明的是新代码在完整模型链路中的 recall、覆盖、缓存和轮次不会回退。R110 的 14
   findings / 100% core recall 仍是下限。
-- 本地核心聚合为 `573 passed`；最终 `tests/unit` 全量为 `4265 passed, 4 skipped`；
+- 本地核心聚合为 `581 passed`；最终 `tests/unit` 全量为 `4267 passed, 4 skipped`；
   Ruff、compileall 和 `git diff --check` 全部通过。
 - 全量门额外发现 payload library 同路径、同大小、快速重写会因 mtime 粒度命中 stale
   cache；缓存签名已改为 exact-byte SHA-256，并单独回归通过。

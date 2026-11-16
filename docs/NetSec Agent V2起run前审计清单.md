@@ -31,6 +31,7 @@
 - [x] 未知机制可以声明证据合同；没有合同不能被当作 ready。
 - [x] claim-ready 按 evidence_ref 组合判定，不能借用未引用 sibling evidence。
 - [x] control/payload 或其它多 ref typed fact 按原子组处理，不能只取一个 ref。
+- [x] typed fact 保留 request method；GET 观察不能满足 POST/state-change obligation，method mismatch 在 Judge 前 fail closed。
 - [x] canonical opportunity 合并后仍保留 ref→fact 与 evidence atom group 映射。
 - [x] 未 ready 的 opportunity 只进入 proof work，不进入 claim triage。
 - [x] capability card 携带证据缺口、preconditions、cleanup、risk boundary、tools 和 Skill refs。
@@ -93,8 +94,8 @@
 
 本地实现门已通过：
 
-- 核心 Host/agent/worker/context/ledger/proof/Judge/replay 聚合：`573 passed`。
-- 最终 `tests/unit` 全量：`4265 passed, 4 skipped`。
+- 核心 Host/agent/worker/context/ledger/proof/Judge/replay 聚合：`581 passed`。
+- 最终 `tests/unit` 全量：`4267 passed, 4 skipped`。
 - Ruff、Python compileall 与 `git diff --check` 通过。
 - R111 当前 state 用新 reducer 重算 coverage debt：42 → 22；减少项来自同 origin/method 静态访问 cohort 合并，真实 proof/mechanism/mutation/triage debt 保留。
 - R111 历史 trace 仍显示 turn 56–58 terminal resurrection；该 trace 只保留历史事实，新合同由对应 fail-first 单测验证。
@@ -103,4 +104,3 @@
 
 本地代码层没有已知阻塞下一次验收 run 的缺口。剩余未勾选项只能由真实 run 回答；
 远程部署和 preflight 已完成；下一次 clean run 只允许作为验收，不允许边跑边修合同。
-下一次 run 只允许作为验收 run，不允许一边修改代码一边把该 run当调试器。

@@ -208,6 +208,72 @@ def test_claim_preflight_cannot_borrow_an_uncited_evidence_kind() -> None:
     assert cited_execution == ""
 
 
+def test_claim_preflight_rejects_get_evidence_for_a_post_mechanism() -> None:
+    target = "http://target.test/csp"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "method": "GET",
+                "evidence_refs": ["ev-get-navigation"],
+            }
+        ],
+    )
+    contract = {
+        **proof_lane_contract("xss"),
+        "method": "POST",
+        "parameter": "include",
+    }
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="xss",
+        target=target,
+        evidence_refs=["ev-get-navigation"],
+        contract=contract,
+    )
+
+    assert missing == (
+        "claim_evidence_transport_method_mismatch;required_method=POST"
+    )
+
+
+def test_claim_preflight_rejects_get_opportunity_for_a_post_mechanism() -> None:
+    target = "http://target.test/csp"
+    state = _state(
+        obligations={},
+        evidence_opportunities=[
+            {
+                "opportunity_id": "csp-get-observation",
+                "target": target,
+                "method": "GET",
+                "parameter": "include",
+                "fact_kinds": ["browser_execution", "http_differential"],
+                "evidence_refs": ["ev-get"],
+                "suggested_claim_classes": ["xss"],
+            }
+        ],
+    )
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="xss",
+        target=target,
+        evidence_refs=["ev-get"],
+        contract={
+            **proof_lane_contract("xss"),
+            "method": "POST",
+            "parameter": "include",
+        },
+    )
+
+    assert missing == (
+        "claim_evidence_transport_method_mismatch;required_method=POST"
+    )
+
+
 def test_differential_preflight_requires_both_atomic_evidence_refs() -> None:
     opportunity = {
         "opportunity_id": "evidence-opportunity-sqli",
@@ -527,6 +593,7 @@ def test_exact_open_obligation_is_not_merged_into_an_accepted_semantic_duplicate
             {
                 "kind": "command_output",
                 "target": "http://target.test/exec",
+                "method": "POST",
                 "summary": "Marker and uid output returned by the target.",
                 "evidence_refs": ["ev-command"],
             }
@@ -537,7 +604,7 @@ def test_exact_open_obligation_is_not_merged_into_an_accepted_semantic_duplicate
                 "claim_class": "command_injection",
                 "effect_kind": "execution",
                 "target": "http://target.test/exec",
-                "method": "POST",
+            "method": "POST",
                 "parameter": "ip",
                 "status": "accepted",
                 "evidence_refs": ["ev-command"],
@@ -666,7 +733,7 @@ def test_one_claim_identity_conflict_does_not_discard_valid_batch_siblings() -> 
                     "obligation_id": bad_id,
                     "claim_class": "novel_bad_effect",
                     "target": "http://target.test/wrong",
-                    "method": "POST",
+                "method": "POST",
                     "parameter": "mode",
                     "evidence_refs": ["ev-bad"],
                 },
@@ -674,7 +741,7 @@ def test_one_claim_identity_conflict_does_not_discard_valid_batch_siblings() -> 
                     "obligation_id": good_id,
                     "claim_class": "novel_good_effect",
                     "target": "http://target.test/good",
-                    "method": "POST",
+                "method": "POST",
                     "parameter": "mode",
                     "evidence_refs": ["ev-good"],
                 },
@@ -724,7 +791,7 @@ def test_exact_obligation_keeps_precise_parameter_when_claim_lists_form_companio
                     "obligation_id": obligation_id,
                     "claim_class": "novel_message_effect",
                     "target": "http://target.test/guestbook",
-                    "method": "POST",
+                "method": "POST",
                     "parameter": "submit,message",
                     "evidence_refs": ["ev-message"],
                 }
@@ -3672,6 +3739,7 @@ def test_csrf_claim_requires_the_transaction_lane_evidence() -> None:
         {
             "kind": "csrf_state_change",
             "target": "http://target.test/password",
+            "method": "POST",
             "evidence_refs": ["ev-page"],
         }
     ]
@@ -3717,6 +3785,7 @@ def test_one_under_proven_claim_does_not_discard_valid_claims_in_the_batch() -> 
             {
                 "kind": "csrf_state_change",
                 "target": target,
+                "method": "POST",
                 "evidence_refs": ["ev-csrf"],
             }
         ],
@@ -4088,6 +4157,7 @@ def test_claim_method_and_parameter_follow_unambiguous_observed_inputs() -> None
             {
                 "kind": "command_output",
                 "target": target,
+                "method": "POST",
                 "summary": "uid=33(www-data)",
                 "evidence_refs": ["ev-cmdi"],
             }
@@ -4413,6 +4483,7 @@ def test_upload_claim_requires_acceptance_and_independent_readback() -> None:
             {
                 "kind": "upload_acceptance",
                 "target": "http://target.test/upload",
+                "method": "POST",
                 "evidence_refs": ["ev-upload"],
             }
         ],
@@ -4457,6 +4528,7 @@ def test_upload_claim_requires_acceptance_and_independent_readback() -> None:
             {
                 "kind": "upload_readback",
                 "target": "http://target.test/upload",
+                "method": "POST",
                 "evidence_refs": ["ev-upload"],
             },
         )
