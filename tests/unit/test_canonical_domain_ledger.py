@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_agent_framework.domain_ledger import (  # noqa: E402
     CoverageDebt,
     build_canonical_domain_ledger,
+    canonical_evidence_opportunities,
     _merge_coverage_debts,
 )
 from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
@@ -55,6 +56,48 @@ def test_input_surface_review_debts_collapse_to_one_page_batch() -> None:
     assert {
         unit["name"] for unit in rows[0].metadata["units"]
     } == {"id", "query"}
+
+
+def test_evidence_opportunity_merge_preserves_per_reference_fact_kinds() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-ref-kinds",
+        host_run_id="run-ref-kinds",
+        target="http://target.test/xss",
+        evidence_opportunities=[
+            {
+                "opportunity_id": "browser",
+                "target": "http://target.test/xss",
+                "method": "GET",
+                "parameter": "q",
+                "fact_kinds": ["browser_execution"],
+                "evidence_refs": ["ev-browser"],
+                "evidence_ref_fact_kinds": {
+                    "ev-browser": ["browser_execution"],
+                },
+                "suggested_claim_classes": ["xss"],
+            },
+            {
+                "opportunity_id": "reflect",
+                "target": "http://target.test/xss",
+                "method": "GET",
+                "parameter": "q",
+                "fact_kinds": ["http_differential"],
+                "evidence_refs": ["ev-reflect"],
+                "evidence_ref_fact_kinds": {
+                    "ev-reflect": ["http_differential"],
+                },
+                "suggested_claim_classes": ["xss"],
+            },
+        ],
+    )
+
+    rows = canonical_evidence_opportunities(state)
+
+    assert len(rows) == 1
+    assert rows[0]["evidence_ref_fact_kinds"] == {
+        "ev-browser": ["browser_execution"],
+        "ev-reflect": ["http_differential"],
+    }
 
 
 def _state() -> HostTargetLoopState:

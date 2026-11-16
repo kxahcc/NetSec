@@ -1260,8 +1260,11 @@ def run_host_target_session(
                 # Keep the claim open with a retryable, non-accepting verdict;
                 # the proving Agent can attach better evidence or resubmit.
                 verdicts.extend(
-                    _claim_judge_fallback_verdict(claim, issues)
-                    for claim in claim_batch
+                    _recover_independent_claim_judge_rows(
+                        rows,
+                        claim_batch,
+                        issues,
+                    )
                 )
         return {"verdicts": verdicts, "usage": usage_total}
 
@@ -2970,3 +2973,41 @@ def _claim_judge_fallback_verdict(
             + "; ".join(issues[:8])
         ),
     }
+
+
+def _recover_independent_claim_judge_rows(
+    rows: Sequence[Mapping[str, Any]],
+    claims: Sequence[Mapping[str, Any]],
+    issues: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Keep individually valid verdict rows from a malformed batch."""
+
+    recovered: list[dict[str, Any]] = []
+    for claim in claims:
+        obligation_id = str(
+            claim.get("obligation_id") or claim.get("obligation_ref") or ""
+        ).strip()
+        row = next(
+            (
+                dict(candidate)
+                for candidate in rows
+                if str(
+                    candidate.get("obligation_id")
+                    or candidate.get("obligation_ref")
+                    or ""
+                ).strip()
+                == obligation_id
+            ),
+            None,
+        )
+        row_issues = (
+            _judge_contract_issues((row,), (dict(claim),))
+            if row is not None
+            else ()
+        )
+        recovered.append(
+            row
+            if row is not None and not row_issues
+            else _claim_judge_fallback_verdict(claim, issues)
+        )
+    return recovered

@@ -2193,6 +2193,35 @@ def test_claim_judge_contract_supports_a_bounded_two_claim_batch() -> None:
     assert host_target_worker._CLAIM_JUDGE_BATCH_SIZE == 2
 
 
+def test_malformed_batch_preserves_an_independently_valid_verdict() -> None:
+    claims = (
+        {"obligation_id": "obligation:one", "claim_class": "sqli"},
+        {"obligation_id": "obligation:two", "claim_class": "xss"},
+    )
+    rows = [
+        {
+            "obligation_id": "obligation:one",
+            "status": "inconclusive",
+            "reason": "control was not stable",
+        },
+        {
+            "obligation_id": "obligation:two",
+            "status": "accepted",
+            "reason": "accepted without an evidence shape",
+        },
+    ]
+
+    recovered = host_target_worker._recover_independent_claim_judge_rows(
+        rows,
+        claims,
+        ("judge_row_invalid_evidence_shape:obligation:two",),
+    )
+
+    assert recovered[0]["status"] == "inconclusive"
+    assert recovered[1]["status"] == "needs_evidence"
+    assert recovered[1]["missing"] == ["independent_judge_contract_invalid"]
+
+
 def test_target_session_tool_batch_receives_the_newly_recorded_cookie(
     monkeypatch,
     tmp_path,

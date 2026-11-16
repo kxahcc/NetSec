@@ -443,11 +443,20 @@ def audit_events(payload: Any) -> dict[str, Any]:
         if "host target agent turn" in str(row.get("summary") or "").lower()
     ]
     component_usage: dict[str, dict[str, Any]] = {}
+    judge_prefixes: list[str] = []
+    judge_batch_sizes: list[int] = []
     for row in model_calls:
         worker = str(row.get("worker_kind") or "unknown")
         summary = str(row.get("summary") or "").lower()
         if "independent claim judge" in summary:
             worker = "evidence_judge"
+            metadata = _mapping(row.get("metadata"))
+            prefix = str(metadata.get("judge_stable_prefix_sha") or "").strip()
+            if prefix:
+                judge_prefixes.append(prefix)
+            batch_size = int(metadata.get("claim_batch_size") or 0)
+            if batch_size > 0:
+                judge_batch_sizes.append(batch_size)
         usage = _mapping(row.get("usage"))
         component = component_usage.setdefault(
             worker,
@@ -528,6 +537,19 @@ def audit_events(payload: Any) -> dict[str, Any]:
         "model_calls": int(model_usage.get("calls") or 0),
         "cache_hit_rate": model_usage.get("cache_hit_rate"),
         "component_usage": component_usage,
+        "judge_prefix_change_count": (
+            sum(
+                1
+                for previous, current in zip(
+                    judge_prefixes,
+                    judge_prefixes[1:],
+                )
+                if previous != current
+            )
+            if judge_prefixes
+            else None
+        ),
+        "judge_batch_sizes": judge_batch_sizes,
         "tool_usage": tool_usage,
         "prompt_token_median": prompt_tokens[len(prompt_tokens) // 2]
         if prompt_tokens

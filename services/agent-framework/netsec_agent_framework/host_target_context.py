@@ -2759,6 +2759,9 @@ def _compact_evidence_opportunity(
             row.get("suggested_claim_classes")
         )[:3],
         "claim_ready": bool(row.get("claim_ready")),
+        "claim_ready_evidence_refs": _string_values(
+            row.get("claim_ready_evidence_refs")
+        )[:4],
         "missing_proof_evidence": _string_values(
             row.get("missing_proof_evidence")
         )[:8],
@@ -2784,7 +2787,10 @@ def _compact_claim_ready_opportunity(
         "suggested_claim_classes": _string_values(
             row.get("suggested_claim_classes")
         )[:4],
-        "evidence_refs": _string_values(row.get("evidence_refs"))[:4],
+        "evidence_refs": (
+            _string_values(row.get("claim_ready_evidence_refs"))[:4]
+            or _string_values(row.get("evidence_refs"))[:4]
+        ),
         # This list contains only opportunities whose proof plan is already
         # satisfied. The full plan is needed while proving, not when authoring
         # the claim; retain the exact class/effect identity only.

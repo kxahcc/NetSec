@@ -902,6 +902,34 @@ def canonical_evidence_opportunities(state: Any) -> list[dict[str, Any]]:
                 *_strings(row.get("fact_kinds")),
             }
         )
+        existing_ref_kinds = (
+            existing.get("evidence_ref_fact_kinds")
+            if isinstance(existing.get("evidence_ref_fact_kinds"), Mapping)
+            else {}
+        )
+        row_ref_kinds = (
+            row.get("evidence_ref_fact_kinds")
+            if isinstance(row.get("evidence_ref_fact_kinds"), Mapping)
+            else {}
+        )
+        merged_ref_kinds: dict[str, list[str]] = {}
+        for source in (existing_ref_kinds, row_ref_kinds):
+            for reference, kinds in source.items():
+                ref = str(reference or "").strip()
+                if not ref:
+                    continue
+                merged_ref_kinds[ref] = sorted(
+                    {
+                        *merged_ref_kinds.get(ref, ()),
+                        *(
+                            str(kind).strip()
+                            for kind in (kinds if isinstance(kinds, (list, tuple)) else ())
+                            if str(kind).strip()
+                        ),
+                    }
+                )
+        if merged_ref_kinds:
+            existing["evidence_ref_fact_kinds"] = merged_ref_kinds
         existing["observations"] = list(
             dict.fromkeys(
                 (

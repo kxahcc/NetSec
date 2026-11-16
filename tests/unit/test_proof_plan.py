@@ -117,6 +117,26 @@ def test_opportunity_keeps_unready_mechanism_as_actionable_proof_work() -> None:
     assert opportunity["missing_proof_evidence"] == ["browser_execution"]
 
 
+def test_opportunity_readiness_uses_only_the_refs_that_satisfy_the_plan() -> None:
+    opportunity = enrich_opportunity_with_proof_plan(
+        {
+            "opportunity_id": "evidence-opportunity-xss",
+            "suggested_claim_classes": ["xss"],
+            "fact_kinds": ["browser_execution", "http_differential"],
+            "evidence_refs": ["ev-reflect", "ev-browser"],
+            "evidence_ref_fact_kinds": {
+                "ev-reflect": ["http_differential"],
+                "ev-browser": ["browser_execution"],
+            },
+        }
+    )
+
+    plan = opportunity["proof_plans"][0]
+    assert opportunity["claim_ready"] is True
+    assert plan["claim_ready_evidence_refs"] == ["ev-browser"]
+    assert opportunity["claim_ready_evidence_refs"] == ["ev-browser"]
+
+
 def test_unclassified_opportunity_requires_a_model_owned_mechanism() -> None:
     opportunity = enrich_opportunity_with_proof_plan(
         {

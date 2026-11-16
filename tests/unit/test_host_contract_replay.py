@@ -100,6 +100,10 @@ def test_replay_passes_a_consistent_evidence_bound_session() -> None:
                 "payload": {
                     "worker_kind": "host_pentest",
                     "summary": "Independent claim Judge call completed.",
+                    "metadata": {
+                        "claim_batch_size": 2,
+                        "judge_stable_prefix_sha": "prefix-a",
+                    },
                     "usage": {"prompt_tokens": 1000},
                 },
             },
@@ -115,6 +119,7 @@ def test_replay_passes_a_consistent_evidence_bound_session() -> None:
     assert result["host_prompt_token_median"] == 6000
     assert result["component_usage"]["host_pentest"]["calls"] == 2
     assert result["component_usage"]["evidence_judge"]["calls"] == 1
+    assert result["judge_batch_sizes"] == [2]
     assert result["tool_usage"][0]["tool_id"] == "browser_verify"
 
 

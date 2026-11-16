@@ -169,6 +169,41 @@ def test_claim_readiness_requires_the_effect_evidence_not_just_a_differential() 
     assert claim_ready == []
 
 
+def test_claim_preflight_cannot_borrow_an_uncited_evidence_kind() -> None:
+    opportunity = {
+        "opportunity_id": "evidence-opportunity-xss",
+        "target": "http://target.test/xss",
+        "method": "GET",
+        "parameter": "q",
+        "fact_kinds": ["browser_execution", "http_differential"],
+        "evidence_refs": ["ev-reflect", "ev-browser"],
+        "evidence_ref_fact_kinds": {
+            "ev-reflect": ["http_differential"],
+            "ev-browser": ["browser_execution"],
+        },
+        "suggested_claim_classes": ["xss"],
+    }
+    state = _state(obligations={}, evidence_opportunities=[opportunity])
+
+    cited_reflection = _missing_claim_lane_evidence(
+        state,
+        claim_class="xss",
+        target="http://target.test/xss",
+        evidence_refs=["ev-reflect"],
+        claim_goal="prove",
+    )
+    cited_execution = _missing_claim_lane_evidence(
+        state,
+        claim_class="xss",
+        target="http://target.test/xss",
+        evidence_refs=["ev-browser"],
+        claim_goal="prove",
+    )
+
+    assert cited_reflection.startswith("xss_requires_browser_execution_evidence")
+    assert cited_execution == ""
+
+
 def test_explicit_refresh_allows_an_intentional_identical_observation() -> None:
     state = _state(obligations={})
     turn = {

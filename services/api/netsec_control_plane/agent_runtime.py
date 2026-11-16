@@ -780,6 +780,7 @@ def build_agent_runtime_snapshot(
         if task.lease is not None and task.lease.status == "active"
     )
     report_writer_pending_count = _report_writer_pending_count(tasks)
+    report_writer_blocked_count = _report_writer_blocked_count(tasks)
     if active_task_count == 0 and active_lease_count == 0:
         # A recent model call is evidence that work *was* running, not proof
         # that it still is.  Once every task and lease is terminal, the stale
@@ -833,6 +834,7 @@ def build_agent_runtime_snapshot(
             "active_task_count": active_task_count,
             "report_writer_pending_count": report_writer_pending_count,
             "report_pending": report_writer_pending_count > 0,
+            "report_writer_blocked_count": report_writer_blocked_count,
             "session_count": len(sessions),
             "total_session_count": len(all_sessions),
             "support_session_count": sum(
@@ -1646,11 +1648,24 @@ def _report_writer_pending_count(tasks: Iterable[AgentRuntimeTask]) -> int:
         for task in tasks
         if str(task.worker_kind or "") == "report_writer"
         and task.status in {
+            "planned",
             "ready",
             "running",
             "waiting_user",
             "waiting_agent",
+            "deferred",
+            "blocked",
         }
+        and not _task_is_projection_only(task)
+    )
+
+
+def _report_writer_blocked_count(tasks: Iterable[AgentRuntimeTask]) -> int:
+    return sum(
+        1
+        for task in tasks
+        if str(task.worker_kind or "") == "report_writer"
+        and task.status in {"deferred", "blocked"}
         and not _task_is_projection_only(task)
     )
 

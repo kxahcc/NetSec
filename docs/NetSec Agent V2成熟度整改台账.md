@@ -429,6 +429,8 @@ R110 回答了“是否只会做工程”这一问题：主能力路径成立，
      才进入 settlement claim triage。
    - 未满足时保留 `missing_evidence`、`candidate_tools`、`next_action`，例如 XSS
      仅有 `http_differential` 会明确要求 `browser_execution`，不再强迫提交不支持结论。
+   - claim-ready 现在按 evidence_ref 分组判定，不能用一个未引用的 sibling evidence 补足
+     当前 claim 的合同；ready 行同时带出可共同满足合同的 exact refs。
 2. **CoverageDebt 页面级批处理**
    - 同一 endpoint/method/basis 的多 input review debt 合并为一个处置项。
    - 所有 input unit 仍保留在 `metadata.units`，不减少真实覆盖数量。
@@ -477,6 +479,10 @@ Judge 已改为最多 2 条 claim 一个 bounded call：仍低于曾导致输出
 但可把同一 target state 下的稀疏 Judge 调用数近半，并复用相同 stable prefix。
 每次 Judge 模型调用现在记录 `claim_batch_size` 和 `judge_stable_prefix_sha`，
 后续 run 可区分真实 prefix 变化与 provider 缓存过期。
+批量输出若一条合法、一条合同错误，最终恢复会逐条复验：合法 verdict 保留，错误行单独
+降级为 needs_evidence；不能再用一条坏 JSON row 把同批另一条独立结论一起丢掉。
+`report_pending` 同时覆盖 planned/ready/running/waiting/deferred/blocked；
+deferred/blocked 通过 `report_writer_blocked_count` 单独暴露，不再伪装成“无报告任务”。
 
 离线门命令：
 

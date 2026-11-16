@@ -135,6 +135,57 @@ def _capability_card(
     }
 
 
+def _normalize_ref_kinds(value: Any) -> dict[str, list[str]]:
+    rows = value if isinstance(value, Mapping) else {}
+    normalized: dict[str, list[str]] = {}
+    for reference, kinds in rows.items():
+        ref = str(reference or "").strip()
+        if not ref:
+            continue
+        normalized[ref] = list(_strings(kinds))
+    return normalized
+
+
+def _claim_ready_evidence_refs(
+    plan: Mapping[str, Any],
+    ref_kinds: Mapping[str, list[str]],
+) -> list[str]:
+    """Pick refs that jointly satisfy the plan without borrowing uncited facts."""
+
+    if not ref_kinds:
+        return []
+    required = _strings(plan.get("required_evidence_kinds"))
+    one_of = _strings(plan.get("one_of_evidence_kinds"))
+    chosen: list[str] = []
+    for required_kind in required:
+        match = next(
+            (
+                reference
+                for reference, kinds in ref_kinds.items()
+                if _kind_key(required_kind)
+                in {_kind_key(kind) for kind in kinds}
+            ),
+            "",
+        )
+        if not match:
+            return []
+        chosen.append(match)
+    if one_of:
+        wanted = {_kind_key(kind) for kind in one_of}
+        match = next(
+            (
+                reference
+                for reference, kinds in ref_kinds.items()
+                if wanted.intersection({_kind_key(kind) for kind in kinds})
+            ),
+            "",
+        )
+        if not match:
+            return []
+        chosen.append(match)
+    return sorted(dict.fromkeys(chosen))
+
+
 def build_proof_plan(
     *,
     claim_class: Any,
@@ -271,11 +322,28 @@ def build_proof_plan(
 
 def enrich_opportunity_with_proof_plan(
     row: Mapping[str, Any],
+    *,
+    evidence_facts: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Attach plans for all model-visible class suggestions on an opportunity."""
 
     enriched = dict(row)
     observed = _strings(row.get("fact_kinds"))
+    ref_kinds = _normalize_ref_kinds(row.get("evidence_ref_fact_kinds"))
+    row_refs = set(_strings(row.get("evidence_refs")))
+    for fact in evidence_facts:
+        if not isinstance(fact, Mapping):
+            continue
+        kind = str(fact.get("kind") or "").strip()
+        if not kind:
+            continue
+        for reference in _strings(fact.get("evidence_refs")):
+            if reference in row_refs:
+                ref_kinds.setdefault(reference, []).append(kind)
+    ref_kinds = {
+        reference: list(dict.fromkeys(kinds))
+        for reference, kinds in ref_kinds.items()
+    }
     plans = [
         build_proof_plan(
             claim_class=claim_class,
@@ -284,6 +352,19 @@ def enrich_opportunity_with_proof_plan(
         for claim_class in _strings(row.get("suggested_claim_classes"))
         if canonical_class_name(claim_class)
     ]
+    for plan in plans:
+        if ref_kinds:
+            ready_refs = _claim_ready_evidence_refs(plan, ref_kinds)
+            plan["claim_ready_evidence_refs"] = ready_refs
+            plan["claim_ready"] = bool(ready_refs)
+        else:
+            # Legacy states may predate the per-reference fact index. Keep the
+            # conservative union reading only when no index can be reconstructed.
+            plan["claim_ready_evidence_refs"] = (
+                list(_strings(row.get("evidence_refs")))
+                if bool(plan.get("claim_ready"))
+                else []
+            )
     ready_classes = list(
         dict.fromkeys(
             str(plan.get("claim_class") or "")
@@ -302,6 +383,14 @@ def enrich_opportunity_with_proof_plan(
     enriched["claim_ready_classes"] = ready_classes
     enriched["missing_proof_evidence"] = missing
     enriched["claim_ready"] = bool(ready_classes)
+    enriched["claim_ready_evidence_refs"] = list(
+        dict.fromkeys(
+            reference
+            for plan in plans
+            if bool(plan.get("claim_ready"))
+            for reference in _strings(plan.get("claim_ready_evidence_refs"))
+        )
+    )
     if plans and not ready_classes:
         enriched["next_action"] = "continue_proof"
     elif ready_classes:

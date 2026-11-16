@@ -4943,6 +4943,19 @@ def _record_evidence_opportunities(
             and evidence_refs.intersection(_string_values(fact.get("evidence_refs")))
         ]
         fact_kinds = {str(fact.get("kind") or "") for fact in facts}
+        ref_fact_kinds: dict[str, list[str]] = {}
+        for fact in facts:
+            kind = str(fact.get("kind") or "").strip()
+            if not kind:
+                continue
+            for reference in set(_string_values(fact.get("evidence_refs"))).intersection(
+                evidence_refs
+            ):
+                ref_fact_kinds.setdefault(reference, []).append(kind)
+        ref_fact_kinds = {
+            reference: sorted(set(kinds))
+            for reference, kinds in ref_fact_kinds.items()
+        }
         evidence_preview = redact_secrets(
             tool_result_summary(result, limit=1_200)
         )
@@ -5065,12 +5078,31 @@ def _record_evidence_opportunities(
                     )
                 )
             )[:4]
+            prior_ref_fact_kinds = (
+                prior.get("evidence_ref_fact_kinds")
+                if isinstance(prior.get("evidence_ref_fact_kinds"), Mapping)
+                else {}
+            )
+            merged_ref_fact_kinds: dict[str, list[str]] = {}
+            for source in (prior_ref_fact_kinds, ref_fact_kinds):
+                for reference, kinds in source.items():
+                    if not str(reference or "").strip():
+                        continue
+                    merged_ref_fact_kinds[str(reference)] = sorted(
+                        {
+                            *_string_values(
+                                merged_ref_fact_kinds.get(str(reference))
+                            ),
+                            *_string_values(kinds),
+                        }
+                    )
             existing[opportunity_id] = {
                 "opportunity_id": opportunity_id,
                 "target": target,
                 "method": method,
                 "parameter": parameter,
                 "fact_kinds": sorted(fact_kinds),
+                "evidence_ref_fact_kinds": merged_ref_fact_kinds,
                 "evidence_refs": merged_refs[:8],
                 "observations": merged_observations,
                 "evidence_preview": evidence_preview,
@@ -5093,7 +5125,10 @@ def open_evidence_opportunities(
     from .domain_ledger import canonical_evidence_opportunities
 
     rows = [
-        enrich_opportunity_with_proof_plan(row)
+        enrich_opportunity_with_proof_plan(
+            row,
+            evidence_facts=state.evidence_facts,
+        )
         for row in canonical_evidence_opportunities(state)
     ]
     rows.sort(key=_evidence_opportunity_priority)
@@ -5245,11 +5280,29 @@ def _missing_claim_lane_evidence(
         if not (ref_matched or target_matched):
             continue
         matched_target_evidence = True
-        matched_kinds.update(
-            str(kind)
-            for kind in _string_values(opportunity.get("fact_kinds"))
-            if kind in {*required_all, *required_any}
+        ref_fact_kinds = (
+            opportunity.get("evidence_ref_fact_kinds")
+            if isinstance(opportunity.get("evidence_ref_fact_kinds"), Mapping)
+            else {}
         )
+        if ref_matched and ref_fact_kinds:
+            for reference, kinds in ref_fact_kinds.items():
+                reference_aliases = set(_evidence_reference_aliases(reference))
+                if not wanted_ref_aliases.intersection(reference_aliases):
+                    continue
+                matched_kinds.update(
+                    str(kind)
+                    for kind in _string_values(kinds)
+                    if kind in {*required_all, *required_any}
+                )
+        else:
+            # Legacy opportunities predate the per-reference index. Their union
+            # remains usable only when no exact index can be reconstructed.
+            matched_kinds.update(
+                str(kind)
+                for kind in _string_values(opportunity.get("fact_kinds"))
+                if kind in {*required_all, *required_any}
+            )
     if goal == "refute":
         if matched_target_evidence or wanted_refs:
             return ""
