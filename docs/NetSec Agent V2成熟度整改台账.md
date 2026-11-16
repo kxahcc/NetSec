@@ -208,6 +208,46 @@ R107 已覆盖 SQLi、blind SQLi、命令注入、LFI、上传、reflected/store
 
 因此当前结论是：**runtime 主通路已经真正可正常结束，报告/生命周期真值也已收口；但自主覆盖面、上下文效率和工具/知识利用率仍未达到成熟系统标准。不会在这些指标未改善前继续用完整 run 作为主要调试手段。**
 
+## R107 后三项集中收口（未起新 run）
+
+R107 之后只保留三个顶层问题，每项都包含实现合同和验收指标，不能用单点补丁冒充完成：
+
+| 项目 | 设计 | 当前实现 | 离线/单测验收 |
+| --- | --- | --- | --- |
+| 自主覆盖收敛 | 从真实 surface/input/response semantics 推导工作，不构造固定漏洞类别笛卡尔积 | 覆盖调度同时纳入 `input_review`、`endpoint_visit`、`mechanism`；每项 frontier debt 独立跨 checkpoint 计龄，新增债务不再重置旧债务的 starvation clock；第二次持续未处理即进入可修复硬合同 | R107 state 回放中 4 个未审查输入会在第二个 breadth checkpoint 成为 required candidates；相关边界测试通过 |
+| 上下文、缓存与成本 | durable facts 为唯一真相，transcript 只是滚动缓存；动态 claim 不污染 Judge 稳定前缀 | provider `1M` 是能力上限，Host role 显式使用 `900K` 留出输出/安全余量；transcript 保留 320K 工作水位、压缩后回到 25%，避免为了降低 prompt 中位数而把 R107 的 2 次 compaction 放大到约 5 次；不可变 artifact/GET 读取回执跨压缩保留，动态 workboard 回执仍过期；settlement workboard 上限 28K；Judge 拆为稳定 system + target/evidence catalog + claim-specific tail | R107 最后一块 settlement context 从 44,610 字符回放到 26,242 字符；Judge 两个不同 claim 的 system/catalog 前缀字节一致；transcript 水位与 compaction runway 有专项回归 |
+| 工具、Skills、知识库、MCP 使用 | 能力发现必须可执行、可归因，不把“看到”当成“使用” | `tool_search` 零结果区分“Agent 控制动作”和“能力不匹配”并给出下一步；planner knowledge 进入稳定 Host 面板并可被 `source_usage` 精确引用；source shortlist 优先保留已加载及当前机制相关 skill，而不是只截前三条；未使用来源仍要求明确理由 | R107 的 `tool_search("submit_claims")` 路径不再静默放弃；知识/技能归因和 source ranking 均有合同测试 |
+
+本轮截至当前完成：
+
+- Host/context/worker/agent-framework/surface/tool-search、prompt-cache、MCP、tool-surface 与 acceptance 定向聚合回归：`726 passed`。
+- `ruff` 与 `git diff --check` 通过。
+- R108 已完成一次真实 clean run；其真实结果与失败根因见下一节，不能把本轮合同测试等同于最终能力通过。
+
+## R108 clean run 与 coverage repair 根因修复
+
+运行前置：Kali 控制面重启并加载本轮代码、worker idle、active run/lane/lease 均为 0、DVWA reset 成功、上传目录 0 文件。Engagement：`eng_r108_dvwa_20261116`；Host run：`host_asset_url_798054e338c75cb22395_handoff_86fe6363086c6394`。
+
+R108 在 Host turn 39 以 `contract_repair_exhausted / coverage_contract_repair_exhausted` 失败，而不是 network、model provider 或 lease 故障。失败前读数：
+
+- 5 条 accepted（外置 oracle：5 unique confirmed，evidence-bound ratio 100%，surface 误分类 0）
+- 39 Host turns、43 Host model calls、66 tool calls
+- Host cache 83.01%；整体 cache 83.94%
+- prompt token median 58,185；0 次 transcript compaction
+- Cost 约 `$0.119652`（Host state；报告聚合约 `$0.131007`）
+- core recall 66.7%（command injection、SQLi、LFI、upload 命中），extended recall 0%
+- scorecard `FAIL / 0.6413`
+
+直接根因：`coverage_lane_starvation_ignored` 在多个 checkpoint 重复出现并累计 12 次；同一 breadth gate 连续 miss 后，通用 contract-repair 上限把仍有 open proof obligations 的 Host session 直接判成失败。模型并没有停止工作，之前已经持续产生 SQLi、命令注入、LFI、上传和目录泄露等有效证据；把覆盖 bookkeeping 的未服从升级成整个 run 的致命错误，是错误的故障域边界。
+
+已修：
+
+- 当前强制 breadth 候选以 `required_coverage_actions` 直接进入当前工作板，包含 exact endpoint/method/parameter/kind/basis/evidence shape。
+- 同一 breadth gate 允许一次纠正；第二次仍 miss 就进入 bounded cooldown，而不是继续消耗普通 contract-repair 名额。
+- cooldown 只暂停“强制 breadth gate”，不删除 canonical coverage debt，也不暂停其他 open proof obligations；冷却后同一 debt 会重新升级。
+- 冷却按 8/16/24 turn 有界退避，避免反复用 3-4 个模型回合撞同一 bookkeeping 门。
+- 用 R108 真实失败 state 回放新逻辑：原失败分支现在保持 `terminal_status=""`、记录 6 个 deferred candidates、进入 8-turn cooldown，不再终结整个 Host run。
+
 ## 跨 run 回归对照
 
 | Run | Findings | Turns | Tool calls | Contract failures | Debt | Cache | Cost |

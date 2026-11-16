@@ -146,6 +146,7 @@ _MAX_LOADED_SKILL_GUIDANCE_CHARS = 1_800
 _MAX_SOURCE_USAGE_ROWS = 64
 _MAX_CONTEXT_METRICS = 192
 _MAX_MODEL_CONTRACT_REPAIRS = 3
+_COVERAGE_BREADTH_MAX_REPAIR_ATTEMPTS = 2
 _MAX_REPAIR_CYCLES_WITHOUT_LEDGER_PROGRESS = 3
 _COVERAGE_CONTRACT_REPAIR_MARKERS = (
     "execute_tools requires at least one tool call",
@@ -176,6 +177,8 @@ MODEL_VISIBLE_BUDGET_KEYS = (
     "claim_repair_deferred_obligation_ids",
     "claim_lane_cooldown_until_turn",
     "claim_lane_deferred_reason",
+    "coverage_lane_cooldown_until_turn",
+    "coverage_lane_defer_count",
     "settlement_mode",
     "max_settlement_turns",
     "proof_budget_handoff_done",
@@ -276,9 +279,18 @@ _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
 _MAX_PROOF_TAIL_SEGMENTS = 3
-_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 2_000
+_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 600
+_HOST_TRANSCRIPT_COMPACT_TO_RATIO = 0.25
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
+_COVERAGE_CANDIDATE_KIND_PRIORITY = {
+    "input_review": 0,
+    "endpoint_visit": 1,
+    "mechanism": 2,
+}
+_PLACEHOLDER_ROUTE_TOKEN_RE = re.compile(
+    r"^[A-Z0-9_]*?(?:MARKER|PLACEHOLDER|SENTINEL|REPLACEME)[A-Z0-9_]*$"
+)
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
 )
@@ -855,9 +867,10 @@ class HostTargetLoopRunner:
         state, _compaction = compact_host_target_transcript(
             state,
             # The durable workboard is the source of truth; the generic chat
-            # transcript is only a cache. Keep it near a 10% working set so
-            # compaction does not repeatedly rewrite a large cached suffix.
-            compact_to_ratio=0.25,
+            # transcript is only a cache. Compact infrequently and leave enough
+            # runway after a rewrite; raising this ratio brings the next
+            # cache-destructive compaction sooner without reducing total input.
+            compact_to_ratio=_HOST_TRANSCRIPT_COMPACT_TO_RATIO,
         )
         state = state.model_copy(deep=True)
         _append_exploration_switch_checkpoint(state)
@@ -1323,8 +1336,13 @@ class HostTargetLoopRunner:
             and repair_cycles_without_progress
             >= _MAX_REPAIR_CYCLES_WITHOUT_LEDGER_PROGRESS
         )
+        coverage_breadth_repair_exhausted = (
+            signature == "coverage_lane_starvation_ignored"
+            and consecutive >= _COVERAGE_BREADTH_MAX_REPAIR_ATTEMPTS
+        )
         if (
             consecutive > _MAX_MODEL_CONTRACT_REPAIRS
+            or coverage_breadth_repair_exhausted
             or repair_loop_exhausted
         ):
             if claim_repair_ids:
@@ -1381,6 +1399,76 @@ class HostTargetLoopRunner:
                         "kind": "claim_repair_deferred",
                         "obligation_ids": list(claim_repair_ids),
                         "reason": "proof lane unavailable; preserve session breadth",
+                        "turn_index": update.turn_index,
+                    }
+                )
+                self._remember(update)
+                self._save_checkpoint(update, AGENT_TURN)
+                return update
+            open_proof_obligation_ids = [
+                obligation_id
+                for obligation_id in open_obligation_ids(update)
+                if obligation_id != "obligation:objective:target_review"
+            ]
+            if (
+                signature == "coverage_lane_starvation_ignored"
+                and open_proof_obligation_ids
+                and not bool(update.budget.get("settlement_mode"))
+            ):
+                # Breadth bookkeeping is a scheduler contract, not a reason to
+                # destroy a session that is actively producing proof. Defer the
+                # exact required candidates for a bounded cooldown; canonical
+                # coverage debt remains and the next checkpoint re-escalates it.
+                deferred_candidates = [
+                    dict(row)
+                    for row in update.budget.get("coverage_lane_required_candidates") or ()
+                    if isinstance(row, Mapping)
+                ]
+                defer_count = _non_negative_int(
+                    update.budget.get("coverage_lane_defer_count")
+                ) + 1
+                cooldown_turns = min(24, 8 * defer_count)
+                update.budget["coverage_lane_defer_count"] = defer_count
+                update.budget["coverage_lane_cooldown_until_turn"] = (
+                    update.turn_index + cooldown_turns
+                )
+                update.budget["coverage_lane_deferred_candidates"] = deferred_candidates
+                update.budget.pop("coverage_lane_required_candidates", None)
+                update.budget.pop("coverage_lane_required_signature", None)
+                update.budget.pop("consecutive_model_contract_failures", None)
+                update.budget.pop("model_contract_failure_signature", None)
+                update.pending_tool_calls = []
+                update.pending_gate = {}
+                update.turn_index += 1
+                update.loop_condition = ""
+                update.transcript.append(
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {
+                                "kind": "coverage_breadth_deferred",
+                                "candidates": deferred_candidates,
+                                "cooldown_until_turn": update.turn_index
+                                + cooldown_turns,
+                                "open_proof_obligation_ids": open_proof_obligation_ids,
+                                "instruction": (
+                                    "The breadth gate was not followed after repeated "
+                                    "corrections. Continue the live proof obligations. "
+                                    "The exact coverage debt remains canonical and will be "
+                                    "required again after the cooldown; it is not complete."
+                                ),
+                            },
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        ),
+                    }
+                )
+                update.memory.append(
+                    {
+                        "kind": "coverage_breadth_deferred",
+                        "reason": "preserve active proof after repeated breadth misses",
+                        "candidate_count": len(deferred_candidates),
+                        "cooldown_turns": cooldown_turns,
                         "turn_index": update.turn_index,
                     }
                 )
@@ -2744,7 +2832,7 @@ def host_read_receipt_for(
     if not isinstance(ledger, Mapping):
         return None
     if (
-        normalized_tool != "curl_http_probe"
+        not _read_receipt_is_immutable(normalized_tool, arguments)
         and _non_negative_int(ledger.get("epoch")) != _read_receipt_epoch(state)
     ):
         return None
@@ -2771,6 +2859,31 @@ def _read_receipt_eligible(tool_id: str, arguments: Any) -> bool:
     return str(args.get("method") or "GET").strip().upper() in {"GET", "HEAD"}
 
 
+def _read_receipt_is_immutable(tool_id: str, arguments: Any) -> bool:
+    """Whether an exact read remains useful after transcript compaction."""
+
+    if tool_id == "curl_http_probe":
+        return True
+    if tool_id != "resource_read":
+        return False
+    args = arguments if isinstance(arguments, Mapping) else {}
+    uri = str(args.get("uri") or args.get("resource_uri") or "").strip().lower()
+    if not uri:
+        return False
+    # Use an allowlist, not a blacklist: resource_reader also exposes dynamic
+    # task contexts, MCP resources and live inventories whose URI names are not
+    # enumerable here. Only exact stored observations may survive compaction.
+    return uri.lstrip("/").startswith(
+        (
+            "artifacts/",
+            "netsec://artifacts/",
+            "netsec://evidence/",
+            "netsec://tool-result-envelope/",
+            "netsec://event/",
+        )
+    )
+
+
 def _record_read_receipts(
     state: HostTargetLoopState,
     results: Iterable[Mapping[str, Any]],
@@ -2784,15 +2897,18 @@ def _record_read_receipts(
         if _non_negative_int(previous.get("epoch")) == epoch:
             items = dict(previous["items"])
         else:
-            # Exact curl GET/HEAD receipts remain valid across transcript
-            # compaction: they contain a bounded summary and evidence handles,
-            # not a copy of the compacted body. Artifact/resource reads still
-            # expire so a model that needs bytes rehydrates them explicitly.
+            # Exact curl GET/HEAD and immutable artifact-read receipts remain
+            # valid across transcript compaction: they contain a bounded summary
+            # and evidence handles, not a copy of the compacted body. Dynamic
+            # workboard reads still expire so a changed state is never replayed.
             items = {
                 str(key): value
                 for key, value in previous["items"].items()
                 if isinstance(value, Mapping)
-                and str(value.get("tool_id") or "") == "curl_http_probe"
+                and _read_receipt_is_immutable(
+                    str(value.get("tool_id") or ""),
+                    value.get("request_arguments"),
+                )
             }
     for result in results:
         tool_id = str(result.get("tool_id") or "").strip()
@@ -8049,6 +8165,23 @@ def _origin_key(value: Any) -> tuple[str, str, int] | None:
     )
 
 
+def _is_placeholder_endpoint(value: Any) -> bool:
+    """Whether a route is an unresolved all-caps rendering token, not surface."""
+
+    endpoint = _canonical_endpoint(value)
+    if not endpoint:
+        return False
+    try:
+        path = urlparse(endpoint).path
+    except ValueError:
+        return False
+    return any(
+        bool(_PLACEHOLDER_ROUTE_TOKEN_RE.fullmatch(segment.strip("{}")))
+        for segment in path.split("/")
+        if segment
+    )
+
+
 def _normalize_input_location(value: Any) -> str:
     location = str(value or "").strip().lower().replace("-", "_")
     return {
@@ -8192,14 +8325,20 @@ def _merge_discovered_endpoints(
     merged = {
         _canonical_endpoint(row.get("endpoint")): dict(row)
         for row in state.discovered_endpoints
-        if isinstance(row, Mapping) and _canonical_endpoint(row.get("endpoint"))
+        if isinstance(row, Mapping)
+        and _canonical_endpoint(row.get("endpoint"))
+        and not _is_placeholder_endpoint(row.get("endpoint"))
     }
     added = 0
     for raw in rows:
         if not isinstance(raw, Mapping):
             continue
         endpoint = _canonical_endpoint(raw.get("endpoint") or raw.get("url"))
-        if not endpoint or (target and _origin_key(endpoint) != _origin_key(target)):
+        if (
+            not endpoint
+            or _is_placeholder_endpoint(endpoint)
+            or (target and _origin_key(endpoint) != _origin_key(target))
+        ):
             continue
         if endpoint not in merged:
             added += 1
@@ -8715,14 +8854,35 @@ def _append_exploration_switch_checkpoint(state: HostTargetLoopState) -> None:
     )
 
 
+def _coverage_candidate_key(candidate: Mapping[str, Any]) -> str:
+    unit = (
+        candidate.get("unit")
+        if isinstance(candidate.get("unit"), Mapping)
+        else {}
+    )
+    return "|".join(
+        (
+            str(candidate.get("kind") or "mechanism").strip().lower(),
+            canonical_class_name(candidate.get("class")),
+            _canonical_endpoint(
+                unit.get("endpoint") or candidate.get("endpoint")
+            ).casefold(),
+            str(unit.get("method") or candidate.get("method") or "GET").strip().upper(),
+            str(unit.get("location") or "").strip().lower(),
+            subject_key(unit.get("name") or candidate.get("name")),
+        )
+    )
+
+
 def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
-    """Surface observed mechanisms that still have no model-owned proof work.
+    """Interleave aged surface, input and mechanism debt with proof work.
 
     R80 mapped HTML sinks, multipart uploads and password-change forms but
     spent its proof budget on already-open lanes, leaving those observed
-    mechanisms as settlement debt.  This checkpoint is derived only from live
-    surface semantics.  It does not enumerate a theoretical class matrix; it
-    prevents an observed lane from being starved when another lane is active.
+    mechanisms as settlement debt. This checkpoint is derived only from live
+    surface semantics. Per-candidate age survives changes to the rest of the
+    frontier, so adding a new debt cannot reset an old one's starvation clock.
+    It never enumerates a theoretical class matrix.
     """
 
     if bool(state.budget.get("settlement_mode")) or state.turn_index < 4:
@@ -8730,9 +8890,34 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     bucket = state.turn_index // _COVERAGE_LANE_CHECKPOINT_INTERVAL
     if _non_negative_int(state.budget.get("coverage_lane_checkpoint_bucket")) == bucket:
         return
-    candidates: list[dict[str, Any]] = []
+    if _non_negative_int(
+        state.budget.get("coverage_lane_cooldown_until_turn")
+    ) > state.turn_index:
+        # A repeated coverage-contract miss enters a bounded cooldown instead
+        # of killing unrelated proof work. The debt remains canonical and the
+        # next checkpoint after the cooldown re-escalates it.
+        state.budget["coverage_lane_checkpoint_bucket"] = bucket
+        return
+    candidates_by_key: dict[str, dict[str, Any]] = {}
+
+    # All three debt projections must agree on one canonical reducer. Building
+    # the domain ledger three times in the same checkpoint also repeated the
+    # same normalization work on a dense target state.
+    from .domain_ledger import build_canonical_domain_ledger
+
+    canonical_state = state.model_copy(deep=True)
+    _normalize_model_coverage_requirements(canonical_state)
+    domain_ledger = build_canonical_domain_ledger(canonical_state)
+
+    def add_candidate(candidate: dict[str, Any]) -> None:
+        key = _coverage_candidate_key(candidate)
+        candidates_by_key.setdefault(key, candidate)
+
     seen_units: set[tuple[str, str, str, str, str]] = set()
-    for row in unresolved_coverage_requirements(state):
+    for row in unresolved_coverage_requirements(
+        canonical_state,
+        ledger=domain_ledger,
+    ):
         if not isinstance(row, Mapping):
             continue
         class_name = canonical_class_name(row.get("class"))
@@ -8749,8 +8934,9 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
         if not any(str(unit.get(key) or "").strip() for key in ("endpoint", "name")):
             continue
         seen_units.add(identity)
-        candidates.append(
+        add_candidate(
             {
+                "kind": "mechanism",
                 "class": class_name,
                 "unit": dict(unit),
                 "basis": row.get("basis") or "",
@@ -8762,63 +8948,134 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
                 ),
             }
         )
-        if len(candidates) >= 6:
-            break
-    if not candidates:
+    # Breadth debt that has no model-authored class is still executable.
+    # Surface review and endpoint observation are generic capability work, not
+    # vulnerability categories, so scheduling them cannot create a class matrix.
+    for row in unreviewed_applicability_units(
+        canonical_state,
+        limit=None,
+        ledger=domain_ledger,
+    ):
+        if not isinstance(row, Mapping):
+            continue
+        add_candidate(
+            {
+                "kind": "input_review",
+                "unit": dict(row),
+                "basis": "unreviewed_input",
+            }
+        )
+    for row in unvisited_surface_endpoints(
+        canonical_state,
+        limit=None,
+        ledger=domain_ledger,
+    ):
+        if not isinstance(row, Mapping):
+            continue
+        add_candidate(
+            {
+                "kind": "endpoint_visit",
+                "unit": dict(row),
+                "basis": "unvisited_endpoint",
+            }
+        )
+    if not candidates_by_key:
+        state.budget["coverage_lane_candidate_ages"] = {}
+        state.budget["coverage_lane_starvation_count"] = 0
+        state.budget.pop("coverage_lane_required_candidates", None)
+        state.budget.pop("coverage_lane_required_signature", None)
+        state.budget.pop("coverage_lane_deferred_candidates", None)
+        state.budget.pop("coverage_lane_cooldown_until_turn", None)
+        state.budget.pop("coverage_lane_defer_count", None)
         return
+    previous_ages = state.budget.get("coverage_lane_candidate_ages")
+    previous_ages = previous_ages if isinstance(previous_ages, Mapping) else {}
+    ages = {
+        key: _non_negative_int(previous_ages.get(key)) + 1
+        for key in candidates_by_key
+    }
+    state.budget["coverage_lane_candidate_ages"] = ages
+    candidates = list(candidates_by_key.values())
+    candidates.sort(
+        key=lambda row: (
+            -ages.get(_coverage_candidate_key(row), 0),
+            _COVERAGE_CANDIDATE_KIND_PRIORITY.get(
+                str(row.get("kind") or "mechanism").lower(), 99
+            ),
+            str(row.get("class") or ""),
+            str(
+                (row.get("unit") or {}).get("endpoint")
+                if isinstance(row.get("unit"), Mapping)
+                else row.get("endpoint") or ""
+            ),
+        )
+    )
+    candidates = candidates[:12]
     signature = hashlib.sha256(
         json.dumps(candidates, ensure_ascii=False, sort_keys=True, default=str).encode(
             "utf-8"
         )
     ).hexdigest()
-    if str(state.budget.get("coverage_lane_checkpoint_signature") or "") == signature:
-        state.budget["coverage_lane_checkpoint_bucket"] = bucket
-        starved = _non_negative_int(
-            state.budget.get("coverage_lane_starvation_count")
-        ) + 1
-        state.budget["coverage_lane_starvation_count"] = starved
-        if starved >= 1 and not state.budget.get("coverage_lane_required_candidates"):
-            state.budget["coverage_lane_required_candidates"] = candidates
-            state.budget["coverage_lane_required_signature"] = signature
-            state.transcript.append(
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {
-                            "kind": "coverage_lane_starvation_escalation",
-                            "candidates": candidates,
-                            "instruction": (
-                                "These live mechanisms repeated across breadth checkpoints "
-                                "without model-owned work. The next decision must open one "
-                                "of them as a precise hypothesis, probe one listed surface, "
-                                "record a grounded disposition, or submit a non-empty "
-                                "evidence-ready claim. Continuing unrelated work is invalid."
-                            ),
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                }
-            )
-        return
+    starved_candidates = [
+        row
+        for row in candidates
+        if ages.get(_coverage_candidate_key(row), 0) >= 2
+    ]
+    existing_required = [
+        dict(row)
+        for row in state.budget.get("coverage_lane_required_candidates") or ()
+        if isinstance(row, Mapping)
+        and _coverage_candidate_key(row) in candidates_by_key
+    ]
+    if existing_required:
+        state.budget["coverage_lane_required_candidates"] = existing_required
+    else:
+        state.budget.pop("coverage_lane_required_candidates", None)
+        state.budget.pop("coverage_lane_required_signature", None)
     state.budget["coverage_lane_checkpoint_bucket"] = bucket
+    if starved_candidates and not state.budget.get("coverage_lane_required_candidates"):
+        state.budget["coverage_lane_required_candidates"] = starved_candidates[:6]
+        state.budget["coverage_lane_required_signature"] = signature
+        state.budget["coverage_lane_starvation_count"] = max(
+            (_non_negative_int(ages.get(key)) for key in ages), default=0
+        )
+        state.transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "coverage_lane_starvation_escalation",
+                        "candidates": starved_candidates[:6],
+                        "instruction": (
+                            "These live surface or mechanism debts remained across "
+                            "breadth checkpoints and have no model-owned work. The next "
+                            "decision must address one listed unit with a target-bound "
+                            "observation, applicability/surface review, precise hypothesis, "
+                            "or matching evidence-ready claim. Unrelated continuation is invalid."
+                        ),
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        )
+        return
+    if str(state.budget.get("coverage_lane_checkpoint_signature") or "") == signature:
+        return
     state.budget["coverage_lane_checkpoint_signature"] = signature
-    state.budget["coverage_lane_starvation_count"] = 0
-    state.budget.pop("coverage_lane_required_candidates", None)
-    state.budget.pop("coverage_lane_required_signature", None)
     state.transcript.append(
         {
             "role": "user",
             "content": json.dumps(
                 {
                     "kind": "coverage_lane_checkpoint",
-                    "unopened_observed_mechanisms": candidates,
+                    "breadth_candidates": candidates,
                     "instruction": (
-                        "These mechanisms were derived from live target surfaces but "
-                        "have no model-owned obligation yet. Before spending the entire "
-                        "session on existing lanes, choose relevant units from this list "
-                        "and open precise hypotheses with the listed proof-lane contract. "
-                        "Do not add classes that were not observed on the target."
+                        "These executable debts are derived only from live target surfaces. "
+                        "Interleave breadth with proof: review an unowned input, visit an "
+                        "observed endpoint, or open one relevant mechanism before spending "
+                        "the whole session on an existing lane. The model still chooses which "
+                        "source semantics and effects to test; this is not a class checklist."
                     ),
                 },
                 ensure_ascii=False,
@@ -8828,11 +9085,11 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     )
 
 
-def _turn_addresses_coverage_lane(
+def _coverage_lane_progress_keys(
     state: HostTargetLoopState,
     turn: Mapping[str, Any],
-) -> bool:
-    """Whether a decision moves one repeated observed mechanism forward."""
+) -> set[str]:
+    """Return only the aged frontier items advanced by this decision."""
 
     candidates = [
         dict(row)
@@ -8840,16 +9097,17 @@ def _turn_addresses_coverage_lane(
         if isinstance(row, Mapping)
     ]
     if not candidates:
-        return True
-    if list(turn.get("claim_submissions") or ()):
-        return True
-
+        return set()
     endpoints: set[str] = set()
+    reviewed_units: set[tuple[str, str, str, str]] = set()
     for row in turn.get("applicability_records") or ():
         if isinstance(row, Mapping):
             endpoint = _canonical_endpoint(row.get("endpoint") or row.get("target"))
             if endpoint:
                 endpoints.add(endpoint)
+            key = _input_unit_key(row)
+            if all(key):
+                reviewed_units.add(key)
     for row in turn.get("surface_review_records") or ():
         if isinstance(row, Mapping):
             endpoint = _canonical_endpoint(row.get("endpoint") or row.get("target"))
@@ -8862,12 +9120,58 @@ def _turn_addresses_coverage_lane(
         for row in turn.get("hypothesis_updates") or ()
         if isinstance(row, Mapping)
     ]
+    claim_endpoints: set[str] = set()
+    claim_classes: set[str] = set()
+    for claim in turn.get("claim_submissions") or ():
+        if not isinstance(claim, Mapping):
+            continue
+        obligation_id = str(
+            claim.get("obligation_id") or claim.get("obligation_ref") or ""
+        ).strip()
+        obligation = state.obligations.get(obligation_id)
+        obligation = obligation if isinstance(obligation, Mapping) else {}
+        endpoint = _canonical_endpoint(
+            claim.get("target")
+            or claim.get("endpoint")
+            or obligation.get("target")
+        )
+        if endpoint:
+            claim_endpoints.add(endpoint)
+        claim_class = canonical_class_name(
+            claim.get("claim_class")
+            or claim.get("class")
+            or obligation.get("claim_class")
+            or obligation.get("class")
+        )
+        if claim_class:
+            claim_classes.add(claim_class)
+    addressed: set[str] = set()
+    explicit_surface_progressed = False
     for candidate in candidates:
         unit = candidate.get("unit") if isinstance(candidate.get("unit"), Mapping) else {}
         endpoint = _canonical_endpoint(unit.get("endpoint"))
         candidate_class = canonical_class_name(candidate.get("class"))
-        if endpoint and endpoint in endpoints:
-            return True
+        candidate_kind = str(candidate.get("kind") or "mechanism").strip().lower()
+        unit_key = _input_unit_key(unit)
+        if candidate_kind == "input_review" and all(unit_key):
+            if endpoint and endpoint in endpoints and unit_key in reviewed_units:
+                addressed.add(_coverage_candidate_key(candidate))
+            for hypothesis in hypotheses:
+                hypothesis_target = _canonical_endpoint(
+                    hypothesis.get("target") or hypothesis.get("endpoint")
+                )
+                if hypothesis_target == endpoint:
+                    addressed.add(_coverage_candidate_key(candidate))
+            continue
+        if (
+            endpoint
+            and endpoint in endpoints
+            and (candidate_kind == "endpoint_visit" or not explicit_surface_progressed)
+        ):
+            # One target-bound request advances one aged surface/proof frontier.
+            # It does not clear every unrelated mechanism on the same endpoint.
+            addressed.add(_coverage_candidate_key(candidate))
+            explicit_surface_progressed = True
         for hypothesis in hypotheses:
             hypothesis_class = canonical_class_name(
                 hypothesis.get("claim_class") or hypothesis.get("class")
@@ -8881,8 +9185,25 @@ def _turn_addresses_coverage_lane(
                 and endpoint
                 and hypothesis_target == endpoint
             ):
-                return True
-    return False
+                addressed.add(_coverage_candidate_key(candidate))
+        if (
+            candidate_class
+            and candidate_class in claim_classes
+            and endpoint in claim_endpoints
+        ):
+            addressed.add(_coverage_candidate_key(candidate))
+    return addressed
+
+
+def _turn_addresses_coverage_lane(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> bool:
+    """Whether a decision moves at least one required frontier item forward."""
+
+    if not state.budget.get("coverage_lane_required_candidates"):
+        return True
+    return bool(_coverage_lane_progress_keys(state, turn))
 
 
 def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
@@ -10525,6 +10846,7 @@ def unvisited_surface_endpoints(
         if (
             not endpoint
             or endpoint in seen
+            or _is_placeholder_endpoint(endpoint)
             or (endpoint.casefold(), method) not in wanted
         ):
             continue
@@ -10858,14 +11180,24 @@ def validate_agent_decision_turn(
         update.budget.get("coverage_lane_required_candidates")
         and not settlement_mode
     ):
-        addressed = _turn_addresses_coverage_lane(update, turn)
-        if not addressed and not no_tool_repair and not bool(
+        progressed_keys = _coverage_lane_progress_keys(update, turn)
+        if not progressed_keys and not no_tool_repair and not bool(
             update.budget.get("claim_repair_active")
         ):
             raise ValueError("coverage_lane_starvation_ignored")
-        if addressed:
+        if progressed_keys:
             update.budget.pop("coverage_lane_required_candidates", None)
             update.budget.pop("coverage_lane_required_signature", None)
+            update.budget.pop("coverage_lane_deferred_candidates", None)
+            update.budget.pop("coverage_lane_cooldown_until_turn", None)
+            update.budget.pop("coverage_lane_defer_count", None)
+            update.budget["coverage_lane_candidate_ages"] = {
+                str(key): value
+                for key, value in dict(
+                    update.budget.get("coverage_lane_candidate_ages") or {}
+                ).items()
+                if str(key) not in progressed_keys
+            }
             update.budget["coverage_lane_starvation_count"] = 0
     if (
         decision == "request_gate"
@@ -11292,6 +11624,17 @@ def validate_agent_decision_turn(
         unknown = unknown_sources
         known_sources = [item for item in sources if item in _SOURCE_KINDS]
         observed_sources = set(update.source_tools_used)
+        # Context-planner material is observed provenance even when the model
+        # did not need a second search call. It remains distinguishable from a
+        # real search in capability_attribution.
+        if target_state.get("knowledge_hints"):
+            observed_sources.add("knowledge")
+        if any(
+            isinstance(row, Mapping)
+            and str(row.get("loaded_by") or "").strip().lower() == "context_planner"
+            for row in update.loaded_skills.values()
+        ):
+            observed_sources.add("skill")
         unobserved = [
             item for item in known_sources if item not in observed_sources
         ]
@@ -12701,7 +13044,7 @@ def validate_agent_decision_turn(
     transcript_turn = {
         "decision": decision,
         "phase_label": public_turn.get("phase_label"),
-        "reason": _bounded_text(public_turn.get("reason") or "", limit=600),
+        "reason": _bounded_text(public_turn.get("reason") or "", limit=320),
         "tool_call_count": len(update.pending_tool_calls),
         "hypothesis_update_count": len(hypothesis_updates),
         "claim_count": len(update.claim_submissions),

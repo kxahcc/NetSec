@@ -282,6 +282,54 @@ def _rank_tool_search_candidates(
     return [item for *_ranking, item in ranked[: max(1, min(30, limit))]]
 
 
+_TOOL_SEARCH_CONTROL_ACTIONS = frozenset(
+    {
+        "execute_tools",
+        "request_gate",
+        "record_state",
+        "submit_claims",
+        "verify_claims",
+        "finish",
+    }
+)
+
+
+def _tool_search_empty_result_guidance(query: str) -> dict[str, Any]:
+    """Explain a zero-result search without prescribing a vulnerability class."""
+
+    normalized = re.sub(r"[^a-z0-9]+", "_", str(query or "").lower()).strip("_")
+    compact = normalized.replace("_", "")
+    control_action = next(
+        (
+            action
+            for action in _TOOL_SEARCH_CONTROL_ACTIONS
+            if compact == action.replace("_", "")
+        ),
+        "",
+    )
+    if control_action:
+        return {
+            "kind": "agent_control_action",
+            "matched_action": control_action,
+            "instruction": (
+                "This is an Agent decision/control action, not a tool capability. "
+                "Use the decision field for it. To discover an executable tool, search "
+                "once by the observed mechanism, effect, transport, or required evidence "
+                "shape instead of the control action name."
+            ),
+        }
+    return {
+        "kind": "no_capability_match",
+        "instruction": (
+            "No registered capability matched this query. Check the existing "
+            "capability_shortlist/frontier_capabilities, retry once with a narrower "
+            "mechanism/effect/evidence-shape query only when it would change the "
+            "choice, or state the concrete capability mismatch and continue with an "
+            "available tool. Do not silently abandon the search."
+        ),
+    }
+
+
 class _Stage1PrioritisationToolMixin:
     """The mapping agent records its own priority (C.46).
 
@@ -1401,22 +1449,41 @@ class _ToolInspectionMixin:
                 "external_mcp_server_count": len(catalog.get("external_mcp_servers") or []),
                 "catalog_warnings": catalog.get("warnings") or [],
             }
+            if not results:
+                payload["empty_result_guidance"] = _tool_search_empty_result_guidance(
+                    query
+                )
             matched_ids = [
                 str(item.get("tool_id") or "").strip()
                 for item in results
                 if str(item.get("tool_id") or "").strip()
             ]
-            summary = _localized(
-                self.envelope,
-                (
-                    f"Tool Runtime 权威目录检索返回 {len(results)} 项能力结果："
-                    f"{', '.join(matched_ids[:8])}。"
-                ),
-                (
-                    f"Authoritative Tool Runtime search returned {len(results)} "
-                    f"capability result(s): {', '.join(matched_ids[:8])}."
-                ),
-            )
+            if results:
+                summary = _localized(
+                    self.envelope,
+                    (
+                        f"Tool Runtime 权威目录检索返回 {len(results)} 项能力结果："
+                        f"{', '.join(matched_ids[:8])}。"
+                    ),
+                    (
+                        f"Authoritative Tool Runtime search returned {len(results)} "
+                        f"capability result(s): {', '.join(matched_ids[:8])}."
+                    ),
+                )
+            else:
+                guidance = payload["empty_result_guidance"]
+                if guidance["kind"] == "agent_control_action":
+                    summary = _localized(
+                        self.envelope,
+                        "检索词是 Agent 控制动作，不是工具能力；请在 decision 字段中执行，或按观测到的机制/效果重新检索。",
+                        "The query names an Agent control action, not a tool capability; use the decision field or search by observed mechanism/effect.",
+                    )
+                else:
+                    summary = _localized(
+                        self.envelope,
+                        "没有匹配的工具能力；请检查已有能力清单，按机制/效果/证据形态缩小检索，或明确记录能力缺口后继续。",
+                        "No registered capability matched; inspect the existing capability shortlist, narrow by mechanism/effect/evidence shape, or state the concrete capability gap and continue.",
+                    )
         return self._synthetic_result(
             tool_id=tool_id,
             status=status,

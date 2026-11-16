@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
     _rank_tool_search_candidates,
+    _tool_search_empty_result_guidance,
 )
 
 
@@ -103,3 +104,20 @@ def test_upload_query_prefers_execution_proof_and_keeps_browser_as_a_secondary_c
     assert ids[0] == "webshell_probe"
     assert "browser_verify" in ids
     assert "knowledge_verify_citation" not in ids
+
+
+def test_control_action_zero_result_returns_actionable_guidance() -> None:
+    guidance = _tool_search_empty_result_guidance("submit claims")
+
+    assert guidance["kind"] == "agent_control_action"
+    assert guidance["matched_action"] == "submit_claims"
+    assert "decision field" in guidance["instruction"]
+
+
+def test_generic_zero_result_does_not_silently_abandon_capability_search() -> None:
+    guidance = _tool_search_empty_result_guidance(
+        "browser observable window mutation"
+    )
+
+    assert guidance["kind"] == "no_capability_match"
+    assert "Do not silently abandon" in guidance["instruction"]

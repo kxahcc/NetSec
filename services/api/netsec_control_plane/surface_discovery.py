@@ -88,6 +88,9 @@ _UNSAFE_ROUTE_MARKERS = (
     "${",
 )
 _ABSOLUTE_HTTP_RE = re.compile(r"^https?://", re.IGNORECASE)
+_PLACEHOLDER_ROUTE_TOKEN_RE = re.compile(
+    r"^[A-Z0-9_]*?(?:MARKER|PLACEHOLDER|SENTINEL|REPLACEME)[A-Z0-9_]*$"
+)
 _SUCCESS_STATUSES = frozenset({"success", "succeeded", "completed", "ok"})
 _NON_INPUT_CONTROL_TYPES = frozenset({"submit", "button", "image", "reset"})
 _SESSION_END_PATH_NAMES = frozenset({"logout", "signout", "logoff", "sign-out", "log-out"})
@@ -195,6 +198,20 @@ def _ends_session(value: str) -> bool:
     except ValueError:
         return True
     return name in _SESSION_END_PATH_NAMES
+
+
+def _is_placeholder_route(value: str) -> bool:
+    """Reject unresolved template tokens emitted as relative links or srcs."""
+
+    try:
+        path = urlparse(str(value or "")).path
+    except ValueError:
+        return True
+    return any(
+        bool(_PLACEHOLDER_ROUTE_TOKEN_RE.fullmatch(segment.strip("{}")))
+        for segment in path.split("/")
+        if segment
+    )
 
 
 def _iter_strings(value: Any, *, depth: int = 0) -> Iterable[str]:
@@ -416,6 +433,7 @@ def discover_surface_observations(
             not endpoint
             or not _same_origin(endpoint, target)
             or _is_static_path(endpoint)
+            or _is_placeholder_route(endpoint)
             or _ends_session(endpoint)
             or (not structured and _is_request_echo(text_value, controlled))
         ):

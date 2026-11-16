@@ -1998,7 +1998,12 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
             "current_phase": "web_surface_assessment",
             "context_fingerprint": "ctx-runtime-envelope-1",
             "target_assets": [{"asset_id": "asset-web-1", "value": "https://app.example.test"}],
-            "knowledge_hits": [{"source": {"source_id": "knowledge:web-django"}}],
+            "knowledge_hits": [
+                {
+                    "source": {"source_id": "knowledge:web-django"},
+                    "text": "Django admin endpoints commonly expose management actions.",
+                }
+            ],
             "skill_recommendations": [{"skill": {"name": "web-safe-recon"}}],
             "safety_policy": {"risk_mode": "safe_mode"},
             "guidance_policy": {"autonomy_mode": "bounded_exploration"},
@@ -2041,6 +2046,8 @@ def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None
     assert "web_surface_graph_building" in envelope.reasoning_patterns
     assert envelope.tool_loop_policy["llm_decides_next_tool"] is True
     assert envelope.context_refs["state_refs"]["knowledge_refs"] == ["knowledge:web-django"]
+    assert envelope.knowledge_hits[0]["source_id"] == "knowledge:web-django"
+    assert envelope.knowledge_hits[0]["text"].startswith("Django admin")
     assert envelope.context_refs["state_refs"]["skill_refs"] == ["web-safe-recon"]
     assert any(intent.tool_id == "tool_search" for intent in envelope.tool_intents)
     assert [intent.tool_id for intent in envelope.tool_intents if intent.source == "native_tool_runtime"][:2] == [

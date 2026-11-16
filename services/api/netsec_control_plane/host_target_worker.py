@@ -1720,10 +1720,12 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Derive an efficient working-set watermark below the provider maximum.
 
     Provider capacity is a safety ceiling, not a desirable execution budget.
-    R94 kept a 792K-token transcript watermark for a 900K model and therefore
-    never compacted during a 95-turn run; 566K characters of stale transcript
-    dominated every prompt. Keep the append-only window bounded so typed state
-    remains the primary memory and recent transcript remains a bounded delta.
+    R107 showed the cost tradeoff directly: a 316.8K watermark produced two
+    compactions, while a 79.2K watermark would cut the same append-only history
+    roughly four times as often and rewrite the cached middle each time. Keep a
+    broad safety ceiling; the typed workboard, compact context tail and exact
+    read receipts control repeated work without forcing cache-destructive
+    compaction.
     """
 
     budget = _non_negative_int(context_budget)
@@ -1741,21 +1743,11 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         max(8_000, budget // 3),
     )
     provider_limit = max(8_000, budget - reserve)
-    # The typed workboard is the durable memory. Keeping a very large raw chat
-    # transcript resident made the median prompt exceed the acceptance target
-    # and repeatedly invalidated provider cache at each compaction boundary.
-    # Keep the append-only history large enough that a normal target session
-    # does not compact every ~15 turns. The provider window is capacity, while
-    # compaction is a safety boundary: use most of the window for a stable,
-    # reusable prefix and reserve room for tools/dynamic state/output.
-    # Keep the transcript large enough to avoid pathological compaction churn,
-    # while treating the 1M provider window as a safety ceiling rather than a
-    # prompt target. R97's Host prompts had a 91K-token median but a 215K p90
-    # and a 252K maximum; a 128K watermark would compact 47 of 132 calls. Use a
-    # 320K ceiling with a 40% working-set target, which covers the observed
-    # distribution while leaving most of a 900K-1M window for typed state,
-    # tools and output. Prompt reduction must come from removing stale
-    # workboard replay, not from forcing history through frequent compaction.
+    # Cache reuse is not improved by making the append-only prefix smaller:
+    # every compaction rewrites a cached middle block and re-bills the suffix.
+    # Keep the observed-safe 40% working set and compact infrequently; the
+    # compact 16K/28K typed workboard prevents stale state from becoming the
+    # dominant prompt payload without forcing a small chat window.
     working_set_limit = min(
         320_000,
         max(128_000, int(provider_limit * 0.40)),
@@ -2419,8 +2411,9 @@ def _judge_messages(
         == "target_review"
         for claim in claim_rows
     )
-    user_payload: dict[str, Any] = {
+    stable_context_payload: dict[str, Any] = {
         "schema_version": "netsec.claim_judge_request/2",
+        "message_kind": "stable_target_context",
         "target": state.target,
         "judge_rules": {
             "cite_only_target_bound_evidence": True,
@@ -2429,13 +2422,17 @@ def _judge_messages(
             "stable_catalog_is_context_not_proof": True,
         },
         "evidence_catalog": evidence_catalog,
+    }
+    claim_payload: dict[str, Any] = {
+        "schema_version": "netsec.claim_judge_request/2",
+        "message_kind": "claim_specific_request",
         "claims": claim_rows,
         "cited_evidence_ids": _claim_evidence_ids(claims),
         "claim_obligations": _judge_obligations(claims, state),
         "evidence": evidence,
     }
     if claim_is_coverage:
-        user_payload["live_coverage"] = coverage_snapshot
+        claim_payload["live_coverage"] = coverage_snapshot
     return [
         {
             "role": "system",
@@ -2474,9 +2471,21 @@ def _judge_messages(
         {
             "role": "user",
             "content": json.dumps(
-                user_payload,
+                stable_context_payload,
                 ensure_ascii=False,
-                sort_keys=False,
+                sort_keys=True,
+                default=str,
+            ),
+        },
+        # Keep target-wide context in its own message before the claim-specific
+        # request. Provider prefix caches then reuse the system prompt and
+        # evidence catalog across claims in the same target state.
+        {
+            "role": "user",
+            "content": json.dumps(
+                claim_payload,
+                ensure_ascii=False,
+                sort_keys=True,
                 default=str,
             ),
         },

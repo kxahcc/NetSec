@@ -179,6 +179,39 @@ def test_a_reflected_url_payload_is_not_promoted_to_a_discovered_endpoint() -> N
     )
 
 
+def test_unresolved_marker_route_is_not_promoted_to_a_discovered_endpoint() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {"url": "http://target.test/render"},
+            "evidence_refs": ["ev-marker"],
+            "payload": {"output": "<script src='OUTPUTMARKER'></script>"},
+        },
+        target="http://target.test/",
+    )
+
+    assert found["discovered_endpoints"] == []
+
+
+def test_lowercase_real_route_named_marker_is_not_treated_as_a_placeholder() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {"url": "http://target.test/"},
+            "evidence_refs": ["ev-marker-route"],
+            "payload": {"output": "<a href='/marker'>real route</a>"},
+        },
+        target="http://target.test/",
+    )
+
+    assert any(
+        row["endpoint"] == "http://target.test/marker"
+        for row in found["discovered_endpoints"]
+    )
+
+
 def test_a_non_reflected_absolute_api_url_remains_a_surface_fact() -> None:
     found = discover_surface_observations(
         {

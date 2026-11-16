@@ -43,7 +43,7 @@ from .subject_identity import subject_key
 _SYSTEM_POLICY = (
     "You are the persistent security Agent for one authorized Host target. Scope, authorization and risk policy are hard boundaries. Work observe -> falsifiable hypothesis -> narrowest capable tool -> inspect evidence -> revise -> independent claim verification. Finding one issue increases scrutiny of sibling inputs and authenticated/unauthenticated views; it never closes unrelated work. "
     "In open_mode or lab_expansive, never request_gate: execute reviewed actions through the tool/policy boundary and record evidence. Human gates apply only when the selected risk mode requires one. "
-    "Use skill, knowledge and tool discovery when they add capability; sources never replace target evidence. Consult cve_lookup only for a concrete product/version. "
+    "Use skill, knowledge and tool discovery when they add capability; sources never replace target evidence. tool_search uses mechanism/effect/evidence intent, not controls. Consult cve_lookup only for a concrete product/version. "
     "Prefer a dedicated verifier; low-level HTTP or shell is the fallback for discovery or a capability gap. If a matching registered capability exists, inspect it and use its declared evidence contract. `frontier_capabilities` and `source_shortlist` are hints, not work orders: use matching tools or skills when they fit, but never let them cap unknown mechanisms. Record source_usage when a source materially shaped the strategy or claim. Treat artifact URIs as exact handles. "
     "Use http_state_change_workflow for durable writes. Credential changes require an asserted baseline, change, post-change readback, rollback, and the same readback after rollback; a different marker is not restoration proof. Multipart writes cannot finish with cleanup debt. Reuse ready sessions and authenticated_session_count; do not repeat form login for a ready session. Verify a changed credential with web_login_form force_new_login=true. Reflection alone is not browser execution: require target-triggered execution evidence. "
     "Endpoint visitation is discovery, not coverage. Exercised fields are recorded automatically; applicability and narrowing are model judgements. A negative browser/HTTP test closes a surface-semantic mechanism only through record_state.applicability_records with narrowed=[class], tested evidence in basis, and a reason; memory notes do not close coverage. Stage-1 class floors are not obligations. Preserve unknown mechanisms and do not build a fixed class matrix. Unknown mechanisms must declare effect kinds from evidence_facts or capability contracts. Tested requires target-bound effect evidence. Triage evidence_opportunities before finish; tool_effect receipts do not consume them. "
@@ -862,6 +862,10 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     derived_coverage_requirements = unresolved_coverage_requirements(
         state, ledger=domain_ledger
     )
+    live_class_effects = _live_class_effects(
+        state,
+        coverage_rows=derived_coverage_requirements,
+    )
     grouped_coverage_requirements = _group_unresolved_coverage_requirements(
         derived_coverage_requirements
     )
@@ -1169,28 +1173,46 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             # its first key (usually ``name``).
             max_items=max(8, limits["skills"]),
         ),
+        # Planner-supplied knowledge is a capability input, not optional state
+        # hidden inside target_state. Keep a compact, attributable view even
+        # when the target-state projector is under pressure.
+        **(
+            {
+                "knowledge_hints": [
+                    _compact_knowledge_hint(row)
+                    for row in list(state.target_state.get("knowledge_hints") or ())[
+                        : limits["knowledge_hints"]
+                    ]
+                    if isinstance(row, Mapping)
+                ]
+            }
+            if state.target_state.get("knowledge_hints")
+            else {}
+        ),
         "capability_shortlist": _bounded_json_value(
-            _ranked_capability_rows(state, limit=limits["capabilities"]),
+            _ranked_capability_rows(
+                state,
+                limit=limits["capabilities"],
+                live_effects=live_class_effects,
+            ),
             max_string=140,
             max_items=limits["capabilities"],
         ),
         "frontier_capabilities": _bounded_json_value(
-            _frontier_capability_rows(state, limit=limits["frontier_capabilities"]),
+            _frontier_capability_rows(
+                state,
+                limit=limits["frontier_capabilities"],
+                live_effects=live_class_effects,
+            ),
             max_string=140,
             max_items=limits["frontier_capabilities"],
         ),
         "source_shortlist": _bounded_json_value(
-            [
-                {
-                    "name": row.get("name"),
-                    "kind": row.get("kind"),
-                    "summary": row.get("summary"),
-                    "score": row.get("score"),
-                    "tags": row.get("tags"),
-                    "loaded": bool(row.get("loaded")),
-                }
-                for row in state.source_shortlist[: limits["source_shortlist"]]
-            ],
+            _ranked_source_shortlist(
+                state,
+                limit=limits["source_shortlist"],
+                live_effects=live_class_effects,
+            ),
             max_string=180,
             max_items=limits["source_shortlist"],
         ),
@@ -1205,6 +1227,19 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "source_kinds": ["skill", "knowledge", "online_search", "external_mcp", "experience"],
         "capability_attribution": _capability_attribution(state),
         "domain_ledger": domain_ledger.summary(),
+        **(
+            {
+                "required_coverage_actions": [
+                    _compact_required_coverage_action(row)
+                    for row in list(
+                        state.budget.get("coverage_lane_required_candidates") or ()
+                    )[:6]
+                    if isinstance(row, Mapping)
+                ]
+            }
+            if state.budget.get("coverage_lane_required_candidates")
+            else {}
+        ),
         "coverage_debt": [
             {
                 "debt_id": debt.debt_id,
@@ -1359,8 +1394,8 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             "a falsifiable claim. Finish when safe; deferrable debt is partial. "
             "If blocking debt remains and no ready obligation exists, "
             "return record_state with typed coverage rows; never submit empty claims. "
-            "Do not resubmit claim_repair_deferred_obligation_ids with the same evidence; "
-            "continue other observed surfaces until the missing typed lane evidence exists."
+            "Never resubmit deferred claims with unchanged evidence; continue observed "
+            "surfaces until typed lane evidence exists."
         ),
         "budget": _bounded_json_value(
             model_visible_budget_snapshot(state.budget),
@@ -1388,7 +1423,7 @@ def _obligation_is_open(row: Mapping[str, Any]) -> bool:
 
 
 _TURN_CONTEXT_MAX_CHARS = 16_000
-_SETTLEMENT_TURN_CONTEXT_MAX_CHARS = 48_000
+_SETTLEMENT_TURN_CONTEXT_MAX_CHARS = 28_000
 
 # These values are summaries of durable state, not the durable state itself.
 # Bound them before the context reaches the provider; applying list limits alone
@@ -1411,30 +1446,38 @@ _TURN_CONTEXT_VALUE_STRING_LIMITS = {
     "capability_shortlist": 180,
     "frontier_capabilities": 180,
     "auth_session_summary": 240,
+    "knowledge_hints": 260,
 }
 
 _TURN_CONTEXT_DROP_ORDER = (
-    "source_usage",
-    "source_shortlist",
-    "capability_attribution",
     "subagent_messages",
     "subagents",
     "recent_results",
     "completed_hypotheses",
     "project_memory",
-    "durable_mutations",
     "model_usage",
     "coverage_debt",
     "applicability_records",
     "domain_ledger",
-    "exploration",
     "memory",
-    "loaded_skills",
-    "capability_shortlist",
-    "frontier_capabilities",
     "evidence_facts",
+)
+
+_HARD_CONTEXT_PROTECTED_LISTS = (
     "evidence_opportunities",
-    "evidence_access",
+    "claim_ready_opportunities",
+)
+
+# Last-resort fields are derivable summaries or presentation aids. They may be
+# dropped only after histories and optional lists have already been shortened;
+# executable frontier, evidence handles, mutations, skills and capabilities
+# remain protected.
+_TURN_CONTEXT_LAST_RESORT_DROP_ORDER = (
+    "finish_readiness",
+    "target_graph",
+    "orchestration",
+    "coordination_contract",
+    "obligation_contract",
 )
 
 # A target workboard is a decision surface, not an evidence archive.  These are
@@ -1464,6 +1507,7 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "unresolved_surface_reviews": 2,
     "memory": 2,
     "project_memory": 2,
+    "knowledge_hints": 4,
     "capability_shortlist": 4,
     "frontier_capabilities": 6,
     "source_shortlist": 3,
@@ -1604,11 +1648,17 @@ def _bounded_turn_context(
     # path is preferable to silently sending an over-budget volatile tail.
     if _serialized_chars(projected) > body_budget:
         coverage_value = projected.get("coverage_gaps")
+        protected_lists = {
+            key: projected[key]
+            for key in _HARD_CONTEXT_PROTECTED_LISTS
+            if key in projected
+        }
         projected = _bounded_json_value(
             projected,
             max_string=180,
             max_items=3,
         )
+        projected.update(protected_lists)
         if isinstance(coverage_value, Mapping):
             projected["coverage_gaps"] = _compact_coverage_for_hard_budget(
                 coverage_value
@@ -1632,6 +1682,12 @@ def _bounded_turn_context(
             )
             if target_state.get(key) not in (None, "", [], {})
         }
+    for key in _TURN_CONTEXT_LAST_RESORT_DROP_ORDER:
+        if _serialized_chars(projected) <= body_budget:
+            break
+        if key in projected:
+            projected.pop(key, None)
+            dropped_top_level_keys.append(key)
     final_chars = _serialized_chars(projected)
     omitted_total = sum(omitted.values())
     projected["context_projection"] = {
@@ -1690,6 +1746,7 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         "memory": 2 * scale,
         "project_memory": 2 * scale,
         "skills": scale,
+        "knowledge_hints": 4,
         # Keep enough discovered specialists visible after transcript
         # compaction to preserve the Agent's execution choice.  Two rows were
         # too narrow for a proof frontier that legitimately contained browser,
@@ -1837,6 +1894,14 @@ def _capability_attribution(state: HostTargetLoopState) -> dict[str, Any]:
         for row in tool_rows
         if str(row.get("tool_id") or "").startswith("external_mcp:")
     )
+    knowledge_hint_count = len(
+        [
+            row
+            for row in state.target_state.get("knowledge_hints") or ()
+            if isinstance(row, Mapping)
+            and str(row.get("excerpt") or row.get("text") or "").strip()
+        ]
+    )
 
     def _source_status(source: str, *, selected_count: int) -> str:
         if source in claim_sources:
@@ -1866,11 +1931,14 @@ def _capability_attribution(state: HostTargetLoopState) -> dict[str, Any]:
             "status": (
                 "executed_and_consumed"
                 if "knowledge" in claim_sources
+                else "provided_but_not_consumed"
+                if knowledge_hint_count
                 else "executed_but_not_consumed"
                 if "knowledge" in searched_sources
                 else "not_requested"
             ),
             "searched": "knowledge" in searched_sources,
+            "available_count": knowledge_hint_count,
             "claimed_source_count": sum(
                 1
                 for row in state.source_usage
@@ -2379,13 +2447,21 @@ def _compact_capability(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _live_class_effects(state: HostTargetLoopState) -> dict[str, str]:
+def _live_class_effects(
+    state: HostTargetLoopState,
+    *,
+    coverage_rows: Iterable[Mapping[str, Any]] | None = None,
+) -> dict[str, str]:
     """Return live mechanism classes with their effect-first identity."""
 
     terminal = {"accepted", "refuted", "inconclusive", "not_attempted", "closed"}
     rows: list[Mapping[str, Any]] = [
         row
-        for row in unresolved_coverage_requirements(state)
+        for row in (
+            unresolved_coverage_requirements(state)
+            if coverage_rows is None
+            else coverage_rows
+        )
         if isinstance(row, Mapping)
     ]
     rows.extend(
@@ -2424,6 +2500,7 @@ def _frontier_capability_rows(
     state: HostTargetLoopState,
     *,
     limit: int,
+    live_effects: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Expose specialist verifier handles for live mechanisms.
 
@@ -2438,7 +2515,9 @@ def _frontier_capability_rows(
         for row in state.tool_shortlist
         if isinstance(row, Mapping) and str(row.get("tool_id") or "")
     }
-    live_effects = _live_class_effects(state)
+    live_effects = dict(
+        live_effects if live_effects is not None else _live_class_effects(state)
+    )
     rows: list[dict[str, Any]] = []
     for class_name in sorted(live_effects):
         effect_kind = live_effects[class_name]
@@ -2468,14 +2547,78 @@ def _frontier_capability_rows(
     return rows[:limit]
 
 
+def _ranked_source_shortlist(
+    state: HostTargetLoopState,
+    *,
+    limit: int,
+    live_effects: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Keep loaded and live-mechanism methodology visible after compaction."""
+
+    live_effects = dict(
+        live_effects if live_effects is not None else _live_class_effects(state)
+    )
+    live_refs = {
+        str(ref).strip().lower()
+        for class_name, effect_kind in live_effects.items()
+        for ref in proof_lane_contract(
+            class_name,
+            effect_kind=effect_kind,
+        ).get("methodology_skill_refs") or ()
+        if str(ref).strip()
+    }
+    live_terms = {
+        term
+        for class_name, effect_kind in live_effects.items()
+        for term in (class_name.lower(), effect_kind.lower())
+        if term and term != "custom"
+    }
+    rows: list[tuple[int, int, int, str, Mapping[str, Any]]] = []
+    for row in state.source_shortlist:
+        if not isinstance(row, Mapping):
+            continue
+        name = str(row.get("name") or "").strip()
+        path = str(row.get("path") or "").strip()
+        identity = f"{name}\n{path}".lower()
+        relevant = bool(
+            any(ref and ref in identity for ref in live_refs)
+            or any(term in identity for term in live_terms)
+        )
+        rows.append(
+            (
+                1 if relevant else 0,
+                1 if bool(row.get("loaded")) else 0,
+                int(row.get("score") or 0),
+                name,
+                row,
+            )
+        )
+    rows.sort(key=lambda item: (item[0], item[1], item[2], item[3]), reverse=True)
+    return [
+        {
+            "name": row.get("name"),
+            "source": row.get("source"),
+            "kind": row.get("kind"),
+            "summary": str(row.get("summary") or "")[:220],
+            "score": row.get("score"),
+            "tags": list(row.get("tags") or ())[:6],
+            "loaded": bool(row.get("loaded")),
+        }
+        for *_rank, row in rows[:limit]
+    ]
+
+
 def _ranked_capability_rows(
     state: HostTargetLoopState,
     *,
     limit: int,
+    live_effects: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Rank shortlisted tools by the live proof frontier, then recency."""
 
-    live_effects = _live_class_effects(state)
+    live_effects = dict(
+        live_effects if live_effects is not None else _live_class_effects(state)
+    )
     classes_by_tool: dict[str, set[str]] = {}
     for class_name, effect_kind in live_effects.items():
         for tool_id in proof_lane_contract(
@@ -2515,6 +2658,43 @@ def _compact_source_usage(row: Mapping[str, Any]) -> dict[str, Any]:
         "no_source_reason": _bounded_text_value(row.get("no_source_reason"), 120),
         "decided_by": _bounded_text_value(row.get("decided_by"), 20) or "model",
         "turn_index": int(row.get("turn_index") or 0),
+    }
+
+
+def _compact_required_coverage_action(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Expose the exact currently-enforced breadth action."""
+
+    unit = row.get("unit") if isinstance(row.get("unit"), Mapping) else {}
+    proof_lane = row.get("proof_lane") if isinstance(row.get("proof_lane"), Mapping) else {}
+    return {
+        "kind": _bounded_text_value(row.get("kind"), 40),
+        "class": _bounded_text_value(row.get("class"), 80),
+        "endpoint": _bounded_text_value(unit.get("endpoint"), 260),
+        "method": _bounded_text_value(unit.get("method"), 16),
+        "parameter": _bounded_text_value(unit.get("name"), 120),
+        "basis": _bounded_text_value(row.get("basis"), 100),
+        "evidence_shape": _bounded_text_value(
+            proof_lane.get("evidence_shape"),
+            180,
+        ),
+    }
+
+
+def _compact_knowledge_hint(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep source identity plus the smallest actionable knowledge excerpt."""
+
+    return {
+        "source_id": _bounded_text_value(row.get("source_id"), 120),
+        "chunk_id": _bounded_text_value(row.get("chunk_id"), 160),
+        # Keep the actionable excerpt ahead of presentation metadata: the
+        # last-resort context projector may retain only the first three keys.
+        "excerpt": _bounded_text_value(
+            row.get("excerpt") or row.get("text") or row.get("summary"),
+            260,
+        ),
+        "title": _bounded_text_value(row.get("title"), 180),
+        "trust_level": _bounded_text_value(row.get("trust_level"), 60),
+        "uri": _bounded_text_value(row.get("uri"), 240),
     }
 
 

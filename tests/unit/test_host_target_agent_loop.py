@@ -37,6 +37,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     validate_agent_decision_turn,
     _merge_tool_shortlist,
     _merge_source_shortlist,
+    _merge_discovered_endpoints,
     _merge_observed_surface,
     _merge_exercised_input_coverage,
     _merge_successful_login_coverage,
@@ -50,6 +51,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_coverage_closure_checkpoint,
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
+    _coverage_candidate_key,
     _surface_focus_from_turn,
     _input_unit_key,
     _update_surface_focus,
@@ -68,6 +70,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _bounded_resource_read_batch,
     _MAX_HOST_RESOURCE_READS,
     _MAX_CLAIMS_PER_TURN,
+    _HOST_TRANSCRIPT_COMPACT_TO_RATIO,
     exploration_frontier,
     _canonical_endpoint,
     _bind_target_session_identity,
@@ -158,6 +161,78 @@ def test_exact_get_receipts_survive_the_recent_result_tail_but_posts_do_not() ->
     )
     assert get_receipt_after_compaction is not None
     assert get_receipt_after_compaction["call_id"] == "get-1"
+
+
+def test_immutable_artifact_read_receipt_survives_compaction() -> None:
+    state = _state()
+    result = {
+        "tool_id": "resource_read",
+        "status": "success",
+        "call_id": "read-1",
+        "request_arguments": {
+            "uri": "artifacts/runs/example/evidence/000001.html",
+            "mode": "full",
+        },
+        "summary": "resource_read ok",
+        "evidence_refs": ["ev-read"],
+        "turn_index": 1,
+    }
+    _record_read_receipts(state, (result,))
+    state.budget["transcript_compaction_epoch"] = 3
+
+    receipt = host_read_receipt_for(
+        state,
+        "resource_read",
+        result["request_arguments"],
+    )
+
+    assert receipt is not None
+    assert receipt["call_id"] == "read-1"
+
+
+def test_dynamic_workboard_read_receipt_expires_after_compaction() -> None:
+    state = _state()
+    result = {
+        "tool_id": "resource_read",
+        "status": "success",
+        "call_id": "context-1",
+        "request_arguments": {"uri": "netsec://current-context", "mode": "full"},
+        "summary": "current context",
+        "evidence_refs": ["ev-context"],
+        "turn_index": 1,
+    }
+    _record_read_receipts(state, (result,))
+    state.budget["transcript_compaction_epoch"] = 1
+
+    assert (
+        host_read_receipt_for(state, "resource_read", result["request_arguments"])
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "netsec://context/task-1",
+        "netsec://mcp/server-1/resource-1",
+        "netsec://tool-inventory",
+    ],
+)
+def test_non_observation_virtual_resources_expire_after_compaction(uri: str) -> None:
+    state = _state()
+    result = {
+        "tool_id": "resource_read",
+        "status": "success",
+        "call_id": "virtual-1",
+        "request_arguments": {"uri": uri, "mode": "full"},
+        "summary": "virtual resource",
+        "evidence_refs": ["ev-virtual"],
+        "turn_index": 1,
+    }
+    _record_read_receipts(state, (result,))
+    state.budget["transcript_compaction_epoch"] = 1
+
+    assert host_read_receipt_for(state, "resource_read", {"uri": uri}) is None
 
 
 def test_obligation_memory_is_bounded_without_dropping_live_or_finding_work() -> None:
@@ -734,6 +809,12 @@ def test_eighty_turn_contract_simulation_keeps_prompt_bounded_and_terminates() -
     )
 
 
+def test_host_transcript_compaction_keeps_cache_rebuild_runway() -> None:
+    # R107 compacted twice at a 316.8K watermark. A small window or a high
+    # post-compaction ratio would re-bill the cached suffix far more often.
+    assert _HOST_TRANSCRIPT_COMPACT_TO_RATIO <= 0.25
+
+
 def test_target_unreachable_has_a_hard_settlement_model_call_cap() -> None:
     calls: list[int] = []
     runner = HostTargetLoopRunner(
@@ -808,9 +889,13 @@ def test_coverage_lane_checkpoint_surfaces_observed_but_unopened_mechanisms() ->
     message = json.loads(state.transcript[-1]["content"])
     assert message["kind"] == "coverage_lane_checkpoint"
     assert {
-        row["class"] for row in message["unopened_observed_mechanisms"]
+        row["class"]
+        for row in message["breadth_candidates"]
+        if row.get("kind") == "mechanism"
     } == {"xss", "file_upload"}
-    assert message["unopened_observed_mechanisms"][0]["proof_lane"][
+    assert next(
+        row for row in message["breadth_candidates"] if row.get("kind") == "mechanism"
+    )["proof_lane"][
         "candidate_tools"
     ]
     before = len(state.transcript)
@@ -868,11 +953,149 @@ def test_coverage_lane_starvation_requires_a_grounded_breadth_action() -> None:
     assert "coverage_lane_required_candidates" not in updated.budget
 
 
+def test_coverage_debt_age_survives_addition_of_new_frontier_items() -> None:
+    first = {
+        "endpoint": "http://target.test/first",
+        "method": "GET",
+        "location": "query",
+        "name": "q",
+    }
+    second = {
+        "endpoint": "http://target.test/second",
+        "method": "POST",
+        "location": "body_form",
+        "name": "body",
+    }
+    state = _state(
+        obligations={},
+        turn_index=6,
+        input_points=[first],
+        coverage_gaps={"unreviewed_units": [first], "coverage_requirements": []},
+    )
+
+    _append_coverage_lane_checkpoint(state)
+    assert json.loads(state.transcript[-1]["content"])["kind"] == (
+        "coverage_lane_checkpoint"
+    )
+    assert state.budget.get("coverage_lane_required_candidates") is None
+
+    state.turn_index = 12
+    state.input_points.append(second)
+    state.coverage_gaps = {
+        "unreviewed_units": [first, second],
+        "coverage_requirements": [],
+    }
+    _append_coverage_lane_checkpoint(state)
+
+    escalation = json.loads(state.transcript[-1]["content"])
+    assert escalation["kind"] == "coverage_lane_starvation_escalation"
+    assert any(
+        row["unit"]["endpoint"] == first["endpoint"]
+        for row in state.budget["coverage_lane_required_candidates"]
+    )
+
+
+def test_addressing_one_required_debt_does_not_reset_other_ages() -> None:
+    first = {
+        "kind": "mechanism",
+        "class": "xss",
+        "unit": {
+            "endpoint": "http://target.test/comment",
+            "method": "POST",
+            "location": "body_form",
+            "name": "body",
+        },
+    }
+    second = {
+        "kind": "mechanism",
+        "class": "file_upload",
+        "unit": {
+            "endpoint": "http://target.test/upload",
+            "method": "POST",
+            "location": "upload",
+            "name": "uploaded",
+        },
+    }
+    first_key = _coverage_candidate_key(first)
+    second_key = _coverage_candidate_key(second)
+    state = _state(
+        obligations={},
+        budget={
+            "coverage_lane_required_candidates": [first, second],
+            "coverage_lane_candidate_ages": {
+                first_key: 2,
+                second_key: 3,
+            },
+        },
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/comment"},
+                }
+            ],
+        },
+    )
+
+    ages = updated.budget["coverage_lane_candidate_ages"]
+    assert first_key not in ages
+    assert ages[second_key] == 3
+
+
+def test_deferred_breadth_gate_observes_its_cooldown() -> None:
+    unit = {
+        "endpoint": "http://target.test/next",
+        "method": "GET",
+        "location": "query",
+        "name": "q",
+    }
+    state = _state(
+        obligations={},
+        turn_index=18,
+        input_points=[unit],
+        coverage_gaps={"unreviewed_units": [unit], "coverage_requirements": []},
+        budget={"coverage_lane_cooldown_until_turn": 24},
+    )
+
+    _append_coverage_lane_checkpoint(state)
+
+    assert "coverage_lane_required_candidates" not in state.budget
+    assert state.transcript == []
+
+
 def test_local_tool_paths_do_not_become_target_routes() -> None:
     assert _canonical_endpoint("http://target.test/usr/bin/bash") == ""
     assert _canonical_endpoint(
         "http://target.test/home/kali/.local/share/sqlmap/output/results.csv"
     ) == ""
+
+
+def test_placeholder_endpoint_is_not_reintroduced_by_host_state_updates() -> None:
+    state = _state(obligations={})
+
+    _merge_discovered_endpoints(
+        state,
+        (
+            {
+                "endpoint": "http://target.test/OUTPUTMARKER",
+                "method": "GET",
+            },
+            {
+                "endpoint": "http://target.test/marker",
+                "method": "GET",
+            },
+        ),
+        target=state.target,
+    )
+
+    assert [row["endpoint"] for row in state.discovered_endpoints] == [
+        "http://target.test/marker"
+    ]
 
 
 def test_state_change_stage_urls_count_as_surface_focus() -> None:
@@ -1108,6 +1331,48 @@ def test_non_target_evidence_step_is_exempt_from_fairness_violation() -> None:
 
     assert state.budget.get("exploration_fairness_violation_count", 0) == 0
     assert state.budget["exploration_fairness_exempt_count"] == 1
+
+
+def test_planner_knowledge_hit_can_be_attributed_without_a_second_search() -> None:
+    state = _state(
+        obligations={},
+        target_state={
+            "knowledge_hints": [
+                {
+                    "source_id": "kb-web-session",
+                    "chunk_id": "chunk-7",
+                    "excerpt": "Compare session identifiers before and after login.",
+                }
+            ]
+        },
+    )
+
+    updated, _condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "reason": "Record the exact knowledge source that shaped the review.",
+            "memory_updates": [
+                {
+                    "kind": "durable_fact",
+                    "summary": "Compare session identity before and after login.",
+                }
+            ],
+            "source_usage": [
+                {
+                    "claim_id": "session",
+                    "sources": ["knowledge:kb-web-session"],
+                    "query": "session identifier rotation",
+                    "outcome": "Used to choose a before/after identity comparison.",
+                }
+            ],
+        },
+    )
+
+    assert updated.source_usage[-1]["sources"] == ["knowledge"]
+    assert updated.source_usage[-1]["source_refs"] == [
+        "knowledge:kb-web-session"
+    ]
 
 
 def test_unverified_durable_mutation_remains_a_finish_debt() -> None:
@@ -5392,7 +5657,8 @@ def test_surface_hints_create_review_debt_without_a_fixed_class_matrix() -> None
     hint_message = json.loads(hint_state.transcript[-1]["content"])
     assert {
         row["class"]
-        for row in hint_message["unopened_observed_mechanisms"]
+            for row in hint_message["breadth_candidates"]
+            if row.get("kind") == "mechanism"
     } == {"sqli"}
 
     state.applicability_records = [
@@ -6377,7 +6643,7 @@ def test_historical_tool_arguments_are_bounded_after_execution() -> None:
     historical_arguments = assistant["tool_calls"][0]["function"]["arguments"]
     parsed = json.loads(historical_arguments)
     assert assistant["tool_calls"][0]["id"] == "call-large"
-    assert len(historical_arguments) <= 2_000
+    assert len(historical_arguments) <= 600
     assert parsed["original_chars"] > 20_000
     assert "truncated_historical_arguments" in parsed
 
@@ -9887,6 +10153,47 @@ def test_alternating_contract_failures_share_one_consecutive_limit() -> None:
     assert state.terminal_status == "contract_repair_exhausted"
     assert state.budget["consecutive_model_contract_failures"] == 4
     assert state.budget["model_contract_failures"] == 4
+
+
+def test_repeated_breadth_misses_defer_coverage_instead_of_killing_proof() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    candidate = {
+        "kind": "endpoint_visit",
+        "unit": {
+            "endpoint": "http://target.test/next",
+            "method": "GET",
+        },
+        "basis": "unvisited_endpoint",
+    }
+    state = _state(
+        turn_index=20,
+        obligations={
+            "obligation:open": {
+                "id": "obligation:open",
+                "status": "testing",
+            }
+        },
+        budget={
+            "coverage_lane_required_candidates": [candidate],
+            "coverage_lane_candidate_ages": {_coverage_candidate_key(candidate): 3},
+        },
+    )
+    error = ValueError("coverage_lane_starvation_ignored")
+
+    for _ in range(2):
+        state = runner._model_contract_repair_state(state, {}, error)
+
+    assert state.terminal_status == ""
+    assert state.loop_condition == ""
+    assert state.turn_index == 22
+    assert state.budget["coverage_lane_cooldown_until_turn"] == 29
+    assert state.budget["coverage_lane_deferred_candidates"] == [candidate]
+    assert "coverage_lane_required_candidates" not in state.budget
+    assert state.memory[-1]["kind"] == "coverage_breadth_deferred"
 
 
 def test_claim_lane_gap_enters_bounded_tool_repair_instead_of_json_retry() -> None:

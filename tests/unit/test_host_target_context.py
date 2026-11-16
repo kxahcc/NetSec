@@ -1473,6 +1473,110 @@ def test_context_exposes_a_model_owned_breadth_queue() -> None:
     assert "fixed vulnerability-class checklist" in context["exploration"]["policy"]
 
 
+def test_context_exposes_exact_enforced_coverage_action() -> None:
+    candidate = {
+        "kind": "endpoint_visit",
+        "unit": {
+            "endpoint": "http://target.test/next",
+            "method": "GET",
+        },
+        "basis": "unvisited_endpoint",
+    }
+    context = _current_turn_context(
+        _state(
+            budget={"coverage_lane_required_candidates": [candidate]},
+        )
+    )
+
+    assert context["required_coverage_actions"] == [
+        {
+            "kind": "endpoint_visit",
+            "class": "",
+            "endpoint": "http://target.test/next",
+            "method": "GET",
+            "parameter": "",
+            "basis": "unvisited_endpoint",
+            "evidence_shape": "",
+        }
+    ]
+
+
+def test_planner_knowledge_stays_visible_and_has_truthful_attribution() -> None:
+    context = _current_turn_context(
+        _state(
+            target_state={
+                "knowledge_hints": [
+                    {
+                        "source_id": "kb-web-session",
+                        "chunk_id": "chunk-7",
+                        "title": "Session rotation review",
+                        "trust_level": "reviewed",
+                        "excerpt": "Compare identifier validity before and after authentication.",
+                    }
+                ]
+            }
+        )
+    )
+
+    assert context["knowledge_hints"][0]["source_id"] == "kb-web-session"
+    assert context["knowledge_hints"][0]["excerpt"].startswith("Compare identifier")
+    assert context["capability_attribution"]["knowledge"]["status"] == (
+        "provided_but_not_consumed"
+    )
+    assert context["capability_attribution"]["knowledge"]["available_count"] == 1
+
+
+def test_loaded_skill_remains_in_the_bounded_source_shortlist() -> None:
+    context = _current_turn_context(
+        _state(
+            source_shortlist=[
+                {"name": "generic-a", "score": 10},
+                {"name": "generic-b", "score": 9},
+                {"name": "generic-c", "score": 8},
+                {
+                    "name": "selected-method",
+                    "score": 2,
+                    "loaded": True,
+                    "summary": "Selected methodology",
+                },
+            ]
+        )
+    )
+
+    assert context["source_shortlist"][0]["name"] == "selected-method"
+    assert context["source_shortlist"][0]["loaded"] is True
+
+
+def test_live_mechanism_source_ranks_ahead_of_an_unrelated_loaded_skill() -> None:
+    context = _current_turn_context(
+        _state(
+            obligations={
+                "obligation:csrf": {
+                    "id": "obligation:csrf",
+                    "claim_class": "csrf",
+                    "target": "http://target.test/account",
+                    "status": "testing",
+                }
+            },
+            source_shortlist=[
+                {
+                    "name": "unrelated-loaded",
+                    "score": 30,
+                    "loaded": True,
+                    "summary": "Unrelated methodology",
+                },
+                {
+                    "name": "wstg-sess-05",
+                    "score": 1,
+                    "summary": "Cross-site request forgery review",
+                },
+            ],
+        )
+    )
+
+    assert context["source_shortlist"][0]["name"] == "wstg-sess-05"
+
+
 def test_context_separates_control_fields_from_unreviewed_proof_inputs() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(
@@ -1671,6 +1775,7 @@ def test_hard_context_compaction_preserves_all_actionable_evidence_opportunities
     assert context["context_projection"]["omitted_lists"].get(
         "evidence_opportunities", 0
     ) == 0
+    assert len(prompt.context_message["content"]) <= 28_000
 
 
 def test_claim_ready_contracts_survive_the_standard_context_compression() -> None:
@@ -1780,6 +1885,67 @@ def test_dense_host_state_keeps_the_hard_context_cap_and_all_mechanism_classes()
 
     assert len(prompt.context_message["content"]) <= 16_000
     assert {"sqli", "file_upload", "xss", "csrf"} <= classes
+
+
+def test_hard_context_cap_preserves_mutation_skill_knowledge_and_capabilities() -> None:
+    units = [
+        {
+            "endpoint": f"http://target.test/route/{index}",
+            "method": "POST",
+            "location": "body_form",
+            "name": f"field{index}",
+        }
+        for index in range(50)
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            input_points=units,
+            coverage_gaps={
+                "unreviewed_units": units,
+                "unreviewed_unit_count": len(units),
+            },
+            target_state={
+                "observations": [
+                    {"summary": "large observation " * 200}
+                    for _ in range(40)
+                ],
+                "knowledge_hints": [
+                    {
+                        "source_id": "kb-session",
+                        "chunk_id": "chunk-1",
+                        "excerpt": "Compare session identity before and after login.",
+                    }
+                ],
+            },
+            loaded_skills={
+                "selected-method": {
+                    "name": "selected-method",
+                    "guidance": "Use the selected target-bound validation method. " * 80,
+                }
+            },
+            source_shortlist=[
+                {"name": "generic", "score": 10},
+                {"name": "selected-method", "score": 1, "loaded": True},
+            ],
+            durable_mutations=[
+                {
+                    "mutation_id": "mutation-1",
+                    "endpoint": "http://target.test/route/0",
+                    "cleanup_status": "pending",
+                }
+            ],
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert len(prompt.context_message["content"]) <= 16_000
+    assert context["knowledge_hints"][0]["source_id"] == "kb-session"
+    assert context["knowledge_hints"][0]["excerpt"].startswith(
+        "Compare session identity"
+    )
+    assert context["loaded_skills"][0]["name"] == "selected-method"
+    assert context["source_shortlist"][0]["name"] == "selected-method"
+    assert context["durable_mutations"][0]["mutation_id"] == "mutation-1"
 
 
 def test_unvisited_endpoint_context_exposes_a_short_application_inventory() -> None:

@@ -102,6 +102,7 @@ class AgentNodeExecutionEnvelope(BaseModel):
     task_prompt: str = ""
     response_contract: dict[str, Any] = Field(default_factory=dict)
     context_refs: dict[str, Any] = Field(default_factory=dict)
+    knowledge_hits: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     resource_read_plan: tuple[AgentExecutionResourceReadIntent, ...] = Field(default_factory=tuple)
     tool_intents: tuple[AgentExecutionToolIntent, ...] = Field(default_factory=tuple)
     expected_outputs: tuple[AgentExecutionOutputContract, ...] = Field(default_factory=tuple)
@@ -418,6 +419,19 @@ def build_runtime_task_execution_envelope(
         )
     )
     knowledge_refs = _strings_from_context(context_payload, "knowledge_hits", "source", "source_id", limit=20)
+    knowledge_hits = tuple(
+        {
+            "source_id": str(item.get("source_id") or _dict(item.get("source")).get("source_id") or "")[:120],
+            "chunk_id": str(item.get("chunk_id") or _dict(item.get("source")).get("chunk_id") or "")[:160],
+            "title": _compact_text(item.get("title") or _dict(item.get("source")).get("title"), 240),
+            "trust_level": str(item.get("trust_level") or _dict(item.get("source")).get("trust_level") or "")[:80],
+            "uri": str(item.get("uri") or _dict(item.get("source")).get("uri") or "")[:300],
+            "text": _compact_text(item.get("text") or item.get("summary") or item.get("content"), 700),
+        }
+        for item in _list(context_payload.get("knowledge_hits"))[:6]
+        if isinstance(item, dict)
+        and str(item.get("text") or item.get("summary") or item.get("content") or "").strip()
+    )
     if not selected_skill_refs:
         selected_skill_refs = _strings_from_context(context_payload, "skill_recommendations", "", "skill_id", limit=20)
     if not knowledge_refs:
@@ -469,6 +483,7 @@ def build_runtime_task_execution_envelope(
             stale_refs=stale_refs,
             extra_context_refs=extra_context,
         ),
+        knowledge_hits=knowledge_hits,
         resource_read_plan=_runtime_resource_read_plan(
             worker_kind=worker_kind,
             resource_refs=resource_refs,
@@ -530,6 +545,10 @@ def compact_agent_execution_envelope(envelope: AgentNodeExecutionEnvelope | dict
         "reasoning_patterns": list(payload.get("reasoning_patterns") or ())[:8],
         "objective": _compact_text(payload.get("objective"), 500),
         "context_refs": _compact_mapping(payload.get("context_refs") if isinstance(payload.get("context_refs"), dict) else {}),
+        "knowledge_hits": [
+            _compact_mapping(item if isinstance(item, dict) else {})
+            for item in list(payload.get("knowledge_hits") or [])[:6]
+        ],
         "resource_read_plan": [
             _compact_mapping(item if isinstance(item, dict) else {})
             for item in list(payload.get("resource_read_plan") or [])[:6]

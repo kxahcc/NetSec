@@ -1450,6 +1450,55 @@ def test_judge_evidence_catalog_is_bounded_and_append_stable() -> None:
     assert first["evidence_catalog"][0]["fact_id"] == "fact-0"
 
 
+def test_judge_target_prefix_is_reused_across_claim_specific_requests() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-judge-prefix",
+        host_run_id="run-judge-prefix",
+        target="http://target.test/",
+        evidence_facts=[
+            {
+                "fact_id": "fact-1",
+                "kind": "http_response",
+                "target": "http://target.test/item",
+                "summary": "control and payload differ",
+                "evidence_refs": ["ev-1"],
+            }
+        ],
+        obligations={
+            "obligation:one": {
+                "id": "obligation:one",
+                "claim_class": "custom_one",
+                "claim": "first claim",
+                "target": "http://target.test/item",
+            },
+            "obligation:two": {
+                "id": "obligation:two",
+                "claim_class": "custom_two",
+                "claim": "second claim",
+                "target": "http://target.test/other",
+            },
+        },
+    )
+
+    first = host_target_worker._judge_messages(
+        ({"obligation_id": "obligation:one", "evidence_refs": ["ev-1"]},),
+        state,
+    )
+    second = host_target_worker._judge_messages(
+        ({"obligation_id": "obligation:two", "evidence_refs": ["ev-1"]},),
+        state,
+    )
+
+    assert first[:2] == second[:2]
+    assert first[2] != second[2]
+    assert json.loads(first[1]["content"])["message_kind"] == (
+        "stable_target_context"
+    )
+    assert json.loads(first[2]["content"])["message_kind"] == (
+        "claim_specific_request"
+    )
+
+
 def test_provider_tool_call_without_an_id_gets_a_local_pairing_id() -> None:
     call = host_target_worker._tool_call_from_provider(
         {
@@ -1616,10 +1665,12 @@ def test_judge_prompt_prioritizes_and_includes_the_cited_evidence_content() -> N
         state,
         read_bytes=lambda uri: b"proof marker\n" if uri.endswith("ev-119.json") else None,
     )
-    payload = json.loads(messages[1]["content"])
+    stable_context = json.loads(messages[1]["content"])
+    payload = json.loads(messages[2]["content"])
 
     assert '"counterexample"' in messages[0]["content"]
     assert "Judge the exact obligation text" in messages[0]["content"]
+    assert stable_context["message_kind"] == "stable_target_context"
     assert payload["cited_evidence_ids"] == ["ev-119"]
     assert list(payload["evidence"]) == ["ev-119"]
     assert "ev-119" in payload["evidence"]
