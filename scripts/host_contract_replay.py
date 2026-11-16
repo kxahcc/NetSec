@@ -10,6 +10,7 @@ the Host loop or context projection changes.
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import urllib.parse
 import urllib.request
@@ -63,6 +64,197 @@ def _obligation_rows(value: Any) -> list[Mapping[str, Any]]:
     if isinstance(value, Mapping):
         return _rows(value.values())
     return _rows(value)
+
+
+def _compact_budget(value: Any) -> dict[str, Any]:
+    budget = _mapping(value)
+    return {
+        key: budget.get(key)
+        for key in (
+            "max_turns",
+            "effective_turn_limit",
+            "max_tool_calls",
+            "tool_calls_used",
+            "resource_reads_used",
+            "resource_reads_remaining",
+            "artifact_repeat_read_count",
+            "model_contract_failures",
+            "decision_loop_breaker_count",
+            "coverage_lane_starvation_count",
+            "proof_tail_used",
+            "proof_tail_segments",
+            "proof_tail_turns",
+            "settlement_mode",
+            "coverage_disposition",
+            "exhausted_reason",
+            "terminal_reason",
+        )
+        if key in budget and budget.get(key) not in (None, "", [], {})
+    } | {
+        "read_receipt_count": len(_mapping(budget.get("read_receipts")).get("items") or {}),
+    }
+
+
+def _compact_contract_state(
+    state: Mapping[str, Any],
+    *,
+    include_details: bool = False,
+) -> dict[str, Any]:
+    """Keep state transitions needed by replay without raw evidence bodies."""
+
+    ledger = _mapping(state.get("domain_ledger"))
+    if include_details:
+        hypotheses = [
+            {
+                "id": str(row.get("hypothesis_id") or row.get("id") or ""),
+                "claim_class": str(row.get("claim_class") or row.get("class") or ""),
+                "effect_kind": str(row.get("effect_kind") or ""),
+                "target": str(row.get("target") or ""),
+                "method": str(row.get("method") or ""),
+                "parameter": str(row.get("parameter") or ""),
+                "status": str(row.get("status") or ""),
+                "evidence_refs": _values(row.get("evidence_refs")),
+            }
+            for row in _hypothesis_rows(state.get("hypotheses"))
+        ]
+        obligations = [
+            {
+                "id": str(row.get("obligation_id") or row.get("id") or ""),
+                "claim_class": str(row.get("claim_class") or row.get("class") or ""),
+                "target": str(row.get("target") or ""),
+                "method": str(row.get("method") or ""),
+                "parameter": str(row.get("parameter") or ""),
+                "status": str(row.get("status") or ""),
+                "evidence_refs": _values(row.get("evidence_refs")),
+            }
+            for row in _obligation_rows(state.get("obligations"))
+        ]
+    else:
+        hypotheses = [
+            {
+                "id": str(row.get("hypothesis_id") or row.get("id") or ""),
+                "claim_class": str(row.get("claim_class") or row.get("class") or ""),
+                "status": str(row.get("status") or ""),
+            }
+            for row in _hypothesis_rows(state.get("hypotheses"))
+        ]
+        obligations = [
+            {
+                "id": str(row.get("obligation_id") or row.get("id") or ""),
+                "claim_class": str(row.get("claim_class") or row.get("class") or ""),
+                "status": str(row.get("status") or ""),
+            }
+            for row in _obligation_rows(state.get("obligations"))
+        ]
+    compact = {
+        "turn_index": int(state.get("turn_index") or 0),
+        "phase_label": str(state.get("phase_label") or ""),
+        "terminal_status": str(state.get("terminal_status") or ""),
+        "last_decision": dict(_mapping(state.get("last_decision"))),
+        "hypotheses": hypotheses,
+        "obligations": obligations,
+        "evidence_ref_count": len(_values(state.get("evidence_refs"))),
+        "evidence_fact_count": len(_rows(state.get("evidence_facts"))),
+        "recent_result_count": len(_rows(state.get("recent_results"))),
+        "domain_ledger": {
+            "revision": int(ledger.get("revision") or 0),
+            "finding_count": len(_rows(ledger.get("findings"))),
+            "verdict_count": len(_rows(ledger.get("verdicts"))),
+            "proof_attempt_count": len(_rows(ledger.get("proof_attempts"))),
+            "coverage_debt_count": len(_rows(ledger.get("coverage_debt"))),
+        },
+        "model_usage": dict(_mapping(state.get("model_usage"))),
+        "budget": _compact_budget(state.get("budget")),
+        "context_metrics": _rows(state.get("context_metrics"))[-1:],
+    }
+    if include_details:
+        compact["evidence_refs"] = list(
+            dict.fromkeys(
+                str(item) for item in _values(state.get("evidence_refs"))
+            )
+        )
+        compact["evidence_facts"] = [
+            {
+                "kind": str(row.get("kind") or ""),
+                "target": str(row.get("target") or ""),
+                "summary": str(row.get("summary") or "")[:260],
+                "evidence_refs": _values(row.get("evidence_refs")),
+            }
+            for row in _rows(state.get("evidence_facts"))
+        ]
+        compact["recent_results"] = [
+            {
+                "turn_index": int(row.get("turn_index") or 0),
+                "tool_id": str(row.get("tool_id") or ""),
+                "status": str(row.get("status") or ""),
+                "summary": str(row.get("summary") or "")[:320],
+                "evidence_refs": _values(row.get("evidence_refs")),
+                "argument_fingerprint": str(
+                    row.get("argument_fingerprint") or ""
+                ),
+            }
+            for row in _rows(state.get("recent_results"))
+        ]
+        compact["domain_ledger"] = {
+            "revision": int(ledger.get("revision") or 0),
+            "findings": _rows(ledger.get("findings")),
+            "verdicts": _rows(ledger.get("verdicts")),
+            "proof_attempts": _rows(ledger.get("proof_attempts")),
+            "coverage_debt": _rows(ledger.get("coverage_debt")),
+        }
+    return compact
+
+
+def compact_trace_payload(payload: Any) -> dict[str, Any]:
+    """Build a deterministic trace fixture from live events plus Host state."""
+
+    envelope = _mapping(payload)
+    events = _event_rows(payload)
+    host_state = _mapping(envelope.get("host_state"))
+    if isinstance(host_state.get("state"), Mapping):
+        host_state = _mapping(host_state.get("state"))
+    compact_events: list[dict[str, Any]] = []
+    for event in events:
+        event_type = str(event.get("event_type") or "")
+        state = _mapping(event.get("payload"))
+        if event_type == "host.agent_turn.completed":
+            compact_events.append(
+                {
+                    "event_type": event_type,
+                    "payload": _compact_contract_state(state),
+                }
+            )
+        elif event_type in {
+            "agent_runtime.model_call_completed",
+            "host_run.completed",
+            "host.session.finished",
+        }:
+            compact_events.append(
+                {
+                    "event_type": event_type,
+                    "payload": {
+                        key: state.get(key)
+                        for key in (
+                            "task_id",
+                            "status",
+                            "worker_kind",
+                            "usage",
+                            "error_type",
+                            "failure_stage",
+                        )
+                        if state.get(key) not in (None, "", [], {})
+                    },
+                }
+            )
+    return {
+        "schema_version": "netsec.host_contract_trace/1",
+        "engagement_id": str(host_state.get("engagement_id") or ""),
+        "events": compact_events,
+        "host_state": _compact_contract_state(
+            host_state,
+            include_details=True,
+        ),
+    }
 
 
 def audit_events(payload: Any) -> dict[str, Any]:
@@ -332,13 +524,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--events-json", default="")
     parser.add_argument("--baseline-json", default="")
+    parser.add_argument(
+        "--write-compact-trace",
+        default="",
+        help="write a sanitized deterministic trace fixture",
+    )
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.events_json:
         from pathlib import Path
 
-        payload = json.loads(Path(args.events_json).read_text(encoding="utf-8"))
+        source = Path(args.events_json)
+        if source.suffix == ".gz":
+            with gzip.open(source, "rt", encoding="utf-8") as handle:
+                payload = json.load(handle)
+        else:
+            payload = json.loads(source.read_text(encoding="utf-8"))
     elif args.engagement_id:
         payload = {
             "events": _fetch_events(args.base_url, args.engagement_id),
@@ -346,6 +548,41 @@ def main(argv: list[str] | None = None) -> int:
         }
     else:
         parser.error("engagement_id or --events-json is required")
+    if args.write_compact_trace:
+        from pathlib import Path
+
+        output = Path(args.write_compact_trace)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        trace = compact_trace_payload(payload)
+        if output.suffix == ".gz":
+            rendered = (
+                json.dumps(
+                    trace,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    sort_keys=True,
+                )
+                + "\n"
+            ).encode("utf-8")
+            with output.open("wb") as raw:
+                with gzip.GzipFile(
+                    filename="",
+                    fileobj=raw,
+                    mode="wb",
+                    mtime=0,
+                ) as handle:
+                    handle.write(rendered)
+        else:
+            output.write_text(
+                json.dumps(
+                    trace,
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
     replay = audit_events(payload)
     failures: list[str] = []
     if args.baseline_json:

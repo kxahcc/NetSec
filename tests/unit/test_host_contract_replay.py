@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import gzip
+import json
 from pathlib import Path
 
 
@@ -161,3 +163,82 @@ def test_baseline_compares_quality_and_efficiency_as_a_ratchet() -> None:
     assert any(item.startswith("findings_regressed") for item in failures)
     assert any(item.startswith("turns_regressed") for item in failures)
     assert any(item.startswith("cache_hit_rate_regressed") for item in failures)
+
+
+def test_compact_trace_is_self_contained_and_omits_raw_payloads() -> None:
+    payload = {
+        "events": [
+            _turn(
+                1,
+                hypotheses=[{"id": "h1", "status": "testing"}],
+                evidence_facts=[
+                    {
+                        "kind": "http_differential",
+                        "target": "http://target.test/item",
+                        "summary": "paired response delta",
+                        "evidence_refs": ["ev1"],
+                    }
+                ],
+                raw_http_body="must not be persisted",
+            )
+        ],
+        "host_state": {
+            "engagement_id": "eng-replay",
+            "turn_index": 1,
+            "terminal_status": "finished",
+            "evidence_facts": [
+                {
+                    "kind": "http_differential",
+                    "target": "http://target.test/item",
+                    "summary": "paired response delta",
+                    "evidence_refs": ["ev1"],
+                }
+            ],
+            "domain_ledger": {"findings": [], "verdicts": []},
+        },
+    }
+
+    trace = replay.compact_trace_payload(payload)
+    result = replay.audit_events(trace)
+
+    assert trace["schema_version"] == "netsec.host_contract_trace/1"
+    assert trace["events"][0]["payload"]["evidence_fact_count"] == 1
+    assert trace["host_state"]["evidence_facts"][0]["kind"] == "http_differential"
+    assert "raw_http_body" not in json.dumps(trace)
+    assert result["invariants_pass"] is True
+
+
+def test_compressed_trace_is_deterministic_and_loadable(tmp_path: Path) -> None:
+    payload = {
+        "events": [_turn(1, hypotheses=[{"id": "h1", "status": "testing"}])],
+        "host_state": {
+            "engagement_id": "eng-compressed",
+            "turn_index": 1,
+            "terminal_status": "finished",
+        },
+    }
+    rendered = (
+        json.dumps(
+            replay.compact_trace_payload(payload),
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        + "\n"
+    )
+    first = tmp_path / "trace-1.json.gz"
+    second = tmp_path / "trace-2.json.gz"
+    for path in (first, second):
+        with path.open("wb") as raw:
+            with gzip.GzipFile(
+                filename="",
+                fileobj=raw,
+                mode="wb",
+                mtime=0,
+            ) as handle:
+                handle.write(rendered.encode("utf-8"))
+
+    assert first.read_bytes() == second.read_bytes()
+    with gzip.open(first, "rt", encoding="utf-8") as handle:
+        loaded = json.load(handle)
+    assert loaded["schema_version"] == "netsec.host_contract_trace/1"

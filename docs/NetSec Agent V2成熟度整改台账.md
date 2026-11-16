@@ -453,9 +453,20 @@ R110 回答了“是否只会做工程”这一问题：主能力路径成立，
      findings/turns/calls/cache/prompt/debt。
    - R110 基线保存为 `docs/r110-host-regression-baseline.json`。任何新结果不得低于
      14 findings，或回退超过 R110 的 turns/calls/cache/prompt/debt 门槛。
+   - R110 自包含 golden trace 保存为 `docs/r110-host-contract-trace.json.gz`，包含
+     107 个 Host turn 的决策/状态迁移、工具摘要、Judge/finding/debt 与成本读数，
+     不包含原始响应正文；导出使用固定 gzip mtime，可作为确定性回归 fixture。
 6. **报告观察窗口**
    - acceptance scorecard 默认等待 active Report Writer 完成后再采样，避免把
      “Host 已 terminal、报告仍在生成”的几十秒窗口误判为残留活动任务。
+   - agent-runtime snapshot 增加 `report_writer_pending_count` 和 `report_pending`，
+     UI/验收不再只能从通用 `active_task_count` 猜测报告阶段。
+
+7. **证据缺口能力卡**
+   - ProofPlan 现同时输出 `capability_card`，明确 evidence gap、候选工具、方法论 Skill、
+     前置条件、清理要求和风险边界。
+   - 能力选择由缺失证据驱动；例如 client execution 要求浏览器会话，state change
+     要求 rollback/readback，upload 要求 artifact 清理，不再靠固定工具顺序或目标类名矩阵。
 
 离线门命令：
 

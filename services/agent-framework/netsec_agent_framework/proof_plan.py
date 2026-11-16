@@ -52,6 +52,89 @@ def _kind_key(value: Any) -> str:
     )
 
 
+def _capability_card(
+    *,
+    class_name: str,
+    effect_kind: str,
+    required: tuple[str, ...],
+    one_of: tuple[str, ...],
+    contract: Mapping[str, Any],
+    evidence_shape: str,
+) -> dict[str, Any]:
+    """Describe the capability needed for an evidence gap, not a fixed workflow."""
+
+    required_keys = {_kind_key(item) for item in required}
+    one_of_keys = {_kind_key(item) for item in one_of}
+    preconditions = [
+        "authorized_scope",
+        "target_bound_request_or_execution",
+    ]
+    if one_of_keys.intersection(
+        {
+            "http-differential",
+            "parser-differential",
+            "redirect-observation",
+            "race-observation",
+        }
+    ):
+        preconditions.append("stable_control_and_minimal_perturbation")
+    if (
+        "browser-execution" in required_keys
+        or "browser-execution" in one_of_keys
+    ):
+        preconditions.append("browser_session_at_exact_target_sink")
+    if one_of_keys.intersection(
+        {
+            "credential-accepted",
+            "authenticated-session",
+            "session-fixation-signal",
+            "cross-identity-access",
+            "unauthorized-resource-access",
+        }
+    ):
+        preconditions.append("usable_authentication_or_identity_context")
+    cleanup_requirements: list[str] = []
+    if bool(contract.get("verified_change_readback_rollback_required")):
+        cleanup_requirements.append(
+            "verified_rollback_and_identical_post_rollback_readback"
+        )
+    if class_name == "file_upload":
+        cleanup_requirements.append("remove_uploaded_artifact_and_verify_absence")
+    risk_boundary = (
+        "state_changing_with_cleanup"
+        if cleanup_requirements
+        else "bounded_observation_or_execution"
+    )
+    capability_key = "capability-" + hashlib.sha256(
+        json.dumps(
+            {
+                "class": class_name,
+                "effect": effect_kind,
+                "required": list(required),
+                "one_of": list(one_of),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    return {
+        "capability_id": capability_key,
+        "evidence_gap": evidence_shape,
+        "required_evidence_kinds": list(required),
+        "one_of_evidence_kinds": list(one_of),
+        "candidate_tool_refs": list(_strings(contract.get("candidate_tools"))),
+        "methodology_skill_refs": list(
+            _strings(contract.get("methodology_skill_refs"))
+        ),
+        "preconditions": list(dict.fromkeys(preconditions)),
+        "cleanup_requirements": cleanup_requirements,
+        "risk_boundary": risk_boundary,
+        "generic_http_fallback_only": bool(
+            contract.get("generic_http_is_fallback_only")
+        ),
+    }
+
+
 def build_proof_plan(
     *,
     claim_class: Any,
@@ -84,6 +167,15 @@ def build_proof_plan(
             "missing_evidence": [],
             "candidate_tools": [],
             "methodology_skill_refs": [],
+            "capability_card": {
+                "capability_id": "",
+                "evidence_gap": "declare a falsifiable mechanism and evidence contract",
+                "candidate_tool_refs": [],
+                "methodology_skill_refs": [],
+                "preconditions": ["authorized_scope"],
+                "cleanup_requirements": [],
+                "risk_boundary": "unknown_until_mechanism_is_declared",
+            },
             "claim_ready": False,
             "next_action": "declare_falsifiable_mechanism",
         }
@@ -146,13 +238,15 @@ def build_proof_plan(
     fingerprint = hashlib.sha256(
         json.dumps(material, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
+    effect_name = str(contract.get("effect_kind") or selected_effect)
+    evidence_shape_value = str(contract.get("evidence_shape") or "")
     return {
         "schema_version": PROOF_PLAN_SCHEMA_VERSION,
         "plan_id": f"proof-plan-{fingerprint}",
         "claim_class": class_name,
-        "effect_kind": str(contract.get("effect_kind") or selected_effect),
+        "effect_kind": effect_name,
         "contract_origin": contract_origin,
-        "evidence_shape": str(contract.get("evidence_shape") or ""),
+        "evidence_shape": evidence_shape_value,
         "observed_evidence_kinds": list(_strings(observed_evidence_kinds)),
         "required_evidence_kinds": list(required),
         "one_of_evidence_kinds": list(one_of),
@@ -161,6 +255,14 @@ def build_proof_plan(
         "candidate_tools": list(_strings(contract.get("candidate_tools"))),
         "methodology_skill_refs": list(
             _strings(contract.get("methodology_skill_refs"))
+        ),
+        "capability_card": _capability_card(
+            class_name=class_name,
+            effect_kind=effect_name,
+            required=required,
+            one_of=one_of,
+            contract=contract,
+            evidence_shape=evidence_shape_value,
         ),
         "claim_ready": claim_ready,
         "next_action": next_action,

@@ -23,6 +23,24 @@ def test_client_execution_is_not_claim_ready_from_http_reflection() -> None:
     assert plan["missing_evidence"] == ["browser_execution"]
     assert plan["next_action"] == "collect_missing_proof_evidence"
     assert "browser_verify" in plan["candidate_tools"]
+    card = plan["capability_card"]
+    assert "browser_session_at_exact_target_sink" in card["preconditions"]
+    assert card["generic_http_fallback_only"] is True
+    assert "browser_verify" in card["candidate_tool_refs"]
+
+
+def test_state_changing_capability_card_carries_cleanup_contract() -> None:
+    plan = build_proof_plan(
+        claim_class="csrf",
+        observed_evidence_kinds=(),
+    )
+
+    card = plan["capability_card"]
+    assert card["risk_boundary"] == "state_changing_with_cleanup"
+    assert "verified_rollback_and_identical_post_rollback_readback" in (
+        card["cleanup_requirements"]
+    )
+    assert "http_state_change_workflow" in card["candidate_tool_refs"]
 
 
 def test_client_execution_is_claim_ready_after_target_browser_execution() -> None:

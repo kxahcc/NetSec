@@ -74,6 +74,11 @@ def test_unready_effect_opportunity_is_proof_work_not_a_claim_ready_offer() -> N
     assert context["evidence_opportunities"][0]["missing_proof_evidence"] == [
         "browser_execution"
     ]
+    card = context["evidence_opportunities"][0]["proof_plans"][0][
+        "capability_card"
+    ]
+    assert "browser_session_at_exact_target_sink" in card["preconditions"]
+    assert "browser_verify" in card["candidate_tool_refs"]
 
 
 def test_completed_hypotheses_are_projected_once_per_semantic_surface() -> None:

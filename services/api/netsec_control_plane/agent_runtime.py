@@ -779,6 +779,18 @@ def build_agent_runtime_snapshot(
         for task in tasks
         if task.lease is not None and task.lease.status == "active"
     )
+    report_writer_pending_count = sum(
+        1
+        for task in tasks
+        if str(task.worker_kind or "") == "report_writer"
+        and task.status in {
+            "ready",
+            "running",
+            "waiting_user",
+            "waiting_agent",
+        }
+        and not _task_is_projection_only(task)
+    )
     if active_task_count == 0 and active_lease_count == 0:
         # A recent model call is evidence that work *was* running, not proof
         # that it still is.  Once every task and lease is terminal, the stale
@@ -830,6 +842,8 @@ def build_agent_runtime_snapshot(
             # counting them as "active" made a finished engagement read as if
             # work were outstanding (r9: "3 ready tasks, 0 leases").
             "active_task_count": active_task_count,
+            "report_writer_pending_count": report_writer_pending_count,
+            "report_pending": report_writer_pending_count > 0,
             "session_count": len(sessions),
             "total_session_count": len(all_sessions),
             "support_session_count": sum(

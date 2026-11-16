@@ -1529,7 +1529,7 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "applicability_records": 4,
     "evidence_access": 3,
     "evidence_facts": 4,
-    "evidence_opportunities": 6,
+    "evidence_opportunities": 4,
     "claim_ready_opportunities": 8,
     "recent_results": 2,
     "judge_feedback": 1,
@@ -1627,7 +1627,7 @@ def _bounded_turn_context(
             "unresolved_coverage_requirements": 6,
             # The model submits at most two claims per batch. Keep one batching
             # window visible, not eight duplicate opportunities in every turn.
-            "evidence_opportunities": 6,
+            "evidence_opportunities": 4,
             "claim_ready_opportunities": 4,
         }
         tighter = {
@@ -2831,11 +2831,37 @@ def _compact_proof_plans(value: Any) -> list[dict[str, Any]]:
                 "methodology_skill_refs": _string_values(
                     raw.get("methodology_skill_refs")
                 )[:3],
+                "capability_card": _compact_capability_card(
+                    raw.get("capability_card")
+                ),
                 "claim_ready": bool(raw.get("claim_ready")),
                 "next_action": _bounded_text_value(raw.get("next_action"), 80),
             }
         )
     return rows
+
+
+def _compact_capability_card(value: Any) -> dict[str, Any]:
+    card = value if isinstance(value, Mapping) else {}
+    return {
+        "capability_id": _bounded_text_value(card.get("capability_id"), 80),
+        "candidate_tool_refs": ",".join(
+            _string_values(card.get("candidate_tool_refs"))[:4]
+        ),
+        "methodology_skill_refs": ",".join(
+            _string_values(card.get("methodology_skill_refs"))[:3]
+        ),
+        "preconditions": ",".join(
+            _string_values(card.get("preconditions"))[:6]
+        ),
+        "cleanup_requirements": ",".join(
+            _string_values(card.get("cleanup_requirements"))[:4]
+        ),
+        "risk_boundary": _bounded_text_value(card.get("risk_boundary"), 80),
+        "generic_http_fallback_only": bool(
+            card.get("generic_http_fallback_only")
+        ),
+    }
 
 
 def _compact_applicability(row: Mapping[str, Any]) -> dict[str, Any]:
