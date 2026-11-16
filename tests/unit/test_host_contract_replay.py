@@ -159,6 +159,7 @@ def test_baseline_compares_quality_and_efficiency_as_a_ratchet() -> None:
             "cache_hit_rate": 0.82,
             "prompt_token_median": 62000,
             "coverage_debt": 40,
+            "contract_failures": 22,
         },
         {
             "min_findings": 14,
@@ -167,12 +168,14 @@ def test_baseline_compares_quality_and_efficiency_as_a_ratchet() -> None:
             "min_cache_hit": 0.83,
             "max_prompt_token_median": 60000,
             "max_coverage_debt": 38,
+            "max_contract_failures": 21,
         },
     )
 
     assert any(item.startswith("findings_regressed") for item in failures)
     assert any(item.startswith("turns_regressed") for item in failures)
     assert any(item.startswith("cache_hit_rate_regressed") for item in failures)
+    assert any(item.startswith("contract_failures_regressed") for item in failures)
 
 
 def test_compact_trace_is_self_contained_and_omits_raw_payloads() -> None:

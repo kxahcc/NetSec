@@ -532,6 +532,7 @@ def compare_baseline(replay: Mapping[str, Any], baseline: Mapping[str, Any]) -> 
         ("cache_hit_rate", "min_cache_hit", ">="),
         ("prompt_token_median", "max_prompt_token_median", "<="),
         ("coverage_debt", "max_coverage_debt", "<="),
+        ("contract_failures", "max_contract_failures", "<="),
     )
     for actual_key, baseline_key, operator in checks:
         if baseline_key not in baseline:

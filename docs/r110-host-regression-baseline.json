@@ -6,5 +6,6 @@
   "max_model_calls": 120,
   "min_cache_hit": 0.8294,
   "max_prompt_token_median": 65305,
-  "max_coverage_debt": 38
+  "max_coverage_debt": 38,
+  "max_contract_failures": 21
 }
