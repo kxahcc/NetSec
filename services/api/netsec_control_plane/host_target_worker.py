@@ -1905,15 +1905,16 @@ def _provider_tool_choice(
     context_mode: str,
     tools: list[dict[str, Any]],
 ) -> str:
-    """Force native control calls where free-form JSON has repeatedly failed."""
+    """Require a native call whenever the Host prompt exposes callable tools.
 
-    if tools and context_mode in {
-        "settlement",
-        "contract_repair_no_tools",
-        "claim_submit_repair",
-    }:
-        return "required"
-    return "auto"
+    Host decisions are either target tools or native control tools. Allowing a
+    prose-only response made DeepSeek emit no JSON, invalid JSON, or an empty
+    execute-tools intent, which then consumed generic repair turns. The caller
+    retains a one-shot fallback to ``auto`` for gateways that reject
+    ``tool_choice=required``.
+    """
+
+    return "required" if tools else "auto"
 
 
 def _provider_response_diagnostics(result: Any) -> dict[str, Any]:

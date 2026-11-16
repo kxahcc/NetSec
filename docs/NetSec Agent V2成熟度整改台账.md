@@ -260,6 +260,7 @@ R109 随后用于验证 breadth 修复。它在真实运行中触发过一次 br
 - 恢复时清空 consecutive failure streak、重新启用正常 tool loop，并保留全部 evidence/open obligations；
 - 每次恢复要求返回一个 provider-native tool call 或一个有效 control decision；
 - 两次恢复都耗尽后才 fail-closed，避免无限重试。
+- Host normal/repair/settlement 只要暴露了 callable tools，就使用 `tool_choice=required`；不兼容网关仍保留一次 `auto` 回退。Host 决策本来就必须是 native target/control call，禁止纯 prose 作为正常决策入口。
 
 R109 真实失败 state 回放显示：turn 76 的原终止点现在保持 `terminal_status=""`、进入 recovery cycle 1，不再终止会话。
 

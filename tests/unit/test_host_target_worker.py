@@ -351,7 +351,7 @@ def test_control_repair_forces_native_tool_choice() -> None:
         "contract_repair_no_tools", tools
     ) == "required"
     assert host_target_worker._provider_tool_choice("settlement", tools) == "required"
-    assert host_target_worker._provider_tool_choice("normal", tools) == "auto"
+    assert host_target_worker._provider_tool_choice("normal", tools) == "required"
     assert host_target_worker._provider_tool_choice("settlement", []) == "auto"
 
 
@@ -1754,7 +1754,7 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     assert result.state.obligations["obligation:hyp-1"]["status"] == "accepted"
     assert result.state.evidence_refs == ["ev-1"]
     assert provider.kwargs_history[0]["tools"]
-    assert provider.kwargs_history[0]["tool_choice"] == "auto"
+    assert provider.kwargs_history[0]["tool_choice"] == "required"
     assert "response_format" not in provider.kwargs_history[0]
     assert provider.calls == 4
     assert client.checkpoints[-1][0] == "finish"
@@ -1977,7 +1977,7 @@ def test_settlement_native_submit_claims_reaches_the_independent_judge(
         "record_state",
         "finish",
     }
-    assert agent_provider.kwargs_history[0]["tool_choice"] == "auto"
+    assert agent_provider.kwargs_history[0]["tool_choice"] == "required"
     assert "response_format" not in agent_provider.kwargs_history[0]
 
 
@@ -2426,7 +2426,7 @@ def test_browser_verify_receives_recorded_session_as_an_agent_owned_cookie_jar(
 
     assert result.status == "finished", result.reason
     assert provider.last_kwargs["tools"]
-    assert provider.last_kwargs["tool_choice"] == "auto"
+    assert provider.last_kwargs["tool_choice"] == "required"
     assert "response_format" not in provider.last_kwargs
     assert captured and captured[0].calls
     _tool_id, arguments = captured[0].calls[0]
