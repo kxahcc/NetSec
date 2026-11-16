@@ -6274,7 +6274,7 @@ def _compacted_decision_trace(
             {
                 "decision": decision,
                 "phase_label": str(value.get("phase_label") or ""),
-                "reason": _bounded_text(reason, limit=320),
+                "reason": _bounded_text(reason, limit=240),
             }
         )
     return rows[-12:]
@@ -6320,7 +6320,7 @@ def _compacted_failed_attempts(
             {
                 "tool_id": str(value.get("tool_id") or ""),
                 "status": str(value.get("status") or ""),
-                "summary": _bounded_text(value.get("summary") or "", limit=320),
+                "summary": _bounded_text(value.get("summary") or "", limit=260),
             }
         )
     return rows[-10:]
@@ -6400,7 +6400,7 @@ def _typed_evidence_fact_preview(
         target = str(fact.get("target") or "")
         summary = _bounded_text(
             redact_secrets(fact.get("summary") or ""),
-            limit=320,
+            limit=260,
         )
         identity = (kind, target, summary)
         if identity in seen:
@@ -7281,7 +7281,7 @@ def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         "call_id": str(result.get("call_id") or ""),
         "tool_id": str(result.get("tool_id") or ""),
         "status": str(result.get("status") or ""),
-        "summary": tool_result_summary(result, limit=500),
+        "summary": tool_result_summary(result, limit=450),
         "request_arguments": arguments,
         "artifact_refs": artifact_refs,
         "evidence_refs": _string_values(result.get("evidence_refs"))[:24],
@@ -12275,7 +12275,7 @@ def validate_agent_decision_turn(
                             "phase_label": update.phase_label,
                             "reason": _bounded_text(
                                 str(turn.get("reason") or ""),
-                                limit=320,
+                                limit=240,
                             ),
                             "tool_call_count": len(raw_calls),
                             "execution_status": "blocked_by_no_progress_breaker",
@@ -13278,7 +13278,7 @@ def validate_agent_decision_turn(
     transcript_turn = {
         "decision": decision,
         "phase_label": public_turn.get("phase_label"),
-        "reason": _bounded_text(public_turn.get("reason") or "", limit=320),
+        "reason": _bounded_text(public_turn.get("reason") or "", limit=240),
         "tool_call_count": len(update.pending_tool_calls),
         "hypothesis_update_count": len(hypothesis_updates),
         "claim_count": len(update.claim_submissions),

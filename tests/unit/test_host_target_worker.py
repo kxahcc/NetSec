@@ -588,6 +588,12 @@ def test_host_provider_payload_keeps_only_the_resident_starting_kit() -> None:
         "sqlmap_safe_probe",
         "external_mcp:cve:get_cve",
     ]
+    curl_schema = next(
+        row for row in selected if row["function"]["name"] == "curl_http_probe"
+    )
+    assert "must use http_state_change_workflow" in (
+        curl_schema["function"]["description"]
+    )
     # The direct curl capability is carried so the Host policy can name the
     # session-aware HTTP fallback it expects without relying on dynamic dispatch.
     assert len(host_target_worker._HOST_TARGET_RESIDENT_TOOL_IDS) <= 13

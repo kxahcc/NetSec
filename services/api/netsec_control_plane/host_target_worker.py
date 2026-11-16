@@ -278,6 +278,24 @@ _HOST_TARGET_RESIDENT_TOOL_IDS = frozenset(
     }
 )
 _HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT = 2
+_HOST_TARGET_TOOL_CONTRACT_HINTS = {
+    "curl_http_probe": (
+        "Use for state-neutral discovery/fallback. POST, PUT, PATCH, DELETE or "
+        "other durable target writes must use http_state_change_workflow."
+    ),
+    "browser_verify": (
+        "Use for browser observation or execution assertions. Durable browser "
+        "state changes must use http_state_change_workflow with rollback proof."
+    ),
+    "http_state_change_workflow": (
+        "For credential changes include baseline, change, post-change readback, "
+        "rollback, and the same readback after rollback."
+    ),
+    "resource_read": (
+        "Prefer typed facts and read receipts; read an exact artifact or virtual "
+        "resource only when its bytes are still needed."
+    ),
+}
 _HOST_TARGET_PROVIDER_STATE_FIELDS = frozenset(
     {
         "applicability_records",
@@ -417,7 +435,15 @@ def _host_target_model_tools(
         name = str(function.get("name") or tool.get("tool_id") or "").strip()
         canonical = internal_tool_id_from_function_name(name) or name
         if canonical in _HOST_TARGET_RESIDENT_TOOL_IDS:
-            selected.append(tool)
+            row = copy.deepcopy(dict(tool))
+            hint = _HOST_TARGET_TOOL_CONTRACT_HINTS.get(canonical)
+            function_row = row.get("function")
+            if hint and isinstance(function_row, dict):
+                description = str(function_row.get("description") or "").strip()
+                function_row["description"] = (
+                    f"{description} {hint}".strip()
+                )
+            selected.append(row)
         elif (
             canonical.startswith("external_mcp:")
             and external_count < _HOST_TARGET_DIRECT_EXTERNAL_MCP_LIMIT

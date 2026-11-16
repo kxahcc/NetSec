@@ -437,10 +437,13 @@ R110 回答了“是否只会做工程”这一问题：主能力路径成立，
      contract failure；该批次不执行，向模型返回换策略指令，并计入
      `decision_loop_breaker_count`。
    - `arguments.intentional_refresh=true` 可执行有明确理由的刷新。
+   - 已经成功执行过的同一 exact action 在下一回合即断路；失败重试仍允许有界重试。
+   - resident tool schema 直接声明 mutating curl/browser 必须走
+     `http_state_change_workflow`，减少“先执行、再因参数策略被拒”的无效调用。
 4. **上下文与缓存增量收敛**
    - transcript replay anchor 从 2 个降为 1 个；当前 typed workboard 已是动态状态真相。
    - 单回合 workboard 硬上限从 16K 收紧到 15.5K 字符；历史 tool arguments 上限从
-     600 降到 480 字符。
+     600 降到 480 字符；历史决策原因从 320 降到 240，工具摘要从 500 降到 450。
    - 保留 316.8K transcript 水位。R110 offline prefix replay 显示 append-only 预测
      cache 为 96.14%，实际 85.65% 的损失主要来自 3 次 middle rewrite；继续压低水位
      会增加 rewrite，方向错误。
