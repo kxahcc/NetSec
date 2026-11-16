@@ -27,6 +27,7 @@ def test_client_execution_is_not_claim_ready_from_http_reflection() -> None:
     assert "browser_session_at_exact_target_sink" in card["preconditions"]
     assert card["generic_http_fallback_only"] is True
     assert "browser_verify" in card["candidate_tool_refs"]
+    assert "wstg-injection" in card["methodology_skill_refs"]
 
 
 def test_state_changing_capability_card_carries_cleanup_contract() -> None:
@@ -41,6 +42,20 @@ def test_state_changing_capability_card_carries_cleanup_contract() -> None:
         card["cleanup_requirements"]
     )
     assert "http_state_change_workflow" in card["candidate_tool_refs"]
+
+
+def test_dependency_capability_routes_to_cve_and_knowledge_sources() -> None:
+    plan = build_proof_plan(
+        claim_class="vulnerable_dependency",
+        effect_kind="dependency_compromise",
+        observed_evidence_kinds=("version_to_vulnerability",),
+    )
+
+    card = plan["capability_card"]
+    assert "cve_lookup" in card["candidate_tool_refs"]
+    assert "knowledge_search" in card["candidate_tool_refs"]
+    assert plan["claim_ready"] is False
+    assert plan["next_action"] == "collect_one_of_required_effect_evidence"
 
 
 def test_client_execution_is_claim_ready_after_target_browser_execution() -> None:
