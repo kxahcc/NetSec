@@ -137,6 +137,49 @@ def test_opportunity_readiness_uses_only_the_refs_that_satisfy_the_plan() -> Non
     assert opportunity["claim_ready_evidence_refs"] == ["ev-browser"]
 
 
+def test_differential_readiness_keeps_control_and_payload_refs_atomic() -> None:
+    opportunity = enrich_opportunity_with_proof_plan(
+        {
+            "opportunity_id": "evidence-opportunity-sqli",
+            "suggested_claim_classes": ["sqli"],
+            "fact_kinds": ["http_differential"],
+            "evidence_refs": ["ev-control", "ev-payload"],
+            "evidence_atom_groups": [
+                {
+                    "kind": "http_differential",
+                    "evidence_refs": ["ev-control", "ev-payload"],
+                }
+            ],
+        }
+    )
+
+    plan = opportunity["proof_plans"][0]
+    assert plan["claim_ready"] is True
+    assert plan["claim_ready_evidence_refs"] == ["ev-control", "ev-payload"]
+
+
+def test_union_metadata_cannot_hide_a_missing_atomic_evidence_kind() -> None:
+    opportunity = enrich_opportunity_with_proof_plan(
+        {
+            "opportunity_id": "evidence-opportunity-stale-union",
+            "suggested_claim_classes": ["xss"],
+            "fact_kinds": ["browser_execution", "http_differential"],
+            "evidence_refs": ["ev-reflect"],
+            "evidence_atom_groups": [
+                {
+                    "kind": "http_differential",
+                    "evidence_refs": ["ev-reflect"],
+                }
+            ],
+        }
+    )
+
+    plan = opportunity["proof_plans"][0]
+    assert plan["claim_ready"] is False
+    assert plan["missing_evidence"] == ["browser_execution"]
+    assert plan["satisfied_evidence_kinds"] == []
+
+
 def test_unclassified_opportunity_requires_a_model_owned_mechanism() -> None:
     opportunity = enrich_opportunity_with_proof_plan(
         {

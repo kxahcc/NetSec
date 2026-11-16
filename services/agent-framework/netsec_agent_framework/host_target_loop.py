@@ -4956,6 +4956,22 @@ def _record_evidence_opportunities(
             reference: sorted(set(kinds))
             for reference, kinds in ref_fact_kinds.items()
         }
+        atom_groups = [
+            {
+                "kind": kind,
+                "evidence_refs": sorted(
+                    set(_string_values(fact.get("evidence_refs"))).intersection(
+                        evidence_refs
+                    )
+                ),
+            }
+            for fact in facts
+            for kind in (str(fact.get("kind") or "").strip(),)
+            if kind
+            and set(_string_values(fact.get("evidence_refs"))).intersection(
+                evidence_refs
+            )
+        ]
         evidence_preview = redact_secrets(
             tool_result_summary(result, limit=1_200)
         )
@@ -5083,6 +5099,11 @@ def _record_evidence_opportunities(
                 if isinstance(prior.get("evidence_ref_fact_kinds"), Mapping)
                 else {}
             )
+            prior_atom_groups = (
+                list(prior.get("evidence_atom_groups"))
+                if isinstance(prior.get("evidence_atom_groups"), (list, tuple))
+                else []
+            )
             merged_ref_fact_kinds: dict[str, list[str]] = {}
             for source in (prior_ref_fact_kinds, ref_fact_kinds):
                 for reference, kinds in source.items():
@@ -5096,6 +5117,14 @@ def _record_evidence_opportunities(
                             *_string_values(kinds),
                         }
                     )
+            merged_atom_groups = list(
+                {
+                    json.dumps(group, ensure_ascii=False, sort_keys=True, default=str): group
+                    for group in [*prior_atom_groups, *atom_groups]
+                    if isinstance(group, Mapping)
+                    and _string_values(group.get("evidence_refs"))
+                }.values()
+            )
             existing[opportunity_id] = {
                 "opportunity_id": opportunity_id,
                 "target": target,
@@ -5103,6 +5132,7 @@ def _record_evidence_opportunities(
                 "parameter": parameter,
                 "fact_kinds": sorted(fact_kinds),
                 "evidence_ref_fact_kinds": merged_ref_fact_kinds,
+                "evidence_atom_groups": merged_atom_groups,
                 "evidence_refs": merged_refs[:8],
                 "observations": merged_observations,
                 "evidence_preview": evidence_preview,
@@ -5285,7 +5315,25 @@ def _missing_claim_lane_evidence(
             if isinstance(opportunity.get("evidence_ref_fact_kinds"), Mapping)
             else {}
         )
-        if ref_matched and ref_fact_kinds:
+        atom_groups = (
+            list(opportunity.get("evidence_atom_groups"))
+            if isinstance(opportunity.get("evidence_atom_groups"), (list, tuple))
+            else []
+        )
+        if ref_matched and atom_groups:
+            for group in atom_groups:
+                if not isinstance(group, Mapping):
+                    continue
+                group_kind = str(group.get("kind") or "")
+                if group_kind not in {*required_all, *required_any}:
+                    continue
+                group_refs = set(_string_values(group.get("evidence_refs")))
+                group_aliases: set[str] = set()
+                for reference in group_refs:
+                    group_aliases.update(_evidence_reference_aliases(reference))
+                if group_aliases and group_aliases.issubset(wanted_ref_aliases):
+                    matched_kinds.add(group_kind)
+        elif ref_matched and ref_fact_kinds:
             for reference, kinds in ref_fact_kinds.items():
                 reference_aliases = set(_evidence_reference_aliases(reference))
                 if not wanted_ref_aliases.intersection(reference_aliases):

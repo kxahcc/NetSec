@@ -62,6 +62,7 @@ _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
 _HOST_TARGET_PROOF_TURN_FLOOR = 96
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
 _CLAIM_JUDGE_BATCH_SIZE = 2
+_CLAIM_JUDGE_BATCH_MAX_SOURCE_CHARS = 6_000
 _JUDGE_EVIDENCE_CATALOG_LIMIT = 64
 _HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
 _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
@@ -1141,8 +1142,7 @@ def run_host_target_session(
         # and was truncated before its verdict array closed. Judge at most two
         # claims per call: this preserves a small recoverable output contract
         # while reducing sparse-call cache loss from one-claim judging.
-        for start in range(0, len(claims), _CLAIM_JUDGE_BATCH_SIZE):
-            claim_batch = tuple(claims[start : start + _CLAIM_JUDGE_BATCH_SIZE])
+        for claim_batch in _claim_judge_batches(claims):
             base_messages = _judge_messages(
                 claim_batch,
                 current,
@@ -2444,6 +2444,8 @@ def _judge_messages(
             if isinstance(item, Mapping)
         )
     ]
+
+
     claim_rows = [dict(claim) for claim in claims]
     claim_is_coverage = any(
         str(claim.get("claim_kind") or claim.get("kind") or "").strip().lower()
@@ -2536,6 +2538,35 @@ def _judge_messages(
             ),
         },
     ]
+
+
+def _claim_judge_batches(
+    claims: Sequence[Mapping[str, Any]],
+) -> tuple[tuple[dict[str, Any], ...], ...]:
+    """Pair compact claims while keeping verbose verdicts independently recoverable."""
+
+    rows = [dict(claim) for claim in claims if isinstance(claim, Mapping)]
+    batches: list[tuple[dict[str, Any], ...]] = []
+    index = 0
+    while index < len(rows):
+        current = rows[index]
+        if index + 1 < len(rows):
+            following = rows[index + 1]
+            pair_chars = len(
+                json.dumps(
+                    [current, following],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    default=str,
+                )
+            )
+            if pair_chars <= _CLAIM_JUDGE_BATCH_MAX_SOURCE_CHARS:
+                batches.append((current, following))
+                index += 2
+                continue
+        batches.append((current,))
+        index += 1
+    return tuple(batches)
 
 
 def _coverage_claim_gate(

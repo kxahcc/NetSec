@@ -1,0 +1,91 @@
+# NetSec Agent V2 起 run 前审计清单
+
+更新时间：2026-11-16
+分支：`phase-r/v2`
+
+这份清单只回答一个问题：是否已经具备启动下一次真实 clean run 的理论条件。
+“通过”表示设计、实现和离线合同门已收口，不表示真实能力指标已经达标。
+
+## A. 单一状态真相与不变量
+
+- [x] Host turn、obligation、hypothesis、domain ledger、report 使用同一 canonical reducer。
+- [x] terminal hypothesis/obligation 不能复活。
+- [x] accepted verdict 必须有 target-bound evidence refs。
+- [x] finding 必须与 verdict、PoC、report fields 一致且去重。
+- [x] blocked/not_attempted 不再显示为覆盖完成。
+- [x] R110 golden trace 回放 0 不变量违规。
+
+## B. Coverage 与 settlement
+
+- [x] input review debt 按 endpoint/method/basis 批量化，底层 units 不丢失。
+- [x] static visited surface 与真实 proof/mechanism debt 使用统一 completion policy。
+- [x] target review 只由 canonical frontier 关闭，不由首个 finding 关闭。
+- [x] settlement 冻结后不能新增不存在的 surface/input judgement。
+- [x] partial finish 必须保留真实 blocking/deferred debt。
+- [x] C07/C08 禁止把 pending/blocked Report Writer 当成无活动任务。
+
+## C. ProofPlan 与证据原子性
+
+- [x] 机制先形成 effect-first ProofPlan，再决定是否 claim-ready。
+- [x] required/all 与 one-of evidence 分别判定。
+- [x] 未知机制可以声明证据合同；没有合同不能被当作 ready。
+- [x] claim-ready 按 evidence_ref 组合判定，不能借用未引用 sibling evidence。
+- [x] control/payload 或其它多 ref typed fact 按原子组处理，不能只取一个 ref。
+- [x] canonical opportunity 合并后仍保留 ref→fact 与 evidence atom group 映射。
+- [x] 未 ready 的 opportunity 只进入 proof work，不进入 claim triage。
+- [x] capability card 携带证据缺口、preconditions、cleanup、risk boundary、tools 和 Skill refs。
+
+## D. Judge 与批量合同
+
+- [x] Judge batch 上限为 2 claim。
+- [x] batch 大小按 claim 源数据长度自适应；大 claim 自动退回单条。
+- [x] batch 中一条合法、一条格式错误时，合法 row 可独立保留。
+- [x] 每条 Judge call 记录 batch size 与 stable-prefix SHA。
+- [x] Judge 输出结构错误是有界 repair，不丢弃所有已验证 claim。
+- [ ] 真实 run 验证 Judge batching 后调用数、cache 与 completion 是否改善。
+
+## E. 重复动作与工具合同
+
+- [x] 相同 action + ledger 无进展时不重复执行。
+- [x] 已成功 action 再出现时提前断路。
+- [x] intentional_refresh=true 是有界刷新出口。
+- [x] curl/browser durable mutation 的 resident schema 明确要求 state-change workflow。
+- [x] tool 参数错误不会被当作漏洞证据。
+
+## F. 上下文、缓存与成本
+
+- [x] current typed workboard 是唯一动态状态。
+- [x] 只保留一个历史 workboard cache anchor。
+- [x] 动态 workboard、tool arguments、decision reason 与历史 summary 均有硬上限。
+- [x] 不通过压低 transcript 水位换取表面 prompt 缩小；compaction prefix rewrite 优先优化。
+- [x] 回放按 Host/Judge/Web 组件拆分 prompt/cache/completion/duration。
+- [ ] 真实 run 验证 Host cache、Judge cache 和 prompt median。
+
+## G. Skills、Knowledge、MCP 与能力选择
+
+- [x] 能力选择由 missing evidence、preconditions 和 capability card 驱动。
+- [x] dependency 证据缺口可路由到 CVE/knowledge 能力。
+- [x] browser execution、state-change cleanup、upload cleanup 有明确能力边界。
+- [x] 不强制固定漏洞类矩阵，也不强制每个目标调用 MCP。
+- [ ] 真实 run 验证 Skill/Knowledge/MCP 是否在合适证据缺口下实际使用并正确归因。
+
+## H. Runtime 退役与执行权威
+
+- [x] legacy execution kernel、legacy orchestrator、legacy host-stage graph 物理退役。
+- [x] 单一 graph/单一 Host owner/单一 lease 语义 guard 通过。
+- [x] 通用 message trimming 由 LangChain SDK 承担。
+- [x] 安全语义、scope、proof/evidence contract 留在领域层。
+- [x] 不再存在第二套生产执行入口。
+
+## I. 报告与验收
+
+- [x] Report Writer pending/blocked 是一等运行指标。
+- [x] scorecard 等待 active writer，并把 pending/blocked 作为失败。
+- [x] 报告来源必须是当前 ledger snapshot。
+- [x] R110 findings/turns/calls/cache/prompt/debt/contract failures 已形成回归 ratchet。
+- [ ] 真实 run 验证最终报告能正常 final，而不是仅 truthful partial。
+
+## 起 run 结论
+
+理论/实现层 blocker 已清空；剩余未勾选项必须由真实 run 产生数据，不能在静态阶段伪造通过。
+下一次 run 只允许作为验收 run，不允许一边修改代码一边把该 run当调试器。

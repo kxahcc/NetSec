@@ -2193,6 +2193,20 @@ def test_claim_judge_contract_supports_a_bounded_two_claim_batch() -> None:
     assert host_target_worker._CLAIM_JUDGE_BATCH_SIZE == 2
 
 
+def test_judge_batch_is_adaptive_to_claim_size() -> None:
+    compact = [
+        {"obligation_id": "one", "claim": "small"},
+        {"obligation_id": "two", "claim": "small"},
+    ]
+    verbose = [
+        {"obligation_id": "three", "claim": "x" * 4_000},
+        {"obligation_id": "four", "claim": "y" * 4_000},
+    ]
+
+    assert [len(batch) for batch in host_target_worker._claim_judge_batches(compact)] == [2]
+    assert [len(batch) for batch in host_target_worker._claim_judge_batches(verbose)] == [1, 1]
+
+
 def test_malformed_batch_preserves_an_independently_valid_verdict() -> None:
     claims = (
         {"obligation_id": "obligation:one", "claim_class": "sqli"},

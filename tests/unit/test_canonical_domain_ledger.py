@@ -74,6 +74,12 @@ def test_evidence_opportunity_merge_preserves_per_reference_fact_kinds() -> None
                 "evidence_ref_fact_kinds": {
                     "ev-browser": ["browser_execution"],
                 },
+                "evidence_atom_groups": [
+                    {
+                        "kind": "browser_execution",
+                        "evidence_refs": ["ev-browser"],
+                    }
+                ],
                 "suggested_claim_classes": ["xss"],
             },
             {
@@ -86,6 +92,12 @@ def test_evidence_opportunity_merge_preserves_per_reference_fact_kinds() -> None
                 "evidence_ref_fact_kinds": {
                     "ev-reflect": ["http_differential"],
                 },
+                "evidence_atom_groups": [
+                    {
+                        "kind": "http_differential",
+                        "evidence_refs": ["ev-reflect"],
+                    }
+                ],
                 "suggested_claim_classes": ["xss"],
             },
         ],
@@ -98,6 +110,7 @@ def test_evidence_opportunity_merge_preserves_per_reference_fact_kinds() -> None
         "ev-browser": ["browser_execution"],
         "ev-reflect": ["http_differential"],
     }
+    assert len(rows[0]["evidence_atom_groups"]) == 2
 
 
 def _state() -> HostTargetLoopState:

@@ -204,6 +204,43 @@ def test_claim_preflight_cannot_borrow_an_uncited_evidence_kind() -> None:
     assert cited_execution == ""
 
 
+def test_differential_preflight_requires_both_atomic_evidence_refs() -> None:
+    opportunity = {
+        "opportunity_id": "evidence-opportunity-sqli",
+        "target": "http://target.test/sqli",
+        "method": "GET",
+        "parameter": "id",
+        "fact_kinds": ["http_differential"],
+        "evidence_refs": ["ev-control", "ev-payload"],
+        "evidence_atom_groups": [
+            {
+                "kind": "http_differential",
+                "evidence_refs": ["ev-control", "ev-payload"],
+            }
+        ],
+        "suggested_claim_classes": ["sqli"],
+    }
+    state = _state(obligations={}, evidence_opportunities=[opportunity])
+
+    half_pair = _missing_claim_lane_evidence(
+        state,
+        claim_class="sqli",
+        target="http://target.test/sqli",
+        evidence_refs=["ev-control"],
+        claim_goal="prove",
+    )
+    full_pair = _missing_claim_lane_evidence(
+        state,
+        claim_class="sqli",
+        target="http://target.test/sqli",
+        evidence_refs=["ev-control", "ev-payload"],
+        claim_goal="prove",
+    )
+
+    assert half_pair.startswith("sqli_requires_")
+    assert full_pair == ""
+
+
 def test_explicit_refresh_allows_an_intentional_identical_observation() -> None:
     state = _state(obligations={})
     turn = {

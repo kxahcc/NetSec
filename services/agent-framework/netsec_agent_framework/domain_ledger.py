@@ -930,6 +930,26 @@ def canonical_evidence_opportunities(state: Any) -> list[dict[str, Any]]:
                 )
         if merged_ref_kinds:
             existing["evidence_ref_fact_kinds"] = merged_ref_kinds
+        existing_atom_groups = (
+            list(existing.get("evidence_atom_groups"))
+            if isinstance(existing.get("evidence_atom_groups"), (list, tuple))
+            else []
+        )
+        row_atom_groups = (
+            list(row.get("evidence_atom_groups"))
+            if isinstance(row.get("evidence_atom_groups"), (list, tuple))
+            else []
+        )
+        merged_atom_groups = list(
+            {
+                json.dumps(group, ensure_ascii=False, sort_keys=True, default=str): group
+                for group in [*existing_atom_groups, *row_atom_groups]
+                if isinstance(group, Mapping)
+                and _strings(group.get("evidence_refs"))
+            }.values()
+        )
+        if merged_atom_groups:
+            existing["evidence_atom_groups"] = merged_atom_groups
         existing["observations"] = list(
             dict.fromkeys(
                 (

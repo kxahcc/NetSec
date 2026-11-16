@@ -149,15 +149,32 @@ def _normalize_ref_kinds(value: Any) -> dict[str, list[str]]:
 def _claim_ready_evidence_refs(
     plan: Mapping[str, Any],
     ref_kinds: Mapping[str, list[str]],
+    atom_groups: Iterable[Mapping[str, Any]] = (),
 ) -> list[str]:
     """Pick refs that jointly satisfy the plan without borrowing uncited facts."""
 
-    if not ref_kinds:
+    groups = [
+        {
+            "kind": str(group.get("kind") or "").strip(),
+            "evidence_refs": list(_strings(group.get("evidence_refs"))),
+        }
+        for group in atom_groups
+        if isinstance(group, Mapping) and _strings(group.get("evidence_refs"))
+    ]
+    if not ref_kinds and not groups:
         return []
     required = _strings(plan.get("required_evidence_kinds"))
     one_of = _strings(plan.get("one_of_evidence_kinds"))
     chosen: list[str] = []
     for required_kind in required:
+        matching_groups = [
+            group
+            for group in groups
+            if _kind_key(group["kind"]) == _kind_key(required_kind)
+        ]
+        if matching_groups:
+            chosen.extend(matching_groups[0]["evidence_refs"])
+            continue
         match = next(
             (
                 reference
@@ -172,6 +189,14 @@ def _claim_ready_evidence_refs(
         chosen.append(match)
     if one_of:
         wanted = {_kind_key(kind) for kind in one_of}
+        matching_groups = [
+            group
+            for group in groups
+            if _kind_key(group["kind"]) in wanted
+        ]
+        if matching_groups:
+            chosen.extend(matching_groups[0]["evidence_refs"])
+            return sorted(dict.fromkeys(chosen))
         match = next(
             (
                 reference
@@ -330,6 +355,11 @@ def enrich_opportunity_with_proof_plan(
     enriched = dict(row)
     observed = _strings(row.get("fact_kinds"))
     ref_kinds = _normalize_ref_kinds(row.get("evidence_ref_fact_kinds"))
+    atom_groups = [
+        dict(group)
+        for group in row.get("evidence_atom_groups") or ()
+        if isinstance(group, Mapping)
+    ]
     row_refs = set(_strings(row.get("evidence_refs")))
     for fact in evidence_facts:
         if not isinstance(fact, Mapping):
@@ -353,10 +383,61 @@ def enrich_opportunity_with_proof_plan(
         if canonical_class_name(claim_class)
     ]
     for plan in plans:
-        if ref_kinds:
-            ready_refs = _claim_ready_evidence_refs(plan, ref_kinds)
+        if ref_kinds or atom_groups:
+            ready_refs = _claim_ready_evidence_refs(
+                plan,
+                ref_kinds,
+                atom_groups,
+            )
             plan["claim_ready_evidence_refs"] = ready_refs
             plan["claim_ready"] = bool(ready_refs)
+            if not ready_refs:
+                available = {
+                    _kind_key(group.get("kind"))
+                    for group in atom_groups
+                    if _strings(group.get("evidence_refs"))
+                } | {
+                    _kind_key(kind)
+                    for kinds in ref_kinds.values()
+                    for kind in kinds
+                }
+                plan["satisfied_evidence_kinds"] = [
+                    kind
+                    for kind in _strings(
+                        [
+                            *plan.get("required_evidence_kinds", []),
+                            *plan.get("one_of_evidence_kinds", []),
+                        ]
+                    )
+                    if _kind_key(kind) in available
+                ]
+                missing_required = [
+                    kind
+                    for kind in _strings(plan.get("required_evidence_kinds"))
+                    if _kind_key(kind) not in available
+                ]
+                one_of = _strings(plan.get("one_of_evidence_kinds"))
+                missing_one_of = (
+                    list(one_of)
+                    if one_of
+                    and not available.intersection(
+                        {_kind_key(kind) for kind in one_of}
+                    )
+                    else []
+                )
+                indexed_missing = list(
+                    dict.fromkeys((*missing_required, *missing_one_of))
+                )
+                if indexed_missing:
+                    plan["missing_evidence"] = indexed_missing
+                    plan["next_action"] = (
+                        "collect_one_of_required_effect_evidence"
+                        if missing_one_of and not missing_required
+                        else "collect_missing_proof_evidence"
+                    )
+                elif not _strings(plan.get("missing_evidence")):
+                    plan["missing_evidence"] = ["complete_evidence_atom_group"]
+                    plan["next_action"] = "complete_evidence_atom_group"
         else:
             # Legacy states may predate the per-reference fact index. Keep the
             # conservative union reading only when no index can be reconstructed.
