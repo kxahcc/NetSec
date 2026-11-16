@@ -473,6 +473,11 @@ Evidence Judge 24 calls / 408K prompt / 31.71% cache；Web Surface 4 calls /
 87.6K prompt / 88.0% cache。Judge 仍是下一个明确的缓存与耗时优化点，不能用
 Host cache 或整体平均掩盖。
 
+Judge 已改为最多 2 条 claim 一个 bounded call：仍低于曾导致输出截断的 8 条批量，
+但可把同一 target state 下的稀疏 Judge 调用数近半，并复用相同 stable prefix。
+每次 Judge 模型调用现在记录 `claim_batch_size` 和 `judge_stable_prefix_sha`，
+后续 run 可区分真实 prefix 变化与 provider 缓存过期。
+
 离线门命令：
 
 ```bash

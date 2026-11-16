@@ -250,6 +250,7 @@ def compact_trace_payload(payload: Any) -> dict[str, Any]:
                             "worker_kind",
                             "route",
                             "summary",
+                            "metadata",
                             "usage",
                             "duration_ms",
                             "error_type",

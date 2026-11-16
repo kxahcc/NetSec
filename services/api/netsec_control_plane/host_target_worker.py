@@ -61,6 +61,7 @@ from .surface_discovery import MAX_ARTIFACT_BYTES, attach_surface_observations
 _HOST_TARGET_SESSION_MIN_TOOL_CALLS = 256
 _HOST_TARGET_PROOF_TURN_FLOOR = 96
 _CLAIM_JUDGE_MAX_ATTEMPTS = 2
+_CLAIM_JUDGE_BATCH_SIZE = 2
 _JUDGE_EVIDENCE_CATALOG_LIMIT = 64
 _HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
 _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
@@ -1137,15 +1138,27 @@ def run_host_target_session(
         usage_total: dict[str, int | float] = {}
         verdicts: list[dict[str, Any]] = []
         # A single all-claims Judge response hit 8192 completion tokens on r32
-        # and was truncated before its verdict array closed.  Judge one claim at
-        # a time: the proving Agent may work a broad surface, but the verifier's
-        # output contract must stay small and independently recoverable.
-        for claim in claims:
+        # and was truncated before its verdict array closed. Judge at most two
+        # claims per call: this preserves a small recoverable output contract
+        # while reducing sparse-call cache loss from one-claim judging.
+        for start in range(0, len(claims), _CLAIM_JUDGE_BATCH_SIZE):
+            claim_batch = tuple(claims[start : start + _CLAIM_JUDGE_BATCH_SIZE])
             base_messages = _judge_messages(
-                (claim,),
+                claim_batch,
                 current,
                 read_bytes=lambda uri: _read_evidence_bytes(runtime, uri),
             )
+            stable_prefix_payload = json.dumps(
+                list(base_messages[:2]),
+                ensure_ascii=False,
+                sort_keys=True,
+            ).encode("utf-8")
+            judge_metadata = {
+                "claim_batch_size": len(claim_batch),
+                "judge_stable_prefix_sha": hashlib.sha256(
+                    stable_prefix_payload
+                ).hexdigest(),
+            }
             messages = list(base_messages)
             for attempt in range(_CLAIM_JUDGE_MAX_ATTEMPTS):
                 started = time.perf_counter()
@@ -1193,6 +1206,7 @@ def run_host_target_session(
                     usage=usage,
                     duration_ms=round((time.perf_counter() - started) * 1000),
                     purpose="claim_judge",
+                    metadata=judge_metadata,
                 )
                 content = getattr(
                     getattr(result, "message", None),
@@ -1201,7 +1215,7 @@ def run_host_target_session(
                 )("content", "")
                 rows, issues = _claim_judge_rows_from_content(
                     str(content or ""),
-                    claim,
+                    claim_batch,
                 )
                 if not issues:
                     verdicts.extend(rows)
@@ -1245,7 +1259,10 @@ def run_host_target_session(
                 # for every other obligation and kill the whole target session.
                 # Keep the claim open with a retryable, non-accepting verdict;
                 # the proving Agent can attach better evidence or resubmit.
-                verdicts.append(_claim_judge_fallback_verdict(claim, issues))
+                verdicts.extend(
+                    _claim_judge_fallback_verdict(claim, issues)
+                    for claim in claim_batch
+                )
         return {"verdicts": verdicts, "usage": usage_total}
 
     judge = build_control_plane_claim_judge(
@@ -2894,7 +2911,7 @@ def _parse_json_value(text: str) -> Any:
 
 def _claim_judge_rows_from_content(
     content: str,
-    claim: Mapping[str, Any],
+    claims: Mapping[str, Any] | Sequence[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
     """Parse one independent Judge answer without inventing a verdict.
 
@@ -2923,7 +2940,12 @@ def _claim_judge_rows_from_content(
     rows = [dict(row) for row in raw_rows if isinstance(row, Mapping)]
     if not rows:
         return [], ("judge_output_has_no_verdict_rows",)
-    return rows, _judge_contract_issues(rows, (dict(claim),))
+    claim_rows = (
+        (dict(claims),)
+        if isinstance(claims, Mapping)
+        else tuple(dict(claim) for claim in claims if isinstance(claim, Mapping))
+    )
+    return rows, _judge_contract_issues(rows, claim_rows)
 
 
 def _claim_judge_fallback_verdict(

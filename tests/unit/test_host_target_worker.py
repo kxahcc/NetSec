@@ -1773,6 +1773,13 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     assert [row["metadata"]["purpose"] for row in completed_model_calls].count(
         "claim_judge"
     ) == 1
+    judge_call = next(
+        row
+        for row in completed_model_calls
+        if row["metadata"]["purpose"] == "claim_judge"
+    )
+    assert judge_call["metadata"]["claim_batch_size"] == 1
+    assert len(judge_call["metadata"]["judge_stable_prefix_sha"]) == 64
     assert [
         row for row in client.model_calls
         if row["status"] == "started" and row["metadata"]["purpose"] == "agent_turn"
@@ -2152,6 +2159,38 @@ def test_claim_judge_malformed_fallback_stays_retryable() -> None:
     assert verdict["status"] == "needs_evidence"
     assert verdict["evidence_refs"] == ["ev-1"]
     assert verdict["missing"] == ["independent_judge_contract_invalid"]
+
+
+def test_claim_judge_contract_supports_a_bounded_two_claim_batch() -> None:
+    claims = (
+        {"obligation_id": "obligation:one", "claim_class": "sqli"},
+        {"obligation_id": "obligation:two", "claim_class": "xss"},
+    )
+    content = json.dumps(
+        {
+            "verdicts": [
+                {
+                    "obligation_id": "obligation:one",
+                    "status": "inconclusive",
+                    "reason": "control was missing",
+                },
+                {
+                    "obligation_id": "obligation:two",
+                    "status": "inconclusive",
+                    "reason": "browser execution was missing",
+                },
+            ]
+        }
+    )
+
+    rows, issues = host_target_worker._claim_judge_rows_from_content(
+        content,
+        claims,
+    )
+
+    assert len(rows) == 2
+    assert issues == ()
+    assert host_target_worker._CLAIM_JUDGE_BATCH_SIZE == 2
 
 
 def test_target_session_tool_batch_receives_the_newly_recorded_cookie(
@@ -2633,7 +2672,7 @@ def test_coverage_claim_gate_ignores_stale_derived_cache() -> None:
     assert snapshot["missing"] == []
 
 
-def test_multiple_claims_are_judged_in_separate_bounded_calls(
+def test_multiple_claims_share_one_bounded_judge_call(
     tmp_path,
 ) -> None:
     evidence = {}
@@ -2689,30 +2728,34 @@ def test_multiple_claims_are_judged_in_separate_bounded_calls(
             nonlocal agent_calls, judge_calls
             if kwargs.get("tools") is None:
                 judge_calls += 1
-                payload = json.loads(kwargs["messages"][-1]["content"])
-                claim = payload["claims"][0]
-                obligation_id = claim["obligation_id"]
-                evidence_id = claim["evidence_refs"][0]
+                payload = next(
+                    json.loads(message["content"])
+                    for message in reversed(kwargs["messages"])
+                    if message.get("role") == "user"
+                    and '"claims"' in str(message.get("content") or "")
+                )
+                verdicts = [
+                    {
+                        "obligation_id": claim["obligation_id"],
+                        "status": "accepted",
+                        "claim_kind": "finding",
+                        "evidence_shape": "readback",
+                        "evidence_refs": [claim["evidence_refs"][0]],
+                        "reason": "the cited artifact proves the claim",
+                        "self_review": {
+                            "counter_hypothesis": "a cached fixed response",
+                            "ruled_out": True,
+                        },
+                    }
+                    for claim in payload["claims"]
+                ]
                 return LLMResult(
                     raw={},
                     message={
                         "role": "assistant",
                         "content": json.dumps(
                             {
-                                "verdicts": [
-                                    {
-                                        "obligation_id": obligation_id,
-                                        "status": "accepted",
-                                        "claim_kind": "finding",
-                                        "evidence_shape": "readback",
-                                        "evidence_refs": [evidence_id],
-                                        "reason": "the cited artifact proves the claim",
-                                        "self_review": {
-                                            "counter_hypothesis": "a cached fixed response",
-                                            "ruled_out": True,
-                                        },
-                                    }
-                                ]
+                            "verdicts": verdicts
                             }
                         ),
                     },
@@ -2793,7 +2836,7 @@ def test_multiple_claims_are_judged_in_separate_bounded_calls(
     )
 
     assert result.status == "finished", result.reason
-    assert judge_calls == 2
+    assert judge_calls == 1
     assert result.state.obligations["obligation:one"]["status"] == "accepted"
     assert result.state.obligations["obligation:two"]["status"] == "accepted"
     assert (
