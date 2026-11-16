@@ -248,6 +248,8 @@ def compact_trace_payload(payload: Any) -> dict[str, Any]:
                             "task_id",
                             "status",
                             "worker_kind",
+                            "route",
+                            "summary",
                             "usage",
                             "duration_ms",
                             "error_type",
@@ -429,12 +431,22 @@ def audit_events(payload: Any) -> dict[str, Any]:
         for event in events
         if str(event.get("event_type") or "")
         == "agent_runtime.model_call_completed"
+        and str(_mapping(event.get("payload")).get("route") or "")
+        != "control_plane_hook"
         and str(_mapping(event.get("payload")).get("worker_kind") or "")
-        == "host_pentest"
+        != "report_writer"
+    ]
+    host_agent_calls = [
+        row
+        for row in model_calls
+        if "host target agent turn" in str(row.get("summary") or "").lower()
     ]
     component_usage: dict[str, dict[str, Any]] = {}
     for row in model_calls:
         worker = str(row.get("worker_kind") or "unknown")
+        summary = str(row.get("summary") or "").lower()
+        if "independent claim judge" in summary:
+            worker = "evidence_judge"
         usage = _mapping(row.get("usage"))
         component = component_usage.setdefault(
             worker,
@@ -465,6 +477,11 @@ def audit_events(payload: Any) -> dict[str, Any]:
     prompt_tokens = [
         int(_mapping(row.get("usage")).get("prompt_tokens") or 0)
         for row in model_calls
+        if int(_mapping(row.get("usage")).get("prompt_tokens") or 0) > 0
+    ]
+    host_prompt_tokens = [
+        int(_mapping(row.get("usage")).get("prompt_tokens") or 0)
+        for row in host_agent_calls
         if int(_mapping(row.get("usage")).get("prompt_tokens") or 0) > 0
     ]
     prompt_tokens.sort()
@@ -514,6 +531,11 @@ def audit_events(payload: Any) -> dict[str, Any]:
         "prompt_token_median": prompt_tokens[len(prompt_tokens) // 2]
         if prompt_tokens
         else None,
+        "host_prompt_token_median": (
+            host_prompt_tokens[len(host_prompt_tokens) // 2]
+            if host_prompt_tokens
+            else None
+        ),
         "contract_failures": int(budget.get("model_contract_failures") or 0),
         "decision_loop_breaker_count": int(
             budget.get("decision_loop_breaker_count") or 0

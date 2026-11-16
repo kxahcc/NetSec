@@ -83,6 +83,7 @@ def test_replay_passes_a_consistent_evidence_bound_session() -> None:
             "event_type": "agent_runtime.model_call_completed",
             "payload": {
                 "worker_kind": "host_pentest",
+                    "summary": "Host target Agent turn completed.",
                 "usage": {"prompt_tokens": 4000},
             },
         },
@@ -90,9 +91,18 @@ def test_replay_passes_a_consistent_evidence_bound_session() -> None:
             "event_type": "agent_runtime.model_call_completed",
             "payload": {
                 "worker_kind": "host_pentest",
+                    "summary": "Host target Agent turn completed.",
                 "usage": {"prompt_tokens": 6000},
             },
         },
+            {
+                "event_type": "agent_runtime.model_call_completed",
+                "payload": {
+                    "worker_kind": "host_pentest",
+                    "summary": "Independent claim Judge call completed.",
+                    "usage": {"prompt_tokens": 1000},
+                },
+            },
         {"event_type": "host_run.completed", "payload": {"status": "succeeded"}},
     ]
 
@@ -101,8 +111,10 @@ def test_replay_passes_a_consistent_evidence_bound_session() -> None:
     assert result["invariants_pass"] is True
     assert result["violations"] == []
     assert result["findings"] == 1
-    assert result["prompt_token_median"] == 6000
+    assert result["prompt_token_median"] == 4000
+    assert result["host_prompt_token_median"] == 6000
     assert result["component_usage"]["host_pentest"]["calls"] == 2
+    assert result["component_usage"]["evidence_judge"]["calls"] == 1
     assert result["tool_usage"][0]["tool_id"] == "browser_verify"
 
 

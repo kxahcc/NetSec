@@ -468,6 +468,11 @@ R110 回答了“是否只会做工程”这一问题：主能力路径成立，
    - 能力选择由缺失证据驱动；例如 client execution 要求浏览器会话，state change
      要求 rollback/readback，upload 要求 artifact 清理，不再靠固定工具顺序或目标类名矩阵。
 
+R110 组件归因当前为：Host Agent 107 calls / 8.06M prompt / 85.62% cache；
+Evidence Judge 24 calls / 408K prompt / 31.71% cache；Web Surface 4 calls /
+87.6K prompt / 88.0% cache。Judge 仍是下一个明确的缓存与耗时优化点，不能用
+Host cache 或整体平均掩盖。
+
 离线门命令：
 
 ```bash
