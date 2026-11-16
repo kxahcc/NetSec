@@ -1449,7 +1449,10 @@ class HostTargetLoopRunner:
                         "content": json.dumps(
                             {
                                 "kind": "coverage_breadth_deferred",
-                                "candidates": deferred_candidates,
+                                "candidates": [
+                                    _compact_coverage_checkpoint_candidate(row)
+                                    for row in deferred_candidates
+                                ],
                                 "cooldown_until_turn": update.turn_index
                                 + cooldown_turns,
                                 "open_proof_obligation_ids": open_proof_obligation_ids,
@@ -1789,8 +1792,8 @@ class HostTargetLoopRunner:
                         "total_failures": failures,
                         "max_consecutive_failures": _MAX_MODEL_CONTRACT_REPAIRS,
                         "failure_signature": signature,
-                        "error": str(error),
-                        "correction": correction,
+                        "error": _bounded_text(str(error), limit=500),
+                        "correction": _bounded_text(correction, limit=500),
                         "required_response": (
                             "Return one valid JSON decision, or a valid provider "
                             "tool call. Use only the documented decision names and "
@@ -8933,6 +8936,29 @@ def _coverage_candidate_key(candidate: Mapping[str, Any]) -> str:
     )
 
 
+def _compact_coverage_checkpoint_candidate(
+    candidate: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Keep the actionable identity without replaying the full proof lane."""
+
+    unit = (
+        candidate.get("unit")
+        if isinstance(candidate.get("unit"), Mapping)
+        else {}
+    )
+    return {
+        "kind": _bounded_text(candidate.get("kind") or "mechanism", limit=40),
+        "class": _bounded_text(
+            canonical_class_name(candidate.get("class")),
+            limit=80,
+        ),
+        "endpoint": _bounded_text(unit.get("endpoint"), limit=260),
+        "method": _bounded_text(unit.get("method") or "GET", limit=16),
+        "parameter": _bounded_text(unit.get("name"), limit=120),
+        "basis": _bounded_text(candidate.get("basis"), limit=120),
+    }
+
+
 def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     """Interleave aged surface, input and mechanism debt with proof work.
 
@@ -9104,7 +9130,10 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
                 "content": json.dumps(
                     {
                         "kind": "coverage_lane_starvation_escalation",
-                        "candidates": starved_candidates[:6],
+                            "candidates": [
+                                _compact_coverage_checkpoint_candidate(row)
+                                for row in starved_candidates[:6]
+                            ],
                         "instruction": (
                             "These live surface or mechanism debts remained across "
                             "breadth checkpoints and have no model-owned work. The next "
@@ -9128,7 +9157,10 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
             "content": json.dumps(
                 {
                     "kind": "coverage_lane_checkpoint",
-                    "breadth_candidates": candidates,
+                    "breadth_candidates": [
+                        _compact_coverage_checkpoint_candidate(row)
+                        for row in candidates
+                    ],
                     "instruction": (
                         "These executable debts are derived only from live target surfaces. "
                         "Interleave breadth with proof: review an unowned input, visit an "

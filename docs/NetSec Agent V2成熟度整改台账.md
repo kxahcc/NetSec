@@ -220,7 +220,7 @@ R107 之后只保留三个顶层问题，每项都包含实现合同和验收指
 
 本轮截至当前完成：
 
-- Host/context/worker/agent-framework/surface/tool-search、prompt-cache、MCP、tool-surface 与 acceptance 定向聚合回归：`728 passed`。
+- Host/context/worker/agent-framework/surface/tool-search、prompt-cache、MCP、tool-surface 与 acceptance 定向聚合回归：`729 passed`。
 - `ruff` 与 `git diff --check` 通过。
 - R108 已完成一次真实 clean run；其真实结果与失败根因见下一节，不能把本轮合同测试等同于最终能力通过。
 
@@ -262,6 +262,12 @@ R109 随后用于验证 breadth 修复。它在真实运行中触发过一次 br
 - 两次恢复都耗尽后才 fail-closed，避免无限重试。
 
 R109 真实失败 state 回放显示：turn 76 的原终止点现在保持 `terminal_status=""`、进入 recovery cycle 1，不再终止会话。
+
+针对 R109 暴露的 prompt 增长又做两项不增加 compaction 的优化：
+
+- claim-repair 回合重新强制 16K 绝对上限；超过时只丢可由 `netsec://current-context` 重取的派生摘要，不丢 claim/evidence/mutation/required-action 合同。
+- coverage checkpoint 与 starvation escalation 不再反复携带完整 proof-lane 对象，只保留 kind/class/endpoint/method/parameter/basis；可执行能力合同仍由当前工作板的 `required_coverage_actions`/`proof_frontier` 提供。
+- claim-ready 窗口从 8 条降到 4 条。模型单批最多提交 2 条，4 条足够轮转，其余可从完整 context resource 读取，避免每个 prompt 重复携带过多候选。
 
 ### 故障域不变量
 

@@ -893,11 +893,11 @@ def test_coverage_lane_checkpoint_surfaces_observed_but_unopened_mechanisms() ->
         for row in message["breadth_candidates"]
         if row.get("kind") == "mechanism"
     } == {"xss", "file_upload"}
-    assert next(
+    checkpoint_mechanism = next(
         row for row in message["breadth_candidates"] if row.get("kind") == "mechanism"
-    )["proof_lane"][
-        "candidate_tools"
-    ]
+    )
+    assert checkpoint_mechanism["endpoint"]
+    assert "proof_lane" not in checkpoint_mechanism
     before = len(state.transcript)
     state.turn_index = 12
     _append_coverage_lane_checkpoint(state)

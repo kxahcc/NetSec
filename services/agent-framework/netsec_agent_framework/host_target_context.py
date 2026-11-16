@@ -1480,6 +1480,16 @@ _TURN_CONTEXT_LAST_RESORT_DROP_ORDER = (
     "obligation_contract",
 )
 
+_TURN_CONTEXT_ABSOLUTE_DROP_ORDER = (
+    "exploration",
+    "capability_attribution",
+    "context_only_input_units",
+    "unreviewed_visited_endpoints",
+    "surface_review_records",
+    "source_shortlist",
+    "source_usage",
+)
+
 # A target workboard is a decision surface, not an evidence archive.  These are
 # the executable frontier and durable references the model needs to choose the
 # next action; full rows remain in typed state and are available through
@@ -1610,8 +1620,10 @@ def _bounded_turn_context(
         breadth_floors = {
             "proof_frontier": 8,
             "unresolved_coverage_requirements": 6,
-            "evidence_opportunities": 8,
-            "claim_ready_opportunities": 8,
+            # The model submits at most two claims per batch. Keep one batching
+            # window visible, not eight duplicate opportunities in every turn.
+            "evidence_opportunities": 6,
+            "claim_ready_opportunities": 4,
         }
         tighter = {
             key: min(value, max(keep, breadth_floors.get(key, keep)))
@@ -1683,6 +1695,16 @@ def _bounded_turn_context(
             if target_state.get(key) not in (None, "", [], {})
         }
     for key in _TURN_CONTEXT_LAST_RESORT_DROP_ORDER:
+        if _serialized_chars(projected) <= body_budget:
+            break
+        if key in projected:
+            projected.pop(key, None)
+            dropped_top_level_keys.append(key)
+    # Dynamic policy text is added after the first workboard projection, so a
+    # second hard pass must still be able to honor the declared absolute cap.
+    # These fields are useful summaries but remain available through
+    # netsec://current-context; evidence/claim frontiers stay protected.
+    for key in _TURN_CONTEXT_ABSOLUTE_DROP_ORDER:
         if _serialized_chars(projected) <= body_budget:
             break
         if key in projected:

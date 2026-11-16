@@ -1814,7 +1814,7 @@ def test_claim_ready_contracts_survive_the_standard_context_compression() -> Non
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert len(context["claim_ready_opportunities"]) == 8
+    assert len(context["claim_ready_opportunities"]) == 4
     first = context["claim_ready_opportunities"][0]
     assert first["obligation_id"] == "opportunity:opportunity-0"
     assert first["target"] == "http://target.test/items/0"
@@ -1946,6 +1946,51 @@ def test_hard_context_cap_preserves_mutation_skill_knowledge_and_capabilities() 
     assert context["loaded_skills"][0]["name"] == "selected-method"
     assert context["source_shortlist"][0]["name"] == "selected-method"
     assert context["durable_mutations"][0]["mutation_id"] == "mutation-1"
+
+
+def test_claim_repair_context_obeys_hard_cap_and_keeps_claim_contracts() -> None:
+    opportunities = [
+        {
+            "opportunity_id": f"opportunity-{index}",
+            "target": f"http://target.test/items/{index}",
+            "method": "POST",
+            "parameter": "value",
+            "fact_kinds": ["http_differential", "http_response"],
+            "evidence_refs": [f"ev-{index}"],
+            "suggested_claim_classes": ["sqli"],
+        }
+        for index in range(10)
+    ]
+    prompt = HostTargetPromptAssembler()(
+        _state(
+            budget={"claim_repair_active": True},
+            evidence_opportunities=opportunities,
+            applicability_records=[
+                {
+                    "endpoint": f"http://target.test/other/{index}",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                    "classes": ["sqli"],
+                    "basis": [f"ev-{index}"],
+                    "reason": "Observed input requires review.",
+                }
+                for index in range(40)
+            ],
+            target_state={
+                "observations": [
+                    {"summary": "large observation " * 200}
+                    for _ in range(40)
+                ]
+            },
+        )
+    )
+    context = json.loads(prompt.context_message["content"])
+
+    assert len(prompt.context_message["content"]) <= 16_000
+    assert context["work_mode"] == "claim_repair"
+    assert context["claim_ready_opportunities"]
+    assert context["claim_ready_opportunities"][0]["evidence_refs"] == ["ev-0"]
 
 
 def test_unvisited_endpoint_context_exposes_a_short_application_inventory() -> None:
