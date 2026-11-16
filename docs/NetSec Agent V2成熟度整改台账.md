@@ -483,6 +483,8 @@ Judge 已改为最多 2 条 claim 一个 bounded call：仍低于曾导致输出
 降级为 needs_evidence；不能再用一条坏 JSON row 把同批另一条独立结论一起丢掉。
 `report_pending` 同时覆盖 planned/ready/running/waiting/deferred/blocked；
 deferred/blocked 通过 `report_writer_blocked_count` 单独暴露，不再伪装成“无报告任务”。
+scorecard 新增 C07/C08 生命周期硬门：report_pending 或 blocked Report Writer 存在时，
+即使没有通用 active task，也不能把旧报告当作本次 run 的当前终态。
 
 离线门命令：
 

@@ -843,6 +843,22 @@ def evaluate_scorecard(
         runtime_metrics.get("active_lease_count"),
         diagnosis="终态 run 后仍有租约",
     )
+    if "report_pending" in runtime_metrics:
+        exact_zero(
+            "C07",
+            "C",
+            "Report Writer 已完成",
+            runtime_metrics.get("report_pending"),
+            diagnosis="报告仍在生成或等待重试，不能读取旧报告作为本次终态",
+        )
+    if "report_writer_blocked_count" in runtime_metrics:
+        exact_zero(
+            "C08",
+            "C",
+            "Report Writer 无阻塞任务",
+            runtime_metrics.get("report_writer_blocked_count"),
+            diagnosis="Report Writer 处于 deferred/blocked，报告链未闭环",
+        )
     completion_ready = bool(metrics.get("workspace_completion_ready"))
     state_budget = _as_mapping(state.get("budget"))
     truthful_partial = bool(

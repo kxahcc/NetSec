@@ -99,6 +99,41 @@ def test_scorecard_waits_for_report_writer_before_sampling(monkeypatch) -> None:
     assert result["active_report_writer_tasks"] == []
 
 
+def test_report_pending_and_blocked_are_lifecycle_failures() -> None:
+    state = scorecard.HostTargetLoopState(
+        engagement_id="eng-scorecard-report",
+        host_run_id="host-scorecard-report",
+        target="http://target.test/",
+        terminal_status="finished",
+    )
+    report = {
+        "is_partial": False,
+        "is_source_current": True,
+        "sections": [],
+        "metrics": {"workspace_completion_ready": True},
+    }
+
+    result = scorecard.evaluate_scorecard(
+        report,
+        host_runs=[{"run_id": "host-scorecard-report", "status": "succeeded"}],
+        host_state=state.model_dump(mode="json"),
+        events=[],
+        runtime={
+            "metrics": {
+                "active_task_count": 0,
+                "active_lease_count": 0,
+                "report_pending": True,
+                "report_writer_blocked_count": 1,
+            }
+        },
+        profile="generic",
+    )
+    checks = {row["id"]: row for row in result["checks"]}
+
+    assert checks["C07"]["status"] == "FAIL"
+    assert checks["C08"]["status"] == "FAIL"
+
+
 def test_tool_metric_accepts_runtime_tool_calls_and_deduplicates_call_ids() -> None:
     event = {
         "event_type": "agent_runtime.tool_call_completed",
