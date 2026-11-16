@@ -164,6 +164,16 @@ def _compact_contract_state(
             "coverage_debt_count": len(_rows(ledger.get("coverage_debt"))),
         },
         "model_usage": dict(_mapping(state.get("model_usage"))),
+        "tool_usage": [
+            {
+                "tool_id": str(row.get("tool_id") or identity or ""),
+                "calls": int(row.get("calls") or 0),
+                "successful_calls": int(row.get("successful_calls") or 0),
+                "failed_calls": int(row.get("failed_calls") or 0),
+            }
+            for identity, row in _mapping(state.get("tool_usage")).items()
+            if isinstance(row, Mapping)
+        ],
         "budget": _compact_budget(state.get("budget")),
         "context_metrics": _rows(state.get("context_metrics"))[-1:],
     }
@@ -239,6 +249,7 @@ def compact_trace_payload(payload: Any) -> dict[str, Any]:
                             "status",
                             "worker_kind",
                             "usage",
+                            "duration_ms",
                             "error_type",
                             "failure_stage",
                         )
@@ -341,6 +352,29 @@ def audit_events(payload: Any) -> dict[str, Any]:
         host_state
         or (_mapping(turns[-1].get("payload")) if turns else {})
     )
+    raw_tool_usage = final_state.get("tool_usage")
+    tool_usage = (
+        [
+            {
+                "tool_id": str(row.get("tool_id") or identity),
+                "calls": int(row.get("calls") or 0),
+                "successful_calls": int(row.get("successful_calls") or 0),
+                "failed_calls": int(row.get("failed_calls") or 0),
+            }
+            for identity, row in raw_tool_usage.items()
+            if isinstance(row, Mapping)
+        ]
+        if isinstance(raw_tool_usage, Mapping)
+        else [
+            {
+                "tool_id": str(row.get("tool_id") or ""),
+                "calls": int(row.get("calls") or 0),
+                "successful_calls": int(row.get("successful_calls") or 0),
+                "failed_calls": int(row.get("failed_calls") or 0),
+            }
+            for row in _rows(raw_tool_usage)
+        ]
+    )
     ledger = _mapping(final_state.get("domain_ledger"))
     findings = _rows(ledger.get("findings")) or _rows(
         final_state.get("domain_findings")
@@ -398,6 +432,36 @@ def audit_events(payload: Any) -> dict[str, Any]:
         and str(_mapping(event.get("payload")).get("worker_kind") or "")
         == "host_pentest"
     ]
+    component_usage: dict[str, dict[str, Any]] = {}
+    for row in model_calls:
+        worker = str(row.get("worker_kind") or "unknown")
+        usage = _mapping(row.get("usage"))
+        component = component_usage.setdefault(
+            worker,
+            {
+                "calls": 0,
+                "prompt_tokens": 0,
+                "cached_tokens": 0,
+                "completion_tokens": 0,
+                "duration_ms": 0,
+            },
+        )
+        component["calls"] += 1
+        component["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
+        component["cached_tokens"] += int(
+            usage.get("cached_prompt_tokens")
+            or usage.get("cache_read_input_tokens")
+            or 0
+        )
+        component["completion_tokens"] += int(
+            usage.get("completion_tokens") or 0
+        )
+        component["duration_ms"] += int(row.get("duration_ms") or 0)
+    for component in component_usage.values():
+        component["cache_hit_rate"] = round(
+            component["cached_tokens"] / max(1, component["prompt_tokens"]),
+            4,
+        )
     prompt_tokens = [
         int(_mapping(row.get("usage")).get("prompt_tokens") or 0)
         for row in model_calls
@@ -445,6 +509,8 @@ def audit_events(payload: Any) -> dict[str, Any]:
         "coverage_debt": len(coverage_debt),
         "model_calls": int(model_usage.get("calls") or 0),
         "cache_hit_rate": model_usage.get("cache_hit_rate"),
+        "component_usage": component_usage,
+        "tool_usage": tool_usage,
         "prompt_token_median": prompt_tokens[len(prompt_tokens) // 2]
         if prompt_tokens
         else None,

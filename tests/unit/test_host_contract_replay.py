@@ -69,6 +69,14 @@ def test_replay_passes_a_consistent_evidence_bound_session() -> None:
                 "coverage_debt": [],
             },
             model_usage={"calls": 2, "cache_hit_rate": 0.91},
+            tool_usage={
+                "browser_verify": {
+                    "tool_id": "browser_verify",
+                    "calls": 2,
+                    "successful_calls": 2,
+                    "failed_calls": 0,
+                }
+            },
             budget={"model_contract_failures": 0},
         ),
         {
@@ -94,6 +102,8 @@ def test_replay_passes_a_consistent_evidence_bound_session() -> None:
     assert result["violations"] == []
     assert result["findings"] == 1
     assert result["prompt_token_median"] == 6000
+    assert result["component_usage"]["host_pentest"]["calls"] == 2
+    assert result["tool_usage"][0]["tool_id"] == "browser_verify"
 
 
 def test_replay_detects_resurrection_duplicate_and_missing_evidence() -> None:

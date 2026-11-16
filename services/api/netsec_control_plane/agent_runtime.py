@@ -779,18 +779,7 @@ def build_agent_runtime_snapshot(
         for task in tasks
         if task.lease is not None and task.lease.status == "active"
     )
-    report_writer_pending_count = sum(
-        1
-        for task in tasks
-        if str(task.worker_kind or "") == "report_writer"
-        and task.status in {
-            "ready",
-            "running",
-            "waiting_user",
-            "waiting_agent",
-        }
-        and not _task_is_projection_only(task)
-    )
+    report_writer_pending_count = _report_writer_pending_count(tasks)
     if active_task_count == 0 and active_lease_count == 0:
         # A recent model call is evidence that work *was* running, not proof
         # that it still is.  Once every task and lease is terminal, the stale
@@ -1646,6 +1635,23 @@ def _task_is_control_plane_direct(task: AgentRuntimeTask) -> bool:
 
     return str(task.metadata.get("execution_owner") or "").strip().lower() == (
         "control_plane_direct"
+    )
+
+
+def _report_writer_pending_count(tasks: Iterable[AgentRuntimeTask]) -> int:
+    """Count report-writing work that still has a live executor."""
+
+    return sum(
+        1
+        for task in tasks
+        if str(task.worker_kind or "") == "report_writer"
+        and task.status in {
+            "ready",
+            "running",
+            "waiting_user",
+            "waiting_agent",
+        }
+        and not _task_is_projection_only(task)
     )
 
 
