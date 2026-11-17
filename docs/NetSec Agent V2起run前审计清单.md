@@ -83,6 +83,7 @@
 - [x] 通用 message trimming 由 LangChain SDK 承担。
 - [x] 安全语义、scope、proof/evidence contract 留在领域层。
 - [x] 不再存在第二套生产执行入口。
+- [x] `services/` 与 `scripts/` 均禁止导入已退役 workspace/runtime 模块；遗留的不可运行等价性脚本已删除。
 
 ## I. 报告与验收
 

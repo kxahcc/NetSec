@@ -658,6 +658,8 @@ R112 历史结果不回写、不美化，仍以真实
   代码重启，worker running，active host/run/lane、claimed task 均为 0，`has_ready=false`。
 - DVWA preflight 通过，lab login 建立会话且活动 lease 为 0；Kali 工具 preflight
   `PASS=19 FAIL=0`，browser driver 可用，upload 目录为空。
+- 起 run 审计又发现并退役了仍导入 `legacy_workspace_projector` 的不可运行维护脚本；
+  generic-runtime guard 现在同时扫描 `services/` 与 `scripts/`，本地/Kali 回归通过。
 
 当前结论：R112 的直接故障链已从设计和实现上收口，具备进入下一次干净验收 run 的离线实现门；
 但在新 run 证明 findings 不低于 R110、core recall 恢复 100%、缓存/上下文与合同失败率达到门槛
