@@ -876,7 +876,8 @@ R116 后的新增合同：
   避免把“参数被截断”伪装成模型合同失败。
 - Report Writer 对 popped judgement label 做语义规范化，而不是丢弃整份有效报告。
 
-这些修复通过 Host/worker/report/context/coverage/replay 聚合 `594 passed`，Ruff 与 diff check
-通过。R116 oracle、scorecard 和 Host trace 已保留。当前仍为 **NO-GO**：revision 修复尚需在
+这些修复通过 Host/worker/report/context/coverage/replay 聚合 `594 passed`；最终全量门为
+`4287 passed, 4 skipped`、guard `166 passed`，Ruff、compileall 与 diff check 通过。
+R116 oracle、scorecard 和 Host trace 已保留。当前仍为 **NO-GO**：revision 修复尚需在
 下一次真实 run 中证明 FI/source-viewer 能进入 finding，同时 H05、H07、H04、cache 和
 skill/knowledge attribution 仍未达到成熟目标。

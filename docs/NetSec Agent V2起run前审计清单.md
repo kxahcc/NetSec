@@ -172,6 +172,7 @@ R116 暴露的关键合同错误已经修复：
   减少长参数被 provider 截断成非法 JSON。
 - Report Writer 的“没有判定：已确认 14 条结论”误判已修复，报告随后成功重生成。
 
-最新 Host/worker/report/context/coverage/replay 聚合 `594 passed`。下一次真实 run 需要先验证
+最新 Host/worker/report/context/coverage/replay 聚合 `594 passed`；最终全量门为
+`4287 passed, 4 skipped`、guard `166 passed`。下一次真实 run 需要先验证
 revision 修复能把 FI/source-viewer 证据送进独立 Judge，并继续处理 coverage debt 与真实
 发现数量；在这些指标达标前不得宣称成熟。
