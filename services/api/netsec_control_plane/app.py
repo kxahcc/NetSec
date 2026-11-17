@@ -8522,7 +8522,7 @@ def _report_writer_full_markdown(
     # retried the same impossible request three times.
     if complexity > 4 or len(user) > 20000:
         try:
-            markdown = _batched_markdown()
+            markdown = _sanitize_report_internal_identifiers(_batched_markdown())
             _validate(markdown)
             print(
                 f"[report-writer] {kind} OK batched md_chars={len(markdown)} "
@@ -8556,7 +8556,7 @@ def _report_writer_full_markdown(
             # Switch immediately to bounded section/row generation.
             last_error = f"整篇生成触发输出预算：{exc}"
             try:
-                markdown = _batched_markdown()
+                markdown = _sanitize_report_internal_identifiers(_batched_markdown())
                 _validate(markdown)
                 print(
                     f"[report-writer] {kind} OK recovered-batched md_chars={len(markdown)}",

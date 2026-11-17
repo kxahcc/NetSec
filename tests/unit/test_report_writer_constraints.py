@@ -320,6 +320,21 @@ def test_internal_identifiers_are_scrubbed_without_dropping_model_body() -> None
     assert "证据资料" in markdown
 
 
+def test_platform_assembled_report_title_is_also_scrubbed() -> None:
+    dossier = _dossier(confirmed=1, candidates=1, observations=3)
+    dossier["project_name"] = "eng_r113_demo"
+    dossier["operator_objective"] = "Test the authorized application."
+    dossier["poc_available"] = True
+    dossier["timeline_available"] = True
+
+    markdown = _report_writer_full_markdown(
+        _BatchedSchemaProvider(), dossier, "results", "zh-CN"
+    )
+
+    assert not markdown.startswith("# eng_r113_demo")
+    assert "eng_r113_demo" not in markdown
+
+
 def test_confirmed_report_cannot_also_claim_there_are_no_confirmed_findings() -> None:
     dossier = _dossier()
     dossier.update(
