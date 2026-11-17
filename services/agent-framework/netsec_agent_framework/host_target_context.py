@@ -1070,6 +1070,19 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             or claim_revision_opportunities
         ):
             allowed_decisions.insert(2, "submit_claims")
+    capability_attribution = _capability_attribution(state)
+    source_attribution_pending_kinds = [
+        source
+        for source in ("skill", "knowledge", "external_mcp")
+        if str(
+            (capability_attribution.get(source) or {}).get("status") or ""
+        ).strip().lower()
+        in {
+            "selected_but_not_consumed",
+            "provided_but_not_consumed",
+            "executed_but_not_consumed",
+        }
+    ]
     payload = {
         "kind": "current_target_state",
         "phase_label": state.phase_label,
@@ -1266,7 +1279,21 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             max_items=limits["source_usage"],
         ),
         "source_kinds": ["skill", "knowledge", "online_search", "external_mcp", "experience"],
-        "capability_attribution": _capability_attribution(state),
+        "capability_attribution": capability_attribution,
+        "source_attribution_pending": bool(source_attribution_pending_kinds),
+        "source_attribution_pending_kinds": source_attribution_pending_kinds,
+        **(
+            {
+                "source_attribution_action": (
+                    "Before the next evidence-bearing claim, use record_state "
+                    "with source_usage claim_id=session: state the source kinds "
+                    "and how they shaped the strategy, or give a short "
+                    "no_source_reason if they were evaluated but not material."
+                )
+            }
+            if source_attribution_pending_kinds
+            else {}
+        ),
         "domain_ledger": domain_ledger.summary(),
         **(
             {
@@ -1560,7 +1587,10 @@ _TURN_CONTEXT_LIST_LIMITS = {
     "uncovered_candidate_inputs": 4,
     "discovered_endpoints": 4,
     "unreviewed_visited_endpoints": 3,
-    "surface_review_records": 2,
+    # A discovery cohort is intentionally one canonical debt but expands into
+    # exact endpoint actions. Keep one turn-sized batch visible so the model can
+    # resolve the cohort without repeatedly receiving only the first two rows.
+    "surface_review_records": 8,
     "unreviewed_input_units": 4,
     "context_only_input_units": 2,
     "unresolved_coverage_requirements": 4,
@@ -1588,7 +1618,8 @@ _SETTLEMENT_TURN_CONTEXT_LIST_LIMITS = {
     **_TURN_CONTEXT_LIST_LIMITS,
     "unreviewed": 48,
     "endpoints": 48,
-    "surface_reviews": 48,
+    "surface_review_records": 48,
+    "unresolved_surface_reviews": 8,
     "context_only": 12,
     "coverage": 32,
     "applicability": 48,
@@ -1671,6 +1702,11 @@ def _bounded_turn_context(
         breadth_floors = {
             "proof_frontier": 8,
             "unresolved_coverage_requirements": 6,
+            # Exact surface-review actions are the executable form of a
+            # discovery cohort. Collapsing them to one row makes the model
+            # process a large cohort one endpoint at a time and was the direct
+            # cause of R116's terminal static-review residue.
+            "surface_review_records": 4,
             # The model submits at most two claims per batch. Keep one batching
             # window visible, not eight duplicate opportunities in every turn.
             "evidence_opportunities": 4,

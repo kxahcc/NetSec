@@ -9714,12 +9714,13 @@ def _coverage_ledger_signature(state: HostTargetLoopState) -> str:
 
 
 def _typed_work_ledger_signature(state: HostTargetLoopState) -> str:
-    """Hypotheses and obligations are typed work, even when coverage is unchanged."""
+    """Typed work that can legitimately advance without changing coverage."""
 
     return json.dumps(
         {
             "hypotheses": state.hypotheses,
             "obligations": state.obligations,
+            "source_usage": state.source_usage,
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -11350,12 +11351,13 @@ def unresolved_surface_reviews(
     }
     rows: list[dict[str, Any]] = []
     for debt in ledger.coverage_debt:
-        if (
-            debt.kind != "surface_review"
-            or debt.metadata.get("basis") != "nonterminal_surface_review"
-        ):
+        if debt.kind != "surface_review":
             continue
-        method = str(debt.metadata.get("method") or "GET").strip().upper()
+        metadata = debt.metadata if isinstance(debt.metadata, Mapping) else {}
+        basis = str(metadata.get("basis") or "").strip().lower()
+        if basis != "nonterminal_surface_review":
+            continue
+        method = str(metadata.get("method") or "GET").strip().upper()
         rows.append(
             by_identity.get(
                 (debt.target, method),
@@ -12916,6 +12918,7 @@ def validate_agent_decision_turn(
         has_coverage = any(
             (
                 memory_updates,
+                source_usage_updates,
                 input_unit_updates,
                 surface_endpoint_updates,
                     target_resource_updates,

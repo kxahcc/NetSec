@@ -21,7 +21,7 @@
 ## B. Coverage 与 settlement
 
 - [x] input review debt 按 endpoint/method/basis 批量化，底层 units 不丢失。
-- [x] 成功 endpoint visit 是 discovery fact；同一 origin/method 的静态访问合并成一个 cohort surface-review debt 且保留 units，不再逐 URL 生成强制作业；input、mechanism、proof、mutation 和 evidence-triage debt 仍分别保留。
+- [x] 成功 endpoint visit 是 discovery observation，不再生成 `visited_without_surface_review` 债务；页面 input、推导 mechanism、显式 blocked review、proof、mutation 和 evidence-triage debt 仍分别保留。
 - [x] target review 只由 canonical frontier 关闭，不由首个 finding 关闭。
 - [x] settlement 冻结后不能新增不存在的 surface/input judgement。
 - [x] partial finish 必须保留真实 blocking/deferred debt。
@@ -44,6 +44,8 @@
 - [x] marker/placeholder 反射值不能成为 discovered endpoint；`MARKER` 与 `MARK<n>` 都会被过滤。
 - [x] 静态 PDF/图片/音视频等链接作为 discovery evidence，不生成 executable endpoint-visit debt。
 - [x] capability card 携带证据缺口、preconditions、cleanup、risk boundary、tools 和 Skill refs。
+- [x] resource-level accepted/refuted finding 以 target/method 关闭 endpoint observation；空 parameter 只表示它不能关闭具体 input，不再留下假 surface debt。
+- [x] model-authored applicability 可以用同一 target/method/parameter、机制和 typed fact/evidence alias 对账 evidence opportunity；tool receipt 或无关机制不能代模型消债。
 
 ## D. Judge 与批量合同
 
@@ -66,6 +68,7 @@
 - [x] tool 参数错误不会被当作漏洞证据。
 - [x] state-change 的 change/rollback/readback 必须有内容断言；HTTP 200 本身不再证明服务端发生了写入。
 - [x] native `submit_claims` schema 对 reason、claim、evidence refs 和 report fields 有输出边界，避免 provider 截断后变成非法 JSON。
+- [x] `record_state` 的 native schema 支持独立、有界的 `source_usage`；来源归因可以作为一等 typed state 落账，不再只能藏在 claim 中。
 
 ## F. 上下文、缓存与成本
 
@@ -83,6 +86,7 @@
 - [x] dependency 证据缺口可路由到 CVE/knowledge 能力。
 - [x] browser execution、state-change cleanup、upload cleanup 有明确能力边界。
 - [x] 不强制固定漏洞类矩阵，也不强制每个目标调用 MCP。
+- [x] 已加载 Skill/Knowledge/MCP 但尚未归因时，工作板明确显示 `source_attribution_pending` 与 `claim_id=session` 的处理方式；系统不自动把来源写成“已使用”。
 - [ ] 真实 run 验证 Skill/Knowledge/MCP 是否在合适证据缺口下实际使用并正确归因。
 
 ## H. Runtime 退役与执行权威
@@ -180,3 +184,20 @@ R116 暴露的关键合同错误已经修复：
 `4296 passed, 4 skipped`、guard `166 passed`。下一次真实 run 需要先验证
 revision 修复能把 FI/source-viewer 证据送进独立 Judge，并继续处理 coverage debt 与真实
 发现数量；在这些指标达标前不得宣称成熟。
+
+R116 之后的二次根因收口又完成了四项通用修正：
+
+- applicability 负向处置现在能消费同一 surface 的 evidence triage；R116 的
+  `view_help.php` 假 triage debt 已由当前 reducer 消除。
+- Judge 对 broad hypothesis 的 refuted 终态会关闭其镜像 legacy obligation；独立 narrower
+  revision 仍保留自己的 proof debt，不能借 source 全量通过。
+- 成功访问不再产生逐 URL/逐 cohort 的 surface-review 作业；静态媒体、resource-level
+  finding 和已清理位置也不会制造伪 review debt。R116 历史状态重算后只保留 4 条真实
+  traversal/XSS 未终态项。
+- `record_state` 已能登记独立来源归因；native context 不再因错误字段名把可用审查批量压成
+  1 条，settlement projection 和大 batch 的键名已经统一。
+
+当前 Host/context/worker/domain/coverage/session/adaptor 聚合为 `622 passed`，guard
+`166 passed`，R110 strict replay 仍无 invariant violation。R116 的能力结果仍不能倒推为
+成熟，下一步真实 run 仍需验证 FI/source-viewer revision、stored-XSS transaction probe、
+Skill/Knowledge 归因、finding 数量和成本指标。

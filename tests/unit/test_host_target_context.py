@@ -306,7 +306,7 @@ def test_coverage_context_uses_the_canonical_debt_counts() -> None:
     )
 
 
-def test_final_window_exposes_one_deferred_discovery_cohort() -> None:
+def test_final_window_treats_successful_visit_as_completed_discovery() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     state = _state(
         turn_index=95,
@@ -326,7 +326,7 @@ def test_final_window_exposes_one_deferred_discovery_cohort() -> None:
 
     assert context["finish_readiness"]["safe_to_finish"] is True
     assert context["finish_readiness"]["blocking_debt_count"] == 0
-    assert context["finish_readiness"]["deferred_debt_count"] == 1
+    assert context["finish_readiness"]["deferred_debt_count"] == 0
     assert "finish" in context["finish_readiness"]["policy"]
 
 
@@ -1109,6 +1109,13 @@ def test_capability_attribution_distinguishes_selection_execution_and_consumptio
     assert attribution["tools"]["call_count"] == 4
     assert attribution["tools"]["failed_call_count"] == 1
     assert attribution["tools"]["mcp_call_count"] == 1
+    assert context["source_attribution_pending"] is True
+    assert set(context["source_attribution_pending_kinds"]) == {
+        "skill",
+        "knowledge",
+        "external_mcp",
+    }
+    assert "record_state" in context["source_attribution_action"]
 
 
 def test_capability_shortlist_prioritizes_the_live_proof_lane() -> None:
@@ -1474,7 +1481,7 @@ def test_proof_frontier_prioritizes_existing_ready_evidence_and_missing_deltas()
     assert "web_login_form" in auth["tools"]
 
 
-def test_discovery_cohort_keeps_truthful_settlement_partial() -> None:
+def test_successful_visit_does_not_force_partial_settlement() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     prompt = HostTargetPromptAssembler()(
         _state(
@@ -1488,13 +1495,13 @@ def test_discovery_cohort_keeps_truthful_settlement_partial() -> None:
     context = json.loads(prompt.context_message["content"])
 
     assert context["allowed_decisions"] == ["finish"]
-    assert context["settlement_complete"] is False
+    assert context["settlement_complete"] is True
     assert context["settlement_safe_to_finish"] is True
     assert context["settlement_blocking_debt_count"] == 0
-    assert context["settlement_deferrable_debt_count"] == 1
+    assert context["settlement_deferrable_debt_count"] == 0
 
 
-def test_discovery_cohort_exposes_each_endpoint_unit_for_batch_disposition() -> None:
+def test_successful_visits_do_not_create_surface_review_bookkeeping() -> None:
     endpoints = [
         "http://target.test/docs",
         "http://target.test/about",
@@ -1514,11 +1521,9 @@ def test_discovery_cohort_exposes_each_endpoint_unit_for_batch_disposition() -> 
     context = json.loads(prompt.context_message["content"])
     reviews = context["coverage_gaps"]["unresolved_surface_reviews"]
 
-    assert len(reviews) == 1
-    assert reviews[0]["unit_count"] == 3
-    assert {
-        row["endpoint"] for row in reviews[0]["units_compact"]
-    } == set(endpoints)
+    assert reviews == []
+    assert context["surface_review_records"] == []
+    assert context["settlement_complete"] is True
 
 
 def test_context_exposes_a_model_owned_breadth_queue() -> None:

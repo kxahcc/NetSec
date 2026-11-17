@@ -12,6 +12,7 @@ from netsec_agent_framework.domain_ledger import (  # noqa: E402
     build_canonical_domain_ledger,
     canonical_evidence_opportunities,
     _merge_coverage_debts,
+    _stable_id,
 )
 from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
 
@@ -761,6 +762,60 @@ def test_terminal_surface_review_updates_the_canonical_visited_reading() -> None
     assert surface.metadata["review_decider"] in {"", None}
 
 
+def test_accepted_resource_level_finding_reviews_its_endpoint_without_an_input() -> None:
+    state = _state()
+    target = "http://target.test/config/config.inc.php.bak"
+    state.hypotheses = [
+        {
+            "id": "hyp-info",
+            "claim": "The response exposes application configuration bytes.",
+            "claim_class": "info_disclosure",
+            "target": target,
+            "method": "GET",
+            "parameter": "",
+            "status": "accepted",
+            "evidence_refs": ["ev-proof"],
+        }
+    ]
+    state.obligations = {
+        "obligation:info": {
+            "id": "obligation:info",
+            "source_hypothesis_id": "hyp-info",
+            "claim_kind": "finding",
+            "claim_class": "info_disclosure",
+            "target": target,
+            "method": "GET",
+            "parameter": "",
+            "status": "accepted",
+            "evidence_refs": ["ev-proof"],
+            "decided_by": "evidence_judge",
+            "report_fields": {
+                "title": "Configuration backup exposed",
+                "description": "A backup configuration file is directly readable.",
+                "risk_level": "high",
+                "impact": "Application configuration can disclose secrets.",
+                "poc": "GET /config/config.inc.php.bak HTTP/1.1",
+                "remediation": "Remove backup files from the web root.",
+            },
+        }
+    }
+    state.discovered_endpoints = [{"endpoint": target, "method": "GET"}]
+    state.visited_endpoints = [target]
+    state.input_points = []
+    state.coverage_gaps = {
+        **state.coverage_gaps,
+        "unreviewed_units": [],
+        "unvisited_endpoints": [],
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "surface_review" and debt.target == target
+        for debt in ledger.coverage_debt
+    )
+
+
 def test_untriaged_strong_evidence_is_coverage_debt_until_model_uses_it() -> None:
     state = HostTargetLoopState(
         engagement_id="eng",
@@ -798,6 +853,92 @@ def test_untriaged_strong_evidence_is_coverage_debt_until_model_uses_it() -> Non
     linked = build_canonical_domain_ledger(state)
 
     assert not any(debt.kind == "evidence_triage" for debt in linked.coverage_debt)
+
+
+def test_model_applicability_disposition_consumes_matching_triage_evidence() -> None:
+    target = "http://target.test/help.php"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-help",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "fact_kinds": ["http_differential"],
+                "evidence_refs": ["ev-control", "ev-payload"],
+                "suggested_claim_classes": ["path_traversal"],
+            }
+        ],
+        applicability_records=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+                "classes": [],
+                "narrowed": ["path_traversal"],
+                "basis": ["http_differential"],
+                "reason": "The traversal selector produced no file readback.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
+
+
+def test_applicability_disposition_cannot_consume_unrelated_or_tool_evidence() -> None:
+    target = "http://target.test/help.php"
+
+    def state_with(record: dict[str, object]) -> HostTargetLoopState:
+        return HostTargetLoopState(
+            engagement_id="eng",
+            host_run_id="run",
+            target="http://target.test/",
+            evidence_opportunities=[
+                {
+                    "opportunity_id": "opp-help",
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "id",
+                    "fact_kinds": ["http_differential"],
+                    "evidence_refs": ["ev-control", "ev-payload"],
+                    "suggested_claim_classes": ["path_traversal"],
+                }
+            ],
+            applicability_records=[record],
+        )
+
+    base: dict[str, object] = {
+        "endpoint": target,
+        "method": "GET",
+        "location": "query",
+        "name": "id",
+        "classes": [],
+        "narrowed": ["path_traversal"],
+        "basis": ["ev-control", "ev-payload"],
+        "reason": "The traversal selector produced no file readback.",
+        "decided_by": "model",
+    }
+    variants = [
+        {**base, "name": "page"},
+        {**base, "method": "POST"},
+        {**base, "narrowed": ["open_redirect"]},
+        {**base, "basis": ["ev-unrelated"]},
+        {**base, "reason": ""},
+        {**base, "decided_by": "tool_effect"},
+    ]
+
+    for record in variants:
+        ledger = build_canonical_domain_ledger(state_with(record))
+        assert any(
+            debt.kind == "evidence_triage" for debt in ledger.coverage_debt
+        ), record
 
 
 def test_duplicate_triage_evidence_collapses_only_for_the_same_input() -> None:
@@ -1015,6 +1156,7 @@ def test_static_document_link_is_not_an_unvisited_executable_surface() -> None:
                 "source_ref": "ev-app-link",
             },
         ],
+        visited_endpoints=["http://target.test/docs/guide.pdf"],
     )
 
     ledger = build_canonical_domain_ledger(state)
@@ -1025,6 +1167,10 @@ def test_static_document_link_is_not_an_unvisited_executable_surface() -> None:
     assert {debt.target for debt in endpoint_debt} == {
         "http://target.test/account/settings"
     }
+    assert not any(
+        debt.kind == "surface_review" and debt.target.endswith("guide.pdf")
+        for debt in ledger.coverage_debt
+    )
 
 
 def test_terminal_narrow_revision_supersedes_broad_source_proof_debt() -> None:
@@ -1062,6 +1208,57 @@ def test_terminal_narrow_revision_supersedes_broad_source_proof_debt() -> None:
     proof_debt = [debt for debt in ledger.coverage_debt if debt.kind == "proof"]
 
     assert proof_debt == []
+
+
+def test_refuted_source_hypothesis_closes_only_its_mirrored_broad_debt() -> None:
+    target = "http://target.test/vulnerabilities/fi"
+    state = HostTargetLoopState(
+        engagement_id="eng-refuted-source",
+        host_run_id="run-refuted-source",
+        target="http://target.test/",
+        hypotheses=[
+            {
+                "id": "claim-broad",
+                "claim_class": "path_traversal",
+                "target": target,
+                "method": "GET",
+                "parameter": "page",
+                "status": "refuted",
+                "evidence_refs": ["ev-control", "ev-payload"],
+            }
+        ],
+        obligations={
+            "obligation:broad": {
+                "id": "obligation:broad",
+                "source_hypothesis_id": "claim-broad",
+                "claim_kind": "finding",
+                "claim_class": "path_traversal",
+                "target": target,
+                "method": "GET",
+                "parameter": "page",
+                "status": "not_attempted",
+            },
+            "obligation:revision": {
+                "id": "obligation:revision",
+                "source_obligation_id": "obligation:broad",
+                "revision_required": True,
+                "claim_kind": "finding",
+                "claim_class": "path_traversal",
+                "target": target,
+                "method": "GET",
+                "parameter": "page",
+                "status": "not_attempted",
+            },
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    proof_debt_ids = {
+        debt.debt_id for debt in ledger.coverage_debt if debt.kind == "proof"
+    }
+
+    assert _stable_id("debt", "proof", "obligation:broad") not in proof_debt_ids
+    assert _stable_id("debt", "proof", "obligation:revision") in proof_debt_ids
 
 
 def test_equivalent_evidence_on_the_same_mechanism_does_not_leave_triage_debt() -> None:

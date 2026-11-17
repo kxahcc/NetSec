@@ -890,3 +890,32 @@ R116 后的新增合同：
 R116 oracle、scorecard 和 Host trace 已保留。当前仍为 **NO-GO**：revision 修复尚需在
 下一次真实 run 中证明 FI/source-viewer 能进入 finding，同时 H05、H07、H04、cache 和
 skill/knowledge attribution 仍未达到成熟目标。
+
+### R116 后二次根因收口（2026-11-17）
+
+本轮不再追 R116 的单点表现，而是清理造成“已有处置仍显示债务”“已确认页面仍待审查”
+和“来源工具无法归因”的三类通用语义错误：
+
+| 故障 | 根因 | 修正 |
+| --- | --- | --- |
+| R116 `view_help.php` 已有 traversal 负向处置，却仍保留 evidence-triage debt | opportunity linker 只读 obligation/hypothesis/surface review，不读 model-owned applicability | applicability 以 target/method/parameter、机制和 evidence-ref/typed-fact alias 对账 opportunity；tool receipt、错误方法/参数/机制或无关证据不能消债 |
+| broad hypothesis 已 refuted，镜像 obligation 仍为 not_attempted 并持续形成 proof debt | proof reducer 只读 obligation 自身 status/duplicate/supersede，不读 Judge 对 source hypothesis 的权威终态 | refuted/accepted/closed source hypothesis 关闭其镜像 broad proof；独立 revision 通过 `source_obligation_id` 保留自己的 proof debt |
+| 每个成功 visited URL 都被要求 model-authored surface review | `visited_without_surface_review` 仍生成 CoverageDebt，和 `unreviewed_visited_endpoints()` 的既有语义冲突 | endpoint visit 只作为 discovery observation；input、mechanism、显式 blocked review、proof、mutation、triage 仍独立阻断 |
+| accepted resource-level finding 仍留下 endpoint review debt | canonical verdict 在空 parameter 时提前返回，未记录 endpoint 终态 | endpoint 与 input 终态拆开：accepted/refuted/closed resource 关闭 endpoint observation，空 parameter 不关闭具体 input |
+| 静态媒体和已清理位置进入 review cohort | visited surface 分支未复用 endpoint_visit 的 static/placeholder/cleanup 过滤 | visited 分支不再生成 review debt；显式失败观察仍可形成 blocked debt |
+| R116 Skill 已加载但 `source_usage` 无法落账 | `record_state` native schema 没有 `source_usage` 字段，source-only 记录也被 no-progress 判定 | `record_state` 支持有界 source attribution；source_usage 进入 typed progress signature；工作板显示 pending kinds 和 `claim_id=session` 处置方式 |
+| settlement 的 surface review 批量被压成 1 条 | list limit 使用不存在的 `surface_reviews` 键，真实键是 `surface_review_records` | 键名统一；剩余真实审查动作保持有界批次，不再一轮只暴露一个 endpoint |
+
+验证结果：
+
+- R116 历史 Host state 用当前 reducer 重算：8 debt → 4 debt；剩余为 FI/source-viewer
+  两条独立 revision proof 和 source-viewer/xss_s 两条 mechanism，均是真实未终态。
+- `test_canonical_domain_ledger`、Host context、Host loop、worker、coverage、replay、
+  session state、adapters 聚合 `622 passed`。
+- guard `166 passed`；Ruff、compileall、diff check 通过；R110 strict replay 仍为
+  14 findings 且 `invariants_pass=true`。
+
+这仍不是“新 run 已验证”。下一轮真实 run 的验收重点因此明确为：FI/source-viewer 的
+独立 revision 是否到达 Judge、stored-XSS 是否在 rollback 前完成 browser effect probe、
+Skill/Knowledge 是否有真实 source attribution、R116 的 4 条历史真实缺口是否消失，以及
+turns/calls/cache/finding count 是否不回退。

@@ -256,7 +256,7 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
         tool for tool in control_tools
         if tool["function"]["name"] == "record_state"
     )
-    assert "at least one actual record" in record_state["function"]["description"]
+    assert "at least one actual typed record" in record_state["function"]["description"]
     record_props = record_state["function"]["parameters"]["properties"]
     assert record_props["applicability_records"]["items"]["required"] == [
         "endpoint",
@@ -281,6 +281,9 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
         "out_of_scope",
         "duplicate",
     ]
+    assert record_props["source_usage"]["minItems"] == 1
+    assert record_props["source_usage"]["items"]["required"] == ["claim_id"]
+    assert "claim_id=session" in record_state["function"]["description"]
     finish = next(
         tool for tool in control_tools
         if tool["function"]["name"] == "finish"
@@ -695,6 +698,44 @@ def test_provider_applicability_tool_call_is_a_record_state_decision() -> None:
 
     assert decision["decision"] == "record_state"
     assert decision["applicability_records"][0]["narrowed"] == ["sqli"]
+    assert "tool_calls" not in decision
+
+
+def test_provider_record_state_can_persist_standalone_source_usage() -> None:
+    result = SimpleNamespace(
+        message={"role": "assistant", "content": ""},
+        tool_calls=(
+            {
+                "id": "call-source-usage",
+                "function": {
+                    "name": "record_state",
+                    "arguments": json.dumps(
+                        {
+                            "reason": "The loaded skill selected a proof shape.",
+                            "phase_label": "validate",
+                            "source_usage": [
+                                {
+                                    "claim_id": "session",
+                                    "scope": "session",
+                                    "sources": ["skill"],
+                                    "source_refs": ["wstg-athn-05"],
+                                    "query": "authentication testing guidance",
+                                    "outcome": "selected a session-aware control/payload check",
+                                }
+                            ],
+                        }
+                    ),
+                },
+            },
+        ),
+        usage={"prompt_tokens": 10},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "record_state"
+    assert decision["source_usage"][0]["claim_id"] == "session"
+    assert decision["source_usage"][0]["sources"] == ["skill"]
     assert "tool_calls" not in decision
 
 

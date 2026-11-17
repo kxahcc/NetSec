@@ -2302,7 +2302,7 @@ def test_target_review_closes_only_when_the_coverage_frontier_is_clean() -> None
     assert review["resolved_by"] == "coverage_frontier_complete"
 
 
-def test_target_review_keeps_one_batched_static_discovery_review() -> None:
+def test_target_review_closes_after_successful_static_discovery() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     state = _state(
         obligations={
@@ -2323,7 +2323,8 @@ def test_target_review_keeps_one_batched_static_discovery_review() -> None:
 
     review = state.obligations["obligation:objective:target_review"]
     assert review["status"] == "accepted"
-    assert review["deferred_debt_counts"]["surface_review"] == 1
+    assert not review["deferred_debt_counts"]
+    assert review["resolved_by"] == "coverage_frontier_complete"
     assert "No blocking coverage" in review["reason"]
 
 
@@ -6059,6 +6060,33 @@ def test_claim_after_source_lookup_records_non_blocking_attribution_gap() -> Non
         {"decision": "submit_claims", "claim_submissions": [claim]},
     )
     assert with_session.budget.get("source_usage_gap_count", 0) == 0
+
+
+def test_record_state_accepts_source_attribution_as_the_typed_state_record() -> None:
+    state = _state(source_tools_used=["skill"])
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "phase_label": "validate",
+            "reason": "Record how the loaded skill shaped the proof strategy.",
+            "source_usage": [
+                {
+                    "claim_id": "session",
+                    "scope": "session",
+                    "sources": ["skill"],
+                    "query": "authentication testing guidance",
+                    "outcome": "selected a session-aware control and readback check",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert updated.source_usage[-1]["claim_id"] == "session"
+    assert updated.source_usage[-1]["sources"] == ["skill"]
+    assert updated.budget.get("source_usage_gap_count", 0) == 0
 
 
 def test_session_source_gap_is_counted_once_across_multiple_claims() -> None:
@@ -12296,7 +12324,7 @@ def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited
     )
 
 
-def test_static_visits_finish_as_one_deferred_discovery_cohort() -> None:
+def test_static_visits_are_completed_discovery_facts() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     state = _state(
         obligations={},
@@ -12306,10 +12334,10 @@ def test_static_visits_finish_as_one_deferred_discovery_cohort() -> None:
         budget={"settlement_mode": True},
     )
     reading = settlement_reading(state)
-    assert reading["debt_count"] == 1
-    assert reading["complete"] is False
+    assert reading["debt_count"] == 0
+    assert reading["complete"] is True
     assert reading["blocking_debt_count"] == 0
-    assert reading["deferrable_debt_count"] == 1
+    assert reading["deferrable_debt_count"] == 0
     assert reading["safe_to_finish"] is True
     assert settlement_ready_for_finish(state) is True
 
@@ -12322,17 +12350,14 @@ def test_static_visits_finish_as_one_deferred_discovery_cohort() -> None:
     result = HostTargetLoopState.model_validate(runner._budget_node(state))
 
     assert result.terminal_status == "finished"
-    assert result.budget["completion_mode"] == "deferred_low_value_coverage"
-    assert result.budget["coverage_disposition"] == (
-        "partial_after_deferred_coverage"
-    )
+    assert result.budget["completion_mode"] == "coverage_complete"
     assert result.budget["completion_blocking_debt_count"] == 0
-    assert result.budget["completion_deferred_debt_count"] == 1
+    assert result.budget["completion_deferred_debt_count"] == 0
     assert "exhausted_reason" not in result.budget
     assert "terminal_reason" not in result.budget
 
 
-def test_normal_finish_closes_with_one_deferred_discovery_cohort() -> None:
+def test_normal_finish_closes_with_completed_discovery_facts() -> None:
     endpoint = "http://target.test/docs/guide.pdf"
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -12359,8 +12384,8 @@ def test_normal_finish_closes_with_one_deferred_discovery_cohort() -> None:
     assert result.status == "finished"
     assert result.state.terminal_status == "finished"
     assert result.state.budget["completion_blocking_debt_count"] == 0
-    assert result.state.budget["completion_deferred_debt_count"] == 1
-    assert result.state.budget["completion_mode"] == "deferred_low_value_coverage"
+    assert result.state.budget["completion_deferred_debt_count"] == 0
+    assert result.state.budget["completion_mode"] == "coverage_complete"
 
 
 def test_high_value_unvisited_endpoint_still_blocks_normal_finish() -> None:

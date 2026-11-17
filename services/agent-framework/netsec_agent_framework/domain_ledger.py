@@ -877,6 +877,68 @@ def evidence_opportunity_is_model_linked(
         )
         if not refs or review_refs.intersection(refs):
             return True
+    opportunity_method = str(opportunity.get("method") or "GET").strip().upper()
+    opportunity_parameter = str(
+        opportunity.get("parameter") or opportunity.get("param") or ""
+    ).strip().casefold()
+    opportunity_aliases = {
+        *refs,
+        *(
+            str(item).strip().casefold()
+            for item in _strings(opportunity.get("fact_kinds"))
+            if str(item).strip()
+        ),
+    }
+    for record in getattr(state, "applicability_records", ()):
+        if not isinstance(record, Mapping):
+            continue
+        # Applicability records are model judgements. Tool receipts and
+        # platform-derived records must not consume an evidence opportunity on
+        # behalf of the model.
+        decided_by = str(record.get("decided_by") or "model").strip().lower()
+        if decided_by not in {"model", "stage1_model"}:
+            continue
+        if _coverage_target(record.get("endpoint")).casefold() != target:
+            continue
+        record_method = str(record.get("method") or "GET").strip().upper()
+        if record_method != opportunity_method:
+            continue
+        record_parameter = str(
+            record.get("name")
+            or record.get("parameter")
+            or record.get("param")
+            or ""
+        ).strip().casefold()
+        if record_parameter != opportunity_parameter:
+            continue
+        classes = {
+            canonical_class_name(item)
+            for item in _strings(record.get("classes") or record.get("class"))
+            if canonical_class_name(item)
+        }
+        narrowed = {
+            canonical_class_name(item)
+            for item in _strings(
+                record.get("narrowed") or record.get("narrowed_classes")
+            )
+            if canonical_class_name(item)
+        }
+        if not str(record.get("reason") or "").strip():
+            continue
+        if not classes and not narrowed:
+            continue
+        if suggested and not (classes | narrowed).intersection(suggested):
+            continue
+        record_refs = set(
+            _strings(
+                (
+                    *(_strings(record.get("evidence_refs"))),
+                    *(_strings(record.get("basis"))),
+                )
+            )
+        )
+        if record_refs.intersection(opportunity_aliases):
+            return True
     return False
 
 
@@ -1759,9 +1821,15 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         method = str(verdict.method or "GET").strip().upper()
         if claim_class:
             terminal_mechanisms.add((target, claim_class, parameter))
-        if not target or not parameter:
+        if not target:
             continue
         terminal_endpoints.add((target, method))
+        if not parameter:
+            # Resource-level findings (for example exposure of a config or
+            # diagnostic page) have no input parameter. The terminal verdict
+            # still reviewed the endpoint surface; it simply cannot close an
+            # input-unit review, which remains keyed by parameter below.
+            continue
         matching_inputs = {
             key
             for key in input_keys
@@ -1906,42 +1974,12 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                             },
                         )
                     )
-            if (
-                surface.kind == "endpoint"
-                and surface.review_status == "visited"
-                and _coverage_target(surface.target)
-                != _coverage_target(getattr(state, "target", ""))
-            ):
-                endpoint_key = (
-                    _coverage_target(surface.target).casefold(),
-                    str(surface.method or "GET").upper(),
-                )
-                if (
-                    endpoint_key not in reviewed_endpoint_keys
-                    and _coverage_target(surface.target)
-                    not in cleaned_mutation_endpoints
-                    and _coverage_target(surface.target).casefold()
-                    not in not_found_targets
-                ):
-                    coverage_debt.append(
-                        CoverageDebt(
-                            debt_id=_stable_id(
-                                "debt", "surface_review", *endpoint_key
-                            ),
-                            kind="surface_review",
-                            target=_coverage_target(surface.target),
-                            surface_fact_id=surface_id,
-                            reason="successful endpoint visit has not received a terminal surface review",
-                            metadata={
-                                "basis": "visited_without_surface_review",
-                                "method": endpoint_key[1],
-                                "unit": {
-                                    "endpoint": _coverage_target(surface.target),
-                                    "method": endpoint_key[1],
-                                },
-                            },
-                        )
-                    )
+            # A successful endpoint visit is a discovery observation, not an
+            # outstanding review obligation. Inputs on the page produce their
+            # own numbered review debt; inferred sinks produce mechanism debt;
+            # and explicit blocked model reviews remain debt below. Turning
+            # every visited URL into another model-authored "reviewed" row made
+            # a truthful proof frontier permanently partial.
             continue
         key = _surface_key(
             surface.target,
@@ -2450,6 +2488,14 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 reason="target was unreachable at the terminal boundary",
             )
         )
+    terminal_source_hypotheses = {
+        str(row.get("id") or "").strip()
+        for row in getattr(state, "hypotheses", ()) or ()
+        if isinstance(row, Mapping)
+        and str(row.get("id") or "").strip()
+        and str(row.get("status") or "").strip().lower()
+        in {"accepted", "refuted", "closed"}
+    }
     for obligation_id, raw in obligations.items():
         if not isinstance(raw, Mapping):
             continue
@@ -2490,6 +2536,19 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             "refuted",
             "closed",
         }:
+            continue
+        if (
+            str(raw.get("source_hypothesis_id") or "").strip()
+            in terminal_source_hypotheses
+        ):
+            # The Judge owns the substantive hypothesis verdict.  The mirrored
+            # obligation can retain a historical not_attempted label when a
+            # source hypothesis is refuted and a separate narrow revision is
+            # opened.  Re-counting that label as live proof work made a resolved
+            # broad claim permanently block settlement.  Source obligations do
+            # not inherit a terminal status to their independent revisions,
+            # because revisions identify their source through
+            # source_obligation_id instead.
             continue
         coverage_debt.append(
             CoverageDebt(

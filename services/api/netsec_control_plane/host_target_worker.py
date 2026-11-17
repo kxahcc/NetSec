@@ -66,6 +66,33 @@ _CLAIM_JUDGE_BATCH_MAX_SOURCE_CHARS = 6_000
 _JUDGE_EVIDENCE_CATALOG_LIMIT = 64
 _JUDGE_EVIDENCE_CATALOG_CHUNK_SIZE = 16
 _HOST_TARGET_HEARTBEAT_INTERVAL_SECONDS = 30.0
+_SOURCE_USAGE_ITEM_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "claim_id": {"type": "string", "minLength": 1, "maxLength": 240},
+        "scope": {"type": "string", "enum": ["claim", "session"]},
+        "class": {"type": "string", "maxLength": 100},
+        "sources": {
+            "type": "array",
+            "maxItems": 8,
+            # Model-authored rows may include a qualified alias such as
+            # ``knowledge:kb-id``; the loop normalizer separates that into the
+            # kind and source_refs. Keep the protocol tolerant while still
+            # bounding output size.
+            "items": {"type": "string", "maxLength": 240},
+        },
+        "source_refs": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {"type": "string", "maxLength": 240},
+        },
+        "query": {"type": "string", "maxLength": 400},
+        "outcome": {"type": "string", "maxLength": 600},
+        "no_source_reason": {"type": "string", "maxLength": 600},
+    },
+    "required": ["claim_id"],
+}
 _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "type": "function",
@@ -133,7 +160,11 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                             "required": ["obligation_id", "target", "method", "parameter", "claim_class", "claim", "evidence_refs", "report_fields"]
                         }
                     },
-                    "source_usage": {"type": "array", "items": {"type": "object"}}
+                    "source_usage": {
+                        "type": "array",
+                        "maxItems": 8,
+                        "items": _SOURCE_USAGE_ITEM_SCHEMA,
+                    }
                 },
                 "required": ["reason", "phase_label", "claim_submissions"]
             }
@@ -144,9 +175,12 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
         "function": {
             "name": "record_state",
             "description": (
-                "Persist bounded applicability or surface-review facts without "
-                "testing new target surfaces. Include at least one actual record; "
-                "counts or a prose summary alone are invalid."
+                "Persist bounded applicability, surface-review or source-attribution "
+                "facts without testing new target surfaces. Include at least one "
+                "actual typed record; counts or a prose summary alone are invalid. "
+                "Use source_usage with claim_id=session after a Skill, knowledge or "
+                "MCP result materially shaped (or was explicitly evaluated and did "
+                "not shape) the current strategy."
             ),
             "parameters": {
                 "type": "object",
@@ -230,7 +264,13 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                         },
                     },
                     "input_unit_updates": {"type": "array", "items": {"type": "object"}},
-                    "surface_endpoint_updates": {"type": "array", "items": {"type": "object"}}
+                    "surface_endpoint_updates": {"type": "array", "items": {"type": "object"}},
+                    "source_usage": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 8,
+                        "items": _SOURCE_USAGE_ITEM_SCHEMA,
+                    },
                 },
                 "required": ["reason", "phase_label"]
             }
@@ -316,6 +356,7 @@ _HOST_TARGET_PROVIDER_STATE_FIELDS = frozenset(
         "target_relation_updates",
         "target_flow_updates",
         "hypothesis_updates",
+        "source_usage",
     }
 )
 
