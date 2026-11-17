@@ -13605,6 +13605,51 @@ def validate_agent_decision_turn(
     ]
     if decision == "execute_tools":
         raw_calls = list(turn.get("tool_calls") or ())
+        deduplicated_calls: list[Any] = []
+        seen_batch_action_keys: dict[str, int] = {}
+        suppressed_duplicate_calls: list[dict[str, Any]] = []
+        for index, call in enumerate(raw_calls):
+            if not isinstance(call, Mapping):
+                deduplicated_calls.append(call)
+                continue
+            tool_id = str(call.get("tool_id") or call.get("name") or "")
+            arguments = (
+                call.get("arguments")
+                or call.get("parameters")
+                or call.get("input")
+                or {}
+            )
+            action_key = host_tool_reuse_key(tool_id, arguments)
+            first_index = seen_batch_action_keys.get(action_key)
+            if first_index is not None:
+                suppressed_duplicate_calls.append(
+                    {
+                        "tool_id": tool_id,
+                        "duplicate_index": index,
+                        "kept_index": first_index,
+                    }
+                )
+                continue
+            seen_batch_action_keys[action_key] = index
+            deduplicated_calls.append(dict(call))
+        if suppressed_duplicate_calls:
+            # Two identical calls in one provider response cannot observe
+            # different target state between executions. Keeping both only
+            # inflated calls, transcript size and the duplicate-call score.
+            # Calls with different arguments remain distinct; a later turn can
+            # still request an explicit fresh observation when state changed.
+            update.memory.append(
+                {
+                    "kind": "duplicate_tool_calls_suppressed",
+                    "suppressed": suppressed_duplicate_calls[:12],
+                    "suppressed_count": len(suppressed_duplicate_calls),
+                    "original_call_count": len(raw_calls),
+                    "executed_call_count": len(deduplicated_calls),
+                    "turn_index": update.turn_index,
+                }
+            )
+            raw_calls = deduplicated_calls
+        turn = {**turn, "tool_calls": raw_calls}
         action_keys = [
             host_tool_reuse_key(
                 str(call.get("tool_id") or call.get("name") or ""),

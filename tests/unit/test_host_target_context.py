@@ -1118,6 +1118,39 @@ def test_capability_attribution_distinguishes_selection_execution_and_consumptio
     assert "record_state" in context["source_attribution_action"]
 
 
+def test_model_source_attribution_decision_clears_the_pending_gate() -> None:
+    state = _state(
+        source_tools_used=["skill"],
+        loaded_skills={
+            "upload-review": {
+                "name": "upload-review",
+                "guidance": "Check upload execution and clean up.",
+            }
+        },
+        source_usage=[
+            {
+                "claim_id": "session",
+                "scope": "session",
+                "sources": [],
+                "no_source_reason": (
+                    "The loaded upload guidance was evaluated but the current "
+                    "proof already had a stronger target-bound verifier."
+                ),
+                "decided_by": "model",
+                "turn_index": 4,
+            }
+        ],
+    )
+
+    context = _current_turn_context(state)
+
+    assert context["capability_attribution"]["skill"]["status"] == (
+        "evaluated_not_needed"
+    )
+    assert context["source_attribution_pending"] is False
+    assert "source_attribution_action" not in context
+
+
 def test_capability_shortlist_prioritizes_the_live_proof_lane() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(

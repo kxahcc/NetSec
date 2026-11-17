@@ -9712,6 +9712,62 @@ def test_unknown_phase_and_duplicate_tool_call_ids_fail_closed() -> None:
         raise AssertionError("duplicate provider call ids must be rejected")
 
 
+def test_identical_calls_in_one_model_batch_execute_once() -> None:
+    state, condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "reason": "Read the same target observation once.",
+            "tool_calls": [
+                {
+                    "call_id": f"call-{index}",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/same"},
+                }
+                for index in range(4)
+            ],
+        },
+    )
+
+    assert condition == "execute_tools"
+    assert len(state.pending_tool_calls) == 1
+    suppressed = next(
+        row
+        for row in state.memory
+        if row.get("kind") == "duplicate_tool_calls_suppressed"
+    )
+    assert suppressed["suppressed_count"] == 3
+    assert suppressed["original_call_count"] == 4
+    assert suppressed["executed_call_count"] == 1
+
+
+def test_distinct_calls_in_one_model_batch_remain_distinct() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(),
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {
+                    "call_id": "call-a",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/a"},
+                },
+                {
+                    "call_id": "call-b",
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/b"},
+                },
+            ],
+        },
+    )
+
+    assert len(state.pending_tool_calls) == 2
+    assert not any(
+        row.get("kind") == "duplicate_tool_calls_suppressed"
+        for row in state.memory
+    )
+
+
 def test_one_turn_cannot_inflate_the_tool_batch_or_state_update_sets() -> None:
     try:
         validate_agent_decision_turn(

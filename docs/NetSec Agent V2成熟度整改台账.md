@@ -905,13 +905,14 @@ skill/knowledge attribution 仍未达到成熟目标。
 | 静态媒体和已清理位置进入 review cohort | visited surface 分支未复用 endpoint_visit 的 static/placeholder/cleanup 过滤 | visited 分支不再生成 review debt；显式失败观察仍可形成 blocked debt |
 | R116 Skill 已加载但 `source_usage` 无法落账 | `record_state` native schema 没有 `source_usage` 字段，source-only 记录也被 no-progress 判定 | `record_state` 支持有界 source attribution；source_usage 进入 typed progress signature；工作板显示 pending kinds 和 `claim_id=session` 处置方式 |
 | settlement 的 surface review 批量被压成 1 条 | list limit 使用不存在的 `surface_reviews` 键，真实键是 `surface_review_records` | 键名统一；剩余真实审查动作保持有界批次，不再一轮只暴露一个 endpoint |
+| 同一 model batch 重复相同 GET（R116 单轮最多 4 次） | 跨回合 no-progress breaker 存在，但 action 入口未对 batch 内 fingerprint 去重 | 完全相同 action 只执行一次并记录 suppressed count；不同参数/工具及后续显式刷新保留 |
 
 验证结果：
 
 - R116 历史 Host state 用当前 reducer 重算：8 debt → 4 debt；剩余为 FI/source-viewer
   两条独立 revision proof 和 source-viewer/xss_s 两条 mechanism，均是真实未终态。
 - `test_canonical_domain_ledger`、Host context、Host loop、worker、coverage、replay、
-  session state、adapters 聚合 `622 passed`。
+  session state、adapters 聚合 `625 passed`。
 - guard `166 passed`；Ruff、compileall、diff check 通过；R110 strict replay 仍为
   14 findings 且 `invariants_pass=true`。
 

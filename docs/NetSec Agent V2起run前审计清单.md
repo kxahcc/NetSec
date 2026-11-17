@@ -61,6 +61,7 @@
 ## E. 重复动作与工具合同
 
 - [x] 相同 action + ledger 无进展时不重复执行。
+- [x] 同一 provider batch 内完全相同的 typed action 只执行一次；不同参数、不同工具和后续显式刷新不受影响。
 - [x] 已成功 action 再出现时提前断路。
 - [x] provider 返回 `execute_tools` 但无 native call 时进入有界恢复；重复缺失进入 settlement，第三次以 truthful partial 收口，不伪装成功。
 - [x] intentional_refresh=true 是有界刷新出口。
@@ -197,7 +198,7 @@ R116 之后的二次根因收口又完成了四项通用修正：
 - `record_state` 已能登记独立来源归因；native context 不再因错误字段名把可用审查批量压成
   1 条，settlement projection 和大 batch 的键名已经统一。
 
-当前 Host/context/worker/domain/coverage/session/adaptor 聚合为 `622 passed`，guard
+当前 Host/context/worker/domain/coverage/session/adaptor 聚合为 `625 passed`，guard
 `166 passed`，R110 strict replay 仍无 invariant violation。R116 的能力结果仍不能倒推为
 成熟，下一步真实 run 仍需验证 FI/source-viewer revision、stored-XSS transaction probe、
 Skill/Knowledge 归因、finding 数量和成本指标。
