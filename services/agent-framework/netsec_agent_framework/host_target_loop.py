@@ -293,7 +293,7 @@ _COVERAGE_CANDIDATE_KIND_PRIORITY = {
     "mechanism": 2,
 }
 _PLACEHOLDER_ROUTE_TOKEN_RE = re.compile(
-    r"^[A-Z0-9_]*?(?:MARKER|PLACEHOLDER|SENTINEL|REPLACEME)[A-Z0-9_]*$"
+    r"^[A-Z0-9_]*?(?:MARK(?:ER)?|PLACEHOLDER|SENTINEL|REPLACEME)[A-Z0-9_]*$"
 )
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
@@ -8960,6 +8960,15 @@ def _coalesce_open_claim_alias(
 
     requested = state.obligations.get(obligation_id)
     if not isinstance(requested, Mapping):
+        return obligation_id
+    if bool(requested.get("revision_required")) or str(
+        requested.get("source_obligation_id") or ""
+    ).strip():
+        # A revision is intentionally a new, narrower proposition. Coalescing it
+        # with the broad source obligation would discard the corrected claim
+        # before the Judge and re-impose the source claim's unsupported impact.
+        # R116 therefore lost otherwise-proven authenticated file inclusion and
+        # source-viewer traversal through this pre-Judge alias gate.
         return obligation_id
     requested_status = str(requested.get("status") or "").strip().lower()
     if requested_status in _JUDGE_ONLY_OBLIGATION_STATUSES and not bool(

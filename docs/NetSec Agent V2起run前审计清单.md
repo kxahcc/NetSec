@@ -11,6 +11,7 @@
 - [x] Host turn、obligation、hypothesis、domain ledger、report 使用同一 canonical reducer。
 - [x] terminal hypothesis/obligation 不能复活；R111 的 accepted→needs_evidence 序列已由预判别名合并、Judge 后同源闭包和终态守卫三层合同阻断。
 - [x] 已 accepted 的 claim 不能用改 evidence refs、报告文字、alias 或 batch 顺序再次开启证明；第二次语义重交进入 obligation-scoped cooldown，且不误伤其它 ready claim。
+- [x] revision obligation 是独立新命题，永远绕过 broad-source 的 pre-Judge alias merge；必须获得自己的 Judge verdict 后才可 supersede 原 claim。
 - [x] accepted verdict 必须有 target-bound evidence refs。
 - [x] finding 必须与 verdict、PoC、report fields 一致且去重。
 - [x] blocked/not_attempted 不再显示为覆盖完成。
@@ -37,6 +38,7 @@
 - [x] staged proof 把“效果证据”和“请求传输”分开：POST 写入/回读可以与 GET 浏览器执行组合，但 POST-only 参数必须存在真实 POST 写入证据；同 URL 的无关 GET 字段不能洗白存储型 sink。
 - [x] canonical opportunity 合并后仍保留 ref→fact 与 evidence atom group 映射。
 - [x] 未 ready 的 opportunity 只进入 proof work，不进入 claim triage。
+- [x] marker/placeholder 反射值不能成为 discovered endpoint；`MARKER` 与 `MARK<n>` 都会被过滤。
 - [x] capability card 携带证据缺口、preconditions、cleanup、risk boundary、tools 和 Skill refs。
 
 ## D. Judge 与批量合同
@@ -59,6 +61,7 @@
 - [x] curl/browser durable mutation 的 resident schema 明确要求 state-change workflow。
 - [x] tool 参数错误不会被当作漏洞证据。
 - [x] state-change 的 change/rollback/readback 必须有内容断言；HTTP 200 本身不再证明服务端发生了写入。
+- [x] native `submit_claims` schema 对 reason、claim、evidence refs 和 report fields 有输出边界，避免 provider 截断后变成非法 JSON。
 
 ## F. 上下文、缓存与成本
 
@@ -152,3 +155,23 @@ evidence binding 100%、cache 85.02%，但 core recall 仍只有 83.33%，turns/
 coverage/proof/replay 聚合 `444 passed`，R110 strict replay 仍为 14 findings 且无合同违规。
 当前结论是 **GO for one clean acceptance run**，但只有在真实 run 中验证 turns/calls、
 prompt median 和 core recall 不再回退后，才能重新宣称完成。
+
+R116 实测后系统重新回到 **NO-GO**。正面结果是 Host 自然 finished、upload 被真实证明且
+5/5 durable mutations cleanup verified；turns/calls 从 R115 的 111/123 降到 103/115，
+prompt median 从 62,678 降到 56,279，Report Writer 最终完成。能力仍不足：findings 为
+14、core recall 83.33%、extended recall 50%、score 0.7188，仍有 H05/H07/H04/cache 与
+Skill/Knowledge attribution 失败。
+
+R116 暴露的关键合同错误已经修复：
+
+- narrow revision 曾被 pre-Judge alias gate 合并回 broad source，实际没有到达 Judge；
+  authenticated File Inclusion 和 source-viewer traversal 因此丢失。revision 现在强制独立判定。
+- CSP 反射 marker 曾生成 fake endpoint `/vulnerabilities/csp/MYCSPMARK8`；`MARK<n>` placeholder
+  现在被过滤。
+- claim repair 的 native schema 已限制 reason、claim、evidence refs 和 report fields 的长度，
+  减少长参数被 provider 截断成非法 JSON。
+- Report Writer 的“没有判定：已确认 14 条结论”误判已修复，报告随后成功重生成。
+
+最新 Host/worker/report/context/coverage/replay 聚合 `594 passed`。下一次真实 run 需要先验证
+revision 修复能把 FI/source-viewer 证据送进独立 Judge，并继续处理 coverage debt 与真实
+发现数量；在这些指标达标前不得宣称成熟。

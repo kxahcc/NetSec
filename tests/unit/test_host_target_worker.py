@@ -242,6 +242,13 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
         "claim_submissions"
     ]
     assert claims_schema["minItems"] == 1
+    assert submit["function"]["parameters"]["properties"]["reason"][
+        "maxLength"
+    ] == 800
+    assert claims_schema["items"]["properties"]["claim"]["maxLength"] == 1800
+    assert claims_schema["items"]["properties"]["evidence_refs"][
+        "maxItems"
+    ] == 16
     assert "claim_ready_opportunity_ids is non-empty" in submit[
         "function"
     ]["description"]
@@ -314,6 +321,8 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
         "poc",
         "remediation",
     }
+    assert report_schema["properties"]["description"]["maxLength"] == 1200
+    assert report_schema["properties"]["poc"]["maxLength"] == 1800
     assert host_target_worker._provider_tools_for_mode(
         tools,
         tool_free_output=False,

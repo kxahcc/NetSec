@@ -823,3 +823,60 @@ R115 的 scorecard、oracle 和 trace 保留为能力与效率失败基线。R11
 绑定 23 条 finding”，但还不能证明 root-cause 修复后的回合数、prompt median、coverage
 收敛和 core recall。因此当前仍为 **NO-GO**，下一次只允许启动一次新的 clean acceptance
 run。
+
+## R116 clean acceptance、revision 与报告合同修复（2026-11-17）
+
+Engagement：`eng_r116_dvwa_20261117`
+Host run：`host_asset_url_bafd3a744caf88caff06_handoff_77d9c142de10bc00`
+
+R116 验证了 R115 两项根因修复已经实际生效：
+
+- Host 自然 `succeeded / finished`，没有 contract-repair-exhausted 或被重新复活的 target review。
+- 旧的终态 claim 重交长循环消失；upload 进入真实 proof lane，5 次 durable mutation 全部 `cleanup_status=verified`。
+- turns 111→103，model calls 123→115，prompt median 62,678→56,279；大量证据、报告和 cleanup 绑定仍保持 100%。
+- Report Writer 最后实际完成；`report_pending=false`，无 pending/blocked writer。
+
+但 R116 scorecard 只有 0.7188，能力结果仍不能接受：
+
+| 指标 | R110 | R115 | R116 | 判定 |
+| --- | ---: | ---: | ---: | --- |
+| Confirmed findings | 14 | 23 | 14 | R116 回退 |
+| Confirmed classes | - | 9 | 8 | R116 回退 |
+| Core recall | 100% | 83.33% | 83.33% | 未改善，缺 File Inclusion |
+| Extended recall | 50% | 50% | 50% | 未改善 |
+| Evidence binding | - | 100% | 100% | 通过 |
+| Cache | 82.94% | 85.02% | 84.52% | 仍低于 90% |
+| Prompt median | 61,887 | 62,678 | 56,279 | 改善 |
+| Host turns / calls | 107 / 120 | 111 / 123 | 103 / 115 | 改善但仍高于成熟目标 |
+| Contract failures | 21 | 20 | 11 | 改善但未收口 |
+| Duplicate tool ratio | - | 13.7% | 10.6% | 略超目标 |
+
+R116 新暴露并已定位的通用问题：
+
+1. 两个已经纠正为 authenticated-only、移除过度影响的 narrow revision，在提交前被
+   `pre_judge_alias_gate` 按 same-surface rephrasing 合并回原 broad obligation。结果 revision
+   从未到达 Judge，FI 和 source-viewer traversal 两条已有控制/扰动/readback 的结果被丢失。
+2. CSP marker 被反射进 `src=` 后，`/vulnerabilities/csp/MYCSPMARK8` 被当成真实 endpoint，
+   产生 H04 fake unvisited debt。占位 token 识别只覆盖 `MARKER`，没有覆盖模型实际使用的
+   `MARK...<digits>`。
+3. claim repair 的 native `submit_claims` schema 允许单条 claim 的 reason、claim 和 report
+   fields 合计远超输出预算，R116 至少 6 次因 tool arguments 截断成为非法 JSON。
+4. Report Writer 把“没有判定：已确认 14 条结论”误判成整份报告否认确认结果，导致先在
+   pending 后 blocked。该空标签现已规范化为“判定记录”，真实 14 条表格保留并成功重生成报告。
+5. proof tail 只有 6 turns，决策阶段结束时仍有 12 debt / 10 blocking debt。Host 允许 truthful
+   partial close，但 coverage 指标因此不达标。`H07=5`、`H04=2`，core recall 和 finding
+   count 均未达到产品目标。
+
+R116 后的新增合同：
+
+- `revision_required` 或带 `source_obligation_id` 的 obligation 永远绕过 pre-Judge alias gate；
+  新 revision 必须获得自己的 Judge verdict，accepted 后才能 supersede broad source。
+- placeholder endpoint 识别覆盖 `MARKER` 与 `MARK<digits>`，反射 payload 不再制造 coverage debt。
+- `submit_claims` native schema 对 reason、claim、evidence refs 和 report fields 设置可输出边界；
+  避免把“参数被截断”伪装成模型合同失败。
+- Report Writer 对 popped judgement label 做语义规范化，而不是丢弃整份有效报告。
+
+这些修复通过 Host/worker/report/context/coverage/replay 聚合 `594 passed`，Ruff 与 diff check
+通过。R116 oracle、scorecard 和 Host trace 已保留。当前仍为 **NO-GO**：revision 修复尚需在
+下一次真实 run 中证明 FI/source-viewer 能进入 finding，同时 H05、H07、H04、cache 和
+skill/knowledge attribution 仍未达到成熟目标。

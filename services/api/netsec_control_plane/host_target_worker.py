@@ -78,13 +78,14 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                 "claim_ready_opportunity_ids is non-empty; never emit an empty "
                 "claim_submissions array. For an evidence opportunity, set "
                 "obligation_id=opportunity:<id> and copy its exact target, input "
-                "identity and evidence_refs."
+                "identity and evidence_refs. Keep reason under 80 words and do "
+                "not duplicate the report body in reason."
             ),
             "parameters": {
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "reason": {"type": "string"},
+                    "reason": {"type": "string", "maxLength": 800},
                     "phase_label": {"type": "string", "enum": ["validate", "verify", "close"]},
                     "claim_submissions": {
                         "type": "array",
@@ -99,21 +100,25 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                                 "method": {"type": "string"},
                                 "parameter": {"type": "string"},
                                 "claim_class": {"type": "string"},
-                                "claim": {"type": "string", "maxLength": 3000},
-                                "evidence_refs": {"type": "array", "items": {"type": "string"}},
+                                "claim": {"type": "string", "maxLength": 1800},
+                                "evidence_refs": {
+                                    "type": "array",
+                                    "maxItems": 16,
+                                    "items": {"type": "string"},
+                                },
                                 "report_fields": {
                                     "type": "object",
                                     "additionalProperties": True,
                                     "properties": {
                                         "title": {"type": "string", "maxLength": 300},
-                                        "description": {"type": "string", "maxLength": 2400},
+                                        "description": {"type": "string", "maxLength": 1200},
                                         "risk_level": {"type": "string", "maxLength": 80},
                                         "cwe": {"type": "string", "maxLength": 80},
                                         "cvss": {"type": "string", "maxLength": 300},
-                                        "impact": {"type": "string", "maxLength": 1600},
-                                        "poc": {"type": "string", "maxLength": 2800},
-                                        "repro": {"type": "string", "maxLength": 2800},
-                                        "remediation": {"type": "string", "maxLength": 1600},
+                                        "impact": {"type": "string", "maxLength": 900},
+                                        "poc": {"type": "string", "maxLength": 1800},
+                                        "repro": {"type": "string", "maxLength": 900},
+                                        "remediation": {"type": "string", "maxLength": 900},
                                     },
                                     "required": [
                                         "title",

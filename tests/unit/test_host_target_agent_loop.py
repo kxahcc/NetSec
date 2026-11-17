@@ -81,6 +81,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     exploration_frontier,
     _canonical_endpoint,
     _bind_target_session_identity,
+    _coalesce_open_claim_alias,
     _normalize_report_fields,
     _normalize_hypothesis_update,
     _tool_transcript_messages,
@@ -1551,6 +1552,10 @@ def test_placeholder_endpoint_is_not_reintroduced_by_host_state_updates() -> Non
         (
             {
                 "endpoint": "http://target.test/OUTPUTMARKER",
+                "method": "GET",
+            },
+            {
+                "endpoint": "http://target.test/vulnerabilities/csp/MYCSPMARK8",
                 "method": "GET",
             },
             {
@@ -3474,6 +3479,13 @@ def test_overbroad_needs_evidence_creates_bounded_narrow_revision_task() -> None
     assert state.obligations[revision_obligation_id]["claim"].startswith(
         "Boolean SQL comparison"
     )
+    state.obligations["obligation:sqli-broad"]["retry_open"] = True
+    assert _coalesce_open_claim_alias(
+        state,
+        revision_obligation_id,
+        state.obligations[revision_obligation_id],
+    ) == revision_obligation_id
+    assert "duplicate_of" not in state.obligations[revision_obligation_id]
 
     _record_claim_revision_requirement(
         state,
