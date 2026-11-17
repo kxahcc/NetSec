@@ -660,6 +660,9 @@ R112 历史结果不回写、不美化，仍以真实
   `PASS=19 FAIL=0`，browser driver 可用，upload 目录为空。
 - 起 run 审计又发现并退役了仍导入 `legacy_workspace_projector` 的不可运行维护脚本；
   generic-runtime guard 现在同时扫描 `services/` 与 `scripts/`，本地/Kali 回归通过。
+- Kali 运行时源码/配置全量比对 342 个文件与本地提交 blob 完全一致，
+  `missing=0 / mismatch=0 / extras=0`。最终离线门判定为 **GO**：只允许启动一次干净
+  acceptance run，并以 R110 的 findings、core recall、证据绑定、终态和成本 ratchet 验收。
 
 当前结论：R112 的直接故障链已从设计和实现上收口，具备进入下一次干净验收 run 的离线实现门；
 但在新 run 证明 findings 不低于 R110、core recall 恢复 100%、缓存/上下文与合同失败率达到门槛

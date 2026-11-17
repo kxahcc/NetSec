@@ -107,6 +107,7 @@
   worker running，active host/run/lane、claimed task 均为 0，`has_ready=false`。
 - DVWA preflight 通过，活动 lease 为 0；工具 preflight `PASS=19 FAIL=0`，browser driver
   可用，upload 目录为空。
+- Kali 运行时源码/配置全量比对：342 个文件与本地提交 blob 一致，`missing=0 / mismatch=0 / extras=0`。
 
 R112 clean run 仍作为失败基线保留：Host 在 turn 88 以
 `contract_repair_exhausted / coverage_contract_repair_exhausted` 结束，核心 recall 5/6、
@@ -117,3 +118,6 @@ observation 口径以及 UI/策略合同均已通过回归。
 当前状态是“离线实现门通过，真实能力尚未重新验收”。下一次只允许启动一次干净 acceptance run；
 只有 findings 不低于 R110、core recall 回到 100%、证据绑定和终态不退化，且缓存、prompt、
 contract failure 与运行成本满足 ratchet，才能宣称本轮能力修复完成。
+
+最终判定（2026-11-17）：**GO**。允许启动一次干净 acceptance run；run 中仍出现已知故障、
+能力低于 R110 ratchet 或终态异常时立即停止，不得用第二次 run 掩盖问题。
