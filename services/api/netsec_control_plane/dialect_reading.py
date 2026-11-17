@@ -222,7 +222,12 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
             row.get(key)
             for key in ("shape", "evidence_shape", "evidence_refs", "evidence_ref", "bound_to", "observation")
         )
-        is_verdict = bool(has_status or claims_class or not states_an_observation)
+        # An explicit observation declaration is authoritative even when the
+        # producer uses a status-like field such as ``supported`` or
+        # ``unresolved``. Stage-1 observations are not malformed Judge verdicts.
+        is_verdict = not _declares_observation(row) and bool(
+            has_status or claims_class or not states_an_observation
+        )
         if not is_verdict:
             rows_not_judgements += 1
         for field, canonical, keys in FIELD_KEYS:

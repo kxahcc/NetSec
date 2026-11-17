@@ -138,7 +138,7 @@ def test_prompt_names_the_valid_terminal_path_after_obligations_close() -> None:
     assert "Batch 3-8 independent, safe tool calls" in policy
     assert "low-level HTTP or shell is the fallback" in policy
     assert "do not repeat form login" in policy
-    assert "agent_spawn" in policy
+    assert "discovered delegation capability" in policy
     assert "independent obligation" in policy
     assert "open a new, precisely scoped hypothesis" in policy
     assert "do not build a fixed class matrix" in policy

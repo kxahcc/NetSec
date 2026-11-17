@@ -610,6 +610,26 @@ def _is_transient_target_context_message(message: Any) -> bool:
     )
 
 
+def _collapse_replay_context_history(
+    transcript: Iterable[Any],
+) -> list[Any]:
+    """Keep one append-only provider cache anchor and the latest state tail."""
+
+    rows: list[Any] = []
+    replay_anchor_kept = False
+    for message in transcript:
+        if _is_transient_target_context_message(message):
+            continue
+        if isinstance(message, Mapping) and bool(
+            message.get("context_replay_safe")
+        ):
+            if replay_anchor_kept:
+                continue
+            replay_anchor_kept = True
+        rows.append(message)
+    return rows
+
+
 def _target_session_identity(state: HostTargetLoopState) -> dict[str, str]:
     return {
         "engagement_id": str(state.engagement_id or ""),
@@ -671,11 +691,7 @@ class HostTargetLoopRunner:
     def run(self, initial: HostTargetLoopState) -> HostTargetLoopResult:
         state = initial.model_copy(deep=True)
         reconcile_durable_mutation_cleanup(state)
-        state.transcript = [
-            row
-            for row in state.transcript
-            if not _is_transient_target_context_message(row)
-        ]
+        state.transcript = _collapse_replay_context_history(state.transcript)
         _synchronize_coverage_guidance(state)
         _bind_target_session_identity(state)
         preflight = build_host_preflight_report(
@@ -5487,6 +5503,11 @@ _EVIDENCE_OPPORTUNITY_HINTS = {
     "sql_error_signal": "sqli",
     "file_readback": "path_traversal",
     "insecure_session_cookie": "weak_session",
+    "upload_acceptance": "file_upload",
+    "upload_readback": "file_upload",
+    "setup-surface-exposure": "info_disclosure",
+    "directory-listing": "info_disclosure",
+    "content_readback": "info_disclosure",
 }
 
 #: Evidence opportunities are observations, not vulnerability guesses. The
@@ -5862,6 +5883,93 @@ def _complete_applicability_identity(
     return row
 
 
+_EFFECT_METHOD_AGNOSTIC_KINDS = frozenset(
+    {
+        "browser_execution",
+        "insecure_session_cookie",
+        "session_cookie_reading",
+        "upload_readback",
+        "upload_cleanup_verified",
+    }
+)
+_STATE_CHANGE_EVIDENCE_KINDS = frozenset(
+    {
+        "csrf_state_change",
+        "state_change_readback",
+        "upload_acceptance",
+        "credential_accepted",
+        "authenticated_session",
+        "session_fixation_signal",
+    }
+)
+
+
+def _proof_kind_method_matches(
+    kind: str,
+    actual_method: str,
+    required_method: str,
+) -> bool:
+    """Match transport only where the evidence kind represents a request effect."""
+
+    if not required_method or kind in _EFFECT_METHOD_AGNOSTIC_KINDS:
+        return True
+    return actual_method == required_method or (
+        not actual_method and required_method == "GET"
+    )
+
+
+def _xss_required_write_method(
+    state: HostTargetLoopState,
+    *,
+    target: str,
+    parameter: str,
+    desired_method: str,
+    browser_methods: set[str],
+) -> str:
+    """Return the write method required by a staged XSS proof, when any.
+
+    A browser execution is an effect, not a transport. For a POST-only stored
+    surface, a GET browser execution is valid only after a POST write/readback.
+    The surface must be matched by the claimed parameter: another GET field on
+    the same URL must not make a POST-only sink look reflected.
+    """
+
+    if desired_method and desired_method != "GET":
+        return desired_method
+    if browser_methods != {"GET"}:
+        return ""
+
+    normalized_parameter = str(parameter or "").strip().casefold()
+    endpoint = _canonical_endpoint(target)
+    matching = [
+        row
+        for row in state.input_points
+        if isinstance(row, Mapping)
+        and _canonical_endpoint(row.get("endpoint")) == endpoint
+        and (
+            not normalized_parameter
+            or str(row.get("name") or "").strip().casefold()
+            == normalized_parameter
+        )
+    ]
+    if normalized_parameter and not matching:
+        # Preserve the legacy endpoint-level inference only when all observed
+        # inputs on that endpoint are writes. Any GET field makes that fallback
+        # ambiguous rather than proving a stored-only sink.
+        matching = [
+            row
+            for row in state.input_points
+            if isinstance(row, Mapping)
+            and _canonical_endpoint(row.get("endpoint")) == endpoint
+        ]
+    methods = {
+        str(row.get("method") or "GET").strip().upper() for row in matching
+    }
+    if "POST" in methods and "GET" not in methods:
+        return "POST"
+    return ""
+
+
 def _missing_claim_lane_evidence(
     state: HostTargetLoopState,
     *,
@@ -5901,6 +6009,8 @@ def _missing_claim_lane_evidence(
     for reference in wanted_refs:
         wanted_ref_aliases.update(_evidence_reference_aliases(reference))
     matched_kinds: set[str] = set()
+    matched_effect_methods: dict[str, set[str]] = {}
+    matched_state_change_methods: set[str] = set()
     matched_target_evidence = False
     matched_transport_method_mismatch = False
     for fact in state.evidence_facts:
@@ -5917,25 +6027,28 @@ def _missing_claim_lane_evidence(
         )
         if not target_matched:
             continue
+        kind = str(fact.get("kind") or "")
         fact_method = str(
             fact.get("method")
             or fact.get("request_method")
             or fact.get("http_method")
             or ""
         ).strip().upper()
-        method_matched = (
-            not desired_method
-            or fact_method == desired_method
-            or (not fact_method and desired_method == "GET")
+        method_matched = _proof_kind_method_matches(
+            kind,
+            fact_method,
+            desired_method,
         )
         if not method_matched:
             if ref_matched:
                 matched_transport_method_mismatch = True
             continue
         matched_target_evidence = True
-        kind = str(fact.get("kind") or "")
         if kind in {*required_all, *required_any}:
             matched_kinds.add(kind)
+            matched_effect_methods.setdefault(kind, set()).add(fact_method)
+        if kind in _STATE_CHANGE_EVIDENCE_KINDS and fact_method:
+            matched_state_change_methods.add(fact_method)
     # Evidence facts are intentionally bounded, while strong evidence
     # opportunities are durable triage handles. A claim made after fact-tail
     # compaction must still satisfy its proof lane from the opportunity's typed
@@ -5959,16 +6072,6 @@ def _missing_claim_lane_evidence(
         if not (ref_matched or target_matched):
             continue
         opportunity_method = str(opportunity.get("method") or "").strip().upper()
-        method_matched = (
-            not desired_method
-            or opportunity_method == desired_method
-            or (not opportunity_method and desired_method == "GET")
-        )
-        if not method_matched:
-            if ref_matched:
-                matched_transport_method_mismatch = True
-            continue
-        matched_target_evidence = True
         ref_fact_kinds = (
             opportunity.get("evidence_ref_fact_kinds")
             if isinstance(opportunity.get("evidence_ref_fact_kinds"), Mapping)
@@ -5990,26 +6093,63 @@ def _missing_claim_lane_evidence(
                 group_aliases: set[str] = set()
                 for reference in group_refs:
                     group_aliases.update(_evidence_reference_aliases(reference))
-                if group_aliases and group_aliases.issubset(wanted_ref_aliases):
+                if (
+                    group_aliases
+                    and group_aliases.issubset(wanted_ref_aliases)
+                    and _proof_kind_method_matches(
+                        group_kind,
+                        opportunity_method,
+                        desired_method,
+                    )
+                ):
                     matched_kinds.add(group_kind)
+                    matched_effect_methods.setdefault(group_kind, set()).add(
+                        opportunity_method
+                    )
+                    if group_kind in _STATE_CHANGE_EVIDENCE_KINDS and opportunity_method:
+                        matched_state_change_methods.add(opportunity_method)
         elif ref_matched and ref_fact_kinds:
             for reference, kinds in ref_fact_kinds.items():
                 reference_aliases = set(_evidence_reference_aliases(reference))
                 if not wanted_ref_aliases.intersection(reference_aliases):
                     continue
-                matched_kinds.update(
-                    str(kind)
-                    for kind in _string_values(kinds)
-                    if kind in {*required_all, *required_any}
-                )
+                for kind in _string_values(kinds):
+                    if kind not in {*required_all, *required_any}:
+                        continue
+                    if not _proof_kind_method_matches(
+                        kind,
+                        opportunity_method,
+                        desired_method,
+                    ):
+                        matched_transport_method_mismatch = True
+                        continue
+                    matched_kinds.add(kind)
+                    matched_effect_methods.setdefault(kind, set()).add(
+                        opportunity_method
+                    )
+                    if kind in _STATE_CHANGE_EVIDENCE_KINDS and opportunity_method:
+                        matched_state_change_methods.add(opportunity_method)
         else:
             # Legacy opportunities predate the per-reference index. Their union
             # remains usable only when no exact index can be reconstructed.
-            matched_kinds.update(
-                str(kind)
-                for kind in _string_values(opportunity.get("fact_kinds"))
-                if kind in {*required_all, *required_any}
-            )
+            for kind in _string_values(opportunity.get("fact_kinds")):
+                if kind not in {*required_all, *required_any}:
+                    continue
+                if not _proof_kind_method_matches(
+                    kind,
+                    opportunity_method,
+                    desired_method,
+                ):
+                    matched_transport_method_mismatch = True
+                    continue
+                matched_kinds.add(kind)
+                matched_effect_methods.setdefault(kind, set()).add(
+                    opportunity_method
+                )
+                if kind in _STATE_CHANGE_EVIDENCE_KINDS and opportunity_method:
+                    matched_state_change_methods.add(opportunity_method)
+        if ref_matched:
+            matched_target_evidence = True
     if goal == "refute":
         if matched_target_evidence or wanted_refs:
             return ""
@@ -6022,6 +6162,31 @@ def _missing_claim_lane_evidence(
     if all(kind in matched_kinds for kind in required_all) and (
         not required_any or bool(matched_kinds.intersection(required_any))
     ):
+        browser_methods = matched_effect_methods.get(
+            "browser_execution",
+            set(),
+        )
+        required_write_method = (
+            _xss_required_write_method(
+                state,
+                target=wanted_target,
+                parameter=str(contract.get("parameter") or ""),
+                desired_method=desired_method,
+                browser_methods=browser_methods,
+            )
+            if class_name == "xss"
+            and "browser_execution" in matched_kinds
+            else ""
+        )
+        if required_write_method:
+            if (
+                required_write_method not in browser_methods
+                and required_write_method not in matched_state_change_methods
+            ):
+                return (
+                    "xss_requires_post_write_and_readback_execution;"
+                    f"write_method={required_write_method}"
+                )
         return ""
     reason = {
         "csrf": "csrf_requires_verified_change_readback_rollback",
@@ -6059,17 +6224,23 @@ def _hypothesis_semantic_identity(
     reported twice.
     """
 
-    target, method, parameter = _surface_key(
-        hypothesis.get("target") or hypothesis.get("endpoint") or hypothesis.get("url"),
-        hypothesis.get("method"),
-        _semantic_parameter_key(
-            hypothesis.get("parameter") or hypothesis.get("param")
-        ),
-    )
     claim_class = canonical_class_name(
         hypothesis.get("claim_class")
         or hypothesis.get("class")
         or hypothesis.get("category")
+    )
+    raw_parameter = hypothesis.get("parameter") or hypothesis.get("param")
+    from .domain_ledger import is_resource_level_claim_class
+
+    parameter = (
+        ""
+        if is_resource_level_claim_class(claim_class)
+        else _semantic_parameter_key(raw_parameter)
+    )
+    target, method, parameter = _surface_key(
+        hypothesis.get("target") or hypothesis.get("endpoint") or hypothesis.get("url"),
+        hypothesis.get("method"),
+        parameter,
     )
     if not target or not claim_class:
         return None
@@ -6135,21 +6306,31 @@ def _claims_share_surface(
     accepted unit keeps the explicit field when one exists.
     """
 
-    left_target, left_method, left_parameter = _surface_key(
-        left.get("target"),
-        left.get("method"),
-        _semantic_parameter_key(left.get("parameter") or left.get("param")),
-    )
-    right_target, right_method, right_parameter = _surface_key(
-        right.get("target"),
-        right.get("method"),
-        _semantic_parameter_key(right.get("parameter") or right.get("param")),
-    )
     left_class = canonical_class_name(
         left.get("claim_class") or left.get("class") or left.get("category")
     )
     right_class = canonical_class_name(
         right.get("claim_class") or right.get("class") or right.get("category")
+    )
+    from .domain_ledger import is_resource_level_claim_class
+
+    left_raw_parameter = left.get("parameter") or left.get("param")
+    right_raw_parameter = right.get("parameter") or right.get("param")
+    if (
+        left_class == right_class
+        and is_resource_level_claim_class(left_class)
+    ):
+        left_raw_parameter = ""
+        right_raw_parameter = ""
+    left_target, left_method, left_parameter = _surface_key(
+        left.get("target"),
+        left.get("method"),
+        _semantic_parameter_key(left_raw_parameter),
+    )
+    right_target, right_method, right_parameter = _surface_key(
+        right.get("target"),
+        right.get("method"),
+        _semantic_parameter_key(right_raw_parameter),
     )
     if (
         not left_target
@@ -12085,6 +12266,94 @@ def reconcile_host_terminal_outcome(
     return update
 
 
+def _recover_missing_native_tool_call(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> tuple[HostTargetLoopState, str]:
+    """Keep a provider no-call response inside bounded Agent recovery."""
+
+    update = state.model_copy(deep=True)
+    update.turn_index += 1
+    miss_count = (
+        _non_negative_int(update.budget.get("native_tool_call_miss_count")) + 1
+    )
+    update.budget["native_tool_call_miss_count"] = miss_count
+    update.budget["decision_loop_breaker_count"] = (
+        _non_negative_int(update.budget.get("decision_loop_breaker_count")) + 1
+    )
+    update.pending_tool_calls = []
+    update.loop_condition = ""
+    prompt_metrics = turn.get("_host_target_prompt_metrics")
+    if isinstance(prompt_metrics, Mapping):
+        _record_context_metric(update, prompt_metrics)
+    model_usage = turn.get("_host_target_model_usage") or turn.get("usage")
+    if isinstance(model_usage, Mapping):
+        update.model_usage = _merge_model_usage(update.model_usage, model_usage)
+    update.memory.append(
+        {
+            "kind": "native_tool_call_missing",
+            "attempt": miss_count,
+            "turn_index": update.turn_index,
+            "decision_reason": _bounded_text(str(turn.get("reason") or ""), limit=240),
+        }
+    )
+    if miss_count < 2 and not bool(update.budget.get("settlement_mode")):
+        instruction = (
+            "The decision was execute_tools but contained no native tool call. "
+            "Emit a real provider-native tool call, or choose submit_claims, "
+            "record_state, or finish when that is the actual next state."
+        )
+    elif miss_count < 3:
+        update.budget["settlement_mode"] = True
+        update.budget["settlement_auto_triggered_reason"] = (
+            "native_tool_call_contract_missing"
+        )
+        instruction = (
+            "Native target tools are now frozen after a repeated no-call response. "
+            "Submit every already-supported claim; otherwise finish truthfully. "
+            "Do not return execute_tools again."
+        )
+    else:
+        _terminalize_unresolved_obligations(
+            update,
+            reason="native_tool_call_contract_exhausted",
+        )
+        settlement = settlement_reading(update)
+        update.terminal_status = "finished"
+        update.loop_condition = FINISH
+        update.budget["completion_mode"] = "truthful_partial_finish"
+        update.budget["completion_blocking_debt_count"] = int(
+            settlement.get("blocking_debt_count") or 0
+        )
+        update.budget["completion_deferred_debt_count"] = int(
+            settlement.get("deferrable_debt_count") or 0
+        )
+        update.budget["completion_mode"] = (
+            "truthful_partial_finish"
+            if update.budget["completion_blocking_debt_count"]
+            else "deferred_low_value_coverage"
+        )
+        instruction = (
+            "The provider failed to produce a native tool call after bounded "
+            "recovery. The session is closing as a truthful partial result."
+        )
+    update.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "native_tool_call_recovery",
+                    "attempt": miss_count,
+                    "instruction": instruction,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
+    return update, ""
+
+
 def validate_agent_decision_turn(
     state: HostTargetLoopState,
     turn: dict[str, Any],
@@ -12147,6 +12416,8 @@ def validate_agent_decision_turn(
             decision = "record_state"
         elif list(turn.get("claim_submissions") or ()):
             decision = "submit_claims"
+        if decision == "execute_tools":
+            return _recover_missing_native_tool_call(state, turn)
     if bool(state.budget.get("settlement_mode")) and decision in {
         "execute_tools",
         "request_gate",
@@ -12171,10 +12442,7 @@ def validate_agent_decision_turn(
             "context_turn_index": context_turn,
         }
         if not any(
-            isinstance(row, Mapping)
-            and bool(row.get("context_replay_safe"))
-            and int(row.get("context_turn_index") or -1) == context_turn
-            and str(row.get("content") or "") == context_record["content"]
+            isinstance(row, Mapping) and bool(row.get("context_replay_safe"))
             for row in update.transcript
         ):
             # The provider context is part of the conversation that produced the
@@ -12190,6 +12458,7 @@ def validate_agent_decision_turn(
     # every full state snapshot made later prompts repeat the same workboard and
     # grow without adding decision information.
     update.turn_index += 1
+    update.budget.pop("native_tool_call_miss_count", None)
     settlement_mode = bool(state.budget.get("settlement_mode"))
     no_tool_repair = bool(state.budget.get("contract_repair_without_tools"))
     if decision in {"execute_tools", "request_gate"} and no_tool_repair:
@@ -13098,7 +13367,8 @@ def validate_agent_decision_turn(
             else 1
         )
         successful_prior_keys = {
-            host_tool_reuse_key(
+            str(result.get("argument_fingerprint") or "").strip()
+            or host_tool_reuse_key(
                 str(result.get("tool_id") or ""),
                 result.get("request_arguments")
                 or result.get("arguments")

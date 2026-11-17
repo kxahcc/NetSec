@@ -72,6 +72,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_read_receipts,
     _record_target_reachability_outcomes,
     _claims_share_surface,
+    _hypothesis_semantic_identity,
+    host_tool_reuse_key,
     _bounded_resource_read_batch,
     _MAX_HOST_RESOURCE_READS,
     _MAX_CLAIMS_PER_TURN,
@@ -236,7 +238,7 @@ def test_claim_preflight_rejects_get_evidence_for_a_post_mechanism() -> None:
     )
 
     assert missing == (
-        "claim_evidence_transport_method_mismatch;required_method=POST"
+        "xss_requires_post_write_and_readback_execution;write_method=POST"
     )
 
 
@@ -270,8 +272,170 @@ def test_claim_preflight_rejects_get_opportunity_for_a_post_mechanism() -> None:
     )
 
     assert missing == (
-        "claim_evidence_transport_method_mismatch;required_method=POST"
+        "xss_requires_post_write_and_readback_execution;write_method=POST"
     )
+
+
+def test_stored_xss_accepts_post_write_plus_get_browser_execution() -> None:
+    target = "http://target.test/xss_s"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "state_change_readback",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-post-write"],
+            },
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "method": "GET",
+                "evidence_refs": ["ev-get-execution"],
+            },
+        ],
+    )
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="xss",
+        target=target,
+        evidence_refs=["ev-post-write", "ev-get-execution"],
+        contract={
+            **proof_lane_contract("xss"),
+            "method": "POST",
+            "parameter": "message",
+        },
+    )
+
+    assert missing == ""
+
+
+def test_get_only_execution_cannot_claim_a_post_only_stored_xss_surface() -> None:
+    target = "http://target.test/xss_s"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": "message",
+            }
+        ],
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "method": "GET",
+                "evidence_refs": ["ev-get-execution"],
+            }
+        ],
+    )
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="xss",
+        target=target,
+        evidence_refs=["ev-get-execution"],
+        contract={
+            **proof_lane_contract("xss"),
+            "method": "GET",
+            "parameter": "message",
+        },
+    )
+
+    assert missing == (
+        "xss_requires_post_write_and_readback_execution;write_method=POST"
+    )
+
+
+def test_get_input_on_the_same_url_cannot_mask_a_post_only_xss_parameter() -> None:
+    target = "http://target.test/xss_s"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": "message",
+            },
+            {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+            },
+        ],
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "method": "GET",
+                "evidence_refs": ["ev-get-execution"],
+            }
+        ],
+    )
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="xss",
+        target=target,
+        evidence_refs=["ev-get-execution"],
+        contract={
+            **proof_lane_contract("xss"),
+            "method": "GET",
+            "parameter": "message",
+        },
+    )
+
+    assert missing == (
+        "xss_requires_post_write_and_readback_execution;write_method=POST"
+    )
+
+
+def test_get_and_post_same_parameter_keeps_reflected_get_proof_valid() -> None:
+    target = "http://target.test/search"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": "q",
+            },
+            {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "q",
+            },
+        ],
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "method": "GET",
+                "evidence_refs": ["ev-reflected-execution"],
+            }
+        ],
+    )
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="xss",
+        target=target,
+        evidence_refs=["ev-reflected-execution"],
+        contract={
+            **proof_lane_contract("xss"),
+            "method": "GET",
+            "parameter": "q",
+        },
+    )
+
+    assert missing == ""
 
 
 def test_differential_preflight_requires_both_atomic_evidence_refs() -> None:
@@ -2837,6 +3001,36 @@ def test_actionable_evidence_is_not_starved_by_old_informational_rows() -> None:
     ]
 
 
+def test_setup_exposure_is_promoted_to_a_claim_ready_candidate() -> None:
+    target = "http://target.test/setup.php"
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": "HTTP/1.1 200 OK\nSetup is reachable.",
+        "request_arguments": {"url": target, "method": "GET"},
+        "payload": {"status": 200, "body": "Setup is reachable."},
+        "typed_evidence_facts": [
+            {
+                "kind": "setup-surface-exposure",
+                "target": target,
+                "summary": "Unauthenticated setup surface is exposed.",
+                "evidence_refs": ["ev-setup"],
+            }
+        ],
+        "evidence_refs": ["ev-setup"],
+    }
+    state = _state(obligations={})
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    rows = open_evidence_opportunities(state, limit=None)
+
+    assert len(rows) == 1
+    assert rows[0]["suggested_claim_classes"] == ["info_disclosure"]
+    assert rows[0]["claim_ready"] is True
+    assert rows[0]["claim_ready_evidence_refs"] == ["ev-setup"]
+
+
 def test_resource_level_opportunities_do_not_crowd_sibling_evidence() -> None:
     root = "http://target.test/"
     state = _state(
@@ -3270,6 +3464,23 @@ def test_weak_session_claim_does_not_inherit_an_unrelated_form_parameter() -> No
             "claim": "PHPSESSID lacks Secure and HttpOnly.",
         },
     ) == ("", "")
+
+
+def test_weak_session_semantic_identity_ignores_incidental_parameters() -> None:
+    target = "http://target.test/"
+    identities = {
+        _hypothesis_semantic_identity(
+            {
+                "claim_class": "weak_session",
+                "target": target,
+                "method": "GET",
+                "parameter": parameter,
+            }
+        )
+        for parameter in ("default", "include", "phpsessid")
+    }
+
+    assert identities == {(target.rstrip("/"), "GET", "", "weak_session")}
 
 
 def test_same_surface_claim_alias_is_merged_before_the_judge() -> None:
@@ -4875,6 +5086,83 @@ def test_empty_claim_submission_requires_a_bounded_contract_repair() -> None:
         )
 
 
+def test_missing_native_tool_calls_enter_settlement_instead_of_failing() -> None:
+    state = _state()
+    empty_turn = {
+        "decision": "execute_tools",
+        "reason": "I will inspect the stored XSS workflow.",
+        "tool_calls": [],
+    }
+
+    first, condition = validate_agent_decision_turn(state, empty_turn)
+    second, condition_two = validate_agent_decision_turn(first, empty_turn)
+    third, condition_three = validate_agent_decision_turn(second, empty_turn)
+
+    assert condition == condition_two == condition_three == ""
+    assert first.budget["native_tool_call_miss_count"] == 1
+    assert first.budget.get("settlement_mode") is not True
+    assert second.budget["native_tool_call_miss_count"] == 2
+    assert second.budget["settlement_mode"] is True
+    assert second.terminal_status == ""
+    assert third.budget["native_tool_call_miss_count"] == 3
+    assert third.terminal_status == "finished"
+    assert third.loop_condition == FINISH
+    assert third.budget["completion_mode"] in {
+        "truthful_partial_finish",
+        "deferred_low_value_coverage",
+    }
+    assert third.budget["decision_loop_breaker_count"] == 3
+    assert third.memory[-1]["kind"] == "native_tool_call_missing"
+
+
+def test_valid_native_tool_call_resets_no_call_recovery_counter() -> None:
+    state = _state(budget={"native_tool_call_miss_count": 1})
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "reason": "Read the target response.",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {
+                        "url": "http://target.test/",
+                        "reason": "read",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == "execute_tools"
+    assert "native_tool_call_miss_count" not in updated.budget
+    assert len(updated.pending_tool_calls) == 1
+
+
+def test_runner_closes_truthfully_after_persistent_missing_native_calls() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {
+            "decision": "execute_tools",
+            "reason": "The provider omitted the native call.",
+            "tool_calls": [],
+        },
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=6,
+        max_settlement_turns=2,
+    )
+
+    result = runner.run(_state(obligations={}))
+
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget["settlement_auto_triggered_reason"] == (
+        "native_tool_call_contract_missing"
+    )
+    assert result.state.budget["decision_loop_breaker_count"] == 3
+
+
 def test_host_claim_batches_allow_eight_claims() -> None:
     assert _MAX_CLAIMS_PER_TURN == 8
 
@@ -5383,6 +5671,50 @@ def test_repeating_an_action_that_already_succeeded_is_blocked_immediately() -> 
     assert blocked.budget["decision_loop_breaker_count"] == 1
 
 
+def test_successful_truncated_state_change_result_still_breaks_identical_repeat() -> None:
+    arguments = {
+        "baseline": {"url": "http://target.test/xss_s", "method": "GET"},
+        "change": {
+            "url": "http://target.test/xss_s",
+            "method": "POST",
+            "body": "txtName=marker&mtxMessage=payload",
+        },
+        "rollback": {"url": "http://target.test/xss_s", "method": "POST"},
+        "readback": {"url": "http://target.test/xss_s", "method": "GET"},
+    }
+    recurring = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "argument_fingerprint": host_tool_reuse_key(
+            "http_state_change_workflow",
+            arguments,
+        ),
+        "request_arguments": {
+            "truncated_arguments_json": '{"change":{"url":"http://target.test/xss_s"',
+            "original_chars": 1800,
+        },
+        "summary": "State-change workflow completed.",
+    }
+    state = _state(obligations={}, recent_results=[recurring])
+    turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "call_id": "repeat-state-change",
+                "tool_id": "http_state_change_workflow",
+                "arguments": arguments,
+            }
+        ],
+    }
+
+    first, _ = validate_agent_decision_turn(state, turn)
+    blocked, condition = validate_agent_decision_turn(first, turn)
+
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    assert blocked.budget["decision_loop_breaker_count"] == 1
+
+
 def test_ready_for_claim_requires_bound_evidence() -> None:
     with pytest.raises(ValueError, match="ready_for_claim_requires_bound_evidence"):
         validate_agent_decision_turn(
@@ -5639,7 +5971,7 @@ def test_typed_state_snapshot_is_recorded_once_for_prefix_reuse() -> None:
     )
 
 
-def test_repeated_turns_keep_replay_safe_context_deltas_once() -> None:
+def test_repeated_turns_keep_one_replay_safe_context_anchor() -> None:
     assembler = HostTargetPromptAssembler()
     state = _state(obligations={})
     context_sizes: list[int] = []
@@ -5681,14 +6013,14 @@ def test_repeated_turns_keep_replay_safe_context_deltas_once() -> None:
     replayable = [
         row for row in state.transcript if row.get("context_replay_safe")
     ]
-    assert len(replayable) == 8
+    assert len(replayable) == 1
     assert len({
         (row.get("context_turn_index"), row.get("content"))
         for row in replayable
-    }) == 8
+    }) == 1
     final_prompt = assembler(state)
     assert final_prompt.segment_metrics["replay_context_message_count"] == 1
-    assert final_prompt.segment_metrics["replay_contexts_omitted"] == 7
+    assert final_prompt.segment_metrics["replay_contexts_omitted"] == 0
 
 
 def test_resume_filter_keeps_replay_safe_context_and_drops_legacy_snapshots() -> None:
@@ -10432,8 +10764,8 @@ def test_no_tool_terminal_decision_repair_switches_to_json_only_and_recovers(
 
     assert result.status == "finished"
     if invalid_decision == "execute_tools":
-        assert model_states[1].budget["contract_repair_without_tools"] is True
-        assert model_states[1].budget["tool_action_contract_repair_attempts"] == 1
+        assert model_states[1].budget["native_tool_call_miss_count"] == 1
+        assert "contract_repair_without_tools" not in model_states[1].budget
     else:
         assert model_states[1].budget["contract_repair_without_tools"] is True
     assert not any(
@@ -11165,7 +11497,8 @@ def test_different_recoverable_contract_errors_do_not_exhaust_the_session() -> N
     result = runner.run(_state(obligations={}))
 
     assert result.status == "finished"
-    assert result.state.budget["model_contract_failures"] == 3
+    assert result.state.budget["model_contract_failures"] == 2
+    assert result.state.budget["decision_loop_breaker_count"] == 1
     assert "consecutive_model_contract_failures" not in result.state.budget
     assert "model_contract_failure_signature" not in result.state.budget
 

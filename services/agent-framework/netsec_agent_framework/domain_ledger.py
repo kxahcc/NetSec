@@ -717,10 +717,10 @@ def _finding_parameter(claim_class: Any, parameter: Any) -> str:
     """Normalize synthetic path labels out of resource-level finding identity."""
 
     normalized_parameter = str(parameter or "").strip()
-    if (
-        canonical_class_name(claim_class) in _RESOURCE_LEVEL_FINDING_CLASSES
-        and normalized_parameter.casefold() in _RESOURCE_LEVEL_PARAMETER_ALIASES
-    ):
+    if canonical_class_name(claim_class) in _RESOURCE_LEVEL_FINDING_CLASSES:
+        # Resource-level classes identify the affected resource/finding, not the
+        # arbitrary form field that happened to carry the observation. Otherwise
+        # one weak cookie appears as default/include/phpsessid findings.
         return ""
     return subject_key(normalized_parameter)
 

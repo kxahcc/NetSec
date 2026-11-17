@@ -624,3 +624,35 @@ DVWA upload 目录已恢复为空。产物：
 - `docs/r112-acceptance-scorecard.md`
 
 本轮没有在运行中修改代码，也没有自动启动第二次 run。
+
+## R112 修复后离线收口（2026-11-17）
+
+R112 历史结果不回写、不美化，仍以真实
+`failed/contract_repair_exhausted`、11 findings 作为失败轨迹。修复后新增的合同测试和离线
+回归用于证明产生该失败的路径已经关闭，不能替代下一次真实 run 的能力验收。
+
+本轮关闭的通用机制：
+
+| 问题 | 收口方式 | 回归证据 |
+| --- | --- | --- |
+| provider 返回文本 `execute_tools` 但 native call 为 0 | 第一次有界恢复，第二次冻结工具进入 settlement，第三次 truthful partial finish；有效 native call 重置计数 | no-call、settlement、持久 no-call runner 测试 |
+| stored POST XSS 把 GET 浏览器执行当成完整写入证明 | 把 browser/readback/cookie 作为效果证据，把 state write 单独校验；按 claim parameter 识别 POST-only surface | POST write + GET execution 通过；GET-only 和同 URL 无关 GET 字段被拒绝 |
+| 成功动作的截断参数让重复 breaker 失效 | 优先使用完整 `argument_fingerprint`，不再从截断 arguments 重建键 | 截断 state-change 成功后重复动作立即断路 |
+| weak-session 同一 cookie 被表单字段重复表示 | resource-level finding identity 忽略偶然参数，保留 target/class/evidence 身份 | 三个参数形态归并为一条；不同资源仍由 target 区分 |
+| setup/listing/readback/upload 强证据未自动形成 triage 入口 | 只提升为 claim-ready opportunity，最终漏洞仍由模型 claim 与 Judge 决定 | setup exposure、upload pair、directory 等合同测试 |
+| 每回合持久化新 workboard 导致 context 护城河失效 | 只保留一个 append-only replay anchor，动态状态仍是尾部 typed workboard | R112 持久 transcript 180→150 messages，估算 282,984→102,643 tokens |
+| Stage-1 observation 被误算成非法 Judge verdict | 显式 `claim_kind=observation` 优先，不计入 Judge dialect 违例 | R112 离线重算 illegal rows 10→0 |
+| R112 暴露的 UI/策略合同缺口 | 合同耗尽动作中文化；报告使用“主机深测智能体”；策略不再点名未驻留工具 | guard、i18n、TypeScript 均通过 |
+
+本轮实现门结果：
+
+- `tests/unit`：`4279 passed, 4 skipped`；仅保留 3 个已知 Pydantic collection warning。
+- guard：`166 passed`。
+- 受影响 Host/context/worker/ledger/dialect 聚合：`526 passed`。
+- R110 strict replay：14 findings、`invariants_pass=true`、`baseline_failures=[]`。
+- Ruff、compileall、`git diff --check` 通过；前端 i18n contract 和 TypeScript typecheck 通过。
+- R112 历史 trace 仍显示原失败和 turn-order 违例，这是不可改写的观测记录，不是新代码回归。
+
+当前结论：R112 的直接故障链已从设计和实现上收口，具备进入下一次干净验收 run 的离线实现门；
+但在新 run 证明 findings 不低于 R110、core recall 恢复 100%、缓存/上下文与合同失败率达到门槛
+之前，不宣称系统能力已经达标。

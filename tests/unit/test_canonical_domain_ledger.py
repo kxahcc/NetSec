@@ -1424,3 +1424,43 @@ def test_free_text_channel_descriptors_do_not_create_duplicate_findings() -> Non
 
     assert len(ledger.findings) == 1
     assert ledger.findings[0].parameter == "security"
+
+
+def test_weak_session_findings_ignore_incidental_form_parameters() -> None:
+    target = "http://target.test/"
+    obligations = {
+        f"obligation:weak-{parameter}": {
+            "id": f"obligation:weak-{parameter}",
+            "source_hypothesis_id": f"weak-{parameter}",
+            "claim_kind": "finding",
+            "claim_class": "weak_session",
+            "target": target,
+            "method": "GET",
+            "parameter": parameter,
+            "status": "accepted",
+            "evidence_refs": [f"ev-{parameter}"],
+            "decided_by": "evidence_judge",
+            "reason": "The cookie lacks secure transport/isolation attributes.",
+            "report_fields": {
+                "title": "Weak session cookie",
+                "description": "PHPSESSID lacks Secure and HttpOnly.",
+                "risk_level": "low",
+                "impact": "Origin script can read the cookie.",
+                "poc": "document.cookie",
+                "remediation": "Set Secure and HttpOnly.",
+            },
+        }
+        for parameter in ("default", "include", "phpsessid")
+    }
+    state = HostTargetLoopState(
+        engagement_id="eng-weak-dedupe",
+        host_run_id="run-weak-dedupe",
+        target=target,
+        obligations=obligations,
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert len(ledger.findings) == 1
+    assert ledger.findings[0].claim_class == "weak_session"
+    assert ledger.findings[0].parameter == ""

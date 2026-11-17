@@ -164,6 +164,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   do_not_duplicate_host_runner: "task.next.duplicateHostRunnerSkipped",
   discard_late_worker_write: "task.next.discardLateWorkerWrite",
   inspect_host_target_loop_failure: "task.next.inspectHostTargetLoopFailure",
+  inspect_host_target_contract_exhaustion: "task.next.inspectHostTargetContractExhaustion",
   // Codes on the evidence path that previously reached the console as raw tokens.
   continue_host_proof_loop: "task.next.continueHostProofLoop",
   continue_with_evidence_only_finding: "task.next.continueWithEvidenceOnlyFinding",

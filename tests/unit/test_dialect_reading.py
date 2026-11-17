@@ -77,6 +77,28 @@ def test_a_row_without_id_or_status_is_counted_illegal() -> None:
     assert summary["dialect_by_field"]["status"]["missing"] == 1
 
 
+def test_declared_stage_observation_status_is_not_an_illegal_judge_row() -> None:
+    summary = summarize_dialect(
+        [
+            _turn(
+                [
+                    {
+                        "claim_kind": "observation",
+                        "status": "supported",
+                        "shape": "response_bound",
+                        "evidence_refs": ["ev-live"],
+                        "note": "The target returned HTTP 200.",
+                    }
+                ]
+            )
+        ]
+    )
+
+    assert summary["dialect_rows_seen"] == 1
+    assert summary["dialect_rows_illegal"] == 0
+    assert summary["dialect_rows_not_judgements"] == 1
+
+
 def test_channel_verdicts_are_read_as_rows_too() -> None:
     summary = summarize_dialect(
         [_Event({"metadata": {"channel_verdicts": [{"channel": "ch-1", "verdict": "refuted", "class": "xss"}]}})]

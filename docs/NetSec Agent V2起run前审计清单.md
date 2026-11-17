@@ -32,6 +32,7 @@
 - [x] claim-ready 按 evidence_ref 组合判定，不能借用未引用 sibling evidence。
 - [x] control/payload 或其它多 ref typed fact 按原子组处理，不能只取一个 ref。
 - [x] typed fact 保留 request method；GET 观察不能满足 POST/state-change obligation，method mismatch 在 Judge 前 fail closed。
+- [x] staged proof 把“效果证据”和“请求传输”分开：POST 写入/回读可以与 GET 浏览器执行组合，但 POST-only 参数必须存在真实 POST 写入证据；同 URL 的无关 GET 字段不能洗白存储型 sink。
 - [x] canonical opportunity 合并后仍保留 ref→fact 与 evidence atom group 映射。
 - [x] 未 ready 的 opportunity 只进入 proof work，不进入 claim triage。
 - [x] capability card 携带证据缺口、preconditions、cleanup、risk boundary、tools 和 Skill refs。
@@ -51,6 +52,7 @@
 
 - [x] 相同 action + ledger 无进展时不重复执行。
 - [x] 已成功 action 再出现时提前断路。
+- [x] provider 返回 `execute_tools` 但无 native call 时进入有界恢复；重复缺失进入 settlement，第三次以 truthful partial 收口，不伪装成功。
 - [x] intentional_refresh=true 是有界刷新出口。
 - [x] curl/browser durable mutation 的 resident schema 明确要求 state-change workflow。
 - [x] tool 参数错误不会被当作漏洞证据。
@@ -60,6 +62,7 @@
 
 - [x] current typed workboard 是唯一动态状态。
 - [x] 只保留一个历史 workboard cache anchor。
+- [x] replay anchor 只持久化一次；后续动态状态只走 typed workboard 尾部，不再每回合复制新 context。
 - [x] 动态 workboard、tool arguments、decision reason 与历史 summary 均有硬上限。
 - [x] 不通过压低 transcript 水位换取表面 prompt 缩小；compaction prefix rewrite 优先优化。R111 的 Host system/scope/tools SHA 全程各只有 1 个版本。
 - [x] 回放按 Host/Judge/Web 组件拆分 prompt/cache/completion/duration。
@@ -92,21 +95,20 @@
 
 ## 起 run 结论
 
-本地实现门已通过：
+本地实现门已重新通过：
 
-- 核心 Host/agent/worker/context/ledger/proof/Judge/replay 聚合：`581 passed`。
-- 最终 `tests/unit` 全量：`4267 passed, 4 skipped`。
-- Ruff、Python compileall 与 `git diff --check` 通过。
-- R111 当前 state 用新 reducer 重算 coverage debt：42 → 22；减少项来自同 origin/method 静态访问 cohort 合并，真实 proof/mechanism/mutation/triage debt 保留。
-- R111 历史 trace 仍显示 turn 56–58 terminal resurrection；该 trace 只保留历史事实，新合同由对应 fail-first 单测验证。
-- Kali 同步后 Host/transport/runtime guard 聚合：`365 passed`；control-plane 已重启，worker running、active runs/lanes/leases 均为 0、has_ready=false。
-- DVWA preflight 通过；Kali 工具 preflight `PASS=19 FAIL=0`，browser driver 可用，upload 目录为空。
+- 最终 `tests/unit` 全量：`4279 passed, 4 skipped`。
+- guard：`166 passed`；受影响 Host/context/worker/ledger/dialect 聚合：`526 passed`。
+- Ruff、Python compileall、`git diff --check`、前端 i18n contract 与 TypeScript typecheck 通过。
+- R110 strict replay：14 findings、`invariants_pass=true`、`baseline_failures=[]`。
+- R112 历史 trace 保留原始失败；修复由 fail-first 合同测试与当前代码回归证明，不改写历史。
 
-R112 clean run 已执行且失败：Host 在 turn 88 以
+R112 clean run 仍作为失败基线保留：Host 在 turn 88 以
 `contract_repair_exhausted / coverage_contract_repair_exhausted` 结束，核心 recall 5/6、
-confirmed 11，未达到 R110 下限。直接原因是 provider 多次返回文本 `execute_tools` 但
-native tool call 为 0，该路径绕过 no-progress breaker，最终触发合同恢复上限。
+confirmed 11。对应故障链已经修复：no-call 有界恢复、staged POST/GET proof、重复动作
+fingerprint、weak-session 语义去重、强证据 candidate promotion、单 replay anchor、Judge
+observation 口径以及 UI/策略合同均已通过回归。
 
-因此当前不能继续宣称实现门已清空。下一次修复必须先覆盖“无 native call 的 execute_tools”
-合同，并解决同 root weak-session 的语义重复、xss_s POST 后仍缺 browser execution 的
-proof 路由，以及 context growth/cache、覆盖和合同恢复问题。修复完成前不得启动下一次 run。
+当前状态是“离线实现门通过，真实能力尚未重新验收”。下一次只允许启动一次干净 acceptance run；
+只有 findings 不低于 R110、core recall 回到 100%、证据绑定和终态不退化，且缓存、prompt、
+contract failure 与运行成本满足 ratchet，才能宣称本轮能力修复完成。
