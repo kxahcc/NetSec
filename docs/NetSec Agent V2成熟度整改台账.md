@@ -652,6 +652,12 @@ R112 历史结果不回写、不美化，仍以真实
 - R110 strict replay：14 findings、`invariants_pass=true`、`baseline_failures=[]`。
 - Ruff、compileall、`git diff --check` 通过；前端 i18n contract 和 TypeScript typecheck 通过。
 - R112 历史 trace 仍显示原失败和 turn-order 违例，这是不可改写的观测记录，不是新代码回归。
+- Kali 只同步上述提交涉及的 13 个文件，远端 `git hash-object` 与本地 blob 逐个一致，
+  同步前原文件已备份到 `/tmp/netsec-pre-4444f7ac6.tar.gz`。
+- Kali 定向 Host/context/worker/ledger/Judge/guard 回归 `539 passed`；控制面已用同步后的
+  代码重启，worker running，active host/run/lane、claimed task 均为 0，`has_ready=false`。
+- DVWA preflight 通过，lab login 建立会话且活动 lease 为 0；Kali 工具 preflight
+  `PASS=19 FAIL=0`，browser driver 可用，upload 目录为空。
 
 当前结论：R112 的直接故障链已从设计和实现上收口，具备进入下一次干净验收 run 的离线实现门；
 但在新 run 证明 findings 不低于 R110、core recall 恢复 100%、缓存/上下文与合同失败率达到门槛

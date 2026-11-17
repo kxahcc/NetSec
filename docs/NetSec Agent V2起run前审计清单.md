@@ -102,6 +102,10 @@
 - Ruff、Python compileall、`git diff --check`、前端 i18n contract 与 TypeScript typecheck 通过。
 - R110 strict replay：14 findings、`invariants_pass=true`、`baseline_failures=[]`。
 - R112 历史 trace 保留原始失败；修复由 fail-first 合同测试与当前代码回归证明，不改写历史。
+- Kali 已按提交 blob 同步 13 个文件并校验 hash；远端定向回归 `539 passed`。控制面已重启，
+  worker running，active host/run/lane、claimed task 均为 0，`has_ready=false`。
+- DVWA preflight 通过，活动 lease 为 0；工具 preflight `PASS=19 FAIL=0`，browser driver
+  可用，upload 目录为空。
 
 R112 clean run 仍作为失败基线保留：Host 在 turn 88 以
 `contract_repair_exhausted / coverage_contract_repair_exhausted` 结束，核心 recall 5/6、
