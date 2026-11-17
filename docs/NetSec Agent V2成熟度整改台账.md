@@ -871,6 +871,8 @@ R116 后的新增合同：
 
 - `revision_required` 或带 `source_obligation_id` 的 obligation 永远绕过 pre-Judge alias gate；
   新 revision 必须获得自己的 Judge verdict，accepted 后才能 supersede broad source。
+- accepted/refuted/closed revision 的 `superseded_by` 现在同样关闭 broad source 的 proof debt；
+  被取代的宽 claim 保留在 limitation/history，不再让已经接受的窄结论形成 false partial。
 - placeholder endpoint 识别覆盖 `MARKER` 与 `MARK<digits>`，反射 payload 不再制造 coverage debt。
 - `submit_claims` native schema 对 reason、claim、evidence refs 和 report fields 设置可输出边界；
   避免把“参数被截断”伪装成模型合同失败。

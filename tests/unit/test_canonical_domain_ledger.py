@@ -1005,6 +1005,11 @@ def test_static_document_link_is_not_an_unvisited_executable_surface() -> None:
                 "source_ref": "ev-doc-link",
             },
             {
+                "endpoint": "http://target.test/csp/MYCSPMARK8",
+                "method": "GET",
+                "source_ref": "ev-reflected-marker",
+            },
+            {
                 "endpoint": "http://target.test/account/settings",
                 "method": "GET",
                 "source_ref": "ev-app-link",
@@ -1020,6 +1025,43 @@ def test_static_document_link_is_not_an_unvisited_executable_surface() -> None:
     assert {debt.target for debt in endpoint_debt} == {
         "http://target.test/account/settings"
     }
+
+
+def test_terminal_narrow_revision_supersedes_broad_source_proof_debt() -> None:
+    target = "http://target.test/vulnerabilities/fi"
+    state = HostTargetLoopState(
+        engagement_id="eng-revision-supersede",
+        host_run_id="run-revision-supersede",
+        target="http://target.test/",
+        obligations={
+            "obligation:broad": {
+                "id": "obligation:broad",
+                "claim_kind": "finding",
+                "claim_class": "path_traversal",
+                "target": target,
+                "method": "GET",
+                "parameter": "page",
+                "status": "not_attempted",
+                "superseded_by": "obligation:narrow",
+                "evidence_refs": ["ev-fi"],
+            },
+            "obligation:narrow": {
+                "id": "obligation:narrow",
+                "claim_kind": "finding",
+                "claim_class": "path_traversal",
+                "target": target,
+                "method": "GET",
+                "parameter": "page",
+                "status": "accepted",
+                "evidence_refs": ["ev-fi"],
+            },
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    proof_debt = [debt for debt in ledger.coverage_debt if debt.kind == "proof"]
+
+    assert proof_debt == []
 
 
 def test_equivalent_evidence_on_the_same_mechanism_does_not_leave_triage_debt() -> None:

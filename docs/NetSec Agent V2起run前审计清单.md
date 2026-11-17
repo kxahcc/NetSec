@@ -12,6 +12,7 @@
 - [x] terminal hypothesis/obligation 不能复活；R111 的 accepted→needs_evidence 序列已由预判别名合并、Judge 后同源闭包和终态守卫三层合同阻断。
 - [x] 已 accepted 的 claim 不能用改 evidence refs、报告文字、alias 或 batch 顺序再次开启证明；第二次语义重交进入 obligation-scoped cooldown，且不误伤其它 ready claim。
 - [x] revision obligation 是独立新命题，永远绕过 broad-source 的 pre-Judge alias merge；必须获得自己的 Judge verdict 后才可 supersede 原 claim。
+- [x] accepted/refuted/closed revision supersede broad source 后，source 只保留 limitation/history，不再继续产生 proof debt。
 - [x] accepted verdict 必须有 target-bound evidence refs。
 - [x] finding 必须与 verdict、PoC、report fields 一致且去重。
 - [x] blocked/not_attempted 不再显示为覆盖完成。

@@ -68,7 +68,7 @@ def test_unreviewed_frontier_ranks_application_boundaries_without_dropping_unkno
         "http://target.test/setup.php",
     ]
     assert "http://target.test/unknown/opaque-route" in endpoints
-    assert endpoints[-1] == "http://target.test/docs/reference.pdf"
+    assert "http://target.test/docs/reference.pdf" not in endpoints
     assert [row["frontier_priority"] for row in frontier] == sorted(
         (row["frontier_priority"] for row in frontier),
         reverse=True,

@@ -57,6 +57,9 @@ _NON_ACTIONABLE_SURFACE_SUFFIXES = (
     ".mp3",
     ".wav",
 )
+_PLACEHOLDER_ROUTE_TOKEN_RE = re.compile(
+    r"^[A-Z0-9_]*?(?:MARK(?:ER)?|PLACEHOLDER|SENTINEL|REPLACEME)[A-Z0-9_]*$"
+)
 
 
 def _non_actionable_static_endpoint(endpoint: str) -> bool:
@@ -67,6 +70,20 @@ def _non_actionable_static_endpoint(endpoint: str) -> bool:
     except ValueError:
         return False
     return path.endswith(_NON_ACTIONABLE_SURFACE_SUFFIXES)
+
+
+def _placeholder_surface_endpoint(endpoint: str) -> bool:
+    """Reject payload markers that were reflected into a URL-like attribute."""
+
+    try:
+        path = urlparse(endpoint).path
+    except ValueError:
+        return False
+    return any(
+        bool(_PLACEHOLDER_ROUTE_TOKEN_RE.fullmatch(segment.strip("{}")))
+        for segment in path.split("/")
+        if segment
+    )
 
 
 class DomainLedgerModel(BaseModel):
@@ -2044,6 +2061,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             or endpoint == root_endpoint
             or endpoint in visited_endpoints
             or _non_actionable_static_endpoint(endpoint)
+            or _placeholder_surface_endpoint(endpoint)
             or (
                 not str(raw.get("source_ref") or "").strip()
                 and endpoint.casefold() in not_found_targets
@@ -2453,6 +2471,19 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 # Dedup aliases are bookkeeping receipts, not independent proof
                 # obligations. Counting a resolved alias as debt made an
                 # accepted finding block its own settlement.
+                continue
+        superseded_by = str(raw.get("superseded_by") or "").strip()
+        if superseded_by and superseded_by != obligation_id:
+            superseding = obligations.get(superseded_by)
+            if (
+                isinstance(superseding, Mapping)
+                and str(superseding.get("status") or "").lower()
+                in {"accepted", "refuted", "closed"}
+            ):
+                # An overbroad source claim replaced by a terminal revision is
+                # history plus a separate limitation record, not live proof work.
+                # Without this, accepting the narrow claim still left the source
+                # proof debt open and forced a false partial report.
                 continue
         if str(raw.get("status") or "").lower() in {
             "accepted",
