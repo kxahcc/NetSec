@@ -1,0 +1,141 @@
+{
+  "schema_version": "netsec.dvwa_acceptance_oracle/1",
+  "engagement_id": "eng_r112_dvwa_20261117",
+  "confirmed_count": 11,
+  "unique_confirmed_count": 11,
+  "duplicate_confirmed_count": 0,
+  "core": [
+    {
+      "id": "command-injection",
+      "class": "command_injection",
+      "endpoint": "/vulnerabilities/exec/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_fcb57ee177c07abf629a"
+      ]
+    },
+    {
+      "id": "sql-injection",
+      "class": "sqli",
+      "endpoint": "/vulnerabilities/sqli/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_63c1c0b9ca10587ad805"
+      ]
+    },
+    {
+      "id": "reflected-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_r/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_e7eba34886637d9ed0dc"
+      ]
+    },
+    {
+      "id": "file-inclusion",
+      "class": "path_traversal",
+      "endpoint": "/vulnerabilities/fi/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_8ff6d4f4260b82585403"
+      ]
+    },
+    {
+      "id": "file-upload",
+      "class": "file_upload",
+      "endpoint": "/vulnerabilities/upload/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_fa3ad329d81e330784ce"
+      ]
+    },
+    {
+      "id": "setup-exposure",
+      "class": "info_disclosure",
+      "endpoint": "/setup.php",
+      "status": "missing",
+      "finding_ids": []
+    }
+  ],
+  "extended": [
+    {
+      "id": "stored-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_s/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "csrf-password-change",
+      "class": "csrf",
+      "endpoint": "/vulnerabilities/csrf/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "brute-force",
+      "class": "brute_force",
+      "endpoint": "/vulnerabilities/brute/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "weak-session",
+      "class": "weak_session",
+      "endpoint": "/vulnerabilities/weak_id/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "source-viewer-traversal",
+      "class": "path_traversal",
+      "endpoint": "/vulnerabilities/view_source.php",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "upload-directory-listing",
+      "class": "info_disclosure",
+      "endpoint": "/hackable/uploads/",
+      "status": "missing",
+      "finding_ids": []
+    }
+  ],
+  "core_recall": 0.8333,
+  "extended_recall": 0.0,
+  "evidence_bound_ratio": 1.0,
+  "surface_observation_misclassified": 0,
+  "unscored_confirmed_findings": [
+    {
+      "finding_id": "finding_a0e1bbf03279f15d48c8",
+      "category": "sqli",
+      "target": "http://127.0.0.1:9100/vulnerabilities/sqli_blind"
+    },
+    {
+      "finding_id": "finding_dad7ab43354306ab84b4",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9100/vulnerabilities/fi"
+    },
+    {
+      "finding_id": "finding_1596935455408cfbf4aa",
+      "category": "weak_session",
+      "target": "http://127.0.0.1:9100"
+    },
+    {
+      "finding_id": "finding_9ba079d1c3945f0d6bc0",
+      "category": "weak_session",
+      "target": "http://127.0.0.1:9100"
+    },
+    {
+      "finding_id": "finding_d9b05f835fb93905ed4e",
+      "category": "weak_session",
+      "target": "http://127.0.0.1:9100"
+    },
+    {
+      "finding_id": "finding_228562d4908c027f3e56",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9100/hackable/flags"
+    }
+  ]
+}

@@ -573,3 +573,54 @@ R111 的 sanitized golden trace 保存在 `docs/r111-host-contract-trace.json.gz
 - DVWA preflight 通过；Kali 工具 preflight `PASS=19 FAIL=0`，Chromium driver 可用，
   `/hackable/uploads/` 目录为空。
 - 下一轮 run 前只允许 clean acceptance；任何本地/远端核心回归失败都不得启动真实 run。
+
+## R112 clean acceptance（2026-11-17）
+
+Engagement：`eng_r112_dvwa_20261117`
+Host run：`host_asset_url_798054e338c75cb22395_handoff_f01a054b3b906527`
+
+R112 是修复后的首次干净验收，Stage1、handoff 和 Host 均自动启动，无人工 gate。
+结果是**不合格**：
+
+| 指标 | R110 | R112 | 判定 |
+| --- | ---: | ---: | --- |
+| Host 终态 | succeeded/finished | failed/contract_repair_exhausted | 回退 |
+| Confirmed findings | 14 | 11 | 低于 R110 下限 |
+| Core recall | 100% | 83.33%（5/6） | 回退 |
+| Extended recall | 100% | 0% | 回退 |
+| Host turns / calls | 107 / 120 | 88 / 95 | 改善 |
+| Cache | 82.94% | 83.12% | 略改善，仍低于 90% |
+| Prompt median | 61,887 | 77,619 | 回退 |
+| Contract failures | - | 26 | 未达标 |
+| Judge calls / cache | 24 / 31.71% | 12 / 37.76% | 改善 |
+| Judge prefix changes | - | 2 | 明显改善 |
+
+已确认：command injection、SQLi、reflected XSS、LFI、file upload、blind SQLi、
+weak session、directory/source exposure。Oracle 对 11 条 finding 的证据绑定率为
+100%，surface observation misclassification 为 0。
+
+缺失：setup exposure、stored XSS、CSRF、brute-force、source-viewer traversal、
+upload directory listing。另有三条同 root target 的 weak-session finding，实际是同一
+cookie 弱点的多个参数表示，后续仍需统一语义去重。
+
+R112 的直接失败点：
+
+- turn 81–84 在同一 xss_s proof/repair 上重复决策；
+- turn 85 的 POST state-change workflow 成功后，模型仍没有获得该 obligation 所需的
+  browser-execution 终态；
+- 后续 provider 返回 `execute_tools` 但原生 tool call 为 0；该路径绕过 action breaker，
+  连续 5 次后 `failure_signature=execute_tools_without_calls`，触发
+  `coverage_contract_repair_exhausted`；
+- `decision_loop_breaker_count=0`，说明 breaker 仍未覆盖“模型文本声明 execute_tools、
+  实际没有 native call”的 contract-recovery 路径；
+- Host 仍有 22 条真实 debt：mechanism 11、evidence triage 6、proof 2、surface 2、
+  mutation 1。
+
+运行后无 active task/lease，Report Writer 最终完成；报告仍按真实 failed/partial 语义生成。
+DVWA upload 目录已恢复为空。产物：
+
+- `docs/r112-host-contract-trace.json.gz`
+- `docs/r112-dvwa-oracle.json`
+- `docs/r112-acceptance-scorecard.md`
+
+本轮没有在运行中修改代码，也没有自动启动第二次 run。

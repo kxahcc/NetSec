@@ -102,5 +102,11 @@
 - Kali 同步后 Host/transport/runtime guard 聚合：`365 passed`；control-plane 已重启，worker running、active runs/lanes/leases 均为 0、has_ready=false。
 - DVWA preflight 通过；Kali 工具 preflight `PASS=19 FAIL=0`，browser driver 可用，upload 目录为空。
 
-本地代码层没有已知阻塞下一次验收 run 的缺口。剩余未勾选项只能由真实 run 回答；
-远程部署和 preflight 已完成；下一次 clean run 只允许作为验收，不允许边跑边修合同。
+R112 clean run 已执行且失败：Host 在 turn 88 以
+`contract_repair_exhausted / coverage_contract_repair_exhausted` 结束，核心 recall 5/6、
+confirmed 11，未达到 R110 下限。直接原因是 provider 多次返回文本 `execute_tools` 但
+native tool call 为 0，该路径绕过 no-progress breaker，最终触发合同恢复上限。
+
+因此当前不能继续宣称实现门已清空。下一次修复必须先覆盖“无 native call 的 execute_tools”
+合同，并解决同 root weak-session 的语义重复、xss_s POST 后仍缺 browser execution 的
+proof 路由，以及 context growth/cache、覆盖和合同恢复问题。修复完成前不得启动下一次 run。
