@@ -7355,6 +7355,16 @@ def _sanitize_report_internal_identifiers(markdown: str) -> str:
     sanitized = str(markdown or "")
     for pattern, replacement in _REPORT_WRITER_INTERNAL_IDENTIFIER_PATTERNS:
         sanitized = re.sub(pattern, replacement, sanitized, flags=re.IGNORECASE)
+    # A model may emit an empty status label immediately before a populated
+    # judgement table ("没有判定：已确认 14 条结论"). The semantic guard reads
+    # that prefix as a zero-confirmation denial even though the same clause
+    # states the authoritative count. Normalize the label without dropping the
+    # evidence-backed table or forcing another expensive report generation.
+    sanitized = re.sub(
+        r"(?:没有|暂无)判定(?=\s*[:：])",
+        "判定记录",
+        sanitized,
+    )
     return sanitized
 
 

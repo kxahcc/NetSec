@@ -357,6 +357,22 @@ def test_confirmed_report_cannot_also_claim_there_are_no_confirmed_findings() ->
     assert provider.calls == 3
 
 
+def test_empty_judgement_label_before_positive_counts_is_normalized() -> None:
+    markdown = app_module._sanitize_report_internal_identifiers(
+        "## 判定概览\n没有判定：已确认 14 条结论，全部附有证据。\n"
+    )
+
+    assert "没有判定" not in markdown
+    gaps = app_module._report_semantic_gaps(
+        markdown,
+        confirmed_total=14,
+        has_operator_objective=False,
+        has_poc=False,
+        has_timeline=False,
+    )
+    assert not any("零确认" in gap for gap in gaps)
+
+
 def test_report_semantic_guard_rejects_paraphrased_scope_denials() -> None:
     gaps = app_module._report_semantic_gaps(
         (
