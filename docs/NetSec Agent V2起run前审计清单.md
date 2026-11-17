@@ -36,9 +36,12 @@
 - [x] control/payload 或其它多 ref typed fact 按原子组处理，不能只取一个 ref。
 - [x] typed fact 保留 request method；GET 观察不能满足 POST/state-change obligation，method mismatch 在 Judge 前 fail closed。
 - [x] staged proof 把“效果证据”和“请求传输”分开：POST 写入/回读可以与 GET 浏览器执行组合，但 POST-only 参数必须存在真实 POST 写入证据；同 URL 的无关 GET 字段不能洗白存储型 sink。
+- [x] durable write 支持 write/readback 后、rollback 前的机制中立 `effect_probe`；探针失败仍强制补偿，非法探针在写入前拒绝。
+- [x] client-execution 的显式 negative disposition 按 target/parameter 跨 GET/POST 收口；其它机制仍保留 method 边界。
 - [x] canonical opportunity 合并后仍保留 ref→fact 与 evidence atom group 映射。
 - [x] 未 ready 的 opportunity 只进入 proof work，不进入 claim triage。
 - [x] marker/placeholder 反射值不能成为 discovered endpoint；`MARKER` 与 `MARK<n>` 都会被过滤。
+- [x] 静态 PDF/图片/音视频等链接作为 discovery evidence，不生成 executable endpoint-visit debt。
 - [x] capability card 携带证据缺口、preconditions、cleanup、risk boundary、tools 和 Skill refs。
 
 ## D. Judge 与批量合同

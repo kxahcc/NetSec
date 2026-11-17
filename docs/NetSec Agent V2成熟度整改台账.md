@@ -875,8 +875,15 @@ R116 后的新增合同：
 - `submit_claims` native schema 对 reason、claim、evidence refs 和 report fields 设置可输出边界；
   避免把“参数被截断”伪装成模型合同失败。
 - Report Writer 对 popped judgement label 做语义规范化，而不是丢弃整份有效报告。
+- `http_state_change_workflow` 增加机制中立的 `effect_probe`：写入和 post-change readback
+  后、回滚前可调用 `browser_verify` 或 `interaction_poll`。探针失败也强制执行回滚；非法
+  探针在任何写入前拒绝。嵌套 browser execution 会生成同一事务证据原子中的
+  `browser_execution` typed fact，解决 stored XSS 无法在写入存在期间验证的结构缺陷。
+- client-execution 的 model-authored negative disposition 现在按 target/parameter 跨
+  GET/POST 收口，因为 sink 属于渲染后页面而不是传输方法；通用请求效果仍保留 method 边界。
+- PDF、图片、音视频、字体等静态媒体链接只作为 discovery evidence，不再伪造“未访问攻击面”。
 
-这些修复通过 Host/worker/report/context/coverage/replay 聚合 `594 passed`；最终全量门为
+这些修复通过 Host/tool/ledger/report/context/coverage/replay 聚合 `647 passed`；全量门为
 `4287 passed, 4 skipped`、guard `166 passed`，Ruff、compileall 与 diff check 通过。
 R116 oracle、scorecard 和 Host trace 已保留。当前仍为 **NO-GO**：revision 修复尚需在
 下一次真实 run 中证明 FI/source-viewer 能进入 finding，同时 H05、H07、H04、cache 和

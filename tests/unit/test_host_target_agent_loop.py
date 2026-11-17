@@ -313,6 +313,41 @@ def test_stored_xss_accepts_post_write_plus_get_browser_execution() -> None:
     assert missing == ""
 
 
+def test_stored_xss_accepts_one_atomic_transaction_effect_probe() -> None:
+    target = "http://target.test/xss_s"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "state_change_readback",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-stored-transaction"],
+            },
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-stored-transaction"],
+            },
+        ],
+    )
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="xss",
+        target=target,
+        evidence_refs=["ev-stored-transaction"],
+        contract={
+            **proof_lane_contract("xss"),
+            "method": "POST",
+            "parameter": "message",
+        },
+    )
+
+    assert missing == ""
+
+
 def test_get_only_execution_cannot_claim_a_post_only_stored_xss_surface() -> None:
     target = "http://target.test/xss_s"
     state = _state(
@@ -3001,6 +3036,76 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
         row["policy"].startswith("triage only")
         for row in state.evidence_opportunities
     )
+
+
+def test_transaction_effect_probe_becomes_staged_browser_execution_fact() -> None:
+    target = "http://target.test/guestbook"
+    state = _state(obligations={})
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "turn_index": 12,
+        "request_arguments": {
+            "change": {
+                "url": target,
+                "method": "POST",
+                "body": "message=STORED_MARKER",
+                "assert_contains": ["STORED_MARKER"],
+            },
+            "post_change_readback": {
+                "url": target,
+                "assert_contains": ["STORED_MARKER"],
+            },
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "arguments": {
+                    "url": target,
+                    "script": "document.title === 'STORED_MARKER'",
+                },
+            },
+            "rollback": {
+                "url": "http://target.test/guestbook/clear",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
+            "readback": {
+                "url": target,
+                "assert_not_contains": ["STORED_MARKER"],
+            },
+        },
+        "payload": {
+            "type": "http_state_change_workflow",
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "rollback_verified": True,
+            "readback_verified": True,
+            "restored_to_baseline": True,
+            "change_semantic_assertion_present": True,
+            "post_change_readback_semantic_assertion_present": True,
+            "rollback_semantic_assertion_present": True,
+            "readback_semantic_assertion_present": True,
+            "effect_probe_verified": True,
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "verified": True,
+                "arguments": {
+                    "url": target,
+                    "script": "document.title === 'STORED_MARKER'",
+                },
+                "payload": {"execution_observed": True},
+            },
+        },
+        "evidence_refs": ["ev-stored-transaction"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+
+    kinds = {row["kind"] for row in state.evidence_facts}
+    assert "browser_execution" in kinds
+    browser = next(
+        row for row in state.evidence_facts if row["kind"] == "browser_execution"
+    )
+    assert browser["target"] == target
+    assert browser["evidence_refs"] == ["ev-stored-transaction"]
 
 
 def test_judge_catalog_checkpoints_are_sealed_before_fact_pruning() -> None:

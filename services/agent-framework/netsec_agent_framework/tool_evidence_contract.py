@@ -257,6 +257,45 @@ def normalize_tool_typed_evidence_facts(
                 resource_kind="state_object",
                 resource_id=_target(arguments.get("change", {}).get("url") if isinstance(arguments.get("change"), Mapping) else ""),
             )
+        effect_probe = payload.get("effect_probe")
+        if isinstance(effect_probe, Mapping) and bool(effect_probe.get("verified")):
+            effect_tool_id = str(effect_probe.get("tool_id") or "").strip()
+            effect_arguments = (
+                effect_probe.get("arguments")
+                if isinstance(effect_probe.get("arguments"), Mapping)
+                else {}
+            )
+            effect_payload = (
+                effect_probe.get("payload")
+                if isinstance(effect_probe.get("payload"), Mapping)
+                else {}
+            )
+            for nested_key in ("result", "data"):
+                nested_payload = effect_payload.get(nested_key)
+                if isinstance(nested_payload, Mapping):
+                    effect_payload = {**effect_payload, **nested_payload}
+            effect_target = _target(
+                effect_arguments.get("url"),
+                effect_arguments.get("target"),
+                target,
+            )
+            if (
+                effect_tool_id == "browser_verify"
+                and _bool_flag(effect_payload, "execution_observed")
+            ):
+                add(
+                    "browser_execution",
+                    "Browser execution was observed before transaction rollback.",
+                    fact_target=effect_target,
+                )
+            elif effect_tool_id == "interaction_poll":
+                records = effect_payload.get("records")
+                if isinstance(records, list) and records:
+                    add(
+                        "callback_received",
+                        "An out-of-band callback was observed before transaction rollback.",
+                        fact_target=effect_target,
+                    )
     if tool_id == "http_intruder" and int(payload.get("matched_count") or 0) > 0:
         add(
             "http_differential",

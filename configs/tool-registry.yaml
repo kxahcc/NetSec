@@ -329,7 +329,7 @@ tools:
     risk_level: medium
     timeout_seconds: 90
     max_timeout_seconds: 300
-    notes: "Change -> post_change_readback -> rollback -> post-rollback readback in one bounded workflow. Required for CSRF, uploads and other durable state-change validation; nested requests may use multipart_file/multipart_fields and should include assert_status/assert_contains/assert_not_contains so effect and restoration are semantically verified rather than inferred from HTTP transport success. post_change_readback is required for upload proof because post-rollback 404 alone cannot prove the upload existed."
+    notes: "Change -> post_change_readback -> optional effect_probe -> rollback -> post-rollback readback in one bounded workflow. Required for CSRF, uploads and other durable state-change validation; nested requests may use multipart_file/multipart_fields and should include assert_status/assert_contains/assert_not_contains so effect and restoration are semantically verified rather than inferred from HTTP transport success. post_change_readback is required for upload proof because post-rollback 404 alone cannot prove the upload existed. For stored client-side execution, effect_probe may run browser_verify while the written state is still present; rollback is always executed afterward."
     input_schema:
       baseline:
         type: object
@@ -344,6 +344,18 @@ tools:
         type: object
         description: HTTP request that proves the change took effect before rollback.
         additionalProperties: true
+      effect_probe:
+        type: object
+        description: "Optional read-only target effect probe executed after post_change_readback and before rollback. Use browser_verify for stored client-side execution; the target state is always compensated afterward."
+        additionalProperties: false
+        properties:
+          tool_id:
+            type: string
+            enum: [browser_verify, interaction_poll]
+          arguments:
+            type: object
+            additionalProperties: true
+        required: [tool_id, arguments]
       rollback:
         type: object
         description: HTTP request that restores the prior state; executed even when the change succeeds.

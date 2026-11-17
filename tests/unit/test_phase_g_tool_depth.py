@@ -918,6 +918,240 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
     assert "assert_contains" not in calls[0][1]
 
 
+def test_state_change_workflow_runs_stored_effect_probe_before_rollback(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-browser-effect",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_runtime(tool_id: str, arguments: dict[str, Any]):
+        calls.append((tool_id, dict(arguments)))
+        if tool_id == "browser_verify":
+            return runtime._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary="browser execution observed",
+                stdout={"execution_observed": True},
+                stderr="",
+                command=("browser", arguments.get("url", "")),
+                request_arguments=arguments,
+            )
+        status, body = 200, "STORED_MARKER"
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary=f"HTTP/1.1 {status}",
+            stdout={"status": status, "body": body},
+            stderr="",
+            command=("curl", str(arguments.get("url") or "")),
+            request_arguments=arguments,
+        )
+
+    def fake_replay(arguments: dict[str, Any]):
+        calls.append(("curl_http_probe", dict(arguments)))
+        body = (
+            "clean"
+            if arguments.get("assert_not_contains")
+            else "STORED_MARKER"
+        )
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary="HTTP/1.1 200",
+            stdout={
+                "response_status": 200,
+                "response_preview": body,
+                "url": str(arguments.get("url") or ""),
+                "method": str(arguments.get("method") or "GET"),
+            },
+            stderr="",
+            command=("curl", str(arguments.get("url") or "")),
+            request_arguments=arguments,
+        )
+
+    runtime._call_tool_runtime = fake_runtime  # type: ignore[method-assign]
+    runtime._call_http_replay = fake_replay  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body": "message=STORED_MARKER",
+                "assert_contains": ["STORED_MARKER"],
+            },
+            "post_change_readback": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["STORED_MARKER"],
+            },
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "arguments": {
+                    "url": "http://target.test/guestbook",
+                    "script": "document.title === 'STORED_MARKER'",
+                    "assertion": "runtime",
+                },
+            },
+            "rollback": {
+                "url": "http://target.test/guestbook/clear",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
+            "readback": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
+        }
+    )
+
+    assert result.output.status == "success"
+    payload = json.loads(result.output.stdout)
+    assert payload["effect_probe_verified"] is True
+    assert payload["effect_probe"]["payload"]["execution_observed"] is True
+    assert [tool_id for tool_id, _arguments in calls] == [
+        "curl_http_probe",
+        "curl_http_probe",
+        "browser_verify",
+        "curl_http_probe",
+        "curl_http_probe",
+    ]
+    assert calls[2][1]["url"] == "http://target.test/guestbook"
+    assert calls[2][1]["reason"] == "http_state_change_workflow:effect_probe"
+    assert calls[3][1]["url"] == "http://target.test/guestbook/clear"
+
+
+def test_invalid_state_change_effect_probe_stops_before_mutation(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-invalid-probe",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    calls: list[tuple[str, dict[str, Any]]] = []
+    runtime._call_tool_runtime = lambda tool_id, arguments: calls.append(
+        (tool_id, dict(arguments))
+    )  # type: ignore[method-assign]
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/change",
+                "method": "POST",
+                "assert_contains": ["changed"],
+            },
+            "effect_probe": {"tool_id": "curl_http_probe", "arguments": {"url": "x"}},
+            "rollback": {
+                "url": "http://target.test/rollback",
+                "assert_contains": ["restored"],
+            },
+            "readback": {
+                "url": "http://target.test/readback",
+                "assert_contains": ["restored"],
+            },
+        }
+    )
+
+    assert result.output.status == "invalid_arguments"
+    assert "effect_probe_invalid" in result.output.stderr
+    assert calls == []
+
+
+def test_failed_state_change_effect_probe_still_runs_compensation(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-failed-effect",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    calls: list[str] = []
+
+    def fake_runtime(tool_id: str, arguments: dict[str, Any]):
+        calls.append(tool_id)
+        return runtime._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary="browser loaded without execution",
+            stdout={"execution_observed": False},
+            stderr="",
+            command=("browser", arguments.get("url", "")),
+            request_arguments=arguments,
+        )
+
+    def fake_replay(arguments: dict[str, Any]):
+        calls.append("curl_http_probe")
+        body = "clean" if arguments.get("assert_not_contains") else "STORED_MARKER"
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary="HTTP/1.1 200",
+            stdout={
+                "response_status": 200,
+                "response_preview": body,
+                "url": str(arguments.get("url") or ""),
+                "method": str(arguments.get("method") or "GET"),
+            },
+            stderr="",
+            command=("curl", str(arguments.get("url") or "")),
+            request_arguments=arguments,
+        )
+
+    runtime._call_tool_runtime = fake_runtime  # type: ignore[method-assign]
+    runtime._call_http_replay = fake_replay  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "assert_contains": ["STORED_MARKER"],
+            },
+            "post_change_readback": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["STORED_MARKER"],
+            },
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "arguments": {"url": "http://target.test/guestbook"},
+            },
+            "rollback": {
+                "url": "http://target.test/guestbook/clear",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
+            "readback": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "failed"
+    assert payload["stage"] == "effect_probe"
+    assert payload["effect_probe_verified"] is False
+    assert payload["rollback_verified"] is True
+    assert calls[-2:] == ["curl_http_probe", "curl_http_probe"]
+
+
 def test_state_change_workflow_does_not_report_login_page_as_success_and_still_rolls_back(
     tmp_path,
 ) -> None:

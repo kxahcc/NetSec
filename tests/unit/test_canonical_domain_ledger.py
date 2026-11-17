@@ -946,6 +946,82 @@ def test_mechanism_debt_preserves_method_boundaries() -> None:
     } == {"GET", "POST"}
 
 
+def test_client_execution_disposition_covers_same_sink_across_transport_methods() -> None:
+    target = "http://target.test/csp"
+    state = HostTargetLoopState(
+        engagement_id="eng-client-sink-disposition",
+        host_run_id="run-client-sink-disposition",
+        target=target,
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "include",
+            },
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": "include",
+            },
+        ],
+        applicability_records=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "include",
+                "classes": [],
+                "narrowed": ["xss"],
+                "basis": ["tested_negative", "ev-browser"],
+                "reason": "Browser execution was absent from the rendered sink.",
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    unresolved_xss = [
+        debt
+        for debt in ledger.coverage_debt
+        if debt.kind == "mechanism"
+        and debt.mechanism_class == "xss"
+        and debt.target == target
+    ]
+
+    assert unresolved_xss == []
+    assert ledger.resolved_mechanism_candidate_count >= 2
+
+
+def test_static_document_link_is_not_an_unvisited_executable_surface() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-static-surface",
+        host_run_id="run-static-surface",
+        target="http://target.test/",
+        discovered_endpoints=[
+            {
+                "endpoint": "http://target.test/docs/guide.pdf",
+                "method": "GET",
+                "source_ref": "ev-doc-link",
+            },
+            {
+                "endpoint": "http://target.test/account/settings",
+                "method": "GET",
+                "source_ref": "ev-app-link",
+            },
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    endpoint_debt = [
+        debt for debt in ledger.coverage_debt if debt.kind == "endpoint_visit"
+    ]
+
+    assert {debt.target for debt in endpoint_debt} == {
+        "http://target.test/account/settings"
+    }
+
+
 def test_equivalent_evidence_on_the_same_mechanism_does_not_leave_triage_debt() -> None:
     target = "http://target.test/item"
     state = HostTargetLoopState(

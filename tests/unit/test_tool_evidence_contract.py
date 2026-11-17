@@ -71,6 +71,29 @@ def test_transaction_and_differential_tools_emit_their_structural_evidence() -> 
     assert replay[0]["kind"] == "http_differential"
 
 
+def test_transaction_effect_probe_emits_browser_execution_at_the_observed_sink() -> None:
+    transaction = _facts(
+        "http_state_change_workflow",
+        {
+            "change_verified": True,
+            "post_change_readback_verified": True,
+            "rollback_verified": True,
+            "effect_probe_verified": True,
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "verified": True,
+                "arguments": {"url": "https://target.test/guestbook"},
+                "payload": {"execution_observed": True},
+            },
+        },
+        arguments={"change": {"url": "https://target.test/guestbook"}},
+    )
+
+    rows = {row["kind"]: row for row in transaction}
+    assert {"state_change_readback", "browser_execution"} <= set(rows)
+    assert rows["browser_execution"]["target"] == "https://target.test/guestbook"
+
+
 def test_tokenless_state_change_is_not_csrf_without_cross_site_proof() -> None:
     transaction = _facts(
         "http_state_change_workflow",

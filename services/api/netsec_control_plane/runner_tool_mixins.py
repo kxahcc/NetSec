@@ -1825,6 +1825,17 @@ class _WebTrafficToolMixin:
         post_change_readback = _normalize_http_request_object(
             arguments.get("post_change_readback")
         )
+        effect_probe = (
+            dict(arguments.get("effect_probe"))
+            if isinstance(arguments.get("effect_probe"), Mapping)
+            else {}
+        )
+        effect_probe_tool_id = str(effect_probe.get("tool_id") or "").strip()
+        effect_probe_arguments = (
+            dict(effect_probe.get("arguments"))
+            if isinstance(effect_probe.get("arguments"), Mapping)
+            else {}
+        )
         rollback = _normalize_http_request_object(arguments.get("rollback"))
         readback = _normalize_http_request_object(arguments.get("readback"))
         shared_headers = (
@@ -1867,6 +1878,23 @@ class _WebTrafficToolMixin:
                 stdout={"error": "change_rollback_and_readback_required"},
                 stderr="change_rollback_and_readback_required",
                 command=("web-traffic", "state-change-workflow", ""),
+                request_arguments=arguments,
+            )
+        if effect_probe and (
+            effect_probe_tool_id
+            not in {"browser_verify", "interaction_poll"}
+            or not effect_probe_arguments
+        ):
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary=(
+                    "effect_probe requires tool_id=browser_verify|interaction_poll "
+                    "and a non-empty arguments object; no mutation was executed."
+                ),
+                stdout={"error": "effect_probe_invalid"},
+                stderr="effect_probe_invalid",
+                command=("web-traffic", "state-change-workflow", "effect-probe-invalid"),
                 request_arguments=arguments,
             )
         credential_mutation = bool(
@@ -2118,6 +2146,20 @@ class _WebTrafficToolMixin:
             if post_change_readback
             else None
         )
+        effect_probe_runtime_arguments = dict(effect_probe_arguments)
+        if effect_probe_runtime_arguments:
+            effect_probe_runtime_arguments.setdefault(
+                "reason",
+                "http_state_change_workflow:effect_probe",
+            )
+        effect_probe_result = (
+            self._call_tool_runtime(
+                effect_probe_tool_id,
+                effect_probe_runtime_arguments,
+            )
+            if effect_probe
+            else None
+        )
         rollback_result = _call_phase("rollback", rollback)
         readback_result = _call_phase("readback", readback)
 
@@ -2125,6 +2167,27 @@ class _WebTrafficToolMixin:
         post_change_snapshot = (
             _snapshot(post_change_result) if post_change_result is not None else None
         )
+        effect_probe_payload: dict[str, Any] = {}
+        if effect_probe_result is not None:
+            raw_effect_payload = getattr(
+                getattr(effect_probe_result, "output", None),
+                "stdout",
+                {},
+            )
+            if isinstance(raw_effect_payload, str):
+                try:
+                    raw_effect_payload = json.loads(raw_effect_payload)
+                except json.JSONDecodeError:
+                    raw_effect_payload = {"body": raw_effect_payload}
+            if isinstance(raw_effect_payload, Mapping):
+                effect_probe_payload = dict(raw_effect_payload)
+                for nested_key in ("result", "data"):
+                    nested_payload = effect_probe_payload.get(nested_key)
+                    if isinstance(nested_payload, Mapping):
+                        effect_probe_payload = {
+                            **effect_probe_payload,
+                            **nested_payload,
+                        }
         rollback_snapshot = _snapshot(rollback_result)
         readback_snapshot = (
             _snapshot(readback_result) if readback_result is not None else None
@@ -2142,6 +2205,27 @@ class _WebTrafficToolMixin:
             not post_change_readback
             or _phase_has_content_assertion(post_change_readback)
         )
+        effect_probe_status = (
+            str(getattr(getattr(effect_probe_result, "output", None), "status", "") or "")
+            .strip()
+            .lower()
+            if effect_probe_result is not None
+            else ""
+        )
+        if not effect_probe:
+            effect_probe_ok = True
+        elif effect_probe_tool_id == "browser_verify":
+            effect_probe_ok = bool(
+                effect_probe_status == "success"
+                and effect_probe_payload.get("execution_observed") is True
+            )
+        else:
+            records = effect_probe_payload.get("records")
+            effect_probe_ok = bool(
+                effect_probe_status == "success"
+                and isinstance(records, list)
+                and records
+            )
         # Rollback transport can be a bodyless DELETE/204. Its semantic proof is
         # the independently asserted readback below, not a fabricated body
         # marker on the deletion response.
@@ -2187,6 +2271,16 @@ class _WebTrafficToolMixin:
                     or post_change_result.output.summary
                 )
             )
+        if effect_probe and not effect_probe_ok:
+            error_output = getattr(effect_probe_result, "output", None)
+            errors.append(
+                "effect_probe: "
+                + str(
+                    getattr(error_output, "stderr", "")
+                    or getattr(error_output, "summary", "")
+                    or "effect was not observed"
+                )
+            )
         if not rollback_ok:
             errors.append(
                 "rollback: "
@@ -2207,6 +2301,8 @@ class _WebTrafficToolMixin:
             stage = "change"
         elif not post_change_ok:
             stage = "post_change_readback"
+        elif effect_probe and not effect_probe_ok:
+            stage = "effect_probe"
         elif not readback_ok:
             stage = "readback"
         else:
@@ -2223,6 +2319,17 @@ class _WebTrafficToolMixin:
             "baseline": baseline_snapshot,
             "change": change_snapshot,
             "post_change_readback": post_change_snapshot,
+            "effect_probe": (
+                {
+                    "tool_id": effect_probe_tool_id,
+                    "status": effect_probe_status,
+                    "verified": effect_probe_ok,
+                    "arguments": effect_probe_arguments,
+                    "payload": effect_probe_payload,
+                }
+                if effect_probe
+                else None
+            ),
             "rollback": rollback_snapshot,
             "readback": readback_snapshot,
             "change_transport_status": change_result.output.status,
@@ -2243,6 +2350,7 @@ class _WebTrafficToolMixin:
             "rollback_verified": rollback_verified,
             "change_verified": change_ok,
             "post_change_readback_verified": post_change_ok,
+            "effect_probe_verified": effect_probe_ok if effect_probe else None,
             "readback_verified": readback_ok,
             "change_semantic_assertion_present": bool(
                 change.get("assert_contains") or change.get("assert_not_contains")

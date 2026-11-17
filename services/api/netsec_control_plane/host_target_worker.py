@@ -297,7 +297,9 @@ _HOST_TARGET_TOOL_CONTRACT_HINTS = {
     ),
     "http_state_change_workflow": (
         "For credential changes include baseline, change, post-change readback, "
-        "rollback, and the same readback after rollback."
+        "rollback, and the same readback after rollback. For stored client-side "
+        "execution, set effect_probe to browser_verify while the write is still "
+        "present; rollback remains mandatory and executes afterward."
     ),
     "resource_read": (
         "Prefer typed facts and read receipts; read an exact artifact or virtual "

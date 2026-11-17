@@ -5101,6 +5101,51 @@ def _record_typed_evidence_facts(
                 fact_targets["csrf_state_change"] = _canonical_endpoint(
                     str(change.get("url") or change.get("target") or target)
                 )
+        effect_probe = payload.get("effect_probe")
+        if isinstance(effect_probe, Mapping) and bool(
+            effect_probe.get("verified")
+        ):
+            effect_tool_id = str(effect_probe.get("tool_id") or "").strip()
+            effect_arguments = (
+                effect_probe.get("arguments")
+                if isinstance(effect_probe.get("arguments"), Mapping)
+                else {}
+            )
+            effect_payload = (
+                effect_probe.get("payload")
+                if isinstance(effect_probe.get("payload"), Mapping)
+                else {}
+            )
+            for nested_key in ("result", "data"):
+                nested_payload = effect_payload.get(nested_key)
+                if isinstance(nested_payload, Mapping):
+                    effect_payload = {**effect_payload, **nested_payload}
+            effect_target = _canonical_endpoint(
+                effect_arguments.get("url")
+                or effect_arguments.get("target")
+                or target
+            )
+            if (
+                effect_tool_id == "browser_verify"
+                and bool(effect_payload.get("execution_observed"))
+            ):
+                kinds.append(
+                    (
+                        "browser_execution",
+                        "Browser execution was observed before transactional cleanup",
+                    )
+                )
+                fact_targets["browser_execution"] = effect_target or target
+            elif effect_tool_id == "interaction_poll":
+                records = effect_payload.get("records")
+                if isinstance(records, list) and records:
+                    kinds.append(
+                        (
+                            "callback_received",
+                            "An out-of-band callback was observed before transactional cleanup",
+                        )
+                    )
+                    fact_targets["callback_received"] = effect_target or target
         if (
             str(result.get("tool_id") or "") == "web_login_form"
             and status in _TOOL_READ_COMPLETED_STATUSES

@@ -40,6 +40,33 @@ _EVIDENCE_REFERENCE_PATTERN = re.compile(
 _EVIDENCE_SUFFIX_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_]):([A-Fa-f0-9]{8,}|[A-Za-z0-9_-]{16,})\b"
 )
+_NON_ACTIONABLE_SURFACE_SUFFIXES = (
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".ico",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
+    ".mp4",
+    ".webm",
+    ".mp3",
+    ".wav",
+)
+
+
+def _non_actionable_static_endpoint(endpoint: str) -> bool:
+    """Static media/document bytes are evidence, not routes that need a visit."""
+
+    try:
+        path = urlparse(endpoint).path.casefold()
+    except ValueError:
+        return False
+    return path.endswith(_NON_ACTIONABLE_SURFACE_SUFFIXES)
 
 
 class DomainLedgerModel(BaseModel):
@@ -2016,6 +2043,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             or not _same_origin(endpoint, root_endpoint)
             or endpoint == root_endpoint
             or endpoint in visited_endpoints
+            or _non_actionable_static_endpoint(endpoint)
             or (
                 not str(raw.get("source_ref") or "").strip()
                 and endpoint.casefold() in not_found_targets
@@ -2077,6 +2105,25 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     mechanism_groups: dict[tuple[str, str, str], dict[str, Any]] = {}
     mechanism_candidate_count = 0
     resolved_mechanism_candidate_count = 0
+    client_execution_narrowed: set[tuple[str, str]] = set()
+    for key, record in applicability_by_key.items():
+        narrowed = {
+            canonical_class_name(item)
+            for item in _strings(record.get("narrowed") or record.get("narrowed_classes"))
+            if canonical_class_name(item)
+        }
+        if not narrowed or not str(record.get("reason") or "").strip():
+            continue
+        if not _strings(record.get("basis")):
+            continue
+        for mechanism_class in narrowed:
+            if (
+                effect_kind_for_claim({"claim_class": mechanism_class})
+                == "client_execution"
+            ):
+                client_execution_narrowed.add(
+                    (key[0].casefold(), key[3].casefold())
+                )
     for key, record in applicability_by_key.items():
         # Tool effects exercise an input; they do not author vulnerability
         # mechanisms. Older successful-login and state-transaction receipts
@@ -2179,6 +2226,20 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         if not all(key) or not mechanism_class:
             continue
         mechanism_candidate_count += 1
+        if (
+            effect_kind_for_claim({"claim_class": mechanism_class})
+            == "client_execution"
+            and (key[0].casefold(), key[3].casefold())
+            in client_execution_narrowed
+        ):
+            # A client-execution sink lives in the rendered endpoint, not in the
+            # transport that seeded it. Once the model explicitly narrows that
+            # exact target/parameter after target-bound testing, sibling GET/POST
+            # receipts for the same sink are one disposition rather than phantom
+            # unresolved mechanisms. General request effects still preserve
+            # method boundaries below.
+            resolved_mechanism_candidate_count += 1
+            continue
         if (
             key[0].casefold(),
             mechanism_class,
