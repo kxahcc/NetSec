@@ -18,10 +18,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 import urllib.request
-from pathlib import Path
 from typing import Any
 
 HEURISTIC = "chars/4 heuristic"
