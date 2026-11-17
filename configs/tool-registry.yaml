@@ -1471,7 +1471,7 @@ tools:
     policy:
       defaults:
         wordlist: /usr/share/wordlists/dirb/common.txt
-      command_template: [dirsearch, "-u", "{url}", "-w", "{wordlist}", "--format=json", "--silent"]
+      command_template: [dirsearch, "-u", "{url}", "-w", "{wordlist}", "-q", "--full-url", "--no-color"]
       optional_args:
         extensions: ["--extensions", "{extensions}"]
       path_allowlist_fields: [wordlist]

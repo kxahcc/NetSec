@@ -119,5 +119,7 @@ observation 口径以及 UI/策略合同均已通过回归。
 只有 findings 不低于 R110、core recall 回到 100%、证据绑定和终态不退化，且缓存、prompt、
 contract failure 与运行成本满足 ratchet，才能宣称本轮能力修复完成。
 
-最终判定（2026-11-17）：**GO**。允许启动一次干净 acceptance run；run 中仍出现已知故障、
-能力低于 R110 ratchet 或终态异常时立即停止，不得用第二次 run 掩盖问题。
+R113 已执行并暴露新的失败：Host 正常结束、cache 90.9%，但 findings 13、core recall
+83.33%、prompt median 97.8K、contract failures 21，Report Writer 因内部标识符泄漏进入
+deferred。对应问题已在本地按上述合同修复并通过 `4285 passed` 与 guard `166 passed`；在 Kali
+部署并再次验收前，当前判定为 **NO-GO**。不得用修复前 R113 历史报告冒充新结果。

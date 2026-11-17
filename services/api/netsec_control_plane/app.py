@@ -7328,6 +7328,36 @@ REPORT_WRITER_CONFIRMED_FINDING_BATCH = 2
 REPORT_WRITER_CANDIDATE_FINDING_BATCH = 4
 
 
+_REPORT_WRITER_INTERNAL_IDENTIFIER_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"netsec://[^\s\]\)\}>]+", "受控资源"),
+    (r"\bev_tool_[A-Za-z0-9_:.-]+", "证据资料"),
+    (r"\bevidence_[A-Za-z0-9_:.-]+", "证据资料"),
+    (r"\beng_[A-Za-z0-9_-]+", "本项目"),
+    (r"\breportdoc_[A-Za-z0-9_-]+", "报告"),
+    (r"\brpt_[A-Za-z0-9_-]+", "报告"),
+    (r"\bmission_[A-Za-z0-9_-]+", "任务"),
+    (r"\btask\.[A-Za-z0-9_.:-]+", "任务"),
+    (r"\bhost_stage(?:_[A-Za-z0-9_-]+)?", "测试阶段"),
+    (r"\b(?:finding_id|task_id|conversation_id|tool_id|proof_refs|evidence_refs|execution_envelope|thought_summary|confirmed_finding_count|candidate_finding_count)\b", "内部字段"),
+)
+
+
+def _sanitize_report_internal_identifiers(markdown: str) -> str:
+    """Remove internal identifiers without discarding model-authored content.
+
+    The writer prompt forbids internal ids, but a provider can still copy one
+    into otherwise valid prose. Rejecting the whole report made R113 end with
+    ``report_writer_model_body_missing`` after a long successful generation.
+    This bounded scrub preserves the document while enforcing the same output
+    contract before validation.
+    """
+
+    sanitized = str(markdown or "")
+    for pattern, replacement in _REPORT_WRITER_INTERNAL_IDENTIFIER_PATTERNS:
+        sanitized = re.sub(pattern, replacement, sanitized)
+    return sanitized
+
+
 def _report_writer_full_markdown(
     provider: Any,
     dossier: dict[str, Any],
@@ -7716,7 +7746,9 @@ def _report_writer_full_markdown(
                 "completion budget exhausted "
                 f"({measured_completion_tokens}/{output_token_limit})"
             )
-        return str((result.message or {}).get("content") or "").strip()
+        return _sanitize_report_internal_identifiers(
+            str((result.message or {}).get("content") or "").strip()
+        )
 
     def _json_body(raw: str) -> dict[str, Any]:
         text = str(raw or "").strip()
@@ -19161,6 +19193,7 @@ def create_app(
             yield
         finally:
             runtime.knowledge_reindex_pending.set()
+            knowledge_reindex_thread.join(timeout=2.0)
             runtime.control_plane_worker_stop.set()
             runtime.graph_continuation_executor.shutdown(
                 wait=False,

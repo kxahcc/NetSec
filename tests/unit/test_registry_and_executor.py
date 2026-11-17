@@ -657,6 +657,61 @@ def test_command_template_tools_are_executable_and_redact_secrets(tmp_path: Path
     assert any("<redacted>" in item for item in rdp_output.command)
 
 
+def test_content_discovery_adapters_accept_bounded_inline_wordlists(tmp_path: Path) -> None:
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    executor = ToolExecutor(EvidenceStore(tmp_path), dry_run=True, registry=registry)
+    wordlist = ["login.php", "setup.php", "config/config.inc.php.bak"]
+
+    for tool_id in (
+        "feroxbuster_content_discovery",
+        "dirsearch_content_discovery",
+    ):
+        tool = registry.get(tool_id)
+        output = executor.execute(
+            tool,
+            PolicyDecision(
+                Decision.ALLOW,
+                ("test",),
+                ToolCall(
+                    tool.id,
+                    {
+                        "url": "http://target.test/",
+                        "wordlist": wordlist,
+                        **(
+                            {"extensions": ["php", "bak"]}
+                            if tool_id.startswith("dirsearch")
+                            else {}
+                        ),
+                    },
+                ),
+            ),
+        )
+
+        assert output.status == "dry_run", output.stderr
+        rendered = " ".join(output.command)
+        assert "['login.php'" not in rendered
+        assert "netsec-ffuf-wordlist" in rendered
+
+    dirsearch = executor.execute(
+        registry.get("dirsearch_content_discovery"),
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                "dirsearch_content_discovery",
+                {
+                    "url": "http://target.test/",
+                    "wordlist": wordlist,
+                    "extensions": ["php", ".bak"],
+                },
+            ),
+        ),
+    )
+    assert "--format" not in dirsearch.command
+    assert "-e" in dirsearch.command
+    assert "php,bak" in dirsearch.command
+
+
 def test_credential_candidate_query_returns_bounded_public_refs(tmp_path: Path) -> None:
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     store = EvidenceStore(tmp_path)

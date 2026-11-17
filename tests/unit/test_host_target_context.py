@@ -193,6 +193,17 @@ def test_submit_claims_is_advertised_only_for_evidence_ready_work() -> None:
     ]
 
 
+def test_surface_review_contract_shows_exact_record_keys() -> None:
+    payload = json.loads(
+        HostTargetPromptAssembler()(_state()).context_message["content"]
+    )
+    template = payload["coverage_gaps"]["surface_review_record_template"]
+
+    assert template["endpoint"].startswith("<exact URL")
+    assert template["evidence_refs"] == ["ev_..."]
+    assert "tested" in template["disposition"]
+
+
 def test_stable_prefix_does_not_change_with_volatile_target_state() -> None:
     assembler = HostTargetPromptAssembler()
     first = assembler(_state(phase_label="observe", turn_index=1))
@@ -1767,7 +1778,7 @@ def test_one_million_token_window_batches_the_frontier_but_keeps_counts_complete
     assert len(context["target_state"]["observations"]) == 2
     # Keep the volatile state tail small enough that the append-only
     # system/scope/transcript prefix dominates provider prompt-cache credit.
-    assert len(prompt.context_message["content"]) < 12_500
+    assert len(prompt.context_message["content"]) < 13_000
 
 
 def test_hard_context_compaction_preserves_all_actionable_evidence_opportunities() -> None:

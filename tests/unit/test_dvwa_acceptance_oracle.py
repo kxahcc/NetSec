@@ -90,3 +90,38 @@ def test_oracle_reports_semantic_duplicates_without_inflating_unique_count() -> 
     assert result["unique_confirmed_count"] == 1
     assert result["duplicate_confirmed_count"] == 1
     assert result["core"][0]["finding_ids"] == ["cmd-explicit"]
+
+
+def test_oracle_accepts_equivalent_auth_and_origin_session_surfaces() -> None:
+    report = {
+        "engagement_id": "eng",
+        "sections": [
+            {
+                "section_id": "vulnerability_findings",
+                "items": [
+                    {
+                        "finding_id": "brute",
+                        "category": "auth",
+                        "target": "http://target/vulnerabilities/brute/",
+                        "verified": True,
+                        "evidence_ids": ["ev-brute"],
+                        "poc": "four failed attempts followed by a valid login",
+                    },
+                    {
+                        "finding_id": "cookie",
+                        "category": "weak_session",
+                        "target": "http://target/",
+                        "verified": True,
+                        "evidence_ids": ["ev-cookie"],
+                        "poc": "document.cookie contains PHPSESSID",
+                    },
+                ],
+            }
+        ],
+    }
+
+    result = oracle.score_report(report)
+    by_id = {row["id"]: row for row in result["extended"]}
+
+    assert by_id["brute-force"]["status"] == "hit"
+    assert by_id["weak-session"]["status"] == "hit"

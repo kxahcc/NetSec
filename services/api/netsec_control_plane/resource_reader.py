@@ -589,6 +589,43 @@ def _read_virtual_resource(
     if route in {"tool-result-envelope", "tool-result-envelopes"} and path_parts:
         envelope_id = path_parts[0]
         envelope = index.envelope_by_id.get(envelope_id)
+        if envelope is None and envelope_id.startswith("toolenv_"):
+            # Some model projections shorten an evidence-backed tool result to
+            # ``toolenv_<digest>`` even though the authoritative evidence id is
+            # ``ev_tool_<digest>``. Resolve that exact alias rather than forcing a
+            # dead-end retry after the raw fact tail has been compacted.
+            alias = index.evidence_by_id.get(f"ev_tool_{envelope_id[8:]}")
+            alias_path = (
+                _path_from_uri(alias.artifact_uri, workspace_root=workspace_root)
+                if alias is not None
+                else None
+            )
+            if alias is not None and alias_path is not None and alias_path.is_file():
+                raw_text = alias_path.read_text(encoding="utf-8", errors="replace")
+                root_jsonpath = (
+                    request.mode is ToolResourceReadMode.JSONPATH
+                    and request.query.strip() in {"", "$", "$."}
+                )
+                if root_jsonpath:
+                    try:
+                        response = _jsonpath_response(json.loads(raw_text), request)
+                    except (TypeError, ValueError):
+                        response = _slice_text(raw_text, request)
+                else:
+                    response = _slice_text(raw_text, request)
+                return response.model_copy(
+                    update={
+                        "uri": request.uri,
+                        "resolved_uri": alias.artifact_uri,
+                        "mime_type": "text/plain",
+                        "artifact_hash": alias.artifact_hash or "",
+                        "byte_count": len(raw_text.encode("utf-8")),
+                        "line_count": len(raw_text.splitlines()) or 1,
+                        "source_envelope_id": envelope_id,
+                        "evidence_refs": (alias.evidence_id,),
+                        "cacheable": True,
+                    }
+                )
         if envelope is None:
             return ToolResourceReadResponse(
                 uri=request.uri,

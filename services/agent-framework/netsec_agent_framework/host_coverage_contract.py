@@ -483,6 +483,13 @@ def infer_mechanism_requirements(
             and bool(path_tokens & _DOCUMENTATION_SELECTOR_TOKENS)
         )
         candidates: list[tuple[str, str]] = []
+        if documentation_selector:
+            candidates.append(
+                (
+                    "path_traversal",
+                    "documentation/source selector can expose a server-side path outside its intended page set",
+                )
+            )
         if declared_type == "file" or "upload" in name:
             candidates.append(("file_upload", "file control can write attacker-selected content"))
         if declared_type == "textarea":

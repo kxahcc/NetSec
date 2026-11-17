@@ -126,7 +126,7 @@ def test_context_only_controls_do_not_create_mechanism_debt() -> None:
     assert rows == []
 
 
-def test_documentation_selectors_do_not_create_false_sql_debt() -> None:
+def test_documentation_selectors_do_not_create_false_sql_debt_but_require_path_review() -> None:
     rows = infer_mechanism_requirements(
         (
             {
@@ -146,7 +146,11 @@ def test_documentation_selectors_do_not_create_false_sql_debt() -> None:
         )
     )
 
-    assert rows == []
+    assert {row["class"] for row in rows} == {"path_traversal"}
+    assert {row["unit"]["endpoint"] for row in rows} == {
+        "http://target.test/vulnerabilities/view_help.php",
+        "http://target.test/vulnerabilities/view_source.php",
+    }
 
 
 def test_observed_script_and_csp_surfaces_infer_browser_xss_without_lfi_debt() -> None:

@@ -968,6 +968,14 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     coverage_context["discovery_cohort_policy"] = (
         "Batch surface_review_records; one terminal record per listed unit."
     )
+    coverage_context["surface_review_record_template"] = {
+        "endpoint": "<exact URL from the listed unit>",
+        "method": "GET",
+        "disposition": "tested|not_applicable|blocked",
+        "basis": ["target-bound observation"],
+        "evidence_refs": ["ev_..."],
+        "reason": "why this terminal disposition is supported",
+    }
     # Stage-1 guidance can predate the structural input classifier. Replace its
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as

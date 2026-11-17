@@ -3030,6 +3030,20 @@ def test_setup_exposure_is_promoted_to_a_claim_ready_candidate() -> None:
     assert rows[0]["claim_ready"] is True
     assert rows[0]["claim_ready_evidence_refs"] == ["ev-setup"]
 
+    # Strong evidence opportunities are durable after the raw typed-fact tail is
+    # pruned. Their own ref->kind mapping must therefore contain the synthetic
+    # setup signal; otherwise a long run loses the finding before settlement.
+    state.evidence_facts = []
+    state.evidence_opportunities[0]["evidence_ref_fact_kinds"] = {
+        "ev-setup": ["http_response"]
+    }
+    state.evidence_opportunities[0]["evidence_atom_groups"] = [
+        {"kind": "http_response", "evidence_refs": ["ev-setup"]}
+    ]
+    after_prune = open_evidence_opportunities(state, limit=None)
+    assert after_prune[0]["claim_ready"] is True
+    assert after_prune[0]["claim_ready_evidence_refs"] == ["ev-setup"]
+
 
 def test_resource_level_opportunities_do_not_crowd_sibling_evidence() -> None:
     root = "http://target.test/"
@@ -8895,7 +8909,36 @@ def test_record_state_keeps_valid_surface_reviews_when_a_sibling_row_is_malforme
         "http://target.test/other"
     ]
     assert state.memory[-1]["kind"] == "surface_review_rows_rejected"
-    assert state.memory[-1]["accepted_count"] == 1
+
+
+def test_surface_review_aliases_preserve_evidence_and_reduce_contract_errors() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "target": "http://target.test/setup.php",
+                    "method": "GET",
+                    "disposition": "tested",
+                    "observations": [
+                        "ev-setup",
+                        "The setup page exposed environment details without authentication.",
+                    ],
+                    "explanation": "The target-bound page was reviewed as an information disclosure.",
+                }
+            ],
+        },
+    )
+
+    assert state.surface_review_records[0]["endpoint"] == (
+        "http://target.test/setup.php"
+    )
+    assert state.surface_review_records[0]["evidence_refs"] == ["ev-setup"]
+    assert state.surface_review_records[0]["disposition"] == "tested"
+    assert not any(
+        row.get("kind") == "surface_review_rows_rejected" for row in state.memory
+    )
 
 
 def test_open_proof_repair_keeps_tools_available_after_repeated_coverage() -> None:

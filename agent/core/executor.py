@@ -245,6 +245,8 @@ class ToolExecutor:
             "masscan_fast_ports": _build_masscan_fast_ports,
             "ffuf_content_discovery": _build_ffuf_content_discovery,
             "gobuster_content_discovery": _build_gobuster_content_discovery,
+            "feroxbuster_content_discovery": _build_feroxbuster_content_discovery,
+            "dirsearch_content_discovery": _build_dirsearch_content_discovery,
             "webshell_probe": _build_webshell_probe,
             "proxy_request": _build_proxy_request,
             "browser_verify": _build_browser_verify,
@@ -3392,6 +3394,93 @@ def _build_gobuster_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> l
     ]
     if args.get("threads"):
         command.extend(["-t", str(args["threads"])])
+    return command
+
+
+def _build_feroxbuster_content_discovery(
+    tool: ToolSpec,
+    args: dict[str, Any],
+) -> list[str]:
+    args = _apply_tool_defaults(tool, args)
+    wordlist_path = _resolve_discovery_wordlist(args.get("wordlist"))
+    url = _safe_template_value("url", _required(args, "url"))
+    command = [
+        "feroxbuster",
+        "-u",
+        url,
+        "-w",
+        wordlist_path,
+        "--silent",
+        "--json",
+        "--no-state",
+    ]
+    try:
+        rate_limit = int(args.get("rate_limit") or 0)
+    except (TypeError, ValueError):
+        rate_limit = 0
+    if rate_limit > 0:
+        command.extend(["--rate-limit", str(rate_limit)])
+    try:
+        depth = int(args.get("depth") or 0)
+    except (TypeError, ValueError):
+        depth = 0
+    if depth > 0:
+        command.extend(["--depth", str(depth)])
+    return command
+
+
+def _dirsearch_extensions(value: Any) -> str:
+    if value is None:
+        return ""
+    raw = value if isinstance(value, (list, tuple)) else str(value).split(",")
+    extensions: list[str] = []
+    for item in raw:
+        text = str(item or "").strip().lower().lstrip(".")
+        if text and text not in extensions:
+            extensions.append(text)
+        if len(extensions) >= 8:
+            break
+    return ",".join(extensions)
+
+
+def _resolve_discovery_wordlist(value: Any) -> str:
+    """Resolve inline model lists while preserving platform wordlist paths."""
+
+    if isinstance(value, (list, tuple)):
+        entries = [str(item).strip() for item in value if str(item).strip()]
+        if not entries:
+            raise ToolExecutionError("wordlist must not be empty")
+        return _write_inline_wordlist(entries)
+    text = str(value or "").strip()
+    if not text:
+        raise ToolExecutionError("wordlist must not be empty")
+    if "," in text and not Path(text).exists():
+        entries = [item.strip() for item in text.split(",") if item.strip()]
+        if entries:
+            return _write_inline_wordlist(entries)
+    return _resolve_template_path("wordlist", text)
+
+
+def _build_dirsearch_content_discovery(
+    tool: ToolSpec,
+    args: dict[str, Any],
+) -> list[str]:
+    args = _apply_tool_defaults(tool, args)
+    wordlist_path = _resolve_discovery_wordlist(args.get("wordlist"))
+    url = _safe_template_value("url", _required(args, "url"))
+    command = [
+        "dirsearch",
+        "-u",
+        url,
+        "-w",
+        wordlist_path,
+        "-q",
+        "--full-url",
+        "--no-color",
+    ]
+    extensions = _dirsearch_extensions(args.get("extensions"))
+    if extensions:
+        command.extend(["-e", extensions])
     return command
 
 

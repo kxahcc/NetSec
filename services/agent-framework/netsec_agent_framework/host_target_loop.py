@@ -5686,6 +5686,7 @@ def _record_evidence_opportunities(
                         or arguments.get("endpoint")
                         or "",
                         "summary": observation,
+                        "evidence_refs": sorted(evidence_refs),
                     },
                 )
             )
@@ -5757,8 +5758,23 @@ def _record_evidence_opportunities(
                 if isinstance(prior.get("evidence_atom_groups"), (list, tuple))
                 else []
             )
+            job_refs = {
+                *evidence_refs,
+                *_string_values(fact.get("evidence_refs")),
+            }
+            job_ref_fact_kinds = {
+                str(reference): [fact_kind]
+                for reference in job_refs
+                if str(reference or "").strip()
+            }
+            job_atom_groups = [
+                {
+                    "kind": fact_kind,
+                    "evidence_refs": sorted(job_refs),
+                }
+            ] if job_refs else []
             merged_ref_fact_kinds: dict[str, list[str]] = {}
-            for source in (prior_ref_fact_kinds, ref_fact_kinds):
+            for source in (prior_ref_fact_kinds, ref_fact_kinds, job_ref_fact_kinds):
                 for reference, kinds in source.items():
                     if not str(reference or "").strip():
                         continue
@@ -5773,7 +5789,7 @@ def _record_evidence_opportunities(
             merged_atom_groups = list(
                 {
                     json.dumps(group, ensure_ascii=False, sort_keys=True, default=str): group
-                    for group in [*prior_atom_groups, *atom_groups]
+                    for group in [*prior_atom_groups, *atom_groups, *job_atom_groups]
                     if isinstance(group, Mapping)
                     and _string_values(group.get("evidence_refs"))
                 }.values()
@@ -5807,13 +5823,52 @@ def open_evidence_opportunities(
 
     from .domain_ledger import canonical_evidence_opportunities
 
-    rows = [
-        enrich_opportunity_with_proof_plan(
-            row,
-            evidence_facts=state.evidence_facts,
+    rows = []
+    for raw in canonical_evidence_opportunities(state):
+        row = dict(raw)
+        fact_kinds = set(_string_values(row.get("fact_kinds")))
+        references = set(_string_values(row.get("evidence_refs")))
+        ref_index = (
+            dict(row.get("evidence_ref_fact_kinds"))
+            if isinstance(row.get("evidence_ref_fact_kinds"), Mapping)
+            else {}
         )
-        for row in canonical_evidence_opportunities(state)
-    ]
+        indexed_kinds = {
+            kind for kinds in ref_index.values() for kind in _string_values(kinds)
+        }
+        missing_index = fact_kinds - indexed_kinds
+        if missing_index and references:
+            # Older persisted opportunities can carry the target-bound kind in
+            # ``fact_kinds`` while the pruned fact tail has lost the source row.
+            # Reattach the missing kinds to the opportunity's own refs so evidence
+            # readiness survives compaction instead of disappearing.
+            for reference in references:
+                ref_index[reference] = sorted(
+                    {
+                        *_string_values(ref_index.get(reference)),
+                        *missing_index,
+                    }
+                )
+            row["evidence_ref_fact_kinds"] = ref_index
+            atom_groups = list(row.get("evidence_atom_groups") or ())
+            present_groups = {
+                (str(group.get("kind") or ""), tuple(_string_values(group.get("evidence_refs"))))
+                for group in atom_groups
+                if isinstance(group, Mapping)
+            }
+            for kind in sorted(missing_index):
+                identity = (kind, tuple(sorted(references)))
+                if identity not in present_groups:
+                    atom_groups.append(
+                        {"kind": kind, "evidence_refs": sorted(references)}
+                    )
+            row["evidence_atom_groups"] = atom_groups
+        rows.append(
+            enrich_opportunity_with_proof_plan(
+                row,
+                evidence_facts=state.evidence_facts,
+            )
+        )
     rows.sort(key=_evidence_opportunity_priority)
     return rows if limit is None else rows[: max(0, limit)]
 
@@ -13121,16 +13176,49 @@ def validate_agent_decision_turn(
         for index, raw in enumerate(surface_review_updates[:_MAX_COVERAGE_RECORDS_PER_TURN]):
             if not isinstance(raw, Mapping):
                 continue
-            endpoint = _canonical_endpoint(raw.get("endpoint"))
+            endpoint = _canonical_endpoint(
+                raw.get("endpoint")
+                or raw.get("target")
+                or raw.get("url")
+                or raw.get("resource")
+            )
             method = str(raw.get("method") or "GET").strip().upper()
             disposition = str(raw.get("disposition") or "").strip().lower()
             disposition = _SURFACE_REVIEW_DISPOSITION_ALIASES.get(
                 disposition,
                 disposition,
             )
-            basis = _string_values(raw.get("basis"))
-            evidence_refs = _string_values(raw.get("evidence_refs"))
-            reason = str(raw.get("reason") or "").strip()
+            basis = list(
+                dict.fromkeys(
+                    (
+                        *_string_values(raw.get("basis")),
+                        *_string_values(raw.get("observations")),
+                        *_string_values(raw.get("observation")),
+                        *_string_values(raw.get("notes")),
+                    )
+                )
+            )
+            evidence_refs = list(
+                dict.fromkeys(
+                    (
+                        *_string_values(raw.get("evidence_refs")),
+                        *_string_values(raw.get("evidence_ref")),
+                        *(
+                            item
+                            for item in basis
+                            if str(item).startswith(
+                                ("ev_", "ev-", "evidence_", "evidence-")
+                            )
+                        ),
+                    )
+                )
+            )
+            reason = str(
+                raw.get("reason")
+                or raw.get("note")
+                or raw.get("explanation")
+                or ""
+            ).strip()
             if disposition not in _SURFACE_REVIEW_DISPOSITIONS:
                 rejected_reviews.append(
                     {"index": index, "error": f"disposition:{disposition or '<empty>'}"}

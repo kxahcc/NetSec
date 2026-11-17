@@ -1789,14 +1789,14 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         max(8_000, budget // 3),
     )
     provider_limit = max(8_000, budget - reserve)
-    # Cache reuse is not improved by making the append-only prefix smaller:
-    # every compaction rewrites a cached middle block and re-bills the suffix.
-    # Keep the observed-safe 40% working set and compact infrequently; the
-    # compact 16K/28K typed workboard prevents stale state from becoming the
-    # dominant prompt payload without forcing a small chat window.
+    # Keep the provider window large, but do not let a small fixed state
+    # workboard sit beneath hundreds of historical tool messages. R113 reached
+    # a 97.8K prompt median because the old 316K transcript runway never
+    # compacted. A 96K transcript ceiling gives the typed ledger room while
+    # limiting this to roughly one or two prefix rewrites per target run.
     working_set_limit = min(
-        320_000,
-        max(128_000, int(provider_limit * 0.40)),
+        96_000,
+        max(48_000, int(provider_limit * 0.15)),
     )
     return max(8_000, min(provider_limit, working_set_limit))
 

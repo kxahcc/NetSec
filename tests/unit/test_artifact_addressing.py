@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -127,6 +128,34 @@ def test_tool_envelope_reads_follow_raw_stdout_directly(tmp_path: Path) -> None:
     assert response.status == "ok"
     assert response.resolved_uri == "artifacts/run-1/stdout.txt"
     assert "HTTP/1.1 200 OK" in response.text
+
+
+def test_short_toolenv_read_resolves_to_the_exact_evidence_alias(tmp_path: Path) -> None:
+    artifact_dir = tmp_path / "artifacts" / "run-1"
+    artifact_dir.mkdir(parents=True)
+    artifact_path = artifact_dir / "setup.txt"
+    artifact_path.write_text("Setup :: DVWA\nwww-data", encoding="utf-8")
+    index = ResourceReferenceIndex()
+    index.evidence_by_id["ev_tool_abcd1234"] = SimpleNamespace(
+        evidence_id="ev_tool_abcd1234",
+        artifact_uri="artifacts/run-1/setup.txt",
+        artifact_hash="sha256:test",
+    )
+
+    response = _read_virtual_resource(
+        _request("netsec://tool-result-envelope/toolenv_abcd1234"),
+        index,
+        store=_NullStore(),
+        engagement_id="eng-test",
+        events=(),
+        workspace_root=tmp_path,
+    )
+
+    assert response is not None
+    assert response.status == "ok"
+    assert response.resolved_uri == "artifacts/run-1/setup.txt"
+    assert response.evidence_refs == ("ev_tool_abcd1234",)
+    assert "www-data" in response.text
 
 
 def test_tool_envelope_root_jsonpath_reads_raw_stdout(tmp_path: Path) -> None:

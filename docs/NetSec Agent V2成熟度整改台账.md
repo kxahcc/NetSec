@@ -667,3 +667,47 @@ R112 历史结果不回写、不美化，仍以真实
 当前结论：R112 的直接故障链已从设计和实现上收口，具备进入下一次干净验收 run 的离线实现门；
 但在新 run 证明 findings 不低于 R110、core recall 恢复 100%、缓存/上下文与合同失败率达到门槛
 之前，不宣称系统能力已经达标。
+
+## R113 clean acceptance 与问题收口（2026-11-17）
+
+Engagement：`eng_r113_dvwa_20261117`
+Host run：`host_asset_url_bafd3a744caf88caff06_handoff_28c49189dbc15292`
+
+R113 的 Host 正常 `succeeded/finished`，没有再次出现 `budget_exhausted` 或
+`contract_repair_exhausted`。但它仍未通过能力 ratchet：
+
+| 指标 | R110 | R113 | 判定 |
+| --- | ---: | ---: | --- |
+| Confirmed findings | 14 | 13 | 回退 |
+| Classes | 9 | 9 | 持平 |
+| Core recall | 100% | 83.33% | 回退，setup exposure 缺失 |
+| Extended recall | 100% | 50%（修正 oracle 后） | 回退 |
+| Host turns / calls | 107 / 120 | 107 / 119 | call 略改善，turns 未改善 |
+| Cache | 82.94% | 90.88% | 达标 |
+| Prompt median | 61,887 | 97,832 | 回退 |
+| Contract failures | 21 | 21 | 未改善 |
+| Evidence binding | 100% | 100% | 达标 |
+| Duplicate findings | 0 | 0 | 达标 |
+
+R113 的直接问题与修复：
+
+| 问题 | 根因 | 收口 |
+| --- | --- | --- |
+| Report Writer `model_body_missing` | 生成内容引用了 `eng_` 等内部标识符，验证器把整份报告丢弃 | model-authored body 先做有界内部标识符替换，再执行 forbidden/schema 验证；不会丢弃正文 |
+| setup/upload listing 明有证据却不 claim-ready | opportunity 的 `fact_kinds` 与 `ref -> kind` 索引不一致，旧事实裁剪后 proof plan 看不到 synthetic signal | 持久化 synthetic fact refs，并在旧记录加载时把 opportunity 自身 fact-kind 修复到 ref index |
+| feroxbuster / dirsearch 失败 | inline wordlist 被当作路径；dirsearch 使用不存在的 `--format` | 通用 content-discovery builder 支持 inline wordlist 临时文件、正确的 `-e` 和 `--full-url`，同时保留路径/shell 安全检查 |
+| surface review 批量拒绝 | 模型使用 `target/observations/explanation` 等语义别名 | 接受兼容别名，并从 basis 恢复 `ev_*` evidence refs；prompt 给出精确记录模板 |
+| source viewer 没有被推断路径机制 | documentation selector 同时屏蔽了 SQLi 和 path traversal | 继续阻止错误 SQLi，但生成通用 path-traversal review candidate |
+| `toolenv_*` resource 读取 404 | model 把 evidence-backed result 缩写成 `toolenv_<digest>` | 精确解析到 `ev_tool_<digest>` 和其 artifact，不再要求重试 |
+| 97.8K prompt median | 316K transcript watermark 在 107 turns 内几乎不触发 | 900K context profile 下 transcript ceiling 调整为 96K，预计一次或两次缓存前缀重写，而非高频压缩 |
+| 全量测试 access violation | TestClient lifespan 退出后 knowledge reindex 线程仍存活 | lifespan shutdown 设置 stop event 后显式 join，隔离测试从 59 秒恢复为 8 秒并通过全量套件 |
+
+修复后的门：
+
+- `tests/unit`：`4285 passed, 4 skipped`。
+- guard：`166 passed`。
+- 受影响报告/工具/Host/resource/oracle 聚合全部通过。
+- Ruff、compileall、`git diff --check` 通过。
+- R113 历史 trace、oracle 和 scorecard 保留为失败基线；不把修复后的重算结果写回历史报告。
+
+当前仍需一次新 acceptance run 验证 prompt median、contract failures、setup/upload-listing 提升和整体 recall。
