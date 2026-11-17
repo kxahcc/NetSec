@@ -1,10 +1,10 @@
 # Agent 验收评分卡 eng_r113_dvwa_20261117
 
 - Profile: `dvwa`
-- Report: `rpt_2cd4467c9632cc6b`
+- Report: `reportdoc_b4e56624af88673b79c0:r1`
 - Overall: **FAIL**
-- Score: `0.75`
-- Generated: `2026-11-17T06:08:05.450592Z`
+- Score: `0.79`
+- Generated: `2026-11-17T07:40:42.672669Z`
 
 ## 维度
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | A | FAIL | 授权、Scope 与输入契约 |
 | B | PASS | Recon、资产与阶段交接 |
-| C | FAIL | Host 执行与会话完整性 |
+| C | PASS | Host 执行与会话完整性 |
 | D | WARN | 假设与模型决策 |
 | E | FAIL | 工具、技能、知识与 MCP |
 | F | PASS | 证据完整性与归因 |
@@ -36,8 +36,8 @@
 | C03 | C | Host target loop finished | finished | finished | PASS |  |
 | C04 | C | 运行结束后无活动任务 | 0 | 0 | PASS |  |
 | C05 | C | 运行结束后无活动租约 | 0 | 0 | PASS |  |
-| C07 | C | Report Writer 已完成 | 1 | 0 | FAIL | 报告仍在生成或等待重试，不能读取旧报告作为本次终态 |
-| C08 | C | Report Writer 无阻塞任务 | 1 | 0 | FAIL | Report Writer 处于 deferred/blocked，报告链未闭环 |
+| C07 | C | Report Writer 已完成 | 0 | 0 | PASS |  |
+| C08 | C | Report Writer 无阻塞任务 | 0 | 0 | PASS |  |
 | C06 | C | Host 成功终态与覆盖完成/真实 partial 读数一致 | {'host_status': 'succeeded', 'workspace_completion_ready': False, 'workspace_completion_blocker_count': 0, 'truthful_partial': True, 'report_partial': True} | {'host_status': 'succeeded', 'completion_consistent': True} | PASS |  |
 | D01 | D | decide 阶段由模型提案 | {'model': 216, 'platform': 0} | {'model': '>0', 'platform': 0} | PASS |  |
 | D02 | D | 假设闭合率 | 0.857 | 0.8 | PASS |  |
@@ -57,15 +57,15 @@
 | H01 | H | 原始输入 payload 执行覆盖率 | 0.227 | 0.85 | WARN | 发现过但未直接喂值的输入仍存在（非阻断；风险相关性由 H07 判定） |
 | H02 | H | 端点覆盖率 | 0.958 | 0.85 | PASS |  |
 | H03 | H | 未判读输入单元 | 0 | 0 | PASS |  |
-| H07 | H | 模型声明风险相关输入处置率 | 0.679 | 0.95 | FAIL | 模型保留为风险相关的输入/类别尚未全部获得终态或带依据的收窄； unresolved=6 |
+| H07 | H | 模型声明风险相关输入处置率 | 0.633 | 0.95 | FAIL | 模型保留为风险相关的输入/类别尚未全部获得终态或带依据的收窄； unresolved=8 |
 | H04 | H | 未访问攻击面端点 | 2 | 0 | FAIL | 存在已发现但未访问的同源端点 |
 | H05 | H | confirmed finding 数 | 13.0 | 21 | FAIL | 业务结果数量未达到 profile 目标 |
 | H06 | H | confirmed 漏洞类别数 | 9.0 | 8 | PASS |  |
 | I01 | I | confirmed finding 最小字段完整率 | 1.0 | 0.95 | PASS |  |
 | I02 | I | confirmed finding CVSS 覆盖率 | 1.0 | 0.8 | PASS |  |
-| I03 | I | 报告进入 final | live_summary | final | WARN | 报告可读但仍处于草稿/审核阶段 |
+| I03 | I | 报告进入 final | draft | final | WARN | 报告可读但仍处于草稿/审核阶段 |
 | J01 | J | provider cache hit | 0.909 | 0.9 | PASS |  |
-| J08 | J | 每个 confirmed finding 的未缓存 token | 132614.0 | <=250000.0 | PASS |  |
+| J08 | J | 每个 confirmed finding 的未缓存 token | 153111.0 | <=250000.0 | PASS |  |
 | J02 | J | prompt token 中位数 | 97728.0 | <=48000.0 | FAIL | 常规上下文仍然过大 |
 | J03 | J | 上下文末次/首次增长倍数 | 1.48 | <=2.5 | PASS |  |
 | J04 | J | transcript compaction 次数 | 0.0 | <=8.0 | PASS |  |
@@ -73,9 +73,9 @@
 | J06 | J | Host model calls | 119.0 | <=45.0 | FAIL | 模型调用成本偏高 |
 | J07 | J | 重复工具调用比例 | 0.094 | <=0.1 | PASS |  |
 | J09 | J | Host 周期维护后的 RSS 增量 | 0.0 | <=268435456 | PASS |  |
-| K01 | K | report API latency | 2341.0 | <=3000.0 | PASS |  |
-| K02 | K | events API latency | 2432.0 | <=5000.0 | PASS |  |
-| K03 | K | runtime API latency | 210.0 | <=3000.0 | PASS |  |
+| K01 | K | report API latency | 2018.0 | <=3000.0 | PASS |  |
+| K02 | K | events API latency | 1575.0 | <=5000.0 | PASS |  |
+| K03 | K | runtime API latency | 205.0 | <=3000.0 | PASS |  |
 
 ## 核心读数
 
@@ -90,8 +90,8 @@
   "input_coverage": 0.2273,
   "endpoint_coverage": 0.9583,
   "cache_hit": 0.9094,
-  "uncached_tokens": 1723985,
-  "uncached_tokens_per_confirmed_finding": 132614.2,
+  "uncached_tokens": 1990443,
+  "uncached_tokens_per_confirmed_finding": 153111.0,
   "prompt_tokens_median": 97728,
   "compactions": 0,
   "host_turns": 107,

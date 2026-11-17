@@ -709,5 +709,12 @@ R113 的直接问题与修复：
 - 受影响报告/工具/Host/resource/oracle 聚合全部通过。
 - Ruff、compileall、`git diff --check` 通过。
 - R113 历史 trace、oracle 和 scorecard 保留为失败基线；不把修复后的重算结果写回历史报告。
+- R113 报告已在实际控制面重生成成功：results `reportdoc_b4e56624af88673b79c0:r1`、
+  audit `reportdoc_1dbe9fb01d228bec9fe3:r1`，`report_pending=false` 且无阻塞任务。
+- 使用修正后的外置 oracle，R113 的 brute-force 与 root-origin weak-session 被正确计入；
+  extended recall 由 16.7% 修正为 50%，仍有 setup、stored XSS、source-viewer traversal 和
+  upload-directory finding 未覆盖。
+- 修复后 scorecard 从 0.75 提升到 0.79，C（Host/Report 生命周期）转为 PASS；总体仍 FAIL，
+  原因是 coverage、prompt/turn 成本和 knowledge attribution，不应提前宣称达标。
 
 当前仍需一次新 acceptance run 验证 prompt median、contract failures、setup/upload-listing 提升和整体 recall。

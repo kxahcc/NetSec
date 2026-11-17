@@ -121,5 +121,7 @@ contract failure 与运行成本满足 ratchet，才能宣称本轮能力修复�
 
 R113 已执行并暴露新的失败：Host 正常结束、cache 90.9%，但 findings 13、core recall
 83.33%、prompt median 97.8K、contract failures 21，Report Writer 因内部标识符泄漏进入
-deferred。对应问题已在本地按上述合同修复并通过 `4285 passed` 与 guard `166 passed`；在 Kali
-部署并再次验收前，当前判定为 **NO-GO**。不得用修复前 R113 历史报告冒充新结果。
+deferred。对应问题已修复并通过 `4285 passed` 与 guard `166 passed`；Kali 已完成部署，
+R113 报告重生成实际成功，`report_pending=false`。但新合同尚未经过新 Host run 验证，
+且 R113 仍只有 13 findings / core recall 83.33%，当前判定仍为 **NO-GO**，需要下一次
+干净验收 run 验证 setup、upload-listing、上下文水位和整体 recall。
