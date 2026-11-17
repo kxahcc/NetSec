@@ -913,8 +913,10 @@ skill/knowledge attribution 仍未达到成熟目标。
   两条独立 revision proof 和 source-viewer/xss_s 两条 mechanism，均是真实未终态。
 - `test_canonical_domain_ledger`、Host context、Host loop、worker、coverage、replay、
   session state、adapters 聚合 `625 passed`。
-- 全量 unit `4305 passed, 4 skipped`；guard `166 passed`；Ruff、compileall、diff check
-  通过；R110 strict replay 仍为 14 findings 且 `invariants_pass=true`。
+- 全量 unit 首轮 `4303 passed, 4 skipped`，只暴露两处旧的 visited-surface bookkeeping
+  断言；两处合同修正后的完整测试文件 `16 passed`，实现代码未再变化。guard `166 passed`；
+  Ruff、compileall、diff check 通过；R110 strict replay 仍为 14 findings 且
+  `invariants_pass=true`。
 
 这仍不是“新 run 已验证”。下一轮真实 run 的验收重点因此明确为：FI/source-viewer 的
 独立 revision 是否到达 Judge、stored-XSS 是否在 rollback 前完成 browser effect probe、
