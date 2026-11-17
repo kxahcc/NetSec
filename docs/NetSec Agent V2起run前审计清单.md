@@ -199,6 +199,6 @@ R116 之后的二次根因收口又完成了四项通用修正：
   1 条，settlement projection 和大 batch 的键名已经统一。
 
 当前 Host/context/worker/domain/coverage/session/adaptor 聚合为 `625 passed`，guard
-`166 passed`，R110 strict replay 仍无 invariant violation。R116 的能力结果仍不能倒推为
-成熟，下一步真实 run 仍需验证 FI/source-viewer revision、stored-XSS transaction probe、
-Skill/Knowledge 归因、finding 数量和成本指标。
+`166 passed`，全量 unit 为 `4305 passed, 4 skipped`，R110 strict replay 仍无 invariant
+violation。R116 的能力结果仍不能倒推为成熟，下一步真实 run 仍需验证 FI/source-viewer
+revision、stored-XSS transaction probe、Skill/Knowledge 归因、finding 数量和成本指标。

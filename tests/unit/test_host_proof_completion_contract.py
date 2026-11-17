@@ -70,7 +70,7 @@ def test_finish_rejects_an_open_blocked_surface_review() -> None:
     assert updated.loop_condition != "finish"
 
 
-def test_seen_endpoint_alone_does_not_make_the_frontier_complete() -> None:
+def test_seen_endpoint_without_discovered_inputs_is_complete_discovery_evidence() -> None:
     state = _state(
         discovered_endpoints=[
             {"endpoint": "http://target.test/item", "method": "GET"}
@@ -80,5 +80,6 @@ def test_seen_endpoint_alone_does_not_make_the_frontier_complete() -> None:
 
     reading = settlement_reading(state)
 
-    assert reading["complete"] is False
-    assert reading["counts"]["surface_review"] == 1
+    assert reading["complete"] is True
+    assert reading["counts"]["surface_review"] == 0
+    assert reading["counts"]["endpoint_visit"] == 0
