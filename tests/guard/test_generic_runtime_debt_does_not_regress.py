@@ -270,20 +270,21 @@ def test_retired_workspace_state_modules_cannot_be_reimported() -> None:
         ).exists()
 
     offenders: list[str] = []
-    for path in (ROOT / "services").rglob("*.py"):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-        except SyntaxError:
-            continue
-        for node in ast.walk(tree):
-            imported: tuple[str, ...] = ()
-            if isinstance(node, ast.ImportFrom):
-                imported = (str(node.module or ""),)
-            elif isinstance(node, ast.Import):
-                imported = tuple(alias.name for alias in node.names)
-            if any(name.rsplit(".", 1)[-1] in retired for name in imported):
-                offenders.append(str(path.relative_to(ROOT)))
-                break
+    for root in (ROOT / "services", ROOT / "scripts"):
+        for path in root.rglob("*.py"):
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                imported: tuple[str, ...] = ()
+                if isinstance(node, ast.ImportFrom):
+                    imported = (str(node.module or ""),)
+                elif isinstance(node, ast.Import):
+                    imported = tuple(alias.name for alias in node.names)
+                if any(name.rsplit(".", 1)[-1] in retired for name in imported):
+                    offenders.append(str(path.relative_to(ROOT)))
+                    break
 
     assert offenders == []
 
