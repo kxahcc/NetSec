@@ -125,3 +125,7 @@ deferred。对应问题已修复并通过 `4285 passed` 与 guard `166 passed`�
 R113 报告重生成实际成功，`report_pending=false`。但新合同尚未经过新 Host run 验证，
 且 R113 仍只有 13 findings / core recall 83.33%，当前判定仍为 **NO-GO**，需要下一次
 干净验收 run 验证 setup、upload-listing、上下文水位和整体 recall。
+
+R114 随后验证了报告和工具修复，但又暴露 target-review 终态复活与 breadth-repair 合同冲突，
+导致 Host 在 turn 66 以 `contract_repair_exhausted` 结束、仅 8 findings。两个冲突已修复并通过
+Host 聚合 `501 passed`，但尚未经新 run 验证，因此仍为 **NO-GO**。

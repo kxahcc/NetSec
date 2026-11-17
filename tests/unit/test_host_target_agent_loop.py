@@ -86,6 +86,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _tool_transcript_messages,
     _resolve_obligation_reference,
     _ensure_claim_obligation,
+    _synchronize_target_review_obligation,
     _observed_claim_subject,
     _terminalize_unresolved_obligations,
     _bound_obligations,
@@ -11263,6 +11264,73 @@ def test_repeated_breadth_misses_defer_coverage_instead_of_killing_proof() -> No
     assert state.budget["coverage_lane_deferred_candidates"] == [candidate]
     assert "coverage_lane_required_candidates" not in state.budget
     assert state.memory[-1]["kind"] == "coverage_breadth_deferred"
+
+
+def test_breadth_repair_defers_when_target_review_is_the_only_open_obligation() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    candidate = {
+        "kind": "input_review",
+        "unit": {
+            "endpoint": "http://target.test/upload",
+            "method": "POST",
+            "location": "upload",
+            "name": "uploaded",
+        },
+        "basis": "unreviewed_input",
+    }
+    state = _state(
+        turn_index=20,
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "status": "accepted",
+            }
+        },
+        budget={
+            "coverage_lane_required_candidates": [candidate],
+            "coverage_lane_candidate_ages": {
+                _coverage_candidate_key(candidate): 3
+            },
+        },
+    )
+
+    repaired = state
+    for _ in range(2):
+        repaired = runner._model_contract_repair_state(
+            repaired,
+            {},
+            ValueError("coverage_lane_starvation_ignored"),
+        )
+
+    assert repaired.terminal_status == ""
+    assert repaired.budget["coverage_lane_deferred_candidates"] == [candidate]
+    assert repaired.memory[-1]["kind"] == "coverage_breadth_deferred"
+
+
+def test_target_review_terminal_status_is_not_reopened_by_new_coverage_debt() -> None:
+    state = _state(
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_class": "target_review",
+                "target": "http://target.test/",
+                "status": "accepted",
+            }
+        },
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/new", "method": "GET"}
+        ],
+    )
+
+    _synchronize_target_review_obligation(state)
+
+    assert state.obligations["obligation:objective:target_review"]["status"] == (
+        "accepted"
+    )
 
 
 def test_claim_lane_gap_enters_bounded_tool_repair_instead_of_json_retry() -> None:

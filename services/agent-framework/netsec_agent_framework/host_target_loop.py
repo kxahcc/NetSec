@@ -1433,7 +1433,6 @@ class HostTargetLoopRunner:
             ]
             if (
                 signature == "coverage_lane_starvation_ignored"
-                and open_proof_obligation_ids
                 and not bool(update.budget.get("settlement_mode"))
             ):
                 # Breadth bookkeeping is a scheduler contract, not a reason to
@@ -11927,6 +11926,16 @@ def _synchronize_target_review_obligation(state: HostTargetLoopState) -> None:
     review_id = "obligation:objective:target_review"
     review = state.obligations.get(review_id)
     if not isinstance(review, Mapping):
+        return
+    if str(review.get("status") or "").strip().lower() in {
+        "accepted",
+        "refuted",
+        "inconclusive",
+        "not_attempted",
+    }:
+        # Coverage debt can be discovered after a review reaches a terminal
+        # disposition. Reopening the same obligation is terminal resurrection;
+        # the debt remains authoritative and still blocks finish independently.
         return
     from .domain_ledger import build_canonical_domain_ledger
 

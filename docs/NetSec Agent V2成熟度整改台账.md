@@ -718,3 +718,50 @@ R113 的直接问题与修复：
   原因是 coverage、prompt/turn 成本和 knowledge attribution，不应提前宣称达标。
 
 当前仍需一次新 acceptance run 验证 prompt median、contract failures、setup/upload-listing 提升和整体 recall。
+
+## R114 clean acceptance 与合同冲突修复（2026-11-17）
+
+Engagement：`eng_r114_dvwa_20261117`
+
+R114 验证了 R113 的部分修复确实生效：
+
+- Stage1 不再出现 feroxbuster/dirsearch wordlist adapter 失败。
+- Report Writer 最终完成，没有再次出现 `model_body_missing`。
+- endpoint coverage 达到 100%，证据绑定 100%，无重复 finding。
+- prompt median 从 97,832 降到 54,907；发生 1 次 compaction，transcript 从 96.7K token 压到 14.2K。
+
+但 Host 在 turn 66 以 `contract_repair_exhausted` 结束，只有 8 findings、core recall 66.67%：
+
+| 指标 | R110 | R114 | 判定 |
+| --- | ---: | ---: | --- |
+| Host 终态 | succeeded | failed/contract_repair_exhausted | 回退 |
+| Confirmed findings | 14 | 8 | 回退 |
+| Core recall | 100% | 66.67% | 回退 |
+| Cache | 82.94% | 82.89% | 回退 |
+| Prompt median | 61,887 | 54,907 | 改善 |
+| Contract failures | 21 | 14 | 改善但未通过 |
+
+根因不是新漏洞工具，而是两个覆盖状态合同互相冲突：
+
+1. `_synchronize_target_review_obligation` 在 coverage 完成时把 target review 设为 accepted，
+   后续发现新 debt 又改回 testing；R114 replay 因此记录 65 次终态复活。
+2. `coverage_lane_starvation_ignored` 只有在存在非-target-review proof obligation 时才允许
+   延后 breadth gate。R114 的 proof obligations 已陆续终态，只剩 target review 和真实
+   input-review candidates，结果平台把整个 Host session 判死，而不是继续 candidates。
+
+已修复：
+
+- target review 的 accepted/refuted/inconclusive/not_attempted 终态不再被 coverage sync 改写；
+  新 debt 仍独立阻塞 finish，不需要复活旧 obligation。
+- `coverage_lane_starvation_ignored` 在非 settlement 阶段始终把 breadth candidates 放入有界
+  cooldown，而不是因为缺少 proof obligation 结束 session。
+- 新增两个 fail-first 合同测试，Host/context/worker/coverage 聚合 `501 passed`；Ruff 通过。
+
+R114 的历史 scorecard、oracle 与 trace 保留为失败基线：
+
+- `docs/r114-acceptance-scorecard.md`
+- `docs/r114-dvwa-oracle.json`
+- `docs/r114-host-contract-trace.json.gz`
+
+当前结论：仍为 **NO-GO**。必须在新 run 中验证 breadth gate 不再杀死 target-review-only
+session，且 findings/core recall 至少恢复到 R110 ratchet。
