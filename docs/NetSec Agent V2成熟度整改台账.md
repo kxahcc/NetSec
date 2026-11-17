@@ -885,8 +885,8 @@ R116 后的新增合同：
   GET/POST 收口，因为 sink 属于渲染后页面而不是传输方法；通用请求效果仍保留 method 边界。
 - PDF、图片、音视频、字体等静态媒体链接只作为 discovery evidence，不再伪造“未访问攻击面”。
 
-这些修复通过 Host/tool/ledger/report/context/coverage/replay 聚合 `647 passed`；全量门为
-`4287 passed, 4 skipped`、guard `166 passed`，Ruff、compileall 与 diff check 通过。
+这些修复通过 Host/tool/ledger/report/context/coverage/replay 聚合 `591 passed`；全量门为
+`4296 passed, 4 skipped`、guard `166 passed`，Ruff、compileall 与 diff check 通过。
 R116 oracle、scorecard 和 Host trace 已保留。当前仍为 **NO-GO**：revision 修复尚需在
 下一次真实 run 中证明 FI/source-viewer 能进入 finding，同时 H05、H07、H04、cache 和
 skill/knowledge attribution 仍未达到成熟目标。
