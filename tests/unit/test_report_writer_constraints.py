@@ -306,7 +306,7 @@ def test_complete_report_is_accepted_with_rewritten_titles() -> None:
 def test_internal_identifiers_are_scrubbed_without_dropping_model_body() -> None:
     leaked = _COMPLETE_REPORT_ZH.replace(
         "范围。\n",
-        "范围。本报告关联 eng_r113_demo、task.demo及 ev_tool_demo123；完整内容保留。\n",
+        "范围。本报告关联 eng_r113_demo、ENG_、task.demo及 ev_tool_demo123；完整内容保留。\n",
         1,
     ) + "<!-- coverage: confirmed=1 candidate=1 -->\n"
     provider = _FakeProvider(leaked)
@@ -314,6 +314,7 @@ def test_internal_identifiers_are_scrubbed_without_dropping_model_body() -> None
     markdown = _report_writer_full_markdown(provider, _dossier(), "results", "zh-CN")
 
     assert "eng_r113_demo" not in markdown
+    assert "ENG_" not in markdown
     assert "ev_tool_demo123" not in markdown
     assert "完整内容保留" in markdown
     assert "证据资料" in markdown
