@@ -1003,18 +1003,83 @@ def test_repeated_semantic_duplicate_submission_trips_a_circuit_breaker() -> Non
             }
         ],
     }
+    evidence_variant = {
+        "decision": "submit_claims",
+        "claim_submissions": [
+            {
+                "obligation_id": "obligation:hypothesis:duplicate-sqli",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "evidence_refs": ["ev-sqli", "ev-new-readback"],
+            }
+        ],
+    }
 
     first, _condition = validate_agent_decision_turn(state, turn)
-    second, condition = validate_agent_decision_turn(first, turn)
+    second, condition = validate_agent_decision_turn(first, evidence_variant)
 
     assert condition == ""
     assert second.budget["semantic_duplicate_submit_count"] == 2
     assert second.budget["semantic_duplicate_breaker_tripped"] is True
+    assert second.budget["claim_submission_cooldown_until_turn"] == 10
+    assert second.budget["claim_submission_cooldown_obligation_ids"] == [
+        "obligation:hypothesis:duplicate-sqli"
+    ]
     assert second.budget["claim_repair_active"] is False
     assert any(
         row.get("kind") == "semantic_duplicate_breaker_tripped"
         for row in second.memory
     )
+    with pytest.raises(ValueError, match="claim_submission_cooldown_active"):
+        validate_agent_decision_turn(
+            second,
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        **evidence_variant["claim_submissions"][0],
+                        "obligation_id": "alias-duplicate-sqli",
+                        "evidence_refs": ["ev-sqli", "ev-third-readback"],
+                    }
+                ],
+            },
+        )
+
+    distinct_state = second.model_copy(deep=True)
+    distinct_state.obligations["obligation:distinct"] = {
+        "id": "obligation:distinct",
+        "claim_class": "custom_signal",
+        "effect_kind": "custom",
+        "claim_kind": "hypothesis",
+        "target": "http://target.test/other",
+        "method": "GET",
+        "parameter": "q",
+        "status": "ready_for_claim",
+        "evidence_refs": ["ev-other"],
+    }
+    progressed, condition = validate_agent_decision_turn(
+        distinct_state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:distinct",
+                    "claim_class": "custom_signal",
+                    "target": "http://target.test/other",
+                    "method": "GET",
+                    "parameter": "q",
+                    "evidence_refs": ["ev-other"],
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert [row["obligation_id"] for row in progressed.claim_submissions] == [
+        "obligation:distinct"
+    ]
 
 
 def test_coverage_claim_is_deferred_when_a_ready_finding_exists() -> None:
@@ -1317,19 +1382,27 @@ def test_coverage_lane_starvation_requires_a_grounded_breadth_action() -> None:
         budget={"coverage_lane_required_candidates": [candidate]},
     )
 
-    with pytest.raises(ValueError, match="coverage_lane_starvation_ignored"):
-        validate_agent_decision_turn(
-            state,
+    unrelated_turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
             {
-                "decision": "execute_tools",
-                "tool_calls": [
-                    {
-                        "tool_id": "curl_http_probe",
-                        "arguments": {"url": "http://target.test/unrelated"},
-                    }
-                ],
-            },
-        )
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": "http://target.test/unrelated"},
+            }
+        ],
+    }
+    first, first_condition = validate_agent_decision_turn(state, unrelated_turn)
+
+    assert first_condition == "execute_tools"
+    assert first.budget["coverage_lane_miss_count"] == 1
+    assert first.budget["coverage_lane_required_candidates"]
+
+    second, second_condition = validate_agent_decision_turn(first, unrelated_turn)
+
+    assert second_condition == "execute_tools"
+    assert "coverage_lane_required_candidates" not in second.budget
+    assert second.budget["coverage_lane_deferred_candidates"] == [candidate]
+    assert second.memory[-1]["kind"] == "coverage_breadth_deferred"
 
     updated, condition = validate_agent_decision_turn(
         state,
@@ -11223,92 +11296,6 @@ def test_target_review_alone_still_counts_as_live_work_for_recovery() -> None:
     assert state.terminal_status == ""
     assert state.budget["contract_recovery_count"] == 1
     assert state.memory[-1]["kind"] == "contract_recovery_started"
-
-
-def test_repeated_breadth_misses_defer_coverage_instead_of_killing_proof() -> None:
-    runner = HostTargetLoopRunner(
-        model_turn=lambda _state: {"decision": "finish"},
-        execute_tools=lambda _calls, _state: (),
-        verify_claims=lambda _claims, _state: (),
-    )
-    candidate = {
-        "kind": "endpoint_visit",
-        "unit": {
-            "endpoint": "http://target.test/next",
-            "method": "GET",
-        },
-        "basis": "unvisited_endpoint",
-    }
-    state = _state(
-        turn_index=20,
-        obligations={
-            "obligation:open": {
-                "id": "obligation:open",
-                "status": "testing",
-            }
-        },
-        budget={
-            "coverage_lane_required_candidates": [candidate],
-            "coverage_lane_candidate_ages": {_coverage_candidate_key(candidate): 3},
-        },
-    )
-    error = ValueError("coverage_lane_starvation_ignored")
-
-    for _ in range(2):
-        state = runner._model_contract_repair_state(state, {}, error)
-
-    assert state.terminal_status == ""
-    assert state.loop_condition == ""
-    assert state.turn_index == 22
-    assert state.budget["coverage_lane_cooldown_until_turn"] == 29
-    assert state.budget["coverage_lane_deferred_candidates"] == [candidate]
-    assert "coverage_lane_required_candidates" not in state.budget
-    assert state.memory[-1]["kind"] == "coverage_breadth_deferred"
-
-
-def test_breadth_repair_defers_when_target_review_is_the_only_open_obligation() -> None:
-    runner = HostTargetLoopRunner(
-        model_turn=lambda _state: {"decision": "finish"},
-        execute_tools=lambda _calls, _state: (),
-        verify_claims=lambda _claims, _state: (),
-    )
-    candidate = {
-        "kind": "input_review",
-        "unit": {
-            "endpoint": "http://target.test/upload",
-            "method": "POST",
-            "location": "upload",
-            "name": "uploaded",
-        },
-        "basis": "unreviewed_input",
-    }
-    state = _state(
-        turn_index=20,
-        obligations={
-            "obligation:objective:target_review": {
-                "id": "obligation:objective:target_review",
-                "status": "accepted",
-            }
-        },
-        budget={
-            "coverage_lane_required_candidates": [candidate],
-            "coverage_lane_candidate_ages": {
-                _coverage_candidate_key(candidate): 3
-            },
-        },
-    )
-
-    repaired = state
-    for _ in range(2):
-        repaired = runner._model_contract_repair_state(
-            repaired,
-            {},
-            ValueError("coverage_lane_starvation_ignored"),
-        )
-
-    assert repaired.terminal_status == ""
-    assert repaired.budget["coverage_lane_deferred_candidates"] == [candidate]
-    assert repaired.memory[-1]["kind"] == "coverage_breadth_deferred"
 
 
 def test_target_review_terminal_status_is_not_reopened_by_new_coverage_debt() -> None:

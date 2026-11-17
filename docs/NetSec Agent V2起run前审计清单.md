@@ -10,6 +10,7 @@
 
 - [x] Host turn、obligation、hypothesis、domain ledger、report 使用同一 canonical reducer。
 - [x] terminal hypothesis/obligation 不能复活；R111 的 accepted→needs_evidence 序列已由预判别名合并、Judge 后同源闭包和终态守卫三层合同阻断。
+- [x] 已 accepted 的 claim 不能用改 evidence refs、报告文字、alias 或 batch 顺序再次开启证明；第二次语义重交进入 obligation-scoped cooldown，且不误伤其它 ready claim。
 - [x] accepted verdict 必须有 target-bound evidence refs。
 - [x] finding 必须与 verdict、PoC、report fields 一致且去重。
 - [x] blocked/not_attempted 不再显示为覆盖完成。
@@ -22,6 +23,7 @@
 - [x] target review 只由 canonical frontier 关闭，不由首个 finding 关闭。
 - [x] settlement 冻结后不能新增不存在的 surface/input judgement。
 - [x] partial finish 必须保留真实 blocking/deferred debt。
+- [x] 广度调度不是模型输出合同：合法证明动作先继续，连续两次未推进广度后才 bounded deferral；canonical debt 不消失，冷却后重新出现。
 - [x] C07/C08 禁止把 pending/blocked Report Writer 当成无活动任务。
 
 ## C. ProofPlan 与证据原子性
@@ -129,3 +131,24 @@ R113 报告重生成实际成功，`report_pending=false`。但新合同尚未�
 R114 随后验证了报告和工具修复，但又暴露 target-review 终态复活与 breadth-repair 合同冲突，
 导致 Host 在 turn 66 以 `contract_repair_exhausted` 结束、仅 8 findings。两个冲突已修复并通过
 Host 聚合 `501 passed`，但尚未经新 run 验证，因此仍为 **NO-GO**。
+
+R115 随后恢复为 succeeded / finished，得到 23 unique confirmed findings、9 classes、
+evidence binding 100%、cache 85.02%，但 core recall 仍只有 83.33%，turns/calls 为
+111/123，prompt median 62,678。直接根因是一个 accepted revision 在 turn 88–103 被语义
+重交 16 次，以及 12 次 breadth scheduling miss 被错误计为 contract failure。
+
+对应合同已修复：
+
+- 终态重交使用 resolved obligation + class/target/method/parameter 语义指纹；
+  cooldown 绑定具体 obligation，允许其它真实 claim 继续。
+- 第一次终态重交会返回 unresolved mechanisms、evidence shape 和 candidate tools，
+  强制把后续注意力转向真实 proof frontier；upload 等未执行机制不再被 claim repair 淹没。
+- `coverage_lane_starvation_ignored` contract repair 路径已删除；合法工具动作先继续，
+  两次广度 miss 后仅做 bounded deferral，canonical debt 保留。
+- R115 结束后 Host run 已终态，active task/lease/report writer 为 0；DVWA
+  `admin/password` 仍可登录，`/hackable/uploads/` 为空，没有遗留 R115 上传文件。
+
+最新实现门为 `tests/unit` `4286 passed, 4 skipped`、guard `166 passed`、最新 Host/context/
+coverage/proof/replay 聚合 `444 passed`，R110 strict replay 仍为 14 findings 且无合同违规。
+当前结论是 **GO for one clean acceptance run**，但只有在真实 run 中验证 turns/calls、
+prompt median 和 core recall 不再回退后，才能重新宣称完成。

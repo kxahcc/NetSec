@@ -765,3 +765,61 @@ R114 的历史 scorecard、oracle 与 trace 保留为失败基线：
 
 当前结论：仍为 **NO-GO**。必须在新 run 中验证 breadth gate 不再杀死 target-review-only
 session，且 findings/core recall 至少恢复到 R110 ratchet。
+
+## R115 clean acceptance 与重复终态/调度合同修复（2026-11-17）
+
+Engagement：`eng_r115_dvwa_20261117`
+Host run：`host_asset_url_bafd3a744caf88caff06_handoff_4fd6a6ceaadd46f6`
+
+R115 验证了 R114 的终态与 breadth 修复，Host 没有再以合同异常失败，并恢复了 setup
+exposure、upload directory listing、CSRF、weak session、brute/auth、DOM XSS 等结果：
+
+| 指标 | R110 | R115 | 判定 |
+| --- | ---: | ---: | --- |
+| Host 终态 | finished | succeeded / finished | 保持 |
+| Confirmed findings | 14 | 23 | 提升 |
+| Confirmed classes | - | 9 | 保持广度 |
+| Core recall | 100% | 83.33% | 回退，缺 file upload |
+| Extended recall | 50% | 50% | 未改善 |
+| Evidence binding | - | 100% | 通过 |
+| Cache | 82.94% | 85.02% | 提升 |
+| Prompt median | 61,887 | 62,678 | 略回退 |
+| Host turns / calls | 107 / 120 | 111 / 123 | 回退 |
+| Contract failures | 21 | 20 | 仍偏高 |
+| Duplicate tool ratio | - | 13.7% | WARN |
+
+R115 的失败不是新的漏洞推理能力问题，而是两个通用状态合同仍允许无效回合累积：
+
+1. 一个 revision obligation 在 turn 88 已经 accepted，但模型在 turn 88–103 继续用变化的
+   evidence refs、report prose 和 alias 重交同一终态。旧断路器只比较精确原始 batch，
+   因而每个证据引用变化都绕开指纹，累计消耗 16 个回合并挤压 upload、stored XSS 和
+   source-viewer traversal 的证明时间。
+2. 20 次 contract failure 中有 12 次是 `coverage_lane_starvation_ignored`。这实际是平台
+   把“广度调度没有按预期插队”误当成模型输出合同损坏，再用 contract repair 重问同一
+   决策。它同时违反“平台不抢模型策略决定权”和“不要把合法动作伪装成协议失败”两条原则。
+
+本轮修正后的合同：
+
+- 终态 claim 的断路器改用“解析后的义务身份 + class/target/method/parameter”语义指纹，
+  evidence refs、报告文字、batch 顺序和 alias 变化都不能重开同一终态。
+- 第二次终态重交会进入 cooldown，并记录具体 obligation；cooldown 只阻断仍在集合中的
+  终态 batch，不误伤其它真实 ready claim。
+- 第一次终态重交会明确告知模型该义务已终态，并同时给出当前 unresolved mechanisms、
+  evidence shape 和 candidate tools；R115 的 upload 会在此时重新进入可执行前沿。
+- 广度调度不再抛 `coverage_lane_starvation_ignored`。合法证明动作先继续；连续两次没有
+  推进广度才做 bounded deferral，canonical coverage debt 保留，冷却后重新出现。旧的
+  coverage-contract repair 分支已删除，不再用 contract failure 计数。
+
+本轮离线门：
+
+- `tests/unit`：`4286 passed, 4 skipped`。
+- Host/context/coverage/proof/replay 最新代码聚合：`444 passed`。
+- Host/Ledger/Scorecard 等扩展聚合：`650 passed`。
+- guard：`166 passed`。
+- R110 strict replay：14 findings、`invariants_pass=true`、`baseline_failures=[]`。
+- Ruff、compileall、`git diff --check` 通过。
+
+R115 的 scorecard、oracle 和 trace 保留为能力与效率失败基线。R115 证明“能发现并正确
+绑定 23 条 finding”，但还不能证明 root-cause 修复后的回合数、prompt median、coverage
+收敛和 core recall。因此当前仍为 **NO-GO**，下一次只允许启动一次新的 clean acceptance
+run。

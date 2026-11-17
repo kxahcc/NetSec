@@ -149,7 +149,6 @@ _MAX_LOADED_SKILL_GUIDANCE_CHARS = 1_800
 _MAX_SOURCE_USAGE_ROWS = 64
 _MAX_CONTEXT_METRICS = 192
 _MAX_MODEL_CONTRACT_REPAIRS = 3
-_COVERAGE_BREADTH_MAX_REPAIR_ATTEMPTS = 2
 _MAX_CONTRACT_RECOVERY_CYCLES = 2
 _MAX_REPAIR_CYCLES_WITHOUT_LEDGER_PROGRESS = 3
 _COVERAGE_CONTRACT_REPAIR_MARKERS = (
@@ -179,6 +178,7 @@ MODEL_VISIBLE_BUDGET_KEYS = (
     "claim_repair_tool_turns_remaining",
     "claim_repair_tool_calls_remaining",
     "claim_repair_deferred_obligation_ids",
+    "claim_submission_cooldown_until_turn",
     "claim_lane_cooldown_until_turn",
     "claim_lane_deferred_reason",
     "coverage_lane_cooldown_until_turn",
@@ -1356,13 +1356,8 @@ class HostTargetLoopRunner:
             and repair_cycles_without_progress
             >= _MAX_REPAIR_CYCLES_WITHOUT_LEDGER_PROGRESS
         )
-        coverage_breadth_repair_exhausted = (
-            signature == "coverage_lane_starvation_ignored"
-            and consecutive >= _COVERAGE_BREADTH_MAX_REPAIR_ATTEMPTS
-        )
         if (
             consecutive > _MAX_MODEL_CONTRACT_REPAIRS
-            or coverage_breadth_repair_exhausted
             or repair_loop_exhausted
         ):
             if claim_repair_ids:
@@ -1426,78 +1421,6 @@ class HostTargetLoopRunner:
                 self._save_checkpoint(update, AGENT_TURN)
                 return update
             all_open_obligation_ids = open_obligation_ids(update)
-            open_proof_obligation_ids = [
-                obligation_id
-                for obligation_id in all_open_obligation_ids
-                if obligation_id != "obligation:objective:target_review"
-            ]
-            if (
-                signature == "coverage_lane_starvation_ignored"
-                and not bool(update.budget.get("settlement_mode"))
-            ):
-                # Breadth bookkeeping is a scheduler contract, not a reason to
-                # destroy a session that is actively producing proof. Defer the
-                # exact required candidates for a bounded cooldown; canonical
-                # coverage debt remains and the next checkpoint re-escalates it.
-                deferred_candidates = [
-                    dict(row)
-                    for row in update.budget.get("coverage_lane_required_candidates") or ()
-                    if isinstance(row, Mapping)
-                ]
-                defer_count = _non_negative_int(
-                    update.budget.get("coverage_lane_defer_count")
-                ) + 1
-                cooldown_turns = min(24, 8 * defer_count)
-                update.budget["coverage_lane_defer_count"] = defer_count
-                update.budget["coverage_lane_cooldown_until_turn"] = (
-                    update.turn_index + cooldown_turns
-                )
-                update.budget["coverage_lane_deferred_candidates"] = deferred_candidates
-                update.budget.pop("coverage_lane_required_candidates", None)
-                update.budget.pop("coverage_lane_required_signature", None)
-                update.budget.pop("consecutive_model_contract_failures", None)
-                update.budget.pop("model_contract_failure_signature", None)
-                update.pending_tool_calls = []
-                update.pending_gate = {}
-                update.turn_index += 1
-                update.loop_condition = ""
-                update.transcript.append(
-                    {
-                        "role": "user",
-                        "content": json.dumps(
-                            {
-                                "kind": "coverage_breadth_deferred",
-                                "candidates": [
-                                    _compact_coverage_checkpoint_candidate(row)
-                                    for row in deferred_candidates
-                                ],
-                                "cooldown_until_turn": update.turn_index
-                                + cooldown_turns,
-                                "open_proof_obligation_ids": open_proof_obligation_ids,
-                                "instruction": (
-                                    "The breadth gate was not followed after repeated "
-                                    "corrections. Continue the live proof obligations. "
-                                    "The exact coverage debt remains canonical and will be "
-                                    "required again after the cooldown; it is not complete."
-                                ),
-                            },
-                            ensure_ascii=False,
-                            sort_keys=True,
-                        ),
-                    }
-                )
-                update.memory.append(
-                    {
-                        "kind": "coverage_breadth_deferred",
-                        "reason": "preserve active proof after repeated breadth misses",
-                        "candidate_count": len(deferred_candidates),
-                        "cooldown_turns": cooldown_turns,
-                        "turn_index": update.turn_index,
-                    }
-                )
-                self._remember(update)
-                self._save_checkpoint(update, AGENT_TURN)
-                return update
             recovery_count = _non_negative_int(
                 update.budget.get("contract_recovery_count")
             )
@@ -7017,13 +6940,11 @@ def _contract_repair_correction(
             "coverage/applicability facts already observed, then continue probing "
             "on the next tool-enabled turn."
         )
-    if error.startswith("coverage_lane_starvation_ignored"):
+    if error.startswith("claim_submission_cooldown_active"):
         return (
-            "Observed live mechanisms have remained unowned across repeated breadth "
-            "checkpoints. Use this turn to open one precise hypothesis for a listed "
-            "unit, probe one listed observed surface, record a target-bound applicability "
-            "disposition, or submit a non-empty evidence-ready claim. Do not continue "
-            "only on unrelated obligations."
+            "This exact terminal claim batch is in duplicate-submission cooldown. "
+            "Do not submit it again without new typed evidence. Use target tools to "
+            "advance a distinct observed surface or mechanism."
         )
     if error.startswith("settlement_proof_budget_exhausted"):
         return (
@@ -10123,9 +10044,9 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     if _non_negative_int(
         state.budget.get("coverage_lane_cooldown_until_turn")
     ) > state.turn_index:
-        # A repeated coverage-contract miss enters a bounded cooldown instead
-        # of killing unrelated proof work. The debt remains canonical and the
-        # next checkpoint after the cooldown re-escalates it.
+        # A repeated breadth-lane miss enters a bounded cooldown instead of
+        # failing unrelated proof work. The debt remains canonical and the next
+        # checkpoint after the cooldown re-escalates it.
         state.budget["coverage_lane_checkpoint_bucket"] = bucket
         return
     candidates_by_key: dict[str, dict[str, Any]] = {}
@@ -10281,10 +10202,11 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
                             ],
                         "instruction": (
                             "These live surface or mechanism debts remained across "
-                            "breadth checkpoints and have no model-owned work. The next "
-                            "decision must address one listed unit with a target-bound "
+                            "breadth checkpoints and have no model-owned work. Address one "
+                            "listed unit within the next two decisions using a target-bound "
                             "observation, applicability/surface review, precise hypothesis, "
-                            "or matching evidence-ready claim. Unrelated continuation is invalid."
+                            "or matching evidence-ready claim; otherwise the lane is deferred "
+                            "for a bounded period so active proof can continue."
                         ),
                     },
                     ensure_ascii=False,
@@ -10429,6 +10351,71 @@ def _coverage_lane_progress_keys(
         ):
             addressed.add(_coverage_candidate_key(candidate))
     return addressed
+
+
+def _defer_coverage_lane(
+    state: HostTargetLoopState,
+    *,
+    reason: str,
+) -> list[dict[str, Any]]:
+    """Temporarily yield a missed breadth frontier without failing the turn."""
+
+    deferred_candidates = [
+        dict(row)
+        for row in state.budget.get("coverage_lane_required_candidates") or ()
+        if isinstance(row, Mapping)
+    ]
+    if not deferred_candidates:
+        return []
+    defer_count = _non_negative_int(
+        state.budget.get("coverage_lane_defer_count")
+    ) + 1
+    cooldown_turns = min(24, 8 * defer_count)
+    cooldown_until_turn = state.turn_index + cooldown_turns
+    state.budget["coverage_lane_defer_count"] = defer_count
+    state.budget["coverage_lane_cooldown_until_turn"] = cooldown_until_turn
+    state.budget["coverage_lane_deferred_candidates"] = deferred_candidates
+    state.budget.pop("coverage_lane_required_candidates", None)
+    state.budget.pop("coverage_lane_required_signature", None)
+    state.budget.pop("coverage_lane_miss_count", None)
+    state.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "coverage_breadth_deferred",
+                    "candidates": [
+                        _compact_coverage_checkpoint_candidate(row)
+                        for row in deferred_candidates[:6]
+                    ],
+                    "cooldown_until_turn": cooldown_until_turn,
+                    "open_proof_obligation_ids": [
+                        obligation_id
+                        for obligation_id in open_obligation_ids(state)
+                        if obligation_id != "obligation:objective:target_review"
+                    ][:32],
+                    "instruction": (
+                        "The breadth lane was not selected after two opportunities. "
+                        "Continue the active proof work. The exact coverage debt remains "
+                        "canonical and will be required again after this bounded cooldown; "
+                        "it is not complete."
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
+    state.memory.append(
+        {
+            "kind": "coverage_breadth_deferred",
+            "reason": reason,
+            "candidate_count": len(deferred_candidates),
+            "cooldown_turns": cooldown_turns,
+            "turn_index": state.turn_index,
+        }
+    )
+    return deferred_candidates
 
 
 def _turn_addresses_coverage_lane(
@@ -12418,6 +12405,117 @@ def _recover_missing_native_tool_call(
     return update, ""
 
 
+def _claim_submission_batch_signature(claims: Iterable[Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            [
+                {
+                    "obligation_id": str(claim.get("obligation_id") or ""),
+                    "claim_class": str(
+                        claim.get("claim_class") or claim.get("class") or ""
+                    ),
+                    "target": str(claim.get("target") or ""),
+                    "evidence_refs": sorted(
+                        _string_values(
+                            claim.get("evidence_refs")
+                            or claim.get("evidence_ref")
+                        )
+                    ),
+                }
+                for claim in claims
+                if isinstance(claim, Mapping)
+            ],
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _claim_submission_semantic_signature(claims: Iterable[Any]) -> str:
+    """Identify resubmission of the same bound claim semantics.
+
+    Evidence refs and report prose legitimately change while a model repairs a
+    claim. They do not turn an already-terminal obligation into new proof work.
+    R115 repeatedly resubmitted one accepted revision with a growing set of
+    citations, bypassing the exact-batch breaker until sixteen turns had been
+    consumed. Bind the semantic key to the resolved obligation and observed
+    subject instead.
+    """
+
+    rows = []
+    for claim in claims:
+        if not isinstance(claim, Mapping):
+            continue
+        row = {
+            "obligation_id": str(claim.get("obligation_id") or "").strip(),
+            "claim_class": canonical_class_name(
+                claim.get("claim_class") or claim.get("class") or ""
+            ),
+            "claim_kind": str(claim.get("claim_kind") or claim.get("kind") or "")
+            .strip()
+            .lower(),
+            "target": str(claim.get("target") or "").strip().rstrip("/"),
+            "method": str(claim.get("method") or "").strip().upper(),
+            "parameter": str(
+                claim.get("parameter") or claim.get("param") or ""
+            ).strip(),
+        }
+        if any(row.values()):
+            rows.append(row)
+    if not rows:
+        return ""
+    return hashlib.sha256(
+        json.dumps(
+            sorted(
+                rows,
+                key=lambda item: (
+                    item["obligation_id"],
+                    item["claim_class"],
+                    item["claim_kind"],
+                    item["target"],
+                    item["method"],
+                    item["parameter"],
+                ),
+            ),
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _claim_batch_in_terminal_submission_cooldown(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> bool:
+    cooldown_ids = {
+        str(item).strip()
+        for item in state.budget.get("claim_submission_cooldown_obligation_ids")
+        or ()
+        if str(item).strip()
+    }
+    if not cooldown_ids:
+        return False
+    claims = [
+        row
+        for row in turn.get("claim_submissions") or ()
+        if isinstance(row, Mapping)
+    ]
+    if not claims:
+        return False
+    resolved: list[str] = []
+    for claim in claims:
+        reference = str(
+            claim.get("obligation_id")
+            or claim.get("obligation_ref")
+            or ""
+        ).strip()
+        obligation_id = _resolve_obligation_reference(state, reference, claim)
+        if not obligation_id:
+            return False
+        resolved.append(obligation_id)
+    return bool(resolved) and all(item in cooldown_ids for item in resolved)
+
+
 def validate_agent_decision_turn(
     state: HostTargetLoopState,
     turn: dict[str, Any],
@@ -12459,6 +12557,29 @@ def validate_agent_decision_turn(
         "finish",
     }:
         raise ValueError(f"unknown Host Agent decision {decision!r}")
+    if (
+        decision == "submit_claims"
+        and bool(state.budget.get("semantic_duplicate_breaker_tripped"))
+        and state.turn_index
+        < _non_negative_int(
+            state.budget.get("claim_submission_cooldown_until_turn")
+        )
+        and _claim_submission_batch_signature(
+            turn.get("claim_submissions") or ()
+        )
+        == str(state.budget.get("semantic_duplicate_submit_signature") or "")
+    ):
+        raise ValueError("claim_submission_cooldown_active")
+    if (
+        decision == "submit_claims"
+        and bool(state.budget.get("semantic_duplicate_breaker_tripped"))
+        and state.turn_index
+        < _non_negative_int(
+            state.budget.get("claim_submission_cooldown_until_turn")
+        )
+        and _claim_batch_in_terminal_submission_cooldown(state, turn)
+    ):
+        raise ValueError("claim_submission_cooldown_active")
     if decision == "execute_tools" and not list(turn.get("tool_calls") or ()):
         # Providers occasionally label a pure typed-state update as execute_tools.
         # The payload, not the label, determines whether target execution happened.
@@ -12537,13 +12658,30 @@ def validate_agent_decision_turn(
         if not progressed_keys and not no_tool_repair and not bool(
             update.budget.get("claim_repair_active")
         ):
-            raise ValueError("coverage_lane_starvation_ignored")
+            miss_count = (
+                _non_negative_int(update.budget.get("coverage_lane_miss_count")) + 1
+            )
+            if miss_count >= 2:
+                _defer_coverage_lane(
+                    update,
+                    reason="preserve_active_proof_after_two_breadth_misses",
+                )
+            else:
+                update.budget["coverage_lane_miss_count"] = miss_count
+                update.memory.append(
+                    {
+                        "kind": "coverage_breadth_deferred_pending",
+                        "miss_count": miss_count,
+                        "turn_index": update.turn_index,
+                    }
+                )
         if progressed_keys:
             update.budget.pop("coverage_lane_required_candidates", None)
             update.budget.pop("coverage_lane_required_signature", None)
             update.budget.pop("coverage_lane_deferred_candidates", None)
             update.budget.pop("coverage_lane_cooldown_until_turn", None)
             update.budget.pop("coverage_lane_defer_count", None)
+            update.budget.pop("coverage_lane_miss_count", None)
             update.budget["coverage_lane_candidate_ages"] = {
                 str(key): value
                 for key, value in dict(
@@ -13770,6 +13908,8 @@ def validate_agent_decision_turn(
         deduped_claims: list[dict[str, Any]] = []
         contract_deferred_claims: list[dict[str, str]] = []
         claim_binding_deferred_claims: list[dict[str, str]] = []
+        submission_obligation_ids: list[str] = []
+        terminal_resubmission_obligation_ids: list[str] = []
         cooldown_until_turn = _non_negative_int(
             update.budget.get("claim_lane_cooldown_until_turn")
         )
@@ -13859,7 +13999,22 @@ def validate_agent_decision_turn(
                     f"claim_requires_known_obligation:{requested_obligation_id or '<empty>'}"
                 )
             claim["obligation_id"] = obligation_id
+            submission_obligation_ids.append(obligation_id)
             bound_obligation = update.obligations[obligation_id]
+            if not str(
+                claim.get("claim_class") or claim.get("class") or ""
+            ).strip():
+                claim["claim_class"] = str(
+                    bound_obligation.get("claim_class")
+                    or bound_obligation.get("class")
+                    or ""
+                ).strip()
+            if not str(claim.get("claim_kind") or claim.get("kind") or "").strip():
+                claim["claim_kind"] = str(
+                    bound_obligation.get("claim_kind")
+                    or bound_obligation.get("kind")
+                    or ""
+                ).strip()
             exact_revalidation = (
                 exact_requested_obligation
                 and bool(bound_obligation.get("retry_open"))
@@ -14041,6 +14196,7 @@ def validate_agent_decision_turn(
                         "evidence_ref_count": len(terminal_evidence),
                     }
                 )
+                terminal_resubmission_obligation_ids.append(obligation_id)
                 continue
             missing_lane_evidence = _missing_claim_lane_evidence(
                 update,
@@ -14276,30 +14432,14 @@ def validate_agent_decision_turn(
                 ),
             }
         elif not deduped_claims:
-            duplicate_signature = hashlib.sha256(
-                json.dumps(
-                    [
-                        {
-                            "obligation_id": str(claim.get("obligation_id") or ""),
-                            "claim_class": str(
-                                claim.get("claim_class") or claim.get("class") or ""
-                            ),
-                            "target": str(claim.get("target") or ""),
-                            "evidence_refs": sorted(
-                                _string_values(
-                                    claim.get("evidence_refs")
-                                    or claim.get("evidence_ref")
-                                )
-                            ),
-                        }
-                        for claim in claims
-                    ],
-                    ensure_ascii=False,
-                    sort_keys=True,
-                ).encode("utf-8")
-            ).hexdigest()
+            duplicate_signature = _claim_submission_batch_signature(raw_claims)
+            semantic_signature = _claim_submission_semantic_signature(claims)
             prior_signature = str(
                 update.budget.get("semantic_duplicate_submit_signature") or ""
+            )
+            prior_semantic_signature = str(
+                update.budget.get("semantic_duplicate_submit_semantic_signature")
+                or ""
             )
             duplicate_count = (
                 _non_negative_int(
@@ -14307,10 +14447,41 @@ def validate_agent_decision_turn(
                 )
                 + 1
                 if prior_signature == duplicate_signature
+                or (
+                    semantic_signature
+                    and prior_semantic_signature == semantic_signature
+                )
                 else 1
             )
             update.budget["semantic_duplicate_submit_signature"] = duplicate_signature
+            update.budget["semantic_duplicate_submit_semantic_signature"] = (
+                semantic_signature
+            )
             update.budget["semantic_duplicate_submit_count"] = duplicate_count
+            if terminal_resubmission_obligation_ids:
+                update.transcript.append(
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {
+                                "kind": "terminal_claim_resubmission_ignored",
+                                "obligation_ids": list(
+                                    dict.fromkeys(
+                                        terminal_resubmission_obligation_ids
+                                    )
+                                ),
+                                "instruction": (
+                                    "These obligations are already terminal. "
+                                    "Changing evidence refs, aliases, or report prose "
+                                    "does not reopen them. Continue a distinct live "
+                                    "proof frontier with target tools."
+                                ),
+                            },
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        ),
+                    }
+                )
             update.memory.append(
                 {
                     "kind": "submit_claims_all_semantic_duplicates",
@@ -14325,6 +14496,15 @@ def validate_agent_decision_turn(
                 # budget resubmitting the same terminal surface.
                 update.budget["semantic_duplicate_breaker_tripped"] = True
                 update.budget["semantic_duplicate_breaker_turn"] = update.turn_index
+                update.budget["claim_submission_cooldown_until_turn"] = (
+                    update.turn_index + 8
+                )
+                update.budget["claim_submission_cooldown_obligation_ids"] = list(
+                    dict.fromkeys(
+                        terminal_resubmission_obligation_ids
+                        or submission_obligation_ids
+                    )
+                )
                 update.budget["claim_repair_active"] = False
                 update.budget["claim_repair_obligation_ids"] = []
                 update.budget["claim_repair_deferred_obligation_ids"] = []
@@ -14335,6 +14515,40 @@ def validate_agent_decision_turn(
                         "turn_index": update.turn_index,
                     }
                 )
+                unresolved_mechanisms: list[dict[str, Any]] = []
+                try:
+                    for row in coverage_resolution_reading(update).get(
+                        "unresolved"
+                    ) or ():
+                        if not isinstance(row, Mapping):
+                            continue
+                        unit = row.get("unit") if isinstance(row.get("unit"), Mapping) else {}
+                        claim_class = canonical_class_name(row.get("class"))
+                        endpoint = _canonical_endpoint(unit.get("endpoint"))
+                        if not claim_class or not endpoint:
+                            continue
+                        contract = proof_lane_contract(
+                            claim_class,
+                            effect_kind=str(row.get("effect_kind") or ""),
+                        )
+                        unresolved_mechanisms.append(
+                            {
+                                "class": claim_class,
+                                "effect_kind": str(row.get("effect_kind") or "custom"),
+                                "endpoint": endpoint,
+                                "method": str(unit.get("method") or "GET").strip().upper(),
+                                "name": str(unit.get("name") or "").strip(),
+                                "evidence_shape": _bounded_text(
+                                    str(row.get("evidence_shape") or ""),
+                                    limit=320,
+                                ),
+                                "tools": list(
+                                    _string_values(contract.get("candidate_tools"))
+                                )[:6],
+                            }
+                        )
+                except (TypeError, ValueError):
+                    unresolved_mechanisms = []
                 update.transcript.append(
                     {
                         "role": "user",
@@ -14344,9 +14558,13 @@ def validate_agent_decision_turn(
                                 "instruction": (
                                     "The same claim batch has resolved to terminal "
                                     "semantic duplicates twice. Do not resubmit it. "
-                                    "Continue a distinct proof frontier, record state, "
-                                    "or finish only if the canonical frontier permits."
+                                    "Switch to execute_tools on a distinct live "
+                                    "mechanism below; do not open another claim-repair "
+                                    "phrase of the same terminal obligation. Record "
+                                    "state or finish only when the canonical frontier "
+                                    "permits it."
                                 ),
+                                "unresolved_mechanisms": unresolved_mechanisms[:6],
                             },
                             ensure_ascii=False,
                             sort_keys=True,
