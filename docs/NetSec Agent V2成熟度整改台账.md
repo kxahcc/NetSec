@@ -1075,3 +1075,78 @@ append-only 历史、typed workboard，以及 breadth 的硬终态升级；没�
 
 因此当前状态是：**七项 R117 通用合同已实现并完成定向验收；能力门仍为 NO-GO，下一轮真实
 run 仍需单独授权。**
+
+## R118 clean acceptance（2026-11-18）
+
+Engagement：`eng_r118_dvwa_20261118`；Host run：
+`host_asset_url_bafd3a744caf88caff06_handoff_ba7f95126f5b313d`。运行代码为最终 release
+commit `ed769e329488137a7d531b9b14e0d11534701ab4`，service 与 Host state 的 build identity
+一致且 `dirty=false`。Host 自然 `succeeded / finished`，Report Writer 完成，终态无 active
+task/lease、无 ready task；DVWA upload 目录最终为空。
+
+| 指标 | R117 | R118 | 判定 |
+| --- | ---: | ---: | --- |
+| Score | 0.7245 | **0.7941** | 改善，仍 FAIL |
+| Confirmed / classes | 14 / 7 | 12 / 6 | 回退 |
+| Core recall | 83.33% | 66.67% | 回退 |
+| Extended recall | 33.33% | 33.33% | 持平 |
+| Evidence binding | 100% | 100% | PASS |
+| Duplicate confirmed | 0 | 0 | PASS |
+| Cache | 83.54% | **90.52%** | PASS |
+| Transcript compaction | 2 | **0** | PASS |
+| Prompt median | 60,258 | 109,830 | 回退 |
+| Host turns / calls | 106 / 124 | **97 / 106** | 改善但仍超标 |
+| Contract repair | 12 | 13 | 未改善 |
+| Invalid arguments | 6 | 9 | 回退 |
+| Duplicate tool ratio | 13.6% | **8.9%** | PASS |
+| RSS growth | 0 | 10.8 MB | PASS |
+
+R118 accepted findings 覆盖 command injection、SQLi、blind SQLi、reflected XSS、file upload、
+weak session，以及 config/hackable 目录与配置源码泄露。相较 R117 新确认了 weak session、
+config directory/source exposure 和 username enumeration；H03 未判读 input、H04 未访问
+endpoint、D03 未测试 hypothesis 均降为 0，Skill attribution 也达到目标。
+
+外部 oracle 仍缺失 File Inclusion、setup exposure、stored XSS、CSRF password change、brute
+force 和 source-viewer traversal。最终 14 条 blocking debt：mechanism 8、proof 6，主要围绕
+xss_s stored/client execution、CSRF 和 upload state-change 的重复语义，以及 FI/setup/
+config backup/hackable flags 的 proof 未闭合。
+
+### 两处关键“看到了但没有变成 finding”
+
+1. File Inclusion：typed differential 已包含 `page=/etc/passwd` readback，核心原语实际存在。
+   但模型把 claim 扩写成 “Unauthenticated-equivalent”、未执行的 remote scheme 和 config
+   readback 证明，并写了与证据不一致的相对 traversal 结果。Judge 因这些未证明外延拒绝；
+   narrow revision 又继续要求 scheme/config 证据，而没有退到一个只声明绝对路径 readback 的
+   最小可证命题。
+2. Setup exposure：Stage 1 已明确观察到 `/setup.php` 无需认证返回 200，Host 也获得匿名与
+   认证响应；但 typed `http_response` fact 只保存 target/status/evidence ref，没有保存
+   `auth_mode=anonymous`、Cookie 是否存在和请求 header/context。Judge 无法区分两次响应的
+   认证边界，因此把该 exposure 以 `not_attempted` 保留为 proof debt。
+
+这两个掉点说明最后一段仍是系统主瓶颈：模型会写超出证据的 prose，平台又没有足够 typed request
+provenance 来支持最小真命题；Judge 拒绝是正确行为，问题在上游 claim/proof 合同。
+
+### R118 新暴露的通用问题
+
+- Prompt median 因 append-only 320K runway 升到 109.8K；cache 虽提升到 90.5%，但上下文工作集
+  过大。下一步需要稳定的 typed-fact 增量视图或固定摘要块，不能重新回到反复改写 transcript。
+- Knowledge 检索没有进入最终 claim attribution（E03=0），而 Skill attribution 已正常。
+- 13 次 contract repair 集中在 applicability 字段名/空 name、空 claim、hypothesis 缺字段、
+  非 JSON 输出和过长 claim 截断；已有修复有效，但基础 schema 学习成本仍偏高。
+- 9 次 invalid arguments、工具失败后修复率 26.3% 仍偏高。
+- `xss_s` 同时产生 client_execution、xss、xss_stored 多个 mechanism debt，说明 applicability
+  与 canonical mechanism 的语义归并仍不足；not reviewed 并不等于一定要多次重复同一 sink。
+- H07 unresolved=11；虽然 H03/H04 已清零，但模型保留的风险相关 mechanism 没能在 settlement
+  前全部获得 verdict 或证据化 narrowing。
+
+验收工件：
+
+- `docs/r118-acceptance-scorecard.json`
+- `docs/r118-acceptance-scorecard.md`
+- `docs/r118-dvwa-oracle.json`
+- `docs/r118-host-contract-trace.json.gz`
+
+当前结论仍为 **NO-GO**。R118 证明运行、缓存、去重和部分覆盖修复有效，但还不能稳定把已有强证据
+转化为最小、可证、可接受的 finding，也没有达到目标 recall/finding 数或上下文效率。下一轮 run
+之前应先修复上述 claim narrowing、typed auth provenance、mechanism dedupe、knowledge
+attribution 和 prompt work-set 五类根因。

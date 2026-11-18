@@ -222,3 +222,10 @@ replay 仍为 `invariants_pass=true`。
 这不等于能力 GO：历史3条 mutation debt 仍需要真实恢复证据，6次 invalid arguments、12次
 contract repair、duplicate ratio 和业务覆盖率的改善仍未被新 run 验证。下一次 run 应按新的
 acceptance ratchet 检查，而不是回退到 `b911defaf` 的历史结果。
+
+R118 已按 clean package `ed769e329` 完成一次完整验收。正面结果：Host/Report Writer 自然
+终态、0 active lease、0 duplicate finding、evidence binding 100%、cache 90.52%、0
+transcript compaction、duplicate tool ratio 8.9%，H03/H04/D03 均清零。能力门仍为
+**NO-GO**：12 findings、core recall 66.67%，FI 与 setup exposure 虽已有强证据但被过宽
+claim / 缺失 auth provenance 阻断；prompt median 109.8K。下一轮前必须先处理 R118 台账
+列出的五类根因。
