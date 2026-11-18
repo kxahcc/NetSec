@@ -50,7 +50,11 @@ from .judgement_ledger import (
     canonicalize_judgement_item,
 )
 from .runner_helpers import _prompt_prefix_diagnostics, prompt_segment_names
-from .runtime_status import process_memory_snapshot, release_process_memory
+from .runtime_status import (
+    build_runtime_metadata,
+    process_memory_snapshot,
+    release_process_memory,
+)
 from .shape_vocabulary import (
     CUSTOM_SHAPE_PLACEHOLDER,
     EVIDENCE_SHAPE_NAMES,
@@ -687,6 +691,28 @@ def run_host_target_session(
     state = HostTargetLoopState.model_validate(
         state_payload.get("state") if isinstance(state_payload, Mapping) else {}
     )
+    state.budget["runtime_build"] = build_runtime_metadata()
+    model_metadata_keys = (
+        "provider",
+        "backend",
+        "resolved_backend",
+        "model",
+        "base_url",
+        "route",
+        "fallback_count",
+    )
+    state.budget["runtime_model"] = {
+        "primary": {
+            key: provider_meta.get(key)
+            for key in model_metadata_keys
+            if provider_meta.get(key) not in (None, "")
+        },
+        "judge": {
+            key: (judge_provider_meta or provider_meta).get(key)
+            for key in model_metadata_keys
+            if (judge_provider_meta or provider_meta).get(key) not in (None, "")
+        },
+    }
     # This entrypoint is invoked only after an explicit Host-run start/claim.
     # A failed target loop must be reopened here; relying on task metadata for
     # the rearm marker raced the task update and made prepare-resume a no-op.

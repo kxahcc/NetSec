@@ -31,7 +31,11 @@ from .context_planner import _required_tool_ids
 from .model_config import (
     model_provider_capability,
 )
-from .runtime_status import control_plane_contract, database_runtime_status
+from .runtime_status import (
+    build_runtime_metadata,
+    control_plane_contract,
+    database_runtime_status,
+)
 from .tool_capabilities import (
     build_agent_tool_catalog,
     build_platform_tool_inventory,
@@ -352,6 +356,7 @@ def register_system_routes(
             "api": {
                 "schema_version": "netsec.control_plane_health/2",
                 **control_plane_contract().model_dump(mode="json"),
+                "build": build_runtime_metadata(),
                 "status": "ok",
                 "host": active_settings.host,
                 "port": active_settings.port,

@@ -369,6 +369,9 @@ def test_control_plane_health_requires_v2_contract_capabilities() -> None:
     assert payload["contract_version"] == "netsec.control_plane/2"
     assert {"missions", "conversations", "agent_runtime", "action_requests"}.issubset(set(payload["capabilities"]))
     assert payload["port"] == 8000
+    assert payload["build"]["schema_version"] == "netsec.control_plane_build/1"
+    assert isinstance(payload["build"]["dirty"], bool)
+    assert payload["build"]["started_at"]
     assert missions.status_code == 200
 
 

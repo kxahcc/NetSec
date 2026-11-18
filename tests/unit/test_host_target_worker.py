@@ -1903,6 +1903,11 @@ def test_worker_runs_tool_claim_judge_finish_through_one_target_session(
     )
     assert result.state.obligations["obligation:hyp-1"]["status"] == "accepted"
     assert result.state.evidence_refs == ["ev-1"]
+    assert result.state.budget["runtime_build"]["schema_version"] == (
+        "netsec.control_plane_build/1"
+    )
+    assert result.state.budget["runtime_build"]["commit"]
+    assert "runtime_model" in result.state.budget
     assert provider.kwargs_history[0]["tools"]
     assert provider.kwargs_history[0]["tool_choice"] == "required"
     assert "response_format" not in provider.kwargs_history[0]

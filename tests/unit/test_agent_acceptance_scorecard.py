@@ -99,6 +99,140 @@ def test_scorecard_waits_for_report_writer_before_sampling(monkeypatch) -> None:
     assert result["active_report_writer_tasks"] == []
 
 
+def test_provenance_binds_build_and_host_model_identity() -> None:
+    provenance = scorecard._acceptance_provenance(
+        {
+            "schema_version": "netsec.control_plane_health/2",
+            "build": {
+                "schema_version": "netsec.control_plane_build/1",
+                "commit": "a" * 40,
+                "checkout_head": "a" * 40,
+                "build_revision": "aaaaaaaaaaaa",
+                "started_at": "2026-11-18T00:00:00+00:00",
+                "dirty": False,
+                "dirty_file_count": 0,
+                "source": "environment",
+            },
+        },
+        {
+            "model_provider": {
+                "provider": "deepseek_official",
+                "backend": "litellm",
+                "model": "deepseek-flash",
+            },
+            "role_profiles": [
+                {
+                    "role": "host_pentest",
+                    "provider": "deepseek_official",
+                    "backend": "litellm",
+                    "model": "deepseek-flash",
+                    "context_window_tokens": 1_000_000,
+                    "max_context_tokens": 900_000,
+                }
+            ],
+        },
+    )
+
+    assert provenance["build"]["commit"] == "a" * 40
+    assert provenance["build"]["dirty"] is False
+    assert provenance["model"]["provider"] == "deepseek_official"
+    assert provenance["model"]["model"] == "deepseek-flash"
+    assert provenance["model"]["host_role"]["max_context_tokens"] == 900_000
+
+
+def test_provenance_prefers_the_run_time_build_over_a_restarted_service() -> None:
+    provenance = scorecard._acceptance_provenance(
+        {
+            "build_revision": "current",
+            "build": {
+                "commit": "b" * 40,
+                "checkout_head": "b" * 40,
+                "dirty": False,
+                "source": "environment",
+            },
+        },
+        {
+            "model_provider": {"provider": "deepseek_official", "model": "deepseek-flash"},
+            "role_profiles": [],
+        },
+        {
+            "state": {
+                "budget": {
+                    "runtime_build": {
+                        "commit": "a" * 40,
+                        "checkout_head": "a" * 40,
+                        "dirty": False,
+                        "source": "environment",
+                    },
+                    "runtime_model": {
+                        "primary": {
+                            "provider": "deepseek_official",
+                            "backend": "litellm",
+                            "model": "deepseek-flash",
+                        }
+                    },
+                }
+            }
+        },
+    )
+
+    assert provenance["build"]["commit"] == "a" * 40
+    assert provenance["control_plane_build"]["commit"] == "b" * 40
+    assert provenance["run_bound_to_host_state"] is True
+    assert provenance["run_build_matches_control_plane"] is False
+
+
+def test_scorecard_blocks_a_dirty_or_unbound_build() -> None:
+    state = scorecard.HostTargetLoopState(
+        engagement_id="eng-scorecard-provenance",
+        host_run_id="host-scorecard-provenance",
+        target="http://target.test/",
+        scope_snapshot_id="scope-1",
+        terminal_status="finished",
+    )
+    report = {
+        "is_partial": False,
+        "is_source_current": True,
+        "sections": [],
+        "metrics": {"workspace_completion_ready": True},
+    }
+    provenance = {
+        "build": {"commit": "a" * 40, "dirty": True},
+        "model": {"provider": "deepseek_official", "model": "deepseek-flash"},
+    }
+
+    result = scorecard.evaluate_scorecard(
+        report,
+        host_runs=[{"run_id": "host-scorecard-provenance", "status": "succeeded"}],
+        host_state=state.model_dump(mode="json"),
+        events=[],
+        runtime={},
+        provenance=provenance,
+    )
+
+    rule = next(row for row in result["checks"] if row["id"] == "A04")
+    assert rule["status"] == "FAIL"
+    assert rule["blocking"] is True
+    assert result["facts"]["provenance"] == provenance
+
+    clean = scorecard.evaluate_scorecard(
+        report,
+        host_runs=[{"run_id": "host-scorecard-provenance", "status": "succeeded"}],
+        host_state=state.model_dump(mode="json"),
+        events=[],
+        runtime={},
+        provenance={
+            "build": {"commit": "a" * 40, "dirty": False},
+            "model": {
+                "provider": "deepseek_official",
+                "model": "deepseek-flash",
+            },
+        },
+    )
+    clean_rule = next(row for row in clean["checks"] if row["id"] == "A04")
+    assert clean_rule["status"] == "PASS"
+
+
 def test_report_pending_and_blocked_are_lifecycle_failures() -> None:
     state = scorecard.HostTargetLoopState(
         engagement_id="eng-scorecard-report",

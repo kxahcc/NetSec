@@ -116,6 +116,7 @@ def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
     assert "netsec.v2.sbom/1" in verifier
     assert "CycloneDX" in verifier
     assert "--strict-clean" in verifier
+    assert "package cannot be treated as an exact source snapshot" in verifier
     assert "required_paths" in verifier
     assert "bash -n" in verifier
     assert "bootstrap-v2-control-plane.sh" in verifier
@@ -132,6 +133,25 @@ def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:
     assert "systemctl --user enable" not in verifier
     assert "python -m netsec_control_plane" not in verifier
     assert "agent-runtime/worker-pool:tick" not in verifier
+
+
+def test_kali_launch_path_refuses_stale_or_dirty_code() -> None:
+    launcher = (
+        REPO_ROOT / "deploy" / "scripts" / "kali" / "start-control-plane.sh"
+    ).read_text(encoding="utf-8")
+    bootstrap = (
+        REPO_ROOT / "deploy" / "scripts" / "kali" / "bootstrap-v2-control-plane.sh"
+    ).read_text(encoding="utf-8")
+    ensure = (REPO_ROOT / "scripts" / "ensure_control_plane.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert "git status --porcelain --untracked-files=normal" in launcher
+    assert 'export NETSEC_BUILD_COMMIT="$(git rev-parse HEAD)"' in launcher
+    assert 'export NETSEC_BUILD_DIRTY="false"' in launcher
+    assert "bash deploy/scripts/kali/start-control-plane.sh" in bootstrap
+    assert "refusing stale/dirty control plane" in ensure
+    assert "/health" in ensure
 
 
 def test_kali_bootstrap_runs_package_verifier_when_manifest_exists() -> None:

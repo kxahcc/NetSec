@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import ctypes
 import gc
+import hashlib
+import json
 import os
+import subprocess
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,6 +34,106 @@ CONTROL_PLANE_CAPABILITIES = (
     "websocket_events",
     "sse_events",
 )
+_PROCESS_STARTED_AT = datetime.now(timezone.utc).isoformat()
+
+
+def _git_output(root: Path, *args: str) -> str:
+    try:
+        completed = subprocess.run(
+            ("git", "-C", str(root), *args),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return completed.stdout.strip() if completed.returncode == 0 else ""
+
+
+@lru_cache(maxsize=8)
+def build_runtime_metadata(root_path: str | None = None) -> dict[str, Any]:
+    """Return immutable-enough process/build provenance for acceptance audits."""
+
+    root = (
+        Path(root_path).resolve()
+        if root_path
+        else Path(__file__).resolve().parents[3]
+    )
+    manifest: dict[str, Any] = {}
+    manifest_path = root / "NETSEC_PACKAGE_MANIFEST.json"
+    if manifest_path.is_file():
+        try:
+            parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = parsed if isinstance(parsed, dict) else {}
+        except (OSError, ValueError):
+            manifest = {}
+    manifest_source = (
+        manifest.get("source") if isinstance(manifest.get("source"), dict) else {}
+    )
+    git_head = _git_output(root, "rev-parse", "HEAD")
+    status_lines = tuple(
+        line
+        for line in _git_output(
+            root,
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=normal",
+        ).splitlines()
+        if line.strip()
+    )
+    manifest_commit = str(manifest_source.get("commit") or "").strip()
+    commit = str(
+        os.getenv("NETSEC_BUILD_COMMIT") or git_head or manifest_commit
+    ).strip()
+    checkout_head = str(
+        os.getenv("NETSEC_CHECKOUT_HEAD") or git_head or manifest_commit
+    ).strip()
+    dirty_env = os.getenv("NETSEC_BUILD_DIRTY")
+    if dirty_env is not None:
+        dirty = dirty_env.strip().lower() in {"1", "true", "yes", "dirty"}
+    elif git_head:
+        dirty = bool(status_lines)
+    else:
+        dirty = bool(manifest_source.get("dirty"))
+    source = "environment" if os.getenv("NETSEC_BUILD_COMMIT") else (
+        "git" if git_head else "package_manifest" if manifest_commit else "unknown"
+    )
+    status_fingerprint = hashlib.sha256(
+        "\n".join(status_lines).encode("utf-8")
+    ).hexdigest()
+    raw_dirty_count = os.getenv("NETSEC_BUILD_DIRTY_FILE_COUNT")
+    try:
+        dirty_file_count = int(raw_dirty_count) if raw_dirty_count else len(status_lines)
+    except ValueError:
+        dirty_file_count = len(status_lines)
+    try:
+        package_sha256 = (
+            hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+            if manifest_path.is_file()
+            else ""
+        )
+    except OSError:
+        package_sha256 = ""
+    return {
+        "schema_version": "netsec.control_plane_build/1",
+        "commit": commit,
+        "checkout_head": checkout_head,
+        "build_revision": (
+            str(os.getenv("NETSEC_BUILD_REVISION") or "").strip()
+            or (commit[:12] if commit else "development")
+        ),
+        "started_at": (
+            str(os.getenv("NETSEC_BUILD_TIME") or "").strip()
+            or _PROCESS_STARTED_AT
+        ),
+        "dirty": dirty,
+        "dirty_file_count": max(0, dirty_file_count) if dirty else 0,
+        "worktree_status_sha256": status_fingerprint,
+        "package_sha256": package_sha256,
+        "package_name": str(manifest.get("package_name") or ""),
+        "source": source,
+    }
 
 
 def process_memory_snapshot() -> dict[str, int | bool | str]:
@@ -140,11 +246,13 @@ class DatabaseRuntimeStatus(BaseModel):
 
 
 def control_plane_contract() -> ControlPlaneContract:
+    metadata = build_runtime_metadata()
     return ControlPlaneContract(
         build_revision=(
             os.getenv("NETSEC_BUILD_REVISION")
             or os.getenv("GIT_COMMIT")
             or os.getenv("SOURCE_VERSION")
+            or str(metadata.get("build_revision") or "")
             or "development"
         ).strip()
         or "development"

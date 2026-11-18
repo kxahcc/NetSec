@@ -4,9 +4,20 @@ set -euo pipefail
 ROOT="${NETSEC_ROOT:-/home/kali/netsec}"
 URL="http://127.0.0.1:8000/system/status"
 LOG="${NETSEC_CONTROL_PLANE_LOG:-/tmp/netsec-control-plane.log}"
-PYTHON="$ROOT/.venv/bin/python"
 
 if curl -fsS --max-time 3 "$URL" >/dev/null 2>&1; then
+    EXPECTED_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
+    EXPECTED_DIRTY="$(test -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal 2>/dev/null)" && echo true || echo false)"
+    BUILD="$(
+        curl -fsS --max-time 3 http://127.0.0.1:8000/health \
+            | "$ROOT/.venv/bin/python" -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d.get("build") or {}))'
+    )"
+    ACTUAL_COMMIT="$(printf '%s' "$BUILD" | "$ROOT/.venv/bin/python" -c 'import json,sys; print(json.load(sys.stdin).get("commit", ""))')"
+    ACTUAL_DIRTY="$(printf '%s' "$BUILD" | "$ROOT/.venv/bin/python" -c 'import json,sys; print(str(bool(json.load(sys.stdin).get("dirty"))).lower())')"
+    if [ -n "$EXPECTED_COMMIT" ] && { [ "$ACTUAL_COMMIT" != "$EXPECTED_COMMIT" ] || [ "$EXPECTED_DIRTY" = "true" ] || [ "$ACTUAL_DIRTY" = "true" ]; }; then
+        echo "refusing stale/dirty control plane: expected=${EXPECTED_COMMIT:-unknown} dirty=$EXPECTED_DIRTY actual=${ACTUAL_COMMIT:-unknown} dirty=$ACTUAL_DIRTY" >&2
+        exit 3
+    fi
     exit 0
 fi
 
@@ -15,12 +26,7 @@ if pgrep -f '[.]venv/bin/python -m netsec_control_plane' >/dev/null 2>&1; then
 fi
 
 cd "$ROOT"
-nohup "$PYTHON" -m netsec_control_plane \
-    --host 127.0.0.1 \
-    --port 8000 \
-    --interaction-callback-host 0.0.0.0 \
-    --interaction-callback-public-url http://10.134.86.80:19090 \
-    --interaction-callback-ldap-port 1389 \
+nohup bash deploy/scripts/kali/start-control-plane.sh \
     >>"$LOG" 2>&1 </dev/null &
 
 for _attempt in $(seq 1 30); do

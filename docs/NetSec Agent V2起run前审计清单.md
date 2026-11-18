@@ -1,6 +1,6 @@
 # NetSec Agent V2 起 run 前审计清单
 
-更新时间：2026-11-17
+更新时间：2026-11-18
 分支：`phase-r/v2`
 
 这份清单只回答一个问题：是否已经具备启动下一次真实 clean run 的理论条件。
@@ -17,6 +17,9 @@
 - [x] finding 必须与 verdict、PoC、report fields 一致且去重。
 - [x] blocked/not_attempted 不再显示为覆盖完成。
 - [x] R110 golden trace 回放 0 不变量违规。
+- [x] `/health` 暴露完整 commit、checkout head、启动时间、dirty 状态、dirty 文件数和 worktree/package 摘要；不再允许 `development` + 空 commit 的验收。
+- [x] Host state 在运行时冻结 `runtime_build` 与 primary/judge `runtime_model`；scorecard A04 要求 run-time build 存在、干净且与当前服务一致。
+- [x] scorecard schema `/2` 把代码与模型身份写入正式 provenance；历史 `/1` 文件只作为旧记录保留。
 
 ## B. Coverage 与 settlement
 
@@ -98,6 +101,8 @@
 - [x] 安全语义、scope、proof/evidence contract 留在领域层。
 - [x] 不再存在第二套生产执行入口。
 - [x] `services/` 与 `scripts/` 均禁止导入已退役 workspace/runtime 模块；遗留的不可运行等价性脚本已删除。
+- [x] Kali 启动脚本只接受 clean checkout，使用完整 HEAD 作为 build identity；untracked/tracked 修改都会阻止启动。
+- [x] `ensure_control_plane.sh` 不再把陈旧进程当成健康服务：运行 build 与当前 HEAD 不一致时拒绝通过。
 
 ## I. 报告与验收
 

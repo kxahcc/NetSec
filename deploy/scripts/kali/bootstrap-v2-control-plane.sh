@@ -85,7 +85,7 @@ NetSec Agent V2 control plane is ready.
 Start it with:
   export PATH="$HOME/.local/bin:$HOME/go/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
   source .venv/bin/activate
-  python -m netsec_control_plane --host ${HOST} --port ${PORT}
+  bash deploy/scripts/kali/start-control-plane.sh
 
 For restart-recovery validation:
   The default Web-managed SQLite store is runtime/state/netsec-control-plane.sqlite3.

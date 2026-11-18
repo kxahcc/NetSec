@@ -922,3 +922,28 @@ skill/knowledge attribution 仍未达到成熟目标。
 独立 revision 是否到达 Judge、stored-XSS 是否在 rollback 前完成 browser effect probe、
 Skill/Knowledge 是否有真实 source attribution、R116 的 4 条历史真实缺口是否消失，以及
 turns/calls/cache/finding count 是否不回退。
+
+### 可复现性与验收身份收口（2026-11-18）
+
+总审计发现，代码测试通过并不等于可以审计一次真实 run：Kali 当时由手工
+`python -m netsec_control_plane` 启动，`/health` 的 commit/checkout 为空，运行工作树还有
+大量未提交文件。R116 scorecard 也只记录 engagement/report，没有绑定产生该结果的代码与
+模型配置。因此新增以下 P0 合同：
+
+- 新增 `netsec.control_plane_build/1`。`/health` 现在返回完整 commit、checkout head、
+  process start time、dirty 状态、dirty 文件数、worktree/pending-status 摘要、package
+  manifest 摘要和 build source；可通过环境变量冻结，也可从 `NETSEC_PACKAGE_MANIFEST.json`
+  恢复包身份。
+- Host state 在每次 run/resume 时写入 `budget.runtime_build`，并冻结 primary/judge
+  `runtime_model`。Host transition event 同时携带两份 provenance。
+- acceptance scorecard 升级到 `netsec.agent_acceptance_scorecard/2`；新增阻断项 A04：
+  run-time build 必须存在且干净、provider/model 必须存在、run build 与当前 control-plane
+  build 必须一致。历史 R116 scorecard 保持 `/1`，不会被事后改写。
+- `start-control-plane.sh` 只接受干净 HEAD，并用完整 SHA 启动；bootstrap 不再提示手工绕过
+  启动脚本。`ensure_control_plane.sh` 若发现运行进程 commit 与当前 HEAD 不同，会拒绝把该
+  服务报告为可用。
+- package verifier 在 `--strict-clean` 下把 dirty source manifest 作为错误，而不是 warning。
+
+本轮定向验证：runtime status、scorecard、deploy assets、worker build capture 和 adapter
+事件投影聚合 `81 passed`；前端 typecheck 通过。下一步必须先提交、推送/制作 clean package，
+再从该 exact commit 重启 Kali；在此之前即使 unit 全绿也不能启动 acceptance run。

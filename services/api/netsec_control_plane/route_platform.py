@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -50,7 +49,11 @@ from .probe_spec_registry import (
     probe_spec_execution_mode,
 )
 from .probe_specs import CLASS_PROBE_SPECS
-from .runtime_status import control_plane_contract, process_memory_snapshot
+from .runtime_status import (
+    build_runtime_metadata,
+    control_plane_contract,
+    process_memory_snapshot,
+)
 from .tool_capabilities import (
     AgentToolCapabilityCatalog,
     AgentToolCatalogRequest,
@@ -225,11 +228,7 @@ def register_platform_routes(
             # difference is invisible -- an acceptance run was once recorded
             # against a process that predated every fix by hours.  Any run
             # report must assert this matches the intended HEAD.
-            "build": {
-                "commit": os.environ.get("NETSEC_BUILD_COMMIT", ""),
-                "started_at": os.environ.get("NETSEC_BUILD_TIME", ""),
-                "checkout_head": os.environ.get("NETSEC_CHECKOUT_HEAD", ""),
-            },
+            "build": build_runtime_metadata(),
             "host": active_settings.host,
             "port": active_settings.port,
             "auth_enabled": active_settings.auth_enabled,

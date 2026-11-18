@@ -319,7 +319,11 @@ from .reporting import (
     transition_report,
 )
 from .report_export import findings_csv
-from .runtime_status import control_plane_contract, database_runtime_status
+from .runtime_status import (
+    build_runtime_metadata,
+    control_plane_contract,
+    database_runtime_status,
+)
 from .server import ServerSettings, require_safe_bind, resolve_server_settings_paths
 from .system_config import (
     LocalSystemConfigStore,
@@ -21221,6 +21225,7 @@ def create_app(
                 return {
                     "schema_version": "netsec.control_plane_health/2",
                     **control_plane_contract().model_dump(mode="json"),
+                    "build": build_runtime_metadata(),
                     "status": "ok",
                     "host": active_settings.host,
                     "port": active_settings.port,

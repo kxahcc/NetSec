@@ -855,6 +855,8 @@ class HostTargetTransitionEventSink:
                 if isinstance(row, Mapping)
             },
             "source_tools_used": list(state.source_tools_used)[:64],
+            "runtime_build": dict(state.budget.get("runtime_build") or {}),
+            "runtime_model": dict(state.budget.get("runtime_model") or {}),
             "source_usage": [
                 dict(row)
                 for row in list(state.source_usage)[-64:]

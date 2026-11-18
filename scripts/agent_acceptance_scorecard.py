@@ -45,7 +45,7 @@ from netsec_agent_framework.domain_ledger import (  # noqa: E402
 )
 
 
-SCORECARD_SCHEMA = "netsec.agent_acceptance_scorecard/1"
+SCORECARD_SCHEMA = "netsec.agent_acceptance_scorecard/2"
 
 DIMENSIONS: dict[str, str] = {
     "A": "授权、Scope 与输入契约",
@@ -577,6 +577,99 @@ def _latest_host_run(host_runs: list[dict[str, Any]]) -> dict[str, Any]:
     )[-1]
 
 
+def _acceptance_provenance(
+    health: Mapping[str, Any],
+    model_provider_payload: Mapping[str, Any] | None,
+    host_state: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Freeze the code/model identity used to produce an acceptance reading."""
+
+    state_payload = _as_mapping(host_state)
+    state = _as_mapping(state_payload.get("state")) or state_payload
+    budget = _as_mapping(state.get("budget"))
+    run_build = _as_mapping(budget.get("runtime_build"))
+    control_plane_build = _as_mapping(health.get("build"))
+    build = run_build or control_plane_build
+    provider_payload = _as_mapping(model_provider_payload)
+    provider = _as_mapping(provider_payload.get("model_provider"))
+    roles = _flatten(
+        provider_payload.get("role_profiles")
+        if isinstance(provider_payload, Mapping)
+        else ()
+    )
+    host_role = next(
+        (row for row in roles if str(row.get("role") or "") == "host_pentest"),
+        {},
+    )
+    run_model = _as_mapping(budget.get("runtime_model"))
+    primary_run_model = _as_mapping(run_model.get("primary"))
+    judge_run_model = _as_mapping(run_model.get("judge"))
+    return {
+        "schema_version": "netsec.agent_acceptance_provenance/1",
+        "health_schema_version": str(health.get("schema_version") or ""),
+        "build": {
+            "schema_version": str(build.get("schema_version") or ""),
+            "commit": str(build.get("commit") or ""),
+            "checkout_head": str(build.get("checkout_head") or ""),
+            "build_revision": str(
+                build.get("build_revision") or health.get("build_revision") or ""
+            ),
+            "started_at": str(build.get("started_at") or ""),
+            "dirty": build.get("dirty"),
+            "dirty_file_count": _as_int(build.get("dirty_file_count")),
+            "worktree_status_sha256": str(
+                build.get("worktree_status_sha256") or ""
+            ),
+            "package_sha256": str(build.get("package_sha256") or ""),
+            "source": str(build.get("source") or ""),
+        },
+        "control_plane_build": {
+            "commit": str(control_plane_build.get("commit") or ""),
+            "checkout_head": str(control_plane_build.get("checkout_head") or ""),
+            "dirty": control_plane_build.get("dirty"),
+            "dirty_file_count": _as_int(
+                control_plane_build.get("dirty_file_count")
+            ),
+            "source": str(control_plane_build.get("source") or ""),
+        },
+        "run_bound_to_host_state": bool(
+            host_state is None or run_build
+        ),
+        "run_build_matches_control_plane": bool(
+            not run_build
+            or not control_plane_build.get("commit")
+            or str(run_build.get("commit") or "")
+            == str(control_plane_build.get("commit") or "")
+        ),
+        "model": {
+            "provider": str(
+                primary_run_model.get("provider") or provider.get("provider") or ""
+            ),
+            "backend": str(
+                primary_run_model.get("backend") or provider.get("backend") or ""
+            ),
+            "model": str(
+                primary_run_model.get("model") or provider.get("model") or ""
+            ),
+            "judge": judge_run_model,
+            "host_role": {
+                key: host_role.get(key)
+                for key in (
+                    "role",
+                    "provider",
+                    "backend",
+                    "model",
+                    "context_window_tokens",
+                    "max_context_tokens",
+                    "max_output_tokens",
+                    "per_run_token_budget",
+                    "max_tool_calls",
+                )
+            },
+        },
+    }
+
+
 def evaluate_scorecard(
     report: Mapping[str, Any],
     *,
@@ -584,6 +677,7 @@ def evaluate_scorecard(
     host_state: Mapping[str, Any],
     events: list[dict[str, Any]],
     runtime: Mapping[str, Any] | None = None,
+    provenance: Mapping[str, Any] | None = None,
     profile: str = "generic",
     latencies_ms: Mapping[str, float] | None = None,
 ) -> dict[str, Any]:
@@ -595,6 +689,7 @@ def evaluate_scorecard(
     metrics = _as_mapping(report.get("metrics"))
     state = _as_mapping(host_state.get("state") or host_state)
     runtime_payload = _as_mapping(runtime)
+    provenance_payload = _as_mapping(provenance)
     runtime_metrics = _as_mapping(runtime_payload.get("metrics"))
     canonical_loop_state = _host_state_for_reading(state)
     canonical_metrics, canonical_findings = _canonical_scorecard_readings(
@@ -782,6 +877,49 @@ def evaluate_scorecard(
         True,
         "" if state.get("scope_snapshot_id") else "Host state 没有绑定不可变 scope snapshot",
     )
+    if provenance_payload:
+        build = _as_mapping(provenance_payload.get("build"))
+        model = _as_mapping(provenance_payload.get("model"))
+        commit = str(build.get("commit") or "")
+        dirty = build.get("dirty")
+        provider_name = str(model.get("provider") or "")
+        model_name = str(model.get("model") or "")
+        reproducible = bool(commit and dirty is False and provider_name and model_name)
+        reproducible = bool(
+            reproducible
+            and provenance_payload.get("run_bound_to_host_state", True)
+            and provenance_payload.get("run_build_matches_control_plane", True)
+        )
+        add(
+            "A04",
+            "A",
+            "代码与模型身份可复现",
+            {
+                "commit": commit,
+                "dirty": dirty,
+                "provider": provider_name,
+                "model": model_name,
+                "run_bound": provenance_payload.get(
+                    "run_bound_to_host_state", True
+                ),
+                "matches_service": provenance_payload.get(
+                    "run_build_matches_control_plane", True
+                ),
+            },
+            {
+                "commit": "non-empty",
+                "dirty": False,
+                "provider": "non-empty",
+                "model": "non-empty",
+                "run_bound": True,
+                "matches_service": True,
+            },
+            "PASS" if reproducible else "FAIL",
+            True,
+            ""
+            if reproducible
+            else "验收快照没有绑定干净 commit 与实际模型路由，无法复现该 run",
+        )
     exact_zero(
         "B01",
         "B",
@@ -1298,6 +1436,7 @@ def evaluate_scorecard(
         ],
         "checks": rules,
         "facts": {
+            "provenance": provenance_payload,
             "latest_host_run_id": str(latest_host.get("run_id") or ""),
             "latest_host_status": host_status,
             "host_terminal_status": host_terminal,
@@ -1324,11 +1463,16 @@ def evaluate_scorecard(
 
 
 def render_markdown(scorecard: Mapping[str, Any]) -> str:
+    provenance = _as_mapping(_as_mapping(scorecard.get("facts")).get("provenance"))
+    build = _as_mapping(provenance.get("build"))
+    model = _as_mapping(provenance.get("model"))
     lines = [
         f"# Agent 验收评分卡 {scorecard.get('engagement_id') or ''}".rstrip(),
         "",
         f"- Profile: `{scorecard.get('profile')}`",
         f"- Report: `{scorecard.get('report_id') or '-'}`",
+        f"- Build: `{str(build.get('commit') or '-')[:12]}` dirty=`{build.get('dirty')}`",
+        f"- Model: `{model.get('provider') or '-'}/{model.get('model') or '-'}`",
         f"- Overall: **{scorecard.get('overall')}**",
         f"- Score: `{scorecard.get('score')}`",
         f"- Generated: `{scorecard.get('generated_at') or '-'}`",
@@ -1389,6 +1533,14 @@ def collect_scorecard(
         base_url,
         f"/engagements/{engagement}/report?{report_query}",
     )
+    health, _health_ms = _fetch_json(base_url, "/health")
+    try:
+        model_provider, _model_provider_ms = _fetch_json(
+            base_url,
+            "/model-provider",
+        )
+    except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError):
+        model_provider = {}
     host_runs_payload, _host_ms = _fetch_json(base_url, f"/engagements/{engagement}/host-runs")
     events_payload, events_ms = _fetch_json(base_url, f"/engagements/{engagement}/events?limit=5000")
     runtime, runtime_ms = _fetch_json(base_url, f"/engagements/{engagement}/agent-runtime?lightweight=1")
@@ -1400,12 +1552,14 @@ def collect_scorecard(
             base_url,
             f"/engagements/{engagement}/host-runs/{urllib.parse.quote(str(latest['run_id']), safe='')}/target-loop/state",
         )
+    provenance = _acceptance_provenance(health, model_provider, state)
     return evaluate_scorecard(
         report,
         host_runs=host_runs,
         host_state=state,
         events=_flatten(events_payload.get("events")),
         runtime=runtime,
+        provenance=provenance,
         profile=profile,
         latencies_ms={"report": report_ms, "events": events_ms, "runtime": runtime_ms},
     )

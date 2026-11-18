@@ -117,7 +117,8 @@ if not commit or len(commit) < 12:
 if not branch:
     warnings.append("manifest source.branch is empty")
 if source.get("dirty"):
-    warnings.append("manifest was created while the source working tree was dirty; package still contains git archive HEAD only")
+    message = "manifest was created while the source working tree was dirty; package cannot be treated as an exact source snapshot"
+    (errors if strict_clean else warnings).append(message)
 
 entrypoints = list(manifest.get("kali_entrypoints") or [])
 if not any("bootstrap-v2-control-plane.sh" in item for item in entrypoints):

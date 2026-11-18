@@ -1198,6 +1198,26 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
         checkpoint=lambda _state, _node_id: order.append("checkpoint"),
     )
     state = _state(
+        budget={
+            "runtime_build": {
+                "schema_version": "netsec.control_plane_build/1",
+                "commit": "a" * 40,
+                "dirty": False,
+                "source": "environment",
+            },
+            "runtime_model": {
+                "primary": {
+                    "provider": "deepseek_official",
+                    "backend": "litellm",
+                    "model": "deepseek-flash",
+                },
+                "judge": {
+                    "provider": "deepseek_official",
+                    "backend": "litellm",
+                    "model": "deepseek-flash",
+                },
+            },
+        },
         hypotheses=[{"id": "hyp-1", "claim": "candidate"}],
         evidence_refs=["ev-1"],
         applicability_records=[
@@ -1253,6 +1273,8 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
     assert events[0][1]["evidence_refs"] == ["ev-1"]
     assert events[0][1]["recent_results"][0]["tool_id"] == "resource_read"
     assert events[0][1]["source_tools_used"] == ["skill"]
+    assert events[0][1]["runtime_build"]["commit"] == "a" * 40
+    assert events[0][1]["runtime_model"]["primary"]["model"] == "deepseek-flash"
     assert events[0][1]["source_usage"][0]["source_refs"] == ["skill:wstg-inpv-05"]
     assert events[0][1]["loaded_skill_names"] == ["wstg-inpv-05"]
     assert events[0][1]["recent_results"][0]["request_arguments"]["uri"].endswith(

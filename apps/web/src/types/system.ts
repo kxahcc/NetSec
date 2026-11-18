@@ -13,7 +13,19 @@ export interface HealthStatus {
   build_revision: string;
   /** Running build identity: the control plane reports the commit it was
    * started from so the UI can tell "new code deployed" from "reload needed". */
-  build?: { commit?: string; checkout_head?: string; started_at?: string };
+  build?: {
+    schema_version?: string;
+    commit?: string;
+    checkout_head?: string;
+    build_revision?: string;
+    started_at?: string;
+    dirty?: boolean;
+    dirty_file_count?: number;
+    worktree_status_sha256?: string;
+    package_sha256?: string;
+    package_name?: string;
+    source?: string;
+  };
   capabilities: string[];
   status: string;
   host: string;
