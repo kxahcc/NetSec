@@ -110,6 +110,12 @@ def test_windows_kali_release_preflight_script_groups_windows_checks() -> None:
     assert "NETSEC_V2_KALI_HANDOFF.md" in script
     assert "git archive HEAD" in script
     assert "uncommitted changes are never included unless committed first" in script
+    # `$Args` is a PowerShell automatic variable; using it as the git argument
+    # array silently executes `git` without a subcommand and poisons the
+    # provenance report while the package manifest remains correct.
+    assert "param([string[]]$GitArgs)" in script
+    assert "git @GitArgs" in script
+    assert "param([string[]]$Args)" not in script
 
 
 def test_kali_package_verifier_is_read_only_and_checks_manifest() -> None:

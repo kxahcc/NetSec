@@ -60,8 +60,11 @@ function Assert-LastExitCode {
 }
 
 function Get-GitValue {
-    param([string[]]$Args)
-    return (& git @Args).Trim()
+    param([string[]]$GitArgs)
+    # `$Args` is a PowerShell automatic variable and can shadow the splatted
+    # argument array, causing `git` to run without its subcommand. Keep the
+    # release report's branch/commit identity explicit and testable.
+    return (& git @GitArgs).Trim()
 }
 
 function Test-ZipEntryJson {
