@@ -1174,3 +1174,39 @@ attribution 和 prompt work-set 五类根因。
 
 本轮受影响回归：Host loop/worker/context `497 passed`；ledger/source/capability/report/replay/
 contract 聚合 `121 passed`；Ruff、compileall、`git diff --check` 通过。未启动真实 run。
+
+## R119 clean acceptance（2026-11-19）
+
+- Engagement：`eng_r119_dvwa_20261119`
+- Host run：`host_asset_url_bafd3a744caf88caff06_handoff_59d8f45b8823b71a`
+- Build：`faaac93a7bbc89d934a68d408d9efb51a525c7c7`
+- Score：`0.7653`，FAIL
+- Host：`succeeded / finished`，Report Writer 完成，终态无 active task/lease
+- confirmed findings：13，duplicate 0，evidence binding 100%
+- DVWA oracle：core recall `83.33%`，extended recall `16.67%`
+- cache `80.8%`，compaction 2，prompt median `51,879`
+- Host turns/calls `134/152`，contract repairs `27`，invalid arguments `11`
+- Canonical debt `24`
+
+R119 的正面变化：
+
+- FI、setup exposure、stored XSS、DOM XSS 和 source-viewer reflected XSS 均进入 accepted finding。
+- setup/FI 从 R118 的“有证据但无法提升”变成真实 accepted，auth provenance 与最小 claim 方向有效。
+- endpoint coverage 93.75%，H03/H04 为 0。
+
+R119 的明确回退：
+
+- file upload、weak-session 从 R118 的 accepted 变成缺失。
+- contract repair 从 13 升至 27，invalid arguments 从 9 升至 11。
+- 128K transcript 水位实际触发 2 次 compaction，cache 从 90.5% 回落到 80.8%；prompt median 虽降到 51.9K，但缓存代价过高。
+- coverage completion tail 实际开启，但 12 个追加回合没有降低 debt，最终仍以 contract-repair partial finish 结束。
+- strict replay 失败：`terminal_obligation_resurrected` 1 次（turn 72），turn-order regression 3 个（turn 85/134）。
+
+结论：R119 证明 auth provenance 和 claim narrowing 的价值，但没有达到 success，且 completion tail、上下文水位和终态不变量都出现新问题。当前禁止进入真实 benchmark；下一步应先修复 terminal resurrection、重复 turn 投影、tail 的选择性触发和 128K 水位的 cache 回退，再决定是否允许下一轮 clean run。
+
+验收工件：
+
+- `docs/r119-acceptance-scorecard.json`
+- `docs/r119-acceptance-scorecard.md`
+- `docs/r119-dvwa-oracle.json`
+- `docs/r119-host-contract-trace.json.gz`

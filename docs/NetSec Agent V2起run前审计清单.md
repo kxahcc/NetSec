@@ -236,3 +236,9 @@ mechanism family 去重、resource-level applicability 规范化、no-source 哨
 上下文模拟预计 1 次 compaction、prompt median 约 65K。若 settlement 首次 partial finish
 时仍有 blocking debt 且预算尚存，系统会开启且只开启一次 coverage completion tail。
 对应受影响回归 `497 + 121 passed`，尚未用新真实 run 验证能力提升。
+
+R119 实测未通过：score `0.7653`，13 findings，core recall 83.33%，extended recall 16.67%；
+FI/setup/stored-XSS 成功，但 file upload 与 weak-session 回归缺失，contract repairs 升至 27，
+cache 降至 80.8%。strict replay 还发现 terminal obligation resurrection 和 duplicate-turn
+projection。当前重新回到 **NO-GO**，不得进入 benchmark，必须先修复 R119 台账列出的终态与
+tail/context 回退问题。
