@@ -6,7 +6,8 @@
 #   DNS :53      (optional DNS OOB, needs a domain + NS delegation)
 # Override with env vars when the host/topology changes (e.g. another NAT).
 set -e
-cd /home/kali/netsec
+ROOT="${NETSEC_ROOT:-/home/kali/netsec}"
+cd "$ROOT"
 # The server's safe fallback is projection-only, which observes tasks but never
 # claims them. This product launch script owns task execution, so make that
 # authority explicit while still allowing an operator to force projection mode.
