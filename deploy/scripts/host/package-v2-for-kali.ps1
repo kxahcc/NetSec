@@ -126,6 +126,7 @@ try {
         excluded_runtime_paths = $excludedRuntimePaths
         kali_entrypoints = @(
             "bash deploy/scripts/kali/verify-v2-package.sh",
+            "bash deploy/scripts/kali/bootstrap-v2-control-plane.sh",
             "bash deploy/scripts/kali/bootstrap-kali-product.sh",
             "python -m netsec_control_plane --host 127.0.0.1 --port 8000"
         )
