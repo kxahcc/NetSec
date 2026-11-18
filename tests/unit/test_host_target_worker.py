@@ -249,6 +249,13 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
     assert claims_schema["items"]["properties"]["evidence_refs"][
         "maxItems"
     ] == 16
+    assert claims_schema["items"]["properties"]["auth_scope"]["enum"] == [
+        "anonymous",
+        "session_attached",
+        "credentialed_request",
+        "unknown",
+    ]
+    assert "never assume anonymity" in submit["function"]["description"]
     assert "claim_ready_opportunity_ids is non-empty" in submit[
         "function"
     ]["description"]
@@ -973,17 +980,17 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 def test_host_transcript_budget_tracks_the_configured_provider_window() -> None:
     assert host_target_worker._host_transcript_token_limit(117_964) == 48_000
-    assert host_target_worker._host_transcript_token_limit(450_000) == 158_400
-    assert host_target_worker._host_transcript_token_limit(900_000) == 316_800
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 320_000
+    assert host_target_worker._host_transcript_token_limit(450_000) == 63_360
+    assert host_target_worker._host_transcript_token_limit(900_000) == 126_720
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 128_000
     assert host_target_worker._host_transcript_token_limit(None) == 320_000
     assert (
         host_target_worker._effective_host_transcript_limit(900_000, 32_000)
-        == 316_800
+        == 126_720
     )
     assert (
         host_target_worker._effective_host_transcript_limit(450_000, 850_000)
-        == 158_400
+        == 63_360
     )
     assert (
         host_target_worker._effective_host_transcript_limit(None, 500_000)

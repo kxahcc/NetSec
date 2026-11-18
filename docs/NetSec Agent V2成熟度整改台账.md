@@ -1150,3 +1150,24 @@ provenance 来支持最小真命题；Judge 拒绝是正确行为，问题在上
 转化为最小、可证、可接受的 finding，也没有达到目标 recall/finding 数或上下文效率。下一轮 run
 之前应先修复上述 claim narrowing、typed auth provenance、mechanism dedupe、knowledge
 attribution 和 prompt work-set 五类根因。
+
+### R118 后通用合同修复（未起新 run）
+
+- typed HTTP/differential facts 现在记录 `auth_mode`、`cookie_present`、
+  `session_attached` 与 `auth_basis`，只记录认证边界，不保存 Cookie/token 值。Judge
+  catalog 同步携带这些字段；claim schema 增加可选 `auth_scope`。
+- Judge `needs_evidence` 的修复指令明确区分“补缺失事实”和“删除未证明外延”：模型可以移除
+  auth scope、scheme、impact 或 sibling-file 断言，不必为了满足 missing 列表继续扩写。
+- `xss`、`xss_stored`、`client_execution` 在同一 endpoint/method 下收敛为一个
+  `client_script_execution` debt family，并在 metadata 保留全部原 mechanism classes 和 units。
+  用 R118 终态重算 canonical debt，从 14 条降到 12 条。
+- resource-level applicability（CSRF/state-change 等）在缺 location/name 时自动使用稳定
+  `location=resource` 和 class 作为 subject，不再要求模型伪造输入字段。
+- source usage 的 `none/null/no_source/not_applicable` 哨兵现在表示显式
+  `model_declared_no_source`，不再被归入 invented source kind。
+- Host transcript 水位从 320K 调整到 900K profile 下约 126.7K，cap 128K。用 R118 实际
+  context metrics 离线模拟：只触发 1 次 compaction，prompt median 约从 109.8K 降到 65K，
+  同时避免回到 R117 的 3 次前缀改写。
+
+本轮受影响回归：Host loop/worker/context `496 passed`；ledger/source/capability/report/replay/
+contract 聚合 `121 passed`；Ruff、compileall、`git diff --check` 通过。未启动真实 run。

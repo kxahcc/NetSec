@@ -110,7 +110,8 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                 "claim_submissions array. For an evidence opportunity, set "
                 "obligation_id=opportunity:<id> and copy its exact target, input "
                 "identity and evidence_refs. Keep reason under 80 words and do "
-                "not duplicate the report body in reason."
+                "not duplicate the report body in reason. For authentication-boundary "
+                "claims set auth_scope from the cited facts and never assume anonymity."
             ),
             "parameters": {
                 "type": "object",
@@ -131,6 +132,15 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                                 "method": {"type": "string"},
                                 "parameter": {"type": "string"},
                                 "claim_class": {"type": "string"},
+                                "auth_scope": {
+                                    "type": "string",
+                                    "enum": [
+                                        "anonymous",
+                                        "session_attached",
+                                        "credentialed_request",
+                                        "unknown",
+                                    ],
+                                },
                                 "claim": {"type": "string", "maxLength": 1800},
                                 "evidence_refs": {
                                     "type": "array",
@@ -1863,14 +1873,15 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         max(8_000, budget // 3),
     )
     provider_limit = max(8_000, budget - reserve)
-    # R117 showed that a 96K ceiling is too small for the append-only transcript:
-    # three rewrites erased roughly 12 cache percentage points. Cap at 320K but
-    # otherwise use the same 40% provider runway that previously produced the
-    # best cache behaviour. Prompt growth is addressed by the bounded typed
-    # workboard, not by rewriting the historical transcript.
+    # R117 showed that 96K caused three rewrites; R118 showed that 320K avoided
+    # rewrites but pushed the prompt median to 110K tokens because the transcript
+    # alone reached roughly 164K tokens. Use a 16% provider runway capped at
+    # 128K: on the 900K profile this permits at most one compaction in a normal
+    # 90-turn run, preserving most cache reuse while keeping the transcript from
+    # becoming the dominant prompt component.
     working_set_limit = min(
-        320_000,
-        max(48_000, int(provider_limit * 0.40)),
+        128_000,
+        max(48_000, int(provider_limit * 0.16)),
     )
     return max(8_000, min(provider_limit, working_set_limit))
 

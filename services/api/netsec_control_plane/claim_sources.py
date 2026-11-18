@@ -102,6 +102,10 @@ def _source_list(value: Any) -> tuple[list[str], list[str], list[str]]:
         token = raw_token.replace("-", "_").replace(" ", "_")
         if not token:
             continue
+        # Models commonly spell "no source" as a sentinel in the sources
+        # array. It is a declaration, not an invented provenance kind.
+        if token in {"none", "null", "no_source", "not_applicable", "n_a"}:
+            continue
         source_kind = token
         if token not in SOURCE_KINDS and ":" in token:
             source_kind = token.split(":", 1)[0]
@@ -144,6 +148,22 @@ def normalize_source_usage(entries: Any) -> tuple[list[dict[str, Any]], list[str
             "outcome": _text(entry.get("outcome") or entry.get("result") or entry.get("finding")),
             "no_source_reason": _text(entry.get("no_source_reason")),
         }
+        raw_entry_sources = (
+            entry.get("sources")
+            if isinstance(entry.get("sources"), (list, tuple))
+            else [entry.get("source")]
+        )
+        if (
+            not row["sources"]
+            and not row["no_source_reason"]
+            and any(
+                str(item or "").strip().lower().replace("-", "_").replace(" ", "_")
+                in {"none", "null", "no_source", "not_applicable", "n_a"}
+                for item in raw_entry_sources
+                if str(item or "").strip()
+            )
+        ):
+            row["no_source_reason"] = "model_declared_no_source"
         if not (row["claim_id"] or row["sources"] or row["no_source_reason"]):
             continue
         rows.append(row)

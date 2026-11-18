@@ -373,6 +373,17 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
     being mistaken for one piece of work.
     """
 
+    def mechanism_family(class_name: str) -> str:
+        normalized = canonical_class_name(class_name)
+        if normalized in {
+            "xss",
+            "xss_stored",
+            "client_execution",
+            "client_script_execution",
+        }:
+            return "client_script_execution"
+        return normalized
+
     merged: dict[tuple[str, ...] | str, CoverageDebt] = {}
     for row in rows:
         target = _coverage_target(row.target).casefold()
@@ -432,7 +443,7 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
                 row.kind,
                 target,
                 ",".join(methods),
-                mechanism_class,
+                mechanism_family(mechanism_class),
             )
         elif target and row.kind == "surface_review":
             unit = metadata.get("unit") if isinstance(metadata.get("unit"), Mapping) else {}
@@ -463,6 +474,8 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
         existing = merged.get(key)
         if existing is None:
             copy = row.model_copy(deep=True)
+            if row.kind == "mechanism" and mechanism_class:
+                copy.metadata["mechanism_classes"] = [mechanism_class]
             if row.kind == "surface_review":
                 units: list[dict[str, Any]] = []
                 for candidate in (
@@ -507,6 +520,24 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
             return result
 
         metadata = dict(existing.metadata)
+        if row.kind == "mechanism" and mechanism_class:
+            metadata["mechanism_classes"] = list(
+                dict.fromkeys(
+                    [
+                        *(
+                            metadata.get("mechanism_classes")
+                            if isinstance(metadata.get("mechanism_classes"), list)
+                            else ()
+                        ),
+                        *(
+                            existing.metadata.get("mechanism_classes")
+                            if isinstance(existing.metadata.get("mechanism_classes"), list)
+                            else ()
+                        ),
+                        mechanism_class,
+                    ]
+                )
+            )
         for name, value in row.metadata.items():
             if isinstance(value, (list, tuple)):
                 metadata[name] = unique_values(

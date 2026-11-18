@@ -59,6 +59,40 @@ def test_input_surface_review_debts_collapse_to_one_page_batch() -> None:
     } == {"id", "query"}
 
 
+def test_related_client_execution_mechanisms_share_one_debt_family() -> None:
+    target = "http://target.test/vulnerabilities/xss_s"
+    rows = _merge_coverage_debts(
+        CoverageDebt(
+            debt_id=f"debt-{class_name}",
+            kind="mechanism",
+            target=target,
+            mechanism_class=class_name,
+            reason="surface_semantics_requires_review_or_justified_narrowing",
+            metadata={
+                "unit_count": 2,
+                "units": [
+                    {
+                        "endpoint": target,
+                        "method": "POST",
+                        "location": "body_form",
+                        "name": name,
+                    }
+                    for name in ("txtname", "mtxmessage")
+                ],
+            },
+        )
+        for class_name in ("xss", "xss_stored", "client_execution")
+    )
+
+    assert len(rows) == 1
+    assert set(rows[0].metadata["mechanism_classes"]) == {
+        "xss",
+        "xss_stored",
+        "client_execution",
+    }
+    assert rows[0].metadata["unit_count"] == 2
+
+
 def test_visited_endpoint_review_debts_collapse_to_one_origin_cohort() -> None:
     endpoints = [
         "http://target.test/docs",

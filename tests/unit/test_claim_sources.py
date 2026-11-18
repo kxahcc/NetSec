@@ -86,6 +86,16 @@ def test_namespaced_skill_source_keeps_the_kind_and_the_concrete_name() -> None:
     assert unknown == []
 
 
+def test_no_source_sentinel_is_not_reported_as_an_invented_source_kind() -> None:
+    rows, unknown = normalize_source_usage(
+        [{"claim_id": "session", "sources": ["none"]}]
+    )
+
+    assert unknown == []
+    assert rows[0]["sources"] == []
+    assert rows[0]["no_source_reason"] == "model_declared_no_source"
+
+
 def test_a_claim_without_a_source_must_say_why() -> None:
     rows, _unknown = normalize_source_usage(
         [

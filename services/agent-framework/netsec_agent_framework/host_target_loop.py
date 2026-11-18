@@ -1920,6 +1920,7 @@ class HostTargetLoopRunner:
                     "target",
                     "method",
                     "parameter",
+                    "auth_scope",
                     "report_fields",
                 ):
                     if enriched.get(key) in (None, "", [], {}):
@@ -4770,7 +4771,9 @@ def _record_claim_revision_requirement(
         "instruction": (
             "Use this revision obligation id with a new, narrower model-authored "
             "finding claim for only the independently demonstrated mechanism or "
-            "effect. Do not repeat unsupported impact or the terminal broad claim."
+            "effect. Treat missing as items to remove unless the evidence already "
+            "contains them. Do not repeat unsupported auth scope, transport/scheme, "
+            "impact, or sibling-file assertions."
             if attempt_count == 1
             else "A narrow revision already failed once. Change the proof strategy "
             "or stop this proposition and record the unresolved limitation."
@@ -4861,6 +4864,18 @@ def _append_judge_catalog_facts(
                 _string_values(fact.get("evidence_refs"))[:4]
             ),
         }
+        for key in (
+            "auth_mode",
+            "cookie_present",
+            "session_attached",
+            "auth_basis",
+            "request_provenance",
+            "auth_modes",
+            "method",
+        ):
+            value = fact.get(key)
+            if value not in (None, "", [], {}):
+                row[key] = value
         pending.append(row)
         seen.add(fact_id)
         if len(pending) < _JUDGE_CATALOG_CHUNK_SIZE:
@@ -4892,6 +4907,7 @@ def _record_typed_evidence_facts(
         payload = _result_payload_mapping(result)
         tool_id = str(result.get("tool_id") or "").strip()
         arguments = _tool_request_arguments(result, payload)
+        auth_provenance = _request_auth_provenance(result)
         request_method = str(arguments.get("method") or "").strip().upper()
         if not request_method and tool_id == "http_state_change_workflow":
             change_arguments = arguments.get("change")
@@ -5048,6 +5064,7 @@ def _record_typed_evidence_facts(
                         "turn_index": _non_negative_int(
                             raw_fact.get("turn_index") or result.get("turn_index")
                         ),
+                        **auth_provenance,
                         **{
                             key: str(raw_fact.get(key) or "").strip()[:240]
                             for key in (
@@ -5380,6 +5397,7 @@ def _record_typed_evidence_facts(
                         else {}
                     ),
                     "turn_index": _non_negative_int(result.get("turn_index")),
+                    **auth_provenance,
                     **{
                         key: str(value).strip()[:240]
                         for key, value in (
@@ -5496,6 +5514,14 @@ def _paired_http_differential_facts(
         ):
             continue
         evidence_refs = list(dict.fromkeys(row[2] for row in rows))[:8]
+        request_provenance = [
+            {
+                "evidence_ref": row[2],
+                **_request_auth_provenance(row[0]),
+            }
+            for row in rows
+            if row[2] in evidence_refs
+        ]
         fact_id = hashlib.sha256(
             "|".join(
                 (
@@ -5520,6 +5546,14 @@ def _paired_http_differential_facts(
                 ),
                 "evidence_refs": evidence_refs,
                 "artifact_refs": {},
+                "request_provenance": request_provenance,
+                "auth_modes": list(
+                    dict.fromkeys(
+                        str(item.get("auth_mode") or "")
+                        for item in request_provenance
+                        if str(item.get("auth_mode") or "")
+                    )
+                ),
                 "turn_index": max(
                     _non_negative_int(row[0].get("turn_index")) for row in rows
                 ),
@@ -7999,6 +8033,47 @@ def _tool_request_arguments(
             recovered.update(dict(decoded))
     recovered.update(raw)
     return recovered
+
+
+def _request_auth_provenance(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Describe the request's authentication context without storing secrets."""
+
+    arguments = _tool_request_arguments(result, _result_payload_mapping(result))
+    headers = arguments.get("headers")
+    headers = headers if isinstance(headers, Mapping) else {}
+    header_names = {str(name or "").strip().lower() for name in headers}
+    cookie_present = bool(
+        any(name in {"cookie", "authorization"} for name in header_names)
+        or str(arguments.get("cookie") or "").strip()
+        or arguments.get("cookies")
+        or str(arguments.get("cookie_jar") or "").strip()
+        or str(arguments.get("load_cookie_jar_path") or "").strip()
+        or str(arguments.get("cookie_jar_path") or "").strip()
+    )
+    session_id = str(
+        result.get("attached_browser_session_id")
+        or result.get("browser_session_id")
+        or ""
+    ).strip()
+    credential_ref = bool(
+        str(arguments.get("credential_ref") or "").strip()
+        or str(arguments.get("password_ref") or "").strip()
+    )
+    if session_id:
+        auth_mode = "session_attached"
+        basis = "agent_attached_browser_session"
+    elif cookie_present or credential_ref:
+        auth_mode = "credentialed_request"
+        basis = "explicit_cookie_or_credential"
+    else:
+        auth_mode = "anonymous"
+        basis = "no_cookie_authorization_or_session"
+    return {
+        "auth_mode": auth_mode,
+        "cookie_present": cookie_present,
+        "session_attached": bool(session_id),
+        "auth_basis": basis,
+    }
 
 
 def _merge_tool_shortlist(
@@ -13328,6 +13403,17 @@ def validate_agent_decision_turn(
             )
             if str(item).strip()
         ]
+        no_source_sentinel = any(
+            item.replace("-", "_").replace(" ", "_")
+            in {"none", "null", "no_source", "not_applicable", "n_a"}
+            for item in raw_sources
+        )
+        raw_sources = [
+            item
+            for item in raw_sources
+            if item.replace("-", "_").replace(" ", "_")
+            not in {"none", "null", "no_source", "not_applicable", "n_a"}
+        ]
         sources: list[str] = []
         source_refs: list[str] = []
         unobserved_source_refs: list[str] = []
@@ -13410,6 +13496,8 @@ def validate_agent_decision_turn(
             item for item in known_sources if item in observed_sources
         ]
         no_source_reason = str(row.get("no_source_reason") or "").strip()
+        if no_source_sentinel and not no_source_reason and not sources:
+            no_source_reason = "model_declared_no_source"
         if unknown and not no_source_reason:
             no_source_reason = (
                 "ignored_unknown_source_kinds:"
@@ -13736,8 +13824,22 @@ def validate_agent_decision_turn(
         for raw in raw_applicability[:_MAX_COVERAGE_RECORDS_PER_TURN]:
             if not isinstance(raw, Mapping):
                 continue
-            endpoint = str(raw.get("endpoint") or "").strip()
-            name = str(raw.get("name") or "").strip()
+            normalized_raw = dict(raw)
+            endpoint = str(normalized_raw.get("endpoint") or "").strip()
+            classes = _string_values(
+                normalized_raw.get("classes")
+                or normalized_raw.get("class")
+            )
+            name = str(normalized_raw.get("name") or "").strip()
+            location = str(normalized_raw.get("location") or "").strip().lower()
+            if endpoint and (not name or not location) and classes:
+                # Resource-level dispositions legitimately have no form field.
+                # Use a stable resource subject instead of forcing the model to
+                # invent an input name.
+                name = name or canonical_class_name(classes[0]) or "resource"
+                location = location or "resource"
+                normalized_raw["name"] = name
+                normalized_raw["location"] = location
             if not endpoint or not is_valid_input_name(name):
                 raise ValueError(
                     "applicability_record_invalid_name:"
@@ -13757,22 +13859,20 @@ def validate_agent_decision_turn(
                     "applicability_narrowed_must_list_class_codes:"
                     + ",".join(invalid_narrowed)
                 )
-            key = _input_unit_key(raw)
+            key = _input_unit_key(normalized_raw)
             if not all(key):
                 raise ValueError(
                     "applicability_record_invalid_key:"
-                    f"endpoint={str(raw.get('endpoint') or '')!r}:"
-                    f"location={str(raw.get('location') or '')!r}:"
-                    f"name={str(raw.get('name') or '')!r}"
+                    f"endpoint={str(normalized_raw.get('endpoint') or '')!r}:"
+                    f"location={str(normalized_raw.get('location') or '')!r}:"
+                    f"name={str(normalized_raw.get('name') or '')!r}"
                 )
             row = {
                 "endpoint": key[0],
                 "method": key[1],
                 "location": key[2],
                 "name": key[3],
-                "classes": _string_values(
-                    raw.get("classes") or raw.get("class")
-                ),
+                "classes": classes,
                 "basis": _string_values(raw.get("basis")),
                 "narrowed": narrowed_values,
                 "reason": str(raw.get("reason") or ""),

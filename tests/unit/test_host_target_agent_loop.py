@@ -62,6 +62,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
+    _request_auth_provenance,
     _append_judge_catalog_facts,
     _record_evidence_opportunities,
     _reconcile_terminal_hypothesis_status,
@@ -151,6 +152,45 @@ def test_identical_no_progress_tool_batch_is_blocked_without_contract_failure() 
     assert json.loads(blocked.transcript[-1]["content"])["kind"] == (
         "model_action_loop_breaker"
     )
+
+
+def test_typed_http_facts_preserve_anonymous_and_session_auth_provenance() -> None:
+    anonymous = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "request_arguments": {
+            "url": "http://target.test/setup.php",
+            "method": "GET",
+            "headers": {"Accept": "text/html"},
+        },
+        "evidence_refs": ["ev-anonymous-setup"],
+        "summary": "HTTP/1.1 200 OK\nContent-Length: 42\n\nSetup page",
+    }
+    assert _request_auth_provenance(anonymous) == {
+        "auth_mode": "anonymous",
+        "cookie_present": False,
+        "session_attached": False,
+        "auth_basis": "no_cookie_authorization_or_session",
+    }
+
+    authenticated = {
+        **anonymous,
+        "evidence_refs": ["ev-authenticated-setup"],
+        "attached_browser_session_id": "browser_session_1",
+    }
+    assert _request_auth_provenance(authenticated)["auth_mode"] == "session_attached"
+    assert _request_auth_provenance(authenticated)["cookie_present"] is False
+
+    state = _state(obligations={})
+    _record_typed_evidence_facts(state, [anonymous, authenticated])
+    facts = {
+        row["evidence_refs"][0]: row
+        for row in state.evidence_facts
+        if row.get("kind") == "http_response"
+    }
+
+    assert facts["ev-anonymous-setup"]["auth_mode"] == "anonymous"
+    assert facts["ev-authenticated-setup"]["auth_mode"] == "session_attached"
 
 
 def test_claim_readiness_requires_the_effect_evidence_not_just_a_differential() -> None:
@@ -10274,6 +10314,34 @@ def test_bare_knowledge_source_id_is_attributed() -> None:
     assert row["no_source_reason"] == ""
 
 
+def test_source_none_sentinel_is_a_grounded_no_source_declaration() -> None:
+    state = _state(
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        }
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "finish",
+            "source_usage": [
+                {
+                    "claim_id": "obligation:custom",
+                    "sources": ["none"],
+                }
+            ],
+        },
+    )
+
+    assert condition == "finish"
+    assert updated.source_usage[0]["sources"] == []
+    assert updated.source_usage[0]["no_source_reason"] == "model_declared_no_source"
+
+
 def test_namespaced_skill_source_without_skill_load_is_not_presented_as_used() -> None:
     state = _state(
         obligations={
@@ -12058,6 +12126,34 @@ def test_polluted_applicability_name_is_rejected_before_it_enters_the_ledger() -
                 ],
             },
         )
+
+
+def test_resource_level_applicability_gets_a_stable_subject_without_a_fake_input() -> None:
+    updated, condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "record_state",
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/change-password",
+                    "method": "POST",
+                    "location": "",
+                    "name": "",
+                    "classes": ["csrf"],
+                    "narrowed": ["csrf"],
+                    "basis": ["ev-state-transaction"],
+                    "reason": "The request changed state without a CSRF token.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    row = updated.applicability_records[-1]
+    assert row["location"] == "resource"
+    assert row["name"] == "csrf"
+
+
 def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> None:
     calls = 0
 
