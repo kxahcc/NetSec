@@ -945,5 +945,7 @@ turns/calls/cache/finding count 是否不回退。
 - package verifier 在 `--strict-clean` 下把 dirty source manifest 作为错误，而不是 warning。
 
 本轮定向验证：runtime status、scorecard、deploy assets、worker build capture 和 adapter
-事件投影聚合 `81 passed`；前端 typecheck 通过。下一步必须先提交、推送/制作 clean package，
-再从该 exact commit 重启 Kali；在此之前即使 unit 全绿也不能启动 acceptance run。
+事件投影聚合 `657 passed`；全量 unit `4312 passed, 4 skipped`，guard `166 passed`；前端完整
+build 通过。实现已提交，但下一步仍必须先处理当前仅剩的两份用户删除文件，制作 clean
+package/checkout，再从该 exact commit 重启 Kali；在此之前即使 unit 全绿也不能启动
+acceptance run。

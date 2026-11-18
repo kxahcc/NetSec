@@ -203,9 +203,8 @@ R116 之后的二次根因收口又完成了四项通用修正：
 - `record_state` 已能登记独立来源归因；native context 不再因错误字段名把可用审查批量压成
   1 条，settlement projection 和大 batch 的键名已经统一。
 
-当前 Host/context/worker/domain/coverage/session/adaptor 聚合为 `625 passed`，guard
-`166 passed`。全量 unit 首轮为 `4303 passed, 4 skipped`，只暴露两处仍坚持旧
-visited-surface bookkeeping 的测试；两处合同已按新语义修正，对应完整测试文件
-`16 passed`，实现代码未再变化。R110 strict replay 仍无 invariant violation。R116 的能力
-结果仍不能倒推为成熟，下一步真实 run 仍需验证 FI/source-viewer revision、stored-XSS
-transaction probe、Skill/Knowledge 归因、finding 数量和成本指标。
+当前 Host/context/worker/domain/coverage/replay/session/adaptor 与可复现性相关聚合为
+`657 passed`，guard `166 passed`，全量 unit 为 `4312 passed, 4 skipped`。R110 strict replay
+仍无 invariant violation。R116 的能力结果仍不能倒推为成熟，下一步真实 run 仍需验证
+FI/source-viewer revision、stored-XSS transaction probe、Skill/Knowledge 归因、finding
+数量和成本指标。
