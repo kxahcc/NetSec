@@ -161,10 +161,13 @@ def test_kali_launch_path_refuses_stale_or_dirty_code() -> None:
     assert 'ROOT="${NETSEC_ROOT:-/home/kali/netsec}"' in launcher
     assert 'export PYTHONPATH="$ROOT/services/api:$ROOT/services/agent-framework' in launcher
     assert '$ROOT/packages/contracts:$ROOT${PYTHONPATH:+:$PYTHONPATH}' in launcher
+    assert 'frontend dependencies are missing in this package' in launcher
     assert 'export NETSEC_BUILD_COMMIT="$(git rev-parse HEAD)"' in launcher
     assert 'export NETSEC_BUILD_DIRTY="false"' in launcher
     assert "bash deploy/scripts/kali/start-control-plane.sh" in bootstrap
     assert "refusing stale/dirty control plane" in ensure
+    assert 'NETSEC_PACKAGE_MANIFEST.json' in ensure
+    assert 'EXPECTED_DIRTY="false"' in ensure
     assert "/health" in ensure
 
 

@@ -8,6 +8,13 @@ LOG="${NETSEC_CONTROL_PLANE_LOG:-/tmp/netsec-control-plane.log}"
 if curl -fsS --max-time 3 "$URL" >/dev/null 2>&1; then
     EXPECTED_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
     EXPECTED_DIRTY="$(test -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal 2>/dev/null)" && echo true || echo false)"
+    if [ -z "$EXPECTED_COMMIT" ] && [ -f "$ROOT/NETSEC_PACKAGE_MANIFEST.json" ]; then
+        EXPECTED_COMMIT="$(
+            "$ROOT/.venv/bin/python" -c 'import json,sys; p=sys.argv[1]; print((json.load(open(p, encoding="utf-8")).get("source") or {}).get("commit") or "")' \
+                "$ROOT/NETSEC_PACKAGE_MANIFEST.json"
+        )"
+        EXPECTED_DIRTY="false"
+    fi
     BUILD="$(
         curl -fsS --max-time 3 http://127.0.0.1:8000/health \
             | "$ROOT/.venv/bin/python" -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d.get("build") or {}))'
