@@ -208,3 +208,7 @@ R116 之后的二次根因收口又完成了四项通用修正：
 仍无 invariant violation。R116 的能力结果仍不能倒推为成熟，下一步真实 run 仍需验证
 FI/source-viewer revision、stored-XSS transaction probe、Skill/Knowledge 归因、finding
 数量和成本指标。
+
+R117 已从 clean package `b911defaf` 完成一次真实 run。A04 provenance、Host 生命周期、
+证据绑定、target cleanup 和报告生命周期通过；能力门仍为 **NO-GO**。R117 只用于暴露和
+归因，不重复启动第二轮 run。

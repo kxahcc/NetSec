@@ -946,6 +946,76 @@ turns/calls/cache/finding count 是否不回退。
 
 本轮定向验证：runtime status、scorecard、deploy assets、worker build capture 和 adapter
 事件投影聚合 `657 passed`；全量 unit `4312 passed, 4 skipped`，guard `166 passed`；前端完整
-build 通过。实现已提交，但下一步仍必须先处理当前仅剩的两份用户删除文件，制作 clean
-package/checkout，再从该 exact commit 重启 Kali；在此之前即使 unit 全绿也不能启动
-acceptance run。
+build 通过。实现已提交。用户本地删除的两份 Skill 不进入本轮状态判断：它们由用户系统维护，
+远程数据保留；发布使用 `git archive HEAD` 的 exact snapshot，因此不再以本地工作树 dirty
+阻塞 package。部署后再从该 exact commit 重启 Kali。
+
+## R117 exact-build DVWA acceptance（2026-11-18）
+
+Engagement：`eng_r117_dvwa_20261118`。运行代码来自 clean package
+`netsec-agent-v2-phase-r-v2-b911defaf.zip`，Host state 与 scorecard A04 均绑定：
+
+- commit：`b911defafc1ff8dc25d5ef847be7d5de765fc82c`
+- package SHA256：`497da6828004be7157204dc4c973e787269e1f8f336f3a276db1077f1da1b11a`
+- provider/model：`deepseek_official/deepseek-flash`
+- run-time build `dirty=false`，并与 control-plane build 完全一致。
+
+本轮首要目标“真实 run 是否可复现、可审计”通过。Host 自然 `succeeded / finished`，
+Report Writer 完成，最终无活动 task/lease，lifecycle violation 为 0，DVWA upload 目录为空。
+scorecard 结果仍为 FAIL：
+
+| 指标 | R116 | R117 | 判定 |
+| --- | ---: | ---: | --- |
+| Build provenance | 无 | exact clean package | PASS |
+| Confirmed findings | 14 | 14 | 未改善 |
+| Confirmed classes | 8 | 7 | 回退 |
+| Core recall | 83.33% | 83.33% | 未改善 |
+| Extended recall | 50% | 33.33% | 回退 |
+| Evidence binding | 100% | 100% | PASS |
+| Cache | 84.52% | 83.54% | 回退 |
+| Prompt median | 56,279 | 60,258 | 回退 |
+| Host turns / calls | 103 / 115 | 106 / 124 | 回退 |
+| Contract failures | 11 | 12 | 未改善 |
+| Duplicate tool ratio | 10.6% | 13.6% | 回退 |
+| Host RSS growth | 275 MB | 0 | PASS |
+| Score | 0.7188 | 0.7245 | 仍 FAIL |
+
+R117 的正向能力变化：
+
+- File Inclusion 已形成 accepted finding。
+- `/hackable/uploads/` directory listing 已形成 accepted finding。
+- Host 自然终态、证据绑定、报告与 judgement ledger 一致性都保持。
+- Rss 周期维护后无净增长。
+
+仍未达标的业务结果：
+
+- Setup exposure 丢失。
+- Stored XSS、brute force、weak session、source-viewer traversal 未命中。
+- 最终 canonical reducer 仍保留 26 条 blocking debt：proof 9、mechanism 8、surface review 4、
+  mutation 3、endpoint 1、evidence triage 1。
+
+R117 暴露的通用根因：
+
+1. placeholder filter 对大小写敏感；`/vulnerabilities/csp/r117cspmarker` 再次成为伪 endpoint。
+2. `http_state_change_workflow` 的 `assert_status` 数组在 snapshot 阶段被 `int(list)` 抛错；
+   effect probe 的 cookie jar 路径错误也未在执行前被 schema/参数合同阻断，造成多个 mutation
+   失败并在终态留下未恢复债务。
+3. Source attribution 仍不可用：模型给出 loaded skill 名称 `wstg-info-05`，normalizer 只接受
+   `skill:wstg-info-05` 形式，将其视为 unknown source，最终仍由 platform 记录 unattributed。
+4. Proof/settlement 顺序仍导致 target tools 先冻结、随后 Judge 才要求新证据；turn 103 后
+   只能 partial finish。
+5. 96K transcript watermark 在 turn 26、68、103 触发前缀重写；离线 replay 显示 3 次
+   prefix break 浪费约 811K chars，append-only 预测 cache 为 95.83%，实际 83.5%。
+6. Surface/input coverage 仍偏晚：H03=5 个未判读输入，H07=10 个风险相关未决，说明探索和
+   proof 收敛仍落后于模型调用预算。
+
+验收工件：
+
+- `docs/r117-acceptance-scorecard.json`
+- `docs/r117-acceptance-scorecard.md`
+- `docs/r117-dvwa-oracle.json`
+- `docs/r117-host-contract-trace.json.gz`
+
+当前结论仍为 **NO-GO**。不能把“Host 成功结束”解释为“Agent 能力达标”；下一次 run 之前
+必须先修复上述通用合同，尤其是 placeholder、state-change schema、source attribution、
+proof-freeze timing 和 cache prefix 五类问题。

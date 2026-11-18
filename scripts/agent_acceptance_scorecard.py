@@ -1625,6 +1625,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--language", default="zh-CN")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of Markdown")
     parser.add_argument("--write-markdown", default="")
+    parser.add_argument("--write-json", default="")
     parser.add_argument("--strict-warnings", action="store_true")
     parser.add_argument(
         "--report-timeout",
@@ -1670,6 +1671,13 @@ def main(argv: list[str] | None = None) -> int:
         output = Path(args.write_markdown)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(render_markdown(scorecard), encoding="utf-8")
+    if args.write_json:
+        output = Path(args.write_json)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            json.dumps(scorecard, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     if scorecard["overall"] == "FAIL":
         return 1
     if args.strict_warnings and scorecard["overall"] == "WARN":

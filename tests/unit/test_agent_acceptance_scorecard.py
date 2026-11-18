@@ -99,6 +99,48 @@ def test_scorecard_waits_for_report_writer_before_sampling(monkeypatch) -> None:
     assert result["active_report_writer_tasks"] == []
 
 
+def test_scorecard_persists_json_and_markdown_artifacts(monkeypatch, tmp_path) -> None:
+    scorecard_payload = {
+        "schema_version": "netsec.agent_acceptance_scorecard/2",
+        "engagement_id": "eng-artifacts",
+        "profile": "generic",
+        "report_id": "report-artifacts",
+        "generated_at": "2026-11-18T00:00:00+00:00",
+        "overall": "PASS",
+        "score": 1.0,
+        "dimensions": [],
+        "checks": [],
+        "facts": {"provenance": {}},
+    }
+    monkeypatch.setattr(
+        scorecard,
+        "collect_scorecard",
+        lambda *_args, **_kwargs: scorecard_payload,
+    )
+    json_path = tmp_path / "scorecard.json"
+    markdown_path = tmp_path / "scorecard.md"
+
+    exit_code = scorecard.main(
+        [
+            "eng-artifacts",
+            "--no-wait-report",
+            "--json",
+            "--write-json",
+            str(json_path),
+            "--write-markdown",
+            str(markdown_path),
+            "--profile",
+            "generic",
+        ]
+    )
+
+    assert exit_code == 0
+    assert json.loads(json_path.read_text(encoding="utf-8")) == scorecard_payload
+    assert markdown_path.read_text(encoding="utf-8").startswith(
+        "# Agent 验收评分卡 eng-artifacts"
+    )
+
+
 def test_provenance_binds_build_and_host_model_identity() -> None:
     provenance = scorecard._acceptance_provenance(
         {
