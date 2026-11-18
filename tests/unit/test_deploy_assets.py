@@ -79,6 +79,8 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert "requiredDocPaths" in script
     assert '"Kali*.md"' in script
     assert '"NetSec Agent V2*.md"' in script
+    assert '$requiredPaths += @($requiredDocPaths)' in script
+    assert "host_target_loop.py" in script
     assert "bootstrap-knowledge-stack.sh" in script
     assert "bootstrap-mcp-connectors.sh" in script
     assert "run-mcp-connector.sh" in script

@@ -60,11 +60,10 @@ try {
         "deploy/scripts/kali/run-worker-pool-service.sh",
         "deploy/systemd/netsec-v2-agent-worker@.service",
         "deploy/systemd/netsec-v2-worker-pool@.service",
-        $requiredDocPaths
         "apps/web/package.json",
         "apps/web/package-lock.json",
         "services/api/netsec_control_plane/app.py",
-        "services/agent-framework/netsec_agent_framework/host_stage_graph.py",
+        "services/agent-framework/netsec_agent_framework/host_target_loop.py",
         "services/web-intel-agent/netsec_web_intel_agent/web_surface.py",
         "packages/contracts/netsec_v2_contracts/models.py",
         "knowledge/import-sources/cyberstrike/README.md",
@@ -76,6 +75,7 @@ try {
         "skills/cyberstrike/LICENSE",
         "skills/cyberstrike/index.json"
     )
+    $requiredPaths += @($requiredDocPaths)
     $excludedRuntimePaths = @(
         "artifacts/",
         "runtime/",
