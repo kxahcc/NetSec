@@ -212,3 +212,13 @@ FI/source-viewer revision、stored-XSS transaction probe、Skill/Knowledge 归�
 R117 已从 clean package `b911defaf` 完成一次真实 run。A04 provenance、Host 生命周期、
 证据绑定、target cleanup 和报告生命周期通过；能力门仍为 **NO-GO**。R117 只用于暴露和
 归因，不重复启动第二轮 run。
+
+R117 七项通用合同已在后续代码中收口：共享 surface identity、multi-status workflow
+normalization、mutation 前 cookie-path 预检、event-backed Skill attribution、一次有界
+Judge evidence tail、append-only transcript runway、以及按 endpoint/method 批量的 input
+review + typed hard gate。对应 Host/tool/context/source/replay 定向回归均通过，R117 strict
+replay 仍为 `invariants_pass=true`。
+
+这不等于能力 GO：历史3条 mutation debt 仍需要真实恢复证据，6次 invalid arguments、12次
+contract repair、duplicate ratio 和业务覆盖率的改善仍未被新 run 验证。下一次 run 应按新的
+acceptance ratchet 检查，而不是回退到 `b911defaf` 的历史结果。

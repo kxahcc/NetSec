@@ -1019,3 +1019,59 @@ R117 暴露的通用根因：
 当前结论仍为 **NO-GO**。不能把“Host 成功结束”解释为“Agent 能力达标”；下一次 run 之前
 必须先修复上述通用合同，尤其是 placeholder、state-change schema、source attribution、
 proof-freeze timing 和 cache prefix 五类问题。
+
+## R117 七项通用合同收口（2026-11-18，未起新 run）
+
+本轮不把“某个 DVWA 样本不再报错”当作完成。七项分别落到共享合同、执行前校验、事件事实和
+状态机终止条件上，并用 fail-first/回归测试锁定：
+
+| # | 问题 | 收口实现 | 合同验收 |
+| --- | --- | --- | --- |
+| 1 | reflected marker 伪 endpoint | 新增共享 `surface_identity`；discovery、Host reducer、canonical ledger 不再各写一套正则。数字型 marker 大小写不敏感，`/marker` 等真实小写路由保留 | surface/discovery/ledger 合同通过 |
+| 2 | `assert_status` 数组崩溃 | workflow 在 snapshot 与 mutation 之前把标量、数字字符串、状态列表统一为有界 HTTP 状态集合；非法值返回 `invalid_arguments`，`mutation_executed=false` | int/string/list/非法值及 workflow 集成测试通过 |
+| 3 | effect probe/cookie jar 后置失败 | cookie-jar 信任边界提取为共享 path contract；effect probe 和所有事务阶段都在第一笔写请求之前预检，非法路径不会创建 mutation debt | 预检失败时 client calls=0 |
+| 4 | 已观测 Skill 名称被判 unknown | Host state 持久化本轮成功 skill search/load 观察到的名称；只有事件观察过的裸名称才能归因为 `skill:<name>`，虚构名称仍拒绝，unload/上下文裁剪不抹除历史归因 | search-result 持久化与 loaded projection 为空后的归因测试通过 |
+| 5 | Judge 在 tools frozen 后才请求证据 | 新增一次全局、具体缺口触发的 Judge evidence tail：必须有 `missing/required_evidence/repair_actions`，最多 4 turns/16 calls；同一缺口第二次不重开，无具体缺口的 `needs_evidence` 不重开 | 一次重开可接受、重复缺口诚实 partial、vague gap 不重开 |
+| 6 | 96K transcript 水位反复改写缓存前缀 | transcript 恢复为 append-only 主日志；900K provider profile 使用约316.8K runway，320K 封顶。动态 prompt 体积由 typed workboard 控制，不再靠改历史日志压低 | 水位派生、R117 strict replay、cache-prefix 合同通过 |
+| 7 | input/mechanism breadth 收敛过晚 | unreviewed input 按 endpoint+method 批量形成一个 page review 作业；整批 applicability 或一个有证据的 surface review 可推进。第二次 bounded deferral 后进入一次 typed hard gate，模型必须判读或给出带证据的 blocked/not-applicable，不能无限延后 | 批量身份、整批推进和 hard-gate 测试通过 |
+
+本轮定向回归：
+
+- Host target loop：`349 passed`。
+- state-change/tool depth：`39 passed`。
+- surface discovery + canonical ledger + Host worker：`123 passed`。
+- Host context/session/source attribution：`123 passed`。
+- report maturity/probe contracts：`38 passed`。
+- report-evidence/host-replay/cache/contract correction：`28 passed`。
+- guard：`2 passed`；Ruff、compileall、`git diff --check` 通过。
+- R117 strict host replay：`invariants_pass=true`、`violations=[]`、`baseline_failures=[]`。
+
+### 为什么这些问题会反复出现
+
+根因不是“少写了一个分支”，而是同一个语义在多个层次各自实现、且校验时机比状态变更晚：
+
+1. 同一身份规则分别存在于 discovery、Host 和 ledger，单点更新必然留下漂移。
+2. 工具 schema 接受的值与执行器内部假设不一致，错误直到 snapshot/执行阶段才暴露。
+3. 参数合法性校验位于 mutation 计划之后，失败已经是可见的 partial execution。
+4. 来源归因从“当前最终内存”反推，而不是从本轮已发生事实读取；裁剪或 unload 会破坏历史。
+5. settlement 冻结是终态动作，但独立 Judge 的结论尚未产生；冻结边界早于验证边界。
+6. 缓存由“压缩 transcript”降成本，而压缩会改写 provider 前缀，直接摧毁缓存收益。
+7. 广度与 proof 共用轮询/冷却计数，没有独立生命周期和最终升级条件，导致债务永久留守。
+
+这次修复的原则因此是：共享身份、执行前校验、事件事实归因、Judge 触发的一次性重开、
+append-only 历史、typed workboard，以及 breadth 的硬终态升级；没有再按 DVWA 类别添加特判。
+
+### 仍未假装解决的事项
+
+- R117 的历史3条 mutation debt 不能由新代码自动洗白。上传目录为空是外部事实，但历史工具事务
+  没有留下足以归因到每个 mutation 的恢复证明；新 preflight 只能阻止未来同类非法参数 debt。
+- R117 剩余26条 canonical debt 是报告 partial 的诚实原因，不是单独的报告投影 bug。当前 API
+  报告实际有189项 evidence number map，vulnerability finding 的 `evidence_ids` 非空，未复现
+  “导出 evidence refs 全空”的怀疑。
+- 6次无效参数、12次 contract repair、13.6% duplicate tool ratio 和 35.7% failure recovery
+  仍需新 run 观察残差；本轮只消除了已确认的 status-list、cookie-path 和 source-name 根因。
+- H03/H07/H04/H05/H06 的真实改善、目标轮数和缓存提升必须由下一次单一 clean run 验证；离线
+  合同通过不等于漏洞发现能力已经达标。
+
+因此当前状态是：**七项 R117 通用合同已实现并完成定向验收；能力门仍为 NO-GO，下一轮真实
+run 仍需单独授权。**

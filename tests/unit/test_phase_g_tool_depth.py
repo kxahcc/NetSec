@@ -29,6 +29,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
 )
 from netsec_control_plane.context_planner import _tool_preflight  # noqa: E402
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
+    _normalize_assert_status,
     _normalize_intruder_payloads,
     _tool_schema_summary,
 )
@@ -72,6 +73,21 @@ def test_tool_schema_summary_exposes_required_and_array_arguments() -> None:
 
     assert "required=insertion_point, payloads, url" in summary
     assert "payloads*:array" in summary
+
+
+def test_assert_status_contract_accepts_scalar_and_multi_status_forms() -> None:
+    assert _normalize_assert_status(200) == (200,)
+    assert _normalize_assert_status("403") == (403,)
+    assert _normalize_assert_status([200, "403", 200]) == (200, 403)
+    assert _normalize_assert_status(None) == ()
+
+    for invalid in (True, "ok", [200, "nope"], [99], [600]):
+        try:
+            _normalize_assert_status(invalid)
+        except ValueError:
+            pass
+        else:  # pragma: no cover - assertion guard
+            raise AssertionError(f"invalid assert_status accepted: {invalid!r}")
 
 
 def test_target_shell_binary_routes_to_registered_tool() -> None:
@@ -666,6 +682,135 @@ def test_state_change_workflow_executes_rollback_and_readback(tmp_path) -> None:
         "/engagements/eng-state-change/web-traffic/replay",
         "/engagements/eng-state-change/web-traffic/replay",
     ]
+
+
+def test_state_change_workflow_accepts_multi_status_assertions(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-status-list",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/change",
+                "assert_status": [200, 403],
+                "assert_contains": ["ok"],
+            },
+            "rollback": {
+                "url": "http://target.test/restore",
+                "assert_status": "200",
+                "assert_contains": ["ok"],
+            },
+            "readback": {
+                "url": "http://target.test/state",
+                "assert_status": [200],
+                "assert_contains": ["ok"],
+            },
+        }
+    )
+
+    assert result.output.status == "success"
+    payload = json.loads(result.output.stdout)
+    assert payload["assertions"]["change"]["assert_status"] == [200, 403]
+
+
+def test_state_change_workflow_rejects_bad_status_before_any_mutation(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-status-invalid",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/change",
+                "assert_status": ["not-a-status"],
+                "assert_contains": ["ok"],
+            },
+            "rollback": {
+                "url": "http://target.test/restore",
+                "assert_contains": ["ok"],
+            },
+            "readback": {
+                "url": "http://target.test/state",
+                "assert_contains": ["ok"],
+            },
+        }
+    )
+
+    assert result.output.status == "invalid_arguments"
+    payload = json.loads(result.output.stdout)
+    assert payload["mutation_executed"] is False
+    assert client.calls == []
+
+
+def test_effect_probe_cookie_path_is_preflighted_before_mutation(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-effect-probe-preflight",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/change",
+                "assert_contains": ["changed"],
+            },
+            "rollback": {
+                "url": "http://target.test/restore",
+                "assert_contains": ["restored"],
+            },
+            "readback": {
+                "url": "http://target.test/state",
+                "assert_contains": ["restored"],
+            },
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "arguments": {
+                    "url": "http://target.test/state",
+                    "script": {"include": [{"url": "/helper.js"}]},
+                    "load_cookie_jar_path": "/home/operator/session.jar",
+                },
+            },
+        }
+    )
+
+    assert result.output.status == "invalid_arguments"
+    payload = json.loads(result.output.stdout)
+    assert payload["error"] == "invalid_cookie_jar_path"
+    assert payload["mutation_executed"] is False
+    assert payload["invalid_paths"] == ["/home/operator/session.jar"]
+    assert client.calls == []
 
 
 def test_credential_change_requires_an_asserted_baseline(tmp_path) -> None:

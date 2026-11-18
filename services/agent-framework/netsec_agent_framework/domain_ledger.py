@@ -24,6 +24,9 @@ from urllib.parse import urlparse
 
 from netsec_v2_contracts.class_names import canonical_class_name
 from netsec_v2_contracts.input_semantics import context_only_input_reason
+from netsec_v2_contracts.surface_identity import (
+    is_placeholder_surface_endpoint,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 from .host_coverage_contract import infer_mechanism_requirements
@@ -57,9 +60,6 @@ _NON_ACTIONABLE_SURFACE_SUFFIXES = (
     ".mp3",
     ".wav",
 )
-_PLACEHOLDER_ROUTE_TOKEN_RE = re.compile(
-    r"^[A-Z0-9_]*?(?:MARK(?:ER)?|PLACEHOLDER|SENTINEL|REPLACEME)[A-Z0-9_]*$"
-)
 
 
 def _non_actionable_static_endpoint(endpoint: str) -> bool:
@@ -75,15 +75,7 @@ def _non_actionable_static_endpoint(endpoint: str) -> bool:
 def _placeholder_surface_endpoint(endpoint: str) -> bool:
     """Reject payload markers that were reflected into a URL-like attribute."""
 
-    try:
-        path = urlparse(endpoint).path
-    except ValueError:
-        return False
-    return any(
-        bool(_PLACEHOLDER_ROUTE_TOKEN_RE.fullmatch(segment.strip("{}")))
-        for segment in path.split("/")
-        if segment
-    )
+    return is_placeholder_surface_endpoint(endpoint)
 
 
 class DomainLedgerModel(BaseModel):

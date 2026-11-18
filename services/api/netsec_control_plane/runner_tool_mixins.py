@@ -8,6 +8,7 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import quote, urlparse
 from agent.core.common import safe_int
+from agent.core.path_contracts import invalid_cookie_jar_paths
 from netsec_agent_framework.tool_gateway import ExternalMCPToolGateway
 from .agent_graph import AgentGraphSnapshot, render_graph_text
 from .browser_sessions import authenticated_session_is_fresh
@@ -39,6 +40,40 @@ def _normalize_http_request_object(value: Any) -> dict[str, Any]:
     if not normalized.get("url") and normalized.get("target"):
         normalized["url"] = normalized["target"]
     return normalized
+
+
+def _normalize_assert_status(value: Any) -> tuple[int, ...]:
+    """Normalize a status assertion into a bounded set of HTTP status codes.
+
+    Providers legitimately emit an integer, a numeric string, or a list when a
+    probe accepts more than one safe outcome (for example ``[200, 403]``).
+    Treating a list as ``int(list)`` crashes after the workflow has started.
+    Validation belongs at the request boundary, before any target write.
+    """
+
+    if value is None or value == "":
+        return ()
+    raw = value if isinstance(value, (list, tuple, set, frozenset)) else (value,)
+    statuses: list[int] = []
+    for item in raw:
+        if isinstance(item, bool):
+            raise ValueError("assert_status_must_be_http_status")
+        try:
+            status = int(str(item).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError("assert_status_must_be_http_status") from exc
+        if not 100 <= status <= 599:
+            raise ValueError("assert_status_out_of_range")
+        if status not in statuses:
+            statuses.append(status)
+    return tuple(statuses)
+
+
+def _assert_status_matches(value: Any, response_status: Any) -> bool:
+    expected = _normalize_assert_status(value)
+    if not expected:
+        return True
+    return safe_int(response_status, default=0) in expected
 
 
 def _normalize_intruder_payloads(value: Any) -> list[str]:
@@ -1863,6 +1898,74 @@ class _WebTrafficToolMixin:
         post_change_readback = _normalize_phase(post_change_readback)
         rollback = _normalize_phase(rollback)
         readback = _normalize_phase(readback)
+        for phase_name, phase_request in (
+            ("baseline", baseline),
+            ("change", change),
+            ("post_change_readback", post_change_readback),
+            ("rollback", rollback),
+            ("readback", readback),
+        ):
+            if not phase_request or "assert_status" not in phase_request:
+                continue
+            try:
+                phase_request["assert_status"] = list(
+                    _normalize_assert_status(phase_request.get("assert_status"))
+                )
+            except ValueError as exc:
+                return self._synthetic_result(
+                    tool_id="http_state_change_workflow",
+                    status="invalid_arguments",
+                    summary=(
+                        f"Invalid assert_status in {phase_name}: expected an HTTP "
+                        "status or list of HTTP statuses; no mutation was executed."
+                    ),
+                    stdout={
+                        "type": "http_state_change_workflow",
+                        "stage": "preflight",
+                        "error": str(exc),
+                        "invalid_phase": phase_name,
+                        "mutation_executed": False,
+                    },
+                    stderr=str(exc),
+                    command=(
+                        "web-traffic",
+                        "state-change-workflow",
+                        "assert-status-invalid",
+                    ),
+                    request_arguments=arguments,
+                )
+        bad_phase_cookie_paths = invalid_cookie_jar_paths(
+            {
+                "baseline": baseline,
+                "change": change,
+                "post_change_readback": post_change_readback,
+                "rollback": rollback,
+                "readback": readback,
+            }
+        )
+        if bad_phase_cookie_paths:
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary=(
+                    "A workflow phase contains a cookie-jar path outside artifacts/ "
+                    "or tmp/; no mutation was executed."
+                ),
+                stdout={
+                    "type": "http_state_change_workflow",
+                    "stage": "preflight",
+                    "error": "invalid_cookie_jar_path",
+                    "invalid_paths": bad_phase_cookie_paths,
+                    "mutation_executed": False,
+                },
+                stderr="invalid_cookie_jar_path",
+                command=(
+                    "web-traffic",
+                    "state-change-workflow",
+                    "phase-preflight",
+                ),
+                request_arguments=arguments,
+            )
         direct_transaction = any(
             request.get("multipart_file") or request.get("multipart_fields")
             for request in (baseline, change, post_change_readback, rollback, readback)
@@ -1895,6 +1998,30 @@ class _WebTrafficToolMixin:
                 stdout={"error": "effect_probe_invalid"},
                 stderr="effect_probe_invalid",
                 command=("web-traffic", "state-change-workflow", "effect-probe-invalid"),
+                request_arguments=arguments,
+            )
+        bad_cookie_paths = invalid_cookie_jar_paths(effect_probe_arguments)
+        if bad_cookie_paths:
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary=(
+                    "effect_probe contains a cookie-jar path outside artifacts/ or "
+                    "tmp/; no mutation was executed."
+                ),
+                stdout={
+                    "type": "http_state_change_workflow",
+                    "stage": "preflight",
+                    "error": "invalid_cookie_jar_path",
+                    "invalid_paths": bad_cookie_paths,
+                    "mutation_executed": False,
+                },
+                stderr="invalid_cookie_jar_path",
+                command=(
+                    "web-traffic",
+                    "state-change-workflow",
+                    "effect-probe-preflight",
+                ),
                 request_arguments=arguments,
             )
         credential_mutation = bool(
@@ -1985,8 +2112,10 @@ class _WebTrafficToolMixin:
             output = getattr(result, "output", None)
             if str(getattr(output, "status", "") or "").lower() != "success":
                 return False
-            asserted_status = safe_int(request.get("assert_status"), default=0)
-            if asserted_status and int(snapshot.get("status") or 0) != asserted_status:
+            if not _assert_status_matches(
+                request.get("assert_status"),
+                snapshot.get("status"),
+            ):
                 return False
             response_text = "\n".join(
                 (
@@ -2373,7 +2502,9 @@ class _WebTrafficToolMixin:
             ),
             "assertions": {
                 phase: {
-                    "assert_status": int(request.get("assert_status") or 0),
+                    "assert_status": list(
+                        _normalize_assert_status(request.get("assert_status"))
+                    ),
                     "assert_contains": list(request.get("assert_contains") or ()),
                     "assert_not_contains": list(
                         request.get("assert_not_contains") or ()

@@ -1841,11 +1841,11 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     """Derive an efficient working-set watermark below the provider maximum.
 
     Provider capacity is a safety ceiling, not a desirable execution budget.
-    R110's offline prefix replay showed that append-only calls predict a 96.14%
-    cache hit while three transcript rewrites reduced the measured hit to
-    85.65%. Lowering the watermark would add rewrites and make the primary cost
-    problem worse. Keep the broad 316.8K runway and reduce per-turn duplicate
-    deltas instead.
+    R117 confirmed that a 96K transcript watermark rewrote the cacheable prefix
+    three times and reduced the measured hit to 83.54%, while append-only replay
+    predicted 95.83%. The transcript is an append log; prompt size is controlled
+    by reading from the typed workboard instead of periodically rewriting that
+    log. Keep bounded runway so compaction remains exceptional.
     """
 
     budget = _non_negative_int(context_budget)
@@ -1863,14 +1863,14 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         max(8_000, budget // 3),
     )
     provider_limit = max(8_000, budget - reserve)
-    # Keep the provider window large, but do not let a small fixed state
-    # workboard sit beneath hundreds of historical tool messages. R113 reached
-    # a 97.8K prompt median because the old 316K transcript runway never
-    # compacted. A 96K transcript ceiling gives the typed ledger room while
-    # limiting this to roughly one or two prefix rewrites per target run.
+    # R117 showed that a 96K ceiling is too small for the append-only transcript:
+    # three rewrites erased roughly 12 cache percentage points. Cap at 320K but
+    # otherwise use the same 40% provider runway that previously produced the
+    # best cache behaviour. Prompt growth is addressed by the bounded typed
+    # workboard, not by rewriting the historical transcript.
     working_set_limit = min(
-        96_000,
-        max(48_000, int(provider_limit * 0.15)),
+        320_000,
+        max(48_000, int(provider_limit * 0.40)),
     )
     return max(8_000, min(provider_limit, working_set_limit))
 

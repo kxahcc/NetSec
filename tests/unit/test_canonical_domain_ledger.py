@@ -1151,6 +1151,11 @@ def test_static_document_link_is_not_an_unvisited_executable_surface() -> None:
                 "source_ref": "ev-reflected-marker",
             },
             {
+                "endpoint": "http://target.test/csp/r117cspmarker",
+                "method": "GET",
+                "source_ref": "ev-reflected-lowercase-marker",
+            },
+            {
                 "endpoint": "http://target.test/account/settings",
                 "method": "GET",
                 "source_ref": "ev-app-link",

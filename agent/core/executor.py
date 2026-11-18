@@ -19,6 +19,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from agent.core.common import utc_now_iso
+from agent.core.path_contracts import is_agent_cookie_jar_path
 from agent.integrations.metasploit import (
     MetasploitRPCClient,
     MetasploitRPCConfig,
@@ -2221,12 +2222,7 @@ def _require_agent_cookie_jar_path(path: str) -> None:
     the replay channel from reading arbitrary operator files.
     """
 
-    normalized = path.replace("\\", "/")
-    if (
-        "artifacts/" not in normalized
-        and not normalized.startswith("/tmp/")
-        and not normalized.startswith("tmp/")
-    ):
+    if not is_agent_cookie_jar_path(path):
         raise ToolExecutionError(
             "cookie_jar must live under artifacts/ or tmp/ so replay only reads Agent-owned cookie jars"
         )

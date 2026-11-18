@@ -194,6 +194,21 @@ def test_unresolved_marker_route_is_not_promoted_to_a_discovered_endpoint() -> N
     assert found["discovered_endpoints"] == []
 
 
+def test_numbered_lowercase_reflected_marker_is_not_promoted() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "request_arguments": {"url": "http://target.test/render"},
+            "evidence_refs": ["ev-marker-lower"],
+            "payload": {"output": "<script src='r117cspmarker'></script>"},
+        },
+        target="http://target.test/",
+    )
+
+    assert found["discovered_endpoints"] == []
+
+
 def test_lowercase_real_route_named_marker_is_not_treated_as_a_placeholder() -> None:
     found = discover_surface_observations(
         {

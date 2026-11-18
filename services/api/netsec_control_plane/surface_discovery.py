@@ -23,6 +23,9 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlparse, urlunparse
 
+from netsec_v2_contracts.surface_identity import (
+    is_placeholder_surface_endpoint,
+)
 from netsec_web_intel_agent.surface_inputs import (
     MAX_HTML_PARSE_CHARS,
     build_input_inventory,
@@ -88,9 +91,6 @@ _UNSAFE_ROUTE_MARKERS = (
     "${",
 )
 _ABSOLUTE_HTTP_RE = re.compile(r"^https?://", re.IGNORECASE)
-_PLACEHOLDER_ROUTE_TOKEN_RE = re.compile(
-    r"^[A-Z0-9_]*?(?:MARKER|PLACEHOLDER|SENTINEL|REPLACEME)[A-Z0-9_]*$"
-)
 _SUCCESS_STATUSES = frozenset({"success", "succeeded", "completed", "ok"})
 _NON_INPUT_CONTROL_TYPES = frozenset({"submit", "button", "image", "reset"})
 _SESSION_END_PATH_NAMES = frozenset({"logout", "signout", "logoff", "sign-out", "log-out"})
@@ -203,15 +203,7 @@ def _ends_session(value: str) -> bool:
 def _is_placeholder_route(value: str) -> bool:
     """Reject unresolved template tokens emitted as relative links or srcs."""
 
-    try:
-        path = urlparse(str(value or "")).path
-    except ValueError:
-        return True
-    return any(
-        bool(_PLACEHOLDER_ROUTE_TOKEN_RE.fullmatch(segment.strip("{}")))
-        for segment in path.split("/")
-        if segment
-    )
+    return is_placeholder_surface_endpoint(str(value or ""))
 
 
 def _iter_strings(value: Any, *, depth: int = 0) -> Iterable[str]:

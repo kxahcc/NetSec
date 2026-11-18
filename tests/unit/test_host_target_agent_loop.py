@@ -1234,7 +1234,7 @@ def test_host_runner_invokes_bounded_memory_maintenance_every_ten_turns() -> Non
         )
     )
 
-    assert result.status == "finished"
+    assert result.status == "finished", result.reason
     assert maintenance_turns == [10]
 
 
@@ -1457,6 +1457,76 @@ def test_coverage_lane_starvation_requires_a_grounded_breadth_action() -> None:
     assert "coverage_lane_required_candidates" not in updated.budget
 
 
+def test_input_review_debt_is_batched_per_endpoint_and_method() -> None:
+    units = [
+        {
+            "endpoint": "http://target.test/search",
+            "method": "GET",
+            "location": "query",
+            "name": name,
+        }
+        for name in ("q", "page", "sort")
+    ]
+    state = _state(
+        obligations={},
+        turn_index=6,
+        input_points=units,
+        coverage_gaps={"unreviewed_units": units, "coverage_requirements": []},
+    )
+
+    _append_coverage_lane_checkpoint(state)
+
+    candidates = [
+        row
+        for row in json.loads(state.transcript[-1]["content"])["breadth_candidates"]
+        if row.get("kind") == "input_review"
+    ]
+    assert len(candidates) == 1
+    assert candidates[0]["endpoint"] == "http://target.test/search"
+    assert candidates[0]["method"] == "GET"
+    assert candidates[0]["inputs"] == ["q", "page", "sort"]
+
+
+def test_repeatedly_deferred_breadth_debt_becomes_a_hard_typed_action() -> None:
+    candidate = {
+        "kind": "input_review",
+        "unit": {
+            "endpoint": "http://target.test/search",
+            "method": "GET",
+            "location": "page_batch",
+            "name": "",
+        },
+        "inputs": ["q", "page"],
+        "basis": "unreviewed_input_batch",
+    }
+    state = _state(
+        obligations={},
+        budget={
+            "coverage_lane_required_candidates": [candidate],
+            "coverage_lane_miss_count": 1,
+            "coverage_lane_defer_count": 1,
+        },
+    )
+
+    try:
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "tool_calls": [
+                    {
+                        "tool_id": "curl_http_probe",
+                        "arguments": {"url": "http://target.test/unrelated"},
+                    }
+                ],
+            },
+        )
+    except ValueError as exc:
+        assert str(exc).startswith("coverage_lane_hard_required:")
+    else:  # pragma: no cover - assertion guard
+        raise AssertionError("repeatedly deferred breadth debt remained optional")
+
+
 def test_coverage_debt_age_survives_addition_of_new_frontier_items() -> None:
     first = {
         "endpoint": "http://target.test/first",
@@ -1591,6 +1661,10 @@ def test_placeholder_endpoint_is_not_reintroduced_by_host_state_updates() -> Non
             },
             {
                 "endpoint": "http://target.test/vulnerabilities/csp/MYCSPMARK8",
+                "method": "GET",
+            },
+            {
+                "endpoint": "http://target.test/vulnerabilities/csp/r117cspmarker",
                 "method": "GET",
             },
             {
@@ -10234,6 +10308,63 @@ def test_namespaced_skill_source_without_skill_load_is_not_presented_as_used() -
     ]
 
 
+def test_bare_skill_name_remains_attributable_after_loaded_projection_is_empty() -> None:
+    state = _state(
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "status": "accepted",
+            }
+        },
+        observed_skill_names=["wstg-info-05"],
+        source_tools_used=["skill"],
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "finish",
+            "source_usage": [
+                {
+                    "claim_id": "obligation:custom",
+                    "sources": ["wstg-info-05"],
+                    "query": "response metadata review",
+                    "outcome": "used the observed methodology source",
+                }
+            ],
+        },
+    )
+
+    assert condition == "finish"
+    assert updated.source_usage[0]["sources"] == ["skill"]
+    assert updated.source_usage[0]["source_refs"] == ["skill:wstg-info-05"]
+    assert updated.source_usage[0]["no_source_reason"] == ""
+
+
+def test_skill_search_result_is_retained_as_observed_source_identity() -> None:
+    state = _state(obligations={}, source_tools_used=["skill"])
+
+    _merge_source_shortlist(
+        state,
+        {
+            "tool_id": "skill_search",
+            "status": "success",
+            "request_arguments": {"query": "response metadata"},
+            "payload": {
+                "results": [
+                    {
+                        "name": "wstg-info-05",
+                        "summary": "Review response metadata",
+                    }
+                ]
+            },
+        },
+    )
+
+    assert state.observed_skill_names == ["wstg-info-05"]
+    assert state.source_shortlist[0]["name"] == "wstg-info-05"
+
+
 def test_shadow_runner_completes_tool_claim_verify_loop() -> None:
     turns = iter(
         (
@@ -10255,6 +10386,8 @@ def test_shadow_runner_completes_tool_claim_verify_loop() -> None:
                     }
                 ],
             },
+            {"decision": "finish"},
+            {"decision": "finish"},
             {"decision": "finish"},
         )
     )
@@ -10597,6 +10730,8 @@ def test_claim_settlement_records_unfixable_lane_gap_honestly() -> None:
                 ],
             },
             {"decision": "finish"},
+            {"decision": "finish"},
+            {"decision": "finish"},
         )
     )
     verdicts = iter(
@@ -10610,9 +10745,10 @@ def test_claim_settlement_records_unfixable_lane_gap_honestly() -> None:
             },
             {
                 "obligation_id": "obligation:custom",
-                "status": "accepted",
+                "status": "needs_evidence",
                 "evidence_refs": ["ev-proof"],
-                "reason": "Readback accepted.",
+                "missing": ["readback"],
+                "reason": "The same missing evidence was not produced.",
             },
         )
     )
@@ -10638,8 +10774,9 @@ def test_claim_settlement_records_unfixable_lane_gap_honestly() -> None:
         )
     )
 
-    assert result.status == "finished"
-    assert result.state.turn_index == 4
+    assert result.status == "finished", result.reason
+    assert result.state.turn_index <= 6
+    assert result.state.budget["judge_evidence_tail_segments"] == 1
     assert result.state.obligations["obligation:custom"]["status"] == "not_attempted"
     assert result.state.budget["claim_repair_active"] is False
     assert result.state.budget["settlement_mode"] is True
@@ -10711,7 +10848,7 @@ def test_early_claim_verification_returns_to_proof_without_settlement() -> None:
     assert model_states[1].turn_index == 1
 
 
-def test_needs_evidence_cannot_reopen_tools_after_settlement_started() -> None:
+def test_concrete_needs_evidence_reopens_one_bounded_proof_tail() -> None:
     model_states: list[HostTargetLoopState] = []
     executed_calls: list[dict] = []
     model_turns = iter(
@@ -10779,14 +10916,50 @@ def test_needs_evidence_cannot_reopen_tools_after_settlement_started() -> None:
 
     assert result.status == "finished"
     assert len(model_states) >= 1
-    assert executed_calls == []
     assert result.state.turn_index >= 1
-    assert result.state.obligations["obligation:custom"]["status"] == "not_attempted"
-    assert result.state.budget["claim_repair_active"] is False
-    assert result.state.budget["settlement_mode"] is True
-    assert result.state.budget["terminal_guard_finished_partial"] is True
-    assert result.state.budget["terminal_guard_completion_safe"] is False
-    assert not settlement_reading(result.state)["complete"]
+    assert executed_calls
+    assert result.state.obligations["obligation:custom"]["status"] == "accepted"
+    assert result.state.budget["judge_evidence_tail_segments"] == 1
+    assert any(
+        row.get("kind") == "judge_evidence_tail_granted"
+        for row in result.state.memory
+    )
+
+
+def test_judge_evidence_tail_requires_a_concrete_gap_and_cannot_repeat() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_settlement_turns=4,
+    )
+    state = _state(budget={"settlement_mode": True})
+    vague = ({"obligation_id": "obligation:custom", "status": "needs_evidence"},)
+
+    assert runner._grant_judge_evidence_tail(
+        state,
+        vague,
+        ("obligation:custom",),
+    ) is False
+
+    concrete = (
+        {
+            "obligation_id": "obligation:custom",
+            "status": "needs_evidence",
+            "missing": ["browser execution"],
+        },
+    )
+    assert runner._grant_judge_evidence_tail(
+        state,
+        concrete,
+        ("obligation:custom",),
+    ) is True
+    state.budget["settlement_mode"] = True
+    assert runner._grant_judge_evidence_tail(
+        state,
+        concrete,
+        ("obligation:custom",),
+    ) is False
 
 
 def test_last_proof_claim_finishes_when_coverage_was_recorded_before_freeze() -> None:

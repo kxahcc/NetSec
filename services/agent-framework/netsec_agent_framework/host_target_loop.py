@@ -20,6 +20,9 @@ from urllib.parse import parse_qs, parse_qsl, unquote, urlparse
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
 from netsec_v2_contracts.class_names import canonical_class_name
+from netsec_v2_contracts.surface_identity import (
+    is_placeholder_surface_endpoint,
+)
 from netsec_v2_contracts.input_semantics import (
     context_only_input_reason,
     is_valid_input_name,
@@ -292,9 +295,6 @@ _COVERAGE_CANDIDATE_KIND_PRIORITY = {
     "endpoint_visit": 1,
     "mechanism": 2,
 }
-_PLACEHOLDER_ROUTE_TOKEN_RE = re.compile(
-    r"^[A-Z0-9_]*?(?:MARK(?:ER)?|PLACEHOLDER|SENTINEL|REPLACEME)[A-Z0-9_]*$"
-)
 _PHASE_LABELS = frozenset(
     {"observe", "hypothesize", "validate", "exploit", "verify", "close"}
 )
@@ -503,6 +503,9 @@ class HostTargetLoopState(BaseModel):
     #: later skill_load marks the selected row so the next workboard can tell
     #: "found but never loaded" apart from "actually used".
     source_shortlist: list[dict[str, Any]] = Field(default_factory=list)
+    #: Skill names observed in successful search/load facts. This is event
+    #: provenance, not a claim that the skill is still resident in context.
+    observed_skill_names: list[str] = Field(default_factory=list)
     tool_usage: dict[str, dict[str, Any]] = Field(default_factory=dict)
     recent_results: list[dict[str, Any]] = Field(default_factory=list)
     memory: list[dict[str, Any]] = Field(default_factory=list)
@@ -1673,6 +1676,7 @@ class HostTargetLoopRunner:
             or "terminal_obligation_cannot_be_resubmitted" in str(error)
             or "ready_obligation_action_stalled" in str(error)
             or "agent_action_stalled_no_progress" in str(error)
+            or "coverage_lane_hard_required" in str(error)
             or (
                 "record_state_no_progress" in str(error)
                 and not keep_tools_for_open_proof
@@ -1754,6 +1758,108 @@ class HostTargetLoopRunner:
         self._remember(update)
         self._save_checkpoint(update, HUMAN_GATE)
         return update.model_dump(mode="json")
+
+    def _grant_judge_evidence_tail(
+        self,
+        state: HostTargetLoopState,
+        verdicts: tuple[Mapping[str, Any], ...],
+        obligation_ids: tuple[str, ...],
+    ) -> bool:
+        """Reopen target proof once for a concrete Judge evidence gap.
+
+        Settlement may freeze tools before the independent Judge has finished.
+        A generic "needs evidence" response is not enough to reopen anything;
+        the Judge must name the missing evidence/lane. The grant is global,
+        time-bounded and call-bounded, and the same frozen state cannot request
+        an unlimited sequence of proof tails.
+        """
+
+        if _non_negative_int(state.budget.get("judge_evidence_tail_segments")) >= 1:
+            return False
+        ids = set(obligation_ids)
+        requirements: list[str] = []
+        for verdict in verdicts:
+            obligation_id = str(
+                verdict.get("obligation_id")
+                or verdict.get("obligation_ref")
+                or ""
+            ).strip()
+            if obligation_id not in ids:
+                continue
+            for key in (
+                "missing",
+                "missing_evidence",
+                "required_evidence",
+                "repair_actions",
+            ):
+                value = verdict.get(key)
+                values = value if isinstance(value, (list, tuple)) else [value]
+                for item in values:
+                    if item in (None, "", [], {}):
+                        continue
+                    text = (
+                        json.dumps(item, ensure_ascii=False, sort_keys=True)
+                        if isinstance(item, Mapping)
+                        else str(item).strip()
+                    )
+                    if text and text not in requirements:
+                        requirements.append(text)
+        if not requirements:
+            return False
+        tail_turns = min(4, max(2, self.max_settlement_turns))
+        state.budget["judge_evidence_tail_segments"] = 1
+        state.budget["judge_evidence_tail_end_turn"] = state.turn_index + tail_turns
+        state.budget["judge_evidence_tail_obligation_ids"] = list(obligation_ids)
+        state.budget["judge_evidence_tail_requirements"] = requirements[:16]
+        state.budget["proof_tail_used"] = True
+        state.budget["proof_tail_turns"] = tail_turns
+        state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
+        state.budget["effective_turn_limit"] = state.turn_index + tail_turns
+        state.budget["settlement_mode"] = False
+        state.budget["proof_budget_handoff_done"] = False
+        state.budget.pop("settlement_model_partial_finish", None)
+        state.budget.pop("settlement_auto_finish_reason", None)
+        state.budget.pop("terminal_guard_finished_partial", None)
+        state.budget.pop("terminal_guard_completion_safe", None)
+        state.phase_label = str(
+            state.budget.get("settlement_phase_before") or "validate"
+        )
+        state.budget["claim_repair_active"] = True
+        state.budget["claim_repair_obligation_ids"] = list(obligation_ids)
+        state.budget["claim_repair_tool_turns_remaining"] = tail_turns
+        state.budget["claim_repair_tool_calls_remaining"] = 16
+        state.transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "judge_evidence_tail",
+                        "instruction": (
+                            "Target tools are reopened for one bounded proof tail. "
+                            "Produce the exact evidence gap named by the Judge, then "
+                            "resubmit the same obligation. Do not repeat an action that "
+                            "did not produce the missing evidence."
+                        ),
+                        "obligation_ids": list(obligation_ids),
+                        "missing_evidence": requirements[:16],
+                        "max_turns": tail_turns,
+                        "max_tool_calls": 16,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        )
+        state.memory.append(
+            {
+                "kind": "judge_evidence_tail_granted",
+                "obligation_ids": list(obligation_ids),
+                "missing_evidence": requirements[:16],
+                "turns": tail_turns,
+                "turn_index": state.turn_index,
+            }
+        )
+        return True
 
     def _verify_claims_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         self._remember(state)
@@ -2002,26 +2108,39 @@ class HostTargetLoopRunner:
             == "needs_evidence"
         )
         if needs_evidence_ids:
-            if bool(update.budget.get("settlement_mode")):
-                closed = _terminalize_unresolved_obligations(
+            judge_tail_consumed = (
+                _non_negative_int(
+                    update.budget.get("judge_evidence_tail_segments")
+                )
+                >= 1
+            )
+            if bool(update.budget.get("settlement_mode")) or judge_tail_consumed:
+                reopened = self._grant_judge_evidence_tail(
                     update,
-                    reason="proof_budget_exhausted_before_required_lane_evidence",
-                    obligation_ids=needs_evidence_ids,
+                    verdicts,
+                    needs_evidence_ids,
                 )
-                update.budget["claim_repair_active"] = False
-                update.budget["claim_repair_tool_turns_remaining"] = 0
-                update.budget["claim_repair_tool_calls_remaining"] = 0
-                update.budget.pop("claim_repair_obligation_ids", None)
-                update.memory.append(
-                    {
-                        "kind": "settlement_claim_repair_closed",
-                        "obligation_ids": list(closed),
-                        "reason": (
-                            "Judge requested evidence after target tools were frozen"
-                        ),
-                        "turn_index": update.turn_index,
-                    }
-                )
+                if not reopened:
+                    closed = _terminalize_unresolved_obligations(
+                        update,
+                        reason="proof_budget_exhausted_before_required_lane_evidence",
+                        obligation_ids=needs_evidence_ids,
+                    )
+                    update.budget["claim_repair_active"] = False
+                    update.budget["claim_repair_tool_turns_remaining"] = 0
+                    update.budget["claim_repair_tool_calls_remaining"] = 0
+                    update.budget.pop("claim_repair_obligation_ids", None)
+                    update.memory.append(
+                        {
+                            "kind": "settlement_claim_repair_closed",
+                            "obligation_ids": list(closed),
+                            "reason": (
+                                "Judge requested evidence after target tools were "
+                                "frozen and the bounded evidence tail was unavailable"
+                            ),
+                            "turn_index": update.turn_index,
+                        }
+                    )
             else:
                 update.budget["claim_repair_active"] = True
                 update.budget["claim_repair_obligation_ids"] = list(needs_evidence_ids)
@@ -6913,6 +7032,15 @@ def _contract_repair_correction(
             "intent with new arguments, submit ready claims, or record a justified "
             "coverage disposition."
         )
+    if error.startswith("coverage_lane_hard_required:"):
+        return (
+            "A breadth frontier survived its initial opportunities and a bounded "
+            "deferral. Return decision=record_state now with applicability_records "
+            "for every listed input, or one evidence-backed surface_review_record for "
+            "the listed endpoint/method; a blocked or not-applicable disposition must "
+            "cite observed evidence and a concrete reason. Do not open an unrelated "
+            "proof lane on this repair turn."
+        )
     if error.startswith("claim_requires_known_obligation:"):
         return (
             "Use an exact obligation_id from the current obligations ledger, or if "
@@ -7516,6 +7644,22 @@ def _content_tool_output(
     return _bounded_text(rendered, limit=limit)
 
 
+def _remember_observed_skill_name(
+    state: HostTargetLoopState,
+    name: Any,
+) -> None:
+    normalized = str(name or "").strip()
+    if not normalized:
+        return
+    existing = {
+        str(value or "").strip().casefold(): str(value or "").strip()
+        for value in state.observed_skill_names
+        if str(value or "").strip()
+    }
+    existing.setdefault(normalized.casefold(), normalized)
+    state.observed_skill_names = list(existing.values())[-64:]
+
+
 def _merge_capability_result(
     state: HostTargetLoopState,
     result: Mapping[str, Any],
@@ -7543,6 +7687,7 @@ def _merge_capability_result(
             or arguments.get("skill")
             or ""
         ).strip()
+        _remember_observed_skill_name(state, name)
         for row in state.source_shortlist:
             if str(row.get("name") or "") == name:
                 row["loaded"] = True
@@ -7613,6 +7758,7 @@ def _merge_source_shortlist(
         name = str(raw.get("name") or raw.get("skill") or "").strip()
         if not name:
             continue
+        _remember_observed_skill_name(state, name)
         prior = existing.get(name, {})
         existing[name] = {
             **prior,
@@ -9353,15 +9499,7 @@ def _is_placeholder_endpoint(value: Any) -> bool:
     endpoint = _canonical_endpoint(value)
     if not endpoint:
         return False
-    try:
-        path = urlparse(endpoint).path
-    except ValueError:
-        return False
-    return any(
-        bool(_PLACEHOLDER_ROUTE_TOKEN_RE.fullmatch(segment.strip("{}")))
-        for segment in path.split("/")
-        if segment
-    )
+    return is_placeholder_surface_endpoint(endpoint)
 
 
 def _normalize_input_location(value: Any) -> str:
@@ -10076,6 +10214,11 @@ def _compact_coverage_checkpoint_candidate(
         "endpoint": _bounded_text(unit.get("endpoint"), limit=260),
         "method": _bounded_text(unit.get("method") or "GET", limit=16),
         "parameter": _bounded_text(unit.get("name"), limit=120),
+        "inputs": [
+            _bounded_text(value, limit=120)
+            for value in (candidate.get("inputs") or ())[:12]
+            if str(value or "").strip()
+        ],
         "basis": _bounded_text(candidate.get("basis"), limit=120),
     }
 
@@ -10157,6 +10300,7 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     # Breadth debt that has no model-authored class is still executable.
     # Surface review and endpoint observation are generic capability work, not
     # vulnerability categories, so scheduling them cannot create a class matrix.
+    input_batches: dict[tuple[str, str], dict[str, Any]] = {}
     for row in unreviewed_applicability_units(
         canonical_state,
         limit=None,
@@ -10164,13 +10308,29 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
     ):
         if not isinstance(row, Mapping):
             continue
-        add_candidate(
+        endpoint = _canonical_endpoint(row.get("endpoint") or row.get("target"))
+        method = str(row.get("method") or "GET").strip().upper()
+        name = str(row.get("name") or "").strip()
+        if not endpoint:
+            continue
+        batch = input_batches.setdefault(
+            (endpoint, method),
             {
                 "kind": "input_review",
-                "unit": dict(row),
-                "basis": "unreviewed_input",
-            }
+                "unit": {
+                    "endpoint": endpoint,
+                    "method": method,
+                    "location": "page_batch",
+                    "name": "",
+                },
+                "inputs": [],
+                "basis": "unreviewed_input_batch",
+            },
         )
+        if name and name not in batch["inputs"]:
+            batch["inputs"].append(name)
+    for batch in input_batches.values():
+        add_candidate(batch)
     for row in unvisited_surface_endpoints(
         canonical_state,
         limit=None,
@@ -10313,6 +10473,7 @@ def _coverage_lane_progress_keys(
         return set()
     endpoints: set[str] = set()
     reviewed_units: set[tuple[str, str, str, str]] = set()
+    reviewed_surface_methods: set[tuple[str, str]] = set()
     for row in turn.get("applicability_records") or ():
         if isinstance(row, Mapping):
             endpoint = _canonical_endpoint(row.get("endpoint") or row.get("target"))
@@ -10326,6 +10487,9 @@ def _coverage_lane_progress_keys(
             endpoint = _canonical_endpoint(row.get("endpoint") or row.get("target"))
             if endpoint:
                 endpoints.add(endpoint)
+                reviewed_surface_methods.add(
+                    (endpoint, str(row.get("method") or "GET").strip().upper())
+                )
     endpoints.update(_surface_focus_from_turn(turn))
 
     hypotheses = [
@@ -10366,6 +10530,24 @@ def _coverage_lane_progress_keys(
         candidate_class = canonical_class_name(candidate.get("class"))
         candidate_kind = str(candidate.get("kind") or "mechanism").strip().lower()
         unit_key = _input_unit_key(unit)
+        batch_inputs = {
+            str(value or "").strip()
+            for value in (candidate.get("inputs") or ())
+            if str(value or "").strip()
+        }
+        if candidate_kind == "input_review" and batch_inputs:
+            batch_method = str(unit.get("method") or "GET").strip().upper()
+            reviewed_names = {
+                key[3]
+                for key in reviewed_units
+                if key[0] == endpoint and key[1] == batch_method
+            }
+            if (
+                (endpoint, batch_method) in reviewed_surface_methods
+                or batch_inputs.issubset(reviewed_names)
+            ):
+                addressed.add(_coverage_candidate_key(candidate))
+            continue
         if candidate_kind == "input_review" and all(unit_key):
             if endpoint and endpoint in endpoints and unit_key in reviewed_units:
                 addressed.add(_coverage_candidate_key(candidate))
@@ -12718,6 +12900,27 @@ def validate_agent_decision_turn(
                 _non_negative_int(update.budget.get("coverage_lane_miss_count")) + 1
             )
             if miss_count >= 2:
+                prior_defer_count = _non_negative_int(
+                    update.budget.get("coverage_lane_defer_count")
+                )
+                if prior_defer_count >= 1:
+                    update.budget["coverage_lane_hard_required"] = True
+                    blocking = [
+                        _compact_coverage_checkpoint_candidate(row)
+                        for row in update.budget.get(
+                            "coverage_lane_required_candidates"
+                        )
+                        or ()
+                        if isinstance(row, Mapping)
+                    ][:6]
+                    raise ValueError(
+                        "coverage_lane_hard_required:"
+                        + json.dumps(
+                            {"candidates": blocking},
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        )
+                    )
                 _defer_coverage_lane(
                     update,
                     reason="preserve_active_proof_after_two_breadth_misses",
@@ -12738,6 +12941,7 @@ def validate_agent_decision_turn(
             update.budget.pop("coverage_lane_cooldown_until_turn", None)
             update.budget.pop("coverage_lane_defer_count", None)
             update.budget.pop("coverage_lane_miss_count", None)
+            update.budget.pop("coverage_lane_hard_required", None)
             update.budget["coverage_lane_candidate_ages"] = {
                 str(key): value
                 for key, value in dict(
@@ -13132,6 +13336,17 @@ def validate_agent_decision_turn(
             for name in update.loaded_skills
             if str(name or "").strip()
         }
+        observed_skill_names = set(loaded_skill_names)
+        observed_skill_names.update(
+            str(name or "").strip().lower()
+            for name in update.observed_skill_names
+            if str(name or "").strip()
+        )
+        observed_skill_names.update(
+            str(row.get("name") or "").strip().lower()
+            for row in update.source_shortlist
+            if isinstance(row, Mapping) and str(row.get("name") or "").strip()
+        )
         target_state = (
             update.target_state
             if isinstance(update.target_state, Mapping)
@@ -13148,7 +13363,7 @@ def validate_agent_decision_turn(
         for item in raw_sources:
             source_kind = item if item in _SOURCE_KINDS else item.split(":", 1)[0]
             if source_kind not in _SOURCE_KINDS:
-                if item in loaded_skill_names:
+                if item in observed_skill_names:
                     source_kind = "skill"
                     item = f"skill:{item}"
                 elif item in knowledge_refs:
@@ -13164,7 +13379,7 @@ def validate_agent_decision_turn(
                 if item != source_kind and item not in source_refs:
                     if source_kind == "skill":
                         skill_name = item.split(":", 1)[1].strip().lower()
-                        if skill_name not in loaded_skill_names:
+                        if skill_name not in observed_skill_names:
                             if item not in unobserved_source_refs:
                                 unobserved_source_refs.append(item)
                             continue
@@ -13177,6 +13392,8 @@ def validate_agent_decision_turn(
         # real search in capability_attribution.
         if target_state.get("knowledge_hints"):
             observed_sources.add("knowledge")
+        if observed_skill_names:
+            observed_sources.add("skill")
         if any(
             isinstance(row, Mapping)
             and str(row.get("loaded_by") or "").strip().lower() == "context_planner"
