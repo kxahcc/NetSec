@@ -1861,6 +1861,87 @@ class HostTargetLoopRunner:
         )
         return True
 
+    @staticmethod
+    def _grant_coverage_completion_tail(
+        state: HostTargetLoopState,
+        settlement: Mapping[str, Any],
+        max_settlement_turns: int = 6,
+    ) -> bool:
+        """Reopen target tools once before accepting a debt-heavy partial finish."""
+
+        if bool(state.budget.get("coverage_completion_tail_used")):
+            return False
+        blocking = [
+            dict(row)
+            for row in settlement.get("blocking_debts") or ()
+            if isinstance(row, Mapping)
+        ]
+        if not blocking:
+            return False
+        tool_limit = _non_negative_int(state.budget.get("max_tool_calls"))
+        tools_used = _non_negative_int(state.budget.get("tool_calls_used"))
+        if tool_limit and tool_limit - tools_used < 8:
+            return False
+        tail_turns = min(12, max(6, max_settlement_turns * 2))
+        state.budget["coverage_completion_tail_used"] = True
+        state.budget["coverage_completion_tail_turns"] = tail_turns
+        state.budget["coverage_completion_tail_end_turn"] = (
+            state.turn_index + tail_turns
+        )
+        state.budget["coverage_completion_tail_debt_count"] = len(blocking)
+        state.budget["settlement_mode"] = False
+        state.budget["proof_budget_handoff_done"] = False
+        state.budget.pop("settlement_model_partial_finish", None)
+        state.budget.pop("settlement_auto_finish_reason", None)
+        state.budget.pop("terminal_guard_finished_partial", None)
+        state.budget.pop("terminal_guard_completion_safe", None)
+        state.budget["proof_tail_used"] = True
+        state.budget["proof_tail_turns"] = tail_turns
+        state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
+        state.budget["effective_turn_limit"] = state.turn_index + tail_turns
+        state.phase_label = str(
+            state.budget.get("settlement_phase_before") or "verify"
+        )
+        compact = [
+            {
+                "kind": str(row.get("kind") or ""),
+                "class": str(row.get("mechanism_class") or ""),
+                "target": str(row.get("target") or "")[:220],
+                "reason": str(row.get("reason") or "")[:180],
+            }
+            for row in blocking[:8]
+        ]
+        state.transcript.append(
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "coverage_completion_tail",
+                        "instruction": (
+                            "The model requested partial finish while blocking evidence "
+                            "debt remained and target budget was available. Target tools "
+                            "are reopened once. Resolve the highest-value listed debts "
+                            "with target-bound evidence; do not repeat prior probes. This "
+                            "is the only completion tail in this session."
+                        ),
+                        "turns": tail_turns,
+                        "blocking_debts": compact,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            }
+        )
+        state.memory.append(
+            {
+                "kind": "coverage_completion_tail_granted",
+                "turns": tail_turns,
+                "blocking_debt_count": len(blocking),
+                "turn_index": state.turn_index,
+            }
+        )
+        return True
+
     def _verify_claims_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         self._remember(state)
         self.cancellation.raise_if_cancelled()
@@ -15057,22 +15138,63 @@ def validate_agent_decision_turn(
             not settlement["safe_to_finish"]
             and bool(update.budget.get("settlement_mode"))
         ):
+            if HostTargetLoopRunner._grant_coverage_completion_tail(
+                update,
+                settlement,
+                _non_negative_int(update.budget.get("max_settlement_turns")) or 4,
+            ):
+                update.loop_condition = ""
+                coverage_gap_message = {
+                    "kind": "finish_rejected",
+                    "reason": "coverage_completion_tail",
+                    "blocking_debt_count": settlement["blocking_debt_count"],
+                    "instruction": (
+                        "Target tools are reopened once because blocking debts remain "
+                        "and budget is available. Resolve or evidenceably narrow the "
+                        "listed debts before finishing again."
+                    ),
+                    "blocking_debts": list(settlement["blocking_debts"])[:12],
+                }
+            else:
+                unresolved_obligation_ids = _terminalize_unresolved_obligations(
+                    update,
+                    reason="model_finished_partial_after_tools_frozen",
+                )
+                update.budget["settlement_model_partial_finish"] = True
+                update.budget["coverage_disposition"] = "partial_after_model_finish"
+                update.budget["settlement_unresolved_obligation_ids"] = list(
+                    unresolved_obligation_ids
+                )
+                update.memory.append(
+                    {
+                        "kind": "settlement_model_partial_finish",
+                        "reason": str(turn.get("reason") or "model_finished_partial"),
+                        "unresolved_obligation_ids": list(unresolved_obligation_ids),
+                        "blocking_debt_count": settlement["blocking_debt_count"],
+                        "deferrable_debt_count": settlement["deferrable_debt_count"],
+                        "turn_index": update.turn_index,
+                    }
+                )
+        elif (
+            not settlement["safe_to_finish"]
+            and bool(update.budget.get("coverage_completion_tail_used"))
+        ):
             unresolved_obligation_ids = _terminalize_unresolved_obligations(
                 update,
-                reason="model_finished_partial_after_tools_frozen",
+                reason="model_finished_after_coverage_completion_tail",
             )
             update.budget["settlement_model_partial_finish"] = True
-            update.budget["coverage_disposition"] = "partial_after_model_finish"
+            update.budget["coverage_disposition"] = (
+                "partial_after_coverage_completion_tail"
+            )
             update.budget["settlement_unresolved_obligation_ids"] = list(
                 unresolved_obligation_ids
             )
             update.memory.append(
                 {
-                    "kind": "settlement_model_partial_finish",
-                    "reason": str(turn.get("reason") or "model_finished_partial"),
-                    "unresolved_obligation_ids": list(unresolved_obligation_ids),
+                    "kind": "coverage_completion_tail_partial_finish",
                     "blocking_debt_count": settlement["blocking_debt_count"],
-                    "deferrable_debt_count": settlement["deferrable_debt_count"],
+                    "unresolved_obligation_ids": list(unresolved_obligation_ids),
                     "turn_index": update.turn_index,
                 }
             )
