@@ -8,6 +8,12 @@
 set -e
 ROOT="${NETSEC_ROOT:-/home/kali/netsec}"
 cd "$ROOT"
+# The shared Kali virtualenv may contain an editable install pointing at an
+# older source checkout. A release directory must import its own modules even
+# when it is started outside a Git checkout; otherwise /health can truthfully
+# report the manifest embedded in the new zip while the process is executing
+# old Python code from site-packages.
+export PYTHONPATH="$ROOT/services/api:$ROOT/services/agent-framework:$ROOT/services/web-intel-agent:$ROOT/services/skill-service:$ROOT/services/knowledge-service:$ROOT/packages/contracts:$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 # The server's safe fallback is projection-only, which observes tasks but never
 # claims them. This product launch script owns task execution, so make that
 # authority explicit while still allowing an operator to force projection mode.
