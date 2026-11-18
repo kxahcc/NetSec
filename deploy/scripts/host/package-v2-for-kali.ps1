@@ -25,6 +25,19 @@ try {
     $archive = Join-Path $OutputDir "netsec-agent-v2-$safeBranch-$commit.zip"
     git archive --format zip --output $archive HEAD
 
+    # Discover localized documentation names from the filesystem. Windows
+    # PowerShell 5 reads BOM-less scripts in the active ANSI code page, so
+    # embedding CJK filenames literally corrupted the package manifest on a
+    # Chinese host. ASCII prefix discovery keeps the manifest byte-accurate.
+    $requiredDocPaths = @(
+        Get-ChildItem -LiteralPath (Join-Path $repoRoot "docs") -File |
+            Where-Object {
+                $_.Name -like "Kali*.md" -or $_.Name -like "NetSec Agent V2*.md"
+            } |
+            Sort-Object Name |
+            ForEach-Object { "docs/$($_.Name)" }
+    )
+
     $requiredPaths = @(
         "README.md",
         "pyproject.toml",
@@ -47,10 +60,7 @@ try {
         "deploy/scripts/kali/run-worker-pool-service.sh",
         "deploy/systemd/netsec-v2-agent-worker@.service",
         "deploy/systemd/netsec-v2-worker-pool@.service",
-        "docs/Kali部署与人工验证指南.md",
-        "docs/NetSec Agent V2系统说明.md",
-        "docs/NetSec Agent V2系统设计白皮书.md",
-        "docs/NetSec Agent V2用户使用手册.md",
+        $requiredDocPaths
         "apps/web/package.json",
         "apps/web/package-lock.json",
         "services/api/netsec_control_plane/app.py",

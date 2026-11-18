@@ -76,9 +76,9 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert "working_tree_changes_ignored" in script
     assert "prepare-v2-kali-release.ps1" in script
     assert "deploy/scripts/kali/verify-v2-package.sh" in script
-    assert "docs/Kali部署与人工验证指南.md" in script
-    assert "docs/NetSec Agent V2系统设计白皮书.md" in script
-    assert "docs/NetSec Agent V2用户使用手册.md" in script
+    assert "requiredDocPaths" in script
+    assert '"Kali*.md"' in script
+    assert '"NetSec Agent V2*.md"' in script
     assert "bootstrap-knowledge-stack.sh" in script
     assert "bootstrap-mcp-connectors.sh" in script
     assert "run-mcp-connector.sh" in script
