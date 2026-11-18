@@ -91,10 +91,15 @@ try {
             branch = $branch
             commit = $commitFull
             commit_short = $commit
-            dirty = [bool]$dirty
+            # The package is produced from ``git archive HEAD``. Uncommitted
+            # working-tree changes are never inside it, so the package itself is
+            # an exact commit snapshot even when the operator's checkout is dirty.
+            dirty = $false
+            working_tree_dirty = [bool]$dirty
+            working_tree_changes_ignored = [bool]$dirty
             dirty_allowed = [bool]$AllowDirty
             archive_mode = "git archive HEAD"
-            note = "Only committed tracked files from HEAD are packaged; working tree changes are not included."
+            note = "Package content is exact HEAD; any working-tree changes are excluded and recorded as working_tree_dirty."
         }
         product = [ordered]@{
             name = "NetSec Agent V2"

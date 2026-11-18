@@ -71,7 +71,9 @@ def test_windows_kali_package_script_embeds_manifest_and_sidecars() -> None:
     assert ".manifest.json" in script
     assert ".sha256" in script
     assert "git archive --format zip --output $archive HEAD" in script
-    assert "Only committed tracked files from HEAD are packaged" in script
+    assert "Package content is exact HEAD" in script
+    assert "working_tree_dirty" in script
+    assert "working_tree_changes_ignored" in script
     assert "prepare-v2-kali-release.ps1" in script
     assert "deploy/scripts/kali/verify-v2-package.sh" in script
     assert "docs/Kali部署与人工验证指南.md" in script
