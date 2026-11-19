@@ -1168,11 +1168,8 @@ attribution 和 prompt work-set 五类根因。
 - Host transcript 水位从 320K 调整到 900K profile 下约 126.7K，cap 128K。用 R118 实际
   context metrics 离线模拟：只触发 1 次 compaction，prompt median 约从 109.8K 降到 65K，
   同时避免回到 R117 的 3 次前缀改写。
-- settlement 中模型第一次请求 partial finish 且仍有 blocking debt、turn/tool budget 尚存时，
-  允许一次最多 12 turns 的 coverage completion tail；后续再次 finish 才记录 truthful partial。
-  该 tail 每 session 仅一次，不改变 target-unreachable 或硬预算耗尽语义。
 
-本轮受影响回归：Host loop/worker/context `497 passed`；ledger/source/capability/report/replay/
+本轮受影响回归：Host loop/worker/context `496 passed`；ledger/source/capability/report/replay/
 contract 聚合 `121 passed`；Ruff、compileall、`git diff --check` 通过。未启动真实 run。
 
 ## R119 clean acceptance（2026-11-19）

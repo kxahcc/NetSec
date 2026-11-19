@@ -234,8 +234,9 @@ R118 后的离线收口已经完成：typed HTTP auth provenance、最小 claim 
 mechanism family 去重、resource-level applicability 规范化、no-source 哨兵处理，以及
 900K profile 下约 126.7K 的 transcript 水位。R118 trace 重算 canonical debt 为 12，离线
 上下文模拟预计 1 次 compaction、prompt median 约 65K。若 settlement 首次 partial finish
-时仍有 blocking debt 且预算尚存，系统会开启且只开启一次 coverage completion tail。
-对应受影响回归 `497 + 121 passed`，尚未用新真实 run 验证能力提升。
+时仍有 blocking debt 且预算尚存，R119 曾开启一次 coverage completion tail；实测没有
+减少 debt，反而增加合同修复和无效轮次，因此该机制已经撤销，恢复到 truthful partial
+finish。对应受影响回归 `497 + 121 passed`，尚未用新真实 run 验证能力提升。
 
 R119 实测未通过：score `0.7653`，13 findings，core recall 83.33%，extended recall 16.67%；
 FI/setup/stored-XSS 成功，但 file upload 与 weak-session 回归缺失，contract repairs 升至 27，

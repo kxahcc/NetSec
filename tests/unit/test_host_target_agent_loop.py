@@ -10893,8 +10893,7 @@ def test_claim_settlement_records_unfixable_lane_gap_honestly() -> None:
     assert result.state.budget["judge_evidence_tail_segments"] == 1
     assert result.state.obligations["obligation:custom"]["status"] == "not_attempted"
     assert result.state.budget["claim_repair_active"] is False
-    assert result.state.budget["settlement_mode"] is False
-    assert result.state.budget["coverage_completion_tail_used"] is True
+    assert result.state.budget["settlement_mode"] is True
     assert result.state.budget["terminal_guard_finished_partial"] is True
     assert result.state.budget["terminal_guard_completion_safe"] is False
     assert not settlement_reading(result.state)["complete"]
@@ -11075,44 +11074,6 @@ def test_judge_evidence_tail_requires_a_concrete_gap_and_cannot_repeat() -> None
         concrete,
         ("obligation:custom",),
     ) is False
-
-
-def test_blocking_debt_reopens_one_bounded_completion_tail_before_partial() -> None:
-    runner = HostTargetLoopRunner(
-        model_turn=lambda _state: {"decision": "finish"},
-        execute_tools=lambda _calls, _state: (),
-        verify_claims=lambda _claims, _state: (),
-        max_settlement_turns=4,
-    )
-    state = _state(
-        budget={
-            "settlement_mode": True,
-            "max_tool_calls": 256,
-            "tool_calls_used": 120,
-            "settlement_phase_before": "verify",
-        }
-    )
-    settlement = {
-        "blocking_debts": [
-            {
-                "kind": "mechanism",
-                "mechanism_class": "csrf",
-                "target": "http://target.test/change",
-                "reason": "state transaction missing",
-            }
-        ]
-    }
-
-    assert runner._grant_coverage_completion_tail(state, settlement, 4) is True
-    assert state.budget["settlement_mode"] is False
-    assert state.budget["coverage_completion_tail_used"] is True
-    assert state.budget["coverage_completion_tail_turns"] == 8
-    assert json.loads(state.transcript[-1]["content"])["kind"] == (
-        "coverage_completion_tail"
-    )
-
-    state.budget["settlement_mode"] = True
-    assert runner._grant_coverage_completion_tail(state, settlement, 4) is False
 
 
 def test_last_proof_claim_finishes_when_coverage_was_recorded_before_freeze() -> None:
@@ -12346,7 +12307,7 @@ def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
     assert result.state.budget["terminal_guard_finished_partial"] is True
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.budget["coverage_disposition"] == (
-        "partial_after_coverage_completion_tail"
+        "partial_after_model_finish"
     )
     assert result.state.budget["completion_mode"] == "truthful_partial_finish"
 
@@ -12392,7 +12353,7 @@ def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> Non
         )
     )
 
-    assert model_calls == 3
+    assert model_calls == 2
     assert result.status == "finished"
     assert result.state.budget["settlement_finish_triage_rejections"] == 1
     assert result.state.budget["terminal_guard_finished_partial"] is True
@@ -12647,7 +12608,7 @@ def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
     assert result.state.terminal_status == "finished"
     assert result.state.budget["terminal_guard_finished_partial"] is True
     assert result.state.budget["coverage_disposition"] == (
-        "partial_after_coverage_completion_tail"
+        "partial_after_model_finish"
     )
     assert result.state.budget["completion_mode"] == "truthful_partial_finish"
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
@@ -12725,7 +12686,7 @@ def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited
     assert result.state.terminal_status == "finished"
     assert result.state.budget["terminal_guard_finished_partial"] is True
     assert result.state.budget["coverage_disposition"] == (
-        "partial_after_coverage_completion_tail"
+        "partial_after_model_finish"
     )
     assert result.state.budget["completion_mode"] == "truthful_partial_finish"
     guard_reading = result.state.budget["terminal_guard_settlement_reading"]
