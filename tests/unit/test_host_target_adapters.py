@@ -37,6 +37,7 @@ from netsec_control_plane.host_target_adapters import (  # noqa: E402
     ControlPlaneEvidenceVerifier,
     build_host_target_event_emitter,
     build_control_plane_claim_judge,
+    build_control_plane_tool_adapter,
 )
 import netsec_control_plane.host_target_adapters as host_target_adapters_module  # noqa: E402
 from netsec_control_plane.event_taxonomy import classify_event_type  # noqa: E402
@@ -109,6 +110,117 @@ def test_tool_gateway_adapter_preserves_canonical_evidence_identity(tmp_path: Pa
         == "asset-target"
     )
     assert adapter.calls[0]["evidence_refs"] == results[0]["evidence_refs"]
+
+
+def test_control_plane_tool_adapter_normalizes_and_preflights_schema_aliases() -> None:
+    schema = {
+        "type": "object",
+        "required": ["url", "assert_status"],
+        "properties": {
+            "url": {"type": "string"},
+            "assert_status": {
+                "type": "array",
+                "items": {"type": "integer"},
+            },
+            "reason": {"type": "string"},
+        },
+        "additionalProperties": False,
+    }
+
+    class Registry:
+        def resolve(self, tool_id: str) -> str:
+            return tool_id
+
+        def has(self, _tool_id: str) -> bool:
+            return True
+
+        def get(self, _tool_id: str):
+            return SimpleNamespace(repeatable=True, mutates_target_state=False)
+
+        def parameters_schema(self, _tool_id: str) -> dict:
+            return schema
+
+    class Gateway:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict]] = []
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls.append((tool_id, dict(arguments)))
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "request completed"},
+                request_arguments=dict(arguments),
+                envelope={"envelope_id": "toolenv-schema-normalized"},
+            )
+
+    gateway = Gateway()
+    adapter = build_control_plane_tool_adapter(gateway, registry=Registry())
+
+    result = adapter(
+        (
+            {
+                "call_id": "call-schema-normalized",
+                "tool_id": "curl_http_probe",
+                "reason": "Check the exact response status.",
+                "arguments": {
+                    "target": "http://target.test/item",
+                    "assert_status": "200",
+                },
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["status"] == "success"
+    assert gateway.calls[0][1]["url"] == "http://target.test/item"
+    assert gateway.calls[0][1]["assert_status"] == [200]
+    assert "target" not in gateway.calls[0][1]
+
+
+def test_control_plane_tool_schema_failure_never_reaches_gateway() -> None:
+    schema = {
+        "type": "object",
+        "required": ["url"],
+        "properties": {"url": {"type": "string"}, "reason": {"type": "string"}},
+        "additionalProperties": False,
+    }
+
+    class Registry:
+        def resolve(self, tool_id: str) -> str:
+            return tool_id
+
+        def has(self, _tool_id: str) -> bool:
+            return True
+
+        def get(self, _tool_id: str):
+            return SimpleNamespace(repeatable=True, mutates_target_state=False)
+
+        def parameters_schema(self, _tool_id: str) -> dict:
+            return schema
+
+    class Gateway:
+        calls = 0
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls += 1
+            raise AssertionError("invalid schema must be rejected before the gateway")
+
+    adapter = build_control_plane_tool_adapter(Gateway(), registry=Registry())
+    result = adapter(
+        (
+            {
+                "call_id": "call-schema-invalid",
+                "tool_id": "curl_http_probe",
+                "reason": "Missing URL.",
+                "arguments": {},
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["status"] == "invalid_arguments"
+    assert "tool_arguments_schema_invalid" in result["summary"]
 
 
 def test_resource_read_gateway_result_emits_target_bound_content_readback() -> None:
@@ -1355,12 +1467,14 @@ def test_event_emitter_binds_store_identity_without_creating_a_second_run() -> N
     state = _state(mission_id="mission-1")
 
     emitter("host.session.started", {"turn_index": 0}, state)
+    emitter("host.session.started", {"turn_index": 0}, state)
 
     assert calls[0]["engagement_id"] == "eng-adapter"
     assert calls[0]["event_type"] == "host.session.started"
     assert calls[0]["run_id"] == "host-adapter"
     assert calls[0]["mission_id"] == "mission-1"
     assert calls[0]["actor"] == "host_target_agent"
+    assert calls[0]["event_id"] == calls[1]["event_id"]
 
 
 def test_checkpoint_fork_does_not_rewrite_the_source_thread() -> None:

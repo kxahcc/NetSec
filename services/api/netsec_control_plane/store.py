@@ -112,6 +112,34 @@ def _normalize_event_created_at(event: AgentEvent) -> AgentEvent:
     return event.model_copy(update={"created_at": _utc_now()})
 
 
+def _event_request_matches(
+    existing: AgentEvent,
+    *,
+    engagement_id: str,
+    event_type: str,
+    actor: str,
+    payload: dict[str, Any],
+    run_id: str | None,
+    mission_id: str | None,
+    conversation_id: str | None,
+    graph_run_id: str | None,
+    evidence_refs: tuple[EvidenceReference, ...],
+) -> bool:
+    """Whether a retried deterministic event id denotes the same write."""
+
+    return bool(
+        existing.engagement_id == engagement_id
+        and existing.event_type == event_type
+        and existing.actor == actor
+        and existing.payload == payload
+        and existing.run_id == run_id
+        and existing.mission_id == mission_id
+        and existing.conversation_id == conversation_id
+        and existing.graph_run_id == graph_run_id
+        and tuple(existing.evidence_refs) == tuple(evidence_refs)
+    )
+
+
 def _normalize_event_sequence_clocks(events: tuple[AgentEvent, ...]) -> tuple[AgentEvent, ...]:
     """Remove old far-future timestamps that break sequence ordering.
 
@@ -516,6 +544,7 @@ class ControlPlaneStore(Protocol):
         self,
         engagement_id: str,
         *,
+        event_id: str | None = None,
         event_type: str,
         actor: str,
         payload: dict,
@@ -1139,6 +1168,7 @@ class InMemoryControlPlaneStore:
         self,
         engagement_id: str,
         *,
+        event_id: str | None = None,
         event_type: str,
         actor: str,
         payload: dict,
@@ -1151,10 +1181,38 @@ class InMemoryControlPlaneStore:
         if engagement_id not in self._events:
             raise ContractViolation(f"unknown engagement {engagement_id}")
         assert_event_type_is_classified(event_type)
+        requested_event_id = str(event_id or "").strip()
+        if requested_event_id:
+            existing = next(
+                (
+                    row
+                    for rows in self._events.values()
+                    for row in rows
+                    if row.event_id == requested_event_id
+                ),
+                None,
+            )
+            if existing is not None:
+                if _event_request_matches(
+                    existing,
+                    engagement_id=engagement_id,
+                    event_type=event_type,
+                    actor=actor,
+                    payload=payload,
+                    run_id=run_id,
+                    mission_id=mission_id,
+                    conversation_id=conversation_id,
+                    graph_run_id=graph_run_id,
+                    evidence_refs=evidence_refs,
+                ):
+                    return existing
+                raise ContractViolation(
+                    f"event id {requested_event_id} already exists with different content"
+                )
         if event_type.startswith(_VIEW_CACHE_INVALIDATING_EVENT_PREFIXES):
             self._mutation_version += 1
         event = AgentEvent(
-            event_id=f"evt_{uuid4().hex}",
+            event_id=requested_event_id or f"evt_{uuid4().hex}",
             engagement_id=engagement_id,
             mission_id=mission_id,
             conversation_id=conversation_id,

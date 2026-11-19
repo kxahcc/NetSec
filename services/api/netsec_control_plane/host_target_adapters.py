@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from jsonschema import Draft202012Validator
+
 from netsec_agent_framework.host_target_adapters import (
+    HostTargetAdapterContractError,
     HostClaimJudgeAdapter,
     HostClaimProvider,
     HostToolGatewayAdapter,
@@ -37,8 +42,23 @@ def build_host_target_event_emitter(
         payload: dict[str, Any],
         state: HostTargetLoopState,
     ) -> Any:
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                {
+                    "engagement_id": state.engagement_id,
+                    "run_id": state.host_run_id,
+                    "event_type": event_type,
+                    "payload": payload,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
         return emit_control_plane_event(store,
             state.engagement_id,
+            event_id=f"evt_host_{fingerprint}",
             event_type=event_type,
             actor=actor,
             payload=dict(payload),
@@ -64,10 +84,94 @@ def build_control_plane_tool_adapter(
         spec = registry.get(tool_id)
         return bool(spec.repeatable and not spec.mutates_target_state)
 
+    def normalize_schema_value(value: Any, schema: Mapping[str, Any]) -> Any:
+        schema_type = str(schema.get("type") or "").strip().lower()
+        if isinstance(value, list):
+            item_schema = schema.get("items")
+            if isinstance(item_schema, Mapping):
+                return [
+                    normalize_schema_value(item, item_schema)
+                    for item in value
+                ]
+            return value
+        if schema_type == "array" and value is not None:
+            item_schema = schema.get("items")
+            normalized = (
+                normalize_schema_value(value, item_schema)
+                if isinstance(item_schema, Mapping)
+                else value
+            )
+            return [normalized]
+        if isinstance(value, Mapping):
+            properties = schema.get("properties")
+            properties = properties if isinstance(properties, Mapping) else {}
+            normalized = {
+                str(key): (
+                    normalize_schema_value(item, properties[str(key)])
+                    if str(key) in properties
+                    and isinstance(properties[str(key)], Mapping)
+                    else item
+                )
+                for key, item in value.items()
+            }
+            if (
+                "url" in properties
+                and "url" not in normalized
+                and "target" in normalized
+                and isinstance(properties["url"], Mapping)
+            ):
+                normalized["url"] = normalize_schema_value(
+                    normalized.pop("target"),
+                    properties["url"],
+                )
+            return normalized
+        if schema_type == "integer" and isinstance(value, str):
+            try:
+                return int(value.strip())
+            except ValueError:
+                return value
+        if schema_type == "number" and isinstance(value, str):
+            try:
+                return float(value.strip())
+            except ValueError:
+                return value
+        if schema_type == "boolean" and isinstance(value, str):
+            normalized_boolean = value.strip().lower()
+            if normalized_boolean in {"true", "false"}:
+                return normalized_boolean == "true"
+        return value
+
+    def validate_arguments(tool_id: str, arguments: dict[str, Any]) -> None:
+        resolved_tool_id = registry.resolve(tool_id)
+        if not registry.has(resolved_tool_id):
+            return
+        schema = registry.parameters_schema(resolved_tool_id)
+        normalized = normalize_schema_value(arguments, schema)
+        if not isinstance(normalized, dict):
+            raise HostTargetAdapterContractError(
+                f"tool {resolved_tool_id!r} arguments must be an object"
+            )
+        arguments.clear()
+        arguments.update(normalized)
+        errors = sorted(
+            Draft202012Validator(schema).iter_errors(arguments),
+            key=lambda item: tuple(str(part) for part in item.path),
+        )
+        if not errors:
+            return
+        details = "; ".join(
+            f"{'/'.join(str(part) for part in error.path) or '<root>'}: {error.message}"
+            for error in errors[:6]
+        )
+        raise HostTargetAdapterContractError(
+            f"tool_arguments_schema_invalid:{resolved_tool_id}:{details}"
+        )
+
     return HostToolGatewayAdapter(
         gateway,
         cancellation=cancellation,
         parallel_safe=parallel_safe,
+        argument_validator=validate_arguments,
     )
 
 

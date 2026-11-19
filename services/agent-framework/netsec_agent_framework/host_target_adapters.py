@@ -138,12 +138,14 @@ class HostToolGatewayAdapter:
         cancellation: ExecutionCancellation | None = None,
         parallel_safe: ToolParallelSafety | None = None,
         prepare_call: ToolCallPreparer | None = None,
+        argument_validator: Callable[[str, dict[str, Any]], None] | None = None,
         max_workers: int = 4,
     ) -> None:
         self.gateway = gateway
         self.cancellation = cancellation or ExecutionCancellation()
         self.parallel_safe = parallel_safe
         self.prepare_call = prepare_call
+        self.argument_validator = argument_validator
         self.max_workers = max(1, int(max_workers))
         self.calls: list[dict[str, Any]] = []
         self._lock = threading.Lock()
@@ -163,9 +165,13 @@ class HostToolGatewayAdapter:
                     if self.prepare_call is not None
                     else call
                 )
-                normalized_calls.append(
-                    (index, self._validate_call(prepared))
-                )
+                normalized = self._validate_call(prepared)
+                if self.argument_validator is not None:
+                    self.argument_validator(
+                        str(normalized["tool_id"]),
+                        normalized["arguments"],
+                    )
+                normalized_calls.append((index, normalized))
             except (HostTargetAdapterContractError, TypeError, ValueError) as exc:
                 # Model output is untrusted input.  A malformed call must become
                 # an observation the Agent can repair on the next turn, not a

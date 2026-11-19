@@ -1211,21 +1211,32 @@ class HostTargetLoopRunner:
         update.budget.pop("claim_submit_repair_active", None)
         update.budget.pop("claim_submit_repair_obligation_ids", None)
         update.budget.pop("claim_submit_repair_opportunity_ids", None)
-        failures = int(update.budget.get("model_contract_failures") or 0) + 1
         signature = _model_contract_failure_signature(str(error))
+        workflow_correction = _is_workflow_correction_error(str(error))
+        failures = int(update.budget.get("model_contract_failures") or 0)
+        if workflow_correction:
+            update.budget["workflow_correction_count"] = (
+                int(update.budget.get("workflow_correction_count") or 0) + 1
+            )
+            update.budget["last_workflow_correction_signature"] = signature
+        else:
+            failures += 1
         # The repair allowance is consecutive failures since the last valid
         # decision, regardless of which malformed shape the provider emitted.
         # Alternating signatures used to reset this counter and let one session
         # burn an unbounded number of repair turns. Lifetime failure count stays
         # as telemetry; it is not a termination gate because a long session may
         # recover repeatedly while still producing valid evidence.
-        consecutive = (
-            int(update.budget.get("consecutive_model_contract_failures") or 0)
-            + 1
+        prior_consecutive = int(
+            update.budget.get("consecutive_model_contract_failures") or 0
         )
+        consecutive = prior_consecutive + 1
         update.budget["model_contract_failures"] = failures
         update.budget["consecutive_model_contract_failures"] = consecutive
-        update.budget["model_contract_failure_signature"] = signature
+        if workflow_correction:
+            update.budget.pop("model_contract_failure_signature", None)
+        else:
+            update.budget["model_contract_failure_signature"] = signature
         claim_repair_ids: list[str] = list(
             dict.fromkeys(
                 str(item)
@@ -6892,6 +6903,26 @@ def _is_claim_binding_contract_error(error: str) -> bool:
             "claim_evidence_opportunity_mismatch:",
             "claim_obligation_semantic_mismatch:",
             "claim_report_fields_missing:",
+            "terminal_obligation_cannot_be_resubmitted",
+        )
+    )
+
+
+def _is_workflow_correction_error(error: str) -> bool:
+    """Whether a valid model decision needs more work instead of schema repair."""
+
+    text = str(error or "")
+    return any(
+        marker in text
+        for marker in (
+            "claim_lane_evidence_missing:",
+            "claim_evidence_opportunity_mismatch:",
+            "claim_obligation_semantic_mismatch:",
+            "claim_requires_known_obligation:",
+            "claim_requires_known_evidence_opportunity:",
+            "coverage_lane_hard_required",
+            "obligation_status_requires_judge:",
+            "terminal_hypothesis_cannot_be_mutated:",
             "terminal_obligation_cannot_be_resubmitted",
         )
     )

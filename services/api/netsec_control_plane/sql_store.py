@@ -25,6 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.pool import NullPool
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
 
 from netsec_v2_contracts import (
     AgentEvent,
@@ -70,6 +71,7 @@ from .store import (
     TargetSelectionResult,
     WebAssessmentRecord,
     _DEFAULT_VIEW_PAYLOAD_TYPES,
+    _event_request_matches,
     _model_usage_from_payload,
     _normalize_event_created_at,
     _normalize_event_sequence_clocks,
@@ -1311,6 +1313,7 @@ class SqlControlPlaneStore:
         self,
         engagement_id: str,
         *,
+        event_id: str | None = None,
         event_type: str,
         actor: str,
         payload: dict[str, Any],
@@ -1322,13 +1325,21 @@ class SqlControlPlaneStore:
     ) -> AgentEvent:
         from netsec_control_plane.store import _VIEW_CACHE_INVALIDATING_EVENT_PREFIXES
 
-        if event_type.startswith(_VIEW_CACHE_INVALIDATING_EVENT_PREFIXES):
-            self._mutation_version += 1
+        requested_event_id = str(event_id or "").strip()
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
+            existed_before = bool(
+                requested_event_id
+                and conn.execute(
+                    select(events.c.sequence_id).where(
+                        events.c.event_id == requested_event_id
+                    )
+                ).scalar_one_or_none()
+            )
             event = self._append_event(
                 conn,
                 engagement_id,
+                event_id=event_id,
                 event_type=event_type,
                 actor=actor,
                 payload=payload,
@@ -1338,6 +1349,11 @@ class SqlControlPlaneStore:
                 graph_run_id=graph_run_id,
                 evidence_refs=evidence_refs,
             )
+            if (
+                not existed_before
+                and event_type.startswith(_VIEW_CACHE_INVALIDATING_EVENT_PREFIXES)
+            ):
+                self._mutation_version += 1
             return event
 
     def create_host_run(self, record: HostRunRecord, *, actor: str = "control_plane") -> HostRunRecord:
@@ -1649,6 +1665,7 @@ class SqlControlPlaneStore:
         conn: Connection,
         engagement_id: str,
         *,
+        event_id: str | None = None,
         event_type: str,
         actor: str,
         payload: dict[str, Any],
@@ -1661,8 +1678,33 @@ class SqlControlPlaneStore:
         assert_event_type_is_classified(event_type)
         if not self._engagement_exists(conn, engagement_id):
             raise ContractViolation(f"unknown engagement {engagement_id}")
+        requested_event_id = str(event_id or "").strip()
+        if requested_event_id:
+            existing_document = conn.execute(
+                select(events.c.event).where(
+                    events.c.event_id == requested_event_id
+                )
+            ).scalar_one_or_none()
+            if existing_document is not None:
+                existing = AgentEvent.model_validate(existing_document)
+                if _event_request_matches(
+                    existing,
+                    engagement_id=engagement_id,
+                    event_type=event_type,
+                    actor=actor,
+                    payload=payload,
+                    run_id=run_id,
+                    mission_id=mission_id,
+                    conversation_id=conversation_id,
+                    graph_run_id=graph_run_id,
+                    evidence_refs=evidence_refs,
+                ):
+                    return existing
+                raise ContractViolation(
+                    f"event id {requested_event_id} already exists with different content"
+                )
         event = AgentEvent(
-            event_id=f"evt_{uuid4().hex}",
+            event_id=requested_event_id or f"evt_{uuid4().hex}",
             engagement_id=engagement_id,
             mission_id=mission_id,
             conversation_id=conversation_id,
@@ -1674,17 +1716,48 @@ class SqlControlPlaneStore:
             evidence_refs=evidence_refs,
         )
         event = _normalize_event_created_at(event)
-        conn.execute(
-            events.insert().values(
-                event_id=event.event_id,
+        insert_values = {
+            "event_id": event.event_id,
+            "engagement_id": engagement_id,
+            "run_id": run_id,
+            "event_type": event_type,
+            "actor": actor,
+            "event": event.model_dump(mode="json"),
+            "created_at": event.created_at,
+        }
+        try:
+            if requested_event_id:
+                with conn.begin_nested():
+                    conn.execute(events.insert().values(**insert_values))
+            else:
+                conn.execute(events.insert().values(**insert_values))
+        except IntegrityError:
+            if not requested_event_id:
+                raise
+            existing_document = conn.execute(
+                select(events.c.event).where(
+                    events.c.event_id == requested_event_id
+                )
+            ).scalar_one_or_none()
+            if existing_document is None:
+                raise
+            existing = AgentEvent.model_validate(existing_document)
+            if _event_request_matches(
+                existing,
                 engagement_id=engagement_id,
-                run_id=run_id,
                 event_type=event_type,
                 actor=actor,
-                event=event.model_dump(mode="json"),
-                created_at=event.created_at,
-            )
-        )
+                payload=payload,
+                run_id=run_id,
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                graph_run_id=graph_run_id,
+                evidence_refs=evidence_refs,
+            ):
+                return existing
+            raise ContractViolation(
+                f"event id {requested_event_id} already exists with different content"
+            ) from None
         if event_type == "agent_runtime.model_call_completed":
             usage_record = _model_usage_from_payload(event.event_id, engagement_id, payload, event.created_at)
             if usage_record is not None:

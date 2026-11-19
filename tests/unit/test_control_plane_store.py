@@ -266,6 +266,33 @@ def test_store_model_usage_ledger_records_and_survives_delete() -> None:
     assert len(store.list_model_usage()) == 1
 
 
+def test_deterministic_event_id_is_durable_and_conflicts_fail_closed() -> None:
+    store, engagement_id, _asset_id = populated_store()
+    request = {
+        "event_id": "evt_deterministic_host_1",
+        "event_type": "host.agent_turn.completed",
+        "actor": "host_target_agent",
+        "payload": {"turn_index": 7, "transition": "agent_turn"},
+        "run_id": "host-run-1",
+    }
+
+    first = store.append_event(engagement_id, **request)
+    before = store.count_events(engagement_id)
+    mutation_version = store.mutation_version
+    second = store.append_event(engagement_id, **request)
+
+    assert second.event_id == first.event_id
+    assert second.payload == first.payload
+    assert store.count_events(engagement_id) == before
+    assert store.mutation_version == mutation_version
+
+    with pytest.raises(ContractViolation, match="already exists with different content"):
+        store.append_event(
+            engagement_id,
+            **{**request, "payload": {"turn_index": 8}},
+        )
+
+
 def test_store_model_usage_derives_missing_uncached_prompt_tokens() -> None:
     store, engagement_id, _asset_id = populated_store()
     store.append_event(

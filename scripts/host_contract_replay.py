@@ -80,6 +80,7 @@ def _compact_budget(value: Any) -> dict[str, Any]:
             "resource_reads_remaining",
             "artifact_repeat_read_count",
             "model_contract_failures",
+            "workflow_correction_count",
             "decision_loop_breaker_count",
             "coverage_lane_starvation_count",
             "proof_tail_used",

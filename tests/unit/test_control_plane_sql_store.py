@@ -273,6 +273,44 @@ def test_append_event_rejects_unclassified_event_types(tmp_path: Path) -> None:
             )
 
 
+def test_sql_deterministic_event_id_is_idempotent_across_store_reopen(
+    tmp_path: Path,
+) -> None:
+    with disposable_sqlite_path() as path:
+        store = SqlControlPlaneStore(sqlite_url(path))
+        store.create_engagement(
+            EngagementCreateRequest(
+                engagement_id="eng-deterministic-event",
+                root_domains=("example.test",),
+            )
+        )
+        request = {
+            "event_id": "evt_deterministic_host_sql_1",
+            "event_type": "host.agent_turn.completed",
+            "actor": "host_target_agent",
+            "payload": {"turn_index": 9, "transition": "agent_turn"},
+            "run_id": "host-run-sql-1",
+        }
+        first = store.append_event("eng-deterministic-event", **request)
+        reopened = SqlControlPlaneStore(sqlite_url(path))
+        mutation_version = reopened.mutation_version
+        second = reopened.append_event("eng-deterministic-event", **request)
+
+        assert second.event_id == first.event_id
+        assert reopened.mutation_version == mutation_version
+        assert len(
+            reopened.list_events_by_types(
+                "eng-deterministic-event",
+                ("host.agent_turn.completed",),
+            )
+        ) == 1
+        with pytest.raises(ContractViolation, match="already exists with different content"):
+            reopened.append_event(
+                "eng-deterministic-event",
+                **{**request, "payload": {"turn_index": 10}},
+            )
+
+
 @contextmanager
 def disposable_sqlite_path() -> Iterator[Path]:
     root = Path(__file__).resolve().parents[2] / "artifacts" / "test-dbs"

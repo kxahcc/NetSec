@@ -12,6 +12,7 @@ playwright>=1.40,<2
 pytest>=8.0.0
 msgpack>=1.0.8
 jsonpath-ng>=1.7.0
+jsonschema>=4.25.0
 rich>=13.7.0
 textual>=0.86.0
 scikit-learn>=1.7.0

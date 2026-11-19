@@ -11,6 +11,7 @@ def emit_control_plane_event(
     store: Any,
     engagement_id: str,
     *,
+    event_id: str | None = None,
     event_type: str,
     actor: str,
     payload: dict[str, Any],
@@ -49,6 +50,8 @@ def emit_control_plane_event(
     }
     if evidence_refs:
         kwargs["evidence_refs"] = evidence_refs
+    if str(event_id or "").strip():
+        kwargs["event_id"] = str(event_id).strip()
     return append_event(
         engagement_id,
         **kwargs,

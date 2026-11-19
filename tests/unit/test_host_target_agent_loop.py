@@ -8079,6 +8079,30 @@ def test_contract_repair_cycle_without_ledger_progress_stops_partial() -> None:
     assert state.memory[-1]["kind"] == "contract_repair_loop_stopped"
 
 
+def test_evidence_gap_correction_is_not_a_model_contract_failure() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={},
+        budget={},
+    )
+
+    updated = runner._model_contract_repair_state(
+        state,
+        {},
+        ValueError(
+            'claim_lane_evidence_missing:{"deferred_claims":[]}'
+        ),
+    )
+
+    assert updated.budget.get("model_contract_failures", 0) == 0
+    assert updated.budget["workflow_correction_count"] == 1
+    assert updated.budget["consecutive_model_contract_failures"] == 1
+
+
 def test_exhausted_claim_repair_defers_one_claim_without_killing_target_session() -> None:
     obligation_id = "obligation:hyp-cmdi"
     runner = HostTargetLoopRunner(
