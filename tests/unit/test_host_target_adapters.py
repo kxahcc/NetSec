@@ -223,6 +223,67 @@ def test_control_plane_tool_schema_failure_never_reaches_gateway() -> None:
     assert "tool_arguments_schema_invalid" in result["summary"]
 
 
+def test_curl_get_is_reusable_even_when_the_tool_can_issue_post() -> None:
+    schema = {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+            "url": {"type": "string"},
+            "method": {"type": "string"},
+            "reason": {"type": "string"},
+        },
+    }
+
+    class Registry:
+        def resolve(self, tool_id: str) -> str:
+            return tool_id
+
+        def has(self, _tool_id: str) -> bool:
+            return True
+
+        def get(self, _tool_id: str):
+            return SimpleNamespace(repeatable=True, mutates_target_state=True)
+
+        def parameters_schema(self, _tool_id: str) -> dict:
+            return schema
+
+    class Gateway:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls += 1
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"summary": "page"},
+                request_arguments=dict(arguments),
+            )
+
+    gateway = Gateway()
+    adapter = build_control_plane_tool_adapter(gateway, registry=Registry())
+    call = {
+        "tool_id": "curl_http_probe",
+        "reason": "Read the same stable page.",
+        "arguments": {
+            "url": "http://target.test/item",
+            "method": "GET",
+        },
+    }
+
+    results = adapter(
+        (
+            {**call, "call_id": "get-1"},
+            {**call, "call_id": "get-2"},
+        ),
+        _state(),
+    )
+
+    assert gateway.calls == 1
+    assert results[0]["status"] == "success"
+    assert results[1]["status"] == "reused_prior_result"
+
+
 def test_resource_read_gateway_result_emits_target_bound_content_readback() -> None:
     class Gateway:
         def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
@@ -645,6 +706,37 @@ def test_malformed_model_arguments_are_one_repairable_observation_not_a_run_fail
     assert results[0]["payload"]["error"] == "tool_arguments_invalid"
     assert results[1]["status"] == "success"
     assert gateway.calls == [("kali_bash_exec", {})]
+
+
+def test_schema_valid_raw_mutation_is_policy_blocked_not_invalid_arguments() -> None:
+    class Gateway:
+        calls = 0
+
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            self.calls += 1
+            raise AssertionError("raw mutation must be blocked before the gateway")
+
+    adapter = HostToolGatewayAdapter(Gateway())
+    result = adapter(
+        (
+            {
+                "call_id": "raw-mutation",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/profile",
+                    "method": "POST",
+                    "body": "update=1",
+                },
+            },
+        ),
+        _state(),
+    )[0]
+
+    assert result["status"] == "blocked"
+    assert result["payload"]["error"] == "tool_policy_blocked"
+    assert result["payload"]["blocked_reason"] == (
+        "state_change_requires_rollback_workflow"
+    )
 
 
 def test_prepare_call_can_attach_runtime_session_metadata_before_execution() -> None:

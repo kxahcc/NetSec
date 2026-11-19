@@ -178,7 +178,10 @@ def test_registry_mutation_contract_controls_tool_reuse() -> None:
     curl_call = {
         "call_id": "curl-1",
         "tool_id": "curl_http_probe",
-        "arguments": {"url": "http://target.test/"},
+            "arguments": {
+                "url": "http://target.test/",
+                "reason": "Read the current target response.",
+            },
     }
     first_curl = adapter((curl_call,), state)[0]
     reused_curl = adapter(
@@ -194,6 +197,7 @@ def test_registry_mutation_contract_controls_tool_reuse() -> None:
             "reason": "state change",
             "change": {"url": "http://target.test/change"},
             "rollback": {"url": "http://target.test/rollback"},
+                "readback": {"url": "http://target.test/change"},
         },
     }
     first_change = adapter((state_change_call,), state)[0]

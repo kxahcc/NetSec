@@ -18,7 +18,11 @@ from netsec_agent_framework.host_target_adapters import (
 )
 from netsec_agent_framework.host_target_context import HostTargetPromptAssembler
 from netsec_agent_framework.host_target_loop import HostTargetLoopState
-from netsec_agent_framework.tool_gateway import ExecutionCancellation, ToolGateway
+from netsec_agent_framework.tool_gateway import (
+    ExecutionCancellation,
+    ToolGateway,
+    durable_mutation_signal,
+)
 
 from agent.core.tool_registry import ToolRegistry
 from agent.core.provider_tool_schema import provider_tool_definition
@@ -81,6 +85,18 @@ def build_control_plane_tool_adapter(
         tool_id = registry.resolve(str(call.get("tool_id") or ""))
         if not registry.has(tool_id):
             return False
+        arguments = call.get("arguments")
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+        if tool_id == "curl_http_probe":
+            # The registry marks the tool as potentially mutating because it can
+            # issue POST/PUT/PATCH/DELETE. Reuse and parallel safety are call
+            # properties, not tool-wide properties: a GET/HEAD without a durable
+            # mutation signal is state-neutral and may reuse an exact receipt.
+            return bool(
+                str(arguments.get("method") or "GET").strip().upper()
+                in {"GET", "HEAD"}
+                and not durable_mutation_signal(tool_id, arguments)
+            )
         spec = registry.get(tool_id)
         return bool(spec.repeatable and not spec.mutates_target_state)
 
@@ -114,6 +130,19 @@ def build_control_plane_tool_adapter(
                 )
                 for key, item in value.items()
             }
+            for key, property_schema in properties.items():
+                if (
+                    key not in normalized
+                    and isinstance(property_schema, Mapping)
+                    and "default" in property_schema
+                ):
+                    normalized[key] = property_schema.get("default")
+            if (
+                "url" in properties
+                and "method" in properties
+                and "method" not in normalized
+            ):
+                normalized["method"] = "GET"
             if (
                 "url" in properties
                 and "url" not in normalized

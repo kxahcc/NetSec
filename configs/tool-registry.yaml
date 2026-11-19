@@ -462,7 +462,7 @@ tools:
     output_parser: json_output_parser
     policy:
       path_allowlist_fields: [load_cookie_jar_path, cookie_jar_save_path]
-    notes: "Headless Chromium verification (playwright) for client-side execution and redirect behavior; returns browser evaluations, session cookie flags, bounded token entropy readings and reusable cookies. A script action {kind: expect, script: expression} records a satisfied page-state assertion as browser execution evidence; the concise {expect: expression} form and a direct {kind: expect, script: expression} object are also accepted. Inject-only evaluate calls do not count by themselves. Requires pip install playwright && python -m playwright install chromium."
+    notes: "Headless Chromium verification (playwright) for client-side execution and redirect behavior; returns browser evaluations, session cookie flags, bounded token entropy readings and reusable cookies. A script action {kind: expect, script: expression} records a satisfied page-state assertion as browser execution evidence only when the expression names a concrete quoted marker of at least five characters or the page emits a target-triggered dialog/error; structural truths such as document.scripts.length > 0 do not qualify. The concise {expect: expression} form and a direct {kind: expect, script: expression} object are also accepted. Inject-only evaluate calls do not count by themselves. Requires pip install playwright && python -m playwright install chromium."
 
   - id: browser_challenge_solve
     binary: python3

@@ -1572,6 +1572,9 @@ def test_judge_target_prefix_is_reused_across_claim_specific_requests() -> None:
     assert json.loads(first[2]["content"])["message_kind"] == (
         "claim_specific_request"
     )
+    assert "Exposure evidence is complete for an exposure-scoped claim" in (
+        first[0]["content"]
+    )
 
 
 def test_judge_evidence_checkpoints_are_append_only_cache_prefixes() -> None:

@@ -285,7 +285,6 @@ _TARGET_UNREACHABLE_SETTLEMENT_THRESHOLD = 2
 _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
-_MAX_PROOF_TAIL_SEGMENTS = 3
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 480
 _HOST_TRANSCRIPT_COMPACT_TO_RATIO = 0.25
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
@@ -2474,66 +2473,11 @@ class HostTargetLoopRunner:
         current_accepted_count = _non_negative_int(
             current_settlement.get("accepted_finding_count")
         )
-        tail_baseline_accepted_count = _non_negative_int(
-            state.budget.get("proof_tail_baseline_accepted_count")
-        )
         remaining_work = bool(
             current_debt_count
             or open_obligation_ids(state)
             or unvisited_surface_endpoints(state, limit=1)
         )
-        accepted_progress = current_accepted_count > tail_baseline_accepted_count
-        blocking_debt_progress = (
-            current_blocking_debt_count
-            < _non_negative_int(
-                state.budget.get("proof_tail_baseline_blocking_debt_count")
-            )
-        )
-        # A first tail may be opened by genuinely new evidence near the proof
-        # boundary. Once inside a tail, only a confirmed finding or a real drop
-        # in blocking debt earns another segment. Merely producing another HTTP
-        # response caused three low-value tails in R103.
-        tail_progress = bool(accepted_progress or blocking_debt_progress)
-        if (
-            not safety_handoff
-            and proof_tail_segments > 0
-            and proof_tail_segments < _MAX_PROOF_TAIL_SEGMENTS
-            and remaining_work
-            and tail_progress
-        ):
-            # A further segment requires both remaining work and observable
-            # progress. This preserves useful proof work without turning the
-            # proof tail into an unconditional loop.
-            next_segment = proof_tail_segments + 1
-            state.budget["proof_tail_used"] = True
-            state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
-            state.budget["proof_tail_segments"] = next_segment
-            state.budget["proof_tail_granted_turn"] = state.turn_index
-            state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
-            state.budget["proof_tail_baseline_debt_count"] = current_debt_count
-            state.budget["proof_tail_baseline_blocking_debt_count"] = (
-                current_blocking_debt_count
-            )
-            state.budget["proof_tail_baseline_accepted_count"] = current_accepted_count
-            state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
-            state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
-            state.budget["proof_tail_reason"] = (
-                "accepted_evidence_during_proof_tail"
-            )
-            state.memory.append(
-                {
-                    "kind": "proof_tail_granted",
-                    "segment": next_segment,
-                    "turns": _PROOF_TAIL_TURNS,
-                    "reason": (
-                        "proof progress appeared during the bounded proof tail "
-                        f"(accepted_findings={current_accepted_count}, "
-                        f"blocking_debt={current_blocking_debt_count})"
-                    ),
-                    "turn_index": state.turn_index,
-                }
-            )
-            return
         if (
             not safety_handoff
             and not in_granted_tail
@@ -6928,6 +6872,47 @@ def _is_workflow_correction_error(error: str) -> bool:
     )
 
 
+def _settlement_record_state_is_disposition_only(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> bool:
+    """Whether settlement is only recording reviews of already observed facts."""
+
+    if list(turn.get("tool_calls") or ()):
+        return False
+    disposition_keys = ("applicability_records", "surface_review_records")
+    if not any(list(turn.get(key) or ()) for key in disposition_keys):
+        return False
+    mutation_keys = (
+        "hypothesis_updates",
+        "claim_submissions",
+        "input_unit_updates",
+        "surface_endpoint_updates",
+        "target_resource_updates",
+        "target_relation_updates",
+        "target_flow_updates",
+        "source_usage",
+    )
+    if any(list(turn.get(key) or ()) for key in mutation_keys):
+        return False
+    existing_applicability = {
+        _input_unit_key(row): row
+        for row in state.applicability_records
+        if isinstance(row, Mapping)
+    }
+    for raw in turn.get("applicability_records") or ():
+        if not isinstance(raw, Mapping):
+            return False
+        prior = existing_applicability.get(_input_unit_key(raw))
+        if isinstance(prior, Mapping) and str(
+            prior.get("decided_by") or "model"
+        ).strip().lower() == "model":
+            # Settlement may disposition an unreviewed/tool-only unit. It may
+            # not rewrite a model-authored judgement after proof has closed.
+            return False
+    return True
+
+
 def _contract_repair_correction(
     error: str,
     *,
@@ -6954,10 +6939,11 @@ def _contract_repair_correction(
                 "debt will remain explicit in the partial result."
             )
         return (
-            "Settlement allows only submit_claims and finish. Target tools, "
-            "request_gate and record_state are frozen. Use only evidence and "
-            "opportunity IDs already present in current_target_state; never "
-            "invent a claim or coverage disposition."
+            "Settlement forbids target tools, request_gate and new state facts. "
+            "submit_claims and finish operate on existing evidence. A record_state "
+            "call is allowed only to write applicability or surface-review "
+            "dispositions for already observed surfaces, with cited existing "
+            "evidence; never invent a claim or a new observation."
         )
 
     if claim_submit_repair and error.startswith(
@@ -9532,15 +9518,6 @@ def _bind_claim_to_evidence_opportunity(
         _string_values(claim.get("evidence_refs") or claim.get("evidence_ref"))
     )
     opportunity_refs = set(_string_values(opportunity.get("evidence_refs")))
-    if not claim_refs.intersection(opportunity_refs):
-        expected_preview = ",".join(sorted(opportunity_refs)[:4])
-        submitted_preview = ",".join(sorted(claim_refs)[:4])
-        raise ValueError(
-            "claim_evidence_opportunity_mismatch:"
-            f"{opportunity_id}:claim_evidence_is_not_bound:"
-            f"expected={_bounded_text(expected_preview, limit=520)}:"
-            f"submitted={_bounded_text(submitted_preview, limit=520)}"
-        )
     opportunity_target = _canonical_endpoint(opportunity.get("target"))
     claim_target = _canonical_endpoint(claim.get("target") or claim.get("url"))
     if claim_target and opportunity_target and claim_target != opportunity_target:
@@ -9548,6 +9525,96 @@ def _bind_claim_to_evidence_opportunity(
             "claim_evidence_opportunity_mismatch:"
             f"{opportunity_id}:target"
         )
+    if not claim_refs.intersection(opportunity_refs):
+        claim_class = canonical_class_name(
+            claim.get("claim_class") or claim.get("class")
+        )
+        lane_error = _missing_claim_lane_evidence(
+            state,
+            claim_class=claim_class,
+            effect_kind=str(claim.get("effect_kind") or ""),
+            target=claim_target or opportunity_target,
+            evidence_refs=claim_refs,
+            claim_goal="prove",
+            contract={
+                "method": str(claim.get("method") or "").strip().upper(),
+                "effect_kind": str(claim.get("effect_kind") or ""),
+            },
+        )
+        claim_has_target_fact = any(
+            isinstance(fact, Mapping)
+            and set(_string_values(fact.get("evidence_refs"))).intersection(claim_refs)
+            and _canonical_endpoint(fact.get("target"))
+            == (claim_target or opportunity_target)
+            for fact in state.evidence_facts
+        )
+        if claim_refs and not lane_error:
+            # A durable opportunity is a mechanism/target handle, not a closed
+            # set of artifact ids. The model may have produced stronger evidence
+            # after the opportunity was created. Accept it only when the proof
+            # lane contract validates the new target-bound evidence, then merge
+            # those refs so later turns see the same binding.
+            merged_refs = list(
+                dict.fromkeys((*sorted(opportunity_refs), *sorted(claim_refs)))
+            )[-16:]
+            ref_index = dict(opportunity.get("evidence_ref_fact_kinds") or {})
+            atom_groups = list(opportunity.get("evidence_atom_groups") or ())
+            for fact in state.evidence_facts:
+                if not isinstance(fact, Mapping):
+                    continue
+                fact_refs = set(_string_values(fact.get("evidence_refs")))
+                matched_refs = sorted(fact_refs.intersection(claim_refs))
+                kind = str(fact.get("kind") or "").strip()
+                if not matched_refs or not kind:
+                    continue
+                for reference in matched_refs:
+                    ref_index[reference] = sorted(
+                        {*_string_values(ref_index.get(reference)), kind}
+                    )
+                group = {"kind": kind, "evidence_refs": matched_refs}
+                if group not in atom_groups:
+                    atom_groups.append(group)
+            updated_opportunity = {
+                **opportunity,
+                "target": opportunity_target or claim_target,
+                "evidence_refs": merged_refs,
+                "evidence_ref_fact_kinds": ref_index,
+                "evidence_atom_groups": atom_groups,
+            }
+            state.evidence_opportunities = [
+                updated_opportunity
+                if str(row.get("opportunity_id") or "").strip()
+                == resolved_opportunity_id
+                else row
+                for row in state.evidence_opportunities
+                if isinstance(row, Mapping)
+            ]
+            opportunity_refs.update(claim_refs)
+        elif claim_refs and claim_has_target_fact and lane_error:
+            raise ValueError(
+                "claim_lane_evidence_missing:"
+                + json.dumps(
+                    {
+                        "deferred_claims": [
+                            {
+                                "obligation_id": f"opportunity:{resolved_opportunity_id}",
+                                "reason": lane_error,
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+            )
+        else:
+            expected_preview = ",".join(sorted(opportunity_refs)[:4])
+            submitted_preview = ",".join(sorted(claim_refs)[:4])
+            raise ValueError(
+                "claim_evidence_opportunity_mismatch:"
+                f"{opportunity_id}:claim_evidence_is_not_bound:"
+                f"expected={_bounded_text(expected_preview, limit=520)}:"
+                f"submitted={_bounded_text(submitted_preview, limit=520)}"
+            )
     claim["target"] = claim_target or opportunity_target
     opportunity_method = str(opportunity.get("method") or "").strip().upper()
     if not str(claim.get("method") or "").strip() and opportunity_method:
@@ -12978,11 +13045,13 @@ def validate_agent_decision_turn(
             decision = "submit_claims"
         if decision == "execute_tools":
             return _recover_missing_native_tool_call(state, turn)
-    if bool(state.budget.get("settlement_mode")) and decision in {
-        "execute_tools",
-        "request_gate",
-        "record_state",
-    }:
+    if bool(state.budget.get("settlement_mode")) and (
+        decision in {"execute_tools", "request_gate"}
+        or (
+            decision == "record_state"
+            and not _settlement_record_state_is_disposition_only(state, turn)
+        )
+    ):
         raise ValueError(f"settlement_decision_not_allowed:{decision}")
 
     update = state.model_copy(deep=True)
@@ -13894,11 +13963,19 @@ def validate_agent_decision_turn(
             )
             name = str(normalized_raw.get("name") or "").strip()
             location = str(normalized_raw.get("location") or "").strip().lower()
-            if endpoint and (not name or not location) and classes:
+            identity_classes = classes or _string_values(
+                normalized_raw.get("narrowed")
+                or normalized_raw.get("narrowed_classes")
+            )
+            if endpoint and (not name or not location):
                 # Resource-level dispositions legitimately have no form field.
                 # Use a stable resource subject instead of forcing the model to
                 # invent an input name.
-                name = name or canonical_class_name(classes[0]) or "resource"
+                name = name or (
+                    canonical_class_name(identity_classes[0])
+                    if identity_classes
+                    else "resource"
+                )
                 location = location or "resource"
                 normalized_raw["name"] = name
                 normalized_raw["location"] = location

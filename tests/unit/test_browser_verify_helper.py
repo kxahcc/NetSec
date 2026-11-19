@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 
 from netsec_web_intel_agent.browser_verify import (  # noqa: E402
+    _assertion_has_payload_marker,
     _browser_execution_observed,
     _client_side_execution_observed,
     _cookie_security_readings,
@@ -40,6 +41,17 @@ def test_satisfied_target_state_assertion_is_execution_evidence() -> None:
         [],
         [],
     ) is True
+    assert _browser_execution_observed(
+        [{"script": "document.scripts.length > 0"}],
+        [],
+        [],
+    ) is False
+
+
+def test_browser_assertion_requires_a_concrete_marker() -> None:
+    assert _assertion_has_payload_marker("document.scripts.length > 0") is False
+    assert _assertion_has_payload_marker("document.title === 'XSSMARK'") is True
+    assert _assertion_has_payload_marker("document.title === ''") is False
 
 
 def test_concise_expect_and_direct_action_forms_are_normalized() -> None:

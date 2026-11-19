@@ -4941,6 +4941,111 @@ def test_evidence_opportunity_claim_rejects_unbound_evidence() -> None:
     assert "submitted=ev-other" in str(exc.value)
 
 
+def test_new_lane_valid_evidence_can_upgrade_an_existing_opportunity() -> None:
+    target = "http://target.test/config.inc.php.bak"
+    state = _state(
+        evidence_facts=[
+            {
+                "kind": "content_readback",
+                "target": target,
+                "summary": "configuration source was read back",
+                "evidence_refs": ["ev-readback-new"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-config-source",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": ["http_differential"],
+                "evidence_refs": ["ev-differential-old"],
+                "suggested_claim_classes": ["info_disclosure"],
+            }
+        ],
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "opportunity:evidence-opportunity-config-source",
+                    "target": target,
+                    "method": "GET",
+                    "claim_class": "info_disclosure",
+                    "claim": "The configuration backup is served as readable source.",
+                    "evidence_refs": ["ev-readback-new"],
+                    "report_fields": {
+                        "title": "Configuration source disclosure",
+                        "description": "The backup path returned readable configuration source.",
+                        "risk_level": "medium",
+                        "impact": "Database configuration can be disclosed.",
+                        "poc": "GET /config/config.inc.php.bak",
+                        "remediation": "Remove backups outside the web root.",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.claim_submissions[0]["source_opportunity_id"] == (
+        "evidence-opportunity-config-source"
+    )
+    opportunity = next(
+        row
+        for row in updated.evidence_opportunities
+        if row["opportunity_id"] == "evidence-opportunity-config-source"
+    )
+    assert "ev-readback-new" in opportunity["evidence_refs"]
+
+
+def test_new_target_evidence_with_wrong_lane_reports_the_lane_gap() -> None:
+    target = "http://target.test/xss_s"
+    state = _state(
+        evidence_facts=[
+            {
+                "kind": "http_differential",
+                "target": target,
+                "summary": "control and payload responses differ",
+                "evidence_refs": ["ev-differential-new"],
+            }
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-stored-xss",
+                "target": target,
+                "method": "POST",
+                "parameter": "message",
+                "fact_kinds": ["html_execution_sink"],
+                "evidence_refs": ["ev-reflection-old"],
+                "suggested_claim_classes": ["xss"],
+            }
+        ],
+    )
+
+    with pytest.raises(ValueError, match="claim_lane_evidence_missing"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "opportunity:evidence-opportunity-stored-xss",
+                        "target": target,
+                        "method": "POST",
+                        "parameter": "message",
+                        "claim_class": "xss",
+                        "claim": "A marker executes in the browser.",
+                        "evidence_refs": ["ev-differential-new"],
+                    }
+                ],
+            },
+        )
+
+
 def test_claim_binding_error_becomes_a_targeted_submit_repair() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},
@@ -8454,28 +8559,30 @@ def test_resume_strips_repair_tail_even_when_compaction_removed_failed_decision(
     assert state.budget["consecutive_model_contract_failures"] == 0
 
 
-def test_settlement_rejects_coverage_mislabeled_as_execute_tools() -> None:
-    with pytest.raises(ValueError, match="settlement_decision_not_allowed:record_state"):
-        validate_agent_decision_turn(
-            _state(
-                settlement_mode=True,
-                budget={"settlement_mode": True},
-                visited_endpoints=["http://target.test/search"],
-            ),
-            {
-                "decision": "execute_tools",
-                "surface_review_records": [
-                    {
-                        "endpoint": "http://target.test/search",
-                        "method": "GET",
-                        "disposition": "tested",
-                        "basis": ["bounded GET completed"],
-                        "evidence_refs": ["ev-tool-1"],
-                        "reason": "Attempted post-freeze coverage mutation.",
-                    }
-                ],
-            },
-        )
+def test_settlement_accepts_coverage_disposition_mislabeled_as_execute_tools() -> None:
+    updated, condition = validate_agent_decision_turn(
+        _state(
+            settlement_mode=True,
+            budget={"settlement_mode": True},
+            visited_endpoints=["http://target.test/search"],
+        ),
+        {
+            "decision": "execute_tools",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/search",
+                    "method": "GET",
+                    "disposition": "tested",
+                    "basis": ["bounded GET completed"],
+                    "evidence_refs": ["ev-tool-1"],
+                    "reason": "The already observed GET surface was reviewed.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert updated.surface_review_records[-1]["disposition"] == "tested"
 
 
 def test_settlement_after_proof_budget_refuses_more_tools() -> None:
@@ -8849,7 +8956,7 @@ def test_proof_tail_requires_confirmed_progress_not_activity(monkeypatch) -> Non
     assert state.budget["settlement_mode"] is True
 
 
-def test_proof_tail_extends_after_a_confirmed_finding(monkeypatch) -> None:
+def test_proof_tail_does_not_extend_after_tail_exhaustion(monkeypatch) -> None:
     import netsec_agent_framework.host_target_loop as host_loop
 
     state = _state(
@@ -8885,11 +8992,11 @@ def test_proof_tail_extends_after_a_confirmed_finding(monkeypatch) -> None:
 
     runner._enter_settlement_after_proof_budget(state)
 
-    assert state.budget["proof_tail_segments"] == 2
-    assert state.budget.get("settlement_mode") is not True
+    assert state.budget["proof_tail_segments"] == 1
+    assert state.budget["settlement_mode"] is True
 
 
-def test_proof_tail_extends_after_blocking_debt_really_drops(monkeypatch) -> None:
+def test_proof_tail_does_not_extend_for_debt_reclassification_alone(monkeypatch) -> None:
     import netsec_agent_framework.host_target_loop as host_loop
 
     state = _state(
@@ -8925,8 +9032,8 @@ def test_proof_tail_extends_after_blocking_debt_really_drops(monkeypatch) -> Non
 
     runner._enter_settlement_after_proof_budget(state)
 
-    assert state.budget["proof_tail_segments"] == 2
-    assert state.budget.get("settlement_mode") is not True
+    assert state.budget["proof_tail_segments"] == 1
+    assert state.budget["settlement_mode"] is True
 
 
 def test_budget_handoff_converts_a_late_tool_decision_into_settlement() -> None:
@@ -9109,37 +9216,72 @@ def test_proof_handoff_stays_closed_even_if_resume_inflated_max_turns() -> None:
         )
 
 
-def test_settlement_rejects_record_state_after_coverage_freeze() -> None:
+def test_settlement_allows_read_only_coverage_disposition() -> None:
+    updated, condition = validate_agent_decision_turn(
+        _state(
+            turn_index=36,
+            obligations={},
+            input_points=[
+                {
+                    "endpoint": "http://target.test/search",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "q",
+                }
+            ],
+            budget={
+                "max_turns": 36,
+                "settlement_mode": True,
+                "max_settlement_turns": 8,
+            },
+        ),
+        {
+            "decision": "record_state",
+            "phase_label": "close",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/search",
+                    "method": "GET",
+                    "disposition": "tested",
+                    "basis": ["bounded GET completed"],
+                    "evidence_refs": ["ev-tool-1"],
+                    "reason": "The input was reviewed from existing evidence.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert updated.surface_review_records[-1]["disposition"] == "tested"
+
+
+def test_settlement_record_state_cannot_introduce_new_target_facts() -> None:
     with pytest.raises(ValueError, match="settlement_decision_not_allowed:record_state"):
         validate_agent_decision_turn(
             _state(
                 turn_index=36,
                 obligations={},
-                input_points=[
+                budget={"settlement_mode": True},
+            ),
+            {
+                "decision": "record_state",
+                "applicability_records": [
                     {
                         "endpoint": "http://target.test/search",
                         "method": "GET",
                         "location": "query",
                         "name": "q",
+                        "classes": ["sqli"],
+                        "basis": ["ev-existing"],
+                        "reason": "Review existing evidence.",
                     }
                 ],
-                budget={
-                    "max_turns": 36,
-                    "settlement_mode": True,
-                    "max_settlement_turns": 8,
-                },
-            ),
-            {
-                "decision": "record_state",
-                "phase_label": "close",
-                "surface_review_records": [
+                "input_unit_updates": [
                     {
                         "endpoint": "http://target.test/search",
                         "method": "GET",
-                        "disposition": "tested",
-                        "basis": ["bounded GET completed"],
-                        "evidence_refs": ["ev-tool-1"],
-                        "reason": "The input was reviewed.",
+                        "location": "query",
+                        "name": "new",
                     }
                 ],
             },
@@ -12231,6 +12373,32 @@ def test_resource_level_applicability_gets_a_stable_subject_without_a_fake_input
     row = updated.applicability_records[-1]
     assert row["location"] == "resource"
     assert row["name"] == "csrf"
+
+
+def test_resource_disposition_without_classes_uses_narrowed_identity() -> None:
+    updated, condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "record_state",
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/config/config.inc.php",
+                    "method": "GET",
+                    "location": "",
+                    "name": "",
+                    "classes": [],
+                    "narrowed": ["info_disclosure"],
+                    "basis": ["ev-empty-response"],
+                    "reason": "The resource returned an empty executable response.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    row = updated.applicability_records[-1]
+    assert row["location"] == "resource"
+    assert row["name"] == "info_disclosure"
 
 
 def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> None:

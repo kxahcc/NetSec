@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -124,9 +125,31 @@ def _browser_execution_observed(
 ) -> bool:
     """Combine target-state assertions with page-emitted browser signals."""
 
-    return bool(execution_assertions) or _client_side_execution_observed(
+    payload_bound_assertions = [
+        row
+        for row in execution_assertions
+        if isinstance(row, dict)
+        and _assertion_has_payload_marker(str(row.get("script") or ""))
+    ]
+    return bool(payload_bound_assertions) or _client_side_execution_observed(
         dialogs, page_errors
     )
+
+
+def _assertion_has_payload_marker(expression: str) -> bool:
+    """Require an assertion to name a concrete non-trivial marker.
+
+    Structural truths such as ``document.scripts.length > 0`` are satisfied by
+    almost every HTML page and therefore do not prove that an injected payload
+    executed. A quoted marker of at least five characters is the minimum shared
+    contract across reflected, stored and DOM execution checks.
+    """
+
+    for match in re.finditer(r"(['\"])(.{5,}?)\1", expression):
+        literal = match.group(2)
+        if any(character.isalnum() for character in literal):
+            return True
+    return False
 
 
 def _normalize_browser_script(script: object) -> dict:
@@ -389,7 +412,7 @@ def _run(
                                 "satisfied": satisfied,
                             }
                         )
-                        if satisfied:
+                        if satisfied and _assertion_has_payload_marker(expression):
                             execution_assertions.append(
                                 {
                                     "script": expression[:500],

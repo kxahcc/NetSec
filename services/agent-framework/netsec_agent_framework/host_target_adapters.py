@@ -42,6 +42,10 @@ class HostTargetAdapterContractError(RuntimeError):
     """Raised when an injected product service breaks the target-loop contract."""
 
 
+class HostTargetPolicyBlocked(HostTargetAdapterContractError):
+    """A schema-valid call intentionally blocked by the target proof policy."""
+
+
 class HostModelProvider(Protocol):
     def __call__(self, state: HostTargetLoopState) -> Mapping[str, Any]:
         """Return one structured Agent decision turn."""
@@ -172,6 +176,10 @@ class HostToolGatewayAdapter:
                         normalized["arguments"],
                     )
                 normalized_calls.append((index, normalized))
+            except HostTargetPolicyBlocked as exc:
+                preflight_results.append(
+                    (index, self._policy_blocked_result(call, index, exc))
+                )
             except (HostTargetAdapterContractError, TypeError, ValueError) as exc:
                 # Model output is untrusted input.  A malformed call must become
                 # an observation the Agent can repair on the next turn, not a
@@ -483,7 +491,7 @@ class HostToolGatewayAdapter:
             normalized_arguments["reason"] = argument_reason
         mutation_signal = durable_mutation_signal(tool_id, normalized_arguments)
         if mutation_signal:
-            raise HostTargetAdapterContractError(
+            raise HostTargetPolicyBlocked(
                 "state_change_requires_rollback_workflow: "
                 f"signal={mutation_signal}. Use http_state_change_workflow with "
                 "baseline (for credential changes), change, post_change_readback, "
@@ -493,6 +501,43 @@ class HostToolGatewayAdapter:
             **dict(call),
             "tool_id": tool_id,
             "arguments": normalized_arguments,
+        }
+
+    @staticmethod
+    def _policy_blocked_result(
+        call: Mapping[str, Any],
+        index: int,
+        exc: BaseException,
+    ) -> dict[str, Any]:
+        tool_id = str(call.get("tool_id") or call.get("name") or "").strip()
+        message = str(exc or "blocked by target policy")
+        arguments = call.get("arguments")
+        return {
+            "call_id": str(
+                call.get("call_id") or call.get("id") or f"call-{index + 1}"
+            ),
+            "tool_id": tool_id,
+            "status": "blocked",
+            "summary": f"tool_policy_blocked: {message}"[:4000],
+            "payload": {
+                "error": "tool_policy_blocked",
+                "blocked_reason": "state_change_requires_rollback_workflow",
+                "correction": (
+                    "Use http_state_change_workflow with a complete change, readback, "
+                    "rollback and restoration proof, or choose a read-only observation."
+                ),
+            },
+            "artifact_refs": {},
+            "evidence_refs": [],
+            "evidence_records": [],
+            "typed_evidence_facts": [],
+            "request_arguments": (
+                dict(arguments) if isinstance(arguments, Mapping) else {}
+            ),
+            "envelope_id": "",
+            "envelope": {},
+            "error": "tool_policy_blocked",
+            "duration_ms": 0,
         }
 
     @staticmethod
