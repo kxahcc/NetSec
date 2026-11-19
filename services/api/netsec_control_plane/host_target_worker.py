@@ -1873,15 +1873,14 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         max(8_000, budget // 3),
     )
     provider_limit = max(8_000, budget - reserve)
-    # R117 showed that 96K caused three rewrites; R118 showed that 320K avoided
-    # rewrites but pushed the prompt median to 110K tokens because the transcript
-    # alone reached roughly 164K tokens. Use a 16% provider runway capped at
-    # 128K: on the 900K profile this permits at most one compaction in a normal
-    # 90-turn run, preserving most cache reuse while keeping the transcript from
-    # becoming the dominant prompt component.
+    # R117 showed that 96K caused three rewrites. R118's measured 320K ceiling
+    # produced 90.5% cache reuse with zero compactions. R119 lowered the ceiling
+    # to 126.7K, introduced two rewrites and regressed cache reuse to 80.8%.
+    # Keep the cache-safe 40% runway; the typed workboard, not repeated history
+    # rewriting, is responsible for keeping the dynamic prompt compact.
     working_set_limit = min(
-        128_000,
-        max(48_000, int(provider_limit * 0.16)),
+        320_000,
+        max(48_000, int(provider_limit * 0.40)),
     )
     return max(8_000, min(provider_limit, working_set_limit))
 

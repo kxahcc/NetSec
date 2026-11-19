@@ -980,17 +980,17 @@ def test_target_session_budget_wins_over_the_generic_claim_turn_cap() -> None:
 
 def test_host_transcript_budget_tracks_the_configured_provider_window() -> None:
     assert host_target_worker._host_transcript_token_limit(117_964) == 48_000
-    assert host_target_worker._host_transcript_token_limit(450_000) == 63_360
-    assert host_target_worker._host_transcript_token_limit(900_000) == 126_720
-    assert host_target_worker._host_transcript_token_limit(1_000_000) == 128_000
+    assert host_target_worker._host_transcript_token_limit(450_000) == 158_400
+    assert host_target_worker._host_transcript_token_limit(900_000) == 316_800
+    assert host_target_worker._host_transcript_token_limit(1_000_000) == 320_000
     assert host_target_worker._host_transcript_token_limit(None) == 320_000
     assert (
         host_target_worker._effective_host_transcript_limit(900_000, 32_000)
-        == 126_720
+        == 316_800
     )
     assert (
         host_target_worker._effective_host_transcript_limit(450_000, 850_000)
-        == 63_360
+        == 158_400
     )
     assert (
         host_target_worker._effective_host_transcript_limit(None, 500_000)
