@@ -2004,3 +2004,156 @@ def test_weak_session_findings_ignore_incidental_form_parameters() -> None:
     assert len(ledger.findings) == 1
     assert ledger.findings[0].claim_class == "weak_session"
     assert ledger.findings[0].parameter == ""
+
+
+def test_resource_applicability_disposition_batches_mechanism_review() -> None:
+    endpoint = "http://target.test/fetch"
+    state = HostTargetLoopState(
+        engagement_id="eng-resource-review",
+        host_run_id="run-resource-review",
+        target="http://target.test/",
+        evidence_refs=["ev-resource-review"],
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "url",
+                "declared_type": "text",
+            },
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "target",
+                "declared_type": "text",
+            },
+        ],
+        applicability_records=[
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "resource",
+                "name": "open_redirect",
+                "classes": ["open_redirect", "ssrf"],
+                "narrowed": ["open_redirect", "ssrf"],
+                "basis": ["ev-resource-review"],
+                "reason": "Control requests showed local navigation without redirect or fetch effects.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "mechanism"
+        and debt.target == endpoint
+        and debt.mechanism_class in {"open_redirect", "ssrf"}
+        for debt in ledger.coverage_debt
+    )
+
+
+def test_verified_cleanup_supersedes_prior_mutation_on_same_resource() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-mutation-supersession",
+        host_run_id="run-mutation-supersession",
+        target="http://target.test/",
+        durable_mutations=[
+            {
+                "mutation_id": "unresolved-upload",
+                "turn_index": 4,
+                "cleanup_status": "unresolved",
+                "endpoints": [
+                    "http://target.test/upload",
+                    "http://target.test/files/probe.php",
+                    "http://target.test/exec",
+                ],
+            },
+            {
+                "mutation_id": "verified-cleanup",
+                "turn_index": 7,
+                "cleanup_status": "verified",
+                "restored_to_baseline": True,
+                "endpoints": [
+                    "http://target.test/exec",
+                    "http://target.test/files/probe.php",
+                ],
+            },
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(debt.kind == "mutation" for debt in ledger.coverage_debt)
+
+
+def test_model_surface_review_triages_opportunity_with_exact_evidence() -> None:
+    target = "http://target.test/help.php"
+    state = HostTargetLoopState(
+        engagement_id="eng-opportunity-review",
+        host_run_id="run-opportunity-review",
+        target="http://target.test/",
+        evidence_refs=["ev-help"],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-help",
+                "target": target,
+                "method": "GET",
+                "fact_kinds": ["http_response"],
+                "evidence_refs": ["ev-help"],
+                "suggested_claim_classes": ["info_disclosure"],
+            }
+        ],
+        surface_review_records=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "disposition": "not_applicable",
+                "basis": ["ev-help"],
+                "evidence_refs": ["ev-help"],
+                "reason": "The response is an empty non-sensitive page.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
+
+
+def test_unresolved_proof_revisions_collapse_into_one_coverage_frontier() -> None:
+    target = "http://target.test/export"
+    state = HostTargetLoopState(
+        engagement_id="eng-proof-dedupe",
+        host_run_id="run-proof-dedupe",
+        target="http://target.test/",
+        obligations={
+            "obligation:broad": {
+                "id": "obligation:broad",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "method": "GET",
+                "parameter": "file",
+                "status": "needs_evidence",
+                "reason": "Broad proposition remains unsupported.",
+            },
+            "obligation:narrow": {
+                "id": "obligation:narrow",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "method": "GET",
+                "parameter": "file",
+                "status": "needs_evidence",
+                "reason": "Narrow revision also remains unsupported.",
+            },
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    proof_debts = [debt for debt in ledger.coverage_debt if debt.kind == "proof"]
+    assert len(proof_debts) == 1
+    assert proof_debts[0].target == target
+    assert proof_debts[0].mechanism_class == "info_disclosure"

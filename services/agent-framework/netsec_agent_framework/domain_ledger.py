@@ -445,6 +445,17 @@ def _merge_coverage_debts(rows: Iterable[CoverageDebt]) -> tuple[CoverageDebt, .
                 ",".join(methods),
                 mechanism_family(mechanism_class),
             )
+        elif target and row.kind == "proof" and mechanism_class:
+            # The obligation ledger keeps every exact proposition and Judge
+            # history. Coverage debt is the actionable target/class frontier, so
+            # repeated revisions of the same unresolved mechanism collapse into
+            # one debt instead of inflating the settlement count.
+            key = (
+                row.kind,
+                target,
+                mechanism_class,
+                str(row.effect_kind or "").strip().lower(),
+            )
         elif target and row.kind == "surface_review":
             unit = metadata.get("unit") if isinstance(metadata.get("unit"), Mapping) else {}
             method = str(
@@ -1982,6 +1993,12 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     model_applicability_by_identity: dict[
         tuple[str, str, str], Mapping[str, Any]
     ] = {}
+    resource_applicability_by_surface: dict[
+        tuple[str, str, str], Mapping[str, Any]
+    ] = {}
+    known_evidence_aliases = _evidence_aliases(
+        tuple(getattr(state, "evidence_refs", ()) or ())
+    )
     for raw in getattr(state, "applicability_records", ()) or ():
         if not isinstance(raw, Mapping):
             continue
@@ -2001,6 +2018,18 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             identity = (key[0].casefold(), key[1], key[3].casefold())
             if all(identity):
                 model_applicability_by_identity[identity] = raw
+            if key[2] == "resource":
+                for mechanism_class in {
+                    canonical_class_name(item)
+                    for item in (
+                        *classes,
+                        *narrowed,
+                    )
+                    if canonical_class_name(item)
+                }:
+                    resource_applicability_by_surface[
+                        (key[0].casefold(), key[1], mechanism_class)
+                    ] = raw
 
     seen_surface_review_keys: set[tuple[str, str, str, str]] = set()
     for surface_id, surface in surfaces.items():
@@ -2407,6 +2436,22 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         ):
             resolved_mechanism_candidate_count += 1
             continue
+        resource_review = resource_applicability_by_surface.get(
+            (key[0].casefold(), key[1], mechanism_class)
+        )
+        if (
+            resource_review
+            and str(resource_review.get("reason") or "").strip()
+            and _evidence_aliases(resource_review.get("basis")).intersection(
+                known_evidence_aliases
+            )
+        ):
+            # A resource-level review is a bounded batch disposition for every
+            # observed input transport on that endpoint/method. It remains
+            # evidence-bound: a prose-only or hallucinated evidence reference
+            # cannot remove sibling mechanism debt.
+            resolved_mechanism_candidate_count += 1
+            continue
         narrowed = {
             canonical_class_name(item)
             for item in _strings(
@@ -2522,12 +2567,61 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 },
             )
         )
-    for raw in getattr(state, "durable_mutations", ()) or ():
+    durable_mutations = [
+        raw
+        for raw in (getattr(state, "durable_mutations", ()) or ())
+        if isinstance(raw, Mapping)
+    ]
+
+    def _mutation_turn(row: Mapping[str, Any]) -> int:
+        try:
+            return int(row.get("turn_index") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    verified_mutations = [
+        raw
+        for raw in durable_mutations
+        if str(raw.get("cleanup_status") or "").lower() == "verified"
+        and bool(raw.get("restored_to_baseline"))
+    ]
+    for raw in durable_mutations:
         if not isinstance(raw, Mapping):
             continue
         if str(raw.get("cleanup_status") or "").lower() == "verified":
             continue
         mutation_id = str(raw.get("mutation_id") or "").strip()
+        mutation_endpoints = {
+            _coverage_target(endpoint).casefold()
+            for endpoint in (raw.get("endpoints") or ())
+            if _coverage_target(endpoint)
+        }
+        mutation_turn = _mutation_turn(raw)
+        superseding = next(
+            (
+                later
+                for later in verified_mutations
+                if _mutation_turn(later) > mutation_turn
+                and mutation_endpoints
+                and (
+                    later_endpoints := {
+                        _coverage_target(endpoint).casefold()
+                        for endpoint in (later.get("endpoints") or ())
+                        if _coverage_target(endpoint)
+                    }
+                )
+                and later_endpoints.intersection(mutation_endpoints)
+                and later_endpoints != mutation_endpoints
+            ),
+            None,
+        )
+        if superseding is not None:
+            # A later verified transaction that touches the same concrete
+            # resource *and* has a different request subject proves that the
+            # historical failure was subsequently cleaned. Requiring the
+            # endpoint sets to differ prevents an unrelated readback on the
+            # same page from erasing a still-unresolved write.
+            continue
         coverage_debt.append(
             CoverageDebt(
                 debt_id=_stable_id("debt", "mutation", mutation_id or raw),
@@ -2678,6 +2772,19 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             )
         )
 
+    model_surface_reviews = {
+        (
+            _coverage_target(raw.get("endpoint")).casefold(),
+            str(raw.get("method") or "GET").strip().upper(),
+        ): raw
+        for raw in (getattr(state, "surface_review_records", ()) or ())
+        if isinstance(raw, Mapping)
+        and str(raw.get("decided_by") or "model").strip().lower() == "model"
+        and str(raw.get("disposition") or "").strip().lower()
+        in {"not_applicable", "duplicate", "out_of_scope"}
+        and _coverage_target(raw.get("endpoint"))
+        and str(raw.get("reason") or "").strip()
+    }
     for raw in canonical_evidence_opportunities(state):
         refs = _strings(raw.get("evidence_refs"))
         opportunity_id = str(raw.get("opportunity_id") or "")
@@ -2768,6 +2875,25 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 # A model-authored applicability disposition is a terminal
                 # review of the observed input. Historical opportunity rows must
                 # not recreate evidence-triage debt after that review.
+                continue
+        surface_review = model_surface_reviews.get(
+            (
+                _coverage_target(raw.get("target")).casefold(),
+                opportunity_method,
+            )
+        )
+        if surface_review:
+            review_refs = _evidence_aliases(
+                (
+                    *_strings(surface_review.get("basis")),
+                    *_strings(surface_review.get("evidence_refs")),
+                )
+            )
+            if review_refs.intersection(_evidence_aliases(refs)):
+                # A model-authored endpoint/method disposition can triage
+                # several opportunities only when it cites their exact target
+                # evidence. This is the tool-free alternative to repeatedly
+                # submitting low-quality claims during settlement.
                 continue
         coverage_debt.append(
             CoverageDebt(

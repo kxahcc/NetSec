@@ -12887,6 +12887,56 @@ def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> Non
     assert result.state.obligations["obligation:ready"]["status"] == "not_attempted"
 
 
+def test_settlement_last_turn_finish_preserves_triage_as_truthful_partial() -> None:
+    model_calls = 0
+
+    def model_turn(_state: HostTargetLoopState) -> dict:
+        nonlocal model_calls
+        model_calls += 1
+        return {
+            "decision": "finish",
+            "reason": "No remaining evidence supports another claim.",
+            "phase_label": "close",
+        }
+
+    runner = HostTargetLoopRunner(
+        model_turn=model_turn,
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=4,
+    )
+    result = runner.run(
+        _state(
+            turn_index=5,
+            obligations={
+                "obligation:ready": {
+                    "id": "obligation:ready",
+                    "status": "ready_for_claim",
+                    "claim_class": "sqli",
+                    "target": "http://target.test/item",
+                    "evidence_refs": ["ev-1"],
+                }
+            },
+            budget={
+                "max_turns": 2,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 2,
+                "max_settlement_turns": 4,
+            },
+        )
+    )
+
+    assert model_calls == 1
+    assert result.status == "finished"
+    assert result.state.terminal_status == "finished"
+    assert result.state.budget.get("settlement_finish_triage_rejections") is None
+    assert result.state.budget["settlement_model_partial_finish"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.obligations["obligation:ready"]["status"] == "not_attempted"
+
+
 def test_settlement_budget_finishes_when_every_obligation_is_terminal() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},

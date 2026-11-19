@@ -12476,6 +12476,24 @@ def _settlement_disposition_debts(
     ]
 
 
+def _settlement_has_followup_turn(state: HostTargetLoopState) -> bool:
+    """Whether another model turn remains inside the settlement allowance."""
+
+    if not bool(state.budget.get("settlement_mode")):
+        return True
+    proof_limit = _non_negative_int(
+        state.budget.get("proof_budget_handoff_turn")
+        or state.budget.get("settlement_basis_max_turns")
+        or state.budget.get("max_turns")
+    )
+    settlement_turns = _non_negative_int(
+        state.budget.get("max_settlement_turns")
+    )
+    if proof_limit <= 0 or settlement_turns <= 0:
+        return True
+    return _non_negative_int(state.turn_index) + 1 < proof_limit + settlement_turns
+
+
 def _compact_coverage_debt(debt: Any) -> dict[str, Any]:
     return {
         "debt_id": str(debt.debt_id or ""),
@@ -15407,6 +15425,7 @@ def validate_agent_decision_turn(
             bool(update.budget.get("settlement_mode"))
             and (triage_obligation_ids or triage_opportunity_ids)
             and triage_rejections < 1
+            and _settlement_has_followup_turn(update)
             and not target_unreachable
         ):
             update.budget["settlement_finish_triage_rejections"] = (
@@ -15456,6 +15475,7 @@ def validate_agent_decision_turn(
             not settlement["safe_to_finish"]
             and bool(update.budget.get("settlement_mode"))
             and _settlement_disposition_debts(settlement)
+            and _settlement_has_followup_turn(update)
             and _non_negative_int(
                 update.budget.get("settlement_finish_disposition_rejections")
             )
@@ -15488,7 +15508,9 @@ def validate_agent_decision_turn(
                 "instruction": (
                     "Use one record_state turn to persist model-authored "
                     "applicability_records or surface_review_records for the listed "
-                    "already observed units. Do not add target facts or run tools. "
+                    "already observed units. Use surface_review_records to dispose "
+                    "evidence opportunities by exact endpoint/method and cited evidence. "
+                    "Do not add target facts or run tools. "
                     "After that bounded disposition, finish with any genuinely "
                     "unresolvable proof debt recorded as truthful partial."
                 ),
