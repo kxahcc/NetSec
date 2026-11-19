@@ -231,15 +231,16 @@ claim / 缺失 auth provenance 阻断；prompt median 109.8K。下一轮前必�
 列出的五类根因。
 
 R118 后的离线收口已经完成：typed HTTP auth provenance、最小 claim 修复语义、client-side
-mechanism family 去重、resource-level applicability 规范化、no-source 哨兵处理，以及
-900K profile 下约 126.7K 的 transcript 水位。R118 trace 重算 canonical debt 为 12，离线
-上下文模拟预计 1 次 compaction、prompt median 约 65K。若 settlement 首次 partial finish
-时仍有 blocking debt 且预算尚存，R119 曾开启一次 coverage completion tail；实测没有
-减少 debt，反而增加合同修复和无效轮次，因此该机制已经撤销，恢复到 truthful partial
-finish。对应受影响回归 `497 + 121 passed`，尚未用新真实 run 验证能力提升。
+mechanism family 去重、resource-level applicability 规范化、no-source 哨兵处理。该阶段还曾把
+900K profile 的 transcript 水位降到约 126.7K；R119 实测触发 2 次 compaction、cache 降到
+80.8%，因此已经回退到实测 cache-safe 的 316.8K/40% runway。R119 曾开启一次 coverage
+completion tail；实测没有减少 debt，反而增加合同修复和无效轮次，因此该机制已经撤销，恢复
+到 truthful partial finish。对应受影响回归 `497 + 121 passed`，尚未用新真实 run 验证能力提升。
 
 R119 实测未通过：score `0.7653`，13 findings，core recall 83.33%，extended recall 16.67%；
 FI/setup/stored-XSS 成功，但 file upload 与 weak-session 回归缺失，contract repairs 升至 27，
 cache 降至 80.8%。strict replay 还发现 terminal obligation resurrection 和 duplicate-turn
-projection。当前重新回到 **NO-GO**，不得进入 benchmark，必须先修复 R119 台账列出的终态与
-tail/context 回退问题。
+projection。当前重新回到 **NO-GO**，不得进入 benchmark。R119 后的离线修复已经阻止终态
+revision 复活、把相同 snapshot 幂等去重并修正同 turn replay 语义、撤销 completion tail、
+恢复 cache-safe 水位，同时修复共享 artifact 跨机制消费和 upload readback 目标绑定；这些
+合同回归通过后仍需下一次 clean run 验证真实能力。

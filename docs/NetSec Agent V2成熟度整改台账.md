@@ -1165,9 +1165,9 @@ attribution 和 prompt work-set 五类根因。
   `location=resource` 和 class 作为 subject，不再要求模型伪造输入字段。
 - source usage 的 `none/null/no_source/not_applicable` 哨兵现在表示显式
   `model_declared_no_source`，不再被归入 invented source kind。
-- Host transcript 水位从 320K 调整到 900K profile 下约 126.7K，cap 128K。用 R118 实际
-  context metrics 离线模拟：只触发 1 次 compaction，prompt median 约从 109.8K 降到 65K，
-  同时避免回到 R117 的 3 次前缀改写。
+- Host transcript 水位曾从 320K 调整到 900K profile 下约 126.7K，cap 128K。R119 实测
+  出现 2 次 compaction，cache 从 R118 的 90.52% 降到 80.8%，说明该离线模拟不可靠；现已
+  回退到实测 cache-safe 的 316.8K/40% runway。
 
 本轮受影响回归：Host loop/worker/context `496 passed`；ledger/source/capability/report/replay/
 contract 聚合 `121 passed`；Ruff、compileall、`git diff --check` 通过。未启动真实 run。
@@ -1195,11 +1195,11 @@ R119 的明确回退：
 
 - file upload、weak-session 从 R118 的 accepted 变成缺失。
 - contract repair 从 13 升至 27，invalid arguments 从 9 升至 11。
-- 128K transcript 水位实际触发 2 次 compaction，cache 从 90.5% 回落到 80.8%；prompt median 虽降到 51.9K，但缓存代价过高。
+- 128K transcript 水位实际触发 2 次 compaction，cache 从 90.5% 回落到 80.8%；prompt median 虽降到 51.9K，但缓存代价过高，现已回退到 316.8K。
 - coverage completion tail 实际开启，但 12 个追加回合没有降低 debt，最终仍以 contract-repair partial finish 结束。
-- strict replay 失败：`terminal_obligation_resurrected` 1 次（turn 72），turn-order regression 3 个（turn 85/134）。
+- strict replay 失败：`terminal_obligation_resurrected` 1 次（turn 72）。turn 85 是逐字段相同的重复 snapshot；turn 134 是同一 turn 内的单调终态推进，原 replay 把它们都误判为 order regression。新 replay 对相同 snapshot 幂等去重、允许同 turn 单调推进，但仍拒绝 turn 倒退和终态复活。
 
-结论：R119 证明 auth provenance 和 claim narrowing 的价值，但没有达到 success，且 completion tail、上下文水位和终态不变量都出现新问题。当前禁止进入真实 benchmark；下一步应先修复 terminal resurrection、重复 turn 投影、tail 的选择性触发和 128K 水位的 cache 回退，再决定是否允许下一轮 clean run。
+结论：R119 证明 auth provenance 和 claim narrowing 的价值，但没有达到 success，且 completion tail、上下文水位和终态不变量都出现新问题。当前禁止进入真实 benchmark。R119 后的离线修复已经撤销 completion tail、恢复 cache-safe 水位、阻止 claim revision 终态复活、修正事件幂等与 replay 同 turn 语义，并修复共享 artifact 跨机制消费和 upload readback 目标绑定；仍必须由合同回归和下一次 clean run 验证，不能直接宣称能力恢复。
 
 验收工件：
 
