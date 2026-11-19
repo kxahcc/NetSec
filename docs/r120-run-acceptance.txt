@@ -1,0 +1,85 @@
+
+== cost and budget
+  task_count: 3
+  tool_call_count: 198
+  total_tokens: 16100483
+  latency_ms: 2836336
+  completed_calls: 158
+  failed_calls: 0
+  completion_tokens: 450607
+  cached_prompt_tokens: 14179584
+  cache_hit_rate: 0.9061
+  estimated_cost_usd: 0.533447
+
+== obligations (coverage denominator and terminal states)
+  total: 85
+    accepted: 70
+    not_attempted: 15
+
+== tasks (terminal states, next steps)
+  tasks: 13
+    completed: 9
+    cancelled: 4
+  prose next_action values: model-authored=1 unattributed=0 codes=12
+    probe_unmeasured_assets → Stage 2: (1) readback-verify setup.php exposure marker
+
+== assets and coverage
+  assets: 1
+    approved: 1
+
+== report (language, internal field names, counts)
+  persisted[zh-CN]: latest=reportdoc_a13742189dcd8969d881 rev=1 (24244 chars of body), final=none, revisions=2
+  persisted[en-US]: latest=none rev=- (0 chars of body), final=none, revisions=0
+    note: this language has no persisted revision
+  markdown length: 24244
+  metrics keys: accepted_hypothesis_count, adjudicated_finding_row_count, agent_action_awaiting_user_count, agent_action_completed_count, agent_action_count, agent_action_ready_for_retry_count, agent_action_recorded_count, agent_action_rejected_count, applicability_unreviewed_unit_count, approved_asset_count, approved_unassessed_asset_count, artifact_read_by_form
+  internal field names in the body: 13
+    db_database
+    db_password
+    db_server
+    db_user
+    display_errors
+    open_basedir
+    password_conf
+    password_new
+    proc_open
+    sqli_blind
+  confirmed_finding_count: 16
+  candidate_finding_count: 5
+  unrated_row_count: 5
+
+== coverage and cross-checks (review 19 section 2)
+  endpoint coverage: endpoint_discovered_count=46, endpoint_probed_count=44, endpoint_surface_reviewed_count=6, endpoint_resolved_count=6, endpoint_unprobed_count=2, endpoint_unresolved_count=40, channel_level_candidate_count=14
+  class coverage (C.91): class_coverage_class_count=8, class_coverage_unit_count=19, class_coverage_with_accepted_claim=8, class_coverage_without_any_claim=0
+  applicability coverage: input_point_count=n/a, applicability_unreviewed_unit_count=35, input_untested_count=35, input_context_only_count=0
+  report vs ledger (C.99 D1): report_ledger_confirmed_row_count=n/a, confirmed_finding_count=16, candidate_finding_count=5, unrated_row_count=5
+  subagents and intel: subagent_obligation_bound_count=0, subagent_obligation_terminal_count=0, subagent_obligation_unbound_count=0, intel_lookup_with_candidates_count=0
+  !! 40 endpoint(s) were neither requested nor closed by an evidence-backed surface review
+
+== maturity gates (P8 acceptance)
+  [PASS] confirmed findings: confirmed=16; threshold>=15 (DVWA full baseline)
+  [FAIL] report/ledger consistency: consistent=True, rows=None, confirmed=16
+  [PASS] model-authored report body: persisted_body_chars=24244, platform_report_fields=0, live_markdown_chars=24244
+  [FAIL] endpoint coverage: unresolved=40, probed=44, surface_reviewed=6
+  [PASS] proof breadth: accepted_classes=8; threshold>=8
+  [FAIL] input review coverage: unreviewed=35; raw_payload_untested=35
+  [PASS] subagent result consumption: unconsumed=0
+  [PASS] subagent obligation binding: unbound=0
+  [PASS] cache efficiency: cache_hit_rate=0.9061; threshold>=0.90
+  [PASS] uncached tokens per confirmed finding: uncached=1821861, confirmed=16, ratio=113866.3125; threshold<=250000
+  [PASS] tool calls per confirmed finding: tool_calls=198, confirmed=16, ratio=12.375; threshold<=50
+  [FAIL] contract retry churn: contract_retry=16; threshold<=10
+  [FAIL] applicability model coverage: model_authored_unit_ratio=0.4318181818181818 (input applicability decisions; threshold>=0.90)
+  [FAIL] repeated tool failures: repeated=10, failures=24, ratio=0.4166666666666667; threshold<=0.25
+  [PASS] host run process terminal: running=0, terminal=1, budget_exhausted=1
+  [FAIL] host run successful finish: completed=0, budget_exhausted=1, failed=0
+  maturity gates passed: 9/16
+
+== what the run actually did (tools by class, and what the host run covered)
+  tool calls: total=198 validation=12 recon=171 other=15
+    validation: {'browser_verify': 10, 'sqlmap_safe_probe': 2}
+    other: {'http_state_change_workflow': 12, 'web_login_form': 2, 'stage1_prioritisation': 1}
+  host run host_asset_url_bafd3a744caf88caff06_handoff_6ad91c1a9215a429: target-loop status=budget_exhausted turn=121 open_obligations=0 unreviewed=3 unvisited=0
+    coverage: unresolved=3 context_only=18
+    exploration fairness: saturated_surfaces=1 switch_completed=10 violations=2
+    capabilities: skills_loaded=0 knowledge_used=False external_mcp_used=False subagents=0 capability_shortlist=0

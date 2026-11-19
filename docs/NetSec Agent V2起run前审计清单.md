@@ -245,4 +245,6 @@ revision 复活、把相同 snapshot 幂等去重并修正同 turn replay 语义
 恢复 cache-safe 水位，同时修复共享 artifact 跨机制消费和 upload readback 目标绑定；这些
 合同回归通过后仍需下一次 clean run 验证真实能力。
 
+R120 clean run 已完成：严格 replay 全绿，16 findings / 8 classes，cache 90.79%，但 Host 因 coverage 未完全收口以 `budget_exhausted` 结束。离线下已撤销 proof-tail 续段，允许同 target 更强证据升级旧 opportunity，阻止 browser 结构性自证，恢复 GET/HEAD 复用，将 raw mutation 标为 policy block，并允许 settlement 对未审查的既有单元做只读 disposition。R121 起跑前必须重新打包、远端验证并只执行一次新的 clean run。
+
 在本次起 run 前复核中，R119 剩余的代码层缺口也已完成收口：Host event 使用确定性 ID 并由 memory/SQL store 做持久幂等；同 ID 冲突拒绝；evidence gap 不再伪装成 JSON/合同失败；工具调用在进入 Target Gateway 前使用 registry 的唯一 JSON Schema 规范化与校验。当前进入 run 的门槛不再是继续补已知实现，而是这些合同门全绿后，用一次 clean run 验证真实数据面能力。

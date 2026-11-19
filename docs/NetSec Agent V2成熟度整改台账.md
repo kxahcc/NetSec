@@ -1209,3 +1209,39 @@ R119 后的第二轮收口进一步把幂等推进到持久化 store 边界，�
 - `docs/r119-acceptance-scorecard.md`
 - `docs/r119-dvwa-oracle.json`
 - `docs/r119-host-contract-trace.json.gz`
+
+## R120 clean acceptance 与 proof-efficiency 收口（2026-11-19）
+
+- Engagement：`eng_r120_dvwa_20261119`
+- Host run：`host_asset_url_bafd3a744caf88caff06_handoff_6ad91c1a9215a429`
+- Build：`158b69cfc5808acbd9ac055f966cb991f639e06b`
+- Score：`0.7234`，FAIL
+- Host 与 Report Writer 均进入终态，无 active task/lease；Host 状态为 `budget_exhausted`，原因 `settlement_coverage_incomplete`
+- confirmed findings：16，duplicate 0，evidence binding 100%
+- DVWA oracle：core recall `83.33%`，extended recall `66.67%`
+- cache `90.79%`，compaction 0，prompt median `110,076`
+- Host turns/calls `121/135`，contract failures 8，workflow corrections 10，invalid arguments 14，duplicate tool ratio 18.57%
+- strict replay：`invariants_pass=true`，无终态复活、重复 turn、证据或 Judge 账本违规
+
+正面结果：上传与弱会话重新稳定进入 accepted；明确覆盖 8 个类别；Judge/ledger/report 证据一致；cache 达到门槛；工具、浏览器、SQL、状态事务均真实执行。业务缺口是 setup exposure、brute force、source-viewer traversal 未命中，另有 3 个输入未获得 applicability disposition。
+
+根因与收口（`9edf1c8a9`）：
+
+- proof tail 曾允许第二段扩展，R120 在最后一个 accepted finding 后继续消耗 11 个回合但 recall 未提升；现在只允许一次有界 proof tail，不再续段。
+- evidence opportunity 过去只接受创建时保存的 exact evidence refs，导致同一 target 上后来产生的更强证据反复得到 `claim_evidence_opportunity_mismatch`；现在新证据只要满足该 class 的 proof lane 即可升级 opportunity，lane 不足时返回精确 evidence-gap。
+- browser `expect` 过去把 `document.scripts.length > 0` 这类结构性真值当作 payload execution；现在必须有至少 5 字符的具体 quoted marker，或由 target action 触发 dialog/page error。
+- raw mutating curl/browser 调用过去被统计为 `invalid_arguments`；现在语义明确的 mutation-policy 拒绝标记为 `blocked`，schema 错误仍为 `invalid_arguments`。
+- `curl_http_probe` 因工具整体可 POST 而失去所有 GET/HEAD 复用；现在按 call method 判断 state-neutral，因此相同 GET 可复用 exact receipt。
+- settlement 过去冻结 `record_state`，使 3 个已观察输入无法在收尾阶段 disposition；现在允许只针对未 model-reviewed 单元的 applicability/surface review 记账，禁止新增 hypothesis/input/relation/flow/source facts，也禁止改写既有模型判断。
+- Judge 明确 exposure-scoped evidence 的边界：anonymous/credentialed reachability 或 readback 足以证明 exposure 本身，不得要求未声明的 reset/write action；cookie 属性证据只支持属性范围内的 claim。
+
+验收工件：
+
+- `docs/r120-acceptance-scorecard.json`
+- `docs/r120-acceptance-scorecard.md`
+- `docs/r120-dvwa-oracle.json`
+- `docs/r120-host-contract-trace.json.gz`
+- `docs/r120-run-acceptance.txt`
+- `docs/r120-contract-replay.json`
+
+当前结论仍为 **NO-GO**，但状态机不变量已经稳定。下一步必须把该提交按 exact package 同步到 Kali，完成 package verifier、受影响回归和单次 R121 clean run；R121 重点验收 proof tail 回合数、重复读、invalid arguments、setup exposure、3 个 disposition 和自然终态。

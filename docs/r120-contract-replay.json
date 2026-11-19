@@ -1,0 +1,112 @@
+{
+  "schema_version": "netsec.host_contract_replay/1",
+  "turns": 121,
+  "state_snapshots": 121,
+  "terminal_status": "budget_exhausted",
+  "findings": 16,
+  "verdicts": 20,
+  "coverage_debt": 14,
+  "model_calls": 135,
+  "cache_hit_rate": 0.9065,
+  "component_usage": {
+    "web_surface": {
+      "calls": 4,
+      "prompt_tokens": 84069,
+      "cached_tokens": 73600,
+      "completion_tokens": 9189,
+      "duration_ms": 46251,
+      "cache_hit_rate": 0.8755
+    },
+    "host_pentest": {
+      "calls": 121,
+      "prompt_tokens": 15151140,
+      "cached_tokens": 13871232,
+      "completion_tokens": 276148,
+      "duration_ms": 1723589,
+      "cache_hit_rate": 0.9155
+    },
+    "evidence_judge": {
+      "calls": 21,
+      "prompt_tokens": 368284,
+      "cached_tokens": 222208,
+      "completion_tokens": 100071,
+      "duration_ms": 600387,
+      "cache_hit_rate": 0.6034
+    }
+  },
+  "judge_prefix_change_count": 3,
+  "judge_batch_sizes": [
+    2,
+    2,
+    1,
+    1,
+    2,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "tool_usage": [
+    {
+      "tool_id": "curl_http_probe",
+      "calls": 105,
+      "successful_calls": 95,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "skill_search",
+      "calls": 1,
+      "successful_calls": 1,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "web_login_form",
+      "calls": 2,
+      "successful_calls": 2,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "resource_read",
+      "calls": 58,
+      "successful_calls": 56,
+      "failed_calls": 2
+    },
+    {
+      "tool_id": "sqlmap_safe_probe",
+      "calls": 2,
+      "successful_calls": 2,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "browser_verify",
+      "calls": 10,
+      "successful_calls": 7,
+      "failed_calls": 1
+    },
+    {
+      "tool_id": "http_state_change_workflow",
+      "calls": 12,
+      "successful_calls": 3,
+      "failed_calls": 7
+    }
+  ],
+  "prompt_token_median": 111912,
+  "host_prompt_token_median": 156271,
+  "contract_failures": 8,
+  "decision_loop_breaker_count": 4,
+  "violations": [],
+  "invariants_pass": true,
+  "baseline_failures": []
+}
