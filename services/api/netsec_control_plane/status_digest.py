@@ -60,11 +60,27 @@ def _coverage(events: tuple[Any, ...]) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - a digest must never break a turn
         gaps = {}
     untried = [str(row.get("class") or "") for row in gaps.get("untried_classes") or ()]
+    canonical_counts: Mapping[str, Any] = {}
+    for event in reversed(events):
+        if str(getattr(event, "event_type", "") or "") != "host.agent_turn.completed":
+            continue
+        body = _body(event)
+        settlement = body.get("settlement")
+        if isinstance(settlement, Mapping) and isinstance(settlement.get("counts"), Mapping):
+            canonical_counts = settlement["counts"]
+            break
     return {
         "untried_class_count": int(gaps.get("untried_class_count") or 0),
         "untried_classes": [name for name in untried[:MAX_NAMED_ITEMS] if name],
         "unreviewed_unit_count": int(gaps.get("unreviewed_unit_count") or 0),
         "work_order_count": int(gaps.get("work_order_count") or 0),
+        "canonical_debt_count": int(canonical_counts.get("total") or 0),
+        "canonical_debt_by_kind": {
+            str(key): int(value or 0)
+            for key, value in canonical_counts.items()
+            if str(key) != "total" and int(value or 0) > 0
+        },
+        "work_order_count_is_complete_frontier": False,
         "input_point_count": int(gaps.get("input_point_count") or 0),
         "discovered_endpoint_count": int(gaps.get("discovered_endpoint_count") or 0),
         "unvisited_endpoint_count": int(gaps.get("unvisited_endpoint_count") or 0),

@@ -165,6 +165,7 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                                         "title",
                                         "description",
                                         "risk_level",
+                                        "cvss",
                                         "impact",
                                         "poc",
                                         "remediation",
@@ -298,14 +299,67 @@ _HOST_TARGET_CONTROL_TOOLS: tuple[dict[str, Any], ...] = (
                 "Finish when the canonical frontier is safe, or in settlement when no "
                 "remaining evidence supports another claim. A partial finish is valid "
                 "only in settlement; blocking and deferred debt are preserved explicitly "
-                "in the partial report. During proof, blocking debt must be resolved first."
+                "in the partial report. Include structured applicability or surface-review "
+                "dispositions in the same call when they triage already-observed debt. During "
+                "proof, blocking debt must be resolved first."
             ),
             "parameters": {
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
                     "reason": {"type": "string"},
-                    "phase_label": {"type": "string", "enum": ["verify", "close"]}
+                    "phase_label": {"type": "string", "enum": ["verify", "close"]},
+                    "applicability_records": {
+                        "type": "array",
+                        "maxItems": 16,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "endpoint": {"type": "string", "minLength": 1},
+                                "method": {"type": "string"},
+                                "location": {"type": "string"},
+                                "name": {"type": "string", "minLength": 1},
+                                "classes": {"type": "array", "items": {"type": "string"}},
+                                "narrowed": {"type": "array", "items": {"type": "string"}},
+                                "basis": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+                                "reason": {"type": "string", "minLength": 1},
+                            },
+                            "required": ["endpoint", "name", "basis", "reason"],
+                        },
+                    },
+                    "surface_review_records": {
+                        "type": "array",
+                        "maxItems": 16,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "endpoint": {"type": "string", "minLength": 1},
+                                "method": {"type": "string", "minLength": 1},
+                                "disposition": {
+                                    "type": "string",
+                                    "enum": [
+                                        "tested",
+                                        "not_applicable",
+                                        "blocked",
+                                        "out_of_scope",
+                                        "duplicate",
+                                    ],
+                                },
+                                "basis": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+                                "evidence_refs": {"type": "array", "items": {"type": "string"}},
+                                "reason": {"type": "string", "minLength": 1},
+                            },
+                            "required": [
+                                "endpoint",
+                                "method",
+                                "disposition",
+                                "basis",
+                                "reason",
+                            ],
+                        },
+                    },
                 },
                 "required": ["reason", "phase_label"]
             }

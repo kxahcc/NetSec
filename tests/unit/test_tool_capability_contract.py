@@ -195,9 +195,18 @@ def test_registry_mutation_contract_controls_tool_reuse() -> None:
         "tool_id": "http_state_change_workflow",
         "arguments": {
             "reason": "state change",
-            "change": {"url": "http://target.test/change"},
-            "rollback": {"url": "http://target.test/rollback"},
-                "readback": {"url": "http://target.test/change"},
+                "change": {
+                    "url": "http://target.test/change",
+                    "assert_contains": "changed",
+                },
+                "rollback": {
+                    "url": "http://target.test/rollback",
+                    "assert_contains": "restored",
+                },
+                "readback": {
+                    "url": "http://target.test/change",
+                    "assert_contains": "restored",
+                },
         },
     }
     first_change = adapter((state_change_call,), state)[0]

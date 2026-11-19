@@ -301,6 +301,33 @@ def normalize_tool_typed_evidence_facts(
             "http_differential",
             "At least one payload produced a matched control/payload response difference.",
         )
+    if tool_id == "http_intruder":
+        try:
+            attempted = int(payload.get("attempted_count") or 0)
+        except (TypeError, ValueError):
+            attempted = 0
+        insertion = str(
+            payload.get("insertion_point") or arguments.get("insertion_point") or ""
+        ).casefold()
+        credential_shaped = any(
+            token in insertion
+            for token in ("user", "login", "password", "passwd", "credential")
+        )
+        if attempted >= 5:
+            add(
+                "bounded_repetition_observation",
+                f"A bounded sequence of {attempted} repeated authentication-shaped requests was executed.",
+            )
+            if not bool(payload.get("throttle_observed")):
+                add(
+                    "rate_limit_absence",
+                    "The bounded repetition sequence produced no 423/429 throttle or lockout response.",
+                )
+            if credential_shaped and int(payload.get("matched_count") or 0) > 0:
+                add(
+                    "credential_validity_oracle",
+                    "Credential-shaped repetitions produced distinguishable responses without observed throttling.",
+                )
     if tool_id == "http_replay_workflow" and _bool_flag(payload, "evidence_ready"):
         add(
             "http_differential",

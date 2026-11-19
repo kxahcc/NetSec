@@ -327,6 +327,7 @@ def test_tool_free_repair_sends_only_native_control_tool_schemas() -> None:
         "title",
         "description",
         "risk_level",
+        "cvss",
         "impact",
         "poc",
         "remediation",

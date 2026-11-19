@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
+from urllib.parse import urlparse
 
 from netsec_v2_contracts.class_names import canonical_class_name
 
@@ -133,6 +135,50 @@ def _capability_card(
             contract.get("generic_http_is_fallback_only")
         ),
     }
+
+
+def _required_sequence(
+    row: Mapping[str, Any],
+    claim_class: str,
+) -> list[dict[str, Any]]:
+    """Return a tool-neutral proof sequence for transaction-shaped mechanisms."""
+
+    name = str(row.get("parameter") or row.get("name") or "").strip().casefold()
+    path = urlparse(str(row.get("target") or row.get("endpoint") or "")).path.casefold()
+    if claim_class == "csrf":
+        return [
+            {"step": "baseline_readback", "evidence": "baseline state is independently read"},
+            {"step": "tokenless_change", "evidence": "mutation request omits the anti-CSRF token"},
+            {"step": "post_change_readback", "evidence": "changed state is read back"},
+            {"step": "rollback", "evidence": "same transport restores the baseline"},
+            {"step": "post_rollback_readback", "evidence": "baseline identity is read back again"},
+        ]
+    if claim_class == "path_traversal":
+        return [
+            {"step": "control_selector", "evidence": "an intended resource is read as control"},
+            {"step": "traversal_selector", "evidence": "a boundary-crossing selector is requested"},
+            {"step": "file_readback", "evidence": "target-bound file/content bytes prove the selected resource"},
+            {"step": "cleanup_if_written", "evidence": "any write effect is removed and verified absent"},
+        ]
+    if claim_class == "brute_force":
+        return [
+            {"step": "credential_control", "evidence": "one successful credential establishes the oracle"},
+            {"step": "bounded_invalid_attempts", "evidence": "a small repeated failure sequence is recorded"},
+            {"step": "throttle_or_lockout_check", "evidence": "rate-limit, delay, lockout or absence is measured"},
+            {"step": "bounded_success_check", "evidence": "validity remains distinguishable without account damage"},
+        ]
+    if claim_class == "info_disclosure" and re.search(r"index of|listing|source|config", str(row).casefold()):
+        return [
+            {"step": "anonymous_or_control_request", "evidence": "the resource is requested with a control context"},
+            {"step": "content_bound_readback", "evidence": "returned bytes prove the disclosed resource itself"},
+        ]
+    if name and path:
+        return [
+            {"step": "control_observation", "evidence": "stable baseline for the claimed subject"},
+            {"step": "minimal_perturbation", "evidence": "one variable is changed"},
+            {"step": "independent_effect_readback", "evidence": "the effect is bound back to the same target"},
+        ]
+    return []
 
 
 def _normalize_ref_kinds(value: Any) -> dict[str, list[str]]:
@@ -382,6 +428,12 @@ def enrich_opportunity_with_proof_plan(
         for claim_class in _strings(row.get("suggested_claim_classes"))
         if canonical_class_name(claim_class)
     ]
+    for plan in plans:
+        sequence = _required_sequence(row, str(plan.get("claim_class") or ""))
+        if sequence:
+            plan["required_sequence"] = sequence
+            if plan.get("missing_evidence"):
+                plan["next_action"] = "execute_required_sequence"
     for plan in plans:
         if ref_kinds or atom_groups:
             ready_refs = _claim_ready_evidence_refs(

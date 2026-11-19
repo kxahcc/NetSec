@@ -375,7 +375,7 @@ def test_settlement_keeps_provider_prefix_byte_stable() -> None:
     assert "settlement" in settlement.context_message["content"]
     settlement_policy = settlement_context["settlement_policy"]
     assert "execute_tools and request_gate are invalid" in settlement_policy
-    assert "record_state may only persist" in settlement_policy
+    assert "record_state or finish may only persist" in settlement_policy
     assert "submit_claims|record_state|finish" in settlement_policy
     assert "at most two evidence-ready claims" in settlement_policy
     assert settlement_context["allowed_decisions"] == ["finish"]
@@ -537,7 +537,7 @@ def test_settlement_wins_over_stale_claim_repair() -> None:
     assert context["work_mode"] == "settlement"
     assert context["claim_repair_active"] is True
     assert "execute_tools and request_gate are invalid" in context["settlement_policy"]
-    assert "record_state may only persist" in context["settlement_policy"]
+    assert "record_state or finish may only persist" in context["settlement_policy"]
 
 
 def test_claim_repair_keeps_the_normal_system_prefix_byte_stable() -> None:

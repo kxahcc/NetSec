@@ -2678,6 +2678,17 @@ def _executive_summary(
     approved_count = sum(1 for asset in assets if asset.status.value == "approved")
     url_count = len(assessment.web_surface.urls) if assessment else 0
     finding_count = len(assessment.candidate_findings) if assessment else 0
+    confirmed_count = int(
+        (coverage or {}).get("confirmed_finding_count")
+        or (coverage or {}).get("domain_finding_count")
+        or 0
+    )
+    host_terminal_counts: dict[str, int] = {}
+    for host_run in host_runs:
+        raw_status = getattr(host_run, "status", "")
+        status = str(getattr(raw_status, "value", raw_status) or "").strip().lower()
+        if status:
+            host_terminal_counts[status] = host_terminal_counts.get(status, 0) + 1
     open_action_count = sum(1 for action in agent_actions if action.status.value in {"awaiting_user", "ready_for_retry", "proposed"})
     suffix = f"\n\n{scope_note}" if scope_note else ""
     # What the run did *not* reach belongs in the same breath as what it did.  The summary
@@ -2728,6 +2739,8 @@ def _executive_summary(
         phase_label = _zh_flow_phase(str(flow.get("current_phase") or "unknown"))
         return (
             f"当前阶段为 {phase_label}。"
+            f"已确认漏洞 {confirmed_count} 个；Host 终态："
+            f"{', '.join(f'{key}={value}' for key, value in sorted(host_terminal_counts.items())) or '无'}。"
             f"本次任务包含 {len(assets)} 个资产、{approved_count} 个已批准资产、"
             f"{url_count} 个已观测 Web URL、{finding_count} 个非破坏性 Web 候选发现、"
             f"{len(host_runs)} 条主机深测任务记录、{len(host_evidence_syncs)} 个已同步的主机深测证据包，"
@@ -2736,6 +2749,8 @@ def _executive_summary(
         )
     return (
         f"Current phase is {_en_flow_phase(str(flow.get('current_phase') or 'unknown'))}. "
+        f"Confirmed findings: {confirmed_count}; Host terminal states: "
+        f"{', '.join(f'{key}={value}' for key, value in sorted(host_terminal_counts.items())) or 'none'}. "
         f"The engagement contains {len(assets)} asset(s), {approved_count} approved asset(s), "
         f"{url_count} observed Web URL(s), {finding_count} non-destructive Web candidate finding(s), "
         f"{len(host_runs)} Host Agent run record(s), {len(host_evidence_syncs)} synced host evidence package(s), "

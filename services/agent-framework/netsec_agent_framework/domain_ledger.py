@@ -20,7 +20,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from netsec_v2_contracts.class_names import canonical_class_name
 from netsec_v2_contracts.input_semantics import context_only_input_reason
@@ -803,6 +803,72 @@ def _finding_parameter(claim_class: Any, parameter: Any) -> str:
     return subject_key(normalized_parameter)
 
 
+def _resource_finding_subject(
+    verdict: EvidenceVerdict,
+    report_fields: Mapping[str, Any],
+) -> tuple[str, str]:
+    """Prefer the proved resource URL over the form that initiated the effect."""
+
+    original_target = _coverage_target(verdict.target)
+    original_method = str(verdict.method or "GET").strip().upper()
+    if (
+        _finding_parameter(verdict.claim_class, verdict.parameter)
+        or not original_target
+    ):
+        return original_target, original_method
+    text = "\n".join(
+        str(report_fields.get(key) or "")
+        for key in ("title", "description", "impact", "poc", "repro")
+    )
+    lowered = text.casefold()
+    if not any(
+        marker in lowered
+        for marker in (
+            "directory listing",
+            "autoindex",
+            "index of /",
+            "exposed config",
+            "source disclosure",
+        )
+    ):
+        return original_target, original_method
+    original = urlparse(original_target)
+    candidates: list[str] = []
+    for raw in re.findall(r"https?://[^\s<>'\"`)\]}]+", text, re.IGNORECASE):
+        candidate = _coverage_target(raw.rstrip(".,;:"))
+        parsed = urlparse(candidate)
+        if not parsed.scheme or not parsed.netloc:
+            continue
+        if (original.scheme.casefold(), original.netloc.casefold()) != (
+            parsed.scheme.casefold(),
+            parsed.netloc.casefold(),
+        ):
+            continue
+        if candidate.casefold() != original_target.casefold():
+            candidates.append(candidate)
+    index_paths = {
+        match.rstrip("/").casefold()
+        for match in re.findall(r"Index of\s+(/[^\s<>'\"]+)", text, re.IGNORECASE)
+    }
+    scored: list[tuple[int, str]] = []
+    for candidate in dict.fromkeys(candidates):
+        path = unquote(urlparse(candidate).path).rstrip("/").casefold()
+        score = 0
+        if path and path in index_paths:
+            score += 10
+        if path and path in lowered:
+            score += 3
+        if "/vulnerabilities/" in path and "directory listing" in lowered:
+            score -= 2
+        scored.append((score, candidate))
+    if scored:
+        score, selected = max(scored, key=lambda row: (row[0], len(row[1])))
+        if score > 0:
+            method = "GET" if "directory listing" in lowered or "autoindex" in lowered else original_method
+            return selected, method
+    return original_target, original_method
+
+
 def is_resource_level_claim_class(value: Any) -> bool:
     """Whether a claim class is about the target resource, not one input."""
 
@@ -896,6 +962,22 @@ def evidence_opportunity_is_model_linked(
             return True
         if status not in {"accepted", "refuted", "closed"}:
             continue
+        claim_class = canonical_class_name(
+            raw.get("claim_class") or raw.get("class")
+        )
+        terminal_refs = _evidence_aliases(
+            raw.get("evidence_refs") or raw.get("evidence_ref")
+        )
+        if (
+            refs
+            and terminal_refs.intersection(_evidence_aliases(refs))
+            and (not suggested or claim_class in suggested)
+        ):
+            # One Judge-reviewed artifact may be observed under a broader route
+            # than the exact request URL (for example, a state-workflow action
+            # endpoint versus its readback subject). Exact evidence identity plus
+            # candidate class is stronger than route-string equality.
+            return True
         if _coverage_target(raw.get("target")).casefold() != target:
             continue
         row_parameter = str(
@@ -910,9 +992,6 @@ def evidence_opportunity_is_model_linked(
             and opportunity_parameter != row_parameter
         ):
             continue
-        claim_class = canonical_class_name(
-            raw.get("claim_class") or raw.get("class")
-        )
         if not suggested or (claim_class and claim_class in suggested):
             return True
     for review in getattr(state, "surface_review_records", ()):
@@ -1750,11 +1829,15 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             **report_fields_by_hypothesis.get(verdict.hypothesis_id, {}),
             **verdict.report_fields,
         }
+        finding_target, finding_method = _resource_finding_subject(
+            verdict,
+            report_fields,
+        )
         finding_parameter = _finding_parameter(
             verdict.claim_class,
             verdict.parameter,
         )
-        target_key = _coverage_target(verdict.target).casefold()
+        target_key = _coverage_target(finding_target).casefold()
         finding_identity = (
             verdict.claim_class,
             target_key,
@@ -1765,7 +1848,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 CoverageDebt(
                     debt_id=_stable_id("debt", "finding_contract", *finding_identity),
                     kind="finding_contract",
-                    target=verdict.target,
+                    target=finding_target,
                     hypothesis_id=verdict.hypothesis_id,
                     mechanism_class=verdict.claim_class,
                     reason="accepted verdict has no model-authored report_fields",
@@ -1779,8 +1862,8 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             {
                 "finding_identity": finding_identity,
                 "verdict": verdict,
-                "target": _coverage_target(verdict.target),
-                "method": verdict.method or "GET",
+                "target": finding_target,
+                "method": finding_method,
                 "parameter": finding_parameter,
                 "report_fields": report_fields,
             }

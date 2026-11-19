@@ -192,3 +192,38 @@ def test_unclassified_opportunity_requires_a_model_owned_mechanism() -> None:
     assert opportunity["claim_ready"] is False
     assert opportunity["proof_plans"] == []
     assert opportunity["next_action"] == "declare_falsifiable_mechanism"
+
+
+def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
+    csrf = enrich_opportunity_with_proof_plan(
+        {
+            "target": "http://target.test/account/password",
+            "method": "POST",
+            "parameter": "password_new",
+            "suggested_claim_classes": ["csrf"],
+            "fact_kinds": [],
+        }
+    )
+    traversal = enrich_opportunity_with_proof_plan(
+        {
+            "target": "http://target.test/view_source.php",
+            "method": "GET",
+            "parameter": "id",
+            "suggested_claim_classes": ["path_traversal"],
+            "fact_kinds": [],
+        }
+    )
+
+    assert [row["step"] for row in csrf["proof_plans"][0]["required_sequence"]] == [
+        "baseline_readback",
+        "tokenless_change",
+        "post_change_readback",
+        "rollback",
+        "post_rollback_readback",
+    ]
+    assert [row["step"] for row in traversal["proof_plans"][0]["required_sequence"]] == [
+        "control_selector",
+        "traversal_selector",
+        "file_readback",
+        "cleanup_if_written",
+    ]

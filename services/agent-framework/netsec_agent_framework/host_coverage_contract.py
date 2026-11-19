@@ -170,7 +170,7 @@ _REQUIRED_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
     "file_upload": ("upload_acceptance", "upload_readback"),
     "xss": ("browser_execution",),
     "default_credentials": ("credential_accepted",),
-    "brute_force": ("credential_accepted",),
+    "brute_force": ("credential_accepted", "bounded_repetition_observation"),
 }
 _ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
     "sqli": (
@@ -179,6 +179,11 @@ _ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
         "http_differential",
     ),
     "command_injection": ("command_output", "http_differential"),
+    "brute_force": (
+        "rate_limit_absence",
+        "credential_validity_oracle",
+        "http_differential",
+    ),
     "path_traversal": ("file_readback", "http_differential"),
     # A session cookie can be weak because its identifier is predictable or
     # because the target exposes it to script/cleartext transport. The latter
@@ -558,19 +563,25 @@ def infer_mechanism_requirements(
         if not group["identity"] or not group["password"]:
             continue
         unit = group["identity"]
-        row = _candidate(
-            unit,
-            "auth",
-            "a username/password form creates an authentication boundary that must be exercised with a session-aware login workflow",
-        )
-        identity = (
-            row["unit"]["endpoint"],
-            row["unit"]["method"],
-            row["unit"]["location"],
-            row["unit"]["name"],
-            row["class"],
-        )
-        rows.setdefault(identity, row)
+        for claim_class, why in (
+            (
+                "auth",
+                "a username/password form creates an authentication boundary that must be exercised with a session-aware login workflow",
+            ),
+            (
+                "brute_force",
+                "a credential-validity oracle with repeatable failures requires bounded rate-limit and lockout verification",
+            ),
+        ):
+            row = _candidate(unit, claim_class, why)
+            identity = (
+                row["unit"]["endpoint"],
+                row["unit"]["method"],
+                row["unit"]["location"],
+                row["unit"]["name"],
+                row["class"],
+            )
+            rows.setdefault(identity, row)
     return list(rows.values())
 
 

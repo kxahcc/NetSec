@@ -2157,3 +2157,65 @@ def test_unresolved_proof_revisions_collapse_into_one_coverage_frontier() -> Non
     assert len(proof_debts) == 1
     assert proof_debts[0].target == target
     assert proof_debts[0].mechanism_class == "info_disclosure"
+
+
+def test_resource_finding_binds_proved_directory_url_not_upload_form() -> None:
+    target = "http://target.test/vulnerabilities/upload"
+    state = HostTargetLoopState(
+        engagement_id="eng-resource-subject",
+        host_run_id="run-resource-subject",
+        target="http://target.test/",
+        obligations={
+            "obligation:autoindex": {
+                "id": "obligation:autoindex",
+                "claim_kind": "finding",
+                "claim_class": "info_disclosure",
+                "target": target,
+                "method": "POST",
+                "parameter": "uploaded",
+                "status": "accepted",
+                "evidence_refs": ["ev-listing"],
+                "report_fields": {
+                    "title": "Apache autoindex enabled on the upload directory",
+                    "description": "The directory listing proves Index of /hackable/uploads.",
+                    "risk_level": "low",
+                    "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                    "impact": "Directory inventory is disclosed.",
+                    "poc": "Request http://target.test/hackable/uploads/ and observe Index of /hackable/uploads.",
+                    "remediation": "Disable directory indexes.",
+                },
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    finding = next(row for row in ledger.findings if "autoindex" in row.title.casefold())
+    assert finding.target == "http://target.test/hackable/uploads"
+    assert finding.method == "GET"
+
+
+def test_authentication_pair_infers_auth_and_bounded_bruteforce() -> None:
+    from netsec_agent_framework.host_coverage_contract import (
+        infer_mechanism_requirements,
+    )
+
+    candidates = infer_mechanism_requirements(
+        [
+            {
+                "endpoint": "http://target.test/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "username",
+            },
+            {
+                "endpoint": "http://target.test/login.php",
+                "method": "POST",
+                "location": "body_form",
+                "name": "password",
+                "declared_type": "password",
+            },
+        ]
+    )
+
+    assert {"auth", "brute_force"} <= {row["class"] for row in candidates}

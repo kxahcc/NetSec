@@ -61,13 +61,29 @@ def test_transaction_and_differential_tools_emit_their_structural_evidence() -> 
         },
         arguments={"change": {"url": "https://target.test/settings"}},
     )
-    intruder = _facts("http_intruder", {"matched_count": 1})
+    intruder = _facts(
+        "http_intruder",
+        {
+            "matched_count": 1,
+            "attempted_count": 6,
+            "throttle_observed": False,
+        },
+        arguments={
+            "url": "https://target.test/login",
+            "insertion_point": "body_form:password",
+        },
+    )
     replay = _facts("http_replay_workflow", {"evidence_ready": True})
 
     assert {"state_change_readback", "csrf_state_change"} <= {
         row["kind"] for row in transaction
     }
-    assert intruder[0]["kind"] == "http_differential"
+    assert {
+        "http_differential",
+        "bounded_repetition_observation",
+        "rate_limit_absence",
+        "credential_validity_oracle",
+    } <= {row["kind"] for row in intruder}
     assert replay[0]["kind"] == "http_differential"
 
 

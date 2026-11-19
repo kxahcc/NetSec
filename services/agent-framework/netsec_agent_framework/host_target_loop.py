@@ -164,6 +164,8 @@ _COVERAGE_CONTRACT_REPAIR_MARKERS = (
 )
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
+_NATIVE_TOOL_CALL_MISS_LIMIT = 3
+_CRITICAL_NATIVE_TOOL_CALL_MISS_LIMIT = 5
 MODEL_VISIBLE_BUDGET_KEYS = (
     "max_tool_calls",
     "max_turns",
@@ -398,7 +400,7 @@ _MODEL_SUMMARY_TOOL_LIMITS = {
 # preview for the next decision while exact bytes remain addressable through
 # evidence/artifact refs.  A 4K batch budget over 117 calls in r53 accumulated
 # more than 200K characters of duplicated tool output.
-_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 2_000
+_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 1_600
 _MIN_TOOL_OUTPUT_CHARS = 200
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
@@ -4204,6 +4206,80 @@ def _sensitive_surface_exposure(
     return None
 
 
+def _nested_request_urls(value: Any) -> list[str]:
+    """Return request URLs in a tool payload without following response bodies."""
+
+    urls: list[str] = []
+
+    def visit(item: Any) -> None:
+        if isinstance(item, Mapping):
+            for key, child in item.items():
+                key_name = str(key).strip().casefold()
+                if key_name in {"url", "target", "endpoint"} and isinstance(child, str):
+                    candidate = _canonical_endpoint(child)
+                    if candidate:
+                        urls.append(candidate)
+                elif key_name not in {
+                    "body",
+                    "response_preview",
+                    "summary",
+                    "error",
+                    "stderr",
+                    "stdout",
+                    "text_sample",
+                }:
+                    visit(child)
+        elif isinstance(item, (list, tuple)):
+            for child in item[:24]:
+                visit(child)
+
+    visit(value)
+    return list(dict.fromkeys(urls))
+
+
+def _sensitive_surface_subject_url(
+    arguments: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    summary: str,
+    signal: str,
+) -> str:
+    """Select the nested request URL that actually produced a sensitive response."""
+
+    fallback = str(
+        arguments.get("url")
+        or arguments.get("target")
+        or arguments.get("endpoint")
+        or ""
+    ).strip()
+    candidates = _nested_request_urls(arguments)
+    if not candidates:
+        return fallback
+    response_text = "\n".join(
+        (
+            str(summary or ""),
+            json.dumps(payload, ensure_ascii=False, default=str)[:20_000],
+        )
+    )
+    if signal == "directory-listing":
+        index_paths = {
+            match.rstrip("/").casefold()
+            for match in re.findall(
+                r"Index of\s+(/[^\s<>'\"]+)",
+                response_text,
+                re.IGNORECASE,
+            )
+        }
+        for candidate in candidates:
+            path = unquote(urlparse(candidate).path).rstrip("/").casefold()
+            if path and path in index_paths:
+                return candidate
+        for candidate in candidates:
+            path = unquote(urlparse(candidate).path).rstrip("/").casefold()
+            if path and path in response_text.casefold():
+                return candidate
+    return fallback
+
+
 def _artifact_source_target(state: HostTargetLoopState, uri: Any) -> str:
     """Resolve a resource-read artifact back to the target that produced it."""
 
@@ -5866,16 +5942,19 @@ def _record_evidence_opportunities(
         )
         if sensitive_surface:
             claim_class, signal, observation = sensitive_surface
+            sensitive_target = _sensitive_surface_subject_url(
+                arguments,
+                payload,
+                tool_result_summary(result, limit=6_000),
+                signal,
+            )
             fact_kinds.add(signal)
             jobs.append(
                 (
                     claim_class,
                     signal,
                     {
-                        "target": arguments.get("url")
-                        or arguments.get("target")
-                        or arguments.get("endpoint")
-                        or "",
+                        "target": sensitive_target,
                         "summary": observation,
                         "evidence_refs": sorted(evidence_refs),
                     },
@@ -7743,6 +7822,10 @@ def _tool_transcript_message(
     summary = tool_result_summary(summary_source, limit=summary_limit)
     if model_output and summary and model_output in summary:
         summary = summary.split(model_output, 1)[0].rstrip()
+    typed_fact_preview = bounded_typed_evidence_facts(
+        result.get("typed_evidence_facts") or (),
+        limit=4,
+    )
     content = json.dumps(
         redact_secrets({
             "kind": "tool_result",
@@ -7757,9 +7840,7 @@ def _tool_transcript_message(
             **({"output": model_output} if model_output else {}),
             **(
                 {
-                    "typed_evidence_facts": list(
-                        result.get("typed_evidence_facts") or ()
-                    )
+                    "typed_evidence_facts": typed_fact_preview
                 }
                 if result.get("typed_evidence_facts")
                 else {}
@@ -12932,6 +13013,9 @@ def _recover_missing_native_tool_call(
     update.budget["decision_loop_breaker_count"] = (
         _non_negative_int(update.budget.get("decision_loop_breaker_count")) + 1
     )
+    update.budget["model_contract_failures"] = (
+        _non_negative_int(update.budget.get("model_contract_failures")) + 1
+    )
     update.pending_tool_calls = []
     update.loop_condition = ""
     prompt_metrics = turn.get("_host_target_prompt_metrics")
@@ -12940,25 +13024,47 @@ def _recover_missing_native_tool_call(
     model_usage = turn.get("_host_target_model_usage") or turn.get("usage")
     if isinstance(model_usage, Mapping):
         update.model_usage = _merge_model_usage(update.model_usage, model_usage)
+    critical_recovery = _critical_state_recovery_pending(update, turn)
+    miss_limit = (
+        _CRITICAL_NATIVE_TOOL_CALL_MISS_LIMIT
+        if critical_recovery
+        else _NATIVE_TOOL_CALL_MISS_LIMIT
+    )
     update.memory.append(
         {
             "kind": "native_tool_call_missing",
             "attempt": miss_count,
             "turn_index": update.turn_index,
             "decision_reason": _bounded_text(str(turn.get("reason") or ""), limit=240),
+            "critical_state_recovery": critical_recovery,
         }
     )
-    if miss_count < 2 and not bool(update.budget.get("settlement_mode")):
+    if miss_count < miss_limit and not bool(update.budget.get("settlement_mode")):
         instruction = (
             "The decision was execute_tools but contained no native tool call. "
-            "Emit a real provider-native tool call, or choose submit_claims, "
-            "record_state, or finish when that is the actual next state."
+            + (
+                "A failed or uncertain state mutation is still pending. Do not "
+                "repeat the prose reason: emit http_state_change_workflow with "
+                "exact baseline/change/readback/rollback JSON, or read the exact "
+                "receipt with resource_read before choosing another action."
+                if critical_recovery
+                else "Emit a real provider-native tool call, or choose submit_claims, "
+                "record_state, or finish when that is the actual next state."
+            )
         )
-    elif miss_count < 3:
+    elif miss_count < miss_limit:
+        instruction = (
+            "Native target tools remain available because a critical state-recovery "
+            "transaction is pending. Emit exactly one provider-native call now. "
+            "Do not summarize or repeat the intended action in prose."
+        )
+    elif miss_count == miss_limit:
         update.budget["settlement_mode"] = True
         update.budget["settlement_auto_triggered_reason"] = (
             "native_tool_call_contract_missing"
         )
+        update.budget["native_tool_call_recovery_limit"] = miss_limit
+        update.budget["native_tool_call_critical_recovery"] = critical_recovery
         instruction = (
             "Native target tools are now frozen after a repeated no-call response. "
             "Submit every already-supported claim; otherwise finish truthfully. "
@@ -12988,21 +13094,80 @@ def _recover_missing_native_tool_call(
             "The provider failed to produce a native tool call after bounded "
             "recovery. The session is closing as a truthful partial result."
         )
-    update.transcript.append(
-        {
-            "role": "user",
-            "content": json.dumps(
-                {
-                    "kind": "native_tool_call_recovery",
-                    "attempt": miss_count,
-                    "instruction": instruction,
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            ),
-        }
-    )
+    recovery_message = {
+        "role": "user",
+        "content": json.dumps(
+            {
+                "kind": "native_tool_call_recovery",
+                "attempt": miss_count,
+                "instruction": instruction,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        ),
+    }
+    replace_prior = False
+    if update.transcript:
+        prior = update.transcript[-1]
+        if isinstance(prior, Mapping) and prior.get("role") == "user":
+            try:
+                parsed_prior = json.loads(str(prior.get("content") or "{}"))
+            except (TypeError, ValueError):
+                parsed_prior = {}
+            replace_prior = (
+                isinstance(parsed_prior, Mapping)
+                and parsed_prior.get("kind") == "native_tool_call_recovery"
+            )
+    if replace_prior:
+        update.transcript[-1] = recovery_message
+    else:
+        update.transcript.append(recovery_message)
     return update, ""
+
+
+def _critical_state_recovery_pending(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> bool:
+    """Whether a no-call retry is protecting an uncertain durable mutation."""
+
+    for mutation in reversed(state.durable_mutations[-12:]):
+        if not isinstance(mutation, Mapping):
+            continue
+        if str(mutation.get("cleanup_status") or "").strip().lower() == "verified":
+            continue
+        if bool(mutation.get("change_verified")) and not bool(
+            mutation.get("rollback_verified")
+        ):
+            return True
+        if bool(mutation.get("readback_present")) and not bool(
+            mutation.get("restored_to_baseline")
+        ):
+            return True
+    reason = str(turn.get("reason") or "").casefold()
+    recovery_markers = (
+        "rollback",
+        "restore",
+        "credential",
+        "password",
+        "state change",
+        "state-change",
+        "workflow receipt",
+        "mutation",
+    )
+    if any(marker in reason for marker in recovery_markers):
+        return True
+    for result in reversed(state.recent_results[-6:]):
+        if not isinstance(result, Mapping):
+            continue
+        if str(result.get("tool_id") or "") != "http_state_change_workflow":
+            continue
+        if str(result.get("status") or "").strip().lower() in {
+            "failed",
+            "invalid_arguments",
+        }:
+            return True
+    return False
 
 
 def _claim_submission_batch_signature(claims: Iterable[Any]) -> str:
@@ -15295,6 +15460,25 @@ def validate_agent_decision_turn(
             )
             update.budget["semantic_duplicate_submit_count"] = duplicate_count
             if terminal_resubmission_obligation_ids:
+                terminal_resubmit_count = (
+                    _non_negative_int(
+                        update.budget.get("terminal_claim_resubmission_count")
+                    )
+                    + 1
+                )
+                update.budget["terminal_claim_resubmission_count"] = (
+                    terminal_resubmit_count
+                )
+                if bool(update.budget.get("settlement_mode")):
+                    update.budget["claim_submission_cooldown_until_turn"] = max(
+                        _non_negative_int(
+                            update.budget.get("claim_submission_cooldown_until_turn")
+                        ),
+                        update.turn_index + 4,
+                    )
+                    update.budget[
+                        "claim_submission_cooldown_obligation_ids"
+                    ] = list(dict.fromkeys(terminal_resubmission_obligation_ids))
                 update.transcript.append(
                     {
                         "role": "user",
@@ -15307,10 +15491,10 @@ def validate_agent_decision_turn(
                                     )
                                 ),
                                 "instruction": (
-                                    "These obligations are already terminal. "
-                                    "Changing evidence refs, aliases, or report prose "
-                                    "does not reopen them. Continue a distinct live "
-                                    "proof frontier with target tools."
+                                    "These obligations are already terminal. Do not "
+                                    "resubmit them with changed refs or prose. If tools "
+                                    "are frozen, finish and include exact "
+                                    "surface_review_records for any remaining triage debt."
                                 ),
                             },
                             ensure_ascii=False,

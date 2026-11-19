@@ -2919,7 +2919,8 @@ def test_successful_login_persists_reviewed_form_units_after_recent_results_expi
             "decided_by": "tool_effect",
         }
     ]
-    assert unresolved_coverage_requirements(state) == []
+    requirements = unresolved_coverage_requirements(state)
+    assert {row["class"] for row in requirements} == {"brute_force"}
 
 
 def test_terminal_mechanism_closes_duplicate_review_and_method_variants() -> None:
@@ -5583,17 +5584,20 @@ def test_missing_native_tool_calls_enter_settlement_instead_of_failing() -> None
     assert first.budget["native_tool_call_miss_count"] == 1
     assert first.budget.get("settlement_mode") is not True
     assert second.budget["native_tool_call_miss_count"] == 2
-    assert second.budget["settlement_mode"] is True
     assert second.terminal_status == ""
+    assert second.budget.get("settlement_mode") is not True
     assert third.budget["native_tool_call_miss_count"] == 3
-    assert third.terminal_status == "finished"
-    assert third.loop_condition == FINISH
-    assert third.budget["completion_mode"] in {
+    assert third.budget["settlement_mode"] is True
+    assert third.terminal_status == ""
+    fourth, _ = validate_agent_decision_turn(third, empty_turn)
+    assert fourth.terminal_status == "finished"
+    assert fourth.loop_condition == FINISH
+    assert fourth.budget["completion_mode"] in {
         "truthful_partial_finish",
         "deferred_low_value_coverage",
     }
-    assert third.budget["decision_loop_breaker_count"] == 3
-    assert third.memory[-1]["kind"] == "native_tool_call_missing"
+    assert fourth.budget["decision_loop_breaker_count"] == 4
+    assert fourth.memory[-1]["kind"] == "native_tool_call_missing"
 
 
 def test_valid_native_tool_call_resets_no_call_recovery_counter() -> None:
@@ -5641,7 +5645,7 @@ def test_runner_closes_truthfully_after_persistent_missing_native_calls() -> Non
     assert result.state.budget["settlement_auto_triggered_reason"] == (
         "native_tool_call_contract_missing"
     )
-    assert result.state.budget["decision_loop_breaker_count"] == 3
+    assert result.state.budget["decision_loop_breaker_count"] == 4
 
 
 def test_host_claim_batches_allow_eight_claims() -> None:
@@ -12541,7 +12545,7 @@ def test_different_recoverable_contract_errors_do_not_exhaust_the_session() -> N
     result = runner.run(_state(obligations={}))
 
     assert result.status == "finished"
-    assert result.state.budget["model_contract_failures"] == 2
+    assert result.state.budget["model_contract_failures"] == 3
     assert result.state.budget["decision_loop_breaker_count"] == 1
     assert "consecutive_model_contract_failures" not in result.state.budget
     assert "model_contract_failure_signature" not in result.state.budget
@@ -13559,3 +13563,91 @@ def test_model_can_record_non_web_resources_relations_and_data_flows() -> None:
         and row.sink_resource_id == "tenant-db"
         for row in updated.target_graph.flows
     )
+
+
+def test_critical_state_recovery_keeps_tools_available_for_bounded_retries() -> None:
+    state = _state(
+        budget={},
+        durable_mutations=[
+            {
+                "mutation_id": "credential-mutation",
+                "change_verified": True,
+                "rollback_verified": False,
+                "restored_to_baseline": False,
+                "cleanup_status": "unresolved",
+            }
+        ],
+    )
+    empty_turn = {
+        "decision": "execute_tools",
+        "reason": "Restore the credential after the failed rollback and read the workflow receipt.",
+        "tool_calls": [],
+    }
+    current = state
+    for _ in range(4):
+        current, condition = validate_agent_decision_turn(current, empty_turn)
+        assert condition == ""
+        assert current.budget.get("settlement_mode") is not True
+
+    current, condition = validate_agent_decision_turn(current, empty_turn)
+
+    assert condition == ""
+    assert current.budget["native_tool_call_miss_count"] == 5
+    assert current.budget["settlement_mode"] is True
+    assert current.budget["native_tool_call_recovery_limit"] == 5
+    recovery_messages = [
+        json.loads(str(row.get("content") or "{}"))
+        for row in current.transcript
+        if row.get("role") == "user"
+    ]
+    assert sum(
+        row.get("kind") == "native_tool_call_recovery"
+        for row in recovery_messages
+    ) == 1
+
+
+def test_finish_can_apply_structured_opportunity_triage_atomically() -> None:
+    target = "http://target.test/help.php"
+    state = _state(
+        obligations={},
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-help",
+                "target": target,
+                "method": "GET",
+                "fact_kinds": ["http_response"],
+                "evidence_refs": ["ev-help"],
+                "suggested_claim_classes": ["info_disclosure"],
+            }
+        ],
+        evidence_refs=["ev-help"],
+        budget={
+            "settlement_mode": True,
+            "max_turns": 4,
+            "proof_budget_handoff_turn": 4,
+            "max_settlement_turns": 4,
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "finish",
+            "phase_label": "close",
+            "reason": "The only opportunity is a non-sensitive empty response.",
+            "surface_review_records": [
+                {
+                    "endpoint": target,
+                    "method": "GET",
+                    "disposition": "not_applicable",
+                    "basis": ["ev-help"],
+                    "evidence_refs": ["ev-help"],
+                    "reason": "The response contains no sensitive bytes.",
+                }
+            ],
+        },
+    )
+
+    assert condition == "finish"
+    assert updated.surface_review_records[-1]["decided_by"] == "model"
+    assert updated.budget.get("settlement_finish_triage_rejections") is None

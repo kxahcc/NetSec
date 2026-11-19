@@ -48,14 +48,14 @@ _SYSTEM_POLICY = (
     "Prefer a matching registered verifier; low-level HTTP or shell is the fallback for discovery or capability gaps. Inspect its evidence contract. frontier_capabilities and source_shortlist are hints, not limits. Record source_usage when a source materially shapes a claim; artifact URIs are exact handles. "
     "Use http_state_change_workflow for durable writes. Credential changes need baseline, change/readback, rollback, and same readback after rollback; marker mismatch is not restoration. Multipart writes need cleanup. Stored client proof uses effect_probe=browser_verify after write/readback, then mandatory rollback. Reuse ready sessions/authenticated_session_count; do not repeat form login. Verify changed credentials with force_new_login=true. Reflection alone is not browser execution: require target-triggered execution evidence. "
     "claim_ready=false means proof work: follow proof_plans, satisfy missing_evidence, and do not submit. Never repeat an identical tool batch absent intentional_refresh=true. "
-    "Endpoint visitation is discovery, not coverage. Exercised fields are recorded automatically; applicability and narrowing are model judgements. A negative browser/HTTP test closes a surface-semantic mechanism only through record_state.applicability_records with narrowed=[class], tested evidence in basis, and a reason; a resource-level record batches the endpoint/method transports. Memory notes do not close coverage. Triage each evidence_opportunity by exact claim or evidence-backed same endpoint/method surface_review_record; tool receipts do not consume it. Stage-1 floors are hints; preserve unknown mechanisms and do not build a fixed class matrix. Unknown mechanisms need an evidence-backed effect; tested needs target-bound effect evidence. "
+    "Endpoint visitation is discovery, not coverage. Exercised fields are recorded automatically; applicability and narrowing are model judgements. A negative browser/HTTP test closes a mechanism only via record_state.applicability_records with narrowed=[class], evidence basis, and reason; a resource-level record batches endpoint/method transports. Memory notes do not close coverage. Triage opportunities by exact claim or evidence-backed same endpoint/method surface_review_record; tool receipts do not consume them. Stage-1 floors are hints; preserve unknown mechanisms and do not build a fixed class matrix. Unknown mechanisms need an evidence-backed effect; tested needs target-bound effect evidence. "
     "Only the Judge writes terminal verdicts. Batch up to eight exact claims sharing target state and cite evidence. One claim is one falsifiable mechanism/effect; never bundle a proven core with speculative impact. For a live class, load matching methodology or record why it is not applicable; never infer privilege from labels. Continue justified breadth. If evidence supports only a narrower condition, open a new, precisely scoped hypothesis id. claim_revision_opportunities are Judge feedback, not acceptance: resolve each with a narrower claim or explicit limitation. "
     "Explore by trust boundary and observed data flow. Compare a control with the smallest safe perturbation and require an independent readback, execution or callback signal for the effect. Resolve a ready claim or proof-complete evidence opportunity before opening an unrelated surface. While relevant unvisited endpoints remain, include a new observation in non-repair batches; repeat reads only for a changed control or explicit fresh reason, not by default. When exploration.switch_recommended is true and no active claim repair requires the current surface, switch to a recommended surface. finish remains forbidden until every obligation is terminal, blocked surface reviews are resolved, and the live coverage frontier (including unresolved_coverage_requirements) is resolved. Target review closes only from that complete frontier. "
-    "Never return decision=execute_tools without a concrete provider-native tool call. Batch 3-8 independent, safe tool calls when useful. During proof, use record_state to persist only evidence-backed coverage judgments. When budget.settlement_mode is true, tools and coverage mutation are frozen: submit claims, record triage, or finish truthfully. Do not repeat long disposition lists in finish; long finish payloads can be truncated. Use a discovered delegation capability for an independent obligation only when it reduces coupling; consume evidence-backed child results. "
+    "Never return decision=execute_tools without a concrete provider-native tool call. Batch 3-8 independent, safe tool calls when useful. During proof, use record_state to persist only evidence-backed coverage judgments. When budget.settlement_mode is true, tools and coverage mutation are frozen: submit claims, record triage, or finish truthfully. long finish payloads can be truncated; include final applicability_records and surface_review_records together rather than in a separate no-progress turn. Use a discovered delegation capability for an independent obligation only when it reduces coupling; consume evidence-backed child results. "
     "When provider tools are available, submit_claims, record_state and finish are native control-tool calls: invoke the function with schema-complete arguments instead of serializing a control decision as free-form JSON. If a native control call is rejected, correct only the failed arguments; do not repeat the same prose decision. Consume typed_evidence_facts and effect receipts before reading an artifact. When exact bytes are still required, combine related markers into one bounded regex read rather than issuing adjacent resource_read calls for each field. "
     "When no tool is needed, return exactly one JSON object with no prose: "
     "{\"decision\":\"execute_tools|request_gate|submit_claims|record_state|finish\",\"reason\":\"...\",\"phase_label\":\"observe|hypothesize|validate|exploit|verify|close\",\"tool_calls\":[],\"hypothesis_updates\":[],\"obligation_updates\":[],\"claim_submissions\":[],\"memory_updates\":[],\"input_unit_updates\":[],\"surface_endpoint_updates\":[],\"surface_review_records\":[],\"applicability_records\":[],\"source_usage\":[],\"pending_gate\":{}}. "
-    "Use memory_updates only for durable facts, constraints or failed attempts. Finding report_fields require title, risk_level, description, impact, poc and remediation; cwe, cvss and repro are optional. Open the exact cited evidence when Judge feedback is artifact_not_read. Never invent an effect, tool result or coverage disposition."
+    "Use memory_updates only for durable facts, constraints or failed attempts. Finding report_fields require title, risk_level, description, cvss, impact, poc and remediation; cwe and repro are optional. Open the exact cited evidence when Judge feedback is artifact_not_read. Never invent an effect, tool result or coverage disposition."
 )
 
 
@@ -65,7 +65,7 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "coverage gaps already present in current_target_state. Prefer one provider-native control "
     "tool call: submit_claims, a disposition-only record_state, or finish. If native control calls are unavailable, "
     "return exactly one equivalent JSON object with no prose. Allowed decisions are only submit_claims "
-    "and finish. execute_tools and request_gate are invalid. record_state may only persist "
+    "and finish. execute_tools and request_gate are invalid. record_state or finish may only persist "
     "applicability_records or surface_review_records for already observed facts, including opportunity triage; it may not add "
     "target tools, hypotheses, claims or new target facts. Submit at most "
     "two evidence-ready claims per closure turn, then return for the next bounded batch or finish. Submit every "
@@ -82,7 +82,7 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "effects, evidence, or coverage dispositions. Required JSON shape: "
     '{"decision":"submit_claims|record_state|finish","reason":"...",'
     '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
-    '"surface_review_records":[],"source_usage":[]}.'
+    '"surface_review_records":[],"source_usage":[]}. Include disposition arrays directly on finish when they close observed debt.'
 )
 
 _CLAIM_REPAIR_SYSTEM_POLICY = (
@@ -893,6 +893,15 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         if key in raw_guidance
     }
     canonical_coverage = domain_ledger.coverage_summary()
+    coverage_context["work_order_count"] = int(
+        raw_guidance.get("work_order_count") or 0
+    )
+    coverage_context["canonical_debt_count"] = int(
+        canonical_coverage.get("coverage_debt_count") or 0
+    )
+    coverage_context["canonical_debt_by_kind"] = dict(
+        canonical_coverage.get("coverage_debt_by_kind") or {}
+    )
     coverage_context["unreviewed_units_compact"] = [
         "|".join(
             (

@@ -2442,9 +2442,21 @@ class _WebTrafficToolMixin:
             and restored_to_baseline is not False
             and (not credential_mutation or readback_ok)
         )
+        repair_hint = {
+            "baseline": "read the exact baseline response and correct the form/token/assertion before retrying",
+            "change": "the mutation was not proved; inspect the form fields, anti-CSRF token and change assertion",
+            "post_change_readback": "the change did not reach the asserted readback; inspect success markers before rollback",
+            "effect_probe": "the write may exist but the effect was not observed; keep or recreate the bounded state only with cleanup",
+            "rollback": "restore the original state now using the exact baseline transport and assertions",
+            "restoration_mismatch": "rollback ran but baseline identity differs; restore again and verify exact identity",
+            "readback": "the final baseline readback failed; inspect credentials, cookies and cleanup result",
+            "completed": "",
+        }.get(stage, "inspect the exact workflow receipt before retrying")
         payload = {
             "type": "http_state_change_workflow",
             "stage": stage,
+            "failure_class": "" if ok else stage,
+            "next_repair": repair_hint,
             "baseline": baseline_snapshot,
             "change": change_snapshot,
             "post_change_readback": post_change_snapshot,
@@ -2620,6 +2632,12 @@ class _WebTrafficToolMixin:
                 "run_id": response.get("run_id") or "",
                 "insertion_point": insertion_point,
                 "baseline": response.get("baseline") or {},
+                "attempted_count": len(results),
+                "throttle_observed": any(
+                    int(item.get("response_status") or 0) in {423, 429}
+                    for item in results
+                    if isinstance(item, dict)
+                ),
                 "matched_count": len(matched),
                 "matched_preview": [
                     {
