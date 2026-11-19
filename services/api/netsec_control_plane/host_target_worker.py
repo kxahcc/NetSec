@@ -1085,7 +1085,13 @@ def run_host_target_session(
         supports_headers = "headers" in properties
         nested_http_arguments = any(
             isinstance(effective_arguments.get(stage), Mapping)
-            for stage in ("change", "post_change_readback", "rollback", "readback")
+            for stage in (
+                "baseline",
+                "change",
+                "post_change_readback",
+                "rollback",
+                "readback",
+            )
         )
         if (
             not supports_cookie
@@ -1146,6 +1152,12 @@ def run_host_target_session(
             effective_arguments = _attach_cookie_header(
                 effective_arguments,
                 cookie_header,
+            )
+            effective_arguments = _attach_browser_effect_probe_cookie_jar(
+                effective_arguments,
+                cookie_header=cookie_header,
+                session_id=session_id,
+                host_run_id=current.host_run_id,
             )
         call["arguments"] = (
             {
@@ -1718,7 +1730,13 @@ def _attach_cookie_header(arguments: Mapping[str, Any], cookie_header: str) -> d
 
     updated = dict(arguments)
     request_objects: list[dict[str, Any]] = [updated]
-    for stage in ("change", "post_change_readback", "rollback", "readback"):
+    for stage in (
+        "baseline",
+        "change",
+        "post_change_readback",
+        "rollback",
+        "readback",
+    ):
         request = updated.get(stage)
         if not isinstance(request, Mapping):
             continue
@@ -1733,6 +1751,46 @@ def _attach_cookie_header(arguments: Mapping[str, Any], cookie_header: str) -> d
         if str(request.get("cookie") or "").strip():
             continue
         request["headers"] = {**header_map, "Cookie": cookie_header}
+    return updated
+
+
+def _attach_browser_effect_probe_cookie_jar(
+    arguments: Mapping[str, Any],
+    *,
+    cookie_header: str,
+    session_id: str,
+    host_run_id: str,
+) -> dict[str, Any]:
+    """Bind a nested browser effect probe to the same recorded session."""
+
+    updated = dict(arguments)
+    effect_probe = updated.get("effect_probe")
+    if not isinstance(effect_probe, Mapping):
+        return updated
+    probe_arguments = (
+        dict(effect_probe.get("arguments"))
+        if isinstance(effect_probe.get("arguments"), Mapping)
+        else {}
+    )
+    if (
+        str(effect_probe.get("tool_id") or "").strip() != "browser_verify"
+        or not str(probe_arguments.get("url") or probe_arguments.get("target") or "").strip()
+        or str(probe_arguments.get("load_cookie_jar_path") or "").strip()
+    ):
+        return updated
+    try:
+        jar_path = _write_host_browser_cookie_jar(
+            host_run_id=host_run_id,
+            session_id=session_id,
+            cookie_header=cookie_header,
+        )
+    except OSError:
+        return updated
+    probe_arguments["load_cookie_jar_path"] = str(jar_path)
+    updated["effect_probe"] = {
+        **dict(effect_probe),
+        "arguments": probe_arguments,
+    }
     return updated
 
 
@@ -2388,6 +2446,17 @@ def _tool_call_from_provider(call: Mapping[str, Any]) -> dict[str, Any]:
             parsed_arguments = _parse_json_value(direct_arguments)
             if isinstance(parsed_arguments, Mapping):
                 arguments = dict(parsed_arguments)
+    if arguments:
+        # Some OpenAI-compatible providers preserve the dynamic wrapper inside
+        # a native function call: function.name=kali_bash_exec with
+        # arguments={"tool_id":"kali_bash_exec","arguments":{...}}. Detect only
+        # a self-identifying wrapper so tools that legitimately use a nested
+        # ``tool_id`` field (for example an effect probe) keep their schema.
+        nested_tool_id, nested_arguments, _nested_reason = (
+            normalize_dynamic_tool_call_arguments(arguments)
+        )
+        if nested_tool_id == tool_id:
+            arguments = dict(nested_arguments)
     return {
         "call_id": call_id,
         "tool_id": tool_id,

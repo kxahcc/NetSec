@@ -457,6 +457,51 @@ def test_recorded_session_is_attached_to_nested_http_workflow_requests() -> None
     )
 
 
+def test_recorded_session_is_attached_to_every_workflow_phase_and_effect_probe(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    cookie_header = "PHPSESSID=recorded; security=low"
+    arguments = {
+        "baseline": {"url": "http://target.test/xss_s"},
+        "change": {"url": "http://target.test/xss_s", "method": "POST"},
+        "post_change_readback": {"url": "http://target.test/xss_s"},
+        "effect_probe": {
+            "tool_id": "browser_verify",
+            "arguments": {
+                "url": "http://target.test/xss_s",
+                "script": {"kind": "expect", "script": "document.title"},
+            },
+        },
+        "rollback": {"url": "http://target.test/xss_s"},
+        "readback": {"url": "http://target.test/xss_s"},
+    }
+
+    updated = host_target_worker._attach_cookie_header(arguments, cookie_header)
+    updated = host_target_worker._attach_browser_effect_probe_cookie_jar(
+        updated,
+        cookie_header=cookie_header,
+        session_id="session-1",
+        host_run_id="host-1",
+    )
+
+    for phase in (
+        "baseline",
+        "change",
+        "post_change_readback",
+        "rollback",
+        "readback",
+    ):
+        assert updated[phase]["headers"]["Cookie"] == cookie_header
+    jar_path = Path(updated["effect_probe"]["arguments"]["load_cookie_jar_path"])
+    assert jar_path.is_absolute()
+    assert json.loads(jar_path.read_text(encoding="utf-8"))["map"] == {
+        "PHPSESSID": "recorded",
+        "security": "low",
+    }
+
+
 def test_host_judgement_rows_use_canonical_observation_source() -> None:
     state = HostTargetLoopState(
         engagement_id="eng-source",
@@ -1672,6 +1717,31 @@ def test_provider_tool_call_without_an_id_gets_a_local_pairing_id() -> None:
     assert call["tool_id"] == "curl_http_probe"
     assert call["call_id"].startswith("host-call-")
     assert call["arguments"] == {"url": "http://target.test/"}
+
+
+def test_provider_self_wrapped_tool_arguments_are_unwrapped() -> None:
+    call = host_target_worker._tool_call_from_provider(
+        {
+            "function": {
+                "name": "kali_bash_exec",
+                "arguments": json.dumps(
+                    {
+                        "tool_id": "kali_bash_exec",
+                        "arguments": {
+                            "asset_id": "asset_1",
+                            "command": "pwd",
+                        },
+                    }
+                ),
+            }
+        }
+    )
+
+    assert call["tool_id"] == "kali_bash_exec"
+    assert call["arguments"] == {
+        "asset_id": "asset_1",
+        "command": "pwd",
+    }
 
 
 def test_tool_call_turn_keeps_model_state_updates_from_structured_content() -> None:

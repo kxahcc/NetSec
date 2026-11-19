@@ -298,9 +298,20 @@ _EFFECT_PROOF_CONTRACTS: dict[str, dict[str, Any]] = {
         "skills": ("wstg-authz-01",),
     },
     "disclosure": {
-        "one_of": ("content_readback", "file_readback", "http_differential"),
-        "shape": "target-bound sensitive content with independent readback",
-        "tools": ("curl_http_probe", "resource_read"),
+        # A disclosure can be content returned by the target or a target-issued
+        # security attribute (for example, a session cookie missing Secure /
+        # HttpOnly). Both are direct target-bound observations; forcing the
+        # cookie case through a second generic readback made an exact
+        # session_cookie_reading impossible to submit as weak_session.
+        "one_of": (
+            "content_readback",
+            "file_readback",
+            "http_differential",
+            "insecure_session_cookie",
+            "session_cookie_reading",
+        ),
+        "shape": "target-bound sensitive content or security-attribute disclosure",
+        "tools": ("curl_http_probe", "resource_read", "browser_verify"),
         "skills": ("wstg-info-05",),
     },
     "redirection": {

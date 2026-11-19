@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.runner_helpers import _node_output_contract  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _apply_browser_session_to_tool_call,
+    _browser_session_cookie_for_target,
     _contract_retry_plan,
     _recovery_claim_turn_cap,
     _TaskToolRuntime,
@@ -495,6 +496,32 @@ def test_recorded_session_is_attached_to_http_tools_without_cookie_exposure() ->
     assert "session-value" in updated_call["function"]["arguments"]
 
 
+def test_authenticated_session_wins_over_a_newer_anonymous_session() -> None:
+    cookie_header, session_id = _browser_session_cookie_for_target(
+        [
+            {
+                "session_id": "authenticated-session",
+                "target": "http://target.test/login.php",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "last_verified_at": datetime.now(timezone.utc).isoformat(),
+                "authenticated": True,
+                "cookies": {"PHPSESSID": "authenticated-value"},
+            },
+            {
+                "session_id": "anonymous-session",
+                "target": "http://target.test/",
+                "created_at": "2026-01-02T00:00:00Z",
+                "authenticated": False,
+                "cookies": {"PHPSESSID": "anonymous-value"},
+            },
+        ],
+        "http://target.test/vulnerabilities/xss_s/",
+    )
+
+    assert session_id == "authenticated-session"
+    assert cookie_header == "PHPSESSID=authenticated-value"
+
+
 def test_nested_resource_read_artifacts_unwrap_to_original_text() -> None:
     inner = {
         "type": "resource_read_result",
@@ -695,6 +722,56 @@ def test_state_change_workflow_resolves_nested_session_id_cookies() -> None:
     assert arguments["rollback"]["headers"]["Cookie"] == (
         "PHPSESSID=session-value; security=low"
     )
+
+
+def test_state_change_workflow_binds_every_phase_and_browser_effect_probe() -> None:
+    updated_call, arguments, session_id = _apply_browser_session_to_tool_call(
+        raw_call={"function": {"name": "tool_call", "arguments": "{}"}},
+        tool_id="http_state_change_workflow",
+        arguments={
+            "baseline": {"url": "http://target.test/vulnerabilities/xss_s/"},
+            "change": {"url": "http://target.test/vulnerabilities/xss_s/"},
+            "post_change_readback": {
+                "url": "http://target.test/vulnerabilities/xss_s/"
+            },
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "arguments": {
+                    "url": "http://target.test/vulnerabilities/xss_s/",
+                    "script": {"kind": "expect", "script": "document.title"},
+                },
+            },
+            "rollback": {"url": "http://target.test/vulnerabilities/xss_s/"},
+            "readback": {"url": "http://target.test/vulnerabilities/xss_s/"},
+        },
+        sessions=[
+            {
+                "session_id": "browser-session-1",
+                "target": "http://target.test/login.php",
+                "created_at": "2026-01-01T00:00:00Z",
+                "cookies": {
+                    "PHPSESSID": "session-value",
+                    "security": "low",
+                },
+            }
+        ],
+        cookie_jar_path="/tmp/netsec-browser-session.json",
+    )
+
+    expected_cookie = "PHPSESSID=session-value; security=low"
+    assert session_id == "browser-session-1"
+    for phase in (
+        "baseline",
+        "change",
+        "post_change_readback",
+        "rollback",
+        "readback",
+    ):
+        assert arguments[phase]["headers"]["Cookie"] == expected_cookie
+    assert arguments["effect_probe"]["arguments"]["load_cookie_jar_path"] == (
+        "/tmp/netsec-browser-session.json"
+    )
+    assert updated_call["function"]["name"] == "http_state_change_workflow"
 
 
 def test_tool_batch_passes_browser_sessions_to_each_call() -> None:

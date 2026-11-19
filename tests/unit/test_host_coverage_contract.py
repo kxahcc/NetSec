@@ -247,6 +247,13 @@ def test_direct_disclosure_evidence_is_not_forced_through_a_differential() -> No
     assert "setup-surface-exposure" in disclosure["one_of_evidence_kinds"]
 
 
+def test_disclosure_effect_accepts_direct_session_cookie_disclosure() -> None:
+    weak = proof_lane_contract("weak_session", effect_kind="disclosure")
+
+    assert "insecure_session_cookie" in weak["one_of_evidence_kinds"]
+    assert "session_cookie_reading" in weak["one_of_evidence_kinds"]
+
+
 def test_command_injection_lane_names_registered_differential_tools() -> None:
     command = proof_lane_contract("command_injection")
 

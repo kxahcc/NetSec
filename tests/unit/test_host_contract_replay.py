@@ -200,6 +200,62 @@ def test_replay_fails_when_turn_index_moves_backwards() -> None:
     )
 
 
+def test_replay_flags_empty_claim_queue_judge_failure() -> None:
+    events = [
+        _turn(
+            49,
+            last_decision={
+                "decision": "submit_claims",
+                "decided_by": "model",
+                "claim_obligation_ids": [],
+            },
+        ),
+        {
+            "event_type": "agent_runtime.tool_loop_turn_recorded",
+            "payload": {
+                "turn_index": 49,
+                "status": "failed",
+                "failure_attribution": {
+                    "category": "claim_judge_returned_no_verdict"
+                },
+            },
+        },
+        {"event_type": "host_run.completed", "payload": {"status": "failed"}},
+    ]
+
+    result = replay.audit_events(events)
+    kinds = {row["kind"] for row in result["violations"]}
+
+    assert "claim_judge_no_verdict_failure" in kinds
+    assert "empty_claim_submit_reached_verify" in kinds
+    assert result["invariants_pass"] is False
+
+
+def test_replay_counts_unique_contract_repairs_beyond_budget_snapshot() -> None:
+    first = {
+        "kind": "model_contract_repair",
+        "turn_index": 4,
+        "attempt": 1,
+        "failure_signature": "repair_a",
+    }
+    second = {
+        "kind": "model_contract_repair",
+        "turn_index": 5,
+        "attempt": 1,
+        "failure_signature": "repair_b",
+    }
+    events = [
+        _turn(1, context_metrics=[first], budget={"model_contract_failures": 0}),
+        _turn(2, context_metrics=[first, second], budget={"model_contract_failures": 0}),
+        _turn(3, context_metrics=[second], budget={"model_contract_failures": 0}),
+        {"event_type": "host_run.completed", "payload": {"status": "succeeded"}},
+    ]
+
+    result = replay.audit_events(events)
+
+    assert result["contract_failures"] == 2
+
+
 def test_baseline_compares_quality_and_efficiency_as_a_ratchet() -> None:
     failures = replay.compare_baseline(
         {
@@ -269,6 +325,39 @@ def test_compact_trace_is_self_contained_and_omits_raw_payloads() -> None:
     assert trace["host_state"]["evidence_facts"][0]["kind"] == "http_differential"
     assert "raw_http_body" not in json.dumps(trace)
     assert result["invariants_pass"] is True
+
+
+def test_compact_trace_preserves_claim_judge_failure_evidence() -> None:
+    payload = {
+        "events": [
+            _turn(
+                49,
+                last_decision={
+                    "decision": "submit_claims",
+                    "decided_by": "model",
+                    "claim_obligation_ids": [],
+                },
+            ),
+            {
+                "event_type": "agent_runtime.tool_loop_turn_recorded",
+                "payload": {
+                    "turn_index": 49,
+                    "status": "failed",
+                    "failure_attribution": {
+                        "category": "claim_judge_returned_no_verdict"
+                    },
+                },
+            },
+        ],
+        "host_state": {"terminal_status": "failed"},
+    }
+
+    trace = replay.compact_trace_payload(payload)
+    result = replay.audit_events(trace)
+    kinds = {row["kind"] for row in result["violations"]}
+
+    assert "claim_judge_no_verdict_failure" in kinds
+    assert "empty_claim_submit_reached_verify" in kinds
 
 
 def test_compressed_trace_is_deterministic_and_loadable(tmp_path: Path) -> None:

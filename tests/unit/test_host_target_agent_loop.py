@@ -88,6 +88,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _tool_transcript_messages,
     _resolve_obligation_reference,
     _ensure_claim_obligation,
+    _bind_claim_to_evidence_opportunity,
     _synchronize_target_review_obligation,
     _observed_claim_subject,
     _terminalize_unresolved_obligations,
@@ -12069,6 +12070,221 @@ def test_content_readback_satisfies_information_disclosure_lane() -> None:
     assert condition == "submit_claims"
     assert len(updated.claim_submissions) == 1
     assert updated.claim_submissions[0]["obligation_id"] == "obligation:config"
+
+
+def test_exact_evidence_opportunity_fills_omitted_claim_evidence_refs() -> None:
+    target = "http://target.test"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "fact_id": "fact-weak",
+                "kind": "insecure_session_cookie",
+                "target": target,
+                "summary": "The session cookie lacks Secure and HttpOnly.",
+                "evidence_refs": ["ev-weak"],
+            },
+            {
+                "fact_id": "fact-session",
+                "kind": "session_cookie_reading",
+                "target": target,
+                "summary": "The browser read the target-issued session cookie.",
+                "evidence_refs": ["ev-weak"],
+            },
+        ],
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-weak",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": [
+                    "insecure_session_cookie",
+                    "session_cookie_reading",
+                ],
+                "evidence_refs": ["ev-weak"],
+                "suggested_claim_classes": ["weak_session"],
+            }
+        ],
+    )
+    claim = {
+        "obligation_id": "opportunity:evidence-opportunity-weak",
+        "claim_class": "weak_session",
+        "effect_kind": "disclosure",
+        "target": target,
+        "method": "GET",
+        "parameter": "",
+    }
+
+    assert _bind_claim_to_evidence_opportunity(
+        state,
+        claim,
+        "opportunity:evidence-opportunity-weak",
+    ) is True
+    assert claim["evidence_refs"] == ["ev-weak"]
+    assert _missing_claim_lane_evidence(
+        state,
+        claim_class="weak_session",
+        effect_kind="disclosure",
+        target=target,
+        evidence_refs=claim["evidence_refs"],
+        contract={"method": "GET", "effect_kind": "disclosure"},
+    ) == ""
+
+
+def test_claim_lane_cooldown_cannot_route_an_empty_queue_to_verify() -> None:
+    target = "http://target.test/item"
+    state = _state(
+        obligations={
+            "obligation:disclosure": {
+                "id": "obligation:disclosure",
+                "claim_class": "info_disclosure",
+                "effect_kind": "disclosure",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "status": "testing",
+                "evidence_refs": ["ev-browser"],
+            }
+        },
+        evidence_facts=[
+            {
+                "fact_id": "fact-browser",
+                "kind": "browser_execution",
+                "target": target,
+                "summary": "Browser execution was observed.",
+                "evidence_refs": ["ev-browser"],
+            }
+        ],
+        budget={
+            "claim_repair_deferred_obligation_ids": ["obligation:disclosure"],
+            "claim_lane_cooldown_until_turn": 999,
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:disclosure",
+                    "evidence_refs": ["ev-browser"],
+                }
+            ],
+        },
+    )
+
+    assert updated.claim_submissions == []
+    assert updated.loop_condition == ""
+    assert condition == ""
+    assert json.loads(updated.transcript[-1]["content"])["kind"] == "claim_lane_cooldown"
+
+
+def test_one_unidentifiable_claim_does_not_discard_a_valid_batch_member() -> None:
+    state = _state(
+        evidence_refs=["ev-target"],
+        budget={"claim_lane_cooldown_until_turn": 999},
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:custom",
+                    "evidence_refs": ["ev-target"],
+                },
+                {"reason": "missing identity fields"},
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.loop_condition == VERIFY_CLAIMS
+    assert [row["obligation_id"] for row in updated.claim_submissions] == [
+        "obligation:custom"
+    ]
+    assert any(
+        json.loads(message.get("content") or "{}").get("kind")
+        == "claim_identity_partitioned"
+        for message in updated.transcript
+        if isinstance(message, dict)
+    )
+
+
+def test_empty_claim_verification_never_calls_judge_or_fails_host() -> None:
+    judge_called = False
+
+    def verify_claims(_claims, _state):
+        nonlocal judge_called
+        judge_called = True
+        raise AssertionError("empty claim queue must not reach the Judge")
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=verify_claims,
+    )
+    state = _state(obligations={}, claim_submissions=[])
+
+    updated = HostTargetLoopState.model_validate(
+        runner._verify_claims_node(state)
+    )
+
+    assert judge_called is False
+    assert updated.loop_condition == ""
+    assert any(
+        row.get("kind") == "claim_verify_skipped_empty_queue"
+        for row in updated.memory
+    )
+
+
+def test_judge_with_no_rows_becomes_non_accepting_recoverable_disposition() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+    )
+    state = _state(
+        obligations={
+            "obligation:custom": {
+                "id": "obligation:custom",
+                "claim_class": "target_specific_abuse",
+                "claim_kind": "finding",
+                "target": "http://target.test/",
+                "method": "GET",
+                "parameter": "",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-target"],
+            }
+        },
+        evidence_refs=["ev-target"],
+        claim_submissions=[
+            {
+                "obligation_id": "obligation:custom",
+                "claim_class": "target_specific_abuse",
+                "claim_kind": "finding",
+                "target": "http://target.test/",
+                "method": "GET",
+                "parameter": "",
+                "evidence_refs": ["ev-target"],
+            }
+        ],
+    )
+
+    updated = HostTargetLoopState.model_validate(
+        runner._verify_claims_node(state)
+    )
+
+    assert updated.terminal_status == ""
+    assert updated.obligations["obligation:custom"]["status"] == "needs_evidence"
+    assert updated.claim_submissions == []
+    assert any(
+        row.get("kind") == "claim_judge_no_rows_recovered"
+        for row in updated.memory
+    )
 
 
 def test_missing_claim_with_open_proof_gets_one_control_only_repair() -> None:

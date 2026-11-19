@@ -1874,8 +1874,32 @@ class HostTargetLoopRunner:
     def _verify_claims_node(self, state: HostTargetLoopState) -> dict[str, Any]:
         self._remember(state)
         self.cancellation.raise_if_cancelled()
+        submitted_claims = tuple(
+            dict(claim)
+            for claim in state.claim_submissions
+            if isinstance(claim, Mapping)
+            and str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or ""
+            ).strip()
+        )
+        if not submitted_claims:
+            update = state.model_copy(deep=True)
+            update.claim_submissions = []
+            update.loop_condition = ""
+            update.memory.append(
+                {
+                    "kind": "claim_verify_skipped_empty_queue",
+                    "reason": "no normalized claim reached the Judge boundary",
+                    "turn_index": update.turn_index,
+                }
+            )
+            self._remember(update)
+            self._save_checkpoint(update, VERIFY_CLAIMS)
+            return update.model_dump(mode="json")
         judge_output = self.verify_claims(
-            tuple(state.claim_submissions),
+            submitted_claims,
             state,
         )
         judge_usage: Mapping[str, Any] = {}
@@ -1894,15 +1918,53 @@ class HostTargetLoopRunner:
             for row in raw_verdicts
             if isinstance(row, Mapping)
         )
-        if not verdicts:
-            raise ValueError("claim_judge_returned_no_verdict")
+        judged_on_return = {
+            str(
+                verdict.get("obligation_id")
+                or verdict.get("obligation_ref")
+                or ""
+            ).strip()
+            for verdict in verdicts
+        }
+        recovered_no_row_claims = tuple(
+            claim
+            for claim in submitted_claims
+            if str(
+                claim.get("obligation_id")
+                or claim.get("obligation_ref")
+                or ""
+            ).strip()
+            not in judged_on_return
+        )
+        if recovered_no_row_claims:
+            # A missing Judge row is a contract gap, not evidence for either
+            # side of the claim. Keep the Host alive and disposition every
+            # uncovered claim as non-accepting needs_evidence so it can be
+            # repaired or truthfully closed by the normal state machine.
+            verdicts = (
+                *verdicts,
+                *(
+                    {
+                        "obligation_id": str(
+                            claim.get("obligation_id")
+                            or claim.get("obligation_ref")
+                            or ""
+                        ).strip(),
+                        "status": "needs_evidence",
+                        "reason": "judge_returned_no_verdict_row",
+                        "decided_by": "host_contract_recovery",
+                        "claim_goal": str(claim.get("claim_goal") or "prove"),
+                    }
+                    for claim in recovered_no_row_claims
+                ),
+            )
         submitted_claim_rows = {
             str(
                 claim.get("obligation_id")
                 or claim.get("obligation_ref")
                 or ""
             ).strip(): dict(claim)
-            for claim in state.claim_submissions
+            for claim in submitted_claims
             if isinstance(claim, Mapping)
             and str(
                 claim.get("obligation_id")
@@ -1942,6 +2004,22 @@ class HostTargetLoopRunner:
             enriched_verdicts.append(enriched)
         verdicts = tuple(enriched_verdicts)
         update = state.model_copy(deep=True)
+        if recovered_no_row_claims:
+            update.memory.append(
+                {
+                    "kind": "claim_judge_no_rows_recovered",
+                    "obligation_ids": [
+                        str(
+                            claim.get("obligation_id")
+                            or claim.get("obligation_ref")
+                            or ""
+                        ).strip()
+                        for claim in recovered_no_row_claims
+                    ],
+                    "disposition": "needs_evidence",
+                    "turn_index": update.turn_index,
+                }
+            )
         if judge_usage:
             update.model_usage = _merge_model_usage(
                 update.model_usage,
@@ -9525,6 +9603,21 @@ def _bind_claim_to_evidence_opportunity(
             "claim_evidence_opportunity_mismatch:"
             f"{opportunity_id}:target"
         )
+    if not claim_refs and opportunity_refs:
+        # Naming the exact durable opportunity is already an unambiguous
+        # evidence binding. Requiring the model to copy opaque evidence ids
+        # back into the claim created avoidable claim-repair loops and could
+        # turn a valid claim into an empty verification queue.
+        claim_refs.update(sorted(opportunity_refs)[:16])
+        claim["evidence_refs"] = list(claim_refs)
+        state.memory.append(
+            {
+                "kind": "claim_evidence_bound_from_exact_opportunity",
+                "opportunity_id": resolved_opportunity_id,
+                "evidence_ref_count": len(claim_refs),
+                "turn_index": state.turn_index,
+            }
+        )
     if not claim_refs.intersection(opportunity_refs):
         claim_class = canonical_class_name(
             claim.get("claim_class") or claim.get("class")
@@ -14466,6 +14559,7 @@ def validate_agent_decision_turn(
         deduped_claims: list[dict[str, Any]] = []
         contract_deferred_claims: list[dict[str, str]] = []
         claim_binding_deferred_claims: list[dict[str, str]] = []
+        claim_identity_deferred_claims: list[dict[str, str]] = []
         submission_obligation_ids: list[str] = []
         terminal_resubmission_obligation_ids: list[str] = []
         cooldown_until_turn = _non_negative_int(
@@ -14553,9 +14647,25 @@ def validate_agent_decision_turn(
                 )
                 continue
             if not obligation_id or obligation_id not in update.obligations:
-                raise ValueError(
-                    f"claim_requires_known_obligation:{requested_obligation_id or '<empty>'}"
+                reason = (
+                    "claim_requires_known_obligation:"
+                    f"{requested_obligation_id or '<empty>'}"
                 )
+                claim_identity_deferred_claims.append(
+                    {
+                        "obligation_id": requested_obligation_id,
+                        "reason": reason,
+                    }
+                )
+                update.memory.append(
+                    {
+                        "kind": "claim_identity_deferred",
+                        "obligation_id": requested_obligation_id,
+                        "reason": reason,
+                        "turn_index": update.turn_index,
+                    }
+                )
+                continue
             claim["obligation_id"] = obligation_id
             submission_obligation_ids.append(obligation_id)
             bound_obligation = update.obligations[obligation_id]
@@ -14614,16 +14724,68 @@ def validate_agent_decision_turn(
                 and obligation_id in deferred_claim_ids
                 and update.turn_index < cooldown_until_turn
             ):
-                cooldown_claim_ids.append(obligation_id)
+                current_lane_gap = _missing_claim_lane_evidence(
+                    update,
+                    claim_class=str(
+                        bound_obligation.get("claim_class")
+                        or claim.get("claim_class")
+                        or claim.get("class")
+                        or ""
+                    ),
+                    effect_kind=str(
+                        bound_obligation.get("effect_kind")
+                        or claim.get("effect_kind")
+                        or ""
+                    ),
+                    target=str(
+                        bound_obligation.get("target")
+                        or claim.get("target")
+                        or ""
+                    ),
+                    evidence_refs=_string_values(
+                        claim.get("evidence_refs")
+                        or claim.get("evidence_ref")
+                    ),
+                    claim_goal=claim_goal,
+                    contract=bound_obligation,
+                )
+                if current_lane_gap:
+                    cooldown_claim_ids.append(obligation_id)
+                    update.memory.append(
+                        {
+                            "kind": "claim_lane_cooldown_enforced",
+                            "obligation_id": obligation_id,
+                            "cooldown_until_turn": cooldown_until_turn,
+                            "reason": current_lane_gap,
+                            "turn_index": update.turn_index,
+                        }
+                    )
+                    continue
+                # A cooldown suppresses repeated submissions of the same
+                # insufficient evidence. It must not suppress a retry that
+                # now satisfies the typed proof lane.
+                deferred_claim_ids.discard(obligation_id)
+                remaining_deferred = sorted(deferred_claim_ids)
+                if remaining_deferred:
+                    update.budget["claim_repair_deferred_obligation_ids"] = (
+                        remaining_deferred
+                    )
+                else:
+                    update.budget.pop(
+                        "claim_repair_deferred_obligation_ids",
+                        None,
+                    )
+                    update.budget.pop("claim_lane_cooldown_until_turn", None)
+                    update.budget.pop("claim_lane_deferred_reason", None)
+                bound_obligation.pop("claim_contract_gap", None)
+                bound_obligation.pop("claim_repair_deferred_reason", None)
                 update.memory.append(
                     {
-                        "kind": "claim_lane_cooldown_enforced",
+                        "kind": "claim_lane_cooldown_cleared_by_typed_evidence",
                         "obligation_id": obligation_id,
-                        "cooldown_until_turn": cooldown_until_turn,
                         "turn_index": update.turn_index,
                     }
                 )
-                continue
             if obligation_id != requested_obligation_id:
                 claim["obligation_id"] = obligation_id
                 update.memory.append(
@@ -14922,6 +15084,41 @@ def validate_agent_decision_turn(
             )
             if not deduped_claims and not has_nonclaim_state_progress:
                 raise ValueError(claim_binding_deferred_claims[0]["reason"])
+        if claim_identity_deferred_claims:
+            has_nonclaim_state_progress = bool(
+                hypothesis_updates
+                or memory_updates
+                or input_unit_updates
+                or surface_endpoint_updates
+                or target_resource_updates
+                or target_relation_updates
+                or target_flow_updates
+                or surface_review_updates
+            )
+            update.transcript.append(
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "kind": "claim_identity_partitioned",
+                            "deferred_claims": claim_identity_deferred_claims,
+                            "submitted_claim_count": len(deduped_claims),
+                            "instruction": (
+                                "Only claims without a resolvable obligation "
+                                "identity were deferred. Valid claims in this batch "
+                                "proceed to the Judge. Repair the missing target, "
+                                "method, parameter, class, claim text, or exact "
+                                "opportunity reference instead of resubmitting an "
+                                "empty identity."
+                            ),
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
+            if not deduped_claims and not has_nonclaim_state_progress:
+                raise ValueError(claim_identity_deferred_claims[0]["reason"])
         if contract_deferred_claims:
             deferred_ids = [
                 row["obligation_id"] for row in contract_deferred_claims
@@ -14989,6 +15186,12 @@ def validate_agent_decision_turn(
                     "expires and the missing typed proof-lane evidence exists."
                 ),
             }
+            # Clearing the claim queue must also clear the verify route. The
+            # R121 failure came from keeping loop_condition=verify_claims after
+            # this branch had removed every claim, so the Host called Judge
+            # with an empty tuple and terminated on no rows.
+            update.loop_condition = ""
+            all_claims_deduplicated = True
         elif not deduped_claims:
             duplicate_signature = _claim_submission_batch_signature(raw_claims)
             semantic_signature = _claim_submission_semantic_signature(claims)

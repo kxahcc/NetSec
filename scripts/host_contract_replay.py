@@ -238,6 +238,7 @@ def compact_trace_payload(payload: Any) -> dict[str, Any]:
             )
         elif event_type in {
             "agent_runtime.model_call_completed",
+            "agent_runtime.tool_loop_turn_recorded",
             "host_run.completed",
             "host.session.finished",
         }:
@@ -248,15 +249,20 @@ def compact_trace_payload(payload: Any) -> dict[str, Any]:
                         key: state.get(key)
                         for key in (
                             "task_id",
+                            "turn_index",
                             "status",
                             "worker_kind",
                             "route",
                             "summary",
+                            "reason",
                             "metadata",
                             "usage",
                             "duration_ms",
+                            "error_message",
                             "error_type",
                             "failure_stage",
+                            "failure_category",
+                            "failure_attribution",
                         )
                         if state.get(key) not in (None, "", [], {})
                     },
@@ -308,6 +314,8 @@ def audit_events(payload: Any) -> dict[str, Any]:
     previous_turn = 0
     hypothesis_terminal: dict[str, str] = {}
     obligation_terminal: dict[str, str] = {}
+    empty_claim_submit_turns: set[int] = set()
+    contract_repair_fingerprints: set[str] = set()
 
     for event in turns:
         state = _mapping(event.get("payload"))
@@ -322,6 +330,11 @@ def audit_events(payload: Any) -> dict[str, Any]:
             )
         previous_turn = max(previous_turn, turn)
         decision = _mapping(state.get("last_decision"))
+        if (
+            str(decision.get("decision") or "") == "submit_claims"
+            and not _values(decision.get("claim_obligation_ids"))
+        ):
+            empty_claim_submit_turns.add(turn)
         if decision and str(decision.get("decided_by") or "") != "model":
             violations.append(
                 {
@@ -367,6 +380,60 @@ def audit_events(payload: Any) -> dict[str, Any]:
                 )
             if status in _TERMINAL_OBLIGATION_STATUSES:
                 obligation_terminal[identity] = status
+        for metric in _rows(state.get("context_metrics")):
+            if str(metric.get("kind") or "") != "model_contract_repair":
+                continue
+            contract_repair_fingerprints.add(
+                json.dumps(
+                    metric,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    default=str,
+                )
+            )
+
+    judge_failure_turns: set[int] = set()
+    for event in events:
+        payload = _mapping(event.get("payload"))
+        failure = _mapping(payload.get("failure_attribution"))
+        category = str(
+            failure.get("category")
+            or payload.get("failure_category")
+            or ""
+        ).strip().lower()
+        message = " ".join(
+            (
+                str(payload.get("summary") or ""),
+                str(payload.get("reason") or ""),
+                str(payload.get("error_message") or ""),
+            )
+        ).lower()
+        if (
+            category == "claim_judge_returned_no_verdict"
+            or "claim_judge_returned_no_verdict" in message
+        ):
+            metadata = _mapping(payload.get("metadata"))
+            event_turn = int(
+                payload.get("turn_index")
+                or metadata.get("host_target_turn_index")
+                or 0
+            )
+            judge_failure_turns.add(event_turn)
+    for turn in sorted(judge_failure_turns - {0}) or sorted(judge_failure_turns):
+        violations.append(
+            {
+                "kind": "claim_judge_no_verdict_failure",
+                "turn": turn,
+            }
+        )
+    for turn in sorted(judge_failure_turns.intersection(empty_claim_submit_turns)):
+        violations.append(
+            {
+                "kind": "empty_claim_submit_reached_verify",
+                "turn": turn,
+            }
+        )
 
     final_state = dict(
         host_state
@@ -582,7 +649,10 @@ def audit_events(payload: Any) -> dict[str, Any]:
             if host_prompt_tokens
             else None
         ),
-        "contract_failures": int(budget.get("model_contract_failures") or 0),
+        "contract_failures": max(
+            int(budget.get("model_contract_failures") or 0),
+            len(contract_repair_fingerprints),
+        ),
         "decision_loop_breaker_count": int(
             budget.get("decision_loop_breaker_count") or 0
         ),
@@ -658,6 +728,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("engagement_id", nargs="?")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--events-json", default="")
+    parser.add_argument(
+        "--host-state-json",
+        default="",
+        help="optional Host target-loop state payload paired with --events-json",
+    )
     parser.add_argument("--baseline-json", default="")
     parser.add_argument(
         "--write-compact-trace",
@@ -676,6 +751,14 @@ def main(argv: list[str] | None = None) -> int:
                 payload = json.load(handle)
         else:
             payload = json.loads(source.read_text(encoding="utf-8"))
+        if args.host_state_json:
+            state_source = Path(args.host_state_json)
+            payload = {
+                **_mapping(payload),
+                "host_state": json.loads(
+                    state_source.read_text(encoding="utf-8")
+                ),
+            }
     elif args.engagement_id:
         payload = {
             "events": _fetch_events(args.base_url, args.engagement_id),

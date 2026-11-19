@@ -22,6 +22,7 @@ from tenacity import Retrying, retry_if_exception, stop_after_attempt
 from agent.core.common import safe_int
 
 from .gate_policy import BudgetPolicy
+from .browser_sessions import authenticated_session_is_fresh
 from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig, ToolOutput
 from agent.core.prompt_guard import guard_tool_message
@@ -6505,7 +6506,7 @@ def _browser_session_cookie_for_target(
     origin = urlparse(str(target or "")).netloc.lower()
     if not origin:
         return "", ""
-    candidates: list[tuple[str, str, str]] = []
+    candidates: list[tuple[bool, str, str, str]] = []
     for session in sessions:
         cookies = session.get("cookies")
         if not isinstance(cookies, Mapping) or not cookies:
@@ -6520,14 +6521,19 @@ def _browser_session_cookie_for_target(
         cookie_header = "; ".join(f"{name}={value}" for name, value in cookies.items())
         candidates.append(
             (
-                str(session.get("created_at") or ""),
+                authenticated_session_is_fresh(session),
+                str(
+                    session.get("last_verified_at")
+                    or session.get("created_at")
+                    or ""
+                ),
                 str(session.get("session_id") or ""),
                 cookie_header,
             )
         )
     if not candidates:
         return "", ""
-    _created_at, session_id, cookie_header = max(candidates)
+    _authenticated, _created_at, session_id, cookie_header = max(candidates)
     return cookie_header, session_id
 
 
@@ -6646,7 +6652,13 @@ def _apply_browser_session_to_tool_call(
     if tool_id == "http_state_change_workflow":
         updated_arguments = dict(arguments)
         attached_session_id = ""
-        for request_key in ("change", "rollback", "readback"):
+        for request_key in (
+            "baseline",
+            "change",
+            "post_change_readback",
+            "rollback",
+            "readback",
+        ):
             request = updated_arguments.get(request_key)
             if not isinstance(request, Mapping):
                 continue
@@ -6670,6 +6682,35 @@ def _apply_browser_session_to_tool_call(
                 "cookie": "",
             }
             attached_session_id = attached_session_id or session_id
+        effect_probe = updated_arguments.get("effect_probe")
+        if isinstance(effect_probe, Mapping):
+            probe_tool_id = str(effect_probe.get("tool_id") or "").strip()
+            probe_arguments = (
+                dict(effect_probe.get("arguments"))
+                if isinstance(effect_probe.get("arguments"), Mapping)
+                else {}
+            )
+            probe_target = str(
+                probe_arguments.get("url")
+                or probe_arguments.get("target")
+                or ""
+            ).strip()
+            if (
+                probe_tool_id == "browser_verify"
+                and probe_target
+                and cookie_jar_path
+                and not str(probe_arguments.get("load_cookie_jar_path") or "").strip()
+            ):
+                _cookie_header, probe_session_id = (
+                    _browser_session_cookie_for_target(sessions, probe_target)
+                )
+                if probe_session_id:
+                    probe_arguments["load_cookie_jar_path"] = cookie_jar_path
+                    updated_arguments["effect_probe"] = {
+                        **dict(effect_probe),
+                        "arguments": probe_arguments,
+                    }
+                    attached_session_id = attached_session_id or probe_session_id
         if not attached_session_id:
             return dict(raw_call), dict(arguments), ""
         return (
