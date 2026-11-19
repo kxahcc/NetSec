@@ -889,6 +889,55 @@ def test_untriaged_strong_evidence_is_coverage_debt_until_model_uses_it() -> Non
     assert not any(debt.kind == "evidence_triage" for debt in linked.coverage_debt)
 
 
+def test_shared_artifact_does_not_consume_a_different_terminal_mechanism() -> None:
+    target = "http://target.test/"
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target=target,
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-weak-session",
+                "target": target,
+                "method": "GET",
+                "parameter": "",
+                "fact_kinds": [
+                    "insecure_session_cookie",
+                    "session_cookie_reading",
+                ],
+                "evidence_refs": ["ev-shared-browser-artifact"],
+                "suggested_claim_classes": ["weak_session"],
+            }
+        ],
+        obligations={
+            "obligation:xss": {
+                "id": "obligation:xss",
+                "claim_class": "xss",
+                "target": target,
+                "status": "accepted",
+                "evidence_refs": ["ev-shared-browser-artifact"],
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
+
+    state.hypotheses = [
+        {
+            "id": "hyp-weak-session",
+            "claim_class": "weak_session",
+            "target": target,
+            "status": "testing",
+            "evidence_refs": ["ev-shared-browser-artifact"],
+        }
+    ]
+    linked = build_canonical_domain_ledger(state)
+
+    assert not any(debt.kind == "evidence_triage" for debt in linked.coverage_debt)
+
+
 def test_model_applicability_disposition_consumes_matching_triage_evidence() -> None:
     target = "http://target.test/help.php"
     state = HostTargetLoopState(

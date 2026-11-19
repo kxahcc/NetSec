@@ -3120,6 +3120,10 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
                             "content": "marker",
                         },
                     },
+                    "post_change_readback": {
+                        "url": "http://target.test/uploads/marker.txt",
+                        "method": "GET",
+                    },
                     "change_verified": True,
                     "readback_verified": True,
                     "rollback_verified": True,
@@ -3139,8 +3143,13 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
     assert facts["browser_execution"]["target"] == "http://target.test/search"
     assert facts["session_cookie_reading"]["summary"]
     assert facts["upload_acceptance"]["target"] == "http://target.test/upload"
-    assert facts["upload_readback"]["target"] == "http://target.test/upload"
-    assert facts["upload_cleanup_verified"]["target"] == "http://target.test/upload"
+    assert facts["upload_readback"]["target"] == (
+        "http://target.test/uploads/marker.txt"
+    )
+    assert facts["upload_cleanup_verified"]["target"] == (
+        "http://target.test/uploads/marker.txt"
+    )
+    assert "marker.txt" in facts["upload_readback"]["summary"]
     assert state.hypotheses == []
     assert {
         hint

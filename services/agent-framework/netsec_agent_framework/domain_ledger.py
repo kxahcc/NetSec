@@ -973,19 +973,29 @@ def canonical_evidence_opportunities(state: Any) -> list[dict[str, Any]]:
     into one work item with all evidence refs preserved.
     """
 
-    used_evidence_refs: set[str] = set()
+    active_evidence_refs: set[str] = set()
     obligations = getattr(state, "obligations", {})
     obligation_rows = obligations.values() if isinstance(obligations, Mapping) else ()
     for raw in (*getattr(state, "hypotheses", ()), *obligation_rows):
         if not isinstance(raw, Mapping):
             continue
-        if str(raw.get("status") or "").strip().lower() in {
+        status = str(raw.get("status") or "").strip().lower()
+        if status in {
             "rejected",
             "discarded",
             "invalid",
+            "accepted",
+            "refuted",
+            "inconclusive",
+            "not_attempted",
+            "closed",
         }:
             continue
-        used_evidence_refs.update(
+        # A live hypothesis may deliberately reinterpret one shared artifact as
+        # a new mechanism. A terminal claim may not consume a different
+        # mechanism merely because both observations point at the same bytes;
+        # that check is performed by mechanism below.
+        active_evidence_refs.update(
             item
             for item in _strings(raw.get("evidence_refs") or raw.get("basis"))
             if item
@@ -1004,7 +1014,7 @@ def canonical_evidence_opportunities(state: Any) -> list[dict[str, Any]]:
         if evidence_opportunity_is_model_linked(
             state,
             raw,
-            used_evidence_refs=used_evidence_refs,
+            used_evidence_refs=active_evidence_refs,
         ):
             continue
         row = dict(raw)

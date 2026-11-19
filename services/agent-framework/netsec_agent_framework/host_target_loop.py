@@ -5206,22 +5206,35 @@ def _record_typed_evidence_facts(
             upload_request = _upload_request_descriptor(arguments)
             if upload_request:
                 url, _, parameter, filename = upload_request
+                readback_url = _canonical_endpoint(
+                    str(
+                        post_change_request.get("url")
+                        or post_change_request.get("target")
+                        or url
+                    )
+                ) or url
                 kinds.extend(
                     (
-                        ("upload_acceptance", "Multipart file submission was accepted"),
-                        ("upload_readback", "The uploaded artifact was read back independently"),
+                        (
+                            "upload_acceptance",
+                            f"Multipart upload of {filename} was accepted by {url}",
+                        ),
+                        (
+                            "upload_readback",
+                            f"Uploaded artifact {filename} was read back from {readback_url}",
+                        ),
                     )
                 )
                 fact_targets["upload_acceptance"] = url
-                fact_targets["upload_readback"] = url
+                fact_targets["upload_readback"] = readback_url
                 if workflow_complete:
                     kinds.append(
                         (
                             "upload_cleanup_verified",
-                            "The uploaded artifact was removed and verified absent",
+                            f"Uploaded artifact {filename} was removed and verified absent",
                         )
                     )
-                    fact_targets["upload_cleanup_verified"] = url
+                    fact_targets["upload_cleanup_verified"] = readback_url
                 state.memory.append(
                     {
                         "kind": (
