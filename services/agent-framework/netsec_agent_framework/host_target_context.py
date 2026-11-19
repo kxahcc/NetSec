@@ -18,6 +18,7 @@ from .host_target_loop import (
     _compact_verdicts,
     _memory_identity,
     _string_values,
+    _settlement_disposition_debts,
     _synchronize_target_graph,
     context_only_input_units,
     exploration_frontier,
@@ -62,9 +63,11 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "You are closing one authorized Host target session. Target tools are unavailable; "
     "all proof work is frozen. Use only facts, evidence references, open obligations and "
     "coverage gaps already present in current_target_state. Prefer one provider-native control "
-    "tool call: submit_claims or finish. If native control calls are unavailable, "
+    "tool call: submit_claims, a disposition-only record_state, or finish. If native control calls are unavailable, "
     "return exactly one equivalent JSON object with no prose. Allowed decisions are only submit_claims "
-    "and finish; execute_tools, request_gate and record_state are invalid in this stage. Submit at most "
+    "and finish. execute_tools and request_gate are invalid. record_state may only persist "
+    "applicability_records or surface_review_records for already observed facts; it may not add "
+    "target tools, hypotheses, claims or new target facts. Submit at most "
     "two evidence-ready claims per closure turn, then return for the next bounded batch or finish. Submit every "
     "evidence-ready obligation and every claim-ready opportunity whose visible target-bound "
     "evidence supports a falsifiable claim. Do not leave such an opportunity untriaged merely "
@@ -77,8 +80,9 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "include source_usage with claim_id=session for source guidance that shaped the overall strategy, or a concrete claim id, plus sources, query and outcome, or a short "
     "no_source_reason when those sources did not materially shape the claim. When evidence cannot support a claim, use finish and state the unresolved categories in reason. The platform terminalizes open work and preserves blocking/deferred debt in a truthful partial result. Do not invent target "
     "effects, evidence, or coverage dispositions. Required JSON shape: "
-    '{"decision":"submit_claims|finish","reason":"...",'
-    '"phase_label":"verify|close","claim_submissions":[],"source_usage":[]}.'
+    '{"decision":"submit_claims|record_state|finish","reason":"...",'
+    '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
+    '"surface_review_records":[],"source_usage":[]}.'
 )
 
 _CLAIM_REPAIR_SYSTEM_POLICY = (
@@ -1057,6 +1061,8 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             or claim_revision_opportunities
         ):
             allowed_decisions.insert(0, "submit_claims")
+        if _settlement_disposition_debts(settlement):
+            allowed_decisions.insert(-1, "record_state")
     elif bool(state.budget.get("claim_submit_repair_active")):
         allowed_decisions = ["submit_claims"]
     else:

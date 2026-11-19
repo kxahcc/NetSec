@@ -472,6 +472,109 @@ def test_accepted_finding_without_report_fields_is_explicit_debt() -> None:
     assert ledger.summary()["accepted_verdict_without_finding_count"] == 1
 
 
+def test_reviewed_input_disposes_its_strong_evidence_opportunity() -> None:
+    state = _state()
+    target = "http://target.test/help"
+    state.evidence_opportunities = [
+        {
+            "opportunity_id": "evidence-opportunity-reviewed",
+            "target": target,
+            "method": "GET",
+            "parameter": "id",
+            "fact_kinds": ["http_differential"],
+            "evidence_refs": ["ev-reviewed"],
+            "suggested_claim_classes": [],
+        }
+    ]
+    state.applicability_records = [
+        {
+            "endpoint": target,
+            "method": "GET",
+            "location": "query",
+            "name": "id",
+            "classes": [],
+            "narrowed": ["path_traversal"],
+            "basis": ["ev-reviewed"],
+            "reason": "The differential was not attributable to file traversal.",
+        }
+    ]
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "evidence_triage"
+        and debt.target == target
+        and debt.metadata.get("opportunity_id")
+        == "evidence-opportunity-reviewed"
+        for debt in ledger.coverage_debt
+    )
+
+
+def test_accepted_surface_suppresses_stale_proof_debt_from_an_alias() -> None:
+    state = _state()
+    state.obligations["obligation:stale-sqli"] = {
+        "id": "obligation:stale-sqli",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": state.target,
+        "method": "GET",
+        "parameter": "id",
+        "status": "pending",
+        "reason": "An obsolete broad claim was superseded.",
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "proof"
+        and debt.target == state.target
+        and debt.mechanism_class == "sqli"
+        for debt in ledger.coverage_debt
+    )
+
+
+def test_terminal_endpoint_review_disposes_a_stale_candidate_surface() -> None:
+    state = _state()
+    target = "http://target.test/files"
+    state.target_state = {
+        "candidate_surfaces": [
+            {
+                "url": target,
+                "method": "POST",
+                "parameter": "uploaded file",
+                "category": "file_upload",
+                "evidence_refs": ["ev-candidate"],
+            }
+        ]
+    }
+    state.obligations["obligation:files-reviewed"] = {
+        "id": "obligation:files-reviewed",
+        "claim_class": "info_disclosure",
+        "claim_kind": "finding",
+        "target": target,
+        "method": "GET",
+        "status": "accepted",
+        "evidence_refs": ["ev-files"],
+        "report_fields": {
+            "title": "Directory listing",
+            "description": "The target serves a directory index.",
+            "risk_level": "low",
+            "impact": "File names are disclosed.",
+            "poc": "GET /files/",
+            "remediation": "Disable directory indexes.",
+        },
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "surface_review"
+        and debt.target == target
+        and debt.metadata.get("basis") == "candidate_surface_unreviewed"
+        for debt in ledger.coverage_debt
+    )
+
+
 def test_duplicate_not_attempted_obligation_cannot_override_accepted_verdict() -> None:
     state = _state()
     state.obligations["obligation:hypothesis:hyp-sqli:duplicate"] = {

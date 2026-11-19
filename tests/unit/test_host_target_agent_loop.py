@@ -12796,6 +12796,44 @@ def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
     assert result.state.budget["completion_mode"] == "truthful_partial_finish"
 
 
+def test_settlement_finish_first_rejects_dispositionable_coverage_debt() -> None:
+    unit = {
+        "endpoint": "http://target.test/captcha",
+        "method": "POST",
+        "location": "body_form",
+        "name": "password_new",
+    }
+    state = _state(
+        obligations={},
+        input_points=[unit],
+        budget={
+            "max_turns": 2,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 2,
+            "max_settlement_turns": 4,
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "finish",
+            "phase_label": "close",
+            "reason": "No further target tools are available.",
+        },
+    )
+
+    assert condition == ""
+    assert updated.loop_condition == ""
+    assert updated.budget["settlement_finish_disposition_rejections"] == 1
+    assert updated.budget.get("settlement_model_partial_finish") is None
+    assert any(
+        row.get("kind") == "settlement_finish_rejected_for_disposition"
+        for row in updated.memory
+    )
+
+
 def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> None:
     model_calls = 0
 

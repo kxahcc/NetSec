@@ -2712,10 +2712,13 @@ class HostTargetLoopRunner:
                             "decision=execute_tools. Submit Judge-ready claims from the "
                             "already recorded evidence, or finish with every unresolved "
                             "mechanism and endpoint preserved as truthful partial debt. "
-                            "record_state is unavailable after settlement starts."
+                            "record_state is limited to applicability_records and "
+                            "surface_review_records for already observed facts; it may "
+                            "not add target tools, hypotheses, claims or new target facts."
                         ),
                         "allowed_decisions": [
                             "submit_claims",
+                            "record_state",
                             "finish",
                         ],
                         "prior_transcript_messages_dropped": previous_messages,
@@ -12459,6 +12462,20 @@ def _completion_debt_partition(
     return blocking, deferrable
 
 
+def _settlement_disposition_debts(
+    settlement: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Blocking debts that a tool-free applicability/surface review can close."""
+
+    return [
+        dict(row)
+        for row in settlement.get("blocking_debts") or ()
+        if isinstance(row, Mapping)
+        and str(row.get("kind") or "")
+        in {"surface_review", "mechanism", "evidence_triage"}
+    ]
+
+
 def _compact_coverage_debt(debt: Any) -> dict[str, Any]:
     return {
         "debt_id": str(debt.debt_id or ""),
@@ -15435,6 +15452,48 @@ def validate_agent_decision_turn(
                     "deferrable_debt_count": settlement["deferrable_debt_count"],
                 }
             )
+        elif (
+            not settlement["safe_to_finish"]
+            and bool(update.budget.get("settlement_mode"))
+            and _settlement_disposition_debts(settlement)
+            and _non_negative_int(
+                update.budget.get("settlement_finish_disposition_rejections")
+            )
+            < 1
+        ):
+            rejection_count = (
+                _non_negative_int(
+                    update.budget.get(
+                        "settlement_finish_disposition_rejections"
+                    )
+                )
+                + 1
+            )
+            disposition_debts = _settlement_disposition_debts(settlement)
+            update.budget[
+                "settlement_finish_disposition_rejections"
+            ] = rejection_count
+            update.loop_condition = ""
+            update.memory.append(
+                {
+                    "kind": "settlement_finish_rejected_for_disposition",
+                    "blocking_debt_count": settlement["blocking_debt_count"],
+                    "disposition_debt_count": len(disposition_debts),
+                    "turn_index": update.turn_index,
+                }
+            )
+            coverage_gap_message = {
+                "kind": "settlement_finish_rejected",
+                "reason": "disposition_only_coverage_debt_requires_review",
+                "instruction": (
+                    "Use one record_state turn to persist model-authored "
+                    "applicability_records or surface_review_records for the listed "
+                    "already observed units. Do not add target facts or run tools. "
+                    "After that bounded disposition, finish with any genuinely "
+                    "unresolvable proof debt recorded as truthful partial."
+                ),
+                "disposition_debts": disposition_debts[:24],
+            }
         elif (
             not settlement["safe_to_finish"]
             and bool(update.budget.get("settlement_mode"))

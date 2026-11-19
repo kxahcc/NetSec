@@ -1969,6 +1969,19 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         method = str(raw.get("method") or "GET").strip().upper()
         if endpoint and (str(raw.get("basis") or "").strip() or raw.get("evidence_refs")):
             reviewed_endpoint_keys.add((endpoint, method))
+    terminal_endpoint_targets = {
+        _coverage_target(raw.get("target")).casefold()
+        for raw in (getattr(state, "obligations", {}) or {}).values()
+        if isinstance(raw, Mapping)
+        and str(raw.get("status") or "").strip().lower()
+        in {"accepted", "refuted"}
+        and canonical_class_name(raw.get("claim_class") or raw.get("class"))
+        != "target_review"
+        and _coverage_target(raw.get("target"))
+    }
+    model_applicability_by_identity: dict[
+        tuple[str, str, str], Mapping[str, Any]
+    ] = {}
     for raw in getattr(state, "applicability_records", ()) or ():
         if not isinstance(raw, Mapping):
             continue
@@ -1981,11 +1994,26 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         reason = str(raw.get("reason") or "").strip()
         if _strings(raw.get("basis")) and (classes or narrowed or reason):
             reviewed_input_keys.add(key)
+        if (
+            str(raw.get("decided_by") or "model").strip().lower() == "model"
+            and reason
+        ):
+            identity = (key[0].casefold(), key[1], key[3].casefold())
+            if all(identity):
+                model_applicability_by_identity[identity] = raw
 
     seen_surface_review_keys: set[tuple[str, str, str, str]] = set()
     for surface_id, surface in surfaces.items():
         if surface.kind != "input":
             if surface.kind == "candidate_surface":
+                if (
+                    _coverage_target(surface.target).casefold()
+                    in terminal_endpoint_targets
+                ):
+                    # A terminal finding/refutation proves the endpoint received
+                    # substantive review. Older Stage-1 candidate rows for that
+                    # same endpoint are discovery hints, not fresh surface debt.
+                    continue
                 normalized = {
                     **surface.metadata,
                     "endpoint": surface.target,
@@ -2551,6 +2579,17 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         and str(row.get("status") or "").strip().lower()
         in {"accepted", "refuted", "closed"}
     }
+    accepted_claim_surfaces = {
+        (
+            canonical_class_name(raw.get("claim_class") or raw.get("class")),
+            _coverage_target(raw.get("target")).casefold(),
+        )
+        for raw in obligations.values()
+        if isinstance(raw, Mapping)
+        and str(raw.get("status") or "").strip().lower() == "accepted"
+        and canonical_class_name(raw.get("claim_class") or raw.get("class"))
+        and _coverage_target(raw.get("target"))
+    }
     for obligation_id, raw in obligations.items():
         if not isinstance(raw, Mapping):
             continue
@@ -2591,6 +2630,14 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             "refuted",
             "closed",
         }:
+            continue
+        if (
+            claim_class,
+            _coverage_target(raw.get("target")).casefold(),
+        ) in accepted_claim_surfaces:
+            # A stale broad obligation with no terminal alias metadata must not
+            # re-open proof debt after another obligation already proved the
+            # same class on the same surface.
             continue
         if (
             str(raw.get("source_hypothesis_id") or "").strip()
@@ -2639,6 +2686,89 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 _strings(raw.get("opportunity_ids")) or (opportunity_id,)
             )
         )
+        opportunity_method = str(raw.get("method") or "GET").strip().upper()
+        opportunity_parameter = str(
+            raw.get("parameter") or raw.get("param") or ""
+        ).strip()
+        opportunity_location = str(raw.get("location") or "").strip()
+        if not opportunity_location and opportunity_parameter:
+            opportunity_location = (
+                "query" if opportunity_method == "GET" else "body_form"
+            )
+        opportunity_key = _input_surface_key(
+            {
+                "endpoint": raw.get("target"),
+                "method": opportunity_method,
+                "location": opportunity_location,
+                "name": opportunity_parameter,
+            }
+        )
+        reviewed = applicability_by_key.get(opportunity_key)
+        if (
+            (
+                not reviewed
+                or str(reviewed.get("decided_by") or "model").strip().lower()
+                != "model"
+                or not str(reviewed.get("reason") or "").strip()
+            )
+            and all(opportunity_key)
+        ):
+            reviewed = model_applicability_by_identity.get(
+                (
+                    opportunity_key[0].casefold(),
+                    opportunity_key[1],
+                    opportunity_key[3].casefold(),
+                ),
+                reviewed,
+            )
+        if reviewed and all(opportunity_key):
+            suggested_classes = {
+                canonical_class_name(item)
+                for item in _strings(raw.get("suggested_claim_classes"))
+                if canonical_class_name(item)
+            }
+            reviewed_classes = {
+                canonical_class_name(item)
+                for item in (
+                    *_strings(reviewed.get("classes") or reviewed.get("class")),
+                    *_strings(
+                        reviewed.get("narrowed")
+                        or reviewed.get("narrowed_classes")
+                    ),
+                )
+                if canonical_class_name(item)
+            }
+            review_basis = _strings(reviewed.get("basis"))
+            basis_mentions_evidence_ref = any(
+                re.search(
+                    r"(?:^|[/:])(?:ev[_-]|evidence[_-]|netsec:)|artifacts/",
+                    text,
+                )
+                for text in review_basis
+            )
+            basis_matches_opportunity = bool(
+                _evidence_aliases(review_basis).intersection(
+                    _evidence_aliases(refs)
+                )
+            )
+            reviewed_by_model = (
+                str(reviewed.get("decided_by") or "model").strip().lower()
+                == "model"
+            )
+            has_review_reason = bool(str(reviewed.get("reason") or "").strip())
+            if (
+                reviewed_by_model
+                and has_review_reason
+                and (not basis_mentions_evidence_ref or basis_matches_opportunity)
+                and (
+                    not suggested_classes
+                    or suggested_classes.issubset(reviewed_classes)
+                )
+            ):
+                # A model-authored applicability disposition is a terminal
+                # review of the observed input. Historical opportunity rows must
+                # not recreate evidence-triage debt after that review.
+                continue
         coverage_debt.append(
             CoverageDebt(
                 debt_id=_stable_id("debt", "evidence_triage", opportunity_id),

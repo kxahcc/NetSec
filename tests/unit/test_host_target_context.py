@@ -374,11 +374,9 @@ def test_settlement_keeps_provider_prefix_byte_stable() -> None:
     settlement_context = json.loads(settlement.context_message["content"])
     assert "settlement" in settlement.context_message["content"]
     settlement_policy = settlement_context["settlement_policy"]
-    assert (
-        "execute_tools, request_gate and record_state are invalid"
-        in settlement_policy
-    )
-    assert "submit_claims|finish" in settlement_policy
+    assert "execute_tools and request_gate are invalid" in settlement_policy
+    assert "record_state may only persist" in settlement_policy
+    assert "submit_claims|record_state|finish" in settlement_policy
     assert "at most two evidence-ready claims" in settlement_policy
     assert settlement_context["allowed_decisions"] == ["finish"]
     assert "provider-native control" in settlement.context_message["content"]
@@ -538,10 +536,8 @@ def test_settlement_wins_over_stale_claim_repair() -> None:
     assert prompt.segment_metrics["claim_repair_active"] is True
     assert context["work_mode"] == "settlement"
     assert context["claim_repair_active"] is True
-    assert (
-        "execute_tools, request_gate and record_state are invalid"
-        in context["settlement_policy"]
-    )
+    assert "execute_tools and request_gate are invalid" in context["settlement_policy"]
+    assert "record_state may only persist" in context["settlement_policy"]
 
 
 def test_claim_repair_keeps_the_normal_system_prefix_byte_stable() -> None:
@@ -2710,3 +2706,29 @@ def test_tool_and_judge_results_are_appended_to_the_same_transcript() -> None:
         if message["role"] == "user"
         and str(message["content"]).startswith("{")
     )
+
+
+def test_settlement_context_exposes_disposition_only_record_state() -> None:
+    unit = {
+        "endpoint": "http://target.test/captcha",
+        "method": "POST",
+        "location": "body_form",
+        "name": "password_new",
+    }
+    assembler = HostTargetPromptAssembler(tools=())
+    context = assembler(
+        _state(
+            input_points=[unit],
+            budget={
+                "max_turns": 4,
+                "settlement_mode": True,
+                "proof_budget_handoff_done": True,
+                "proof_budget_handoff_turn": 4,
+            },
+        )
+    )
+    payload = json.loads(context.context_message["content"])
+
+    assert "record_state" in payload["allowed_decisions"]
+    assert "record_state" in payload["settlement_policy"]
+    assert "applicability_records" in payload["settlement_policy"]
