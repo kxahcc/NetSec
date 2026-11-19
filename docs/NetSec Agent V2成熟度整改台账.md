@@ -1201,6 +1201,8 @@ R119 的明确回退：
 
 结论：R119 证明 auth provenance 和 claim narrowing 的价值，但没有达到 success，且 completion tail、上下文水位和终态不变量都出现新问题。当前禁止进入真实 benchmark。R119 后的离线修复已经撤销 completion tail、恢复 cache-safe 水位、阻止 claim revision 终态复活、修正事件幂等与 replay 同 turn 语义，并修复共享 artifact 跨机制消费和 upload readback 目标绑定；仍必须由合同回归和下一次 clean run 验证，不能直接宣称能力恢复。
 
+R119 后的第二轮收口进一步把幂等推进到持久化 store 边界，新增确定性 Host event ID、memory/SQL 重复事件吸收与冲突拒绝；将 evidence/binding/coverage 缺口从模型合同失败指标中分离；并增加基于 registry 唯一 JSON Schema 的工具参数规范化与执行前校验。至此 R119 暴露的代码/设计不变量均已形成回归测试，剩余指标必须在一次 clean run 中验证。
+
 验收工件：
 
 - `docs/r119-acceptance-scorecard.json`

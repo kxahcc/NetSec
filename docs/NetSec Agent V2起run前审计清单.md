@@ -244,3 +244,5 @@ projection。当前重新回到 **NO-GO**，不得进入 benchmark。R119 后的
 revision 复活、把相同 snapshot 幂等去重并修正同 turn replay 语义、撤销 completion tail、
 恢复 cache-safe 水位，同时修复共享 artifact 跨机制消费和 upload readback 目标绑定；这些
 合同回归通过后仍需下一次 clean run 验证真实能力。
+
+在本次起 run 前复核中，R119 剩余的代码层缺口也已完成收口：Host event 使用确定性 ID 并由 memory/SQL store 做持久幂等；同 ID 冲突拒绝；evidence gap 不再伪装成 JSON/合同失败；工具调用在进入 Target Gateway 前使用 registry 的唯一 JSON Schema 规范化与校验。当前进入 run 的门槛不再是继续补已知实现，而是这些合同门全绿后，用一次 clean run 验证真实数据面能力。
