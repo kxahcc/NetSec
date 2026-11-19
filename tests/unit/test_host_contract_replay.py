@@ -167,6 +167,39 @@ def test_replay_detects_resurrection_duplicate_and_missing_evidence() -> None:
     assert "accepted_verdict_without_evidence" in kinds
 
 
+def test_replay_deduplicates_identical_snapshots_and_allows_same_turn_advance() -> None:
+    first = _turn(
+        7,
+        obligations={"o1": {"id": "o1", "status": "pending"}},
+    )
+    advanced = _turn(
+        7,
+        obligations={"o1": {"id": "o1", "status": "accepted"}},
+    )
+
+    result = replay.audit_events(
+        [
+            first,
+            dict(first),
+            advanced,
+            {"event_type": "host_run.completed", "payload": {"status": "succeeded"}},
+        ]
+    )
+
+    assert result["invariants_pass"] is True
+    assert result["turns"] == 1
+    assert result["state_snapshots"] == 2
+
+
+def test_replay_fails_when_turn_index_moves_backwards() -> None:
+    result = replay.audit_events([_turn(2), _turn(1)])
+
+    assert any(
+        row["kind"] == "turn_order_regression"
+        for row in result["violations"]
+    )
+
+
 def test_baseline_compares_quality_and_efficiency_as_a_ratchet() -> None:
     failures = replay.compare_baseline(
         {

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import urllib.parse
 import urllib.request
@@ -284,9 +285,24 @@ def audit_events(payload: Any) -> dict[str, Any]:
         for event in events
         if str(event.get("event_type") or "") == "host.agent_turn.completed"
     ]
-    turns.sort(
-        key=lambda event: int(_mapping(event.get("payload")).get("turn_index") or 0)
-    )
+    unique_turns: list[dict[str, Any]] = []
+    seen_snapshots: set[str] = set()
+    for event in turns:
+        payload = _mapping(event.get("payload"))
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
+        if fingerprint in seen_snapshots:
+            continue
+        seen_snapshots.add(fingerprint)
+        unique_turns.append(event)
+    turns = unique_turns
     violations: list[dict[str, Any]] = []
     previous_turn = 0
     hypothesis_terminal: dict[str, str] = {}
@@ -295,7 +311,7 @@ def audit_events(payload: Any) -> dict[str, Any]:
     for event in turns:
         state = _mapping(event.get("payload"))
         turn = int(state.get("turn_index") or 0)
-        if turn <= previous_turn:
+        if turn < previous_turn:
             violations.append(
                 {
                     "kind": "turn_order_regression",
@@ -529,7 +545,13 @@ def audit_events(payload: Any) -> dict[str, Any]:
         )
     return {
         "schema_version": "netsec.host_contract_replay/1",
-        "turns": len(turns),
+        "turns": len(
+            {
+                int(_mapping(event.get("payload")).get("turn_index") or 0)
+                for event in turns
+            }
+        ),
+        "state_snapshots": len(turns),
         "terminal_status": terminal_status,
         "findings": len(findings),
         "verdicts": len(verdicts),

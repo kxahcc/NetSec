@@ -7,6 +7,8 @@ used by the product path without activating a Host task.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -794,6 +796,7 @@ class HostTargetTransitionEventSink:
     ) -> None:
         self.emitter = emitter
         self.cancellation = cancellation or ExecutionCancellation()
+        self._emitted_fingerprints: set[str] = set()
 
     def __call__(self, state: HostTargetLoopState, node_id: str) -> None:
         normalized_node = str(node_id or "").strip().lower()
@@ -939,6 +942,19 @@ class HostTargetTransitionEventSink:
                 "applicability_records": list(state.applicability_records)[-64:],
             },
         }
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        if fingerprint in self._emitted_fingerprints:
+            if not terminal_transition:
+                self.cancellation.raise_if_cancelled()
+            return
+        self._emitted_fingerprints.add(fingerprint)
         self.emitter(event_type, payload, state.model_copy(deep=True))
         if not terminal_transition:
             self.cancellation.raise_if_cancelled()

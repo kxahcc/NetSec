@@ -1285,6 +1285,23 @@ def test_host_session_transition_writes_compact_event_before_checkpoint() -> Non
     assert classify_event_type("host.tool_batch.completed") == "execution"
 
 
+def test_identical_host_transition_snapshots_are_idempotent() -> None:
+    events: list[tuple[str, dict]] = []
+    sink = HostTargetTransitionEventSink(
+        lambda event_type, payload, _state: events.append((event_type, payload))
+    )
+    state = _state(turn_index=4)
+
+    sink(state, "agent_turn")
+    sink(state, "agent_turn")
+    sink(_state(turn_index=5), "agent_turn")
+
+    assert [event_type for event_type, _payload in events] == [
+        "host.agent_turn.completed",
+        "host.agent_turn.completed",
+    ]
+
+
 def test_budget_terminal_uses_the_single_host_finished_event_identity() -> None:
     from netsec_control_plane.host_target_session import (
         HOST_TARGET_LOOP_EVENT_TYPES,
