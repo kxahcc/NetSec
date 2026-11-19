@@ -4662,6 +4662,24 @@ def _record_claim_revision_requirement(
         for row in state.budget.get("claim_revision_opportunities") or ()
         if isinstance(row, Mapping)
     ]
+    existing_revision = state.obligations.get(revision_obligation_id)
+    existing_status = str(existing_revision.get("status") or "").strip().lower() if isinstance(
+        existing_revision, Mapping
+    ) else ""
+    if (
+        existing_status in _JUDGE_ONLY_OBLIGATION_STATUSES
+        and not bool(existing_revision.get("retry_open"))
+        and str(status or "").strip().lower() != "accepted"
+    ):
+        # Judge terminality is immutable. Repeated broad-claim feedback must not
+        # recreate the same revision identity by rewriting pending into an
+        # existing not_attempted/refuted row (R119 turn 72).
+        state.budget["claim_revision_opportunities"] = [
+            row
+            for row in rows
+            if str(row.get("revision_id") or "") != revision_id
+        ][-8:]
+        return
     if status == "accepted" and claim_class and target:
         accepted_method = method
         accepted_parameter = parameter

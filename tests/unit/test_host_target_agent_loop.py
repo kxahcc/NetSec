@@ -3764,6 +3764,52 @@ def test_claim_revision_attempt_stops_after_one_narrow_retry() -> None:
     assert state.memory[-1]["kind"] == "claim_revision_attempt_exhausted"
 
 
+def test_terminal_claim_revision_is_not_reopened_by_repeated_feedback() -> None:
+    state = _state(
+        obligations={
+            "obligation:sqli-broad": {
+                "id": "obligation:sqli-broad",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "method": "GET",
+                "parameter": "id",
+                "status": "needs_evidence",
+            }
+        }
+    )
+    obligation = state.obligations["obligation:sqli-broad"]
+    verdict = {
+        "supported_core": "Boolean SQL comparison is demonstrated.",
+        "missing": ["Impact remains unsupported."],
+        "evidence_refs": ["ev-control", "ev-payload"],
+    }
+    _record_claim_revision_requirement(
+        state,
+        obligation,
+        status="needs_evidence",
+        verdict=verdict,
+    )
+    requirement = state.budget["claim_revision_opportunities"][0]
+    revision_obligation_id = requirement["obligation_id"]
+    state.obligations[revision_obligation_id]["status"] = "not_attempted"
+    state.obligations[revision_obligation_id]["retry_open"] = False
+
+    _record_claim_revision_requirement(
+        state,
+        obligation,
+        status="needs_evidence",
+        verdict=verdict,
+    )
+
+    assert state.obligations[revision_obligation_id]["status"] == "not_attempted"
+    assert state.obligations[revision_obligation_id]["retry_open"] is False
+    assert all(
+        row.get("revision_id") != requirement["revision_id"]
+        for row in state.budget["claim_revision_opportunities"]
+    )
+
+
 def test_weak_session_claim_does_not_inherit_an_unrelated_form_parameter() -> None:
     state = _state(
         input_points=[
