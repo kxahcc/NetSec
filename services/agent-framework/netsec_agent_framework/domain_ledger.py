@@ -852,6 +852,14 @@ def evidence_opportunity_is_model_linked(
         for item in _strings(opportunity.get("suggested_claim_classes"))
         if canonical_class_name(item)
     }
+    opportunity_ids = {
+        str(item)
+        for item in (
+            _strings(opportunity.get("opportunity_ids"))
+            or _strings(opportunity.get("opportunity_id"))
+        )
+        if str(item).strip()
+    }
     obligation_rows = getattr(state, "obligations", {})
     rows = (
         *getattr(state, "hypotheses", ()),
@@ -861,6 +869,20 @@ def evidence_opportunity_is_model_linked(
         if not isinstance(raw, Mapping):
             continue
         status = str(raw.get("status") or "").strip().lower()
+        source_opportunity_id = str(
+            raw.get("source_opportunity_id")
+            or raw.get("opportunity_id")
+            or ""
+        ).strip()
+        if (
+            source_opportunity_id
+            and source_opportunity_id in opportunity_ids
+            and status in {"accepted", "refuted", "closed"}
+        ):
+            # A claim authored directly from an opportunity carries an explicit
+            # object-level link. This also resolves unknown mechanisms whose
+            # model-authored class intentionally differs from the suggestion.
+            return True
         if status not in {"accepted", "refuted", "closed"}:
             continue
         if _coverage_target(raw.get("target")).casefold() != target:

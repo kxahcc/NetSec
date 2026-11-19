@@ -938,6 +938,40 @@ def test_shared_artifact_does_not_consume_a_different_terminal_mechanism() -> No
     assert not any(debt.kind == "evidence_triage" for debt in linked.coverage_debt)
 
 
+def test_explicit_opportunity_claim_consumes_an_unknown_mechanism() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng",
+        host_run_id="run",
+        target="http://target.test/",
+        evidence_opportunities=[
+            {
+                "opportunity_id": "opp-unknown",
+                "target": "http://target.test/item",
+                "method": "POST",
+                "parameter": "state",
+                "fact_kinds": ["http_differential"],
+                "evidence_refs": ["ev-shared"],
+                "suggested_claim_classes": ["sqli"],
+            }
+        ],
+        obligations={
+            "obligation:novel": {
+                "id": "obligation:novel",
+                "claim_class": "novel_state_machine_confusion",
+                "target": "http://target.test/item",
+                "parameter": "state",
+                "status": "accepted",
+                "source_opportunity_id": "opp-unknown",
+                "evidence_refs": ["ev-shared"],
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
+
+
 def test_model_applicability_disposition_consumes_matching_triage_evidence() -> None:
     target = "http://target.test/help.php"
     state = HostTargetLoopState(
