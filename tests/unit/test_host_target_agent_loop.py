@@ -12195,6 +12195,14 @@ def test_one_unidentifiable_claim_does_not_discard_a_valid_batch_member() -> Non
                 {
                     "obligation_id": "obligation:custom",
                     "evidence_refs": ["ev-target"],
+                    "report_fields": {
+                        "title": "Target-specific abuse",
+                        "description": "The target changes behavior for the tested input.",
+                        "risk_level": "medium",
+                        "impact": "The caller can influence target behavior.",
+                        "poc": "GET /item?q=marker",
+                        "remediation": "Reject unsafe input.",
+                    },
                 },
                 {"reason": "missing identity fields"},
             ],
@@ -12212,6 +12220,65 @@ def test_one_unidentifiable_claim_does_not_discard_a_valid_batch_member() -> Non
         for message in updated.transcript
         if isinstance(message, dict)
     )
+
+
+def test_vulnerability_claim_kind_requires_finding_report_fields() -> None:
+    state = _state(evidence_refs=["ev-target"])
+
+    with pytest.raises(ValueError, match="claim_report_fields_missing"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "submit_claims",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:custom",
+                        "claim_kind": "vulnerability",
+                        "claim_class": "target_specific_abuse",
+                        "target": "http://target.test/item",
+                        "method": "GET",
+                        "parameter": "q",
+                        "claim": "The q parameter changes target behavior.",
+                        "evidence_refs": ["ev-target"],
+                    }
+                ],
+            },
+        )
+
+
+def test_vulnerability_claim_kind_is_canonicalized_to_finding() -> None:
+    state = _state(evidence_refs=["ev-target"])
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": "obligation:custom",
+                    "claim_kind": "vulnerability",
+                    "claim_class": "target_specific_abuse",
+                    "target": "http://target.test/item",
+                    "method": "GET",
+                    "parameter": "q",
+                    "claim": "The q parameter changes target behavior.",
+                    "evidence_refs": ["ev-target"],
+                    "report_fields": {
+                        "title": "Target-specific abuse",
+                        "description": "The q parameter changes behavior.",
+                        "risk_level": "medium",
+                        "impact": "The caller can influence target behavior.",
+                        "poc": "GET /item?q=marker",
+                        "remediation": "Reject unsafe input.",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.claim_submissions[0]["claim_kind"] == "finding"
+    assert updated.obligations["obligation:custom"]["claim_kind"] == "finding"
 
 
 def test_empty_claim_verification_never_calls_judge_or_fails_host() -> None:

@@ -2164,6 +2164,10 @@ class HostTargetLoopRunner:
                         if isinstance(value, (list, tuple))
                         else value
                     )
+            row["claim_kind"] = _canonical_claim_kind(
+                row.get("claim_kind"),
+                default="",
+            )
             _reconcile_terminal_hypothesis_status(
                 update,
                 row,
@@ -6486,6 +6490,32 @@ def _hypothesis_semantic_identity(
     return target, method, parameter, claim_class
 
 
+def _canonical_claim_kind(value: Any, *, default: str = "finding") -> str:
+    """Normalize producer vocabularies before report and coverage contracts."""
+
+    kind = str(value or "").strip().lower()
+    if not kind:
+        return default
+    if kind in {"coverage", "target_review", "review"}:
+        return "coverage"
+    if kind == "objective":
+        return "objective"
+    if kind in {"observation", "surface_observation"}:
+        return "observation"
+    if kind in {
+        "finding",
+        "finding_claim",
+        "vulnerability",
+        "vulnerability_finding",
+        "vuln",
+        "exploit",
+    }:
+        return "finding"
+    # Preserve legacy proof-lane labels such as ``testing`` or ``hypothesis``;
+    # they are not vulnerability findings and therefore do not own report fields.
+    return kind
+
+
 def _hypothesis_claims_are_rephrasing(
     left: Mapping[str, Any],
     right: Mapping[str, Any],
@@ -9320,7 +9350,7 @@ def _ensure_claim_obligation(
         "claim": claim_text,
         "claim_class": claim_class,
         "effect_kind": effect_kind_for_claim(claim),
-        "claim_kind": str(claim.get("claim_kind") or "finding"),
+        "claim_kind": _canonical_claim_kind(claim.get("claim_kind")),
         "target": target,
         "method": method,
         "parameter": parameter,
@@ -14683,6 +14713,15 @@ def validate_agent_decision_turn(
                     or bound_obligation.get("kind")
                     or ""
                 ).strip()
+            claim_kind = _canonical_claim_kind(
+                claim.get("claim_kind")
+                or claim.get("kind")
+                or bound_obligation.get("claim_kind")
+                or bound_obligation.get("kind"),
+                default="",
+            )
+            claim["claim_kind"] = claim_kind
+            bound_obligation["claim_kind"] = claim_kind
             exact_revalidation = (
                 exact_requested_obligation
                 and bool(bound_obligation.get("retry_open"))
@@ -14971,11 +15010,12 @@ def validate_agent_decision_turn(
                 claim.get("report_fields") or claim.get("report")
             )
             claim["report_fields"] = report_fields
-            obligation_kind = str(
+            obligation_kind = _canonical_claim_kind(
                 obligation.get("claim_kind")
-                or obligation.get("kind")
-                or ""
-            ).strip().lower()
+                or obligation.get("kind"),
+                default="",
+            )
+            obligation["claim_kind"] = obligation_kind
             if obligation_kind in {"finding", "objective"}:
                 missing_report_fields = [
                     field

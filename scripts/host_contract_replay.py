@@ -508,6 +508,42 @@ def audit_events(payload: Any) -> dict[str, Any]:
                     "verdict_id": str(row.get("verdict_id") or ""),
                 }
             )
+    accepted_finding_surfaces = {
+        (
+            str(row.get("claim_class") or "").strip().lower(),
+            str(row.get("target") or "").rstrip("/").casefold(),
+        )
+        for row in verdicts
+        if str(row.get("status") or "").strip().lower() == "accepted"
+        and (
+            str(row.get("claim_kind") or "").strip().lower() == "finding"
+            or (
+                not str(row.get("claim_kind") or "").strip()
+                and bool(_mapping(row.get("report_fields")))
+            )
+        )
+        and str(row.get("claim_class") or "").strip()
+        and str(row.get("target") or "").strip()
+    }
+    domain_finding_surfaces = {
+        (
+            str(row.get("claim_class") or "").strip().lower(),
+            str(row.get("target") or "").rstrip("/").casefold(),
+        )
+        for row in findings
+        if str(row.get("claim_class") or "").strip()
+        and str(row.get("target") or "").strip()
+    }
+    for claim_class, target in sorted(
+        accepted_finding_surfaces - domain_finding_surfaces
+    ):
+        violations.append(
+            {
+                "kind": "accepted_verdict_without_finding",
+                "claim_class": claim_class,
+                "target": target,
+            }
+        )
 
     model_usage = _mapping(final_state.get("model_usage"))
     budget = _mapping(final_state.get("budget"))

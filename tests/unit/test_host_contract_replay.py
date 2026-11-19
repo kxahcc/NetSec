@@ -256,6 +256,35 @@ def test_replay_counts_unique_contract_repairs_beyond_budget_snapshot() -> None:
     assert result["contract_failures"] == 2
 
 
+def test_replay_flags_accepted_finding_without_domain_finding() -> None:
+    events = [
+        _turn(
+            9,
+            domain_ledger={
+                "verdicts": [
+                    {
+                        "verdict_id": "v1",
+                        "claim_kind": "finding",
+                        "claim_class": "path_traversal",
+                        "target": "http://target.test/fi",
+                        "status": "accepted",
+                        "evidence_refs": ["ev1"],
+                    }
+                ],
+                "findings": [],
+                "coverage_debt": [],
+            },
+        ),
+        {"event_type": "host_run.completed", "payload": {"status": "failed"}},
+    ]
+
+    result = replay.audit_events(events)
+    kinds = {row["kind"] for row in result["violations"]}
+
+    assert "accepted_verdict_without_finding" in kinds
+    assert result["invariants_pass"] is False
+
+
 def test_baseline_compares_quality_and_efficiency_as_a_ratchet() -> None:
     failures = replay.compare_baseline(
         {

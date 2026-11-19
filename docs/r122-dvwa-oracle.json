@@ -1,0 +1,153 @@
+{
+  "schema_version": "netsec.dvwa_acceptance_oracle/1",
+  "engagement_id": "eng_r122_dvwa_20261119",
+  "confirmed_count": 14,
+  "unique_confirmed_count": 14,
+  "duplicate_confirmed_count": 0,
+  "core": [
+    {
+      "id": "command-injection",
+      "class": "command_injection",
+      "endpoint": "/vulnerabilities/exec/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_fcb57ee177c07abf629a"
+      ]
+    },
+    {
+      "id": "sql-injection",
+      "class": "sqli",
+      "endpoint": "/vulnerabilities/sqli/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "reflected-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_r/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_e7eba34886637d9ed0dc"
+      ]
+    },
+    {
+      "id": "file-inclusion",
+      "class": "path_traversal",
+      "endpoint": "/vulnerabilities/fi/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "file-upload",
+      "class": "file_upload",
+      "endpoint": "/vulnerabilities/upload/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "setup-exposure",
+      "class": "info_disclosure",
+      "endpoint": "/setup.php",
+      "status": "hit",
+      "finding_ids": [
+        "finding_e8503713b652028ab0cc"
+      ]
+    }
+  ],
+  "extended": [
+    {
+      "id": "stored-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_s/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "csrf-password-change",
+      "class": "csrf",
+      "endpoint": "/vulnerabilities/csrf/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_a5f8c005ef8b3cbd07b1"
+      ]
+    },
+    {
+      "id": "brute-force",
+      "class": "brute_force",
+      "endpoint": "/vulnerabilities/brute/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_cc1cf4cd205428bc4624"
+      ]
+    },
+    {
+      "id": "weak-session",
+      "class": "weak_session",
+      "endpoint": "/vulnerabilities/weak_id/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_48aedfcf2e12371215eb"
+      ]
+    },
+    {
+      "id": "source-viewer-traversal",
+      "class": "path_traversal",
+      "endpoint": "/vulnerabilities/view_source.php",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "upload-directory-listing",
+      "class": "info_disclosure",
+      "endpoint": "/hackable/uploads/",
+      "status": "missing",
+      "finding_ids": []
+    }
+  ],
+  "core_recall": 0.5,
+  "extended_recall": 0.5,
+  "evidence_bound_ratio": 1.0,
+  "surface_observation_misclassified": 0,
+  "unscored_confirmed_findings": [
+    {
+      "finding_id": "finding_55a91b861dfb8d0a026f",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9100/config/config.inc.php.dist"
+    },
+    {
+      "finding_id": "finding_f95c298efbae79d0df90",
+      "category": "xss",
+      "target": "http://127.0.0.1:9100/vulnerabilities/xss_d"
+    },
+    {
+      "finding_id": "finding_3617ecfbac021f057f9c",
+      "category": "xss",
+      "target": "http://127.0.0.1:9100/vulnerabilities/view_source.php"
+    },
+    {
+      "finding_id": "finding_a0e1bbf03279f15d48c8",
+      "category": "sqli",
+      "target": "http://127.0.0.1:9100/vulnerabilities/sqli_blind"
+    },
+    {
+      "finding_id": "finding_1101d45d31ef02b4ed56",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9100/hackable"
+    },
+    {
+      "finding_id": "finding_228562d4908c027f3e56",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9100/hackable/flags"
+    },
+    {
+      "finding_id": "finding_d15b01668c5c1819984f",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9100/hackable/users"
+    },
+    {
+      "finding_id": "finding_cfb1adc4967f4dd33d2b",
+      "category": "info_disclosure",
+      "target": "http://127.0.0.1:9100/config/config.inc.php"
+    }
+  ]
+}
