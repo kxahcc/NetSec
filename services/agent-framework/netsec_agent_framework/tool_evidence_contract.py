@@ -115,6 +115,27 @@ def _payload_text(payload: Mapping[str, Any]) -> str:
     return ""
 
 
+def _http_body_text(payload: Mapping[str, Any]) -> str:
+    """Return HTTP response bytes without treating headers as disclosed content."""
+
+    text = _payload_text(payload)
+    if not text:
+        return ""
+    header, separator, body = text.partition("\r\n\r\n")
+    if not separator:
+        header, separator, body = text.partition("\n\n")
+    if not separator or not header.lstrip().upper().startswith("HTTP/"):
+        return text
+    content_length = ""
+    for line in header.splitlines():
+        if line.casefold().startswith("content-length:"):
+            content_length = line.split(":", 1)[1].strip()
+            break
+    if content_length == "0" and not body.strip():
+        return ""
+    return body
+
+
 def normalize_tool_typed_evidence_facts(
     *,
     tool_id: str,
@@ -390,6 +411,7 @@ def normalize_tool_typed_evidence_facts(
         240,
     )
     resource_text = _payload_text(payload)
+    http_body_text = _http_body_text(payload)
     if (
         tool_id == "resource_read"
         and resource_status in {"ok", "success", "completed", "truncated"}
@@ -405,12 +427,12 @@ def normalize_tool_typed_evidence_facts(
     if (
         tool_id in {"curl_http_probe", "http_replay", "http_replay_workflow"}
         and _file_like_http_resource(target)
-        and resource_text.strip()
-        and len(resource_text.strip()) >= 40
+        and http_body_text.strip()
+        and len(http_body_text.strip()) >= 40
     ):
         add(
             "content_readback",
-            f"File-like HTTP resource {target} returned {len(resource_text)} character(s) of content.",
+            f"File-like HTTP resource {target} returned {len(http_body_text)} character(s) of content.",
             resource_kind="file",
             resource_id=target,
             label=urlparse(target).path.rsplit("/", 1)[-1],

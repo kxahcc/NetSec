@@ -1,0 +1,121 @@
+{
+  "schema_version": "netsec.host_contract_replay/1",
+  "turns": 104,
+  "state_snapshots": 104,
+  "terminal_status": "budget_exhausted",
+  "findings": 16,
+  "verdicts": 21,
+  "coverage_debt": 27,
+  "model_calls": 118,
+  "cache_hit_rate": 0.9016,
+  "component_usage": {
+    "web_surface": {
+      "calls": 5,
+      "prompt_tokens": 112947,
+      "cached_tokens": 100352,
+      "completion_tokens": 11702,
+      "duration_ms": 52060,
+      "cache_hit_rate": 0.8885
+    },
+    "host_pentest": {
+      "calls": 104,
+      "prompt_tokens": 12162705,
+      "cached_tokens": 11098752,
+      "completion_tokens": 265694,
+      "duration_ms": 1513879,
+      "cache_hit_rate": 0.9125
+    },
+    "evidence_judge": {
+      "calls": 24,
+      "prompt_tokens": 376383,
+      "cached_tokens": 225792,
+      "completion_tokens": 115523,
+      "duration_ms": 622130,
+      "cache_hit_rate": 0.5999
+    }
+  },
+  "judge_prefix_change_count": 4,
+  "judge_batch_sizes": [
+    2,
+    1,
+    1,
+    1,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "tool_usage": [
+    {
+      "tool_id": "curl_http_probe",
+      "calls": 84,
+      "successful_calls": 82,
+      "failed_calls": 2
+    },
+    {
+      "tool_id": "web_login_form",
+      "calls": 3,
+      "successful_calls": 3,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "resource_read",
+      "calls": 43,
+      "successful_calls": 43,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "browser_verify",
+      "calls": 13,
+      "successful_calls": 12,
+      "failed_calls": 1
+    },
+    {
+      "tool_id": "http_state_change_workflow",
+      "calls": 7,
+      "successful_calls": 3,
+      "failed_calls": 2
+    },
+    {
+      "tool_id": "skill_search",
+      "calls": 1,
+      "successful_calls": 1,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "tool_detail",
+      "calls": 2,
+      "successful_calls": 2,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "http_intruder",
+      "calls": 7,
+      "successful_calls": 6,
+      "failed_calls": 1
+    }
+  ],
+  "prompt_token_median": 89904,
+  "host_prompt_token_median": 149312,
+  "contract_failures": 21,
+  "decision_loop_breaker_count": 4,
+  "violations": [],
+  "invariants_pass": true,
+  "baseline_failures": []
+}

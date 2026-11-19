@@ -87,6 +87,21 @@ def test_transaction_and_differential_tools_emit_their_structural_evidence() -> 
     assert replay[0]["kind"] == "http_differential"
 
 
+def test_http_headers_with_zero_body_do_not_become_content_readback() -> None:
+    facts = _facts(
+        "curl_http_probe",
+        {
+            "response_preview": (
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 0"
+                "\r\n\r\n"
+            )
+        },
+        arguments={"url": "https://target.test/config/config.inc.php/path-info"},
+    )
+
+    assert not any(row["kind"] == "content_readback" for row in facts)
+
+
 def test_transaction_effect_probe_emits_browser_execution_at_the_observed_sink() -> None:
     transaction = _facts(
         "http_state_change_workflow",
