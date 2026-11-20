@@ -975,8 +975,6 @@ def _resource_finding_subject(
             score += 10
         if path and path in lowered:
             score += 3
-        if "/vulnerabilities/" in path and "directory listing" in lowered:
-            score -= 2
         scored.append((score, candidate))
     if scored:
         score, selected = max(scored, key=lambda row: (row[0], len(row[1])))

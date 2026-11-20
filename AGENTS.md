@@ -1,0 +1,78 @@
+# NetSec Agent V2 Working Invariants
+
+These rules are cross-session product constraints, not preferences that may be
+re-tuned by a local optimization. Read
+`docs/NetSec Agent V2起run前审计清单.md` and the latest section of
+`docs/NetSec Agent V2成熟度整改台账.md` before changing Host runtime,
+coverage, evidence, context or report behavior.
+
+## Decision precedence
+
+1. Product and safety invariants.
+2. Previously measured cross-run regressions and capability baselines.
+3. Current-run evidence and metrics.
+4. Local heuristics, prompts and convenience tuning.
+
+A current-run metric may not override a higher layer without explicit operator
+approval and a new cross-run benchmark.
+
+## Guard integrity
+
+- Never change a guard or acceptance expectation merely to make a new
+  implementation pass. The failing guard identifies the regression until
+  independent evidence proves that the business rule itself should change.
+- Guard changes require the reason, historical evidence, affected baseline and
+  live/replay acceptance criteria in the same change.
+- Do not delete an acceptance oracle, golden trace or capability regression test
+  to avoid a failure.
+
+## Context and cache
+
+- The provider context window is a ceiling, not a prompt target.
+- For a 900K context profile, the Host transcript watermark must not go below
+  316,800 tokens. A 1M profile must not go below 320,000, and compaction target
+  ratio must remain at or below 0.25.
+- Reduce prompt cost through the typed workboard, ProofPacket projection, fact
+  summaries and evidence pointers. Do not reduce it by repeatedly rewriting
+  historical transcript.
+- Preserve a stable system/scope prefix, append-only history between exceptional
+  compactions and one stable compaction root.
+
+## Agent ownership
+
+- The model owns target exploration, mechanism selection, tool choice and claim
+  scope.
+- The platform owns scope, evidence identity, artifact-read requirements,
+  proof completeness, coverage debt, terminal state, settlement, Judge
+  authority and report provenance.
+- An accepted finding/verdict must have one canonical evidence-bound finding.
+- A state-changing mechanism must not disappear because the model changed focus.
+- Artifact reads, rollback/cleanup and independent readback cannot be replaced by
+  prose or an HTTP 200 response.
+
+## Execution gates
+
+- Do not use a live full run as the integration debugger.
+- Before a live run, all affected guard, contract, golden replay and capability
+  oracle regression checks must pass.
+- A capability count/class/recall regression from the frozen baseline blocks a
+  release even when state-invariant replay is green.
+- At terminal state there must be no active task, lease or unresolved
+  claim-ready work; the report chain must complete through model narrative or an
+  explicit deterministic fallback.
+- A budget, provider-balance or contract failure is recorded honestly; it is not
+  reinterpreted as successful task completion.
+
+## Required reflection for each fix
+
+For every failed run, identify:
+
+1. The violated invariant.
+2. Whether the cause is domain design, implementation, model selection,
+   external provider failure or a bad prior fix.
+3. The common root mechanism, not only the observed URL/payload.
+4. A fail-first replay or contract test.
+5. Any capability, context, cache or state regression introduced by the fix.
+
+Fixes that only special-case the current target and do not close the root
+mechanism are incomplete.
