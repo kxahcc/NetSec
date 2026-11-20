@@ -77,8 +77,9 @@
 - [x] state-change 的 change/rollback/readback 必须有内容断言；HTTP 200 本身不再证明服务端发生了写入。
 - [x] native `submit_claims` schema 对 reason、claim、evidence refs 和 report fields 有输出边界，避免 provider 截断后变成非法 JSON。
 - [x] `record_state` 的 native schema 支持独立、有界的 `source_usage`；来源归因可以作为一等 typed state 落账，不再只能藏在 claim 中。
-- [ ] file-upload claim 前必须真实 `resource_read` 上传事务 artifact，并以最小“accepted write + independent readback + cleanup” claim 通过 Judge。
-- [ ] CSRF password-change 必须完成 baseline/change/readback/rollback 后再 claim。
+- [x] file-upload claim 前必须真实 `resource_read` 上传事务 artifact；Claim Compiler 会返回 `read_claim_evidence_artifact`，并拒绝无命令执行证据的 RCE 超范围 claim。
+- [x] CSRF password-change 由 state-changing semantic debt 和 closure-priority gate 持续前置，必须完成 baseline/change/readback/rollback 后再 claim。
+- [ ] 新 clean run 验证 artifact gate 被 Agent 实际执行，upload 和 CSRF 均形成 Judge-accepted finding。
 
 ## F. 上下文、缓存与成本
 
@@ -89,8 +90,10 @@
 - [x] 不通过压低 transcript 水位换取表面 prompt 缩小；compaction prefix rewrite 优先优化。R111 的 Host system/scope/tools SHA 全程各只有 1 个版本。
 - [x] 回放按 Host/Judge/Web 组件拆分 prompt/cache/completion/duration。
 - [x] Report Writer component JSON 接受首个完整对象；合法 JSON 后附额外文字不再丢弃整段。
-- [ ] Report Writer 必须在 provider 余额可用时完成 results/audit 正文，并关闭 deferred/blocked visibility task。
+- [x] Report Writer 在模型正文失败时生成完整 deterministic results/audit fallback，并标记 `narrative_source=deterministic_fallback`。
+- [ ] 新 clean run 验证 fallback report 持久化、Report Writer visibility task 关闭且报告与 ledger 一致。
 - [ ] 真实 run 验证 Host cache、Judge cache 和 prompt median。R111 为 Host 84.40%、Judge 27.02%、prompt median 50,357；Judge checkpoint 与 terminal guard 修复尚未进入真实 run。
+- [x] 900K profile transcript ceiling 调整为 95,040 tokens；1M profile 为 105,600，并保留 35% 稳定 root + recent tail。
 
 ## G. Skills、Knowledge、MCP 与能力选择
 

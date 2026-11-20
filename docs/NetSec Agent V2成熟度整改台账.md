@@ -1351,4 +1351,57 @@ R133 结论仍为 **FAIL / NO-GO**：扫描能力明显恢复，但没有达到�
 仍缺失，报告链因外部余额与首个解析缺陷未完成。禁止把一次 success Host terminal 或 14 条
 结果包装成最终 GO。
 
+## R133 后四层收敛实现（未起新 run）
+
+按“统一状态 → Proof Packet → Coverage/Context → Report/Replay”的顺序完成了第一轮架构收敛。
+
+### 1. Proof Packet 与 Claim Compiler
+
+- evidence opportunity 的 proof plan 现在附带 `claim_projections`，列出 exact evidence refs、
+  artifact URI、是否已读取、是否能提交 claim。
+- finding/observation claim 在进入 Judge 前必须通过 artifact-read gate；未读证据返回
+  `claim_evidence_artifact_not_read`，不再等 Judge 才降级。
+- file-upload 只有写入/读回证据时，提前拒绝 `RCE`、任意命令执行、`www-data`、任意文件读取等
+  超出证据范围的 claim。
+- R133 真实 upload opportunity 离线重算后为 `can_submit_claim=false /
+  read_claim_evidence_artifact`，证明该门会截住原始失败路径。
+
+### 2. Coverage Compiler
+
+- 从观测语义产生的 CSRF/upload 等 state-changing debt 现在进入 `mandatory_closure_surfaces`。
+- 最后 25% proof 窗口内，无关 target action 会被 `closure_priority_required` 阻断一次，要求
+  先推进 state-transaction proof 或提交带证据的终态 disposition。
+- artifact read、tool discovery 和 claim repair 被明确豁免，不会被当作“逃逸覆盖”。
+- 仍然保留模型定义未知机制的自由；平台只保证已识别的 state-changing debt 不会被饿死。
+
+### 3. Context 与 Memory 工作集
+
+- R133 transcript 后期膨胀到约 65 万字符，而 typed workboard 仅约 2.6 万字符。
+- 900K provider profile 的 transcript ceiling 从 316.8K 调整为 95,040 tokens；1M profile 为
+  105,600 tokens；无 context profile 时安全回退到 96K。
+- compaction 采用稳定 root + delta + recent tail，压缩目标比例从 25% 调到 35%，避免只保留
+  过短尾窗。
+- 当前 Proof Packet、artifact requirements、coverage frontier 和强制 closure surfaces 继续
+  由 durable workboard 提供，不依赖历史 transcript。
+
+### 4. Report 与 Regression Gates
+
+- Report component JSON 接受第一个完整对象，附带的额外文本不再丢弃整段。
+- 模型正文失败时使用 `_markdown_report` 生成完整确定性 results/audit fallback，并在事件中
+  显式写入 `results_narrative_source` / `audit_narrative_source=deterministic_fallback`。
+- 只有 deterministic fallback 也无法生成时才保持 deferred。
+- 新增 `scripts/acceptance_oracle_regression.py`：历史 hit capability 缺失、finding 数下降、
+  core/extended recall 下降、evidence binding 下降或重复上升都会失败。
+- R124→R133 oracle regression 已能稳定识别 file-upload、CSRF、20→14、core 和 extended
+  recall 回退。
+- R133 golden trace 已固化为测试，strict replay 要求 `violations=[]`、14 findings。
+
+本轮聚合回归：Host/context/proof `476 passed`，worker/report/replay/oracle `99 passed`，
+ledger/surface/coverage `101 passed`；合计 `676 passed`。Ruff、compileall 和
+`git diff --check` 通过。
+
+这完成了架构层的首轮收敛，但仍必须用一次新的 clean run 验证：artifact gate 是否被 Agent
+实际执行、CSRF 是否在 closure gate 前进入事务证明、transcript compaction 后 cache 是否保持、
+deterministic fallback report 是否成功持久化，以及 capability oracle 是否不再下降。
+
 当前结论仍为 **NO-GO**，但状态机不变量已经稳定。下一步必须把该提交按 exact package 同步到 Kali，完成 package verifier、受影响回归和单次 R121 clean run；R121 重点验收 proof tail 回合数、重复读、invalid arguments、setup exposure、3 个 disposition 和自然终态。

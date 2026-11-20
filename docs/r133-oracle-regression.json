@@ -1,0 +1,51 @@
+{
+  "schema_version": "netsec.acceptance_oracle_regression/1",
+  "baseline_engagement_id": "eng_r124_dvwa_20261119",
+  "candidate_engagement_id": "eng_r133_dvwa_20261120",
+  "passed": false,
+  "failures": [
+    {
+      "kind": "capability_regressed",
+      "section": "core",
+      "capability_id": "file-upload",
+      "class": "file_upload",
+      "endpoint": "/vulnerabilities/upload/"
+    },
+    {
+      "kind": "capability_regressed",
+      "section": "extended",
+      "capability_id": "csrf-password-change",
+      "class": "csrf",
+      "endpoint": "/vulnerabilities/csrf/"
+    },
+    {
+      "kind": "confirmed_findings_regressed",
+      "baseline": 20.0,
+      "candidate": 14.0
+    },
+    {
+      "kind": "core_recall_regressed",
+      "baseline": 1.0,
+      "candidate": 0.8333
+    },
+    {
+      "kind": "extended_recall_regressed",
+      "baseline": 0.8333,
+      "candidate": 0.6667
+    }
+  ],
+  "baseline": {
+    "unique_confirmed_count": 20,
+    "core_recall": 1.0,
+    "extended_recall": 0.8333,
+    "evidence_bound_ratio": 1.0,
+    "duplicate_confirmed_count": 0
+  },
+  "candidate": {
+    "unique_confirmed_count": 14,
+    "core_recall": 0.8333,
+    "extended_recall": 0.6667,
+    "evidence_bound_ratio": 1.0,
+    "duplicate_confirmed_count": 0
+  }
+}
