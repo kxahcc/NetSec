@@ -403,6 +403,25 @@ def test_short_route_is_kept_when_it_is_not_a_request_echo() -> None:
     }
 
 
+def test_repeated_route_name_is_kept_when_it_is_not_a_relative_base_echo() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "browser_verify",
+            "status": "success",
+            "request_arguments": {"url": "http://target.test/docs"},
+            "evidence_refs": ["ev-nested-api-route"],
+            "payload": {
+                "text_sample": '<a href="/api/v1/api">API v1 administration</a>',
+            },
+        },
+        target="http://target.test/",
+    )
+
+    assert {row["endpoint"] for row in found["discovered_endpoints"]} == {
+        "http://target.test/api/v1/api"
+    }
+
+
 def test_html_artifact_without_an_http_source_does_not_bind_forms_to_the_root() -> None:
     form_page = """
     <html><body>

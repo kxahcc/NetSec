@@ -2232,6 +2232,49 @@ def test_short_route_remains_a_real_surface_without_request_echo_provenance() ->
     )
 
 
+def test_relative_base_duplicate_is_not_debt_but_real_repeated_route_is_kept() -> None:
+    source = "http://target.test/vulnerabilities/brute"
+    malformed = f"{source}/vulnerabilities/captcha"
+    legitimate = "http://target.test/api/v1/api"
+    state = HostTargetLoopState(
+        engagement_id="eng-relative-base-echo",
+        host_run_id="run-relative-base-echo",
+        target="http://target.test/",
+        discovered_endpoints=[
+            {
+                "endpoint": malformed,
+                "method": "GET",
+                "source_ref": "ev-brute-page",
+                "tool_id": "web_login_form",
+            },
+            {
+                "endpoint": legitimate,
+                "method": "GET",
+                "source_ref": "ev-docs-page",
+                "tool_id": "browser_verify",
+            },
+        ],
+        evidence_index={
+            "ev-brute-page": {
+                "evidence_id": "ev-brute-page",
+                "target_binding": {"url": f"{source}/"},
+            },
+            "ev-docs-page": {
+                "evidence_id": "ev-docs-page",
+                "target_binding": {"url": "http://target.test/docs"},
+            },
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    endpoint_debts = {
+        debt.target for debt in ledger.coverage_debt if debt.kind == "endpoint_visit"
+    }
+
+    assert malformed not in endpoint_debts
+    assert legitimate in endpoint_debts
+
+
 def test_unresolved_proof_revisions_collapse_into_one_coverage_frontier() -> None:
     target = "http://target.test/export"
     state = HostTargetLoopState(

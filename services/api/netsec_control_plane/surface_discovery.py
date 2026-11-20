@@ -332,6 +332,25 @@ def _endpoint_contains_controlled_segment(
     )
 
 
+def _endpoint_duplicates_relative_base(
+    endpoint: str,
+    document_base: str,
+) -> bool:
+    """Reject a relative link resolved beneath a page path that it repeats."""
+
+    endpoint_path = unquote(urlparse(endpoint).path or "/").casefold().rstrip("/")
+    base_path = unquote(urlparse(document_base).path or "/").casefold().rstrip("/")
+    base_parts = [part for part in base_path.split("/") if part]
+    if not endpoint_path.startswith(f"{base_path}/") or not base_parts:
+        return False
+    suffix_parts = [
+        part
+        for part in endpoint_path[len(base_path) + 1 :].split("/")
+        if part
+    ]
+    return bool(suffix_parts and suffix_parts[0] == base_parts[0])
+
+
 def _is_request_echo(candidate: str, controlled: tuple[str, ...]) -> bool:
     candidate_key = candidate.casefold().rstrip("/")
     for value in controlled:
@@ -502,6 +521,7 @@ def discover_surface_observations(
                     document_base,
                     controlled_route_tokens,
                 )
+                or _endpoint_duplicates_relative_base(endpoint, document_base)
                 or _ends_session(endpoint)
                 or (not structured and _is_request_echo(text_value, controlled))
             ):

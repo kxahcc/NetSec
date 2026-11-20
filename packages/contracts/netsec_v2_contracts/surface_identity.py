@@ -73,7 +73,4 @@ def non_surface_endpoint_reason(endpoint: str) -> str:
     lowered = path.casefold()
     if lowered.startswith(_SYSTEM_RESOURCE_PREFIXES):
         return "system_resource_path"
-    segments = [segment for segment in lowered.split("/") if segment]
-    if len(segments) >= 3 and segments[0] in segments[2:]:
-        return "repeated_route_root_segment"
     return ""

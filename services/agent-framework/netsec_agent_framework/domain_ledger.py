@@ -136,6 +136,48 @@ def _discovered_endpoint_is_request_echo(
     return False
 
 
+def _discovered_endpoint_duplicates_source_base(
+    state: Any,
+    raw: Mapping[str, Any],
+) -> bool:
+    """Reject a legacy relative-link join that repeats the source page root."""
+
+    endpoint = _canonical_target(raw.get("endpoint"))
+    if not endpoint:
+        return False
+    endpoint_path = unquote(urlparse(endpoint).path or "/").casefold().rstrip("/")
+    wanted_refs = _evidence_aliases(
+        raw.get("source_ref") or raw.get("evidence_refs")
+    )
+    if not wanted_refs:
+        return False
+    evidence_index = getattr(state, "evidence_index", {}) or {}
+    if not isinstance(evidence_index, Mapping):
+        return False
+    for record in evidence_index.values():
+        if not isinstance(record, Mapping):
+            continue
+        if not _evidence_aliases(record.get("evidence_id")).intersection(wanted_refs):
+            continue
+        binding = record.get("target_binding")
+        binding = binding if isinstance(binding, Mapping) else {}
+        source_url = str(binding.get("url") or "").strip()
+        if not source_url:
+            continue
+        source_path = unquote(urlparse(source_url).path or "/").casefold().rstrip("/")
+        source_parts = [part for part in source_path.split("/") if part]
+        if not source_parts or not endpoint_path.startswith(f"{source_path}/"):
+            continue
+        suffix_parts = [
+            part
+            for part in endpoint_path[len(source_path) + 1 :].split("/")
+            if part
+        ]
+        if suffix_parts and suffix_parts[0] == source_parts[0]:
+            return True
+    return False
+
+
 class DomainLedgerModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1418,7 +1460,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     for raw in getattr(state, "discovered_endpoints", ()) or ():
         if not isinstance(raw, Mapping):
             continue
-        if _discovered_endpoint_is_request_echo(state, raw):
+        if _discovered_endpoint_is_request_echo(
+            state, raw
+        ) or _discovered_endpoint_duplicates_source_base(state, raw):
             continue
         add_surface(
             kind="endpoint",
@@ -2372,7 +2416,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     for raw in getattr(state, "discovered_endpoints", ()) or ():
         if not isinstance(raw, Mapping):
             continue
-        if _discovered_endpoint_is_request_echo(state, raw):
+        if _discovered_endpoint_is_request_echo(
+            state, raw
+        ) or _discovered_endpoint_duplicates_source_base(state, raw):
             continue
         endpoint = _coverage_target(raw.get("endpoint"))
         method = str(raw.get("method") or "GET").strip().upper()
