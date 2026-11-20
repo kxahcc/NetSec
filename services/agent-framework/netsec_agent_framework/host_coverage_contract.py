@@ -185,15 +185,12 @@ _ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
         "http_differential",
     ),
     "path_traversal": ("file_readback", "http_differential"),
-    # A session cookie can be weak because its identifier is predictable or
-    # because the target exposes it to script/cleartext transport. The latter
-    # is directly observable and must not be forced through a login/fixation
-    # transition that adds no evidence.
+    # Cookie flags alone describe storage policy; they do not prove a session
+    # weakness. A weak-session claim is ready only after script access, replay,
+    # fixation, or a separate predictability check establishes the effect.
     "weak_session": (
-        "insecure_session_cookie",
-        "session_cookie_reading",
-        "credential_accepted",
-        "authenticated_session",
+        "session_cookie_script_access",
+        "session_replay_success",
         "session_fixation_signal",
     ),
     # A directory index or exposed setup/diagnostic page is already content
@@ -642,6 +639,13 @@ def proof_lane_contract(
             )
         )
     )
+    if class_name == "weak_session":
+        # The authentication effect vocabulary is about login/session
+        # establishment, not session weakness. Keeping credential_accepted in
+        # this lane made a successful login look like proof of a weak cookie.
+        any_required = tuple(
+            dict.fromkeys((*class_any_required, *explicit_any))
+        )
     if explicit_all or explicit_any:
         contract_origin = "model_declared"
     elif effect_contract:

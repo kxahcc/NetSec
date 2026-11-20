@@ -237,7 +237,7 @@ def test_identity_and_session_lanes_name_their_effect_and_tools() -> None:
     assert "http_replay_workflow" in access["candidate_tools"]
     assert "accepted" in weak["evidence_shape"]
     assert "browser_verify" in weak["candidate_tools"]
-    assert "insecure_session_cookie" in weak["one_of_evidence_kinds"]
+    assert "session_cookie_script_access" in weak["one_of_evidence_kinds"]
 
 
 def test_direct_disclosure_evidence_is_not_forced_through_a_differential() -> None:
@@ -247,11 +247,13 @@ def test_direct_disclosure_evidence_is_not_forced_through_a_differential() -> No
     assert "setup-surface-exposure" in disclosure["one_of_evidence_kinds"]
 
 
-def test_disclosure_effect_accepts_direct_session_cookie_disclosure() -> None:
+def test_cookie_attribute_context_does_not_self_authorize_a_weak_session_claim() -> None:
     weak = proof_lane_contract("weak_session", effect_kind="disclosure")
 
-    assert "insecure_session_cookie" in weak["one_of_evidence_kinds"]
-    assert "session_cookie_reading" in weak["one_of_evidence_kinds"]
+    assert "insecure_session_cookie" not in weak["one_of_evidence_kinds"]
+    assert "session_cookie_reading" not in weak["one_of_evidence_kinds"]
+    assert "session_cookie_script_access" in weak["one_of_evidence_kinds"]
+    assert "session_replay_success" in weak["one_of_evidence_kinds"]
 
 
 def test_command_injection_lane_names_registered_differential_tools() -> None:

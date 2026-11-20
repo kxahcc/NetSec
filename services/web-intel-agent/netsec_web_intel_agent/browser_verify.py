@@ -91,6 +91,77 @@ def _cookie_security_readings(cookies: list[dict]) -> list[dict]:
     return readings[:32]
 
 
+def _session_cookie_script_access(
+    evaluations: list[dict],
+    readings: list[dict],
+    *,
+    document_cookie_value: str = "",
+) -> dict:
+    """Return whether page JavaScript actually read a session cookie.
+
+    Cookie flags alone prove how the browser stores a token.  A JavaScript
+    readback is the target-bound observation that supports script-access impact.
+    The returned row deliberately omits cookie values and only names the matched
+    session-like cookies.
+    """
+
+    session_names = {
+        str(row.get("name") or "")
+        for row in readings
+        if bool(row.get("session_like")) and str(row.get("name") or "")
+    }
+    if not session_names:
+        return {"observed": False, "cookie_names": []}
+    matched: set[str] = set()
+    evidence_kinds: set[str] = set()
+
+    def _cookie_header_contains(value: str, name: str) -> bool:
+        return bool(
+            re.search(
+                rf"(?:^|;\s*){re.escape(name)}=",
+                value,
+            )
+        )
+
+    direct_value = str(document_cookie_value or "")
+    direct_matches = {
+        name
+        for name in session_names
+        if _cookie_header_contains(direct_value, name)
+    }
+    if direct_matches:
+        matched.update(direct_matches)
+        evidence_kinds.add("automatic_document_cookie")
+    for row in evaluations:
+        if not isinstance(row, dict):
+            continue
+        script = str(row.get("script") or "")
+        if "document.cookie" not in script.casefold() or row.get("error"):
+            continue
+        result = str(row.get("result") or "")
+        if str(row.get("kind") or "") == "evaluate" and any(
+            _cookie_header_contains(result, name) for name in session_names
+        ):
+            matched.update(
+                name
+                for name in session_names
+                if _cookie_header_contains(result, name)
+            )
+            evidence_kinds.add("evaluate")
+        if (
+            str(row.get("kind") or "") == "expect"
+            and bool(row.get("satisfied"))
+            and any(name in script for name in session_names)
+        ):
+            matched.update(name for name in session_names if name in script)
+            evidence_kinds.add("expect")
+    return {
+        "observed": bool(matched),
+        "cookie_names": sorted(matched),
+        "observation_kinds": sorted(evidence_kinds),
+    }
+
+
 def _client_side_execution_observed(
     dialogs: list[dict],
     page_errors: list[dict],
@@ -122,6 +193,8 @@ def _browser_execution_observed(
     execution_assertions: list[dict],
     dialogs: list[dict],
     page_errors: list[dict],
+    *,
+    session_cookie_names: set[str] | frozenset[str] = frozenset(),
 ) -> bool:
     """Combine target-state assertions with page-emitted browser signals."""
 
@@ -130,6 +203,10 @@ def _browser_execution_observed(
         for row in execution_assertions
         if isinstance(row, dict)
         and _assertion_has_payload_marker(str(row.get("script") or ""))
+        and not _assertion_is_only_session_cookie_read(
+            str(row.get("script") or ""),
+            session_cookie_names,
+        )
     ]
     return bool(payload_bound_assertions) or _client_side_execution_observed(
         dialogs, page_errors
@@ -150,6 +227,24 @@ def _assertion_has_payload_marker(expression: str) -> bool:
         if any(character.isalnum() for character in literal):
             return True
     return False
+
+
+def _assertion_is_only_session_cookie_read(
+    expression: str,
+    session_cookie_names: set[str] | frozenset[str],
+) -> bool:
+    """Whether an assertion only proves that a known session cookie is readable."""
+
+    if "document.cookie" not in str(expression or "").casefold():
+        return False
+    literals = [
+        match.group(2)
+        for match in re.finditer(r"(['\"])(.{5,}?)\1", str(expression or ""))
+    ]
+    return bool(literals) and all(
+        any(name == literal or name in literal for name in session_cookie_names)
+        for literal in literals
+    )
 
 
 def _normalize_browser_script(script: object) -> dict:
@@ -448,10 +543,24 @@ def _run(
                 forms = []
             if not isinstance(forms, list):
                 forms = []
+            cookies = context.cookies()
+            session_readings = _cookie_security_readings(cookies)
+            try:
+                document_cookie_value = str(page.evaluate("document.cookie") or "")
+            except Exception:
+                document_cookie_value = ""
+            session_script_access = _session_cookie_script_access(
+                evaluations,
+                session_readings,
+                document_cookie_value=document_cookie_value,
+            )
             execution_observed = _browser_execution_observed(
                 execution_assertions,
                 dialogs,
                 page_errors,
+                session_cookie_names=set(
+                    session_script_access.get("cookie_names") or ()
+                ),
             )
             result.update(
                 {
@@ -462,7 +571,6 @@ def _run(
                     "forms": forms[:32],
                 }
             )
-            cookies = context.cookies()
             jar = ""
             if cookie_jar_save:
                 jar = _write_cookie_jar(cookie_jar_save, cookies)
@@ -483,7 +591,16 @@ def _run(
                         for item in cookies
                     ],
                     "cookie_jar": jar,
-                    "session_readings": _cookie_security_readings(cookies),
+                    "session_readings": session_readings,
+                    "session_cookie_script_access": bool(
+                        session_script_access.get("observed")
+                    ),
+                    "session_cookie_script_names": list(
+                        session_script_access.get("cookie_names") or ()
+                    ),
+                    "session_cookie_script_observation_kinds": list(
+                        session_script_access.get("observation_kinds") or ()
+                    ),
                     "evaluations": evaluations[:20],
                     "execution_assertions": execution_assertions[:20],
                     "dialogs": dialogs[:20],

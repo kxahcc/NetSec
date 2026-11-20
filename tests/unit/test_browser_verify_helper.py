@@ -10,6 +10,7 @@ from netsec_web_intel_agent.browser_verify import (  # noqa: E402
     _browser_execution_observed,
     _client_side_execution_observed,
     _cookie_security_readings,
+    _session_cookie_script_access,
     _cookie_jar_payload,
     _load_cookie_jar,
     _normalize_browser_script,
@@ -46,6 +47,25 @@ def test_satisfied_target_state_assertion_is_execution_evidence() -> None:
         [],
         [],
     ) is False
+    assert _browser_execution_observed(
+        [{"script": "document.cookie.includes('PHPSESSID')"}],
+        [],
+        [],
+        session_cookie_names={"PHPSESSID"},
+    ) is False
+    assert _browser_execution_observed(
+        [
+            {
+                "script": (
+                    "document.cookie.includes('PHPSESSID') && "
+                    "document.title === 'XSSMARK'"
+                )
+            }
+        ],
+        [],
+        [],
+        session_cookie_names={"PHPSESSID"},
+    ) is True
 
 
 def test_browser_assertion_requires_a_concrete_marker() -> None:
@@ -170,3 +190,76 @@ def test_session_readings_expose_entropy_and_cookie_flags_without_verdict() -> N
     assert session["same_site"] == "Lax"
     assert readings[1]["session_like"] is False
     assert "value" not in session
+
+
+def test_session_cookie_script_access_requires_a_target_session_readback() -> None:
+    readings = _cookie_security_readings(
+        [
+            {
+                "name": "PHPSESSID",
+                "value": "aB9xY2kLm4NpQ7rS",
+                "domain": "portal.example.test",
+                "path": "/",
+                "secure": False,
+                "httpOnly": False,
+                "sameSite": "Lax",
+            },
+            {
+                "name": "theme",
+                "value": "dark",
+                "domain": "portal.example.test",
+                "path": "/",
+            },
+        ]
+    )
+
+    direct = _session_cookie_script_access(
+        [
+            {
+                "kind": "evaluate",
+                "script": "document.cookie",
+                "result": "PHPSESSID=aB9xY2kLm4NpQ7rS; theme=dark",
+            }
+        ],
+        readings,
+    )
+    assertion = _session_cookie_script_access(
+        [
+            {
+                "kind": "expect",
+                "script": "document.cookie.includes('PHPSESSID')",
+                "result": "True",
+                "satisfied": True,
+            }
+        ],
+        readings,
+    )
+    automatic = _session_cookie_script_access(
+        [],
+        readings,
+        document_cookie_value="PHPSESSID=aB9xY2kLm4NpQ7rS; theme=dark",
+    )
+    unrelated = _session_cookie_script_access(
+        [
+            {
+                "kind": "evaluate",
+                "script": "document.cookie",
+                "result": "theme=dark",
+            }
+        ],
+        readings,
+    )
+
+    assert direct == {
+        "observed": True,
+        "cookie_names": ["PHPSESSID"],
+        "observation_kinds": ["evaluate"],
+    }
+    assert assertion["observed"] is True
+    assert assertion["cookie_names"] == ["PHPSESSID"]
+    assert automatic == {
+        "observed": True,
+        "cookie_names": ["PHPSESSID"],
+        "observation_kinds": ["automatic_document_cookie"],
+    }
+    assert unrelated["observed"] is False

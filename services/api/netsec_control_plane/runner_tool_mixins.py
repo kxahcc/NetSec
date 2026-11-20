@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, urlparse
 from agent.core.common import safe_int
 from agent.core.path_contracts import invalid_cookie_jar_paths
 from netsec_agent_framework.tool_gateway import ExternalMCPToolGateway
@@ -2161,6 +2161,15 @@ class _WebTrafficToolMixin:
                 or request.get("assert_not_contains")
             )
 
+        def _contains_credential_write(request: Mapping[str, Any]) -> bool:
+            serialized = json.dumps(request, ensure_ascii=False, default=str).casefold()
+            return bool(
+                re.search(
+                    r"password[_-]?(?:new|conf|confirm)|new[_-]?password|confirm[_-]?password",
+                    serialized,
+                )
+            )
+
         def _phase_transport_identity(request: Mapping[str, Any]) -> str:
             transport = {
                 key: value
@@ -2192,6 +2201,19 @@ class _WebTrafficToolMixin:
                 stdout={"error": "credential_baseline_assertion_required"},
                 stderr="credential_baseline_assertion_required",
                 command=("web-traffic", "state-change-workflow", "baseline-assertion-required"),
+                request_arguments=arguments,
+            )
+        if credential_mutation and _contains_credential_write(baseline):
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary=(
+                    "credential baseline must observe the pre-change state without "
+                    "submitting credential write fields; use a read-only state oracle."
+                ),
+                stdout={"error": "credential_baseline_must_be_read_only"},
+                stderr="credential_baseline_must_be_read_only",
+                command=("web-traffic", "state-change-workflow", "baseline-mutates"),
                 request_arguments=arguments,
             )
 
@@ -2452,11 +2474,19 @@ class _WebTrafficToolMixin:
             "readback": "the final baseline readback failed; inspect credentials, cookies and cleanup result",
             "completed": "",
         }.get(stage, "inspect the exact workflow receipt before retrying")
+        if credential_mutation and stage == "post_change_readback":
+            repair_hint = (
+                "the compensating rollback restored the baseline, but the changed state "
+                "was not observed; verify the change was accepted and use the post-change "
+                "credential/state in post_change_readback before repeating the exact baseline "
+                "read request after rollback"
+            )
         payload = {
             "type": "http_state_change_workflow",
             "stage": stage,
             "failure_class": "" if ok else stage,
             "next_repair": repair_hint,
+            "credential_mutation": credential_mutation,
             "baseline": baseline_snapshot,
             "change": change_snapshot,
             "post_change_readback": post_change_snapshot,
@@ -2580,8 +2610,133 @@ class _WebTrafficToolMixin:
             )
         body_type = str(arguments.get("body_type") or "none").strip().lower()
         kind, separator, key = insertion_point.partition(":")
+        if not separator or not key or kind not in {
+            "query",
+            "form",
+            "body",
+            "json",
+            "header",
+            "path",
+        }:
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "insertion_point 必须写成受支持字段，例如 form:password、query:id、json:name 或 header:X；单独标记不是字段。",
+                    "insertion_point must name a real field such as form:password, query:id, json:name or header:X; a marker alone is not a field.",
+                ),
+                stdout={"error": "insertion_point_format_invalid", "provided": insertion_point},
+                stderr="insertion_point_format_invalid",
+                command=("web-traffic", "intruder", insertion_point),
+                request_arguments=arguments,
+            )
         if separator and kind == "body" and key and body_type in {"form", "json"}:
             insertion_point = f"{body_type}:{key}"
+            kind = body_type
+        inline_url = str(arguments.get("url") or arguments.get("target") or "")
+        inline_body = str(arguments.get("body") or "")
+        if inline_body and body_type == "none":
+            body_type = (
+                "json"
+                if inline_body.lstrip().startswith(("{", "["))
+                else "form"
+                if "=" in inline_body
+                else "none"
+            )
+        query_fields = set(parse_qs(urlparse(inline_url).query))
+        body_fields: set[str] = set()
+        if inline_body and body_type == "form":
+            body_fields = {
+                name
+                for name, _value in parse_qsl(
+                    inline_body,
+                    keep_blank_values=True,
+                )
+            }
+        elif inline_body and body_type == "json":
+            try:
+                parsed_body = json.loads(inline_body)
+            except (TypeError, ValueError):
+                parsed_body = {}
+            if isinstance(parsed_body, Mapping):
+                body_fields = {str(name) for name in parsed_body}
+        header_fields = {
+            str(name)
+            for name in (
+                arguments.get("headers")
+                if isinstance(arguments.get("headers"), Mapping)
+                else {}
+            )
+        }
+        fields_known = False
+        field_names: set[str] = set()
+        available_prefix = kind
+        if kind == "query":
+            fields_known = bool(inline_url)
+            field_names = query_fields
+        elif kind in {"form", "json", "body"}:
+            fields_known = bool(inline_body)
+            field_names = body_fields
+            available_prefix = body_type if body_type in {"form", "json"} else kind
+        elif kind == "header":
+            fields_known = bool(header_fields)
+            field_names = header_fields
+            available_prefix = "header"
+        if fields_known and key.casefold() not in {
+            name.casefold() for name in field_names
+        }:
+            available = sorted(field_names)
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    f"insertion_point 字段 {key!r} 不在请求中；可用字段：{', '.join(available) or '无'}。",
+                    f"insertion_point field {key!r} is absent from the request; available fields: {', '.join(available) or 'none'}.",
+                ),
+                stdout={
+                    "error": "insertion_point_not_in_request",
+                    "provided": insertion_point,
+                    "available_insertion_points": [
+                        f"{available_prefix}:{name}" for name in available
+                    ],
+                },
+                stderr="insertion_point_not_in_request",
+                command=("web-traffic", "intruder", insertion_point),
+                request_arguments=arguments,
+            )
+        normalized_fields = {name.casefold() for name in field_names}
+        credential_form = (
+            kind in {"form", "query"}
+            and {"username", "user", "login"} & normalized_fields
+            and {"password", "pass", "passwd"} & normalized_fields
+        )
+        if credential_form and len(payloads) < 5:
+            password_field = next(
+                name
+                for name in ("password", "pass", "passwd")
+                if name in normalized_fields
+            )
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    f"登录凭证重复验证至少需要 5 个 payload，并使用真实字段 form:{password_field}。",
+                    f"Credential repetition requires at least 5 payloads and the real field form:{password_field}.",
+                ),
+                stdout={
+                    "error": "credential_repetition_requires_five_payloads",
+                    "available_insertion_points": [
+                        f"{kind}:{name}" for name in sorted(field_names)
+                    ],
+                    "minimum_payloads": 5,
+                },
+                stderr="credential_repetition_requires_five_payloads",
+                command=("web-traffic", "intruder", insertion_point),
+                request_arguments=arguments,
+            )
         template_id = self._ensure_web_traffic_template(arguments)
         if not template_id:
             return self._synthetic_result(

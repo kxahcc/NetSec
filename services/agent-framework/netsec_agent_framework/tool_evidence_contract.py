@@ -237,6 +237,32 @@ def normalize_tool_typed_evidence_facts(
             "browser_execution",
             "Browser execution assertion was satisfied at the observed client-side sink.",
         )
+    if tool_id == "browser_verify" and _bool_flag(
+        payload,
+        "session_cookie_script_access",
+    ):
+        script_names = [
+            _bounded(name, 120)
+            for name in payload.get("session_cookie_script_names") or ()
+            if _bounded(name, 120)
+        ]
+        add(
+            "session_cookie_script_access",
+            "Page JavaScript read the target session cookie"
+            + (f" {', '.join(script_names[:8])}" if script_names else ""),
+            resource_kind="session",
+            resource_id=",".join(script_names[:8]),
+        )
+    if tool_id == "http_replay_workflow" and _bool_flag(
+        payload,
+        "session_replay_success",
+    ):
+        add(
+            "session_replay_success",
+            "An independent HTTP client replayed the target session and received authenticated content.",
+            resource_kind="session",
+            resource_id=_bounded(payload.get("session_id"), 240),
+        )
     if tool_id == "web_login_form":
         outcome = str(payload.get("outcome") or "").strip().lower()
         session_id = _bounded(payload.get("session_id"), 240)

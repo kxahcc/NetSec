@@ -147,11 +147,23 @@ def _required_sequence(
     path = urlparse(str(row.get("target") or row.get("endpoint") or "")).path.casefold()
     if claim_class == "csrf":
         return [
-            {"step": "baseline_readback", "evidence": "baseline state is independently read"},
+            {
+                "step": "baseline_readback",
+                "evidence": "read the pre-change state with a non-mutating control request",
+            },
             {"step": "tokenless_change", "evidence": "mutation request omits the anti-CSRF token"},
-            {"step": "post_change_readback", "evidence": "changed state is read back"},
-            {"step": "rollback", "evidence": "same transport restores the baseline"},
-            {"step": "post_rollback_readback", "evidence": "baseline identity is read back again"},
+            {
+                "step": "post_change_readback",
+                "evidence": "use the changed value or state to read back the effect, not the pre-change oracle",
+            },
+            {
+                "step": "rollback",
+                "evidence": "restore the same state object and value that baseline observed",
+            },
+            {
+                "step": "post_rollback_readback",
+                "evidence": "repeat the exact baseline read request; only its expected assertion may differ",
+            },
         ]
     if claim_class == "path_traversal":
         return [
@@ -162,10 +174,28 @@ def _required_sequence(
         ]
     if claim_class == "brute_force":
         return [
-            {"step": "credential_control", "evidence": "one successful credential establishes the oracle"},
-            {"step": "bounded_invalid_attempts", "evidence": "a small repeated failure sequence is recorded"},
-            {"step": "throttle_or_lockout_check", "evidence": "rate-limit, delay, lockout or absence is measured"},
-            {"step": "bounded_success_check", "evidence": "validity remains distinguishable without account damage"},
+            {
+                "step": "credential_control",
+                "evidence": "one independently accepted credential establishes the success oracle",
+            },
+            {
+                "step": "bounded_invalid_attempts",
+                "evidence": "use an observed form/query field and at least four repeatable invalid credentials",
+            },
+            {
+                "step": "throttle_or_lockout_check",
+                "evidence": "measure rate limiting, delay, lockout, or their absence across the bounded sequence",
+            },
+            {
+                "step": "bounded_success_check",
+                "evidence": "success and failure remain distinguishable and the account is left usable",
+            },
+        ]
+    if claim_class == "weak_session":
+        return [
+            {"step": "cookie_scope_readback", "evidence": "the session cookie is observed at the target origin with its exact flags"},
+            {"step": "script_or_replay_effect", "evidence": "either page JavaScript reads the cookie or an independent client reproduces the session"},
+            {"step": "impact_boundary", "evidence": "the claim states only the demonstrated readability or replay effect"},
         ]
     if claim_class == "info_disclosure" and re.search(r"index of|listing|source|config", str(row).casefold()):
         return [

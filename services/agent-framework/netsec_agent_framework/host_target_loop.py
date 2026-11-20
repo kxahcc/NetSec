@@ -122,6 +122,8 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
         "http_differential",
         "dom_source_sink",
         "insecure_session_cookie",
+        "session_cookie_script_access",
+        "session_replay_success",
     }
 )
 _MAX_READ_RECEIPTS = 128
@@ -5493,6 +5495,30 @@ def _record_typed_evidence_facts(
                             f"{parsed_target.scheme.casefold()}://"
                             f"{parsed_target.netloc.casefold()}"
                         )
+        if bool(payload.get("session_cookie_script_access")):
+            script_names = [
+                str(name)
+                for name in payload.get("session_cookie_script_names") or ()
+                if str(name).strip()
+            ]
+            kinds.append(
+                (
+                    "session_cookie_script_access",
+                    "Page JavaScript read the target session cookie"
+                    + (
+                        " " + ", ".join(script_names[:8])
+                        if script_names
+                        else ""
+                    ),
+                )
+            )
+        if bool(payload.get("session_replay_success")):
+            kinds.append(
+                (
+                    "session_replay_success",
+                    "An independent client replayed the target session and received authenticated content",
+                )
+            )
         for kind, text in kinds:
             fact_target = fact_targets.get(kind, target)
             if kind in {
@@ -5770,6 +5796,8 @@ _EVIDENCE_OPPORTUNITY_HINTS = {
     "sql_error_signal": "sqli",
     "file_readback": "path_traversal",
     "insecure_session_cookie": "weak_session",
+    "session_cookie_script_access": "weak_session",
+    "session_replay_success": "weak_session",
     "upload_acceptance": "file_upload",
     "upload_readback": "file_upload",
     "setup-surface-exposure": "info_disclosure",
@@ -5792,6 +5820,8 @@ _EVIDENCE_OPPORTUNITY_KIND_PRIORITY = {
     "http_differential": 1,
     "insecure_session_cookie": 1,
     "session_cookie_reading": 2,
+    "session_cookie_script_access": 1,
+    "session_replay_success": 1,
     "state_change_readback": 2,
     # A publicly reachable setup/install surface is a concrete exposure, not
     # generic page metadata. Rank it with other immediately actionable evidence
@@ -6213,6 +6243,8 @@ _EFFECT_METHOD_AGNOSTIC_KINDS = frozenset(
         "browser_execution",
         "insecure_session_cookie",
         "session_cookie_reading",
+        "session_cookie_script_access",
+        "session_replay_success",
         "upload_readback",
         "upload_cleanup_verified",
     }
@@ -13002,20 +13034,35 @@ def _recover_missing_native_tool_call(
     state: HostTargetLoopState,
     turn: Mapping[str, Any],
 ) -> tuple[HostTargetLoopState, str]:
-    """Keep a provider no-call response inside bounded Agent recovery."""
+    """Keep an invalid provider tool intent inside bounded Agent recovery.
+
+    Proof work gets a small native-call recovery window. Settlement is a
+    different failure domain: target tools are already frozen, so a tool intent
+    must be corrected immediately and must not consume the generic model-contract
+    or claim-repair allowances.
+    """
 
     update = state.model_copy(deep=True)
     update.turn_index += 1
+    settlement_recovery = bool(update.budget.get("settlement_mode"))
     miss_count = (
         _non_negative_int(update.budget.get("native_tool_call_miss_count")) + 1
     )
     update.budget["native_tool_call_miss_count"] = miss_count
-    update.budget["decision_loop_breaker_count"] = (
-        _non_negative_int(update.budget.get("decision_loop_breaker_count")) + 1
-    )
-    update.budget["model_contract_failures"] = (
-        _non_negative_int(update.budget.get("model_contract_failures")) + 1
-    )
+    if settlement_recovery:
+        update.budget["settlement_control_recovery_count"] = (
+            _non_negative_int(
+                update.budget.get("settlement_control_recovery_count")
+            )
+            + 1
+        )
+    else:
+        update.budget["decision_loop_breaker_count"] = (
+            _non_negative_int(update.budget.get("decision_loop_breaker_count")) + 1
+        )
+        update.budget["model_contract_failures"] = (
+            _non_negative_int(update.budget.get("model_contract_failures")) + 1
+        )
     update.pending_tool_calls = []
     update.loop_condition = ""
     prompt_metrics = turn.get("_host_target_prompt_metrics")
@@ -13024,22 +13071,41 @@ def _recover_missing_native_tool_call(
     model_usage = turn.get("_host_target_model_usage") or turn.get("usage")
     if isinstance(model_usage, Mapping):
         update.model_usage = _merge_model_usage(update.model_usage, model_usage)
-    critical_recovery = _critical_state_recovery_pending(update, turn)
+    critical_recovery = (
+        False
+        if settlement_recovery
+        else _critical_state_recovery_pending(update, turn)
+    )
     miss_limit = (
-        _CRITICAL_NATIVE_TOOL_CALL_MISS_LIMIT
-        if critical_recovery
-        else _NATIVE_TOOL_CALL_MISS_LIMIT
+        1
+        if settlement_recovery
+        else (
+            _CRITICAL_NATIVE_TOOL_CALL_MISS_LIMIT
+            if critical_recovery
+            else _NATIVE_TOOL_CALL_MISS_LIMIT
+        )
     )
     update.memory.append(
         {
-            "kind": "native_tool_call_missing",
+            "kind": (
+                "settlement_control_recovery"
+                if settlement_recovery
+                else "native_tool_call_missing"
+            ),
             "attempt": miss_count,
             "turn_index": update.turn_index,
             "decision_reason": _bounded_text(str(turn.get("reason") or ""), limit=240),
             "critical_state_recovery": critical_recovery,
         }
     )
-    if miss_count < miss_limit and not bool(update.budget.get("settlement_mode")):
+    if settlement_recovery and miss_count <= miss_limit:
+        instruction = (
+            "Target tools are frozen in settlement. Do not return execute_tools "
+            "or request_gate. Submit claims that are already supported by cited "
+            "evidence, use record_state only for already-observed applicability "
+            "or surface dispositions, or finish with truthful partial debt."
+        )
+    elif miss_count < miss_limit:
         instruction = (
             "The decision was execute_tools but contained no native tool call. "
             + (
@@ -13375,6 +13441,8 @@ def validate_agent_decision_turn(
             and not _settlement_record_state_is_disposition_only(state, turn)
         )
     ):
+        if decision in {"execute_tools", "request_gate"}:
+            return _recover_missing_native_tool_call(state, turn)
         raise ValueError(f"settlement_decision_not_allowed:{decision}")
 
     update = state.model_copy(deep=True)

@@ -79,6 +79,37 @@ def test_disclosure_accepts_one_direct_observation_shape() -> None:
     assert plan["satisfied_evidence_kinds"] == ["directory-listing"]
 
 
+def test_weak_session_requires_a_script_replay_or_fixation_effect() -> None:
+    observations_only = build_proof_plan(
+        claim_class="weak_session",
+        observed_evidence_kinds=(
+            "insecure_session_cookie",
+            "session_cookie_reading",
+        ),
+    )
+    script_readback = build_proof_plan(
+        claim_class="weak_session",
+        observed_evidence_kinds=(
+            "insecure_session_cookie",
+            "session_cookie_reading",
+            "session_cookie_script_access",
+        ),
+    )
+    login_only = build_proof_plan(
+        claim_class="weak_session",
+        observed_evidence_kinds=("credential_accepted", "authenticated_session"),
+    )
+
+    assert observations_only["claim_ready"] is False
+    assert observations_only["one_of_evidence_kinds"] == [
+        "session_cookie_script_access",
+        "session_replay_success",
+        "session_fixation_signal",
+    ]
+    assert script_readback["claim_ready"] is True
+    assert login_only["claim_ready"] is False
+
+
 def test_unknown_mechanism_can_declare_its_own_contract() -> None:
     plan = build_proof_plan(
         claim_class="novel_workflow_confusion",
@@ -213,6 +244,15 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
             "fact_kinds": [],
         }
     )
+    weak = enrich_opportunity_with_proof_plan(
+        {
+            "target": "http://target.test/",
+            "method": "GET",
+            "parameter": "",
+            "suggested_claim_classes": ["weak_session"],
+            "fact_kinds": ["insecure_session_cookie"],
+        }
+    )
 
     assert [row["step"] for row in csrf["proof_plans"][0]["required_sequence"]] == [
         "baseline_readback",
@@ -226,4 +266,9 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
         "traversal_selector",
         "file_readback",
         "cleanup_if_written",
+    ]
+    assert [row["step"] for row in weak["proof_plans"][0]["required_sequence"]] == [
+        "cookie_scope_readback",
+        "script_or_replay_effect",
+        "impact_boundary",
     ]

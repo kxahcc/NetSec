@@ -3093,6 +3093,8 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
                 },
                 "payload": {
                     "execution_observed": True,
+                    "session_cookie_script_access": True,
+                    "session_cookie_script_names": ["PHPSESSID"],
                     "session_readings": [
                         {
                             "name": "PHPSESSID",
@@ -3144,6 +3146,9 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
     facts = {row["kind"]: row for row in state.evidence_facts}
     assert facts["browser_execution"]["target"] == "http://target.test/search"
     assert facts["session_cookie_reading"]["summary"]
+    assert facts["session_cookie_script_access"]["summary"] == (
+        "Page JavaScript read the target session cookie PHPSESSID"
+    )
     assert facts["upload_acceptance"]["target"] == "http://target.test/upload"
     assert facts["upload_readback"]["target"] == (
         "http://target.test/uploads/marker.txt"
@@ -3162,6 +3167,37 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
         row["policy"].startswith("triage only")
         for row in state.evidence_opportunities
     )
+
+
+def test_session_cookie_script_readback_does_not_become_browser_execution() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "summary": "browser command completed",
+        "request_arguments": {"url": "http://target.test/account"},
+        "payload": {
+            "execution_observed": False,
+            "session_cookie_script_access": True,
+            "session_cookie_script_names": ["PHPSESSID"],
+            "session_readings": [
+                {
+                    "name": "PHPSESSID",
+                    "value_length": 32,
+                    "entropy_bits": 48.5,
+                    "session_like": True,
+                    "http_only": False,
+                }
+            ],
+        },
+        "evidence_refs": ["ev-session-script"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+
+    kinds = {row["kind"] for row in state.evidence_facts}
+    assert "session_cookie_script_access" in kinds
+    assert "browser_execution" not in kinds
 
 
 def test_transaction_effect_probe_becomes_staged_browser_execution_fact() -> None:
@@ -3364,7 +3400,11 @@ def test_resource_level_opportunities_do_not_crowd_sibling_evidence() -> None:
                 "target": root,
                 "method": "GET",
                 "parameter": parameter,
-                "fact_kinds": ["insecure_session_cookie", "session_cookie_reading"],
+                    "fact_kinds": [
+                        "insecure_session_cookie",
+                        "session_cookie_reading",
+                        "session_cookie_script_access",
+                    ],
                 "evidence_refs": [f"ev-weak-{index}"],
                 "suggested_claim_classes": ["weak_session"],
                 "turn_index": 10 + index,
@@ -5596,8 +5636,9 @@ def test_missing_native_tool_calls_enter_settlement_instead_of_failing() -> None
         "truthful_partial_finish",
         "deferred_low_value_coverage",
     }
-    assert fourth.budget["decision_loop_breaker_count"] == 4
-    assert fourth.memory[-1]["kind"] == "native_tool_call_missing"
+    assert fourth.budget["decision_loop_breaker_count"] == 3
+    assert fourth.budget["settlement_control_recovery_count"] == 1
+    assert fourth.memory[-1]["kind"] == "settlement_control_recovery"
 
 
 def test_valid_native_tool_call_resets_no_call_recovery_counter() -> None:
@@ -5645,7 +5686,8 @@ def test_runner_closes_truthfully_after_persistent_missing_native_calls() -> Non
     assert result.state.budget["settlement_auto_triggered_reason"] == (
         "native_tool_call_contract_missing"
     )
-    assert result.state.budget["decision_loop_breaker_count"] == 4
+    assert result.state.budget["decision_loop_breaker_count"] == 3
+    assert result.state.budget["settlement_control_recovery_count"] == 1
 
 
 def test_host_claim_batches_allow_eight_claims() -> None:
@@ -7313,7 +7355,11 @@ def test_opportunity_facts_satisfy_evidence_contracts_after_fact_compaction() ->
                 "target": weak_target,
                 "method": "GET",
                 "parameter": "",
-                "fact_kinds": ["insecure_session_cookie", "session_cookie_reading"],
+                    "fact_kinds": [
+                        "insecure_session_cookie",
+                        "session_cookie_reading",
+                        "session_cookie_script_access",
+                    ],
                 "evidence_refs": ["ev-weak"],
                 "suggested_claim_classes": ["weak_session"],
             },
@@ -8590,7 +8636,7 @@ def test_settlement_accepts_coverage_disposition_mislabeled_as_execute_tools() -
     assert updated.surface_review_records[-1]["disposition"] == "tested"
 
 
-def test_settlement_after_proof_budget_refuses_more_tools() -> None:
+def test_settlement_native_tool_intent_is_immediately_corrected() -> None:
     state = _state(
         turn_index=36,
         budget={
@@ -8601,20 +8647,25 @@ def test_settlement_after_proof_budget_refuses_more_tools() -> None:
         },
     )
 
-    with pytest.raises(ValueError, match="settlement_decision_not_allowed:execute_tools"):
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "execute_tools",
-                "tool_calls": [
-                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
-                ],
-            },
-        )
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+            ],
+        },
+    )
 
-    correction = _contract_repair_correction("settlement_proof_budget_exhausted")
-    assert "Stop opening new probes" in correction
-    assert "Submit claims" in correction
+    assert condition == ""
+    assert updated.pending_tool_calls == []
+    assert updated.budget["settlement_control_recovery_count"] == 1
+    assert updated.budget.get("model_contract_failures") is None
+    assert updated.budget.get("decision_loop_breaker_count") is None
+    assert updated.memory[-1]["kind"] == "settlement_control_recovery"
+    recovery = json.loads(str(updated.transcript[-1]["content"]))
+    assert recovery["kind"] == "native_tool_call_recovery"
+    assert "Target tools are frozen in settlement" in recovery["instruction"]
 
 
 def test_budget_handoff_reserves_a_final_settlement_tail() -> None:
@@ -9209,16 +9260,20 @@ def test_proof_handoff_stays_closed_even_if_resume_inflated_max_turns() -> None:
         },
     )
 
-    with pytest.raises(ValueError, match="settlement_decision_not_allowed:execute_tools"):
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "execute_tools",
-                "tool_calls": [
-                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
-                ],
-            },
-        )
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "tool_calls": [
+                {"tool_id": "curl_http_probe", "arguments": {"url": "http://target.test/"}}
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert updated.pending_tool_calls == []
+    assert updated.budget["settlement_mode"] is True
+    assert updated.budget["settlement_control_recovery_count"] == 1
 
 
 def test_settlement_allows_read_only_coverage_disposition() -> None:
@@ -12095,6 +12150,13 @@ def test_exact_evidence_opportunity_fills_omitted_claim_evidence_refs() -> None:
                 "summary": "The browser read the target-issued session cookie.",
                 "evidence_refs": ["ev-weak"],
             },
+                {
+                    "fact_id": "fact-script-access",
+                    "kind": "session_cookie_script_access",
+                    "target": target,
+                    "summary": "Page JavaScript read PHPSESSID from document.cookie.",
+                    "evidence_refs": ["ev-weak"],
+                },
         ],
         evidence_opportunities=[
             {
@@ -12105,6 +12167,7 @@ def test_exact_evidence_opportunity_fills_omitted_claim_evidence_refs() -> None:
                 "fact_kinds": [
                     "insecure_session_cookie",
                     "session_cookie_reading",
+                        "session_cookie_script_access",
                 ],
                 "evidence_refs": ["ev-weak"],
                 "suggested_claim_classes": ["weak_session"],

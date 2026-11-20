@@ -876,6 +876,47 @@ def test_credential_baseline_and_restore_readback_use_the_same_request(tmp_path)
     assert payload["error"] == "credential_baseline_readback_mismatch"
 
 
+def test_credential_baseline_cannot_itself_submit_a_password_change(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-credential-baseline-mutates",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+    baseline_url = (
+        "http://target.test/change?password_new=original"
+        "&password_conf=original&Change=Change"
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "baseline": {"url": baseline_url, "assert_contains": "Password Changed"},
+            "change": {
+                "url": (
+                    "http://target.test/change?password_new=temporary"
+                    "&password_conf=temporary&Change=Change"
+                ),
+                "assert_contains": "Password Changed",
+            },
+            "rollback": {
+                "url": baseline_url,
+                "assert_contains": "Password Changed",
+            },
+            "readback": {"url": baseline_url, "assert_contains": "Password Changed"},
+        }
+    )
+
+    assert result.output.status == "invalid_arguments"
+    payload = json.loads(result.output.stdout)
+    assert payload["error"] == "credential_baseline_must_be_read_only"
+
+
 def test_state_change_workflow_accepts_target_and_url_template_aliases(tmp_path) -> None:
     config_path = _write_minimal_config(tmp_path)
     client = _FakeWorkflowClient()
@@ -1582,3 +1623,98 @@ def test_g42_poc_sandbox_run_rejects_missing_script(tmp_path, monkeypatch) -> No
     )
     assert output.status in {"failed", "invalid_arguments"}
     assert "script" in output.summary
+
+
+def test_http_intruder_rejects_marker_only_and_weak_credential_repetition(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-intruder-contract",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    base = {
+        "url": "http://target.test/login.php",
+        "method": "POST",
+        "body": "username=admin&password=password",
+        "body_type": "form",
+        "boolean_diff": True,
+    }
+
+    marker = runtime._call_http_intruder(
+        {**base, "insertion_point": "PASSMARK", "payloads": ["wrong"]}
+    )
+    marker_payload = json.loads(marker.output.stdout)
+    assert marker.output.status == "invalid_arguments"
+    assert marker_payload["error"] == "insertion_point_format_invalid"
+
+    short = runtime._call_http_intruder(
+        {**base, "insertion_point": "form:password", "payloads": ["a", "b"]}
+    )
+    short_payload = json.loads(short.output.stdout)
+    assert short.output.status == "invalid_arguments"
+    assert short_payload["error"] == "credential_repetition_requires_five_payloads"
+    assert "form:password" in short_payload["available_insertion_points"]
+
+    absent = runtime._call_http_intruder(
+        {
+            **base,
+            "insertion_point": "form:not_present",
+            "payloads": ["a", "b", "c", "d", "e"],
+        }
+    )
+    absent_payload = json.loads(absent.output.stdout)
+    assert absent.output.status == "invalid_arguments"
+    assert absent_payload["error"] == "insertion_point_not_in_request"
+
+    query_short = runtime._call_http_intruder(
+        {
+            "url": "http://target.test/login?username=admin&password=password",
+            "method": "GET",
+            "insertion_point": "query:password",
+            "payloads": ["a", "b"],
+            "boolean_diff": True,
+        }
+    )
+    query_short_payload = json.loads(query_short.output.stdout)
+    assert query_short.output.status == "invalid_arguments"
+    assert (
+        query_short_payload["error"]
+        == "credential_repetition_requires_five_payloads"
+    )
+    assert "query:password" in query_short_payload["available_insertion_points"]
+
+    json_absent = runtime._call_http_intruder(
+        {
+            "url": "http://target.test/api/login",
+            "method": "POST",
+            "body": '{"username":"admin","password":"password"}',
+            "body_type": "json",
+            "insertion_point": "json:missing",
+            "payloads": ["a", "b", "c", "d", "e"],
+            "boolean_diff": True,
+        }
+    )
+    json_absent_payload = json.loads(json_absent.output.stdout)
+    assert json_absent.output.status == "invalid_arguments"
+    assert json_absent_payload["error"] == "insertion_point_not_in_request"
+    assert "json:password" in json_absent_payload["available_insertion_points"]
+
+    header_absent = runtime._call_http_intruder(
+        {
+            "url": "http://target.test/api",
+            "method": "GET",
+            "headers": {"X-Trace": "baseline"},
+            "insertion_point": "header:X-Missing",
+            "payloads": ["a", "b"],
+            "boolean_diff": True,
+        }
+    )
+    header_absent_payload = json.loads(header_absent.output.stdout)
+    assert header_absent.output.status == "invalid_arguments"
+    assert header_absent_payload["error"] == "insertion_point_not_in_request"

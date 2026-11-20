@@ -50,6 +50,22 @@ def test_browser_and_login_payloads_become_typed_effect_facts() -> None:
     assert all(row["resource_kind"] == "session" for row in login)
 
 
+def test_browser_script_cookie_readback_becomes_session_effect_fact() -> None:
+    browser = _facts(
+        "browser_verify",
+        {
+            "session_cookie_script_access": True,
+            "session_cookie_script_names": ["PHPSESSID"],
+        },
+    )
+
+    assert {row["kind"] for row in browser} == {
+        "session_cookie_script_access"
+    }
+    assert browser[0]["resource_kind"] == "session"
+    assert "PHPSESSID" in browser[0]["summary"]
+
+
 def test_transaction_and_differential_tools_emit_their_structural_evidence() -> None:
     transaction = _facts(
         "http_state_change_workflow",
