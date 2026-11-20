@@ -290,6 +290,123 @@ def test_empty_model_output_is_deferred_not_completed(monkeypatch) -> None:
     assert "agent_runtime.report_writer_completed" not in emitted
 
 
+def test_model_failure_uses_complete_deterministic_report_fallback(
+    monkeypatch,
+) -> None:
+    emitted: list[dict] = []
+    report = SimpleNamespace(
+        engagement_id="eng-report-fallback",
+        mission_id="",
+        conversation_id="",
+        document_id="reportdoc-fallback",
+        source_sha256="fallback-source",
+        report_id="reportdoc-fallback:r1",
+        markdown="",
+    )
+    monkeypatch.setattr(app_module, "_load_report_language", lambda: "zh-CN")
+    monkeypatch.setattr(
+        app_module,
+        "_benchmark_proof_submission",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_report_writer_dossier",
+        lambda *_args, **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        app_module,
+        "current_engagement_report",
+        lambda *_args, **_kwargs: report,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_report_writer_full_markdown",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("balance")),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_deterministic_report_markdown",
+        lambda _report: "# Fact report\n\n## 执行摘要\n\n完整确定性正文",
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_report_with_full_markdown",
+        lambda item, markdown: SimpleNamespace(
+            **{**vars(item), "markdown": markdown}
+        ),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_create_persisted_report_draft",
+        lambda item, **_kwargs: SimpleNamespace(
+            report_id=f"{item.document_id}:r1",
+            document_id=item.document_id,
+        ),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_supersede_legacy_template_revisions",
+        lambda **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_complete_report_writer_visibility_tasks",
+        lambda *_args, **_kwargs: 0,
+    )
+    monkeypatch.setattr(
+        app_module,
+        "current_mission_projection",
+        lambda *_args, **_kwargs: SimpleNamespace(missions=()),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "emit_control_plane_event",
+        lambda *_args, event_type, **kwargs: emitted.append(
+            {"event_type": str(event_type), **kwargs}
+        ),
+    )
+    monkeypatch.setattr(app_module, "build_provider", lambda _config: SimpleNamespace())
+
+    runtime = SimpleNamespace(
+        active_store=_Store(),
+        active_model_config_store=SimpleNamespace(
+            get_role_status=lambda _role: SimpleNamespace(
+                configured=True,
+                provider="test",
+                base_url="",
+                api_path="/chat/completions",
+                model="test-model",
+                auth_env="",
+                backend="litellm",
+            ),
+            secret_environment=lambda: {},
+        ),
+        active_channel_journal_store=SimpleNamespace(),
+        active_settings=SimpleNamespace(),
+        report_writer_single_flight_guard=SimpleNamespace(),
+    )
+
+    result = app_module._run_report_writer(
+        "eng-report-fallback",
+        runtime=runtime,
+        include_missions=False,
+    )
+
+    assert result["status"] == "completed"
+    completed = next(
+        row
+        for row in emitted
+        if row["event_type"] == "agent_runtime.report_writer_completed"
+    )
+    assert completed["payload"]["results_narrative_source"] == (
+        "deterministic_fallback"
+    )
+    assert completed["payload"]["audit_narrative_source"] == (
+        "deterministic_fallback"
+    )
+
+
 def test_results_cannot_be_called_complete_when_audit_is_missing(
     monkeypatch,
 ) -> None:

@@ -168,6 +168,86 @@ def test_opportunity_readiness_uses_only_the_refs_that_satisfy_the_plan() -> Non
     assert opportunity["claim_ready_evidence_refs"] == ["ev-browser"]
 
 
+def test_claim_projection_blocks_unread_upload_artifact() -> None:
+    opportunity = enrich_opportunity_with_proof_plan(
+        {
+            "opportunity_id": "evidence-opportunity-upload",
+            "target": "http://target.test/upload",
+            "method": "POST",
+            "parameter": "uploaded",
+            "suggested_claim_classes": ["file_upload"],
+            "fact_kinds": [
+                "upload_acceptance",
+                "upload_readback",
+                "state_change_readback",
+            ],
+            "evidence_refs": ["ev-upload"],
+            "evidence_ref_fact_kinds": {
+                "ev-upload": [
+                    "upload_acceptance",
+                    "upload_readback",
+                    "state_change_readback",
+                ]
+            },
+        },
+        evidence_index={
+            "ev-upload": {
+                "evidence_id": "ev-upload",
+                "artifact_uri": "artifacts/run/upload.json",
+                "agent_read": False,
+            }
+        },
+    )
+
+    plan = opportunity["proof_plans"][0]
+    projection = plan["claim_projection"]
+    assert opportunity["claim_ready"] is False
+    assert projection["can_submit_claim"] is False
+    assert projection["unread_evidence_refs"] == ["ev-upload"]
+    assert projection["next_action"] == "read_claim_evidence_artifact"
+    assert plan["next_action"] == "read_claim_evidence_artifact"
+    assert "read_claim_evidence_artifact" in plan["missing_evidence"]
+
+
+def test_claim_projection_allows_upload_after_artifact_read() -> None:
+    opportunity = enrich_opportunity_with_proof_plan(
+        {
+            "opportunity_id": "evidence-opportunity-upload-read",
+            "target": "http://target.test/upload",
+            "method": "POST",
+            "parameter": "uploaded",
+            "suggested_claim_classes": ["file_upload"],
+            "fact_kinds": [
+                "upload_acceptance",
+                "upload_readback",
+                "state_change_readback",
+            ],
+            "evidence_refs": ["ev-upload"],
+            "evidence_ref_fact_kinds": {
+                "ev-upload": [
+                    "upload_acceptance",
+                    "upload_readback",
+                    "state_change_readback",
+                ]
+            },
+        },
+        evidence_index={
+            "ev-upload": {
+                "evidence_id": "ev-upload",
+                "artifact_uri": "artifacts/run/upload.json",
+                "agent_read": True,
+            }
+        },
+    )
+
+    plan = opportunity["proof_plans"][0]
+    assert opportunity["claim_ready"] is True
+    assert plan["claim_projection"]["can_submit_claim"] is True
+    assert plan["claim_projection"]["next_action"] == (
+        "submit_evidence_backed_claim"
+    )
+
+
 def test_differential_readiness_keeps_control_and_payload_refs_atomic() -> None:
     opportunity = enrich_opportunity_with_proof_plan(
         {

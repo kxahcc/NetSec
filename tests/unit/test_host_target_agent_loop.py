@@ -52,6 +52,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_coverage_closure_checkpoint,
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
+    _enforce_closure_priority,
     _coverage_candidate_key,
     _surface_focus_from_turn,
     _input_unit_key,
@@ -387,6 +388,93 @@ def test_stored_xss_accepts_one_atomic_transaction_effect_probe() -> None:
     )
 
     assert missing == ""
+
+
+def test_upload_claim_is_blocked_before_judge_until_artifact_is_read() -> None:
+    target = "http://target.test/vulnerabilities/upload"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "upload_acceptance",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-upload"],
+            },
+            {
+                "kind": "upload_readback",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-upload"],
+            },
+        ],
+        evidence_index={
+            "ev-upload": {
+                "evidence_id": "ev-upload",
+                "artifact_uri": "artifacts/run/upload.json",
+                "agent_read": False,
+            }
+        },
+    )
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="file_upload",
+        claim_kind="finding",
+        target=target,
+        evidence_refs=["ev-upload"],
+        contract={
+            "method": "POST",
+            "parameter": "uploaded",
+            "claim_kind": "finding",
+        },
+    )
+
+    assert missing.startswith("claim_evidence_artifact_not_read:")
+
+
+def test_upload_claim_cannot_assert_command_execution_from_readback_alone() -> None:
+    target = "http://target.test/vulnerabilities/upload"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "upload_acceptance",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-upload"],
+            },
+            {
+                "kind": "upload_readback",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-upload"],
+            },
+        ],
+        evidence_index={
+            "ev-upload": {
+                "evidence_id": "ev-upload",
+                "artifact_uri": "artifacts/run/upload.json",
+                "agent_read": True,
+            }
+        },
+    )
+
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="file_upload",
+        claim_kind="finding",
+        claim_text="The uploaded PHP provides arbitrary command execution as www-data.",
+        target=target,
+        evidence_refs=["ev-upload"],
+        contract={
+            "method": "POST",
+            "parameter": "uploaded",
+            "claim_kind": "finding",
+        },
+    )
+
+    assert missing == "file_upload_claim_exceeds_evidence:command_execution"
 
 
 def test_get_only_execution_cannot_claim_a_post_only_stored_xss_surface() -> None:
@@ -1347,9 +1435,9 @@ def test_eighty_turn_contract_simulation_keeps_prompt_bounded_and_terminates() -
 
 
 def test_host_transcript_compaction_keeps_cache_rebuild_runway() -> None:
-    # R107 compacted twice at a 316.8K watermark. A small window or a high
-    # post-compaction ratio would re-bill the cached suffix far more often.
-    assert _HOST_TRANSCRIPT_COMPACT_TO_RATIO <= 0.25
+    # Keep enough recent executable context after a rewrite while the smaller
+    # transcript ceiling prevents the 650K-character history growth found in R133.
+    assert _HOST_TRANSCRIPT_COMPACT_TO_RATIO <= 0.35
 
 
 def test_target_unreachable_has_a_hard_settlement_model_call_cap() -> None:
@@ -2441,6 +2529,64 @@ def test_target_review_closes_after_successful_static_discovery() -> None:
     assert not review["deferred_debt_counts"]
     assert review["resolved_by"] == "coverage_frontier_complete"
     assert "No blocking coverage" in review["reason"]
+
+
+def test_closure_window_blocks_unrelated_work_while_csrf_proof_is_open() -> None:
+    csrf_target = "http://target.test/vulnerabilities/csrf"
+    state = _state(
+        turn_index=16,
+        budget={"max_turns": 20},
+        input_points=[
+            {
+                "endpoint": csrf_target,
+                "method": "GET",
+                "location": "query",
+                "name": "password_new",
+            },
+            {
+                "endpoint": csrf_target,
+                "method": "GET",
+                "location": "query",
+                "name": "password_conf",
+            },
+        ],
+    )
+    frontier = exploration_frontier(state)
+    assert frontier["closure_window"] is True
+    assert any(
+        row["endpoint"] == csrf_target
+        for row in frontier["mandatory_closure_surfaces"]
+    )
+
+    blocked = _state(**state.model_dump())
+    allowed = _enforce_closure_priority(
+        blocked,
+        {
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/unrelated"},
+                }
+            ]
+        },
+    )
+    assert allowed is False
+    assert blocked.budget["closure_priority_miss_count"] == 1
+
+    addressed = _state(**state.model_dump())
+    allowed = _enforce_closure_priority(
+        addressed,
+        {
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": csrf_target},
+                }
+            ]
+        },
+    )
+    assert allowed is True
+    assert addressed.budget["closure_priority_completed_count"] == 1
 
 
 def test_rephrased_hypothesis_reuses_an_accepted_semantic_obligation() -> None:

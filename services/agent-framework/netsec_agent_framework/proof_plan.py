@@ -24,6 +24,7 @@ from .host_domain_contract import effect_kind_for_claim
 
 
 PROOF_PLAN_SCHEMA_VERSION = "netsec.host_proof_plan/1"
+CLAIM_PROJECTION_SCHEMA_VERSION = "netsec.host_claim_projection/1"
 
 
 def _strings(value: Any) -> tuple[str, ...]:
@@ -372,6 +373,79 @@ def _claim_ready_evidence_refs(
     return sorted(dict.fromkeys(chosen))
 
 
+def _evidence_records_by_reference(
+    evidence_index: Mapping[str, Any],
+) -> dict[str, Mapping[str, Any]]:
+    records: dict[str, Mapping[str, Any]] = {}
+    for evidence_id, raw in evidence_index.items():
+        if not isinstance(raw, Mapping):
+            continue
+        record_id = str(raw.get("evidence_id") or evidence_id or "").strip()
+        if not record_id:
+            continue
+        records[record_id] = raw
+        if ":" in record_id:
+            suffix = record_id.rsplit(":", 1)[-1]
+            if len(suffix) >= 8:
+                records.setdefault(suffix, raw)
+    return records
+
+
+def _claim_projection(
+    *,
+    row: Mapping[str, Any],
+    plan: Mapping[str, Any],
+    ready_refs: Iterable[Any],
+    evidence_index: Mapping[str, Any],
+) -> dict[str, Any]:
+    refs = list(dict.fromkeys(str(item) for item in ready_refs if str(item)))
+    records = _evidence_records_by_reference(evidence_index)
+    artifact_requirements: list[dict[str, Any]] = []
+    unread: list[str] = []
+    missing: list[str] = []
+    for reference in refs:
+        record = records.get(reference)
+        if record is None:
+            missing.append(reference)
+            continue
+        evidence_id = str(record.get("evidence_id") or reference).strip()
+        artifact_uri = str(record.get("artifact_uri") or "").strip()
+        read = bool(record.get("agent_read"))
+        artifact_requirements.append(
+            {
+                "evidence_ref": evidence_id,
+                "artifact_uri": artifact_uri,
+                "agent_read": read,
+            }
+        )
+        if not read:
+            unread.append(evidence_id)
+    can_submit = bool(refs) and not unread and not missing
+    return {
+        "schema_version": CLAIM_PROJECTION_SCHEMA_VERSION,
+        "plan_id": str(plan.get("plan_id") or ""),
+        "claim_class": str(plan.get("claim_class") or ""),
+        "effect_kind": str(plan.get("effect_kind") or ""),
+        "target": str(row.get("target") or row.get("endpoint") or ""),
+        "method": str(row.get("method") or "GET").strip().upper(),
+        "parameter": str(row.get("parameter") or row.get("name") or ""),
+        "evidence_refs": refs,
+        "artifact_requirements": artifact_requirements,
+        "unread_evidence_refs": unread,
+        "missing_evidence_refs": missing,
+        "can_submit_claim": can_submit,
+        "next_action": (
+            "submit_evidence_backed_claim"
+            if can_submit
+            else "read_claim_evidence_artifact"
+            if unread
+            else "resolve_claim_evidence_identity"
+            if missing
+            else "complete_evidence_atom_group"
+        ),
+    }
+
+
 def build_proof_plan(
     *,
     claim_class: Any,
@@ -510,6 +584,7 @@ def enrich_opportunity_with_proof_plan(
     row: Mapping[str, Any],
     *,
     evidence_facts: Iterable[Mapping[str, Any]] = (),
+    evidence_index: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Attach plans for all model-visible class suggestions on an opportunity."""
 
@@ -558,6 +633,37 @@ def enrich_opportunity_with_proof_plan(
             )
             plan["claim_ready_evidence_refs"] = ready_refs
             plan["claim_ready"] = bool(ready_refs)
+            if ready_refs and evidence_index:
+                projection = _claim_projection(
+                    row=enriched,
+                    plan=plan,
+                    ready_refs=ready_refs,
+                    evidence_index=evidence_index,
+                )
+                plan["claim_projection"] = projection
+                if not projection["can_submit_claim"]:
+                    plan["claim_ready"] = False
+                    plan["claim_ready_evidence_refs"] = []
+                    plan["missing_evidence"] = list(
+                        dict.fromkeys(
+                            (
+                                *_strings(plan.get("missing_evidence")),
+                                *(
+                                    [
+                                        "read_claim_evidence_artifact"
+                                        for _ in projection["unread_evidence_refs"]
+                                    ]
+                                ),
+                                *(
+                                    [
+                                        "claim_evidence_record_missing"
+                                        for _ in projection["missing_evidence_refs"]
+                                    ]
+                                ),
+                            )
+                        )
+                    )
+                    plan["next_action"] = projection["next_action"]
             if not ready_refs:
                 available = {
                     _kind_key(group.get("kind"))
@@ -639,6 +745,11 @@ def enrich_opportunity_with_proof_plan(
             for reference in _strings(plan.get("claim_ready_evidence_refs"))
         )
     )
+    enriched["claim_projections"] = [
+        dict(plan["claim_projection"])
+        for plan in plans
+        if isinstance(plan.get("claim_projection"), Mapping)
+    ]
     if plans and not ready_classes:
         enriched["next_action"] = "continue_proof"
     elif ready_classes:

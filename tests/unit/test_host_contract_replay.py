@@ -461,3 +461,15 @@ def test_resource_retargeted_finding_is_matched_by_verdict_identity() -> None:
     kinds = {row["kind"] for row in result["violations"]}
 
     assert "accepted_verdict_without_finding" not in kinds
+
+
+def test_r133_golden_trace_replays_without_invariant_violations() -> None:
+    trace_path = ROOT / "docs" / "r133-host-contract-trace.json.gz"
+    with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
+        trace = json.load(handle)
+
+    result = replay.audit_events(trace)
+
+    assert result["invariants_pass"] is True
+    assert result["violations"] == []
+    assert result["findings"] == 14

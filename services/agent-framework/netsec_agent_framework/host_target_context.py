@@ -2877,6 +2877,9 @@ def _compact_evidence_opportunity(
         )[:8],
         "next_action": _bounded_text_value(row.get("next_action"), 80),
         "proof_plans": _compact_proof_plans(row.get("proof_plans")),
+        "claim_projections": _compact_claim_projections(
+            row.get("claim_projections")
+        ),
         "evidence_urls": evidence_urls,
     }
 
@@ -2907,6 +2910,9 @@ def _compact_claim_ready_opportunity(
         "claim_ready_classes": _string_values(
             row.get("claim_ready_classes")
         )[:4],
+        "claim_projections": _compact_claim_projections(
+            row.get("claim_projections")
+        ),
         "proof_contracts": [
             {
                 "claim_class": _bounded_text_value(plan.get("claim_class"), 80),
@@ -2951,6 +2957,45 @@ def _compact_proof_plans(value: Any) -> list[dict[str, Any]]:
                     raw.get("capability_card")
                 ),
                 "claim_ready": bool(raw.get("claim_ready")),
+                "next_action": _bounded_text_value(raw.get("next_action"), 80),
+            }
+        )
+    return rows
+
+
+def _compact_claim_projections(value: Any) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for raw in list(value or ())[:3]:
+        if not isinstance(raw, Mapping):
+            continue
+        requirements = []
+        for requirement in list(raw.get("artifact_requirements") or ())[:4]:
+            if not isinstance(requirement, Mapping):
+                continue
+            requirements.append(
+                {
+                    "evidence_ref": _bounded_text_value(
+                        requirement.get("evidence_ref"), 120
+                    ),
+                    "artifact_uri": _bounded_text_value(
+                        requirement.get("artifact_uri"), 240
+                    ),
+                    "agent_read": bool(requirement.get("agent_read")),
+                }
+            )
+        rows.append(
+            {
+                "claim_class": _bounded_text_value(raw.get("claim_class"), 80),
+                "effect_kind": _bounded_text_value(raw.get("effect_kind"), 80),
+                "evidence_refs": _string_values(raw.get("evidence_refs"))[:4],
+                "artifact_requirements": requirements,
+                "unread_evidence_refs": _string_values(
+                    raw.get("unread_evidence_refs")
+                )[:4],
+                "missing_evidence_refs": _string_values(
+                    raw.get("missing_evidence_refs")
+                )[:4],
+                "can_submit_claim": bool(raw.get("can_submit_claim")),
                 "next_action": _bounded_text_value(raw.get("next_action"), 80),
             }
         )

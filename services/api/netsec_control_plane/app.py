@@ -313,6 +313,7 @@ from .reporting import (
     build_engagement_report,
     build_report_writer_context,
     _latest_host_obligation_rows,
+    _markdown_report,
     create_report_draft,
     evidence_number_map_for,
     report_lifecycle_revision,
@@ -2081,6 +2082,23 @@ def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) 
             "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
         }
     )
+
+
+def _deterministic_report_markdown(
+    report: EngagementReportResponse,
+) -> str:
+    """Render a complete fact-only fallback from the structured report."""
+
+    try:
+        markdown = _markdown_report(report)
+    except Exception as exc:  # noqa: BLE001 - fallback must never hide the primary failure
+        print(
+            f"[report-writer] deterministic fallback render failed: "
+            f"{type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return ""
+    return _sanitize_report_internal_identifiers(str(markdown or "").strip())
 
 def _json_dumps_readable(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=1, default=str)
@@ -13042,6 +13060,8 @@ def _run_report_writer(
         else ""
     )
     writer_usage_sink = _hook_sink(runtime.active_store, engagement_id, actor_id)
+    results_narrative_source = "reused" if reused_results is not None else "model"
+    audit_narrative_source = "reused" if reused_audit is not None else "model"
     if reused_results is not None:
         results_note = (
             "Report Writer Agent reused the current results report "
@@ -13062,7 +13082,16 @@ def _run_report_writer(
             results_note = "Report Writer Agent generated full results report (LLM)."
         except Exception as exc:  # noqa: BLE001
             print(f"[report-writer] results LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
-            results_note = "Report Writer deterministic fallback (results LLM generation failed); fact-only structured report."
+            results_markdown = _deterministic_report_markdown(results_report)
+            if results_markdown.strip():
+                results_narrative_source = "deterministic_fallback"
+                results_note = (
+                    "Report Writer deterministic fallback (results LLM generation failed); "
+                    "complete fact-only structured report."
+                )
+            else:
+                results_narrative_source = "missing"
+                results_note = "Report Writer results body missing."
     if reused_audit is not None:
         audit_note = (
             "Report Writer Agent reused the current audit report "
@@ -13083,7 +13112,16 @@ def _run_report_writer(
             audit_note = "Report Writer Agent generated full audit report (LLM)."
         except Exception as exc:  # noqa: BLE001
             print(f"[report-writer] audit LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
-            audit_note = "Report Writer deterministic fallback (audit LLM generation failed); fact-only structured report."
+            audit_markdown = _deterministic_report_markdown(audit_report)
+            if audit_markdown.strip():
+                audit_narrative_source = "deterministic_fallback"
+                audit_note = (
+                    "Report Writer deterministic fallback (audit LLM generation failed); "
+                    "complete fact-only structured report."
+                )
+            else:
+                audit_narrative_source = "missing"
+                audit_note = "Report Writer audit body missing."
     # A kind whose model call produced nothing persists **nothing**.  A report body is the
     # model's: the platform has no body to fall back to, and the old
     # deterministic fallback persisted a platform-assembled file, which made a template the
@@ -13291,6 +13329,8 @@ def _run_report_writer(
         "results_report_id": results_draft.report_id if results_draft is not None else "",
         "audit_report_id": audit_draft.report_id if audit_draft is not None else "",
         "mission_report_ids": mission_report_ids,
+        "results_narrative_source": results_narrative_source,
+        "audit_narrative_source": audit_narrative_source,
         "language": response_language,
         "content_watermark": content_watermark
         or _report_draft_watermark(engagement_id, runtime=runtime),

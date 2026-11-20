@@ -1974,7 +1974,7 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     if budget <= 0:
         # Role profiles publish a concrete context budget in production. This is
         # only a safe fallback for old checkpoints.
-        return 320_000
+        return 96_000
     # Reserve headroom for the system/scope prefix, resident tool schemas, the
     # dynamic state tail, output tokens and provider safety margin. Then cap the
     # append-only transcript independently: the typed workboard already carries
@@ -1985,14 +1985,14 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         max(8_000, budget // 3),
     )
     provider_limit = max(8_000, budget - reserve)
-    # R117 showed that 96K caused three rewrites. R118's measured 320K ceiling
-    # produced 90.5% cache reuse with zero compactions. R119 lowered the ceiling
-    # to 126.7K, introduced two rewrites and regressed cache reuse to 80.8%.
-    # Keep the cache-safe 40% runway; the typed workboard, not repeated history
-    # rewriting, is responsible for keeping the dynamic prompt compact.
+    # R133 showed the opposite failure of an over-large ceiling: the transcript
+    # reached roughly 650K characters while the durable workboard stayed near
+    # 26K. The provider window is a ceiling, not a target. Use a compact working
+    # set and keep one stable compaction root plus a recent tail; executable
+    # ProofPackets and the durable ledger remain outside this history window.
     working_set_limit = min(
-        320_000,
-        max(48_000, int(provider_limit * 0.40)),
+        160_000,
+        max(48_000, int(provider_limit * 0.12)),
     )
     return max(8_000, min(provider_limit, working_set_limit))
 

@@ -291,7 +291,7 @@ _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 480
-_HOST_TRANSCRIPT_COMPACT_TO_RATIO = 0.25
+_HOST_TRANSCRIPT_COMPACT_TO_RATIO = 0.35
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
 _COVERAGE_CANDIDATE_KIND_PRIORITY = {
@@ -6370,6 +6370,7 @@ def open_evidence_opportunities(
             enrich_opportunity_with_proof_plan(
                 row,
                 evidence_facts=state.evidence_facts,
+                evidence_index=state.evidence_index,
             )
         )
     rows.sort(key=_evidence_opportunity_priority)
@@ -6530,10 +6531,30 @@ def _xss_required_write_method(
     return ""
 
 
+def _claim_preflight_text(claim: Mapping[str, Any]) -> str:
+    report_fields = claim.get("report_fields")
+    report_fields = report_fields if isinstance(report_fields, Mapping) else {}
+    return "\n".join(
+        str(value or "")
+        for value in (
+            claim.get("claim"),
+            claim.get("statement"),
+            claim.get("reason"),
+            report_fields.get("title"),
+            report_fields.get("description"),
+            report_fields.get("impact"),
+            report_fields.get("poc"),
+            report_fields.get("repro"),
+        )
+    )
+
+
 def _missing_claim_lane_evidence(
     state: HostTargetLoopState,
     *,
     claim_class: str,
+    claim_kind: str = "finding",
+    claim_text: str = "",
     effect_kind: str = "",
     target: str,
     evidence_refs: Iterable[Any],
@@ -6568,6 +6589,42 @@ def _missing_claim_lane_evidence(
     wanted_ref_aliases: set[str] = set()
     for reference in wanted_refs:
         wanted_ref_aliases.update(_evidence_reference_aliases(reference))
+    normalized_claim_kind = _canonical_claim_kind(claim_kind)
+    if (
+        goal == "prove"
+        and normalized_claim_kind in {"finding", "observation"}
+        and wanted_refs
+        and state.evidence_index
+    ):
+        missing_records: list[str] = []
+        unread_records: list[str] = []
+        for reference in sorted(wanted_refs):
+            aliases = _evidence_reference_aliases(reference)
+            record = next(
+                (
+                    candidate
+                    for evidence_id, candidate in state.evidence_index.items()
+                    if aliases.intersection(
+                        _evidence_reference_aliases(evidence_id)
+                    )
+                ),
+                None,
+            )
+            if not isinstance(record, Mapping):
+                missing_records.append(reference)
+                continue
+            if not bool(record.get("agent_read")):
+                unread_records.append(
+                    str(record.get("evidence_id") or reference)
+                )
+        if missing_records:
+            return "claim_evidence_record_missing:" + ",".join(
+                missing_records[:3]
+            )
+        if unread_records:
+            return "claim_evidence_artifact_not_read:" + ",".join(
+                unread_records[:3]
+            )
     matched_kinds: set[str] = set()
     matched_effect_methods: dict[str, set[str]] = {}
     matched_state_change_methods: set[str] = set()
@@ -6722,6 +6779,23 @@ def _missing_claim_lane_evidence(
     if all(kind in matched_kinds for kind in required_all) and (
         not required_any or bool(matched_kinds.intersection(required_any))
     ):
+        claim_text_key = str(claim_text or "").casefold()
+        if class_name == "file_upload" and claim_text_key:
+            if re.search(
+                r"\b(?:rce|remote code execution|arbitrary command|"
+                r"command execution|system\(|exec\(|www-data)\b",
+                claim_text_key,
+            ) and not matched_kinds.intersection(
+                {"command_output", "upload_code_execution"}
+            ):
+                return "file_upload_claim_exceeds_evidence:command_execution"
+            if re.search(
+                r"\b(?:arbitrary file read|read arbitrary files?|file disclosure)\b",
+                claim_text_key,
+            ) and not matched_kinds.intersection(
+                {"file_readback", "content_readback"}
+            ):
+                return "file_upload_claim_exceeds_evidence:file_readback"
         browser_methods = matched_effect_methods.get(
             "browser_execution",
             set(),
@@ -9974,6 +10048,8 @@ def _bind_claim_to_evidence_opportunity(
         lane_error = _missing_claim_lane_evidence(
             state,
             claim_class=claim_class,
+            claim_kind=str(claim.get("claim_kind") or claim.get("kind") or "finding"),
+            claim_text=_claim_preflight_text(claim),
             effect_kind=str(claim.get("effect_kind") or ""),
             target=claim_target or opportunity_target,
             evidence_refs=claim_refs,
@@ -10687,6 +10763,13 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         if endpoint:
             entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
             entry["reasons"].append("unresolved_model_requirement")
+            contract = proof_lane_contract(
+                str(row.get("class") or ""),
+                effect_kind=str(row.get("effect_kind") or ""),
+            )
+            if bool(contract.get("verified_change_readback_rollback_required")):
+                entry["requires_state_transaction"] = True
+                entry["reasons"].append("state_transaction_proof_required")
     for row in uncovered:
         endpoint = _canonical_endpoint(row.get("target") if isinstance(row, Mapping) else "")
         if endpoint:
@@ -10728,12 +10811,18 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
                 "reasons": list(dict.fromkeys(row["reasons"])),
                 "currently_proving": endpoint in open_hypothesis_surfaces,
                 "focus_saturated": endpoint in saturated,
+                **(
+                    {"requires_state_transaction": True}
+                    if row.get("requires_state_transaction")
+                    else {}
+                ),
             }
         )
     debt_rows.sort(
         key=lambda row: (
             row["focus_saturated"],
             row["currently_proving"],
+            not bool(row.get("requires_state_transaction")),
             row["endpoint"],
         )
     )
@@ -10742,6 +10831,18 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         for row in debt_rows
         if not row["focus_saturated"] and not row["currently_proving"]
     ][:8]
+    mandatory_closure = [
+        row
+        for row in debt_rows
+        if row.get("requires_state_transaction") and not row["currently_proving"]
+    ][:4]
+    mandatory_closure = [
+        {
+            "endpoint": row["endpoint"],
+            "reasons": row["reasons"],
+        }
+        for row in mandatory_closure
+    ]
     debt_count = (
         len(unreviewed)
         + len(unvisited)
@@ -10787,6 +10888,14 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
             state.budget.get("exploration_fairness_last_exemption") or ""
         ),
         "recommended_surfaces": recommended,
+        **(
+            {
+                "mandatory_closure_surfaces": mandatory_closure,
+                "mandatory_closure_count": len(mandatory_closure),
+            }
+            if mandatory_closure
+            else {}
+        ),
         "policy": (
             "When switch_recommended is true, do not spend another non-repair turn "
             "on a saturated surface. Select from recommended_surfaces or persist a "
@@ -10794,6 +10903,12 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
             "boundaries, input transport, response interpretation, identity scope and "
             "server-side state changes. This is breadth scheduling, not a fixed "
             "vulnerability-class checklist."
+            + (
+                " Closure-window target actions prioritize mandatory state-transaction "
+                "surfaces; evidence reads are exempt."
+                if mandatory_closure
+                else ""
+            )
         ),
     }
 
@@ -11333,6 +11448,7 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
             frontier["unreviewed_input_count"],
             frontier["unvisited_endpoint_count"],
             frontier["unresolved_requirement_count"],
+            frontier.get("mandatory_closure_surfaces"),
         ],
         sort_keys=True,
     )
@@ -11358,6 +11474,60 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
         }
     )
     state.budget["coverage_closure_signature"] = signature
+    state.budget["closure_priority_required_surfaces"] = [
+        row["endpoint"]
+        for row in frontier.get("mandatory_closure_surfaces") or ()
+        if isinstance(row, Mapping) and str(row.get("endpoint") or "").strip()
+    ]
+
+
+def _enforce_closure_priority(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> bool:
+    """Prevent unrelated target work from starving state-changing proof debt."""
+
+    frontier = exploration_frontier(state)
+    required = {
+        _canonical_endpoint(row.get("endpoint"))
+        for row in frontier.get("mandatory_closure_surfaces") or ()
+        if isinstance(row, Mapping)
+    } - {""}
+    if not frontier.get("closure_window") or not required:
+        state.budget.pop("closure_priority_required_surfaces", None)
+        return True
+    current = set(_surface_focus_from_turn(turn))
+    if current.intersection(required):
+        state.budget["closure_priority_completed_count"] = (
+            _non_negative_int(
+                state.budget.get("closure_priority_completed_count")
+            )
+            + 1
+        )
+        return True
+    if not current:
+        # Artifact reads, tool discovery and claim repair are evidence work,
+        # not an unrelated surface selection.
+        state.budget["closure_priority_evidence_step_count"] = (
+            _non_negative_int(
+                state.budget.get("closure_priority_evidence_step_count")
+            )
+            + 1
+        )
+        return True
+    state.budget["closure_priority_required_surfaces"] = sorted(required)
+    state.budget["closure_priority_miss_count"] = (
+        _non_negative_int(state.budget.get("closure_priority_miss_count")) + 1
+    )
+    state.memory.append(
+        {
+            "kind": "closure_priority_deferred",
+            "required_surfaces": sorted(required)[:6],
+            "attempted_surfaces": sorted(current)[:6],
+            "turn_index": state.turn_index,
+        }
+    )
+    return False
 
 
 def _enforce_finished_state_consistency(
@@ -14957,6 +15127,61 @@ def validate_agent_decision_turn(
             raise ValueError("tool_call_ids_must_be_unique_and_non_empty")
         update.pending_tool_calls = tool_calls
         _update_surface_focus(update, turn)
+        if not _enforce_closure_priority(update, turn):
+            update.pending_tool_calls = []
+            update.loop_condition = ""
+            update.last_decision = {
+                "schema_version": "netsec.host_model_decision/1",
+                "decision": "execute_tools",
+                "decided_by": "model",
+                "phase_label": update.phase_label,
+                "turn_index": update.turn_index,
+                "reason": "Blocked by closure priority gate.",
+                "tool_ids": [],
+                "hypothesis_ids": [],
+                "hypothesis_update_count": 0,
+                "claim_obligation_ids": [],
+            }
+            update.transcript.append(
+                {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "decision": "execute_tools",
+                            "phase_label": update.phase_label,
+                            "execution_status": "blocked_by_closure_priority",
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
+            update.transcript.append(
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "kind": "closure_priority_required",
+                            "required_surfaces": list(
+                                update.budget.get(
+                                    "closure_priority_required_surfaces"
+                                )
+                                or ()
+                            )[:6],
+                            "instruction": (
+                                "The proof window is closing and a state-changing "
+                                "mechanism still has no terminal proof. Use the next "
+                                "target action to advance one required surface, or "
+                                "record a target-bound not_applicable/blocked "
+                                "disposition with evidence."
+                            ),
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                }
+            )
+            return update, ""
     elif decision == "request_gate":
         gate = turn.get("pending_gate")
         if not isinstance(gate, dict) or not gate:
@@ -15261,6 +15486,8 @@ def validate_agent_decision_turn(
                         or claim.get("class")
                         or ""
                     ),
+                    claim_kind=claim_kind,
+                    claim_text=_claim_preflight_text(claim),
                     effect_kind=str(
                         bound_obligation.get("effect_kind")
                         or claim.get("effect_kind")
@@ -15469,6 +15696,8 @@ def validate_agent_decision_turn(
                     or claim.get("class")
                     or ""
                 ),
+                claim_kind=claim_kind,
+                claim_text=_claim_preflight_text(claim),
                 effect_kind=str(
                     obligation.get("effect_kind")
                     or claim.get("effect_kind")
