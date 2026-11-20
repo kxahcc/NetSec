@@ -93,7 +93,7 @@
 - [x] Report Writer 在模型正文失败时生成完整 deterministic results/audit fallback，并标记 `narrative_source=deterministic_fallback`。
 - [ ] 新 clean run 验证 fallback report 持久化、Report Writer visibility task 关闭且报告与 ledger 一致。
 - [ ] 真实 run 验证 Host cache、Judge cache 和 prompt median。R111 为 Host 84.40%、Judge 27.02%、prompt median 50,357；Judge checkpoint 与 terminal guard 修复尚未进入真实 run。
-- [x] 900K profile transcript ceiling 调整为 95,040 tokens；1M profile 为 105,600，并保留 35% 稳定 root + recent tail。
+- [x] transcript ceiling 保持 900K profile 316.8K / 1M profile 320K 的 cache-safe watermark，压缩目标比例 25%；95K/105K 实验已撤回。
 
 ## G. Skills、Knowledge、MCP 与能力选择
 

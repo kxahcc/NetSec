@@ -1377,10 +1377,13 @@ R133 结论仍为 **FAIL / NO-GO**：扫描能力明显恢复，但没有达到�
 ### 3. Context 与 Memory 工作集
 
 - R133 transcript 后期膨胀到约 65 万字符，而 typed workboard 仅约 2.6 万字符。
-- 900K provider profile 的 transcript ceiling 从 316.8K 调整为 95,040 tokens；1M profile 为
-  105,600 tokens；无 context profile 时安全回退到 96K。
-- compaction 采用稳定 root + delta + recent tail，压缩目标比例从 25% 调到 35%，避免只保留
-  过短尾窗。
+- 曾尝试把 900K profile 的 transcript ceiling 降到 95,040、1M 降到 105,600，但该方向与
+  R117/R119 的实测回归冲突，已撤回。当前仍是 316.8K / 320K cache-safe watermark，压缩
+  目标比例恢复 25%。
+- prompt 体积只能通过 typed workboard、ProofPacket、事实摘要和证据指针降低，不能再通过
+  高频改历史 transcript 换表面数字。
+- `tests/guard/test_large_context_working_set_is_not_collapsed.py` 将 900K profile 不得低于
+  316.8K watermark、压缩比例不得超过 25% 固化为独立发布 guard；R133 后的 95K/105K 尝试已撤销。
 - 当前 Proof Packet、artifact requirements、coverage frontier 和强制 closure surfaces 继续
   由 durable workboard 提供，不依赖历史 transcript。
 

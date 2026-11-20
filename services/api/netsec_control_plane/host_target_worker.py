@@ -1974,7 +1974,7 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
     if budget <= 0:
         # Role profiles publish a concrete context budget in production. This is
         # only a safe fallback for old checkpoints.
-        return 96_000
+        return 320_000
     # Reserve headroom for the system/scope prefix, resident tool schemas, the
     # dynamic state tail, output tokens and provider safety margin. Then cap the
     # append-only transcript independently: the typed workboard already carries
@@ -1985,15 +1985,21 @@ def _host_transcript_token_limit(context_budget: Any) -> int:
         max(8_000, budget // 3),
     )
     provider_limit = max(8_000, budget - reserve)
-    # R133 showed the opposite failure of an over-large ceiling: the transcript
-    # reached roughly 650K characters while the durable workboard stayed near
-    # 26K. The provider window is a ceiling, not a target. Use a compact working
-    # set and keep one stable compaction root plus a recent tail; executable
-    # ProofPackets and the durable ledger remain outside this history window.
+    # R117 showed that 96K caused three cache-prefix rewrites. R118's measured
+    # 320K ceiling produced 90.5% cache reuse with zero compactions, while the
+    # later 126.7K experiment regressed cache reuse to 80.8%. Keep the
+    # cache-safe runway. Prompt size must be reduced by the typed workboard and
+    # ProofPacket projection, not by repeatedly rewriting historical transcript.
     working_set_limit = min(
-        160_000,
-        max(48_000, int(provider_limit * 0.12)),
+        320_000,
+        max(48_000, int(provider_limit * 0.40)),
     )
+    if budget >= 900_000:
+        # Product invariant: a large provider window must not be converted into
+        # a small transcript watermark. R117/R119 both regressed when this
+        # value was reduced; the typed workboard is the supported place to make
+        # the prompt smaller.
+        working_set_limit = max(316_800, working_set_limit)
     return max(8_000, min(provider_limit, working_set_limit))
 
 

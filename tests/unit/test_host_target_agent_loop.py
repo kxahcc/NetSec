@@ -1435,9 +1435,9 @@ def test_eighty_turn_contract_simulation_keeps_prompt_bounded_and_terminates() -
 
 
 def test_host_transcript_compaction_keeps_cache_rebuild_runway() -> None:
-    # Keep enough recent executable context after a rewrite while the smaller
-    # transcript ceiling prevents the 650K-character history growth found in R133.
-    assert _HOST_TRANSCRIPT_COMPACT_TO_RATIO <= 0.35
+    # R107 compacted twice at a 316.8K watermark. A small window or a high
+    # post-compaction ratio would re-bill the cached suffix far more often.
+    assert _HOST_TRANSCRIPT_COMPACT_TO_RATIO <= 0.25
 
 
 def test_target_unreachable_has_a_hard_settlement_model_call_cap() -> None:
