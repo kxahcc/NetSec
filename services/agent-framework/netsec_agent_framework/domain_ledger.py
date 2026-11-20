@@ -2456,6 +2456,8 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 metadata={
                     "method": method,
                     "source_ref": str(raw.get("source_ref") or ""),
+                    "source_kind": str(raw.get("source_kind") or ""),
+                    "priority": str(raw.get("priority") or ""),
                 },
             )
         )

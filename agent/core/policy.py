@@ -542,18 +542,36 @@ def _extract_host(value: str) -> str | None:
     nothing here may raise.
     """
 
-    if "FUZZ" in value:
-        value = value.replace("FUZZ", "")
-    if "://" in value:
+    text = str(value or "").strip()
+    if "FUZZ" in text:
+        text = text.replace("FUZZ", "")
+    if not text:
+        return None
+    if "://" in text:
         try:
-            parsed = urlparse(value)
+            parsed = urlparse(text)
         except ValueError:
             return None
         return parsed.hostname
-    if "/" in value:
-        # CIDR targets are only allowed when the scope explicitly allows subnet targets.
-        return value
-    return value.split(":")[0].strip("[]")
+    if "/" in text:
+        # A slash is ambiguous: it can be a CIDR prefix or the path component
+        # of a host:port target. Treat a valid network as a network; otherwise
+        # parse the portion before the first slash as an authority. R134 passed
+        # ``127.0.0.1:9100/vulnerabilities/brute/`` to the scoped tool runtime
+        # and this branch used to return the whole path, falsely reporting the
+        # approved endpoint as outside scope.
+        try:
+            ip_network(text, strict=False)
+            return text
+        except ValueError:
+            pass
+        try:
+            parsed = urlparse(f"//{text}")
+        except ValueError:
+            return None
+        return parsed.hostname
+    authority = text.split(":")[0].strip("[]")
+    return authority or None
 
 
 def _extract_endpoint(value: str) -> str:
@@ -569,6 +587,14 @@ def _extract_endpoint(value: str) -> str:
                 return ""
             port = parsed.port or (443 if parsed.scheme == "https" else 80 if parsed.scheme == "http" else None)
             return f"{parsed.hostname.lower()}:{port}" if port else ""
+        # Treat scheme-less host:port/path values as an authority plus path;
+        # otherwise a path-bearing target hides its declared port and endpoint
+        # scope cannot be enforced consistently with URL targets.
+        parsed = urlparse(f"//{text}")
+        hostname = parsed.hostname
+        port = parsed.port
+        if hostname and port:
+            return f"{hostname.lower()}:{port}"
         host_and_port = text.split("/", 1)[0]
         if ":" in host_and_port and host_and_port.count(":") == 1:
             host, port_text = host_and_port.rsplit(":", 1)

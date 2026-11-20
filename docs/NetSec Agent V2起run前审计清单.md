@@ -258,4 +258,16 @@ revision 复活、把相同 snapshot 幂等去重并修正同 turn replay 语义
 
 R120 clean run 已完成：严格 replay 全绿，16 findings / 8 classes，cache 90.79%，但 Host 因 coverage 未完全收口以 `budget_exhausted` 结束。离线下已撤销 proof-tail 续段，允许同 target 更强证据升级旧 opportunity，阻止 browser 结构性自证，恢复 GET/HEAD 复用，将 raw mutation 标为 policy block，并允许 settlement 对未审查的既有单元做只读 disposition。R121 起跑前必须重新打包、远端验证并只执行一次新的 clean run。
 
+R134 后新增起 run 前门：
+
+- [x] `host:port/path` 的 scope/endpoint 解析与错误端口反例均通过。
+- [x] upload readback / transaction payload 都能推导父目录探测面，并保持 blocking priority。
+- [x] unknown effect 不被 oracle 或固定类别强制归类；claim-ready evidence 生成可编辑候选。
+- [x] closure gate 连续 miss 不再产生无工具空转，且阻断信息包含 proof lane/tool/precondition。
+- [x] mandatory state-changing debt 在 settlement 前获得一次有界 proof tail。
+- [x] terminal surface 重放和资源级 disposition name 均幂等/归一，不再整批合同失败。
+- [x] auth claim 自动复用同 origin 的 login/session evidence。
+- [x] mutation cleanup 必须具备 baseline、rollback、同路径 readback 和 restoration proof。
+- [x] coverage debt 在 hard context projection 中受保护，不再被 prompt 压缩静默删除。
+
 在本次起 run 前复核中，R119 剩余的代码层缺口也已完成收口：Host event 使用确定性 ID 并由 memory/SQL store 做持久幂等；同 ID 冲突拒绝；evidence gap 不再伪装成 JSON/合同失败；工具调用在进入 Target Gateway 前使用 registry 的唯一 JSON Schema 规范化与校验。当前进入 run 的门槛不再是继续补已知实现，而是这些合同门全绿后，用一次 clean run 验证真实数据面能力。

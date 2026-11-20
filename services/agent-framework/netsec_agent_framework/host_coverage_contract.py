@@ -360,6 +360,8 @@ def surface_frontier_priority(
     method: str = "GET",
     peer_endpoints: Iterable[str] = (),
     source_ref: str = "",
+    source_kind: str = "",
+    priority_hint: str = "",
 ) -> tuple[int, tuple[str, ...]]:
     """Rank an unreviewed endpoint without making its mechanism mandatory.
 
@@ -374,6 +376,13 @@ def surface_frontier_priority(
     segments = tuple(item for item in path.split("/") if item)
     reasons: list[str] = []
     score = 0
+    normalized_source_kind = str(source_kind or "").strip().lower()
+    if normalized_source_kind == "upload_parent_directory":
+        score += 80
+        reasons.append("target_confirmed_uploaded_child_below_directory")
+    elif str(priority_hint or "").strip().lower() == "high":
+        score += 24
+        reasons.append("evidence_bound_high_priority_surface")
 
     parent_segments = segments[:-1]
     peer_parents = {

@@ -2461,8 +2461,9 @@ class _WebTrafficToolMixin:
         ok = stage == "completed"
         rollback_verified = bool(
             rollback_ok
-            and restored_to_baseline is not False
-            and (not credential_mutation or readback_ok)
+            and (not change_ok or restored_to_baseline is True)
+            and readback_result is not None
+            and readback_ok
         )
         repair_hint = {
             "baseline": "read the exact baseline response and correct the form/token/assertion before retrying",

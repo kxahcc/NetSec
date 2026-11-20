@@ -1528,7 +1528,7 @@ def _obligation_is_open(row: Mapping[str, Any]) -> bool:
     )
 
 
-_TURN_CONTEXT_MAX_CHARS = 15_500
+_TURN_CONTEXT_MAX_CHARS = 14_500
 _SETTLEMENT_TURN_CONTEXT_MAX_CHARS = 28_000
 
 # These values are summaries of durable state, not the durable state itself.
@@ -1562,7 +1562,6 @@ _TURN_CONTEXT_DROP_ORDER = (
     "completed_hypotheses",
     "project_memory",
     "model_usage",
-    "coverage_debt",
     "applicability_records",
     "domain_ledger",
     "memory",
@@ -1570,6 +1569,7 @@ _TURN_CONTEXT_DROP_ORDER = (
 )
 
 _HARD_CONTEXT_PROTECTED_LISTS = (
+    "coverage_debt",
     "evidence_opportunities",
     "claim_ready_opportunities",
 )
@@ -1775,6 +1775,7 @@ def _bounded_turn_context(
     # path is preferable to silently sending an over-budget volatile tail.
     if _serialized_chars(projected) > body_budget:
         coverage_value = projected.get("coverage_gaps")
+        coverage_debt_value = projected.get("coverage_debt")
         protected_lists = {
             key: projected[key]
             for key in _HARD_CONTEXT_PROTECTED_LISTS
@@ -1786,6 +1787,24 @@ def _bounded_turn_context(
             max_items=3,
         )
         projected.update(protected_lists)
+        if isinstance(coverage_debt_value, (list, tuple)):
+            projected["coverage_debt"] = [
+                {
+                    key: value
+                    for key, value in {
+                        "kind": _bounded_text_value(row.get("kind"), 48),
+                        "target": _bounded_text_value(row.get("target"), 180),
+                        "class": _bounded_text_value(row.get("class"), 80),
+                        "effect_kind": _bounded_text_value(
+                            row.get("effect_kind"), 80
+                        ),
+                        "reason": _bounded_text_value(row.get("reason"), 120),
+                    }.items()
+                    if value not in ("", None)
+                }
+                for row in coverage_debt_value[:6]
+                if isinstance(row, Mapping)
+            ]
         if isinstance(coverage_value, Mapping):
             projected["coverage_gaps"] = _compact_coverage_for_hard_budget(
                 coverage_value
@@ -1862,7 +1881,7 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
     # decision information.
     scale = 1
     settlement = bool(state.budget.get("settlement_mode"))
-    return {
+    compact = {
         "observations": 2 * scale,
         "candidate_surfaces": 3 * scale,
         "excluded_surface_candidates": scale,
@@ -1897,6 +1916,7 @@ def _context_limits(state: HostTargetLoopState) -> dict[str, int]:
         "subagents": 2 * scale,
         "subagent_messages": scale,
     }
+    return compact
 
 
 def _memory_context_rows(
@@ -2051,7 +2071,7 @@ def _capability_attribution(state: HostTargetLoopState) -> dict[str, Any]:
             return "found_but_not_selected"
         return "not_requested"
 
-    return {
+    compact = {
         "skill": {
             "status": _source_status(
                 "skill", selected_count=len(state.loaded_skills)
@@ -2136,6 +2156,7 @@ def _capability_attribution(state: HostTargetLoopState) -> dict[str, Any]:
         },
         "explicit_not_needed_claim_count": explicit_not_needed,
     }
+    return compact
 
 
 def _evidence_summary(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -2854,7 +2875,7 @@ def _compact_evidence_opportunity(
             url = _bounded_text_value(target_binding.get("url"), 240)
             if url and url not in evidence_urls:
                 evidence_urls.append(url)
-    return {
+    compact = {
         "opportunity_id": _bounded_text_value(row.get("opportunity_id"), 80),
         "target": _bounded_text_value(row.get("target"), 240),
         "method": _bounded_text_value(row.get("method"), 12),
@@ -2882,6 +2903,12 @@ def _compact_evidence_opportunity(
         ),
         "evidence_urls": evidence_urls,
     }
+    unknown = _compact_unclassified_effect_candidate(
+        row.get("unclassified_effect_candidate")
+    )
+    if unknown:
+        compact["unclassified_effect_candidate"] = unknown
+    return compact
 
 
 def _compact_claim_ready_opportunity(
@@ -2890,7 +2917,7 @@ def _compact_claim_ready_opportunity(
     """Keep the exact fields required to author a bound opportunity claim."""
 
     opportunity_id = _bounded_text_value(row.get("opportunity_id"), 80)
-    return {
+    compact = {
         "obligation_id": f"opportunity:{opportunity_id}",
         "opportunity_id": opportunity_id,
         "target": _bounded_text_value(row.get("target"), 240),
@@ -2913,18 +2940,11 @@ def _compact_claim_ready_opportunity(
         "claim_projections": _compact_claim_projections(
             row.get("claim_projections")
         ),
-        "proof_contracts": [
-            {
-                "claim_class": _bounded_text_value(plan.get("claim_class"), 80),
-                "effect_kind": _bounded_text_value(plan.get("effect_kind"), 80),
-                "satisfied_evidence_kinds": _string_values(
-                    plan.get("satisfied_evidence_kinds")
-                )[:6],
-            }
-            for plan in list(row.get("proof_plans") or ())[:3]
-            if isinstance(plan, Mapping) and bool(plan.get("claim_ready"))
-        ],
     }
+    drafts = _compact_candidate_claim_drafts(row.get("candidate_claim_drafts"))
+    if drafts:
+        compact["candidate_claim_drafts"] = drafts
+    return compact
 
 
 def _compact_proof_plans(value: Any) -> list[dict[str, Any]]:
@@ -3000,6 +3020,39 @@ def _compact_claim_projections(value: Any) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def _compact_candidate_claim_drafts(value: Any) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for raw in list(value or ())[:1]:
+        if not isinstance(raw, Mapping):
+            continue
+        rows.append(
+            {
+                "claim_class": _bounded_text_value(raw.get("claim_class"), 80),
+                "claim": _bounded_text_value(raw.get("claim"), 160),
+                "evidence_refs": _string_values(raw.get("evidence_refs"))[:4],
+                "method": _bounded_text_value(raw.get("method"), 12),
+                "parameter": _bounded_text_value(raw.get("parameter"), 120),
+                "target": _bounded_text_value(raw.get("target"), 240),
+            }
+        )
+    return rows
+
+
+def _compact_unclassified_effect_candidate(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    return {
+        "candidate_kind": _bounded_text_value(value.get("candidate_kind"), 80),
+        "target": _bounded_text_value(value.get("target"), 240),
+        "method": _bounded_text_value(value.get("method"), 12),
+        "parameter": _bounded_text_value(value.get("parameter"), 120),
+        "observed_effects": _string_values(value.get("observed_effects"))[:6],
+        "evidence_refs": _string_values(value.get("evidence_refs"))[:4],
+        "next_action": _bounded_text_value(value.get("next_action"), 100),
+        "constraint": _bounded_text_value(value.get("constraint"), 240),
+    }
 
 
 def _compact_capability_card(value: Any) -> dict[str, Any]:

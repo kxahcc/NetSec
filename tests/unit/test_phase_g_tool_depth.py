@@ -1045,6 +1045,11 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
     runtime._call_tool_runtime = fake_transport  # type: ignore[method-assign]
     result = runtime._call_http_state_change_workflow(
         {
+            "baseline": {
+                "url": "http://target.test/post-readback",
+                "assert_status": 404,
+                "assert_not_contains": ["UPLOAD_MARKER"],
+            },
             "change": {
                 "url": "http://target.test/upload",
                 "method": "POST",
@@ -1086,22 +1091,25 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
         "curl_http_probe",
         "curl_http_probe",
         "curl_http_probe",
+        "curl_http_probe",
     ]
     assert [arguments["url"] for _tool_id, arguments in calls] == [
+        "http://target.test/post-readback",
         "http://target.test/upload",
         "http://target.test/pre-readback",
         "http://target.test/cleanup",
         "http://target.test/post-readback",
     ]
-    assert calls[0][1]["multipart_file"]["filename"] == "probe.txt"
-    assert calls[0][1]["reason"] == "http_state_change_workflow:change"
+    assert calls[1][1]["multipart_file"]["filename"] == "probe.txt"
+    assert calls[1][1]["reason"] == "http_state_change_workflow:change"
     assert [arguments["reason"] for _tool_id, arguments in calls] == [
+        "http_state_change_workflow:baseline",
         "http_state_change_workflow:change",
         "http_state_change_workflow:post_change_readback",
         "http_state_change_workflow:rollback",
         "http_state_change_workflow:readback",
     ]
-    assert "assert_contains" not in calls[0][1]
+    assert "assert_contains" not in calls[1][1]
 
 
 def test_state_change_workflow_runs_stored_effect_probe_before_rollback(
@@ -1170,6 +1178,10 @@ def test_state_change_workflow_runs_stored_effect_probe_before_rollback(
     runtime._call_http_replay = fake_replay  # type: ignore[method-assign]
     result = runtime._call_http_state_change_workflow(
         {
+            "baseline": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
             "change": {
                 "url": "http://target.test/guestbook",
                 "method": "POST",
@@ -1206,13 +1218,14 @@ def test_state_change_workflow_runs_stored_effect_probe_before_rollback(
     assert [tool_id for tool_id, _arguments in calls] == [
         "curl_http_probe",
         "curl_http_probe",
+        "curl_http_probe",
         "browser_verify",
         "curl_http_probe",
         "curl_http_probe",
     ]
-    assert calls[2][1]["url"] == "http://target.test/guestbook"
-    assert calls[2][1]["reason"] == "http_state_change_workflow:effect_probe"
-    assert calls[3][1]["url"] == "http://target.test/guestbook/clear"
+    assert calls[3][1]["url"] == "http://target.test/guestbook"
+    assert calls[3][1]["reason"] == "http_state_change_workflow:effect_probe"
+    assert calls[4][1]["url"] == "http://target.test/guestbook/clear"
 
 
 def test_invalid_state_change_effect_probe_stops_before_mutation(tmp_path) -> None:
@@ -1306,6 +1319,10 @@ def test_failed_state_change_effect_probe_still_runs_compensation(tmp_path) -> N
     runtime._call_http_replay = fake_replay  # type: ignore[method-assign]
     result = runtime._call_http_state_change_workflow(
         {
+            "baseline": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
             "change": {
                 "url": "http://target.test/guestbook",
                 "method": "POST",

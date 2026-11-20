@@ -49,6 +49,14 @@ approval and a new cross-run benchmark.
 - A state-changing mechanism must not disappear because the model changed focus.
 - Artifact reads, rollback/cleanup and independent readback cannot be replaced by
   prose or an HTTP 200 response.
+- Benchmark/oracle capability lists are regression fixtures, never Host exploration
+  policy. Unknown target effects must remain representable as unclassified candidates.
+- Scope checks must parse complete target values, including scheme-less
+  `host:port/path` values, without widening or collapsing the authorized endpoint.
+- Evidence-bound child artifacts imply their parent/directory probe surface; the
+  target response, not the URL name, decides whether that surface is exposed.
+- A mutation is cleaned only when baseline, compensating rollback and same-path
+  post-rollback readback establish restoration. A rollback response alone is insufficient.
 
 ## Execution gates
 

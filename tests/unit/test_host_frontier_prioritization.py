@@ -13,6 +13,7 @@ from netsec_agent_framework.host_coverage_contract import (  # noqa: E402
 )
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
+    settlement_reading,
     unvisited_surface_endpoints,
 )
 
@@ -33,6 +34,17 @@ def test_frontier_priority_is_structural_and_does_not_require_a_vulnerability_na
     assert "shares_application_parent_with_observed_surface" in high_reasons
     assert "file_or_artifact_boundary:upload" in high_reasons
     assert "static_asset:.pdf" in low_reasons
+
+
+def test_upload_parent_directory_is_high_priority_without_vulnerability_keywords() -> None:
+    score, reasons = surface_frontier_priority(
+        "http://target.test/static/assets/",
+        method="GET",
+        source_kind="upload_parent_directory",
+    )
+
+    assert score >= 80
+    assert "target_confirmed_uploaded_child_below_directory" in reasons
 
 
 def test_unreviewed_frontier_ranks_application_boundaries_without_dropping_unknowns() -> None:
@@ -73,6 +85,32 @@ def test_unreviewed_frontier_ranks_application_boundaries_without_dropping_unkno
         (row["frontier_priority"] for row in frontier),
         reverse=True,
     )
+
+
+def test_upload_parent_directory_remains_blocking_coverage_debt() -> None:
+    state = HostTargetLoopState(
+        engagement_id="eng-derived-parent",
+        host_run_id="run-derived-parent",
+        target="http://target.test/",
+        risk_mode="open_mode",
+        discovered_endpoints=[
+            {
+                "endpoint": "http://target.test/static/assets/",
+                "method": "GET",
+                "source_ref": "ev-upload-readback",
+                "source_kind": "upload_parent_directory",
+                "priority": "high",
+            }
+        ],
+    )
+
+    frontier = unvisited_surface_endpoints(state, limit=None)
+    assert frontier[0]["endpoint"] == "http://target.test/static/assets"
+    assert frontier[0]["frontier_priority"] >= 80
+
+    reading = settlement_reading(state)
+    assert reading["counts"]["endpoint_visit"] >= 1
+    assert reading["blocking_debt_count"] >= 1
 
 
 def test_brute_force_flow_receives_specialist_capabilities() -> None:

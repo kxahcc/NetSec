@@ -62,6 +62,43 @@ def test_endpoint_scope_blocks_another_port_on_the_allowed_host() -> None:
     assert "outside allowed endpoints" in blocked_host_port.reasons[0]
 
 
+def test_endpoint_scope_accepts_scheme_less_host_port_and_path() -> None:
+    scope = Scope(
+        allowed_hosts=("127.0.0.1",),
+        allowed_endpoints=("127.0.0.1:9100",),
+    )
+    policy = PolicyEngine(scope, mode="open_mode")
+
+    decision = policy.evaluate(
+        _tool("hydra_wordlist_brute", risk="high", min_mode="manual_review"),
+        ToolCall(
+            tool_id="hydra_wordlist_brute",
+            arguments={"target": "127.0.0.1:9100/vulnerabilities/brute/"},
+        ),
+    )
+
+    assert decision.decision == "allow"
+
+
+def test_endpoint_scope_still_blocks_scheme_less_host_port_path_on_wrong_port() -> None:
+    scope = Scope(
+        allowed_hosts=("127.0.0.1",),
+        allowed_endpoints=("127.0.0.1:9100",),
+    )
+    policy = PolicyEngine(scope, mode="open_mode")
+
+    decision = policy.evaluate(
+        _tool("hydra_wordlist_brute", risk="high", min_mode="manual_review"),
+        ToolCall(
+            tool_id="hydra_wordlist_brute",
+            arguments={"target": "127.0.0.1:8000/vulnerabilities/brute/"},
+        ),
+    )
+
+    assert decision.decision == "block"
+    assert "outside allowed endpoints" in decision.reasons[0]
+
+
 def test_allows_subdomain_of_allowed_root_domain() -> None:
     policy = PolicyEngine(Scope(allowed_hosts=("scu.edu.cn",)), mode="safe_mode")
     decision = policy.evaluate(

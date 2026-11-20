@@ -15,7 +15,7 @@ import re
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
-from urllib.parse import parse_qs, parse_qsl, unquote, urlparse
+from urllib.parse import parse_qs, parse_qsl, unquote, urlparse, urlunsplit
 
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
@@ -110,6 +110,7 @@ _JUDGE_CATALOG_MAX_CHECKPOINTS = 4
 _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
     {
         "authentication_success",
+        "authenticated_session",
         "credential_accepted",
         "browser_execution",
         "csrf_state_change",
@@ -125,6 +126,7 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
         "insecure_session_cookie",
         "session_cookie_script_access",
         "session_replay_success",
+        "session_fixation_signal",
     }
 )
 _MAX_READ_RECEIPTS = 128
@@ -2604,6 +2606,50 @@ class HostTargetLoopRunner:
             or open_obligation_ids(state)
             or unvisited_surface_endpoints(state, limit=1)
         )
+        mandatory_closure_surfaces = list(
+            exploration_frontier(state).get("mandatory_closure_surfaces") or ()
+        )
+        if (
+            not safety_handoff
+            and not in_granted_tail
+            and proof_tail_segments == 0
+            and proof_limit > 0
+            and _non_negative_int(state.turn_index) >= proof_limit
+            and current_blocking_debt_count
+            and mandatory_closure_surfaces
+        ):
+            # Settlement is for organizing existing evidence, not for proving
+            # a state-changing mechanism. If the proof boundary arrives while
+            # mandatory closure surfaces are still live, give exactly one
+            # bounded target-tool continuation. The existing no-progress guard
+            # prevents this from becoming a second unlimited proof loop.
+            state.budget["proof_tail_used"] = True
+            state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
+            state.budget["proof_tail_segments"] = 1
+            state.budget["proof_tail_granted_turn"] = state.turn_index
+            state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
+            state.budget["proof_tail_baseline_debt_count"] = current_debt_count
+            state.budget["proof_tail_baseline_blocking_debt_count"] = (
+                current_blocking_debt_count
+            )
+            state.budget["proof_tail_baseline_accepted_count"] = current_accepted_count
+            state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
+            state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
+            state.budget["proof_tail_reason"] = (
+                "mandatory_closure_surfaces_before_settlement"
+            )
+            state.memory.append(
+                {
+                    "kind": "proof_tail_granted",
+                    "turns": _PROOF_TAIL_TURNS,
+                    "reason": (
+                        "mandatory state-changing mechanisms require proof or a "
+                        "target-bound terminal disposition"
+                    ),
+                    "turn_index": state.turn_index,
+                }
+            )
+            return
         if (
             not safety_handoff
             and not in_granted_tail
@@ -4089,6 +4135,20 @@ def _workflow_cleanup_verified(payload: Mapping[str, Any]) -> bool:
         or payload.get("cleanup_verified")
     )
     if not stated:
+        return False
+    # A successful write is not evidence that its compensating action restored
+    # the target. R134's upload workflow returned "rolled back" but left the
+    # probe file in the web root because the upload path had no baseline or
+    # independent post-rollback absence readback. Never infer restoration from
+    # the rollback response alone.
+    if bool(payload.get("change_verified")):
+        if payload.get("restored_to_baseline") is not True:
+            return False
+        if not isinstance(payload.get("baseline"), Mapping):
+            return False
+        if not isinstance(payload.get("readback"), Mapping):
+            return False
+    if payload.get("readback_verified") is not True:
         return False
     if (
         payload.get("baseline") is not None
@@ -5616,6 +5676,12 @@ def _record_typed_evidence_facts(
         ):
             kinds.append(("authentication_success", "Session-aware form login completed"))
             kinds.append(("credential_accepted", "The target accepted the supplied credential"))
+            kinds.append(
+                (
+                    "authenticated_session",
+                    "A target-bound authenticated session is available for reuse",
+                )
+            )
         browser_execution_signal = _browser_execution_signal(payload)
         request_blob = unquote(
             " ".join(
@@ -6373,8 +6439,133 @@ def open_evidence_opportunities(
                 evidence_index=state.evidence_index,
             )
         )
+    for row in rows:
+        row["candidate_claim_drafts"] = _candidate_claim_drafts(row)
+        if not _string_values(row.get("suggested_claim_classes")):
+            observed = _string_values(row.get("fact_kinds"))
+            if observed:
+                row["unclassified_effect_candidate"] = {
+                    "candidate_kind": "unclassified_target_effect",
+                    "target": str(row.get("target") or ""),
+                    "method": str(row.get("method") or "GET").upper(),
+                    "parameter": str(row.get("parameter") or ""),
+                    "observed_effects": observed[:8],
+                    "evidence_refs": _string_values(row.get("evidence_refs"))[:4],
+                    "next_action": "infer_effect_from_control_and_target_response",
+                    "constraint": (
+                        "Do not force a fixed class; explain the observed effect, "
+                        "preconditions and a falsifying control before claiming it."
+                    ),
+                }
     rows.sort(key=_evidence_opportunity_priority)
     return rows if limit is None else rows[: max(0, limit)]
+
+
+def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Project a claim the model can edit, not an accepted platform verdict.
+
+    The model still owns wording, scope and submission. These drafts remove the
+    memory burden that caused concrete effects to remain as open evidence while
+    the Agent spent later turns rediscovering that the proof plan was satisfied.
+    """
+
+    target = str(row.get("target") or "").strip()
+    method = str(row.get("method") or "GET").strip().upper()
+    parameter = str(row.get("parameter") or "").strip()
+    fact_kinds = set(_string_values(row.get("fact_kinds")))
+    if not fact_kinds.intersection(
+        {
+            "browser_execution",
+            "command_output",
+            "csrf_state_change",
+            "directory-listing",
+            "file_readback",
+            "insecure_session_cookie",
+            "session_cookie_script_access",
+            "session_replay_success",
+            "setup-surface-exposure",
+            "source-or-config-exposure",
+            "sql_error_signal",
+            "sql_injection_signal",
+            "upload_readback",
+        }
+    ):
+        return []
+    drafts: list[dict[str, Any]] = []
+    for plan in row.get("proof_plans") or ():
+        if not isinstance(plan, Mapping) or not bool(plan.get("claim_ready")):
+            continue
+        claim_class = canonical_class_name(plan.get("claim_class"))
+        refs = _string_values(plan.get("claim_ready_evidence_refs"))
+        if not claim_class or not refs:
+            continue
+        surface = f"{method} {target}" + (f" parameter {parameter}" if parameter else "")
+        if "directory-listing" in fact_kinds:
+            claim = (
+                f"{surface} returns a browsable directory index that exposes "
+                "stored file names and application structure."
+            )
+        elif "setup-surface-exposure" in fact_kinds:
+            claim = (
+                f"{surface} exposes setup or installation state outside the "
+                "application's authenticated workflow."
+            )
+        elif "source-or-config-exposure" in fact_kinds:
+            claim = (
+                f"{surface} returns source or configuration material that "
+                "discloses implementation or deployment details."
+            )
+        elif claim_class == "file_upload":
+            claim = (
+                f"{surface} accepts an attacker-controlled file and serves the "
+                "stored content back from the target."
+            )
+        elif claim_class == "csrf":
+            claim = (
+                f"{surface} accepts a tokenless, replayable state-changing "
+                "request whose effect and restoration were independently read back."
+            )
+        elif claim_class == "xss":
+            claim = (
+                f"{surface} causes target-origin execution of attacker-controlled "
+                "client-side content."
+            )
+        elif claim_class == "command_injection":
+            claim = (
+                f"{surface} executes attacker-supplied commands and returns their "
+                "target-side output."
+            )
+        elif claim_class == "sqli":
+            claim = (
+                f"{surface} changes database truth conditions in a control versus "
+                "payload comparison."
+            )
+        elif claim_class == "path_traversal":
+            claim = (
+                f"{surface} returns file content selected outside the intended "
+                "application resource set."
+            )
+        elif claim_class == "weak_session":
+            claim = (
+                f"{surface} uses a session identifier that target-side script can "
+                "read and replay as an authenticated session."
+            )
+        else:
+            claim = (
+                f"{surface} contains a falsifiable {claim_class} condition supported "
+                f"by observed effects: {', '.join(sorted(fact_kinds)) or 'typed evidence'}."
+            )
+        drafts.append(
+            {
+                "claim_class": claim_class,
+                "claim": claim,
+                "evidence_refs": refs[:8],
+                "method": method,
+                "parameter": parameter,
+                "target": target,
+            }
+        )
+    return drafts[:3]
 
 
 def priority_typed_evidence_facts(
@@ -6845,6 +7036,56 @@ def _missing_claim_lane_evidence(
     if tools:
         details.append(f"preferred_tools={','.join(str(item) for item in tools)}")
     return f"{reason};{' ; '.join(details)}" if details else reason
+
+
+def _augment_auth_context_evidence_refs(
+    state: HostTargetLoopState,
+    *,
+    claim_class: str,
+    target: str,
+    evidence_refs: Iterable[Any],
+) -> list[str]:
+    """Reuse recorded login/session effects as the auth claim's preconditions.
+
+    Authentication setup is target-origin state, not a fact the model must
+    manually copy into every later claim. Only the auth lane is augmented and
+    only with typed login/session effects from the same origin.
+    """
+
+    refs = list(dict.fromkeys(_string_values(evidence_refs)))
+    if canonical_class_name(claim_class) != "auth":
+        return refs
+    lane = proof_lane_contract("auth")
+    wanted = set(_string_values(lane.get("one_of_evidence_kinds")))
+    origin = _origin_key(target)
+    if not wanted or not origin:
+        return refs
+    added: list[str] = []
+    for fact in reversed(state.evidence_facts):
+        if not isinstance(fact, Mapping):
+            continue
+        if str(fact.get("kind") or "").strip() not in wanted:
+            continue
+        if _origin_key(fact.get("target")) != origin:
+            continue
+        for reference in _string_values(fact.get("evidence_refs")):
+            if reference not in refs and reference not in added:
+                added.append(reference)
+            if len(added) >= 4:
+                break
+        if len(added) >= 4:
+            break
+    if added:
+        state.memory.append(
+            {
+                "kind": "auth_context_evidence_auto_bound",
+                "target": _canonical_endpoint(target),
+                "evidence_refs": added,
+                "turn_index": state.turn_index,
+            }
+        )
+        refs.extend(added)
+    return list(dict.fromkeys(refs))
 
 
 def _hypothesis_semantic_identity(
@@ -10045,6 +10286,15 @@ def _bind_claim_to_evidence_opportunity(
         claim_class = canonical_class_name(
             claim.get("claim_class") or claim.get("class")
         )
+        augmented_refs = _augment_auth_context_evidence_refs(
+            state,
+            claim_class=claim_class,
+            target=claim_target or opportunity_target,
+            evidence_refs=claim_refs,
+        )
+        if augmented_refs:
+            claim_refs.update(augmented_refs)
+            claim["evidence_refs"] = sorted(claim_refs)
         lane_error = _missing_claim_lane_evidence(
             state,
             claim_class=claim_class,
@@ -10401,6 +10651,11 @@ def _merge_discovered_endpoints(
             "method": str(raw.get("method") or "GET").strip().upper(),
             "source_ref": _bounded_text(raw.get("source_ref") or "", limit=300),
             "tool_id": _bounded_text(raw.get("tool_id") or "", limit=120),
+            "source_kind": _bounded_text(raw.get("source_kind") or "", limit=120),
+            "derivation_reason": _bounded_text(
+                raw.get("derivation_reason") or "", limit=480
+            ),
+            "priority": _bounded_text(raw.get("priority") or "", limit=40),
         }
     state.discovered_endpoints = _bounded_inventory_rows(
         state,
@@ -10770,6 +11025,18 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
             if bool(contract.get("verified_change_readback_rollback_required")):
                 entry["requires_state_transaction"] = True
                 entry["reasons"].append("state_transaction_proof_required")
+            entry["mechanism_class"] = canonical_class_name(
+                row.get("class")
+            )
+            entry["effect_kind"] = str(row.get("effect_kind") or "")
+            entry["method"] = str(row.get("method") or "GET").upper()
+            entry["evidence_shape"] = str(contract.get("evidence_shape") or "")
+            entry["candidate_tools"] = list(
+                _string_values(contract.get("candidate_tools"))
+            )[:6]
+            entry["methodology_skill_refs"] = list(
+                _string_values(contract.get("methodology_skill_refs"))
+            )[:4]
     for row in uncovered:
         endpoint = _canonical_endpoint(row.get("target") if isinstance(row, Mapping) else "")
         if endpoint:
@@ -10811,6 +11078,18 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
                 "reasons": list(dict.fromkeys(row["reasons"])),
                 "currently_proving": endpoint in open_hypothesis_surfaces,
                 "focus_saturated": endpoint in saturated,
+                **{
+                    key: row[key]
+                    for key in (
+                        "mechanism_class",
+                        "effect_kind",
+                        "method",
+                        "evidence_shape",
+                        "candidate_tools",
+                        "methodology_skill_refs",
+                    )
+                    if row.get(key)
+                },
                 **(
                     {"requires_state_transaction": True}
                     if row.get("requires_state_transaction")
@@ -10840,6 +11119,18 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         {
             "endpoint": row["endpoint"],
             "reasons": row["reasons"],
+            **{
+                key: row[key]
+                for key in (
+                    "mechanism_class",
+                    "effect_kind",
+                    "method",
+                    "evidence_shape",
+                    "candidate_tools",
+                    "methodology_skill_refs",
+                )
+                if row.get(key)
+            },
         }
         for row in mandatory_closure
     ]
@@ -11479,6 +11770,27 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
         for row in frontier.get("mandatory_closure_surfaces") or ()
         if isinstance(row, Mapping) and str(row.get("endpoint") or "").strip()
     ]
+    state.budget["closure_priority_required_details"] = [
+        {
+            key: value
+            for key, value in dict(row).items()
+            if key
+            in {
+                "endpoint",
+                "method",
+                "mechanism_class",
+                "effect_kind",
+                "effect_kinds",
+                "evidence_shape",
+                "evidence_shapes",
+                "candidate_tools",
+                "preferred_tools",
+                "units",
+            }
+        }
+        for row in frontier.get("mandatory_closure_surfaces") or ()
+        if isinstance(row, Mapping)
+    ][:6]
 
 
 def _enforce_closure_priority(
@@ -11495,6 +11807,7 @@ def _enforce_closure_priority(
     } - {""}
     if not frontier.get("closure_window") or not required:
         state.budget.pop("closure_priority_required_surfaces", None)
+        state.budget.pop("closure_priority_required_details", None)
         return True
     current = set(_surface_focus_from_turn(turn))
     if current.intersection(required):
@@ -11516,17 +11829,38 @@ def _enforce_closure_priority(
         )
         return True
     state.budget["closure_priority_required_surfaces"] = sorted(required)
-    state.budget["closure_priority_miss_count"] = (
-        _non_negative_int(state.budget.get("closure_priority_miss_count")) + 1
-    )
+    miss_count = _non_negative_int(state.budget.get("closure_priority_miss_count")) + 1
+    state.budget["closure_priority_miss_count"] = miss_count
     state.memory.append(
         {
             "kind": "closure_priority_deferred",
             "required_surfaces": sorted(required)[:6],
+            "required_details": list(
+                state.budget.get("closure_priority_required_details") or ()
+            )[:6],
             "attempted_surfaces": sorted(current)[:6],
             "turn_index": state.turn_index,
         }
     )
+    if miss_count > 1:
+        # A hard reject is useful once as a planning checkpoint. Repeating it
+        # after the model already changed the attempted surface creates an
+        # empty dispatching loop: no observation, no claim and no debt change.
+        # Keep the mandatory debt live and let the action execute; settlement
+        # still cannot complete until the frontier is terminal.
+        state.budget["closure_priority_override_count"] = (
+            _non_negative_int(state.budget.get("closure_priority_override_count"))
+            + 1
+        )
+        state.memory.append(
+            {
+                "kind": "closure_priority_repeated_miss_override",
+                "miss_count": miss_count,
+                "attempted_surfaces": sorted(current)[:6],
+                "turn_index": state.turn_index,
+            }
+        )
+        return True
     return False
 
 
@@ -11835,6 +12169,22 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
         result.get("discovered_endpoints") or (),
         target=state.target,
     )
+    derived_surfaces = _derived_probe_surfaces_from_evidence(result)
+    if derived_surfaces:
+        added = _merge_discovered_endpoints(
+            state,
+            derived_surfaces,
+            target=state.target,
+        )
+        if added:
+            state.memory.append(
+                {
+                    "kind": "derived_probe_surfaces_recorded",
+                    "count": added,
+                    "surfaces": [row["endpoint"] for row in derived_surfaces][:8],
+                    "turn_index": state.turn_index,
+                }
+            )
     if not _result_contains_observed_content(result):
         return
     arguments = (
@@ -11867,6 +12217,95 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
                 value = nested.get(key)
                 if value:
                     _record_visited_value(state, value)
+
+
+def _derived_probe_surfaces_from_evidence(
+    result: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Derive sibling probe surfaces that are implied by a concrete effect.
+
+    When an upload readback proves that a file exists below a web-served
+    directory, the parent directory is a distinct HTTP surface. It is not a
+    vulnerability finding, but it must not depend on the model remembering to
+    probe a sibling URL. Keep the derivation generic and evidence-bound; a
+    directory index remains a model/Judge proposition after the target answers.
+    """
+
+    payload = _result_payload_mapping(result)
+    arguments = _tool_request_arguments(result, payload)
+    raw_facts = result.get("typed_evidence_facts")
+    if not isinstance(raw_facts, list):
+        raw_facts = payload.get("typed_evidence_facts")
+    rows = [row for row in raw_facts or () if isinstance(row, Mapping)]
+    result_refs = _string_values(
+        result.get("evidence_refs") or result.get("evidence_ref")
+    )
+    derived: dict[str, dict[str, Any]] = {}
+    for fact in rows:
+        kind = str(fact.get("kind") or "").strip().lower()
+        if kind != "upload_readback":
+            continue
+        raw_target = str(
+            fact.get("target") or fact.get("endpoint") or ""
+        ).strip()
+        parsed = urlparse(raw_target)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            continue
+        path = parsed.path or ""
+        if not path or path.endswith("/"):
+            continue
+        parent_path = path.rsplit("/", 1)[0] + "/"
+        if parent_path == "/":
+            continue
+        endpoint = urlunsplit(
+            (parsed.scheme, parsed.netloc, parent_path, "", "")
+        )
+        refs = _string_values(fact.get("evidence_refs") or result_refs)
+        derived[endpoint] = {
+            "endpoint": endpoint,
+            "method": "GET",
+            "source_ref": refs[0] if refs else "",
+            "tool_id": str(result.get("tool_id") or "").strip(),
+            "source_kind": "upload_parent_directory",
+            "derivation_reason": (
+                "A target-confirmed uploaded file was served below this parent "
+                "directory; probe the directory surface and let the target "
+                "response determine whether indexing is exposed."
+            ),
+            "priority": "high",
+        }
+    if not derived and _upload_request_descriptor(arguments):
+        post_change = arguments.get("post_change_readback")
+        post_change = post_change if isinstance(post_change, Mapping) else {}
+        raw_target = str(
+            post_change.get("url") or post_change.get("target") or ""
+        ).strip()
+        parsed = urlparse(raw_target)
+        if parsed.scheme in {"http", "https"} and parsed.netloc and parsed.path:
+            if not parsed.path.endswith("/"):
+                parent_path = parsed.path.rsplit("/", 1)[0] + "/"
+                if parent_path != "/":
+                    endpoint = urlunsplit(
+                        (parsed.scheme, parsed.netloc, parent_path, "", "")
+                    )
+                    refs = _string_values(
+                        result.get("evidence_refs")
+                        or result.get("evidence_ref")
+                    )
+                    derived[endpoint] = {
+                        "endpoint": endpoint,
+                        "method": "GET",
+                        "source_ref": refs[0] if refs else "",
+                        "tool_id": str(result.get("tool_id") or "").strip(),
+                        "source_kind": "upload_parent_directory",
+                        "derivation_reason": (
+                            "The workflow uploaded a target-side file and its "
+                            "post-change readback identified the served child URL; "
+                            "probe the parent directory surface."
+                        ),
+                        "priority": "high",
+                    }
+    return list(derived.values())
 
 
 def _merge_successful_login_coverage(
@@ -12953,6 +13392,8 @@ def _completion_debt_partition(
                 method=str(metadata.get("method") or "GET"),
                 peer_endpoints=peer_endpoints,
                 source_ref=str(metadata.get("source_ref") or ""),
+                source_kind=str(metadata.get("source_kind") or ""),
+                priority_hint=str(metadata.get("priority") or ""),
             )
             deferred = priority < policy.deferred_endpoint_priority_floor
         (deferrable if deferred else blocking).append(debt)
@@ -13201,6 +13642,8 @@ def unvisited_surface_endpoints(
             method=method,
             peer_endpoints=peer_endpoints,
             source_ref=source_ref,
+            source_kind=str(row.get("source_kind") or ""),
+            priority_hint=str(row.get("priority") or ""),
         )
         unvisited.append(
             (
@@ -14679,11 +15122,19 @@ def validate_agent_decision_turn(
                 and disposition != prior_disposition
                 and disposition != "tested"
             ):
-                raise ValueError(
-                    "surface_review_terminal_cannot_be_reopened:"
-                    f"{index}:{endpoint}:{method}:"
-                    f"{prior_disposition}"
+                update.memory.append(
+                    {
+                        "kind": "surface_review_terminal_preserved",
+                        "index": index,
+                        "endpoint": endpoint,
+                        "method": method,
+                        "canonical_disposition": prior_disposition,
+                        "discarded_disposition": disposition,
+                        "turn_index": update.turn_index,
+                    }
                 )
+                accepted_review = True
+                continue
             reviews[(endpoint, method)] = {
                 "endpoint": endpoint,
                 "method": method,
@@ -14742,10 +15193,19 @@ def validate_agent_decision_turn(
                 normalized_raw.get("narrowed")
                 or normalized_raw.get("narrowed_classes")
             )
-            if endpoint and (not name or not location):
+            if endpoint and (
+                not name
+                or not location
+                or (location == "resource" and not is_valid_input_name(name))
+            ):
                 # Resource-level dispositions legitimately have no form field.
                 # Use a stable resource subject instead of forcing the model to
                 # invent an input name.
+                if (
+                    location in {"", "resource"}
+                    and not is_valid_input_name(name)
+                ):
+                    name = ""
                 name = name or (
                     canonical_class_name(identity_classes[0])
                     if identity_classes
@@ -15168,12 +15628,20 @@ def validate_agent_decision_turn(
                                 )
                                 or ()
                             )[:6],
+                            "required_work": list(
+                                update.budget.get(
+                                    "closure_priority_required_details"
+                                )
+                                or ()
+                            )[:6],
                             "instruction": (
                                 "The proof window is closing and a state-changing "
                                 "mechanism still has no terminal proof. Use the next "
                                 "target action to advance one required surface, or "
                                 "record a target-bound not_applicable/blocked "
-                                "disposition with evidence."
+                                "disposition with evidence. Inspect tool_detail for a "
+                                "required candidate tool rather than guessing its "
+                                "argument contract."
                             ),
                         },
                         ensure_ascii=False,
@@ -15688,14 +16156,25 @@ def validate_agent_decision_turn(
                     )
                     terminal_resubmission_obligation_ids.append(obligation_id)
                     continue
+            claim_class_for_lane = str(
+                obligation.get("claim_class")
+                or claim.get("claim_class")
+                or claim.get("class")
+                or ""
+            )
+            augmented_refs = _augment_auth_context_evidence_refs(
+                update,
+                claim_class=claim_class_for_lane,
+                target=str(obligation.get("target") or claim.get("target") or ""),
+                evidence_refs=_string_values(
+                    claim.get("evidence_refs") or claim.get("evidence_ref")
+                ),
+            )
+            if augmented_refs:
+                claim["evidence_refs"] = augmented_refs
             missing_lane_evidence = _missing_claim_lane_evidence(
                 update,
-                claim_class=str(
-                    obligation.get("claim_class")
-                    or claim.get("claim_class")
-                    or claim.get("class")
-                    or ""
-                ),
+                claim_class=claim_class_for_lane,
                 claim_kind=claim_kind,
                 claim_text=_claim_preflight_text(claim),
                 effect_kind=str(

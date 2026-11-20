@@ -71,6 +71,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_claim_revision_requirement,
     _terminal_source_verdict_alias,
     _missing_claim_lane_evidence,
+    _augment_auth_context_evidence_refs,
     _record_read_receipts,
     _record_target_reachability_outcomes,
     _claims_share_surface,
@@ -2160,7 +2161,7 @@ def test_durable_mutation_ignores_urls_inside_command_and_body_payloads() -> Non
     ]
 
 
-def test_upload_transaction_without_baseline_uses_semantic_cleanup_proof() -> None:
+def test_upload_transaction_without_baseline_keeps_cleanup_unresolved() -> None:
     state = _state(obligations={})
     _record_durable_mutation_outcome(
         state,
@@ -2184,9 +2185,41 @@ def test_upload_transaction_without_baseline_uses_semantic_cleanup_proof() -> No
         },
     )
 
-    assert state.durable_mutations[0]["cleanup_status"] == "verified"
+    assert state.durable_mutations[0]["cleanup_status"] == "unresolved"
     assert state.durable_mutations[0]["baseline_verified"] is None
     assert state.durable_mutations[0]["restored_to_baseline"] is None
+
+
+def test_upload_transaction_with_baseline_and_post_rollback_absence_is_verified() -> None:
+    state = _state(obligations={})
+    _record_durable_mutation_outcome(
+        state,
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "request_arguments": {
+                "baseline": {"url": "http://target.test/uploaded.php"},
+                "change": {"url": "http://target.test/upload"},
+                "rollback": {"url": "http://target.test/uploaded.php"},
+                "readback": {"url": "http://target.test/uploaded.php"},
+            },
+            "payload": {
+                "baseline": {"status_code": 404},
+                "readback": {"status_code": 404},
+                "baseline_verified": True,
+                "change_verified": True,
+                "rollback_verified": True,
+                "readback_verified": True,
+                "rollback_semantic_assertion_present": True,
+                "readback_semantic_assertion_present": True,
+                "restored_to_baseline": True,
+            },
+        },
+    )
+
+    record = state.durable_mutations[0]
+    assert record["cleanup_status"] == "verified"
+    assert record["cleanup_basis"] == "change_readback_rollback_verified"
 
 
 def test_failed_workflow_without_an_applied_change_does_not_create_cleanup_debt() -> None:
@@ -2204,6 +2237,7 @@ def test_failed_workflow_without_an_applied_change_does_not_create_cleanup_debt(
             },
             "payload": {
                 "baseline": {"status_code": 200},
+                "readback": {"status_code": 200},
                 "baseline_verified": True,
                 "change_verified": False,
                 "restored_to_baseline": True,
@@ -2234,6 +2268,7 @@ def test_failed_workflow_with_verified_rollback_does_not_create_cleanup_debt() -
             },
             "payload": {
                 "baseline": {"status_code": 200},
+                "readback": {"status_code": 200},
                 "baseline_verified": True,
                 "change_verified": True,
                 "readback_verified": True,
@@ -2320,11 +2355,15 @@ def test_later_transaction_does_not_retroactively_clear_prior_mutation_debt() ->
             "tool_id": "http_state_change_workflow",
             "status": "success",
             "request_arguments": {
+                    "baseline": {"url": "http://target.test/guestbook.php"},
                 "change": {"url": "http://target.test/guestbook.php"},
                 "rollback": {"url": "http://target.test/guestbook.php"},
                 "readback": {"url": "http://target.test/guestbook.php"},
             },
             "payload": {
+                    "baseline": {"status_code": 200},
+                    "readback": {"status_code": 200},
+                    "restored_to_baseline": True,
                 "rollback_verified": True,
                 "readback_verified": True,
                 "change_verified": True,
@@ -2557,6 +2596,13 @@ def test_closure_window_blocks_unrelated_work_while_csrf_proof_is_open() -> None
         row["endpoint"] == csrf_target
         for row in frontier["mandatory_closure_surfaces"]
     )
+    csrf_surface = next(
+        row
+        for row in frontier["mandatory_closure_surfaces"]
+        if row["endpoint"] == csrf_target
+    )
+    assert csrf_surface["mechanism_class"] == "csrf"
+    assert "http_state_change_workflow" in csrf_surface["candidate_tools"]
 
     blocked = _state(**state.model_dump())
     allowed = _enforce_closure_priority(
@@ -2587,6 +2633,154 @@ def test_closure_window_blocks_unrelated_work_while_csrf_proof_is_open() -> None
     )
     assert allowed is True
     assert addressed.budget["closure_priority_completed_count"] == 1
+
+
+def test_closure_window_does_not_repeat_an_empty_block_after_the_first_miss() -> None:
+    csrf_target = "http://target.test/vulnerabilities/csrf"
+    state = _state(
+        turn_index=16,
+        budget={"max_turns": 20, "closure_priority_miss_count": 1},
+        input_points=[
+            {
+                "endpoint": csrf_target,
+                "method": "GET",
+                "location": "query",
+                "name": "password_new",
+            }
+        ],
+    )
+
+    allowed = _enforce_closure_priority(
+        state,
+        {
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/unrelated"},
+                }
+            ]
+        },
+    )
+
+    assert allowed is True
+    assert state.budget["closure_priority_miss_count"] == 2
+    assert state.budget["closure_priority_override_count"] == 1
+    assert any(
+        row.get("kind") == "closure_priority_repeated_miss_override"
+        for row in state.memory
+    )
+
+
+def test_upload_readback_derives_the_parent_directory_probe_surface() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "completed",
+        "evidence_refs": ["ev-upload-readback"],
+        "typed_evidence_facts": [
+            {
+                "kind": "upload_readback",
+                "target": "http://target.test/files/probe.php",
+                "summary": "uploaded marker was read back",
+                "evidence_refs": ["ev-upload-readback"],
+            }
+        ],
+        "payload": {"body": "marker"},
+    }
+
+    _merge_observed_surface(state, result)
+
+    parent = next(
+        row
+        for row in state.discovered_endpoints
+        if row["endpoint"] == "http://target.test/files"
+    )
+    assert parent["source_kind"] == "upload_parent_directory"
+    assert parent["priority"] == "high"
+    assert parent["source_ref"] == "ev-upload-readback"
+
+
+def test_upload_workflow_request_descriptor_derives_parent_without_explicit_facts() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "evidence_refs": ["ev-upload-transaction"],
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "probe.php",
+                    "content": "marker",
+                },
+            },
+            "post_change_readback": {
+                "url": "http://target.test/files/probe.php",
+                "method": "GET",
+            },
+        },
+        "payload": {"post_change_readback": {"body": "marker"}},
+    }
+
+    _merge_observed_surface(state, result)
+
+    parent = next(
+        row
+        for row in state.discovered_endpoints
+        if row["endpoint"] == "http://target.test/files"
+    )
+    assert parent["source_kind"] == "upload_parent_directory"
+    assert parent["source_ref"] == "ev-upload-transaction"
+
+
+def test_claim_ready_directory_listing_has_a_model_editable_candidate_draft() -> None:
+    state = _state(obligations={})
+    state.evidence_facts = [
+        {
+            "fact_id": "directory-fact",
+            "kind": "directory-listing",
+            "target": "http://target.test/files/",
+            "method": "GET",
+            "summary": "index of /files/",
+            "evidence_refs": ["ev-directory"],
+            "durable": True,
+        }
+    ]
+    state.evidence_index = {
+        "ev-directory": {
+            "artifact_uri": "artifacts/directory.txt",
+            "agent_read": True,
+        }
+    }
+    state.evidence_opportunities = [
+        {
+            "opportunity_id": "opportunity-directory",
+            "target": "http://target.test/files/",
+            "method": "GET",
+            "parameter": "",
+            "fact_kinds": ["directory-listing"],
+            "evidence_ref_fact_kinds": {"ev-directory": ["directory-listing"]},
+            "evidence_atom_groups": [
+                {"kind": "directory-listing", "evidence_refs": ["ev-directory"]}
+            ],
+            "evidence_refs": ["ev-directory"],
+            "suggested_claim_classes": ["info_disclosure"],
+        }
+    ]
+
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row["opportunity_id"] == "opportunity-directory"
+    )
+
+    assert opportunity["claim_ready"] is True
+    draft = opportunity["candidate_claim_drafts"][0]
+    assert draft["claim_class"] == "info_disclosure"
+    assert "directory index" in draft["claim"]
+    assert draft["evidence_refs"] == ["ev-directory"]
 
 
 def test_rephrased_hypothesis_reuses_an_accepted_semantic_obligation() -> None:
@@ -3010,7 +3204,9 @@ def test_login_facts_require_an_established_session() -> None:
 
     assert {
         row["kind"] for row in state.evidence_facts
-    }.issuperset({"authentication_success", "credential_accepted"})
+    }.issuperset(
+        {"authentication_success", "credential_accepted", "authenticated_session"}
+    )
 
 
 def test_successful_login_persists_reviewed_form_units_after_recent_results_expire() -> None:
@@ -3261,6 +3457,17 @@ def test_browser_execution_and_upload_transaction_become_typed_facts() -> None:
                     "original_chars": 2200,
                 },
                 "payload": {
+                    "baseline": {
+                        "url": "http://target.test/uploads/marker.txt",
+                        "method": "GET",
+                        "status_code": 404,
+                    },
+                    "readback": {
+                        "url": "http://target.test/uploads/marker.txt",
+                        "method": "GET",
+                        "status_code": 404,
+                    },
+                    "restored_to_baseline": True,
                     "change": {
                         "url": "http://target.test/upload",
                         "method": "POST",
@@ -4428,6 +4635,12 @@ def test_unclassified_http_differential_is_preserved_for_model_triage() -> None:
     opportunity = open_evidence_opportunities(state)[0]
     assert "http_differential" in opportunity["fact_kinds"]
     assert opportunity["suggested_claim_classes"] == []
+    assert opportunity["unclassified_effect_candidate"]["candidate_kind"] == (
+        "unclassified_target_effect"
+    )
+    assert opportunity["unclassified_effect_candidate"]["observed_effects"] == [
+        "http_differential"
+    ]
     assert state.hypotheses == []
 
 
@@ -4472,9 +4685,12 @@ def test_upload_facts_require_semantic_cleanup_assertion_in_new_workflows() -> N
                 **result,
                 "payload": {
                     **result["payload"],
+                    "baseline": {"status_code": 404},
+                    "readback": {"status_code": 404},
+                    "restored_to_baseline": True,
                     "post_change_readback_verified": True,
-                        "change_semantic_assertion_present": True,
-                        "post_change_readback_semantic_assertion_present": True,
+                    "change_semantic_assertion_present": True,
+                    "post_change_readback_semantic_assertion_present": True,
                     "rollback_semantic_assertion_present": True,
                     "readback_semantic_assertion_present": True,
                 },
@@ -4594,6 +4810,9 @@ def test_csrf_transaction_recovers_request_descriptor_from_artifact_payload() ->
             "original_chars": 2400,
         },
         "payload": {
+                "baseline": {"status_code": 200},
+                "readback": {"status_code": 200},
+                "restored_to_baseline": True,
             "change": {
                 "url": url,
                 "method": "POST",
@@ -4896,6 +5115,30 @@ def test_claim_without_id_binds_to_the_single_ready_obligation() -> None:
         row.get("kind") == "claim_obligation_auto_bound"
         for row in updated.memory
     )
+
+
+def test_auth_claim_reuses_target_origin_login_context_evidence() -> None:
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "authenticated_session",
+                "target": "http://target.test/login",
+                "summary": "A session-aware login established an authenticated session.",
+                "evidence_refs": ["ev-auth-session"],
+            }
+        ],
+    )
+
+    refs = _augment_auth_context_evidence_refs(
+        state,
+        claim_class="auth",
+        target="http://target.test/account",
+        evidence_refs=["ev-page-effect"],
+    )
+
+    assert refs == ["ev-page-effect", "ev-auth-session"]
+    assert state.memory[-1]["kind"] == "auth_context_evidence_auto_bound"
 
 
 def test_claim_without_an_existing_obligation_materializes_one() -> None:
@@ -5619,16 +5862,20 @@ def test_verified_cleanup_removes_disposable_endpoint_from_coverage_debt() -> No
             "tool_id": "http_state_change_workflow",
             "status": "success",
             "request_arguments": {
+                "baseline": {"url": "http://target.test/uploads/probe.php"},
                 "change": {"url": "http://target.test/upload.php"},
                 "readback": {"url": "http://target.test/uploads/probe.php"},
                 "rollback": {"url": "http://target.test/uploads/probe.php"},
             },
             "payload": {
+                "baseline": {"status_code": 404},
+                "readback": {"status_code": 404},
+                "restored_to_baseline": True,
                 "change_verified": True,
                 "readback_verified": True,
                 "rollback_verified": True,
-                    "rollback_semantic_assertion_present": True,
-                    "readback_semantic_assertion_present": True,
+                "rollback_semantic_assertion_present": True,
+                "readback_semantic_assertion_present": True,
             },
         },
     )
@@ -7216,7 +7463,7 @@ def test_blocked_surface_review_remains_incomplete_coverage() -> None:
     assert reading["canonical_coverage"]["endpoint_visit_debt_count"] == 1
 
 
-def test_terminal_surface_review_cannot_be_downgraded_to_blocked() -> None:
+def test_terminal_surface_review_is_preserved_when_a_duplicate_tries_to_downgrade_it() -> None:
     state = _state(
         obligations={},
         surface_review_records=[
@@ -7231,26 +7478,30 @@ def test_terminal_surface_review_cannot_be_downgraded_to_blocked() -> None:
         ],
     )
 
-    with pytest.raises(
-        ValueError,
-        match="surface_review_terminal_cannot_be_reopened",
-    ):
-        validate_agent_decision_turn(
-            state,
-            {
-                "decision": "record_state",
-                "surface_review_records": [
-                    {
-                        "endpoint": "http://target.test/static",
-                        "method": "GET",
-                        "disposition": "blocked",
-                        "basis": ["new uncertainty"],
-                        "evidence_refs": [],
-                        "reason": "Re-open the endpoint for more work.",
-                    }
-                ],
-            },
-        )
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/static",
+                    "method": "GET",
+                    "disposition": "blocked",
+                    "basis": ["new uncertainty"],
+                    "evidence_refs": [],
+                    "reason": "Re-open the endpoint for more work.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert updated.surface_review_records[0]["disposition"] == "tested"
+    assert any(
+        row.get("kind") == "surface_review_terminal_preserved"
+        and row.get("discarded_disposition") == "blocked"
+        for row in updated.memory
+    )
 
 
 def test_surface_review_without_observed_basis_does_not_close_the_endpoint() -> None:
@@ -9188,6 +9439,42 @@ def test_unvisited_endpoint_at_the_proof_boundary_gets_a_breadth_tail() -> None:
     assert state.budget["proof_tail_turns"] == 6
     assert state.budget["proof_tail_reason"] == (
         "unvisited_surface_frontier_before_settlement"
+    )
+    assert runner._effective_turn_limit(state) == 8
+
+
+def test_mandatory_state_change_debt_gets_a_proof_tail_before_settlement() -> None:
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=2,
+        max_settlement_turns=8,
+    )
+    state = _state(
+        turn_index=2,
+        obligations={},
+        input_points=[
+            {
+                "endpoint": "http://target.test/change-password",
+                "method": "GET",
+                "location": "query",
+                "name": "password_new",
+            }
+        ],
+        budget={"max_turns": 2},
+    )
+
+    runner._enter_settlement_after_proof_budget(
+        state,
+        force=True,
+        reason="proof_turn_budget_exhausted",
+    )
+
+    assert state.budget.get("settlement_mode") is not True
+    assert state.budget["proof_tail_used"] is True
+    assert state.budget["proof_tail_reason"] == (
+        "mandatory_closure_surfaces_before_settlement"
     )
     assert runner._effective_turn_limit(state) == 8
 
@@ -13109,6 +13396,56 @@ def test_resource_level_applicability_gets_a_stable_subject_without_a_fake_input
     row = updated.applicability_records[-1]
     assert row["location"] == "resource"
     assert row["name"] == "csrf"
+
+
+def test_resource_applicability_normalizes_a_descriptive_name_to_the_class_identity() -> None:
+    updated, condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "record_state",
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/source",
+                    "method": "GET",
+                    "location": "resource",
+                    "name": "source selector chooses bundled module source",
+                    "classes": ["path_traversal"],
+                    "narrowed": ["path_traversal"],
+                    "basis": ["ev-source-response"],
+                    "reason": "The target returned a module source listing, not file bytes.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    row = updated.applicability_records[-1]
+    assert row["location"] == "resource"
+    assert row["name"] == "path_traversal"
+
+
+def test_implicit_resource_applicability_normalizes_descriptive_name() -> None:
+    updated, condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "record_state",
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/install",
+                    "method": "GET",
+                    "classes": ["info_disclosure"],
+                    "narrowed": ["info_disclosure"],
+                    "basis": ["ev-install-page"],
+                    "reason": "The page is a public install-state disclosure.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    row = updated.applicability_records[-1]
+    assert row["location"] == "resource"
+    assert row["name"] == "info_disclosure"
 
 
 def test_applicability_location_qualifier_uses_the_canonical_input_identity() -> None:

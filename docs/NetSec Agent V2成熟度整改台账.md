@@ -1464,3 +1464,43 @@ deterministic fallback report 是否成功持久化，以及 capability oracle �
 sibling 推导、高风险 evidence 自动候选提升、settlement 前清理验证，以及把
 transcript 工作集替换为稳定事实板与证据指针。完成后先跑离线 trace 和 oracle
 regression，再决定是否允许 R135。
+
+## R134 后根因收口（2026-11-21，未起新 run）
+
+这轮没有继续做 DVWA 特判，而是把 R134 暴露的 9 类机制收敛为通用合同：
+
+1. **Scope canonicalization**：`host:port/path` 目标按完整 authority + path 解析；
+   已授权 `127.0.0.1:9100/vulnerabilities/brute/` 不再被误判为 scope 外，错误端口仍阻断。
+2. **Upload sibling derivation**：目标确认上传文件可读后，自动生成其高优先级父目录探测面；
+   该面保留 evidence ref、`upload_parent_directory` origin，并成为 blocking coverage debt。
+3. **Evidence candidate promotion**：claim-ready evidence opportunity 现在生成模型可编辑的
+   `candidate_claim_drafts`；未知 effect 生成不含预设类别的
+   `unclassified_effect_candidate`，oracle/固定类别不参与 Host 探索策略。
+4. **Closure gate anti-deadlock**：第一次无关动作仍被拦截；连续第二次 miss 不再产生空
+   `execute_tools`。阻断消息携带机制、证据形状、candidate tools 和 required work，强制债务仍保持。
+5. **Mandatory proof tail**：proof boundary 到达时若仍有 state-changing mandatory closure
+   debt，则在 settlement 前给一次 6-turn bounded target-tool continuation；不进入无工具结算后空耗。
+6. **Contract normalization**：重复的 terminal surface review 幂等保留，不再让整批
+   `record_state` 失败；资源级 applicability 的描述性 name 自动归一为 class identity。
+7. **Auth context reuse**：`authenticated_session` 进入 durable fact 集；auth claim 自动绑定同 origin
+   的 login/session evidence，避免已有会话仍报 `claim_lane_evidence_missing`。
+8. **Cleanup truth**：成功 mutation 只有在 baseline、compensating rollback、同路径
+   post-rollback readback 和 `restored_to_baseline=true` 同时成立时才算 verified；
+   rollback 响应本身不再能清理债务或留下靶场文件。
+9. **Context frontier protection**：`coverage_debt` 不再被 hard-budget drop order 删除；
+   hard compaction 使用 identity-first coverage rows；claim-ready context 删除冗余 proof-contract
+   副本，同时保留 claim projection、candidate draft 和 coverage frontier。
+
+### 回归结果
+
+- Host target loop + context：`469 passed`。
+- Tool depth + scope policy + frontier prioritization：`71 passed`。
+- Canonical ledger + coverage + evidence/proof contracts：`133 passed`。
+- Acceptance scorecard + Report Writer + Host replay + non-DVWA holdout：`69 passed`。
+- Agent framework / worker scope / target shape：`151 passed`。
+- Release guards：`168 passed`。
+- `tests/guard/lab_shape_scan.py`：`FAIL=0`，仅保留历史注释/profile 的 warning。
+- Ruff、compileall、`git diff --check`：通过。
+
+结论仍不是 GO：这些修复消除了 R134 已确认的机制缺口，但必须通过下一次 clean run
+验证 scope、父目录探测、candidate 转化、proof tail、清理证明和 context/cache 的真实闭环。
