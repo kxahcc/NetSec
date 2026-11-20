@@ -1400,6 +1400,11 @@ R133 结论仍为 **FAIL / NO-GO**：扫描能力明显恢复，但没有达到�
 ledger/surface/coverage `101 passed`；合计 `676 passed`。Ruff、compileall 和
 `git diff --check` 通过。
 
+- 代码提交：`9b568222d`
+- 计划/验收提交：`257b8f55e`
+- Kali 候选包：`/home/kali/netsec-releases/r135/257b8f55e`
+- 远端 package 验证通过，受影响 7 个套件 `566 passed`
+
 这完成了架构层的首轮收敛，但仍必须用一次新的 clean run 验证：artifact gate 是否被 Agent
 实际执行、CSRF 是否在 closure gate 前进入事务证明、transcript compaction 后 cache 是否保持、
 deterministic fallback report 是否成功持久化，以及 capability oracle 是否不再下降。
