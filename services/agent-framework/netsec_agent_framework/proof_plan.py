@@ -199,7 +199,26 @@ def _required_sequence(
         ]
     if claim_class == "xss":
         method = str(row.get("method") or "GET").strip().upper()
-        if method in {"POST", "PUT", "PATCH", "DELETE"}:
+        evidence_kinds = {
+            _kind_key(item)
+            for item in (
+                _strings(row.get("fact_kinds"))
+                + _strings(row.get("observed_evidence_kinds"))
+            )
+        }
+        storage_required = bool(
+            row.get("storage_required")
+            or row.get("persistence_required")
+            or evidence_kinds.intersection(
+                {
+                    "state-change-readback",
+                    "upload-readback",
+                    "stored-payload",
+                    "persistence-readback",
+                }
+            )
+        )
+        if storage_required:
             return [
                 {
                     "step": "baseline_state_control",
@@ -220,6 +239,33 @@ def _required_sequence(
                 {
                     "step": "post_cleanup_absence",
                     "evidence": "an independent readback proves the marker and state are no longer present",
+                },
+            ]
+        if method in {"POST", "PUT", "PATCH", "DELETE"}:
+            return [
+                {
+                    "step": "control_observation",
+                    "evidence": "record a benign control request through the observed method",
+                },
+                {
+                    "step": "payload_request_response",
+                    "evidence": "the marker-bearing request reaches the server-side rendering path",
+                },
+                {
+                    "step": "independent_readback_if_state_changed",
+                    "evidence": "if the request persisted state, a separate GET must return the marker",
+                },
+                {
+                    "step": "browser_execution_at_sink",
+                    "evidence": "Chromium records target-triggered execution bound to the exact marker",
+                },
+                {
+                    "step": "cleanup_if_persisted",
+                    "evidence": "only a durable write requires removal and restoration proof",
+                },
+                {
+                    "step": "post_cleanup_absence_if_persisted",
+                    "evidence": "if written, an independent readback proves marker and state are absent",
                 },
             ]
         return [

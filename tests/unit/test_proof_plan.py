@@ -268,7 +268,16 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
             "method": "POST",
             "parameter": "message",
             "suggested_claim_classes": ["xss"],
-            "fact_kinds": [],
+            "fact_kinds": ["state_change_readback"],
+        }
+    )
+    post_reflected_xss = enrich_opportunity_with_proof_plan(
+        {
+            "target": "http://target.test/csp",
+            "method": "POST",
+            "parameter": "include",
+            "suggested_claim_classes": ["xss"],
+            "fact_kinds": ["http_differential"],
         }
     )
 
@@ -303,4 +312,15 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
         "browser_execution_at_sink",
         "cleanup_or_restore",
         "post_cleanup_absence",
+    ]
+    assert [
+        row["step"]
+        for row in post_reflected_xss["proof_plans"][0]["required_sequence"]
+    ] == [
+        "control_observation",
+        "payload_request_response",
+        "independent_readback_if_state_changed",
+        "browser_execution_at_sink",
+        "cleanup_if_persisted",
+        "post_cleanup_absence_if_persisted",
     ]
