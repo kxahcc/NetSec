@@ -22,6 +22,7 @@ from agent.core.tool_call import provider_tool_function_name
 from netsec_v2_contracts.class_names import canonical_class_name
 from netsec_v2_contracts.surface_identity import (
     is_placeholder_surface_endpoint,
+    non_surface_endpoint_reason,
 )
 from netsec_v2_contracts.input_semantics import (
     context_only_input_reason,
@@ -2329,6 +2330,9 @@ class HostTargetLoopRunner:
         _synchronize_target_graph(update)
         update.loop_condition = ""
         if bool(update.budget.get("settlement_mode")):
+            ready_obligations_before_close, ready_opportunities_before_close = (
+                claim_ready_ids(update)
+            )
             # A consumed closure budget must not turn accepted findings into a
             # failed mission.  Any unresolved obligation is closed as an explicit
             # non-finding disposition, while every Judge-owned terminal verdict
@@ -2357,7 +2361,18 @@ class HostTargetLoopRunner:
             unvisited_endpoints = unvisited_surface_endpoints(update)
             completion = settlement_reading(update)
             blocked = bool(completion["blocking_debt_count"])
-            update.terminal_status = "budget_exhausted" if blocked else "finished"
+            target_unreachable = bool(update.budget.get("target_unreachable"))
+            truthful_settlement_partial = bool(
+                blocked
+                and not target_unreachable
+                and not ready_obligations_before_close
+                and not ready_opportunities_before_close
+            )
+            update.terminal_status = (
+                "budget_exhausted"
+                if blocked and not truthful_settlement_partial
+                else "finished"
+            )
             # This is a derived reading, not a historical preference.  A stale
             # partial disposition from an earlier projection must not survive a
             # settlement turn whose canonical frontier is now clean.
@@ -2390,7 +2405,7 @@ class HostTargetLoopRunner:
             update.budget["completion_deferred_debt_count"] = completion[
                 "deferrable_debt_count"
             ]
-            if blocked:
+            if blocked and not truthful_settlement_partial:
                 update.budget["exhausted_reason"] = (
                     "target_unreachable"
                     if bool(update.budget.get("target_unreachable"))
@@ -2409,6 +2424,31 @@ class HostTargetLoopRunner:
                 update.budget["settlement_unvisited_endpoints"] = list(
                     unvisited_endpoints
                 )
+            elif truthful_settlement_partial:
+                # The Agent used its complete settlement window without leaving
+                # an unsubmitted claim-ready item. This is a successful session
+                # with explicit partial coverage, not a runtime budget failure.
+                update.budget["settlement_model_partial_finish"] = True
+                update.budget["completion_mode"] = "truthful_partial_finish"
+                update.budget["coverage_disposition"] = (
+                    "partial_after_settlement_budget"
+                )
+                update.budget["terminal_reason"] = (
+                    "settlement_budget_elapsed_truthful_partial"
+                )
+                update.budget["settlement_unresolved_coverage_gap_count"] = (
+                    remaining_coverage_gap_count
+                )
+                update.budget["settlement_unresolved_coverage_requirements"] = list(
+                    unresolved_coverage
+                )
+                update.budget["settlement_unreviewed_units"] = list(
+                    unreviewed_units
+                )
+                update.budget["settlement_unvisited_endpoints"] = list(
+                    unvisited_endpoints
+                )
+                update.budget.pop("exhausted_reason", None)
             else:
                 update.budget.pop("exhausted_reason", None)
                 update.budget.pop("terminal_reason", None)
@@ -2688,6 +2728,10 @@ class HostTargetLoopRunner:
         state.budget["proof_budget_handoff_turn"] = max(
             proof_limit,
             _non_negative_int(state.turn_index),
+        )
+        state.budget["effective_turn_limit"] = (
+            state.budget["proof_budget_handoff_turn"]
+            + self.max_settlement_turns
         )
         state.budget["proof_budget_handoff_reason"] = (
             reason or "proof_turn_budget_exhausted"
@@ -4208,78 +4252,86 @@ def _sensitive_surface_exposure(
     return None
 
 
-def _nested_request_urls(value: Any) -> list[str]:
-    """Return request URLs in a tool payload without following response bodies."""
-
-    urls: list[str] = []
-
-    def visit(item: Any) -> None:
-        if isinstance(item, Mapping):
-            for key, child in item.items():
-                key_name = str(key).strip().casefold()
-                if key_name in {"url", "target", "endpoint"} and isinstance(child, str):
-                    candidate = _canonical_endpoint(child)
-                    if candidate:
-                        urls.append(candidate)
-                elif key_name not in {
-                    "body",
-                    "response_preview",
-                    "summary",
-                    "error",
-                    "stderr",
-                    "stdout",
-                    "text_sample",
-                }:
-                    visit(child)
-        elif isinstance(item, (list, tuple)):
-            for child in item[:24]:
-                visit(child)
-
-    visit(value)
-    return list(dict.fromkeys(urls))
-
-
-def _sensitive_surface_subject_url(
+def _sensitive_surface_observations(
     arguments: Mapping[str, Any],
     payload: Mapping[str, Any],
     summary: str,
-    signal: str,
-) -> str:
-    """Select the nested request URL that actually produced a sensitive response."""
+) -> list[dict[str, Any]]:
+    """Evaluate direct and transactional requests with their own HTTP semantics."""
 
-    fallback = str(
+    candidates: list[tuple[str, str, Mapping[str, Any]]] = []
+    outer_url = str(
         arguments.get("url")
         or arguments.get("target")
         or arguments.get("endpoint")
         or ""
     ).strip()
-    candidates = _nested_request_urls(arguments)
-    if not candidates:
-        return fallback
-    response_text = "\n".join(
-        (
-            str(summary or ""),
-            json.dumps(payload, ensure_ascii=False, default=str)[:20_000],
-        )
-    )
-    if signal == "directory-listing":
-        index_paths = {
-            match.rstrip("/").casefold()
-            for match in re.findall(
-                r"Index of\s+(/[^\s<>'\"]+)",
-                response_text,
-                re.IGNORECASE,
+    if outer_url:
+        candidates.append(
+            (
+                outer_url,
+                str(arguments.get("method") or "GET").strip().upper(),
+                payload,
             )
-        }
-        for candidate in candidates:
-            path = unquote(urlparse(candidate).path).rstrip("/").casefold()
-            if path and path in index_paths:
-                return candidate
-        for candidate in candidates:
-            path = unquote(urlparse(candidate).path).rstrip("/").casefold()
-            if path and path in response_text.casefold():
-                return candidate
-    return fallback
+        )
+    for phase in (
+        "baseline",
+        "change",
+        "post_change_readback",
+        "rollback",
+        "readback",
+    ):
+        request = arguments.get(phase)
+        snapshot = payload.get(phase)
+        if not isinstance(request, Mapping) and not isinstance(snapshot, Mapping):
+            continue
+        request = request if isinstance(request, Mapping) else {}
+        snapshot = snapshot if isinstance(snapshot, Mapping) else {}
+        url = str(request.get("url") or snapshot.get("url") or "").strip()
+        if not url:
+            continue
+        candidates.append(
+            (
+                url,
+                str(
+                    request.get("method")
+                    or snapshot.get("method")
+                    or "GET"
+                ).strip().upper(),
+                snapshot,
+            )
+        )
+    observations: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for url, method, response in candidates:
+        response_summary = (
+            json.dumps(response, ensure_ascii=False, default=str)[:20_000]
+            if response is not payload
+            else summary
+        )
+        detected = _sensitive_surface_exposure(
+            url=url,
+            method=method,
+            summary=response_summary,
+            payload=response,
+        )
+        if not detected:
+            continue
+        claim_class, signal, description = detected
+        identity = (_canonical_endpoint(url), method, signal)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        observations.append(
+            {
+                "target": _canonical_endpoint(url),
+                "method": method,
+                "claim_class": claim_class,
+                "signal": signal,
+                "summary": description,
+            }
+        )
+    return observations
 
 
 def _artifact_source_target(state: HostTargetLoopState, uri: Any) -> str:
@@ -4689,9 +4741,35 @@ def _record_claim_revision_requirement(
     parameter = _semantic_parameter_key(
         obligation.get("parameter") or obligation.get("param")
     )
-    key = hashlib.sha256(
+    evidence_refs = _string_values(
+        verdict.get("evidence_refs")
+        or verdict.get("evidence_ref")
+        or obligation.get("evidence_refs")
+    )
+    base_key = hashlib.sha256(
         "\x1f".join((claim_class, target, method, parameter)).encode("utf-8")
     ).hexdigest()[:16]
+    base_revision_obligation_id = f"obligation:claim-revision:{base_key}"
+    base_revision = state.obligations.get(base_revision_obligation_id)
+    base_status = (
+        str(base_revision.get("status") or "").strip().lower()
+        if isinstance(base_revision, Mapping)
+        else ""
+    )
+    new_evidence_aliases = _evidence_reference_aliases(evidence_refs)
+    prior_evidence_aliases = _evidence_reference_aliases(
+        base_revision.get("evidence_refs") if isinstance(base_revision, Mapping) else ()
+    )
+    evidence_delta = new_evidence_aliases - prior_evidence_aliases
+    key = base_key
+    if (
+        base_status in {"refuted", "inconclusive", "not_attempted"}
+        and evidence_delta
+    ):
+        evidence_key = hashlib.sha256(
+            "\x1f".join(sorted(new_evidence_aliases)).encode("utf-8")
+        ).hexdigest()[:10]
+        key = f"{base_key}-{evidence_key}"
     revision_id = f"claim-revision-{key}"
     revision_obligation_id = f"obligation:claim-revision:{key}"
     rows = [
@@ -4806,11 +4884,6 @@ def _record_claim_revision_requirement(
         or not target
     ):
         return
-    evidence_refs = _string_values(
-        verdict.get("evidence_refs")
-        or verdict.get("evidence_ref")
-        or obligation.get("evidence_refs")
-    )
     if not evidence_refs:
         return
     supported_core = str(verdict.get("supported_core") or "").strip()
@@ -4905,14 +4978,15 @@ def _record_claim_revision_requirement(
         "model_claim_text_required": True,
         "new_identity_required": True,
         "instruction": (
-            "Use this revision obligation id with a new, narrower model-authored "
-            "finding claim for only the independently demonstrated mechanism or "
-            "effect. Treat missing as items to remove unless the evidence already "
-            "contains them. Do not repeat unsupported auth scope, transport/scheme, "
-            "impact, or sibling-file assertions."
+            "Use this revision obligation id with a new model-authored finding claim "
+            "whose scope exactly matches the cited evidence. Treat missing as items "
+            "to remove unless the evidence already contains them. If newer evidence "
+            "proves a stronger effect than the prior revision, state that stronger "
+            "supported effect; do not preserve an underclaimed limitation that the "
+            "evidence contradicts."
             if attempt_count == 1
-            else "A narrow revision already failed once. Change the proof strategy "
-            "or stop this proposition and record the unresolved limitation."
+            else "This evidence set already failed once. Change the proof strategy "
+            "or record the unresolved limitation; do not resubmit identical evidence."
         ),
     }
     rows = [
@@ -4947,6 +5021,109 @@ def _record_claim_revision_requirement(
         "missing": list(missing[:12]),
         "reason": "Model must author a narrower exact claim from the cited evidence.",
     }
+
+
+def _open_revision_from_terminal_resubmission(
+    state: HostTargetLoopState,
+    obligation: Mapping[str, Any],
+    claim: Mapping[str, Any],
+) -> tuple[str, dict[str, Any]] | None:
+    """Route new evidence on a terminal claim to a fresh Judge-owned revision.
+
+    A terminal obligation is immutable, but its evidence set is not the final
+    evidence set the Agent may observe.  R128 proved a DOM-XSS obligation
+    refuted, then recorded two later browser artifacts whose live alert dialogs
+    contradicted the underclaim.  Re-submitting that stronger claim directly to
+    the terminal obligation was correctly ignored, but no revision identity was
+    opened, so the proof could never reach the Judge.
+    """
+
+    status = str(obligation.get("status") or "").strip().lower()
+    if status not in {"refuted", "inconclusive", "not_attempted", "closed"}:
+        return None
+    claim_text = str(claim.get("claim") or claim.get("statement") or "").strip()
+    claim_refs = _string_values(
+        claim.get("evidence_refs") or claim.get("evidence_ref")
+    )
+    if not claim_text or not claim_refs:
+        return None
+    if _hypothesis_semantic_identity({**dict(obligation), **dict(claim)}) != (
+        _hypothesis_semantic_identity(obligation)
+    ):
+        return None
+
+    _record_claim_revision_requirement(
+        state,
+        obligation,
+        status=status,
+        verdict={
+            "supported_core": claim_text,
+            "missing": [],
+            "evidence_refs": claim_refs,
+        },
+    )
+    requirement = next(
+        (
+            row
+            for row in reversed(
+                state.budget.get("claim_revision_opportunities") or ()
+            )
+            if isinstance(row, Mapping)
+            and str(row.get("source_obligation_id") or "")
+            == str(obligation.get("id") or "")
+            and set(claim_refs).intersection(
+                _string_values(row.get("evidence_refs"))
+            )
+        ),
+        None,
+    )
+    if not isinstance(requirement, Mapping):
+        return None
+    revision_id = str(requirement.get("obligation_id") or "").strip()
+    revision = state.obligations.get(revision_id)
+    if not isinstance(revision, dict):
+        return None
+    if str(revision.get("status") or "").strip().lower() in (
+        _JUDGE_ONLY_OBLIGATION_STATUSES
+    ) and not bool(revision.get("retry_open")):
+        return None
+    revision.update(
+        {
+            "claim": claim_text,
+            "claim_class": canonical_class_name(
+                claim.get("claim_class") or obligation.get("claim_class")
+            ),
+            "effect_kind": claim.get("effect_kind")
+            or obligation.get("effect_kind"),
+            "target": str(
+                claim.get("target") or obligation.get("target") or ""
+            ).strip(),
+            "method": str(
+                claim.get("method") or obligation.get("method") or "GET"
+            ).strip().upper(),
+            "parameter": str(
+                claim.get("parameter") or obligation.get("parameter") or ""
+            ).strip(),
+            "evidence_refs": list(dict.fromkeys(claim_refs))[:24],
+            "supported_core": claim_text[:1200],
+            "missing": [],
+            "status": "ready_for_claim",
+            "reason": (
+                "New evidence contradicted a terminal underclaim; this distinct "
+                "revision remains Judge-owned work."
+            ),
+        }
+    )
+    state.memory.append(
+        {
+            "kind": "terminal_claim_resubmission_revision_opened",
+            "source_obligation_id": str(obligation.get("id") or ""),
+            "revision_obligation_id": revision_id,
+            "evidence_ref_count": len(claim_refs),
+            "turn_index": state.turn_index,
+        }
+    )
+    return revision_id, revision
 
 
 def _append_judge_catalog_facts(
@@ -5512,6 +5689,12 @@ def _record_typed_evidence_facts(
                     ),
                 )
             )
+            parsed_target = urlparse(target)
+            if parsed_target.scheme and parsed_target.netloc:
+                fact_targets["session_cookie_script_access"] = (
+                    f"{parsed_target.scheme.casefold()}://"
+                    f"{parsed_target.netloc.casefold()}"
+                )
         if bool(payload.get("session_replay_success")):
             kinds.append(
                 (
@@ -5519,6 +5702,12 @@ def _record_typed_evidence_facts(
                     "An independent client replayed the target session and received authenticated content",
                 )
             )
+            parsed_target = urlparse(target)
+            if parsed_target.scheme and parsed_target.netloc:
+                fact_targets["session_replay_success"] = (
+                    f"{parsed_target.scheme.casefold()}://"
+                    f"{parsed_target.netloc.casefold()}"
+                )
         for kind, text in kinds:
             fact_target = fact_targets.get(kind, target)
             if kind in {
@@ -5872,6 +6061,8 @@ def _record_evidence_opportunities(
     them to a hypothesis or explicitly disposes of the observation.
     """
 
+    from .domain_ledger import is_resource_level_claim_class
+
     existing = {
         str(row.get("opportunity_id") or ""): dict(row)
         for row in state.evidence_opportunities
@@ -5959,25 +6150,16 @@ def _record_evidence_opportunities(
             )
             jobs.append(("file_upload", "upload_readback", fact))
 
-        sensitive_surface = _sensitive_surface_exposure(
-            url=str(
-                arguments.get("url")
-                or arguments.get("target")
-                or arguments.get("endpoint")
-                or ""
-            ),
-            method=str(arguments.get("method") or "GET").strip().upper(),
-            summary=tool_result_summary(result, limit=6_000),
-            payload=payload,
+        sensitive_surfaces = _sensitive_surface_observations(
+            arguments,
+            payload,
+            tool_result_summary(result, limit=6_000),
         )
-        if sensitive_surface:
-            claim_class, signal, observation = sensitive_surface
-            sensitive_target = _sensitive_surface_subject_url(
-                arguments,
-                payload,
-                tool_result_summary(result, limit=6_000),
-                signal,
-            )
+        for sensitive_surface in sensitive_surfaces:
+            claim_class = str(sensitive_surface["claim_class"])
+            signal = str(sensitive_surface["signal"])
+            observation = str(sensitive_surface["summary"])
+            sensitive_target = str(sensitive_surface["target"])
             fact_kinds.add(signal)
             jobs.append(
                 (
@@ -6022,6 +6204,16 @@ def _record_evidence_opportunities(
                     target = _canonical_endpoint(descriptor[0])
                     method = descriptor[1]
                     parameter = descriptor[2]
+            if is_resource_level_claim_class(class_name):
+                method = "GET"
+                parameter = ""
+                if class_name == "weak_session":
+                    parsed_target = urlparse(target)
+                    if parsed_target.scheme and parsed_target.netloc:
+                        target = (
+                            f"{parsed_target.scheme.casefold()}://"
+                            f"{parsed_target.netloc.casefold()}"
+                        )
             confidence_basis = str(fact.get("summary") or fact_kind)
             candidate_id = hashlib.sha256(
                 "|".join((fact_kind, target, method, parameter)).encode("utf-8")
@@ -6058,10 +6250,16 @@ def _record_evidence_opportunities(
                 if isinstance(prior.get("evidence_atom_groups"), (list, tuple))
                 else []
             )
-            job_refs = {
-                *evidence_refs,
-                *_string_values(fact.get("evidence_refs")),
-            }
+            fact_refs = set(_string_values(fact.get("evidence_refs")))
+            job_refs = fact_refs or set(evidence_refs)
+            job_kinds = {fact_kind}
+            for candidate_fact in facts:
+                if set(_string_values(candidate_fact.get("evidence_refs"))).intersection(
+                    job_refs
+                ):
+                    candidate_kind = str(candidate_fact.get("kind") or "").strip()
+                    if candidate_kind:
+                        job_kinds.add(candidate_kind)
             job_ref_fact_kinds = {
                 str(reference): [fact_kind]
                 for reference in job_refs
@@ -6099,7 +6297,12 @@ def _record_evidence_opportunities(
                 "target": target,
                 "method": method,
                 "parameter": parameter,
-                "fact_kinds": sorted(fact_kinds),
+                "fact_kinds": sorted(
+                    {
+                        *_string_values(prior.get("fact_kinds")),
+                        *job_kinds,
+                    }
+                ),
                 "evidence_ref_fact_kinds": merged_ref_fact_kinds,
                 "evidence_atom_groups": merged_atom_groups,
                 "evidence_refs": merged_refs[:8],
@@ -9900,10 +10103,13 @@ def _canonical_endpoint(value: Any) -> str:
     # and cannot be "visited" or reviewed as one.
     if any(token in path for token in ("*", "{", "}")):
         return ""
-    return (
+    endpoint = (
         f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
         f"{parsed.path or '/'}"
     ).rstrip("/") or f"{parsed.scheme.lower()}://{parsed.netloc.lower()}/"
+    if non_surface_endpoint_reason(endpoint):
+        return ""
+    return endpoint
 
 
 def _is_static_source_target(url: str) -> bool:
@@ -9947,14 +10153,22 @@ def _is_placeholder_endpoint(value: Any) -> bool:
 
 def _normalize_input_location(value: Any) -> str:
     location = str(value or "").strip().lower().replace("-", "_")
+    if ":" in location:
+        location = location.split(":", 1)[0].strip()
     return {
         "body": "body_form",
         "form": "body_form",
+        "body_form": "body_form",
         "multipart": "upload",
         "file": "upload",
         "json": "body_json",
+        "body_json": "body_json",
         "url": "query",
+        "query": "query",
         "header": "headers",
+        "headers": "headers",
+        "cookie": "cookie",
+        "path": "path",
         "path_param": "path",
     }.get(location, location)
 
@@ -14389,6 +14603,14 @@ def validate_agent_decision_turn(
                     "applicability_narrowed_must_list_class_codes:"
                     + ",".join(invalid_narrowed)
                 )
+            basis_values = _string_values(raw.get("basis"))
+            reason_value = str(raw.get("reason") or "").strip()
+            if identity_classes and (not basis_values or not reason_value):
+                raise ValueError(
+                    "applicability_judgement_requires_evidence_and_reason:"
+                    f"endpoint={endpoint!r}:name={name[:120]!r}:"
+                    f"basis={bool(basis_values)}:reason={bool(reason_value)}"
+                )
             key = _input_unit_key(normalized_raw)
             if not all(key):
                 raise ValueError(
@@ -14403,9 +14625,9 @@ def validate_agent_decision_turn(
                 "location": key[2],
                 "name": key[3],
                 "classes": classes,
-                "basis": _string_values(raw.get("basis")),
+                "basis": basis_values,
                 "narrowed": narrowed_values,
-                "reason": str(raw.get("reason") or ""),
+                "reason": reason_value,
                 "decided_by": "model",
             }
             merged[
@@ -15204,27 +15426,41 @@ def validate_agent_decision_turn(
                 in _JUDGE_ONLY_OBLIGATION_STATUSES
                 and not bool(obligation.get("retry_open"))
             ):
-                terminal_evidence = _string_values(
-                    claim.get("evidence_refs") or claim.get("evidence_ref")
+                revision = _open_revision_from_terminal_resubmission(
+                    update,
+                    obligation,
+                    claim,
                 )
-                obligation["evidence_refs"] = list(
-                    dict.fromkeys(
-                        (
-                            *_string_values(obligation.get("evidence_refs")),
-                            *terminal_evidence,
-                        )
+                if revision is not None:
+                    previous_obligation_id = obligation_id
+                    obligation_id, obligation = revision
+                    claim["obligation_id"] = obligation_id
+                    if previous_obligation_id in submission_obligation_ids:
+                        submission_obligation_ids.remove(previous_obligation_id)
+                    submission_obligation_ids.append(obligation_id)
+                    exact_revalidation = True
+                    update.memory.append(
+                        {
+                            "kind": "terminal_claim_routed_to_new_revision",
+                            "terminal_obligation_id": previous_obligation_id,
+                            "revision_obligation_id": obligation_id,
+                            "turn_index": update.turn_index,
+                        }
                     )
-                )[-24:]
-                update.memory.append(
-                    {
-                        "kind": "terminal_claim_resubmission_ignored",
-                        "obligation_id": obligation_id,
-                        "status": obligation.get("status"),
-                        "evidence_ref_count": len(terminal_evidence),
-                    }
-                )
-                terminal_resubmission_obligation_ids.append(obligation_id)
-                continue
+                else:
+                    terminal_evidence = _string_values(
+                        claim.get("evidence_refs") or claim.get("evidence_ref")
+                    )
+                    update.memory.append(
+                        {
+                            "kind": "terminal_claim_resubmission_ignored",
+                            "obligation_id": obligation_id,
+                            "status": obligation.get("status"),
+                            "evidence_ref_count": len(terminal_evidence),
+                        }
+                    )
+                    terminal_resubmission_obligation_ids.append(obligation_id)
+                    continue
             missing_lane_evidence = _missing_claim_lane_evidence(
                 update,
                 claim_class=str(

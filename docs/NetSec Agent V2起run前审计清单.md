@@ -45,6 +45,8 @@
 - [x] canonical opportunity 合并后仍保留 ref→fact 与 evidence atom group 映射。
 - [x] 未 ready 的 opportunity 只进入 proof work，不进入 claim triage。
 - [x] marker/placeholder 反射值不能成为 discovered endpoint；`MARKER` 与 `MARK<n>` 都会被过滤。
+- [x] 请求值形成的直接子路径按来源 URL/query provenance 识别为 reflection；合法短路由 `/x` 仍保留为真实 surface。
+- [x] transaction 的 baseline/change/readback/rollback 响应按各自 URL/method 归属，nested autoindex/source/setup 证据不能挂到外层写请求。
 - [x] 静态 PDF/图片/音视频等链接作为 discovery evidence，不生成 executable endpoint-visit debt。
 - [x] capability card 携带证据缺口、preconditions、cleanup、risk boundary、tools 和 Skill refs。
 - [x] resource-level accepted/refuted finding 以 target/method 关闭 endpoint observation；空 parameter 只表示它不能关闭具体 input，不再留下假 surface debt。
@@ -59,6 +61,7 @@
 - [x] Judge 输出结构错误是有界 repair，不丢弃所有已验证 claim。
 - [x] Judge stable prefix 只含静态规则、目标和持久化封存的 append-only evidence checkpoints；未封存事实只进入 claim-specific tail，typed fact prune 不会改写缓存锚点。
 - [x] 被 Judge 指出“核心成立但影响过宽”的 finding 会转成一次性的窄 revision requirement；再次失败后留下明确 limitation，不无限重提。
+- [x] terminal obligation 不可被 resubmission 回填证据；同表面/类别出现新证据或更强 claim 时创建新的 revision 并送 Judge。
 - [ ] 真实 run 验证 Judge batching 后调用数、cache 与 completion 是否改善。
 
 ## E. 重复动作与工具合同

@@ -253,6 +253,24 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
             "fact_kinds": ["insecure_session_cookie"],
         }
     )
+    reflected_xss = enrich_opportunity_with_proof_plan(
+        {
+            "target": "http://target.test/search",
+            "method": "GET",
+            "parameter": "q",
+            "suggested_claim_classes": ["xss"],
+            "fact_kinds": ["http_differential"],
+        }
+    )
+    stored_xss = enrich_opportunity_with_proof_plan(
+        {
+            "target": "http://target.test/guestbook",
+            "method": "POST",
+            "parameter": "message",
+            "suggested_claim_classes": ["xss"],
+            "fact_kinds": [],
+        }
+    )
 
     assert [row["step"] for row in csrf["proof_plans"][0]["required_sequence"]] == [
         "baseline_readback",
@@ -271,4 +289,18 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
         "cookie_scope_readback",
         "script_or_replay_effect",
         "impact_boundary",
+    ]
+    assert [
+        row["step"] for row in reflected_xss["proof_plans"][0]["required_sequence"]
+    ] == [
+        "control_observation",
+        "payload_response",
+        "browser_execution_at_sink",
+    ]
+    assert [row["step"] for row in stored_xss["proof_plans"][0]["required_sequence"]] == [
+        "baseline_state_control",
+        "stored_payload_write",
+        "browser_execution_at_sink",
+        "cleanup_or_restore",
+        "post_cleanup_absence",
     ]

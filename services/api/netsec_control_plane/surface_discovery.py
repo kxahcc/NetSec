@@ -21,10 +21,11 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qs, urljoin, urlparse, urlunparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse, urlunparse
 
 from netsec_v2_contracts.surface_identity import (
     is_placeholder_surface_endpoint,
+    non_surface_endpoint_reason,
 )
 from netsec_web_intel_agent.surface_inputs import (
     MAX_HTML_PARSE_CHARS,
@@ -275,6 +276,62 @@ def _request_controlled_strings(arguments: Mapping[str, Any]) -> tuple[str, ...]
     )
 
 
+def _controlled_route_tokens(arguments: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return bounded request values that may be reflected as route segments."""
+
+    collected: list[str] = []
+    url = _request_url(arguments)
+    if url:
+        try:
+            for values in parse_qs(
+                urlparse(url).query,
+                keep_blank_values=True,
+            ).values():
+                collected.extend(values)
+        except ValueError:
+            pass
+    for key in ("body", "data"):
+        value = arguments.get(key)
+        if isinstance(value, str):
+            try:
+                for values in parse_qs(
+                    value,
+                    keep_blank_values=True,
+                ).values():
+                    collected.extend(values)
+            except ValueError:
+                pass
+    for key in ("json", "form", "fields", "payload"):
+        collected.extend(_iter_strings(arguments.get(key)))
+    return tuple(
+        dict.fromkeys(
+            item.strip()
+            for item in collected
+            if item.strip() and len(item.strip()) <= 200
+        )
+    )
+
+
+def _endpoint_contains_controlled_segment(
+    endpoint: str,
+    document_base: str,
+    controlled: tuple[str, ...],
+) -> bool:
+    tokens = {
+        unquote(value).strip().casefold().strip("/")
+        for value in controlled
+        if unquote(value).strip().strip("/")
+    }
+    if not tokens:
+        return False
+    endpoint_path = unquote(urlparse(endpoint).path or "/").casefold().rstrip("/")
+    base_path = unquote(urlparse(document_base).path or "/").casefold().rstrip("/")
+    return any(
+        endpoint_path == f"{base_path}/{token}".rstrip("/")
+        for token in tokens
+    )
+
+
 def _is_request_echo(candidate: str, controlled: tuple[str, ...]) -> bool:
     candidate_key = candidate.casefold().rstrip("/")
     for value in controlled:
@@ -392,69 +449,105 @@ def discover_surface_observations(
         return {"discovered_endpoints": [], "discovered_input_points": []}
     text = text.replace('\\"', '"').replace("\\/", "/")
 
-    parser = _LinkParser()
-    try:
-        parser.feed(text)
-    except Exception:  # noqa: BLE001 - malformed target HTML is still an observation
-        pass
-    structured_links = {(str(value), True) for value in parser.links if str(value)}
-    raw_links = [
-        *structured_links,
-        *((str(value), False) for value in (_URL_RE.findall(text) or ())),
-        *((str(value), False) for value in (_QUOTED_ROUTE_RE.findall(text) or ())),
-    ]
     controlled = _request_controlled_strings(arguments)
+    controlled_route_tokens = _controlled_route_tokens(arguments)
     tool_id = str(result.get("tool_id") or "")
     accepts_relative = _accepts_relative_routes(tool_id)
     endpoints_by_url: dict[str, dict[str, Any]] = {}
     absolute_input_urls: list[str] = []
     absolute_inventory_urls: list[str] = [request_url] if request_url else []
-    for raw, structured in raw_links:
-        text_value = str(raw or "").strip().strip("\"'").rstrip(".,:;")
-        if not accepts_relative and not _ABSOLUTE_HTTP_RE.match(text_value):
-            continue
-        if any(marker in text_value for marker in (*_UNSAFE_ROUTE_MARKERS, "...")):
-            continue
-        if _is_local_artifact_reference(text_value):
-            continue
-        parsed = urlparse(text_value)
-        if parsed.scheme.lower() in _IGNORED_SCHEMES:
-            continue
-        endpoint = _canonical_endpoint(text_value, base_url=base_url)
-        if (
-            not endpoint
-            or not _same_origin(endpoint, target)
-            or _is_static_path(endpoint)
-            or _is_placeholder_route(endpoint)
-            or _ends_session(endpoint)
-            or (not structured and _is_request_echo(text_value, controlled))
-        ):
-            continue
-        absolute = urljoin(base_url, text_value)
-        absolute_inventory_urls.append(absolute)
-        if urlparse(absolute).query:
-            absolute_input_urls.append(absolute)
-        endpoints_by_url.setdefault(
-            endpoint,
-            {
-                "endpoint": endpoint,
-                "method": "GET",
-                "source_ref": str(
-                    (result.get("evidence_refs") or [""])[0]
-                    or result.get("envelope_id")
-                    or result.get("call_id")
-                    or ""
-                ),
-                "tool_id": str(result.get("tool_id") or ""),
-            },
-        )
-
     source_ref = str(
         (result.get("evidence_refs") or [""])[0]
         or result.get("envelope_id")
         or result.get("call_id")
         or request_url
     )
+
+    def _collect_document_links(
+        document_text: str,
+        document_base: str,
+        *,
+        allow_relative: bool = accepts_relative,
+    ) -> None:
+        parser = _LinkParser()
+        try:
+            parser.feed(document_text)
+        except Exception:  # noqa: BLE001 - malformed target HTML is still an observation
+            pass
+        raw_links = [
+            *((str(value), True) for value in parser.links if str(value)),
+            *((str(value), False) for value in (_URL_RE.findall(document_text) or ())),
+            *((str(value), False) for value in (_QUOTED_ROUTE_RE.findall(document_text) or ())),
+        ]
+        for raw, structured in raw_links:
+            text_value = str(raw or "").strip().strip("\"'").rstrip(".,:;")
+            if not allow_relative and not _ABSOLUTE_HTTP_RE.match(text_value):
+                continue
+            if any(marker in text_value for marker in (*_UNSAFE_ROUTE_MARKERS, "...")):
+                continue
+            if _is_local_artifact_reference(text_value):
+                continue
+            parsed = urlparse(text_value)
+            if parsed.scheme.lower() in _IGNORED_SCHEMES:
+                continue
+            endpoint = _canonical_endpoint(text_value, base_url=document_base)
+            if (
+                not endpoint
+                or not _same_origin(endpoint, target)
+                or _is_static_path(endpoint)
+                or _is_placeholder_route(endpoint)
+                or non_surface_endpoint_reason(endpoint)
+                or _endpoint_contains_controlled_segment(
+                    endpoint,
+                    document_base,
+                    controlled_route_tokens,
+                )
+                or _ends_session(endpoint)
+                or (not structured and _is_request_echo(text_value, controlled))
+            ):
+                continue
+            absolute = urljoin(document_base, text_value)
+            absolute_inventory_urls.append(absolute)
+            if urlparse(absolute).query:
+                absolute_input_urls.append(absolute)
+            endpoints_by_url.setdefault(
+                endpoint,
+                {
+                    "endpoint": endpoint,
+                    "method": "GET",
+                    "source_ref": source_ref,
+                    "tool_id": tool_id,
+                },
+            )
+
+    _collect_document_links(text, base_url)
+    nested_documents: list[tuple[str, str]] = []
+    nested_responses: list[tuple[str, str]] = []
+    payload = result.get("payload") if isinstance(result.get("payload"), Mapping) else {}
+    for phase in (
+        "baseline",
+        "change",
+        "post_change_readback",
+        "rollback",
+        "readback",
+    ):
+        stage_request = arguments.get(phase)
+        stage_snapshot = payload.get(phase)
+        if not isinstance(stage_request, Mapping) and not isinstance(stage_snapshot, Mapping):
+            continue
+        stage_request = stage_request if isinstance(stage_request, Mapping) else {}
+        stage_snapshot = stage_snapshot if isinstance(stage_snapshot, Mapping) else {}
+        stage_url = str(stage_request.get("url") or stage_snapshot.get("url") or "").strip()
+        if not stage_url or not _origin(stage_url):
+            continue
+        stage_text = "\n".join(_iter_strings(stage_snapshot))[:MAX_ARTIFACT_BYTES]
+        if not stage_text:
+            continue
+        _collect_document_links(stage_text, stage_url, allow_relative=True)
+        if "<form" in stage_text.casefold():
+            nested_documents.append((stage_url, stage_text))
+        if "set-cookie:" in stage_text.casefold():
+            nested_responses.append((stage_url, stage_text))
     # A resource artifact may contain HTML from any page the run visited.  When
     # the read itself carries no HTTP request URL, resolving an empty or ``#``
     # form action against the engagement root falsely assigns every form field
@@ -468,17 +561,26 @@ def discover_surface_observations(
         # without per-stage document URLs.  Binding all extracted forms to the
         # first request was how r61 invented ``/vulnerabilities/csrf/login.php``.
         document_url = ""
-    payload = result.get("payload") if isinstance(result.get("payload"), Mapping) else {}
     browser_forms = payload.get("forms") if isinstance(payload, Mapping) else None
     browser_forms = browser_forms if isinstance(browser_forms, list) else []
     inventory = build_input_inventory(
         urls=tuple(dict.fromkeys((*absolute_input_urls, *absolute_inventory_urls))),
-        documents=((document_url, text),)
-        if document_url and "<form" in text.lower()
-        else (),
-        raw_responses=((document_url or base_url, text),)
-        if "set-cookie:" in text.lower()
-        else (),
+        documents=tuple(
+            dict.fromkeys(
+                (
+                    *(((document_url, text),) if document_url and "<form" in text.lower() else ()),
+                    *nested_documents,
+                )
+            )
+        ),
+        raw_responses=tuple(
+            dict.fromkeys(
+                (
+                    *(((document_url or base_url, text),) if "set-cookie:" in text.lower() else ()),
+                    *nested_responses,
+                )
+            )
+        ),
         form_snapshots=((document_url, browser_forms),)
         if document_url and browser_forms
         else (),
@@ -493,6 +595,7 @@ def discover_surface_observations(
             or not input_name
             or any(marker in input_name for marker in ("\\", '"', "'"))
             or not _same_origin(item.endpoint, target)
+            or non_surface_endpoint_reason(item.endpoint)
             or item.declared_type.strip().lower() in _NON_INPUT_CONTROL_TYPES
         ):
             continue

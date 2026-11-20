@@ -3200,6 +3200,107 @@ def test_session_cookie_script_readback_does_not_become_browser_execution() -> N
     assert "browser_execution" not in kinds
 
 
+def test_transaction_baseline_autoindex_is_bound_to_its_nested_get_request() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "summary": "state transaction completed",
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/vulnerabilities/upload/",
+                "method": "POST",
+            },
+            "baseline": {
+                "url": "http://target.test/hackable/uploads/",
+                "method": "GET",
+            },
+        },
+        "payload": {
+            "baseline": {
+                "url": "http://target.test/hackable/uploads/",
+                "method": "GET",
+                "status": 200,
+                "body": (
+                    "<html><head><title>Index of /hackable/uploads</title></head>"
+                    "<body><h1>Index of /hackable/uploads</h1></body></html>"
+                ),
+            },
+            "change": {
+                "url": "http://target.test/vulnerabilities/upload/",
+                "method": "POST",
+                "status": 200,
+                "body": "upload accepted",
+            },
+        },
+        "evidence_refs": ["ev-upload-listing"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    listing = next(
+        row
+        for row in state.evidence_opportunities
+        if "directory-listing" in row["fact_kinds"]
+    )
+    assert listing["target"] == "http://target.test/hackable/uploads"
+    assert listing["method"] == "GET"
+    assert listing["suggested_claim_classes"] == ["info_disclosure"]
+    assert "upload_acceptance" not in listing["fact_kinds"]
+
+
+def test_weak_session_opportunities_collapse_to_one_resource_identity() -> None:
+    state = _state(obligations={})
+    results = tuple(
+        {
+            "tool_id": "browser_verify",
+            "status": "success",
+            "summary": "browser completed",
+            "request_arguments": {"url": url},
+            "payload": {
+                "execution_observed": False,
+                "session_cookie_script_access": True,
+                "session_cookie_script_names": ["PHPSESSID"],
+                "session_readings": [
+                    {
+                        "name": "PHPSESSID",
+                        "value_length": 26,
+                        "entropy_bits": 104.0,
+                        "session_like": True,
+                        "secure": False,
+                        "http_only": False,
+                        "same_site": "Lax",
+                    }
+                ],
+            },
+            "evidence_refs": [evidence_ref],
+        }
+        for url, evidence_ref in (
+            ("http://target.test/vulnerabilities/xss_d/?default=x", "ev-cookie-a"),
+            ("http://target.test/vulnerabilities/javascript/?phrase=y", "ev-cookie-b"),
+        )
+    )
+
+    _record_typed_evidence_facts(state, results)
+    _record_evidence_opportunities(state, results)
+
+    weak = [
+        row
+        for row in state.evidence_opportunities
+        if "weak_session" in row["suggested_claim_classes"]
+    ]
+    assert weak
+    assert {row["target"] for row in weak} == {"http://target.test"}
+    assert {row["method"] for row in weak} == {"GET"}
+    assert {row["parameter"] for row in weak} == {""}
+    assert {kind for row in weak for kind in row["fact_kinds"]} == {
+        "insecure_session_cookie",
+        "session_cookie_reading",
+        "session_cookie_script_access",
+    }
+
+
 def test_transaction_effect_probe_becomes_staged_browser_execution_fact() -> None:
     target = "http://target.test/guestbook"
     state = _state(obligations={})
@@ -3859,6 +3960,53 @@ def test_terminal_claim_revision_is_not_reopened_by_repeated_feedback() -> None:
         row.get("revision_id") != requirement["revision_id"]
         for row in state.budget["claim_revision_opportunities"]
     )
+
+
+def test_new_evidence_opens_a_new_revision_after_terminal_revision() -> None:
+    state = _state(
+        obligations={
+            "obligation:xss-broad": {
+                "id": "obligation:xss-broad",
+                "claim_kind": "finding",
+                "claim_class": "xss",
+                "target": "http://target.test/xss_d",
+                "method": "GET",
+                "parameter": "default",
+                "status": "needs_evidence",
+            }
+        }
+    )
+    obligation = state.obligations["obligation:xss-broad"]
+    first = {
+        "supported_core": "A DOM sink exists, but execution was not observed.",
+        "missing": ["Browser execution evidence."],
+        "evidence_refs": ["ev-source", "ev-marker"],
+    }
+    _record_claim_revision_requirement(
+        state,
+        obligation,
+        status="refuted",
+        verdict=first,
+    )
+    first_requirement = state.budget["claim_revision_opportunities"][0]
+    state.obligations[first_requirement["obligation_id"]]["status"] = "refuted"
+    state.obligations[first_requirement["obligation_id"]]["retry_open"] = False
+
+    _record_claim_revision_requirement(
+        state,
+        obligation,
+        status="refuted",
+        verdict={
+            "supported_core": "A later browser artifact recorded the exact injected dialog.",
+            "missing": [],
+            "evidence_refs": ["ev-source", "ev-marker", "ev-dialog"],
+        },
+    )
+
+    latest = state.budget["claim_revision_opportunities"][-1]
+    assert latest["revision_id"] != first_requirement["revision_id"]
+    assert "ev-dialog" in latest["evidence_refs"]
+    assert "stronger supported effect" in latest["instruction"]
 
 
 def test_weak_session_claim_does_not_inherit_an_unrelated_form_parameter() -> None:
@@ -5593,9 +5741,100 @@ def test_terminal_claim_resubmission_is_absorbed_without_killing_the_loop() -> N
     assert condition == ""
     assert updated.claim_submissions == []
     assert updated.obligations["obligation:accepted"]["status"] == "accepted"
-    assert "ev-1" in updated.obligations["obligation:accepted"]["evidence_refs"]
+    assert "ev-1" not in updated.obligations["obligation:accepted"].get(
+        "evidence_refs", []
+    )
     assert any(
         row["kind"] == "terminal_claim_resubmission_ignored"
+        for row in updated.memory
+    )
+
+
+def test_new_browser_evidence_on_a_refuted_claim_opens_a_judge_revision() -> None:
+    target = "http://target.test/vulnerabilities/xss_d"
+    original_id = "obligation:hypothesis:dom-xss-underclaim"
+    state = _state(
+        obligations={
+            original_id: {
+                "id": original_id,
+                "claim_kind": "finding",
+                "claim": (
+                    "The DOM module writes location data into a sink, but script "
+                    "execution was not demonstrated."
+                ),
+                "claim_class": "xss",
+                "effect_kind": "client_execution",
+                "target": target,
+                "method": "GET",
+                "parameter": "default",
+                "status": "refuted",
+                "retry_open": False,
+                "evidence_refs": ["ev-source", "ev-underclaim"],
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "method": "GET",
+                "evidence_refs": ["ev-live-dialog"],
+            }
+        ],
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": original_id,
+                    "claim": (
+                        "The DOM module executes the submitted fragment payload in "
+                        "the target browser and records the marker in a live dialog."
+                    ),
+                    "claim_class": "xss",
+                    "target": target,
+                    "method": "GET",
+                    "parameter": "default",
+                    "evidence_refs": [
+                        "ev-source",
+                        "ev-underclaim",
+                        "ev-live-dialog",
+                    ],
+                    "report_fields": {
+                        "title": "DOM XSS executes in the target browser",
+                        "description": "The DOM sink executes the submitted marker.",
+                        "risk_level": "high",
+                        "impact": "Script executes in the target origin.",
+                        "poc": "GET /vulnerabilities/xss_d/?default=<svg onload=alert(1)>",
+                        "remediation": "Avoid writing untrusted location data into DOM sinks.",
+                    },
+                }
+            ],
+        },
+    )
+
+    assert condition == "submit_claims"
+    assert updated.obligations[original_id]["status"] == "refuted"
+    revisions = [
+        (obligation_id, row)
+        for obligation_id, row in updated.obligations.items()
+        if obligation_id.startswith("obligation:claim-revision:")
+    ]
+    assert len(revisions) == 1
+    revision_id, revision = revisions[0]
+    assert revision["status"] == "ready_for_claim"
+    assert "live dialog" in revision["claim"]
+    assert revision["evidence_refs"] == [
+        "ev-source",
+        "ev-underclaim",
+        "ev-live-dialog",
+    ]
+    assert updated.claim_submissions[0]["obligation_id"] == revision_id
+    assert any(
+        row["kind"] == "terminal_claim_resubmission_revision_opened"
+        and row["revision_obligation_id"] == revision_id
         for row in updated.memory
     )
 
@@ -7757,7 +7996,7 @@ def test_decision_records_model_applicability_without_second_platform_judge() ->
                     **unit,
                     "classes": ["sqli", "xss", "ssti"],
                     "basis": ["observed reflected query value", "SQL error differential"],
-                    "reason": "",
+                    "reason": "Observed response semantics support these mechanism candidates.",
                 }
             ],
         },
@@ -7769,7 +8008,7 @@ def test_decision_records_model_applicability_without_second_platform_judge() ->
             "classes": ["sqli", "xss", "ssti"],
             "basis": ["observed reflected query value", "SQL error differential"],
             "narrowed": [],
-            "reason": "",
+            "reason": "Observed response semantics support these mechanism candidates.",
             "decided_by": "model",
         }
     ]
@@ -8693,6 +8932,7 @@ def test_budget_handoff_reserves_a_final_settlement_tail() -> None:
     assert state.budget["settlement_mode"] is True
     assert state.budget["proof_budget_handoff_done"] is True
     assert state.budget["settlement_token_reserve"] > 0
+    assert state.budget["effective_turn_limit"] == 104
     assert runner._budget_stop_reason(state) == ""
 
 
@@ -12725,6 +12965,57 @@ def test_resource_level_applicability_gets_a_stable_subject_without_a_fake_input
     assert row["name"] == "csrf"
 
 
+def test_applicability_location_qualifier_uses_the_canonical_input_identity() -> None:
+    updated, condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "record_state",
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/vulnerabilities/exec",
+                    "method": "GET",
+                    "location": "query:ip",
+                    "name": "ip",
+                    "classes": [],
+                    "narrowed": ["sqli"],
+                    "basis": ["ev-exec-output"],
+                    "reason": "The response contains shell output, not a database error.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    row = updated.applicability_records[-1]
+    assert row["location"] == "query"
+    assert row["name"] == "ip"
+
+
+def test_applicability_judgement_requires_basis_and_reason() -> None:
+    with pytest.raises(
+        ValueError,
+        match="applicability_judgement_requires_evidence_and_reason",
+    ):
+        validate_agent_decision_turn(
+            _state(obligations={}),
+            {
+                "decision": "record_state",
+                "applicability_records": [
+                    {
+                        "endpoint": "http://target.test/vulnerabilities/exec",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "ip",
+                        "classes": [],
+                        "narrowed": ["sqli"],
+                        "basis": [],
+                        "reason": "",
+                    }
+                ],
+            },
+        )
+
+
 def test_resource_disposition_without_classes_uses_narrowed_identity() -> None:
     updated, condition = validate_agent_decision_turn(
         _state(obligations={}),
@@ -13420,10 +13711,15 @@ def test_high_value_unvisited_endpoint_still_blocks_normal_finish() -> None:
     )
     result = HostTargetLoopState.model_validate(runner._budget_node(state))
 
-    assert result.terminal_status == "budget_exhausted"
+    assert result.terminal_status == "finished"
     assert result.budget["completion_blocking_debt_count"] > 0
-    assert result.budget["exhausted_reason"] == "settlement_coverage_incomplete"
-    assert result.budget["terminal_reason"] == "settlement_coverage_incomplete"
+    assert result.budget["settlement_model_partial_finish"] is True
+    assert result.budget["completion_mode"] == "truthful_partial_finish"
+    assert result.budget["coverage_disposition"] == "partial_after_settlement_budget"
+    assert "exhausted_reason" not in result.budget
+    assert result.budget["terminal_reason"] == (
+        "settlement_budget_elapsed_truthful_partial"
+    )
 
 
 def test_finished_state_cannot_bypass_open_coverage() -> None:

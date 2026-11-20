@@ -991,6 +991,17 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         "evidence_refs": ["ev_..."],
         "reason": "why this terminal disposition is supported",
     }
+    if bool(state.budget.get("settlement_mode")):
+        coverage_context["applicability_record_template"] = {
+            "endpoint": "<exact URL>",
+            "method": "GET|POST",
+            "location": "query|body_form|body_json|headers|path|resource",
+            "name": "<exact field, or a mechanism class for a resource-level judgement>",
+            "classes": [],
+            "narrowed": ["<class no longer supported by the cited evidence>"],
+            "basis": ["ev_..."],
+            "reason": "what the evidence tested and why this mechanism is not established",
+        }
     # Stage-1 guidance can predate the structural input classifier. Replace its
     # stale "unreviewed" projection with the same live frontier used by finish.
     # Otherwise the prompt says controls are context and still lists them as

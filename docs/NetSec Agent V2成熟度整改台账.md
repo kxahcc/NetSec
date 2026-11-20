@@ -1244,4 +1244,45 @@ R119 后的第二轮收口进一步把幂等推进到持久化 store 边界，�
 - `docs/r120-run-acceptance.txt`
 - `docs/r120-contract-replay.json`
 
+## R124 -> R128 能力回退根因收口（2026-11-20，未起新 run）
+
+R124 曾达到 20 findings / 9 classes；R128 回退到 13 findings / 9 classes。逐项对照后，7 条
+结果差不是统一的能力退化，而是三个 state/evidence 链路和一个 proof 计划缺口：
+
+| 回退项 | R128 真实原因 | 当前通用修复 |
+| --- | --- | --- |
+| DOM XSS 丢失 | Judge 已指出两条 browser 证据记录了真实 `alert`，但模型将更强 claim 投回原 terminal obligation；平台只记录 `terminal_claim_resubmission_ignored`，没有创建新 revision | terminal obligation 保持不可变；同表面/类别的新 claim 自动进入新的 `claim-revision`，当前证据直接路由到 Judge，不再回填旧终态 |
+| stored XSS 丢失 | 模型没有形成 baseline/write/browser/cleanup/absence 的完整 proof plan，因缺少可验证清理路径而主动 withhold | XSS ProofPlan 区分 reflected/DOM 与 stored；stored 必须按 baseline、durable write、browser execution、cleanup、post-cleanup absence 推进 |
+| upload directory listing 丢失 | transaction 外层 POST 与 nested baseline GET 共用一个 artifact；目录列表证据被绑定到上传表单，没有绑定到 `/hackable/uploads/` | surface discovery 和 typed evidence 按 transaction phase 自己的 URL/method 解析；nested autoindex/setup/source response 只归属实际 nested request |
+| `/hackable`/uploads/users/flags 曝光漏报 | 单字符 payload 路径、traversal 选择器和错误相对拼接被提升为 endpoint debt，挤占并污染真实目录发现 | canonical endpoint 只拒绝结构上无效路径；请求值形成的直接子路径按来源 URL/query provenance 判定为 reflection；合法短路由仍保留 |
+| applicability 未闭合 mechanism debt | R128 的部分 resource-level narrowing 只有 reason、没有 `basis`；另有 `query:ip` 与 canonical `query` identity 不一致 | applicability 统一 canonical location identity；带类别/narrowing 的判断必须有 evidence basis 与 reason；空 basis 永不自动消债 |
+| `effective_turn_limit` / budget exhausted | 实际结算上限为 `proof_handoff + settlement_turns`，投影仍显示 proof handoff；最后窗口没有可用 claim-ready 项时仍被标为 runtime budget failure | 修正 effective limit；无 claim-ready 项、target 可达且只剩诚实 partial debt 时以 `truthful_partial_finish` 结束，不再伪装 runtime budget exhaust |
+| terminal surface review 无法批量收口 | 同 endpoint/method 的多个输入必须逐项遗留 surface review | 有精确 evidence alias 的 terminal surface review 可批量覆盖同 transport 输入；不同 method/endpoint 仍不能互相洗白 |
+
+### R128 离线重算结果
+
+使用 R128 完整 Host state 和当前 reducer，不调用模型、不修改远端状态：
+
+- confirmed findings 保持 `13`，没有因消债牺牲已接受结果。
+- canonical debt 从运行时 `20` 收敛为 `14`：mechanism `10`、evidence triage `2`、
+  surface review `2`。
+- endpoint visit debt 为 `0`；`/etc/passwd`、重复 route root 和 reflected `/x` 均不再进入
+  coverage frontier。
+- 剩余 10 条 mechanism debt 来自 R128 旧 state 中只有 reason、没有 `basis` 的 narrowing。
+  当前 reducer 不会为了让数字变好而把自然语言当证据；新合同会在写入阶段拒绝该类记录。
+- 真实 R128 DOM 终态重放已生成新的 `ready_for_claim` revision，原 refuted obligation 保持
+  immutable，证明新证据不再被 terminal resubmission 吞掉。
+
+### 回归验证
+
+- Host target loop：`377 passed`。
+- context/worker/session/projection：`186 passed`。
+- canonical ledger/surface/proof/replay/judgement/scorecard/report：`159 passed`。
+- Ruff、compileall、`git diff --check`：通过。
+- 相关合计：`722 passed`。
+
+当前仍为 **NO-GO for benchmark**。本轮解决的是已确认的回退与状态合同；下一次 clean run
+必须同时验证结果数不低于 R124 的能力下限、findings 不回退、debt 只含真实未测项、Host
+自然 `finished`，以及 prompt/cache/turn 指标没有再次恶化。
+
 当前结论仍为 **NO-GO**，但状态机不变量已经稳定。下一步必须把该提交按 exact package 同步到 Kali，完成 package verifier、受影响回归和单次 R121 clean run；R121 重点验收 proof tail 回合数、重复读、invalid arguments、setup exposure、3 个 disposition 和自然终态。

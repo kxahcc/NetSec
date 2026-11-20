@@ -2123,6 +2123,115 @@ def test_model_surface_review_triages_opportunity_with_exact_evidence() -> None:
     assert not any(debt.kind == "evidence_triage" for debt in ledger.coverage_debt)
 
 
+def test_terminal_surface_review_batches_inputs_on_the_same_transport() -> None:
+    endpoint = "http://target.test/vulnerabilities/captcha"
+    state = HostTargetLoopState(
+        engagement_id="eng-input-batch-review",
+        host_run_id="run-input-batch-review",
+        target="http://target.test/",
+        evidence_refs=["ev-captcha-page"],
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "password_new",
+                "declared_type": "password",
+            },
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "password_conf",
+                "declared_type": "password",
+            },
+        ],
+        surface_review_records=[
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "disposition": "tested",
+                "basis": ["ev-captcha-page"],
+                "evidence_refs": ["ev-captcha-page"],
+                "reason": "Both credential fields were reviewed through the bounded CAPTCHA transaction.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "surface_review" and debt.target == endpoint
+        for debt in ledger.coverage_debt
+    )
+
+
+def test_request_reflection_child_endpoint_does_not_become_surface_debt() -> None:
+    source = "http://target.test/vulnerabilities/xss_d"
+    reflected = f"{source}/x"
+    state = HostTargetLoopState(
+        engagement_id="eng-request-echo-child",
+        host_run_id="run-request-echo-child",
+        target="http://target.test/",
+        discovered_endpoints=[
+            {
+                "endpoint": reflected,
+                "method": "GET",
+                "source_ref": "ev-browser-xss-d",
+                "tool_id": "browser_verify",
+            }
+        ],
+        evidence_index={
+            "ev-browser-xss-d": {
+                "evidence_id": "ev-browser-xss-d",
+                "target_binding": {
+                    "url": f'{source}/?default=<img src=x onerror=alert("marker")>'
+                },
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "endpoint_visit" and debt.target == reflected
+        for debt in ledger.coverage_debt
+    )
+
+
+def test_short_route_remains_a_real_surface_without_request_echo_provenance() -> None:
+    route = "http://target.test/x"
+    state = HostTargetLoopState(
+        engagement_id="eng-short-real-route",
+        host_run_id="run-short-real-route",
+        target="http://target.test/",
+        discovered_endpoints=[
+            {
+                "endpoint": route,
+                "method": "GET",
+                "source_ref": "ev-home-link",
+                "tool_id": "browser_verify",
+            }
+        ],
+        evidence_index={
+            "ev-home-link": {
+                "evidence_id": "ev-home-link",
+                "target_binding": {
+                    "url": "http://target.test/home?sort=ascending"
+                },
+            }
+        },
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert any(
+        debt.kind == "endpoint_visit" and debt.target == route
+        for debt in ledger.coverage_debt
+    )
+
+
 def test_unresolved_proof_revisions_collapse_into_one_coverage_frontier() -> None:
     target = "http://target.test/export"
     state = HostTargetLoopState(
@@ -2157,6 +2266,48 @@ def test_unresolved_proof_revisions_collapse_into_one_coverage_frontier() -> Non
     assert len(proof_debts) == 1
     assert proof_debts[0].target == target
     assert proof_debts[0].mechanism_class == "info_disclosure"
+
+
+def test_evidence_backed_model_narrowing_closes_matching_proof_debt() -> None:
+    target = "http://target.test/vulnerabilities/exec"
+    state = HostTargetLoopState(
+        engagement_id="eng-proof-narrowing",
+        host_run_id="run-proof-narrowing",
+        target="http://target.test/",
+        evidence_refs=["ev-exec-output"],
+        obligations={
+            "obligation:stale-sqli": {
+                "id": "obligation:stale-sqli",
+                "claim_kind": "finding",
+                "claim_class": "sqli",
+                "target": target,
+                "method": "GET",
+                "parameter": "ip",
+                "status": "not_attempted",
+                "reason": "The prior revision still needs a narrower claim.",
+            }
+        },
+        applicability_records=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "ip",
+                "classes": [],
+                "narrowed": ["sqli"],
+                "basis": ["ev-exec-output"],
+                "reason": "The cited response contains shell output, not a database error.",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "proof" and debt.target == target
+        for debt in ledger.coverage_debt
+    )
 
 
 def test_resource_finding_binds_proved_directory_url_not_upload_form() -> None:

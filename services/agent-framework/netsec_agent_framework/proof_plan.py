@@ -197,6 +197,45 @@ def _required_sequence(
             {"step": "script_or_replay_effect", "evidence": "either page JavaScript reads the cookie or an independent client reproduces the session"},
             {"step": "impact_boundary", "evidence": "the claim states only the demonstrated readability or replay effect"},
         ]
+    if claim_class == "xss":
+        method = str(row.get("method") or "GET").strip().upper()
+        if method in {"POST", "PUT", "PATCH", "DELETE"}:
+            return [
+                {
+                    "step": "baseline_state_control",
+                    "evidence": "record the pre-write state or a non-payload control response",
+                },
+                {
+                    "step": "stored_payload_write",
+                    "evidence": "write a unique benign marker through the observed state-changing sink",
+                },
+                {
+                    "step": "browser_execution_at_sink",
+                    "evidence": "the target page emits a dialog, console event or payload-bound DOM assertion",
+                },
+                {
+                    "step": "cleanup_or_restore",
+                    "evidence": "remove the stored value through an application or proven privileged cleanup path",
+                },
+                {
+                    "step": "post_cleanup_absence",
+                    "evidence": "an independent readback proves the marker and state are no longer present",
+                },
+            ]
+        return [
+            {
+                "step": "control_observation",
+                "evidence": "a benign control value follows the same rendering path",
+            },
+            {
+                "step": "payload_response",
+                "evidence": "the exact marker-bearing payload is reflected or reaches the client-side source",
+            },
+            {
+                "step": "browser_execution_at_sink",
+                "evidence": "Chromium records target-triggered execution bound to the exact payload marker",
+            },
+        ]
     if claim_class == "info_disclosure" and re.search(r"index of|listing|source|config", str(row).casefold()):
         return [
             {"step": "anonymous_or_control_request", "evidence": "the resource is requested with a control context"},

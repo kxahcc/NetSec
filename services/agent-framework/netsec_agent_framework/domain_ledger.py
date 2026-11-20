@@ -20,12 +20,13 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from netsec_v2_contracts.class_names import canonical_class_name
 from netsec_v2_contracts.input_semantics import context_only_input_reason
 from netsec_v2_contracts.surface_identity import (
     is_placeholder_surface_endpoint,
+    non_surface_endpoint_reason,
 )
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -75,7 +76,64 @@ def _non_actionable_static_endpoint(endpoint: str) -> bool:
 def _placeholder_surface_endpoint(endpoint: str) -> bool:
     """Reject payload markers that were reflected into a URL-like attribute."""
 
-    return is_placeholder_surface_endpoint(endpoint)
+    return bool(
+        non_surface_endpoint_reason(endpoint)
+        or is_placeholder_surface_endpoint(endpoint)
+    )
+
+
+def _discovered_endpoint_is_request_echo(
+    state: Any,
+    raw: Mapping[str, Any],
+) -> bool:
+    """Recognize a URL child synthesized from the page's own request value."""
+
+    endpoint = _canonical_target(raw.get("endpoint"))
+    if not endpoint:
+        return False
+    parsed_endpoint = urlparse(endpoint)
+    endpoint_path = unquote(parsed_endpoint.path or "/").rstrip("/")
+    child = endpoint_path.rsplit("/", 1)[-1]
+    parent_path = endpoint_path[: -(len(child) + 1)] or "/"
+    if not child:
+        return False
+    wanted_refs = _evidence_aliases(
+        raw.get("source_ref") or raw.get("evidence_refs")
+    )
+    if not wanted_refs:
+        return False
+    token_pattern = re.compile(
+        rf"(?<![A-Za-z0-9]){re.escape(child)}(?![A-Za-z0-9])",
+        re.IGNORECASE,
+    )
+    evidence_index = getattr(state, "evidence_index", {}) or {}
+    if not isinstance(evidence_index, Mapping):
+        return False
+    for record in evidence_index.values():
+        if not isinstance(record, Mapping):
+            continue
+        record_id = record.get("evidence_id")
+        if not _evidence_aliases(record_id).intersection(wanted_refs):
+            continue
+        binding = record.get("target_binding")
+        binding = binding if isinstance(binding, Mapping) else {}
+        source_url = str(binding.get("url") or "").strip()
+        if not source_url:
+            continue
+        parsed_source = urlparse(source_url)
+        if unquote(parsed_source.path or "/").rstrip("/") != parent_path:
+            continue
+        values = [
+            value
+            for group in parse_qs(
+                parsed_source.query,
+                keep_blank_values=True,
+            ).values()
+            for value in group
+        ]
+        if any(token_pattern.search(unquote(value)) for value in values):
+            return True
+    return False
 
 
 class DomainLedgerModel(BaseModel):
@@ -731,7 +789,17 @@ def _surface_key(target: Any, method: Any, location: Any, name: Any) -> tuple[st
 
 def _input_location(method: Any, location: Any) -> str:
     normalized_method = str(method or "GET").strip().upper()
-    normalized_location = str(location or "").strip().lower()
+    normalized_location = str(location or "").strip().lower().replace("-", "_")
+    if ":" in normalized_location:
+        normalized_location = normalized_location.split(":", 1)[0].strip()
+    normalized_location = {
+        "body": "body_form",
+        "form": "body_form",
+        "json": "body_json",
+        "header": "headers",
+        "url": "query",
+        "path_param": "path",
+    }.get(normalized_location, normalized_location)
     if normalized_method == "GET" and normalized_location == "body_form":
         return "query"
     return normalized_location
@@ -1350,6 +1418,8 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     for raw in getattr(state, "discovered_endpoints", ()) or ():
         if not isinstance(raw, Mapping):
             continue
+        if _discovered_endpoint_is_request_echo(state, raw):
+            continue
         add_surface(
             kind="endpoint",
             target=raw.get("endpoint"),
@@ -1383,6 +1453,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             method="GET",
             review_status="visited",
         )
+    review_known_evidence = _evidence_aliases(
+        tuple(getattr(state, "evidence_refs", ()) or ())
+    )
+    terminal_surface_review_keys: set[tuple[str, str]] = set()
     for raw in getattr(state, "surface_review_records", ()) or ():
         if not isinstance(raw, Mapping):
             continue
@@ -2061,8 +2135,14 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             continue
         endpoint = _coverage_target(raw.get("endpoint")).casefold()
         method = str(raw.get("method") or "GET").strip().upper()
+        review_basis = (
+            *_strings(raw.get("basis")),
+            *_strings(raw.get("evidence_refs")),
+        )
         if endpoint and (str(raw.get("basis") or "").strip() or raw.get("evidence_refs")):
             reviewed_endpoint_keys.add((endpoint, method))
+            if _evidence_aliases(review_basis).intersection(review_known_evidence):
+                terminal_surface_review_keys.add((endpoint, method))
     terminal_endpoint_targets = {
         _coverage_target(raw.get("target")).casefold()
         for raw in (getattr(state, "obligations", {}) or {}).values()
@@ -2146,6 +2226,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                     and not context_only_input_reason(normalized)
                     and key not in reviewed_input_keys
                     and key not in seen_surface_review_keys
+                    and (key[0].casefold(), key[1]) not in terminal_surface_review_keys
                 ):
                     seen_surface_review_keys.add(key)
                     coverage_debt.append(
@@ -2192,7 +2273,10 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             }
         ):
             review_status = "context_only"
-        elif key in reviewed_input_keys:
+        elif key in reviewed_input_keys or (
+            key[0].casefold(),
+            key[1],
+        ) in terminal_surface_review_keys:
             review_status = "reviewed"
         else:
             review_status = "unreviewed"
@@ -2216,6 +2300,9 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             continue
         key = _input_surface_key(normalized)
         if not all(key) or key in reviewed_input_keys:
+            continue
+        if (key[0].casefold(), key[1]) in terminal_surface_review_keys:
+            reviewed_input_keys.add(key)
             continue
         if key in seen_surface_review_keys:
             continue
@@ -2284,6 +2371,8 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     seen_endpoint_debt: set[tuple[str, str]] = set()
     for raw in getattr(state, "discovered_endpoints", ()) or ():
         if not isinstance(raw, Mapping):
+            continue
+        if _discovered_endpoint_is_request_echo(state, raw):
             continue
         endpoint = _coverage_target(raw.get("endpoint"))
         method = str(raw.get("method") or "GET").strip().upper()
@@ -2767,6 +2856,61 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         and canonical_class_name(raw.get("claim_class") or raw.get("class"))
         and _coverage_target(raw.get("target"))
     }
+
+    def _proof_obligation_model_narrowed(raw: Mapping[str, Any]) -> bool:
+        """Whether a cited model judgement resolves this exact proof frontier."""
+
+        claim_class = canonical_class_name(
+            raw.get("claim_class") or raw.get("class")
+        )
+        target = _coverage_target(raw.get("target")).casefold()
+        method = str(raw.get("method") or "GET").strip().upper()
+        parameter = subject_key(raw.get("parameter") or raw.get("param"))
+        if not claim_class or not target:
+            return False
+        for candidate in getattr(state, "applicability_records", ()) or ():
+            if not isinstance(candidate, Mapping):
+                continue
+            if (
+                str(candidate.get("decided_by") or "model").strip().lower()
+                != "model"
+            ):
+                continue
+            narrowed = {
+                canonical_class_name(item)
+                for item in _strings(
+                    candidate.get("narrowed")
+                    or candidate.get("narrowed_classes")
+                )
+                if canonical_class_name(item)
+            }
+            if claim_class not in narrowed:
+                continue
+            if _coverage_target(candidate.get("endpoint")).casefold() != target:
+                continue
+            candidate_method = str(candidate.get("method") or "").strip().upper()
+            if candidate_method and candidate_method != method:
+                continue
+            location = _input_location(
+                candidate_method or method,
+                candidate.get("location"),
+            )
+            candidate_parameter = (
+                ""
+                if location == "resource"
+                else subject_key(candidate.get("name"))
+            )
+            if parameter and candidate_parameter and candidate_parameter != parameter:
+                continue
+            if not str(candidate.get("reason") or "").strip():
+                continue
+            if not _evidence_aliases(candidate.get("basis")).intersection(
+                known_evidence_aliases
+            ):
+                continue
+            return True
+        return False
+
     for obligation_id, raw in obligations.items():
         if not isinstance(raw, Mapping):
             continue
@@ -2815,6 +2959,12 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             # A stale broad obligation with no terminal alias metadata must not
             # re-open proof debt after another obligation already proved the
             # same class on the same surface.
+            continue
+        if _proof_obligation_model_narrowed(raw):
+            # A proof obligation is an actionable evidence contract, not an
+            # immutable claim draft. A model-authored, evidence-backed narrowing
+            # for the same target/method/class closes that frontier while the
+            # original obligation and Judge history remain in the ledger.
             continue
         if (
             str(raw.get("source_hypothesis_id") or "").strip()

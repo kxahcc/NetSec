@@ -355,6 +355,54 @@ def test_script_fragments_are_not_canonicalized_as_endpoints() -> None:
     assert all("<" not in row["endpoint"] and ">" not in row["endpoint"] for row in found["discovered_endpoints"])
 
 
+def test_payload_and_filesystem_paths_do_not_become_live_surface_debt() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "browser_verify",
+            "status": "success",
+            "request_arguments": {
+                "url": "http://target.test/vulnerabilities/xss_d/?default=x",
+            },
+            "evidence_refs": ["ev-route-noise"],
+            "payload": {
+                "text_sample": """
+                <a href="/vulnerabilities/xss_d/x">reflected value</a>
+                <a href="/etc/passwd">local file</a>
+                <a href="vulnerabilities/captcha/">ambiguous relative</a>
+                <a href="/vulnerabilities/captcha/">real module</a>
+                setup.php (human description, not part of the URL)
+                """
+            },
+        },
+        target="http://target.test/",
+    )
+
+    assert {row["endpoint"] for row in found["discovered_endpoints"]} == {
+        "http://target.test/vulnerabilities/captcha/"
+    }
+
+
+def test_short_route_is_kept_when_it_is_not_a_request_echo() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "browser_verify",
+            "status": "success",
+            "request_arguments": {
+                "url": "http://target.test/home?sort=ascending",
+            },
+            "evidence_refs": ["ev-short-route"],
+            "payload": {
+                "text_sample": '<a href="/x">Short canonical route</a>',
+            },
+        },
+        target="http://target.test/",
+    )
+
+    assert {row["endpoint"] for row in found["discovered_endpoints"]} == {
+        "http://target.test/x"
+    }
+
+
 def test_html_artifact_without_an_http_source_does_not_bind_forms_to_the_root() -> None:
     form_page = """
     <html><body>
@@ -453,6 +501,63 @@ def test_aggregate_transaction_artifacts_do_not_bind_forms_to_one_stage_url() ->
     )
 
     assert found["discovered_input_points"] == []
+
+
+def test_transaction_phase_links_and_forms_use_their_own_request_urls() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "request_arguments": {
+                "baseline": {
+                    "url": "http://target.test/hackable/uploads/",
+                    "method": "GET",
+                },
+                "change": {
+                    "url": "http://target.test/vulnerabilities/upload/",
+                    "method": "POST",
+                },
+            },
+            "payload": {
+                "baseline": {
+                    "url": "http://target.test/hackable/uploads/",
+                    "method": "GET",
+                    "status": 200,
+                    "body": (
+                        "<html><head><title>Index of /hackable/uploads</title></head>"
+                        "<body><a href=\"/hackable/\">Parent Directory</a>"
+                        "<a href=\"/hackable/uploads/\">uploads</a></body></html>"
+                    ),
+                },
+                "change": {
+                    "url": "http://target.test/vulnerabilities/upload/",
+                    "method": "POST",
+                    "status": 200,
+                    "body": (
+                        "<html><body><form action=\"/vulnerabilities/upload/\" "
+                        "method=\"post\"><input type=\"file\" name=\"uploaded\">"
+                        "</form></body></html>"
+                    ),
+                },
+            },
+            "evidence_refs": ["ev-transaction-surface"],
+        },
+        target="http://target.test/",
+    )
+
+    endpoints = {row["endpoint"] for row in found["discovered_endpoints"]}
+    assert "http://target.test/hackable/" in endpoints
+    assert "http://target.test/hackable/uploads/" in endpoints
+    inputs = {
+        (row["endpoint"], row["method"], row["location"], row["name"])
+        for row in found["discovered_input_points"]
+    }
+    assert (
+        "http://target.test/vulnerabilities/upload/",
+        "POST",
+        "upload",
+        "uploaded",
+    ) in inputs
 
 
 def test_response_cookies_and_object_path_ids_enter_the_same_inventory() -> None:
