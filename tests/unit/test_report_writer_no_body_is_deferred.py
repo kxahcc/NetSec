@@ -17,6 +17,14 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
 )
 
 
+def test_report_component_json_uses_first_complete_object() -> None:
+    payload = app_module._report_writer_json_object(
+        '```json\n{"body":"usable section"}\n```\n{"ignored":"extra"}\n'
+    )
+
+    assert payload == {"body": "usable section"}
+
+
 class _Store:
     def __init__(self) -> None:
         self.events: list[dict] = []

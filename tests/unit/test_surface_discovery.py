@@ -422,6 +422,30 @@ def test_repeated_route_name_is_kept_when_it_is_not_a_relative_base_echo() -> No
     }
 
 
+def test_no_slash_module_base_does_not_create_duplicate_vulnerability_root() -> None:
+    found = discover_surface_observations(
+        {
+            "tool_id": "web_login_form",
+            "status": "success",
+            "request_arguments": {
+                "url": "http://target.test/vulnerabilities/brute",
+            },
+            "evidence_refs": ["ev-brute-menu"],
+            "payload": {
+                "text_sample": (
+                    '<a href="vulnerabilities/captcha/">Insecure CAPTCHA</a>'
+                ),
+            },
+        },
+        target="http://target.test/",
+    )
+
+    assert not any(
+        row["endpoint"] == "http://target.test/vulnerabilities/vulnerabilities/captcha"
+        for row in found["discovered_endpoints"]
+    )
+
+
 def test_html_artifact_without_an_http_source_does_not_bind_forms_to_the_root() -> None:
     form_page = """
     <html><body>

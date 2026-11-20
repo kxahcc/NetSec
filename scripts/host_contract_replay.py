@@ -508,11 +508,8 @@ def audit_events(payload: Any) -> dict[str, Any]:
                     "verdict_id": str(row.get("verdict_id") or ""),
                 }
             )
-    accepted_finding_surfaces = {
-        (
-            str(row.get("claim_class") or "").strip().lower(),
-            str(row.get("target") or "").rstrip("/").casefold(),
-        )
+    accepted_finding_rows = [
+        row
         for row in verdicts
         if str(row.get("status") or "").strip().lower() == "accepted"
         and (
@@ -524,7 +521,7 @@ def audit_events(payload: Any) -> dict[str, Any]:
         )
         and str(row.get("claim_class") or "").strip()
         and str(row.get("target") or "").strip()
-    }
+    ]
     domain_finding_surfaces = {
         (
             str(row.get("claim_class") or "").strip().lower(),
@@ -534,9 +531,19 @@ def audit_events(payload: Any) -> dict[str, Any]:
         if str(row.get("claim_class") or "").strip()
         and str(row.get("target") or "").strip()
     }
-    for claim_class, target in sorted(
-        accepted_finding_surfaces - domain_finding_surfaces
-    ):
+    finding_verdict_ids = {
+        str(row.get("verdict_id") or "").strip()
+        for row in findings
+        if str(row.get("verdict_id") or "").strip()
+    }
+    for row in accepted_finding_rows:
+        claim_class = str(row.get("claim_class") or "").strip().lower()
+        target = str(row.get("target") or "").rstrip("/").casefold()
+        verdict_id = str(row.get("verdict_id") or "").strip()
+        if (
+            verdict_id and verdict_id in finding_verdict_ids
+        ) or (claim_class, target) in domain_finding_surfaces:
+            continue
         violations.append(
             {
                 "kind": "accepted_verdict_without_finding",

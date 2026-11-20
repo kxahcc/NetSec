@@ -341,6 +341,17 @@ def _endpoint_duplicates_relative_base(
     endpoint_path = unquote(urlparse(endpoint).path or "/").casefold().rstrip("/")
     base_path = unquote(urlparse(document_base).path or "/").casefold().rstrip("/")
     base_parts = [part for part in base_path.split("/") if part]
+    endpoint_parts = [part for part in endpoint_path.split("/") if part]
+    if (
+        len(endpoint_parts) >= 2
+        and base_parts
+        and endpoint_parts[0] == endpoint_parts[1] == base_parts[0]
+    ):
+        # Some forms publish ``vulnerabilities/child`` from a no-slash module
+        # URL. URL joining correctly produces ``vulnerabilities/vulnerabilities``;
+        # for an observed application menu that is a base-resolution defect, not
+        # a new route beneath the current module.
+        return True
     if not endpoint_path.startswith(f"{base_path}/") or not base_parts:
         return False
     suffix_parts = [

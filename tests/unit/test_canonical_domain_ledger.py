@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -12,9 +13,33 @@ from netsec_agent_framework.domain_ledger import (  # noqa: E402
     build_canonical_domain_ledger,
     canonical_evidence_opportunities,
     _merge_coverage_debts,
+    _resource_finding_subject,
     _stable_id,
 )
 from netsec_agent_framework.host_target_loop import HostTargetLoopState  # noqa: E402
+
+
+def test_directory_finding_ignores_escaped_line_suffix_in_url_candidate() -> None:
+    verdict = SimpleNamespace(
+        claim_class="info_disclosure",
+        target="http://target.test/hackable/users",
+        method="GET",
+        parameter="",
+    )
+    target, method = _resource_finding_subject(
+        verdict,
+        {
+            "title": "Apache directory listing",
+            "description": (
+                "GET http://target.test/hackable/users/\\n2 returned "
+                "an 'Index of /hackable/users' listing."
+            ),
+            "poc": "GET /hackable/users/",
+        },
+    )
+
+    assert target == "http://target.test/hackable/users"
+    assert method == "GET"
 
 
 def test_input_surface_review_debts_collapse_to_one_page_batch() -> None:
@@ -2235,6 +2260,7 @@ def test_short_route_remains_a_real_surface_without_request_echo_provenance() ->
 def test_relative_base_duplicate_is_not_debt_but_real_repeated_route_is_kept() -> None:
     source = "http://target.test/vulnerabilities/brute"
     malformed = f"{source}/vulnerabilities/captcha"
+    duplicate_root = "http://target.test/vulnerabilities/vulnerabilities/captcha"
     legitimate = "http://target.test/api/v1/api"
     state = HostTargetLoopState(
         engagement_id="eng-relative-base-echo",
@@ -2253,6 +2279,12 @@ def test_relative_base_duplicate_is_not_debt_but_real_repeated_route_is_kept() -
                 "source_ref": "ev-docs-page",
                 "tool_id": "browser_verify",
             },
+            {
+                "endpoint": duplicate_root,
+                "method": "GET",
+                "source_ref": "ev-brute-menu",
+                "tool_id": "web_login_form",
+            },
         ],
         evidence_index={
             "ev-brute-page": {
@@ -2263,6 +2295,10 @@ def test_relative_base_duplicate_is_not_debt_but_real_repeated_route_is_kept() -
                 "evidence_id": "ev-docs-page",
                 "target_binding": {"url": "http://target.test/docs"},
             },
+            "ev-brute-menu": {
+                "evidence_id": "ev-brute-menu",
+                "target_binding": {"url": source},
+            },
         },
     )
 
@@ -2272,6 +2308,7 @@ def test_relative_base_duplicate_is_not_debt_but_real_repeated_route_is_kept() -
     }
 
     assert malformed not in endpoint_debts
+    assert duplicate_root not in endpoint_debts
     assert legitimate in endpoint_debts
 
 

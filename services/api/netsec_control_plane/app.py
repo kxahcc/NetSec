@@ -7372,6 +7372,31 @@ def _sanitize_report_internal_identifiers(markdown: str) -> str:
     return sanitized
 
 
+def _report_writer_json_object(raw: str) -> dict[str, Any]:
+    """Decode the first complete JSON object emitted by a report component.
+
+    Measured in R133: the model returned a valid JSON object followed by a
+    second object/explanation, and ``json.loads`` rejected the otherwise usable
+    first component with ``Extra data``. Component validation still checks the
+    extracted body and facts, so accepting the first complete object is safer
+    than discarding the whole report section.
+    """
+
+    text = str(raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("模型没有返回约定的 JSON 对象")
+    try:
+        payload, _end = json.JSONDecoder().raw_decode(text[start:])
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"模型返回的 JSON 无法解析：{exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("模型返回的 JSON 顶层必须是对象")
+    return payload
+
+
 def _report_writer_full_markdown(
     provider: Any,
     dossier: dict[str, Any],
@@ -7765,22 +7790,7 @@ def _report_writer_full_markdown(
         )
 
     def _json_body(raw: str) -> dict[str, Any]:
-        text = str(raw or "").strip()
-        if text.startswith("```"):
-            text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
-            text = re.sub(r"\s*```$", "", text)
-        if not text.startswith("{"):
-            start, end = text.find("{"), text.rfind("}")
-            if start < 0 or end <= start:
-                raise ValueError("模型没有返回约定的 JSON 对象")
-            text = text[start : end + 1]
-        try:
-            payload = json.loads(text)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"模型返回的 JSON 无法解析：{exc}") from exc
-        if not isinstance(payload, dict):
-            raise ValueError("模型返回的 JSON 顶层必须是对象")
-        return payload
+        return _report_writer_json_object(raw)
 
     def _check_fragment(text: str, *, label: str) -> str:
         body = str(text or "").strip()

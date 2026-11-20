@@ -423,3 +423,41 @@ def test_compressed_trace_is_deterministic_and_loadable(tmp_path: Path) -> None:
     with gzip.open(first, "rt", encoding="utf-8") as handle:
         loaded = json.load(handle)
     assert loaded["schema_version"] == "netsec.host_contract_trace/1"
+
+
+def test_resource_retargeted_finding_is_matched_by_verdict_identity() -> None:
+    payload = {
+        "events": [],
+        "host_state": {
+            "domain_ledger": {
+                "findings": [
+                    {
+                        "finding_id": "finding-upload-index",
+                        "verdict_id": "verdict-upload-index",
+                        "claim_class": "info_disclosure",
+                        "target": "http://target.test/hackable/uploads",
+                        "parameter": "",
+                        "evidence_refs": ["ev-index"],
+                    }
+                ],
+                "verdicts": [
+                    {
+                        "verdict_id": "verdict-upload-index",
+                        "claim_kind": "finding",
+                        "status": "accepted",
+                        "claim_class": "info_disclosure",
+                        "target": "http://target.test/hackable/uploads/marker.php",
+                        "parameter": "",
+                        "evidence_refs": ["ev-index"],
+                        "report_fields": {"title": "Directory listing"},
+                    }
+                ],
+                "coverage_debt": [],
+            }
+        },
+    }
+
+    result = replay.audit_events(payload)
+    kinds = {row["kind"] for row in result["violations"]}
+
+    assert "accepted_verdict_without_finding" not in kinds

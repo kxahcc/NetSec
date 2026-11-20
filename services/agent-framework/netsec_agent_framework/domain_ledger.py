@@ -166,6 +166,13 @@ def _discovered_endpoint_duplicates_source_base(
             continue
         source_path = unquote(urlparse(source_url).path or "/").casefold().rstrip("/")
         source_parts = [part for part in source_path.split("/") if part]
+        endpoint_parts = [part for part in endpoint_path.split("/") if part]
+        if (
+            len(endpoint_parts) >= 2
+            and source_parts
+            and endpoint_parts[0] == endpoint_parts[1] == source_parts[0]
+        ):
+            return True
         if not source_parts or not endpoint_path.startswith(f"{source_path}/"):
             continue
         suffix_parts = [
@@ -944,7 +951,7 @@ def _resource_finding_subject(
         return original_target, original_method
     original = urlparse(original_target)
     candidates: list[str] = []
-    for raw in re.findall(r"https?://[^\s<>'\"`)\]}]+", text, re.IGNORECASE):
+    for raw in re.findall(r"https?://[^\s<>'\"`)\\\\}]+", text, re.IGNORECASE):
         candidate = _coverage_target(raw.rstrip(".,;:"))
         parsed = urlparse(candidate)
         if not parsed.scheme or not parsed.netloc:
