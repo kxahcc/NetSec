@@ -1280,6 +1280,8 @@ R124 曾达到 20 findings / 9 classes；R128 回退到 13 findings / 9 classes�
 - canonical ledger/surface/proof/replay/judgement/scorecard/report：`159 passed`。
 - Ruff、compileall、`git diff --check`：通过。
 - 相关合计：`722 passed`。
+- Kali package `4449afd53` 的 manifest/SBOM/shell 入口验证通过；release 目录远端相关测试
+  `682 passed`（包解压后补建空 `.tmp/`，不属于代码失败）。
 
 当前仍为 **NO-GO for benchmark**。本轮解决的是已确认的回退与状态合同；下一次 clean run
 必须同时验证结果数不低于 R124 的能力下限、findings 不回退、debt 只含真实未测项、Host
