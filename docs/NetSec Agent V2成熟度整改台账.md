@@ -1384,6 +1384,10 @@ R133 结论仍为 **FAIL / NO-GO**：扫描能力明显恢复，但没有达到�
   高频改历史 transcript 换表面数字。
 - `tests/guard/test_large_context_working_set_is_not_collapsed.py` 将 900K profile 不得低于
   316.8K watermark、压缩比例不得超过 25% 固化为独立发布 guard；R133 后的 95K/105K 尝试已撤销。
+- 根目录 `AGENTS.md` 将“不变量优先于本轮指标、不得改测试迎合错误实现、不得用压缩历史降
+  prompt、live run 不得充当集成调试器”固化为跨会话规则。
+- 最终策略修复提交：`060cd3804`；Kali 候选包：`r137/060cd3804`；远端 cache/lab-shape/
+  worker/ledger 回归 `130 passed`，lab-shape `FAIL=0`。
 - 当前 Proof Packet、artifact requirements、coverage frontier 和强制 closure surfaces 继续
   由 durable workboard 提供，不依赖历史 transcript。
 
