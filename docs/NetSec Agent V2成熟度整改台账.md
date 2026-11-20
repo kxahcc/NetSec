@@ -1290,4 +1290,65 @@ R124 曾达到 20 findings / 9 classes；R128 回退到 13 findings / 9 classes�
 必须同时验证结果数不低于 R124 的能力下限、findings 不回退、debt 只含真实未测项、Host
 自然 `finished`，以及 prompt/cache/turn 指标没有再次恶化。
 
+## R133 clean run 验收（2026-11-20）
+
+- Engagement：`eng_r133_dvwa_20261120`
+- Host run：`host_asset_url_798054e338c75cb22395_handoff_2fbb50dc3db553c9`
+- Build：`3dedb7cab9dc`
+- Host：`succeeded / finished`，exit code `0`，没有 `budget_exhausted`
+- accepted obligation：15（14 confirmed finding + 1 target review）
+- duplicate finding：0；evidence binding：100%；surface misclassification：0
+- Oracle：core recall `5/6 = 83.33%`，extended recall `4/6 = 66.67%`
+- Host turns / calls / tools：`106 / 121 / 156`
+- cache：`91.11%`；compaction：0；prompt median：`102,065`
+- RSS：final `759,844,864`，peak `838,131,712`，无净增长
+- Report：只有 deterministic live summary；mature Report Writer 未完成
+
+### 已恢复的能力
+
+- SQLi 与 blind SQLi、LFI、命令注入、setup 未授权暴露。
+- reflected XSS、DOM XSS、stored XSS。
+- weak session、brute-force/default credential。
+- `/hackable`、uploads、users、flags 的 autoindex/目录元数据曝光。
+- 上传工作流真实执行并完成清理，但 file-upload finding 没有通过 Judge。
+
+DOM 和 stored XSS 都进入 accepted，说明 R128 的 terminal revision 和 XSS proof-plan 回退已在
+真实执行链中恢复；目录列表也补回了 R128 缺失的多条结果。
+
+### R133 失败与根因
+
+1. **file_upload 没有形成 confirmed finding**：首次 claim 把上传扩大了任意命令执行；
+   Judge 正确拒绝。缩窄后的 revision 又要求真实打开 artifact，最终得到
+   `artifact_not_read`。上传、读回和清理证据存在，但 Agent 没有在 claim 前完成 artifact
+   审查并形成最小、证据完全匹配的 claim。
+2. **CSRF 未证明**：已发现 `/vulnerabilities/csrf` 的 GET password 输入，但没有完成
+   baseline/change/readback/rollback 事务，也没有 claim。
+3. **source-viewer traversal 仍是 debt**：有 selector differential，但没有文件字节回读；
+   保持未证明是正确的，不能用“路径回显”伪造 traversal。
+4. **输入与风险 disposition 仍不足**：H03 为 6 个未判读 input，H07 为 46.7%，主要集中
+   upload、captcha、CSRF 和 JavaScript/CSP 剩余机制。
+5. **Stage 1 source attribution**：首次 `skill_search` 缺少 source attribution，Agent 在
+   3 次有界修复内自行恢复，没有导致 Handoff 失败。
+6. **Report Writer**：第一次分段生成遇到模型返回“合法 JSON 后附额外数据”，旧解析器以
+   `Extra data` 丢弃整段；随后重试又遇到 DeepSeek `Insufficient Balance`。因此只保留了
+   deterministic live summary，不能计为报告链成功。
+
+### R133 后立即修复
+
+- report component JSON 现在使用 `JSONDecoder.raw_decode` 接受第一个完整对象，附带的额外
+  文本不再丢弃整段；正文和事实校验仍由原 validator 执行。
+- 目录 finding 的 URL 候选排除反斜杠转义，避免 `/hackable/users/\n2` 污染 canonical target。
+- strict replay 使用 finding `verdict_id` 识别 resource-retargeted finding，不再把
+  upload→uploads 或 user metadata→users 的正确重定向报成假 violation。
+- no-slash module URL 产生的 `/vulnerabilities/vulnerabilities/*` 菜单拼接由来源页面上下文
+  识别，不再进入 endpoint debt；合法重复 route 仍保留。
+
+修复后 R133 离线重算：findings 保持 14，canonical debt `23 -> 22`，endpoint debt `1 -> 0`。
+strict replay 从 2 个假 violation 变为 `violations=[] / invariants_pass=true`。相关回归
+`102 passed`。这些是 post-run 修复，不计入 R133 原始执行 build。
+
+R133 结论仍为 **FAIL / NO-GO**：扫描能力明显恢复，但没有达到完整核心覆盖，upload 和 CSRF
+仍缺失，报告链因外部余额与首个解析缺陷未完成。禁止把一次 success Host terminal 或 14 条
+结果包装成最终 GO。
+
 当前结论仍为 **NO-GO**，但状态机不变量已经稳定。下一步必须把该提交按 exact package 同步到 Kali，完成 package verifier、受影响回归和单次 R121 clean run；R121 重点验收 proof tail 回合数、重复读、invalid arguments、setup exposure、3 个 disposition 和自然终态。

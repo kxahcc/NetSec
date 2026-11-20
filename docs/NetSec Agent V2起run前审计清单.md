@@ -62,6 +62,7 @@
 - [x] Judge stable prefix 只含静态规则、目标和持久化封存的 append-only evidence checkpoints；未封存事实只进入 claim-specific tail，typed fact prune 不会改写缓存锚点。
 - [x] 被 Judge 指出“核心成立但影响过宽”的 finding 会转成一次性的窄 revision requirement；再次失败后留下明确 limitation，不无限重提。
 - [x] terminal obligation 不可被 resubmission 回填证据；同表面/类别出现新证据或更强 claim 时创建新的 revision 并送 Judge。
+- [x] resource-retargeted finding 通过 `verdict_id` 与原始 verdict 对齐；strict replay 不再把 uploads/user 资源重定向误报为丢 finding。
 - [ ] 真实 run 验证 Judge batching 后调用数、cache 与 completion 是否改善。
 
 ## E. 重复动作与工具合同
@@ -76,6 +77,8 @@
 - [x] state-change 的 change/rollback/readback 必须有内容断言；HTTP 200 本身不再证明服务端发生了写入。
 - [x] native `submit_claims` schema 对 reason、claim、evidence refs 和 report fields 有输出边界，避免 provider 截断后变成非法 JSON。
 - [x] `record_state` 的 native schema 支持独立、有界的 `source_usage`；来源归因可以作为一等 typed state 落账，不再只能藏在 claim 中。
+- [ ] file-upload claim 前必须真实 `resource_read` 上传事务 artifact，并以最小“accepted write + independent readback + cleanup” claim 通过 Judge。
+- [ ] CSRF password-change 必须完成 baseline/change/readback/rollback 后再 claim。
 
 ## F. 上下文、缓存与成本
 
@@ -85,6 +88,8 @@
 - [x] 动态 workboard、tool arguments、decision reason 与历史 summary 均有硬上限。
 - [x] 不通过压低 transcript 水位换取表面 prompt 缩小；compaction prefix rewrite 优先优化。R111 的 Host system/scope/tools SHA 全程各只有 1 个版本。
 - [x] 回放按 Host/Judge/Web 组件拆分 prompt/cache/completion/duration。
+- [x] Report Writer component JSON 接受首个完整对象；合法 JSON 后附额外文字不再丢弃整段。
+- [ ] Report Writer 必须在 provider 余额可用时完成 results/audit 正文，并关闭 deferred/blocked visibility task。
 - [ ] 真实 run 验证 Host cache、Judge cache 和 prompt median。R111 为 Host 84.40%、Judge 27.02%、prompt median 50,357；Judge checkpoint 与 terminal guard 修复尚未进入真实 run。
 
 ## G. Skills、Knowledge、MCP 与能力选择
