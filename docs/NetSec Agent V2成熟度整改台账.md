@@ -1417,3 +1417,50 @@ ledger/surface/coverage `101 passed`；合计 `676 passed`。Ruff、compileall �
 deterministic fallback report 是否成功持久化，以及 capability oracle 是否不再下降。
 
 当前结论仍为 **NO-GO**，但状态机不变量已经稳定。下一步必须把该提交按 exact package 同步到 Kali，完成 package verifier、受影响回归和单次 R121 clean run；R121 重点验收 proof tail 回合数、重复读、invalid arguments、setup exposure、3 个 disposition 和自然终态。
+
+## R134 clean run 验收（2026-11-20）
+
+- 结果：**FAIL / NO-GO for benchmark**。完整记录见 docs/r134-run-acceptance.txt。
+- Engagement：`eng_r134_dvwa_20261120`；Host run：
+  `host_asset_url_798054e338c75cb22395_handoff_2e6bc51b8c2ed003`；执行 build：
+  `060cd3804d21`。
+- Host 生命周期为 `succeeded / finished`，turn 102，使用 96-turn proof 窗口和
+  8-turn settlement 尾段；没有落入 `budget_exhausted`。
+- 结果：11 accepted verdict、10 confirmed finding、8 classes、0 duplicate；核心
+  recall `6/6`，extended recall `3/6`，证据绑定 `100%`，endpoint coverage `94.3%`。
+- 已恢复 upload、CSRF、setup 未认证暴露、stored XSS、blind SQLi 和 command
+  injection；R133 的核心缺口已消失。
+- Oracle regression 仍失败：R124 为 20 findings / 9 classes / extended `5/6`；
+  R134 为 10 findings / 8 classes / extended `3/6`。缺失能力是 brute force 和
+  upload-directory listing；total finding 仍从 20 回退到 10。
+- 成本：cache overall `91.19%`，Host `92.57%`，Judge `44.51%`；prompt median
+  `92,396`，Host turn/call 为 `102/109`，仍高于成熟目标。
+- 上下文根因：turn 95 的 Host prompt 为 632,285 chars，其中 stable prefix 7,198、
+  动态 context 15,170，而 transcript 为 608,871 chars / 307 messages。仍是以
+  历史 transcript 为主，而不是稳定事实板、proof packet 和 evidence pointer。
+- closure priority gate 在 turn 77/85/86/91 连续四次拒绝 `execute_tools` 且没有
+  产生任何工具动作，造成 dispatching deadlock。
+- turn 65 的 `hydra_wordlist_brute` 把带端口和路径的已授权 URL 误判为 scope 外
+  （allowed scope 仅为 `127.0.0.1`），导致 brute force 无证明。
+- 合同恢复仍有 11 次失败；已记录 `claim_lane_evidence_missing`、
+  `surface_review_terminal_cannot_be_reopened` 和
+  `applicability_record_invalid_name`。终端 surface 重复写入和资源级 disposition
+  的 name 校验会导致整批 `record_state` 失败并遗留 debt。
+- 已访问上传文件的精确路径，却没有从路径语义生成父目录 `/hackable/uploads/`
+  并探测；`view_help.php`、`view_source.php` 和 brute 的强证据仍停留在
+  `evidence_triage`。
+- 运行后回滚缺陷：`zxs_probe_9143.php` 在 Host finished 后仍残留于 DVWA 的
+  `/var/www/html/hackable/uploads/`。已记录并手工删除，当前目录为空。
+- Report Writer 已完成完整 results 报告，但仍是 draft / truthful partial，对应
+  scorecard A01 fail、I03 warn。
+- 验收产物：`docs/r134-run-acceptance.txt`、`docs/r134-acceptance-scorecard.*`、
+  `docs/r134-dvwa-oracle.json`、`docs/r134-oracle-regression-vs-r124.json`、
+  `docs/r134-oracle-regression-vs-r133.json`、`docs/r134-contract-replay.json`、
+  `docs/r134-host-contract-trace.json.gz`、`docs/r134-cache-prefix-replay.json`、
+  `docs/r134-run-report.md`。
+
+下一步不得直接再起 live run。必须先修复 scope canonicalization、closure gate
+单次阻断后的显式可执行路由、disposition/contract normalization、上传后目录
+sibling 推导、高风险 evidence 自动候选提升、settlement 前清理验证，以及把
+transcript 工作集替换为稳定事实板与证据指针。完成后先跑离线 trace 和 oracle
+regression，再决定是否允许 R135。
