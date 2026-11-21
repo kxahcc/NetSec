@@ -447,8 +447,10 @@ CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；c
 - [x] false unreachable 分类、case-only input alias、sibling browser `expect`、directory finding
   resource retarget 四个确定性根因已实现修复并有 fail-first 回归。
 - [x] R146 scorecard、oracle、strict replay 与 host/behavior trace 已归档为失败基线。
-- [ ] 全量 unit/guard/replay/oracle 与 Web gates 在新修复上重新通过。
-- [ ] exact package 重建、Kali 同包部署及远端 affected suite 重新通过。
+- [x] 全量 unit `4503 passed, 4 skipped`；guard `170 passed`；R146 golden replay 与 oracle gates 通过。
+- [x] exact package `958815f95` 重建并通过 strict-clean；Kali 同包 affected suite `694 passed`。
+- [x] 服务 `/health` 绑定 `958815f95333`，dirty=false、worker running、active workload 全 0。
+- [x] DVWA reset 到 `admin/password`，认证后 uploads `upload_entries=0`。
 
-当前状态：**NO-GO for any new live run**。R146 不是成功验收；必须先完成上面两个发布/回归门，
-再由 operator 单独决定是否允许下一次 run。
+当前状态：**技术门 GO for a new single acceptance run, awaiting operator authorization**。
+R146 本身仍是失败验收；本轮没有启动第二次 live run。

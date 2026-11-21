@@ -1948,3 +1948,17 @@ target-unreachable settlement，后续 CSRF/brute/CSP/stored-XSS proof tail 被�
 
 完整结果与 artifacts 见 `docs/r146-after-action.md`、`docs/r146-acceptance-scorecard.*`、
 `docs/r146-dvwa-oracle.json`、`docs/r146-contract-replay.json` 和 R146 两份 trace。
+
+R146 后修复已重新通过发布门：
+
+- 修复提交：`958815f95333cf1b6feec5c07f9ed9a2cc0968e5`。
+- 全量 unit：`4503 passed, 4 skipped`；guard：`170 passed`。
+- exact package：`netsec-agent-v2-phase-r-v2-958815f95.zip`，archive SHA256
+  `c1bc01404d671ab5cab97f72930bbae01492cec729e74269aa9c3f956e1fd512`；
+  strict-clean 校验 41 paths / 405 SBOM components 通过。
+- Kali release `/home/kali/netsec-releases/r147/package`；同一包 affected suite `694 passed`。
+- `/health` 已绑定 `958815f95333`、dirty=false、worker running、active run/lane/claimed/ready 全 0。
+- DVWA 已 reset，认证后 uploads `upload_entries=0`。
+
+技术门已恢复到可再次验收的状态，但没有启动第二次 live run。是否允许新的唯一一次 acceptance run
+由 operator 单独决定。
