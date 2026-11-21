@@ -118,6 +118,11 @@ TRIAGED: dict[str, str] = {
     # A passwd marker promotes a candidate for Judge review; it does not accept
     # the path-traversal claim on its own.
     "services/agent-framework/netsec_agent_framework/host_target_loop.py:root:x:0:0:": "input",
+    # A setup/installer title plus a non-login form is structural parsing used
+    # only to create a claim-ready evidence opportunity. It neither selects a
+    # vulnerability class verdict nor accepts the disclosure; the independent
+    # Judge still decides the claim scope.
+    "services/agent-framework/netsec_agent_framework/host_target_loop.py:<form": "input",
     # ``baseline_transport_status`` is a field emitted by the platform's own
     # transaction record. Reading whether that field is present is contract
     # parsing, not a conclusion drawn from target-controlled prose.

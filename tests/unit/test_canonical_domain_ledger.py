@@ -690,6 +690,87 @@ def test_duplicate_not_attempted_obligation_cannot_override_accepted_verdict() -
     )
 
 
+def test_accepted_revision_does_not_inherit_missing_scope_from_a_lost_revision() -> None:
+    state = _state()
+    state.obligations["obligation:hypothesis:hyp-sqli:broad"] = {
+        "id": "obligation:hypothesis:hyp-sqli:broad",
+        "source_hypothesis_id": "hyp-sqli",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": "http://target.test/item",
+        "method": "GET",
+        "parameter": "id",
+        "status": "not_attempted",
+        "missing": ["unsupported privilege-escalation impact"],
+        "reason": "The original broad claim was not accepted.",
+    }
+    state.obligations["obligation:revision:hyp-sqli:accepted"] = {
+        "id": "obligation:revision:hyp-sqli:accepted",
+        "source_hypothesis_id": "hyp-sqli",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": "http://target.test/item",
+        "method": "GET",
+        "parameter": "id",
+        "status": "accepted",
+        "evidence_refs": ["ev-proof"],
+        "missing": [],
+        "decided_by": "evidence_judge",
+        "report_fields": {
+            "title": "SQL injection",
+            "description": "The id parameter reaches SQL.",
+            "risk_level": "high",
+            "impact": "The backend query result is readable.",
+            "poc": "GET /item?id=payload",
+            "remediation": "Use a parameterized query.",
+        },
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+    verdict = next(row for row in ledger.verdicts if row.hypothesis_id == "hyp-sqli")
+
+    assert verdict.status == "accepted"
+    assert verdict.missing == ()
+    assert len(ledger.findings) == 1
+
+
+def test_accepted_verdict_with_missing_evidence_fails_closed_before_finding() -> None:
+    state = _state()
+    state.obligations["obligation:hypothesis:hyp-sqli"] = {
+        "id": "obligation:hypothesis:hyp-sqli",
+        "source_hypothesis_id": "hyp-sqli",
+        "claim_class": "sqli",
+        "claim_kind": "finding",
+        "target": "http://target.test/item",
+        "method": "GET",
+        "parameter": "id",
+        "status": "accepted",
+        "evidence_refs": ["ev-proof"],
+        "missing": ["control and payload readback"],
+        "decided_by": "evidence_judge",
+        "report_fields": {
+            "title": "SQL injection",
+            "description": "The id parameter reaches SQL.",
+            "risk_level": "high",
+            "impact": "The backend query result is readable.",
+            "poc": "GET /item?id=payload",
+            "remediation": "Use a parameterized query.",
+        },
+    }
+
+    ledger = build_canonical_domain_ledger(state)
+    verdict = next(row for row in ledger.verdicts if row.hypothesis_id == "hyp-sqli")
+
+    assert verdict.status == "needs_evidence"
+    assert verdict.missing == ("control and payload readback",)
+    assert ledger.findings == ()
+    assert any(
+        debt.kind == "finding_contract"
+        and "missing evidence" in debt.reason
+        for debt in ledger.coverage_debt
+    )
+
+
 def test_accepted_duplicate_hypotheses_collapse_to_one_canonical_truth() -> None:
     state = _state()
     duplicate_evidence = "ev-proof-duplicate"

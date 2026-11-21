@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from acceptance_oracle_regression import compare_oracles  # noqa: E402
+
+
+def _oracle(run: int) -> dict:
+    return json.loads(
+        (ROOT / "docs" / f"r{run}-dvwa-oracle.json").read_text(encoding="utf-8")
+    )
+
+
+def test_r143_is_a_failure_baseline_not_a_capability_floor() -> None:
+    r124 = _oracle(124)
+    r141 = _oracle(141)
+    r143 = _oracle(143)
+
+    assert compare_oracles(r124, r124)["passed"] is True
+    assert compare_oracles(r141, r143)["passed"] is False
+
+    result = compare_oracles(r124, r143)
+    regressed = {
+        row["capability_id"]
+        for row in result["failures"]
+        if row["kind"] == "capability_regressed"
+    }
+
+    assert result["passed"] is False
+    assert {
+        "setup-exposure",
+        "stored-xss",
+        "brute-force",
+        "weak-session",
+    } <= regressed
+
+
+def test_a_candidate_must_preserve_both_r124_and_r141_high_watermarks() -> None:
+    r124 = _oracle(124)
+    r141 = _oracle(141)
+
+    assert compare_oracles(r124, r124)["passed"] is True
+    assert compare_oracles(r141, r141)["passed"] is True
+    assert compare_oracles(r124, r141)["passed"] is False

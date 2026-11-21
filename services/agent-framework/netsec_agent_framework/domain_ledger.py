@@ -1930,9 +1930,13 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 "evidence_refs": tuple(
                     dict.fromkeys((*winner.evidence_refs, *loser.evidence_refs))
                 ),
-                "missing": tuple(
-                    dict.fromkeys((*winner.missing, *loser.missing))
-                ),
+                # ``missing`` explains the terminal decision attached to a
+                # particular claim revision. It is not additive evidence
+                # provenance. Merging a lost broad revision's missing scope
+                # into a later accepted narrow revision produced the impossible
+                # state ``status=accepted, missing=[...]`` and promoted an
+                # incomplete verdict into a finding (R143 path traversal).
+                "missing": tuple(winner.missing),
                 "report_fields": {
                     **_merge_report_fields(
                         loser.report_fields,
@@ -1949,6 +1953,26 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         )
         for identity, verdict in semantic_verdicts.items()
     }
+
+    # Accepted is a proof-complete state. A Judge response that still lists
+    # missing evidence is contradictory and cannot become authoritative merely
+    # because its status string says accepted. Demote it to the actual workflow
+    # state (needs_evidence) before findings/report metrics are projected. The
+    # original Judge decision remains visible in the reason and proof history.
+    for identity, verdict in tuple(canonical_verdicts.items()):
+        if verdict.status != "accepted" or not verdict.missing:
+            continue
+        canonical_verdicts[identity] = verdict.model_copy(
+            update={
+                "status": "needs_evidence",
+                "decided_by": "accepted_verdict_missing_evidence_guard",
+                "reason": (
+                    "The Judge status was accepted but the verdict still listed "
+                    "missing evidence; finding promotion is blocked. "
+                    + verdict.reason
+                ).strip(),
+            }
+        )
 
     report_fields_by_hypothesis: dict[str, dict[str, Any]] = {}
     for raw in obligations.values():
@@ -1967,6 +1991,24 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             )
 
     finding_contract_debts: list[CoverageDebt] = []
+    for verdict in canonical_verdicts.values():
+        if (
+            verdict.decided_by == "accepted_verdict_missing_evidence_guard"
+            and verdict.claim_class
+        ):
+            finding_contract_debts.append(
+                CoverageDebt(
+                    debt_id=_stable_id("debt", "finding_contract", verdict.verdict_id),
+                    kind="finding_contract",
+                    target=verdict.target,
+                    hypothesis_id=verdict.hypothesis_id,
+                    mechanism_class=verdict.claim_class,
+                    reason=(
+                        "accepted verdict has missing evidence; finding promotion "
+                        "is blocked until the recorded gaps are closed"
+                    ),
+                )
+            )
     finding_candidates: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for identity, verdict in canonical_verdicts.items():
         if (

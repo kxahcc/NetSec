@@ -15,7 +15,7 @@ import re
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Mapping
-from urllib.parse import parse_qs, parse_qsl, unquote, urlparse, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, unquote, urljoin, urlparse, urlunsplit
 
 from agent.core.redaction import redact_secrets
 from agent.core.tool_call import provider_tool_function_name
@@ -114,7 +114,9 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
         "credential_accepted",
         "browser_execution",
         "csrf_state_change",
+        "directory-listing",
         "diagnostic-surface-exposure",
+        "setup-surface-exposure",
         "upload_acceptance",
         "upload_readback",
         "upload_cleanup_verified",
@@ -4262,6 +4264,22 @@ def _sensitive_surface_exposure(
             "repository-metadata-exposure",
             "The target returned repository metadata that can disclose source-control state and reachable branches.",
         )
+    setup_title = bool(
+        re.search(r"<title>[^<]*(?:setup|installer|installation)[^<]*</title>", body)
+    )
+    setup_form = "<form" in body and not re.search(
+        r"type\s*=\s*['\"]?password\b",
+        body,
+    )
+    if method == "GET" and setup_title and setup_form:
+        # Product names and button labels are not a general detector. The
+        # durable structural signal is a setup/installer document with a
+        # non-login state-changing form, regardless of the product's wording.
+        return (
+            "info_disclosure",
+            "setup-surface-exposure",
+            "An installation/setup document exposes a non-login state-changing form outside the application session workflow.",
+        )
     if any(token in path for token in ("/setup", "/install", "/installer")) and method == "GET":
         if any(
             token in body
@@ -4278,6 +4296,25 @@ def _sensitive_surface_exposure(
                 "setup-surface-exposure",
                 "An installation/setup surface returned operational setup or database configuration context without requiring an application session.",
             )
+    diagnostic_markers = sum(
+        marker in body
+        for marker in (
+            "phpinfo()",
+            "php version",
+            "server api",
+            "configuration file",
+            "php license",
+        )
+    )
+    if method == "GET" and (
+        re.search(r"<title>[^<]*phpinfo[^<]*</title>", body)
+        or diagnostic_markers >= 3
+    ):
+        return (
+            "info_disclosure",
+            "diagnostic-surface-exposure",
+            "A diagnostic surface returned runtime/deployment details that are not ordinary public application content.",
+        )
     if any(token in path for token in ("/phpinfo", "/server-status", "/actuator", "/metrics", "/debug")):
         if any(
             token in body
@@ -7903,6 +7940,28 @@ def _settlement_record_state_is_disposition_only(
     return True
 
 
+def _settlement_read_only_tool_calls(turn: Mapping[str, Any]) -> bool:
+    """Whether a settlement tool batch only reads already-created artifacts."""
+
+    calls = turn.get("tool_calls")
+    if not isinstance(calls, (list, tuple)) or not calls:
+        return False
+    for call in calls:
+        if not isinstance(call, Mapping):
+            return False
+        function = call.get("function")
+        function = function if isinstance(function, Mapping) else {}
+        tool_id = str(
+            call.get("tool_id")
+            or call.get("name")
+            or function.get("name")
+            or ""
+        ).strip()
+        if tool_id != "resource_read":
+            return False
+    return True
+
+
 def _contract_repair_correction(
     error: str,
     *,
@@ -7916,7 +7975,8 @@ def _contract_repair_correction(
             "terminal_obligation_cannot_be_resubmitted"
         ):
             return (
-                "Target tools and coverage mutation are frozen in settlement. "
+                "New target probes and coverage mutation are frozen in settlement. "
+                "resource_read may open only an artifact already created in this run. "
                 "Submit only a known evidence-ready obligation or opportunity ID "
                 "with its existing target-bound evidence. Do not resubmit a "
                 "terminal claim. If no distinct ready claim remains, finish and "
@@ -7929,7 +7989,8 @@ def _contract_repair_correction(
                 "debt will remain explicit in the partial result."
             )
         return (
-            "Settlement forbids target tools, request_gate and new state facts. "
+            "Settlement forbids new target probes, request_gate and new state facts. "
+            "execute_tools is valid only for resource_read on an existing artifact. "
             "submit_claims and finish operate on existing evidence. A record_state "
             "call is allowed only to write applicability or surface-review "
             "dispositions for already observed surfaces, with cited existing "
@@ -8193,7 +8254,9 @@ def _contract_repair_correction(
         )
     if error.startswith("settlement_proof_budget_exhausted"):
         return (
-            "The proof-turn budget is exhausted. Stop opening new probes. Submit claims "
+            "The proof-turn budget is exhausted. Stop opening new probes. Existing "
+            "artifacts may still be read with resource_read when claim triage needs exact "
+            "bytes. Submit claims "
             "from evidence already read. If coverage gaps remain, persist them in bounded "
             "batches with record_state, then finish on a later settlement turn. A Judge may "
             "still return needs_evidence and the bounded settlement turns will repair it."
@@ -12638,6 +12701,62 @@ def _derived_probe_surfaces_from_evidence(
                         ),
                         "priority": "high",
                     }
+    response_text = "\n".join(
+        (
+            str(result.get("summary") or ""),
+            json.dumps(payload, ensure_ascii=False, default=str),
+        )
+    )
+    index_match = re.search(
+        r"<title>\s*Index of\s+(/[^<]+)</title>",
+        response_text,
+        re.IGNORECASE,
+    )
+    base_url = str(arguments.get("url") or arguments.get("target") or "").strip()
+    base = urlparse(base_url)
+    if index_match and base.scheme in {"http", "https"} and base.netloc:
+        base_path = base.path or "/"
+        if not base_path.endswith("/"):
+            base_path = base_path.rsplit("/", 1)[0] + "/"
+        for raw_href in re.findall(
+            r"href\s*=\s*['\"]([^'\"]+)['\"]",
+            response_text,
+            re.IGNORECASE,
+        ):
+            href = unquote(raw_href).strip()
+            if (
+                not href
+                or href.startswith(("#", "?"))
+                or href in {"../", ".."}
+                or href.startswith("/icons/")
+            ):
+                continue
+            child = urlparse(urljoin(base_url, href))
+            if (
+                child.scheme != base.scheme
+                or child.netloc.casefold() != base.netloc.casefold()
+                or not child.path.endswith("/")
+                or child.path == base_path
+                or not child.path.startswith(base_path)
+            ):
+                continue
+            endpoint = urlunsplit((child.scheme, child.netloc, child.path, "", ""))
+            derived.setdefault(
+                endpoint,
+                {
+                    "endpoint": endpoint,
+                    "method": "GET",
+                    "source_ref": result_refs[0] if result_refs else "",
+                    "tool_id": str(result.get("tool_id") or "").strip(),
+                    "source_kind": "directory_index_child",
+                    "derivation_reason": (
+                        "The target's directory index linked a child directory. "
+                        "Discovery is evidence-bound; exposure still requires the "
+                        "child response to be observed and judged."
+                    ),
+                    "priority": "medium",
+                },
+            )
     return list(derived.values())
 
 
@@ -14260,8 +14379,9 @@ def _recover_missing_native_tool_call(
     )
     if settlement_recovery and miss_count <= miss_limit:
         instruction = (
-            "Target tools are frozen in settlement. Do not return execute_tools "
-            "or request_gate. Submit claims that are already supported by cited "
+            "New target probes are frozen in settlement. execute_tools is valid only "
+            "when every call is resource_read on an existing artifact; never use "
+            "request_gate. Submit claims that are already supported by cited "
             "evidence, use record_state only for already-observed applicability "
             "or surface dispositions, or finish with truthful partial debt."
         )
@@ -14594,8 +14714,11 @@ def validate_agent_decision_turn(
             decision = "submit_claims"
         if decision == "execute_tools":
             return _recover_missing_native_tool_call(state, turn)
+    settlement_read_only_attempt = bool(
+        decision == "execute_tools" and _settlement_read_only_tool_calls(turn)
+    )
     if bool(state.budget.get("settlement_mode")) and (
-        decision in {"execute_tools", "request_gate"}
+        (decision in {"execute_tools", "request_gate"} and not settlement_read_only_attempt)
         or (
             decision == "record_state"
             and not _settlement_record_state_is_disposition_only(state, turn)
@@ -14668,8 +14791,17 @@ def validate_agent_decision_turn(
     no_tool_repair = bool(state.budget.get("contract_repair_without_tools"))
     if decision in {"execute_tools", "request_gate"} and no_tool_repair:
         raise ValueError("contract_repair_without_tools_forbids_tool_actions")
-    if decision in {"execute_tools", "request_gate"} and settlement_mode:
-        raise ValueError("settlement_proof_budget_exhausted")
+    settlement_artifact_read = bool(
+        decision == "execute_tools"
+        and settlement_mode
+        and _settlement_read_only_tool_calls(turn)
+    )
+    if (
+        decision in {"execute_tools", "request_gate"}
+        and settlement_mode
+        and not settlement_artifact_read
+    ):
+        raise ValueError("settlement_allows_only_resource_read")
     if (
         update.budget.get("coverage_lane_required_candidates")
         and not settlement_mode

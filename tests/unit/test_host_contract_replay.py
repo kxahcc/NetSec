@@ -25,6 +25,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopState,
     validate_agent_decision_turn,
 )
+from netsec_agent_framework.domain_ledger import build_canonical_domain_ledger  # noqa: E402
 
 
 def _turn(index: int, **payload):
@@ -736,6 +737,35 @@ def test_r143_golden_trace_freezes_lifecycle_and_capability_regression() -> None
     assert {
         row["kind"] for row in behavior["failures"]
     } == {"duplicate_successful_tool_action"}
+
+
+def test_r143_revision_merge_does_not_legitimize_missing_scope() -> None:
+    contract_path = ROOT / "docs" / "r143-host-contract-trace.json.gz"
+    with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
+        trace = json.load(handle)
+
+    host_state = trace["host_state"]
+    state = HostTargetLoopState(
+        engagement_id=trace["engagement_id"],
+        host_run_id="host_asset_url_798054e338c75cb22395_handoff_b403fd5ba713ae37",
+        target="http://127.0.0.1:9100/",
+        obligations={
+            str(row["id"]): dict(row) for row in host_state.get("obligations") or ()
+        },
+        hypotheses=list(host_state.get("hypotheses") or ()),
+        evidence_facts=list(host_state.get("evidence_facts") or ()),
+        evidence_refs=list(host_state.get("evidence_refs") or ()),
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    accepted = [row for row in ledger.verdicts if row.status == "accepted"]
+    traversal = next(
+        row for row in ledger.verdicts if row.claim_class == "path_traversal"
+    )
+
+    assert accepted
+    assert all(row.missing == () for row in accepted)
+    assert traversal.missing == ()
 
 
 def test_r135_behavior_trace_preserves_the_failure_signatures() -> None:

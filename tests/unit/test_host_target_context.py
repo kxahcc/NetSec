@@ -374,11 +374,13 @@ def test_settlement_keeps_provider_prefix_byte_stable() -> None:
     settlement_context = json.loads(settlement.context_message["content"])
     assert "settlement" in settlement.context_message["content"]
     settlement_policy = settlement_context["settlement_policy"]
-    assert "execute_tools and request_gate are invalid" in settlement_policy
+    assert "execute_tools only when every tool call is resource_read" in settlement_policy
+    assert "request_gate is invalid" in settlement_policy
     assert "record_state or finish may only persist" in settlement_policy
-    assert "submit_claims|record_state|finish" in settlement_policy
+    assert "execute_tools|submit_claims|record_state|finish" in settlement_policy
     assert "at most two evidence-ready claims" in settlement_policy
-    assert settlement_context["allowed_decisions"] == ["finish"]
+    assert settlement_context["allowed_decisions"] == ["execute_tools", "finish"]
+    assert settlement_context["settlement_read_only_tool_ids"] == ["resource_read"]
     assert "provider-native control" in settlement.context_message["content"]
     assert "source_usage" in settlement.context_message["content"]
     assert resumed.tools == (tool,)
@@ -442,7 +444,7 @@ def test_settlement_no_tool_repair_preserves_the_outer_safety_boundary() -> None
     assert context["work_mode"] == "settlement"
     assert context["allowed_decisions"] == ["finish"]
     assert "settlement" in context["contract_repair_policy"]
-    assert "coverage mutation are frozen" in context["contract_repair_policy"]
+    assert "remains tool-free" in context["contract_repair_policy"]
     assert "submit_claims or finish" in context["contract_repair_policy"]
     assert "record_state" not in context["contract_repair_policy"]
 
@@ -536,7 +538,8 @@ def test_settlement_wins_over_stale_claim_repair() -> None:
     assert prompt.segment_metrics["claim_repair_active"] is True
     assert context["work_mode"] == "settlement"
     assert context["claim_repair_active"] is True
-    assert "execute_tools and request_gate are invalid" in context["settlement_policy"]
+    assert "execute_tools only when every tool call is resource_read" in context["settlement_policy"]
+    assert "request_gate is invalid" in context["settlement_policy"]
     assert "record_state or finish may only persist" in context["settlement_policy"]
 
 
@@ -1525,7 +1528,8 @@ def test_successful_visit_does_not_force_partial_settlement() -> None:
     )
     context = json.loads(prompt.context_message["content"])
 
-    assert context["allowed_decisions"] == ["finish"]
+    assert context["allowed_decisions"] == ["execute_tools", "finish"]
+    assert context["settlement_read_only_tool_ids"] == ["resource_read"]
     assert context["settlement_complete"] is True
     assert context["settlement_safe_to_finish"] is True
     assert context["settlement_blocking_debt_count"] == 0

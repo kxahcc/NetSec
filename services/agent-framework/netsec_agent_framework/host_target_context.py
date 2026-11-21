@@ -60,12 +60,13 @@ _SYSTEM_POLICY = (
 
 
 _SETTLEMENT_SYSTEM_POLICY = (
-    "You are closing one authorized Host target session. Target tools are unavailable; "
-    "all proof work is frozen. Use only facts, evidence references, open obligations and "
+    "You are closing one authorized Host target session. New target probes and all state mutation "
+    "are frozen. Governed resource_read is allowed only for artifacts already created in this "
+    "session when an observed opportunity still needs that exact readback. Use facts, evidence references, open obligations and "
     "coverage gaps already present in current_target_state. Prefer one provider-native control "
     "tool call: submit_claims, a disposition-only record_state, or finish. If native control calls are unavailable, "
-    "return exactly one equivalent JSON object with no prose. Allowed decisions are only submit_claims "
-    "and finish. execute_tools and request_gate are invalid. record_state or finish may only persist "
+    "return exactly one equivalent JSON object with no prose. Allowed decisions are submit_claims, "
+    "finish, and execute_tools only when every tool call is resource_read. request_gate is invalid. record_state or finish may only persist "
     "applicability_records or surface_review_records for already observed facts, including opportunity triage; it may not add "
     "target tools, hypotheses, claims or new target facts. Submit at most "
     "two evidence-ready claims per closure turn, then return for the next bounded batch or finish. Submit every "
@@ -80,7 +81,7 @@ _SETTLEMENT_SYSTEM_POLICY = (
     "include source_usage with claim_id=session for source guidance that shaped the overall strategy, or a concrete claim id, plus sources, query and outcome, or a short "
     "no_source_reason when those sources did not materially shape the claim. When evidence cannot support a claim, use finish and state the unresolved categories in reason. The platform terminalizes open work and preserves blocking/deferred debt in a truthful partial result. Do not invent target "
     "effects, evidence, or coverage dispositions. Required JSON shape: "
-    '{"decision":"submit_claims|record_state|finish","reason":"...",'
+    '{"decision":"execute_tools|submit_claims|record_state|finish","reason":"...",'
     '"phase_label":"verify|close","claim_submissions":[],"applicability_records":[],'
     '"surface_review_records":[],"source_usage":[]}. Include disposition arrays directly on finish when they close observed debt.'
 )
@@ -117,7 +118,7 @@ _NO_TOOL_CONTRACT_REPAIR_POLICY = (
 
 _SETTLEMENT_NO_TOOL_CONTRACT_REPAIR_POLICY = (
     "The previous settlement response omitted a schema-complete provider-native control "
-    "call. Target tools and coverage mutation are frozen. Return exactly one native "
+    "call. This repair turn remains tool-free. Return exactly one native "
     "submit_claims or finish call. If native calls are unavailable, return exactly one "
     "JSON object with decision submit_claims or finish and no prose. Use only evidence "
     "and opportunity IDs already present in current_target_state; never invent target "
@@ -1116,7 +1117,13 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
     }
     if bool(state.budget.get("settlement_mode")):
+        # Settlement freezes target observation and mutation, not the governed
+        # read path for artifacts that were already produced. R143's upload
+        # opportunity could not be triaged because blanket tool freezing also
+        # removed resource_read, forcing a partial finding loss.
         allowed_decisions = ["finish"]
+        if not bool(state.budget.get("contract_repair_without_tools")):
+            allowed_decisions.insert(0, "execute_tools")
         if (
             ready_obligation_ids
             or claim_ready_opportunity_ids
@@ -1485,6 +1492,18 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
         ),
         "model_usage": state.model_usage,
         "allowed_decisions": allowed_decisions,
+        **(
+            {
+                "settlement_read_only_tool_ids": ["resource_read"],
+                "settlement_tool_policy": (
+                    "New target observation, state mutation and external probes are "
+                    "frozen. resource_read may only open an artifact already created "
+                    "in this session so existing evidence can be triaged."
+                ),
+            }
+            if bool(state.budget.get("settlement_mode"))
+            else {}
+        ),
         **(
             {"ready_obligation_ids": ready_obligation_ids[:32]}
             if ready_obligation_ids

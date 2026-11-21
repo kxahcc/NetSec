@@ -1737,3 +1737,40 @@ contract 的回归、R143 golden replay、全量 unit/guard、release package �
 R143 后离线回归：全量 unit `4469 passed, 4 skipped`、guard `170 passed`、Ruff/compileall
 通过。新增 golden replay 固定 R143 的 `finished + 8 findings + 25 debt` 历史事实，并要求
 行为 trace 保留其中 14 个重复动作签名，防止未来重构把真实回退洗掉。
+
+### R143 二次取证：不是“优化后变少”，而是状态与证据链仍有硬缺口
+
+R124 `20 findings / 9 classes`、R141 `15 findings / 9 classes`、R143 `8 findings / 7
+classes`。三个 run 的 confirmed ID 高度重合，R143 少掉的是 setup、stored XSS、brute force、
+weak session、CSP、users listing 和 phpinfo；这不是一个统一的“模型变差”问题，而是四个共同
+机制持续污染结果：
+
+1. **accepted verdict 被旧 revision 的 missing 污染。** canonical semantic merge 把 accepted
+   revision 与丢失的 broad revision 的 `missing` 取并集，产生
+   `status=accepted + missing=[...]`。R143 path traversal 即如此。现在 `missing` 只属于胜出的
+   终态 revision，`accepted + non-empty missing` 会在 finding promotion 前降级为
+   `needs_evidence` 并生成 `finding_contract` debt。
+2. **setup/diagnostics 的检测仍依赖过窄措辞。** R143 匿名 GET `/setup.php` 返回 200 和真实
+   setup 表单，但检测列表没有覆盖结构化 title+non-login form；diagnostic 检测也应按响应中的
+   phpinfo/runtime 结构判断，而不是只靠 URL 名。现已加入结构化检测，同时加入 durable fact
+   类型，避免上下文压缩后消失。
+3. **目录索引只保存父页面，不生成其证据所指向的子目录。** 独立请求证明 `/hackable/` 和
+   `/hackable/users/` 均匿名可列目录。现在任何已观察目录索引都会从同一响应中的 child href
+   派生出同源子目录 discovery；是否暴露仍由子页面响应和 Judge 决定，不做 URL 猜测。
+4. **settlement 把 governed artifact read 也冻结了。** R143 最后明明存在 upload 证据，却因
+   `resource_read` 被一并禁用而无法完成 claim triage。settlement 现在只冻结新 target probe
+   与 mutation，允许对本次 run 已创建的 artifact 执行 `resource_read`；其他工具仍 fail closed。
+
+同时固化历史能力门：`tests/unit/test_historical_capability_floor.py` 明确验证 R143 相对
+R124/R141 是失败基线，R124 的 20 findings 与 R141 的 15 findings 都不能被新候选自动降低。
+R143 trace 回归还直接断言 canonical ledger 中所有 accepted verdict 的 `missing=()`。
+
+对应 body-structure 匹配只把页面结构提升为 claim-ready opportunity，不写 accepted verdict；
+guard 中按 `input` 分诊，独立 Judge 仍决定安全结论。验证结果：全量 unit `4477 passed, 4
+skipped`，guard `170 passed`，Host/ledger/context/replay `549 passed`，oracle/scorecard
+回归 `21 passed`，Ruff、compileall 和 `git diff --check` 通过。
+机器可读对照保存在 `docs/r143-oracle-regression-vs-r124.json` 与
+`docs/r143-oracle-regression-vs-r141.json`。
+
+这些修改只关闭了已知根因，不是 clean run 授权。当前仍为 **NO-GO**：尚未完成 exact package
+verification、远端同 build 回归和新的 acceptance run；之后仍需单独决定是否允许一次 live run。

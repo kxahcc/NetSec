@@ -64,6 +64,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
     _sensitive_surface_exposure,
+    _derived_probe_surfaces_from_evidence,
     _request_auth_provenance,
     _append_judge_catalog_facts,
     _record_evidence_opportunities,
@@ -255,6 +256,51 @@ def test_authenticated_phpinfo_style_diagnostics_form_a_claim_ready_disclosure()
     )
 
     assert missing == ""
+
+
+def test_setup_title_with_a_non_login_form_is_structural_setup_exposure() -> None:
+    detected = _sensitive_surface_exposure(
+        url="http://target.test/setup.php",
+        method="GET",
+        summary=(
+            "<title>Setup :: Example App</title>"
+            "<form method='post'><input name='host'>"
+            "<button type='submit'>Create database</button></form>"
+        ),
+        payload={},
+    )
+
+    assert detected is not None
+    assert detected[:2] == ("info_disclosure", "setup-surface-exposure")
+
+
+def test_directory_index_derives_child_directories_without_oracle_terms() -> None:
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 200 OK\r\n\r\n"
+            "<title>Index of /storage</title>"
+            "<a href=\"?C=N;O=D\">Name</a>"
+            "<a href=\"../\">Parent Directory</a>"
+            "<a href=\"reports/\">reports/</a>"
+            "<a href=\"readme.txt\">readme.txt</a>"
+        ),
+        "payload": {"output": "<title>Index of /storage</title>"},
+        "request_arguments": {
+            "url": "http://target.test/storage/",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-storage-index"],
+    }
+
+    surfaces = _derived_probe_surfaces_from_evidence(result)
+
+    assert {
+        row["endpoint"] for row in surfaces
+    } == {"http://target.test/storage/reports/"}
+    assert surfaces[0]["source_kind"] == "directory_index_child"
+    assert surfaces[0]["source_ref"] == "ev-storage-index"
 
 
 def test_post_mutation_404_restores_a_failed_transaction_cleanup() -> None:
@@ -9757,7 +9803,8 @@ def test_settlement_native_tool_intent_is_immediately_corrected() -> None:
     assert updated.memory[-1]["kind"] == "settlement_control_recovery"
     recovery = json.loads(str(updated.transcript[-1]["content"]))
     assert recovery["kind"] == "native_tool_call_recovery"
-    assert "Target tools are frozen in settlement" in recovery["instruction"]
+    assert "New target probes are frozen in settlement" in recovery["instruction"]
+    assert "every call is resource_read" in recovery["instruction"]
 
 
 def test_budget_handoff_reserves_a_final_settlement_tail() -> None:
@@ -14155,6 +14202,53 @@ def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
         "partial_after_model_finish"
     )
     assert result.state.budget["completion_mode"] == "truthful_partial_finish"
+
+
+def test_settlement_permits_governed_artifact_reads_but_not_new_target_probes() -> None:
+    state = _state(
+        obligations={},
+        budget={
+            "max_turns": 2,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 2,
+        },
+    )
+
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "reason": "Read an artifact that already exists for claim triage.",
+            "tool_calls": [
+                {
+                    "tool_id": "resource_read",
+                    "arguments": {"uri": "artifacts/runs/host/evidence/000001.stdout.txt"},
+                }
+            ],
+        },
+    )
+
+    assert condition == "execute_tools"
+    assert updated.pending_tool_calls[0]["tool_id"] == "resource_read"
+
+    corrected, condition = validate_agent_decision_turn(
+        state,
+        {
+            "decision": "execute_tools",
+            "reason": "Try a new network probe after proof closed.",
+            "tool_calls": [
+                {
+                    "tool_id": "curl_http_probe",
+                    "arguments": {"url": "http://target.test/new-surface"},
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    assert corrected.pending_tool_calls == []
+    assert corrected.budget["settlement_control_recovery_count"] == 1
 
 
 def test_settlement_finish_first_rejects_dispositionable_coverage_debt() -> None:

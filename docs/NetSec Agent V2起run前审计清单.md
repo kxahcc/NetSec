@@ -360,7 +360,12 @@ R143 后补充审计：
 - [x] POST client-execution proof frontier 提供 browser fill/click contract。
 - [x] candidate claim 自带保守 report fields，避免 PoC marker 与 impact 漂移。
 - [x] raw-call argument fingerprint 不再被 secret redaction 覆盖。
-- [ ] R143 golden replay 固化 weak-session、stored-XSS、setup anonymous 和 duplicate metric。
+- [x] R143 golden replay 固化 lifecycle、8 findings、25 debt 和 duplicate metric。
+- [x] accepted verdict 与覆盖 missing 的旧 revision 分离；accepted+missing 在 finding 前 fail closed。
+- [x] setup/diagnostic 使用响应结构识别，不要求产品专属按钮文案；对应事实保持 durable。
+- [x] 已观察目录索引派生同源 child directory discovery，响应而非 URL 名决定是否暴露。
+- [x] settlement 允许 governed `resource_read` 读取本次 run 已创建的 artifact，仍禁止新 probe/mutation。
+- [x] R124/R141 历史能力门固化为回归测试；R143 不得成为新 baseline。
 - [ ] `/hackable` -> child directory discovery 与 CSP/JavaScript/XSS-D POST execution 的下一轮
   真实数据面验证。
 - [ ] 104 turns / 113 calls / 116K prompt 的成本回退分析；不得降低 transcript watermark。
