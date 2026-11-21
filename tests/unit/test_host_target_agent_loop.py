@@ -52,6 +52,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_coverage_closure_checkpoint,
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
+    _guidance_transcript_message,
     _enforce_closure_priority,
     _coverage_candidate_key,
     _surface_focus_from_turn,
@@ -1830,6 +1831,46 @@ def test_coverage_lane_checkpoint_surfaces_observed_but_unopened_mechanisms() ->
     escalation = json.loads(state.transcript[-1]["content"])
     assert escalation["kind"] == "coverage_lane_starvation_escalation"
     assert state.budget["coverage_lane_required_candidates"]
+
+
+def test_oversized_checkpoint_history_keeps_guidance_and_counts_only() -> None:
+    payload = {
+        "kind": "coverage_closure_checkpoint",
+        "instruction": "Close the live frontier before opening unrelated work.",
+        "frontier": {
+            "debt_count": 120,
+            "recommended_surfaces": [
+                {"endpoint": f"http://target.test/{index}", "reason": "x" * 500}
+                for index in range(120)
+            ],
+        },
+    }
+
+    message = _guidance_transcript_message(payload)
+    content = json.loads(message["content"])
+
+    assert message["role"] == "user"
+    assert len(message["content"]) <= 6_000
+    assert content["kind"] == "coverage_closure_checkpoint"
+    assert content["instruction"] == payload["instruction"]
+    assert content["_history_compacted"] is True
+    assert content["frontier_keys"] == ["debt_count", "recommended_surfaces"]
+    assert "recommended_surfaces" not in content
+
+
+def test_small_checkpoint_history_remains_byte_stable() -> None:
+    payload = {
+        "kind": "native_tool_call_recovery",
+        "instruction": "Emit the next valid decision.",
+        "attempt": 1,
+    }
+
+    message = _guidance_transcript_message(payload)
+
+    assert message == {
+        "role": "user",
+        "content": json.dumps(payload, ensure_ascii=False, sort_keys=True),
+    }
 
 
 def test_coverage_lane_starvation_requires_a_grounded_breadth_action() -> None:

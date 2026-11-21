@@ -172,7 +172,7 @@ try {
         $steps.Add((Invoke-ReleaseStep -Name "kali package dry-run" -Body {
             $packageScript = Join-Path $repoRoot "deploy\scripts\host\package-v2-for-kali.ps1"
             $args = @("-ExecutionPolicy", "Bypass", "-File", $packageScript, "-OutputDir", $OutputDir)
-            if ($PackageAllowDirty) {
+            if ($PackageAllowDirty -or $AllowDirty) {
                 $args += "-AllowDirty"
             }
             & powershell @args

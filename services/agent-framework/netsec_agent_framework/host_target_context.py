@@ -238,6 +238,9 @@ class HostTargetPromptAssembler:
                 replay_context_chars += len(str(message.get("content") or ""))
             raw_transcript.append(message)
         transcript = _provider_transcript(raw_transcript)
+        transcript_chars_by_role, transcript_chars_by_kind = _transcript_char_breakdown(
+            transcript
+        )
         context_payload = _current_turn_context(state)
         if settlement_only:
             context_payload["work_mode"] = "settlement"
@@ -330,6 +333,8 @@ class HostTargetPromptAssembler:
             "stable_prefix_chars": len(json.dumps(stable_prefix, ensure_ascii=False)),
             "transcript_messages": len(transcript),
             "transcript_chars": len(json.dumps(transcript, ensure_ascii=False)),
+            "transcript_chars_by_role": transcript_chars_by_role,
+            "transcript_chars_by_kind": transcript_chars_by_kind,
             "transient_contexts_omitted": omitted_transient_contexts,
             "replay_contexts_omitted": omitted_replay_contexts,
             "replay_context_anchor_limit": _MAX_REPLAY_CONTEXT_MESSAGES,
@@ -486,6 +491,35 @@ def _provider_transcript(messages: Iterable[Mapping[str, Any]]) -> tuple[dict[st
             result.extend(following)
         index = cursor
     return tuple(result)
+
+
+def _transcript_char_breakdown(
+    messages: Iterable[Mapping[str, Any]],
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Return non-model-visible attribution for append-only prompt cost."""
+
+    by_role: dict[str, int] = {}
+    by_kind: dict[str, int] = {}
+    for message in messages:
+        role = str(message.get("role") or "unknown")
+        rendered = json.dumps(message, ensure_ascii=False, sort_keys=True, default=str)
+        by_role[role] = by_role.get(role, 0) + len(rendered)
+        kind = role
+        content = message.get("content")
+        if isinstance(content, str) and content.lstrip().startswith("{"):
+            try:
+                parsed = json.loads(content)
+            except (TypeError, ValueError):
+                parsed = {}
+            if isinstance(parsed, Mapping):
+                kind = str(parsed.get("kind") or role)
+        if message.get("tool_calls"):
+            kind = "assistant_tool_calls"
+        by_kind[kind] = by_kind.get(kind, 0) + len(rendered)
+    return (
+        dict(sorted(by_role.items())),
+        dict(sorted(by_kind.items(), key=lambda item: (-item[1], item[0]))),
+    )
 
 
 def _is_transient_target_context(message: Mapping[str, Any]) -> bool:

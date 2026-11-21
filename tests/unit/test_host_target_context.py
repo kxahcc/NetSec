@@ -14,6 +14,7 @@ from netsec_agent_framework.host_target_context import (  # noqa: E402
     _bounded_turn_context,
     _current_turn_context,
     _proof_frontier_rows,
+    _transcript_char_breakdown,
 )
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
@@ -2392,6 +2393,39 @@ def test_tool_guidance_payloads_are_bounded_before_they_enter_transcript() -> No
     assert _MODEL_OUTPUT_TOOL_LIMITS["resource_read"] <= 3_000
     assert _MODEL_OUTPUT_TOOL_LIMITS["tool_search"] <= 5_000
     assert _MODEL_OUTPUT_TOOL_LIMITS["knowledge_search"] <= 4_000
+
+
+def test_transcript_cost_metrics_attribute_role_and_guidance_kind() -> None:
+    by_role, by_kind = _transcript_char_breakdown(
+        (
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "kind": "coverage_lane_checkpoint",
+                        "instruction": "Review the live frontier.",
+                    }
+                ),
+            },
+            {
+                "role": "assistant",
+                "content": json.dumps({"decision": "execute_tools"}),
+                "tool_calls": [{"id": "call-1"}],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call-1",
+                "content": json.dumps(
+                    {"kind": "tool_result", "tool_id": "curl_http_probe"}
+                ),
+            },
+        )
+    )
+
+    assert set(by_role) == {"assistant", "tool", "user"}
+    assert by_kind["coverage_lane_checkpoint"] > 0
+    assert by_kind["assistant_tool_calls"] > 0
+    assert by_kind["tool_result"] > 0
 
 
 def test_terminal_obligations_cannot_hide_open_work_from_the_model() -> None:

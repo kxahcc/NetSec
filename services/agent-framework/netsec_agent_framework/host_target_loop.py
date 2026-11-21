@@ -411,6 +411,7 @@ _MODEL_SUMMARY_TOOL_LIMITS = {
 # more than 200K characters of duplicated tool output.
 _TOOL_BATCH_OUTPUT_CHAR_BUDGET = 1_600
 _MIN_TOOL_OUTPUT_CHARS = 200
+_TRANSCRIPT_GUIDANCE_MAX_CHARS = 6_000
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
 )
@@ -9471,6 +9472,51 @@ def _bounded_text(value: Any, *, limit: int) -> str:
     return text[: limit - 15].rstrip() + " ...[truncated]"
 
 
+def _guidance_transcript_message(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Append bounded dynamic guidance without duplicating the typed workboard.
+
+    Checkpoints and coverage-gap instructions are useful on the turn that emits
+    them, but later prompts already receive the canonical frontier in the typed
+    state tail. A large list embedded in append-only history therefore costs
+    every remaining model call while adding no durable fact. Keep ordinary
+    guidance byte-stable; only an oversized message is reduced to its kind,
+    instruction and list counts.
+    """
+
+    rendered = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    if len(rendered) <= _TRANSCRIPT_GUIDANCE_MAX_CHARS:
+        return {"role": "user", "content": rendered}
+    compact: dict[str, Any] = {
+        "kind": _bounded_text(payload.get("kind") or "guidance", limit=80),
+        "instruction": _bounded_text(payload.get("instruction") or "", limit=1_800),
+        "_history_compacted": True,
+        "_original_chars": len(rendered),
+    }
+    for key in ("reason", "attempt", "cooldown_until_turn"):
+        value = payload.get(key)
+        if isinstance(value, str):
+            compact[key] = _bounded_text(value, limit=600)
+        elif value is not None:
+            compact[key] = value
+    for key, value in payload.items():
+        if key in compact or key == "instruction":
+            continue
+        if isinstance(value, (list, tuple)):
+            compact[f"{key}_count"] = len(value)
+        elif isinstance(value, Mapping):
+            compact[f"{key}_keys"] = [
+                _bounded_text(item, limit=80) for item in list(value)[:12]
+            ]
+    compact["_history_policy"] = (
+        "The canonical typed workboard retains the complete current rows; this "
+        "append-only copy keeps only stable guidance and collection counts."
+    )
+    return {
+        "role": "user",
+        "content": json.dumps(compact, ensure_ascii=False, sort_keys=True),
+    }
+
+
 def tool_result_summary(
     result: Mapping[str, Any],
     *,
@@ -11543,22 +11589,17 @@ def _append_exploration_switch_checkpoint(state: HostTargetLoopState) -> None:
     if state.budget.get("exploration_checkpoint_signature") == signature:
         return
     state.transcript.append(
-        {
-            "role": "user",
-            "content": json.dumps(
-                {
-                    "kind": "exploration_switch_checkpoint",
-                    "reason": "one surface has consumed three consecutive tool turns",
-                    "frontier": frontier,
-                    "instruction": (
-                        "Choose at least one recommended surface for the next evidence step "
-                        "unless an active claim repair has a target-bound reason to continue."
-                    ),
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            ),
-        }
+        _guidance_transcript_message(
+            {
+                "kind": "exploration_switch_checkpoint",
+                "reason": "one surface has consumed three consecutive tool turns",
+                "frontier": frontier,
+                "instruction": (
+                    "Choose at least one recommended surface for the next evidence step "
+                    "unless an active claim repair has a target-bound reason to continue."
+                ),
+            }
+        )
     )
     state.budget["exploration_checkpoint_signature"] = signature
     state.budget["exploration_switch_required_surfaces"] = list(
@@ -11797,55 +11838,45 @@ def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
             (_non_negative_int(ages.get(key)) for key in ages), default=0
         )
         state.transcript.append(
-            {
-                "role": "user",
-                "content": json.dumps(
-                    {
-                        "kind": "coverage_lane_starvation_escalation",
-                            "candidates": [
-                                _compact_coverage_checkpoint_candidate(row)
-                                for row in starved_candidates[:6]
-                            ],
-                        "instruction": (
-                            "These live surface or mechanism debts remained across "
-                            "breadth checkpoints and have no model-owned work. Address one "
-                            "listed unit within the next two decisions using a target-bound "
-                            "observation, applicability/surface review, precise hypothesis, "
-                            "or matching evidence-ready claim; otherwise the lane is deferred "
-                            "for a bounded period so active proof can continue."
-                        ),
-                    },
-                    ensure_ascii=False,
-                    sort_keys=True,
-                ),
-            }
+            _guidance_transcript_message(
+                {
+                    "kind": "coverage_lane_starvation_escalation",
+                    "candidates": [
+                        _compact_coverage_checkpoint_candidate(row)
+                        for row in starved_candidates[:6]
+                    ],
+                    "instruction": (
+                        "These live surface or mechanism debts remained across "
+                        "breadth checkpoints and have no model-owned work. Address one "
+                        "listed unit within the next two decisions using a target-bound "
+                        "observation, applicability/surface review, precise hypothesis, "
+                        "or matching evidence-ready claim; otherwise the lane is deferred "
+                        "for a bounded period so active proof can continue."
+                    ),
+                }
+            )
         )
         return
     if str(state.budget.get("coverage_lane_checkpoint_signature") or "") == signature:
         return
     state.budget["coverage_lane_checkpoint_signature"] = signature
     state.transcript.append(
-        {
-            "role": "user",
-            "content": json.dumps(
-                {
-                    "kind": "coverage_lane_checkpoint",
-                    "breadth_candidates": [
-                        _compact_coverage_checkpoint_candidate(row)
-                        for row in candidates
-                    ],
-                    "instruction": (
-                        "These executable debts are derived only from live target surfaces. "
-                        "Interleave breadth with proof: review an unowned input, visit an "
-                        "observed endpoint, or open one relevant mechanism before spending "
-                        "the whole session on an existing lane. The model still chooses which "
-                        "source semantics and effects to test; this is not a class checklist."
-                    ),
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            ),
-        }
+        _guidance_transcript_message(
+            {
+                "kind": "coverage_lane_checkpoint",
+                "breadth_candidates": [
+                    _compact_coverage_checkpoint_candidate(row)
+                    for row in candidates
+                ],
+                "instruction": (
+                    "These executable debts are derived only from live target surfaces. "
+                    "Interleave breadth with proof: review an unowned input, visit an "
+                    "observed endpoint, or open one relevant mechanism before spending "
+                    "the whole session on an existing lane. The model still chooses which "
+                    "source semantics and effects to test; this is not a class checklist."
+                ),
+            }
+        )
     )
 
 
@@ -12007,32 +12038,27 @@ def _defer_coverage_lane(
     state.budget.pop("coverage_lane_required_signature", None)
     state.budget.pop("coverage_lane_miss_count", None)
     state.transcript.append(
-        {
-            "role": "user",
-            "content": json.dumps(
-                {
-                    "kind": "coverage_breadth_deferred",
-                    "candidates": [
-                        _compact_coverage_checkpoint_candidate(row)
-                        for row in deferred_candidates[:6]
-                    ],
-                    "cooldown_until_turn": cooldown_until_turn,
-                    "open_proof_obligation_ids": [
-                        obligation_id
-                        for obligation_id in open_obligation_ids(state)
-                        if obligation_id != "obligation:objective:target_review"
-                    ][:32],
-                    "instruction": (
-                        "The breadth lane was not selected after two opportunities. "
-                        "Continue the active proof work. The exact coverage debt remains "
-                        "canonical and will be required again after this bounded cooldown; "
-                        "it is not complete."
-                    ),
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            ),
-        }
+        _guidance_transcript_message(
+            {
+                "kind": "coverage_breadth_deferred",
+                "candidates": [
+                    _compact_coverage_checkpoint_candidate(row)
+                    for row in deferred_candidates[:6]
+                ],
+                "cooldown_until_turn": cooldown_until_turn,
+                "open_proof_obligation_ids": [
+                    obligation_id
+                    for obligation_id in open_obligation_ids(state)
+                    if obligation_id != "obligation:objective:target_review"
+                ][:32],
+                "instruction": (
+                    "The breadth lane was not selected after two opportunities. "
+                    "Continue the active proof work. The exact coverage debt remains "
+                    "canonical and will be required again after this bounded cooldown; "
+                    "it is not complete."
+                ),
+            }
+        )
     )
     state.memory.append(
         {
@@ -12074,23 +12100,18 @@ def _append_coverage_closure_checkpoint(state: HostTargetLoopState) -> None:
     if state.budget.get("coverage_closure_signature") == signature:
         return
     state.transcript.append(
-        {
-            "role": "user",
-            "content": json.dumps(
-                {
-                    "kind": "coverage_closure_checkpoint",
-                    "frontier": frontier,
-                    "instruction": (
-                        "The proof window is in its final quarter. Prioritize closing or "
-                        "narrowing the listed live coverage debt. Any new hypothesis must "
-                        "be justified by a concrete new target observation and stay within "
-                        "the remaining budget. Do not replay already-read evidence."
-                    ),
-                },
-                ensure_ascii=False,
-                sort_keys=True,
-            ),
-        }
+        _guidance_transcript_message(
+            {
+                "kind": "coverage_closure_checkpoint",
+                "frontier": frontier,
+                "instruction": (
+                    "The proof window is in its final quarter. Prioritize closing or "
+                    "narrowing the listed live coverage debt. Any new hypothesis must "
+                    "be justified by a concrete new target observation and stay within "
+                    "the remaining budget. Do not replay already-read evidence."
+                ),
+            }
+        )
     )
     state.budget["coverage_closure_signature"] = signature
     state.budget["closure_priority_required_surfaces"] = [
@@ -17133,26 +17154,21 @@ def validate_agent_decision_turn(
                 except (TypeError, ValueError):
                     unresolved_mechanisms = []
                 update.transcript.append(
-                    {
-                        "role": "user",
-                        "content": json.dumps(
-                            {
-                                "kind": "semantic_duplicate_breaker",
-                                "instruction": (
-                                    "The same claim batch has resolved to terminal "
-                                    "semantic duplicates twice. Do not resubmit it. "
-                                    "Switch to execute_tools on a distinct live "
-                                    "mechanism below; do not open another claim-repair "
-                                    "phrase of the same terminal obligation. Record "
-                                    "state or finish only when the canonical frontier "
-                                    "permits it."
-                                ),
-                                "unresolved_mechanisms": unresolved_mechanisms[:6],
-                            },
-                            ensure_ascii=False,
-                            sort_keys=True,
-                        ),
-                    }
+                    _guidance_transcript_message(
+                        {
+                            "kind": "semantic_duplicate_breaker",
+                            "instruction": (
+                                "The same claim batch has resolved to terminal "
+                                "semantic duplicates twice. Do not resubmit it. "
+                                "Switch to execute_tools on a distinct live "
+                                "mechanism below; do not open another claim-repair "
+                                "phrase of the same terminal obligation. Record "
+                                "state or finish only when the canonical frontier "
+                                "permits it."
+                            ),
+                            "unresolved_mechanisms": unresolved_mechanisms[:6],
+                        }
+                    )
                 )
             update.loop_condition = ""
             all_claims_deduplicated = True
@@ -17447,27 +17463,9 @@ def validate_agent_decision_turn(
         )
     update.transcript.append(assistant_message)
     if coverage_gap_message is not None:
-        update.transcript.append(
-            {
-                "role": "user",
-                "content": json.dumps(
-                    coverage_gap_message,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                ),
-            }
-        )
+        update.transcript.append(_guidance_transcript_message(coverage_gap_message))
     if cooldown_gap_message is not None:
-        update.transcript.append(
-            {
-                "role": "user",
-                "content": json.dumps(
-                    cooldown_gap_message,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                ),
-            }
-        )
+        update.transcript.append(_guidance_transcript_message(cooldown_gap_message))
     update.budget.pop("contract_repair_without_tools", None)
     update.budget.pop("claim_submit_repair_active", None)
     update.budget.pop("claim_submit_repair_obligation_ids", None)
