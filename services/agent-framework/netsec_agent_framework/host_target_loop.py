@@ -292,6 +292,7 @@ _TARGET_UNREACHABLE_SETTLEMENT_THRESHOLD = 2
 _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
+_MAX_PROOF_TAIL_SEGMENTS = 1
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 480
 _HOST_TRANSCRIPT_COMPACT_TO_RATIO = 0.25
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
@@ -494,6 +495,10 @@ class HostTargetLoopState(BaseModel):
     input_points: list[dict[str, Any]] = Field(default_factory=list)
     discovered_endpoints: list[dict[str, Any]] = Field(default_factory=list)
     visited_endpoints: list[str] = Field(default_factory=list)
+    #: Endpoint -> methods that actually received a request. ``visited_endpoints``
+    #: remains the URL-only compatibility projection; coverage decisions use
+    #: this pair so a completed POST is not later reported as an unvisited GET.
+    visited_endpoint_methods: dict[str, list[str]] = Field(default_factory=dict)
     #: Cumulative inventory that could not fit the bounded typed-state window.
     #: Any non-zero value is truthful partial-coverage debt, never silent loss.
     inventory_overflow: dict[str, int] = Field(default_factory=dict)
@@ -2612,7 +2617,7 @@ class HostTargetLoopRunner:
         if (
             not safety_handoff
             and not in_granted_tail
-            and proof_tail_segments == 0
+            and proof_tail_segments < _MAX_PROOF_TAIL_SEGMENTS
             and proof_limit > 0
             and _non_negative_int(state.turn_index) >= proof_limit
             and current_blocking_debt_count
@@ -2625,7 +2630,7 @@ class HostTargetLoopRunner:
             # prevents this from becoming a second unlimited proof loop.
             state.budget["proof_tail_used"] = True
             state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
-            state.budget["proof_tail_segments"] = 1
+            state.budget["proof_tail_segments"] = _MAX_PROOF_TAIL_SEGMENTS
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_baseline_debt_count"] = current_debt_count
@@ -2653,7 +2658,7 @@ class HostTargetLoopRunner:
         if (
             not safety_handoff
             and not in_granted_tail
-            and proof_tail_segments == 0
+            and proof_tail_segments < _MAX_PROOF_TAIL_SEGMENTS
             and proof_limit > 0
             and _non_negative_int(state.turn_index) >= proof_limit
             and unvisited_surface_endpoints(state, limit=1)
@@ -2667,7 +2672,7 @@ class HostTargetLoopRunner:
             # the remaining surface.
             state.budget["proof_tail_used"] = True
             state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
-            state.budget["proof_tail_segments"] = 1
+            state.budget["proof_tail_segments"] = _MAX_PROOF_TAIL_SEGMENTS
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_baseline_debt_count"] = current_debt_count
@@ -2690,7 +2695,7 @@ class HostTargetLoopRunner:
         if (
             not safety_handoff
             and not in_granted_tail
-            and proof_tail_segments == 0
+            and proof_tail_segments < _MAX_PROOF_TAIL_SEGMENTS
             and proof_limit > 0
             and _non_negative_int(state.turn_index) >= proof_limit
             and remaining_work
@@ -2704,7 +2709,7 @@ class HostTargetLoopRunner:
             )
             state.budget["proof_tail_used"] = True
             state.budget["proof_tail_turns"] = tail_turns
-            state.budget["proof_tail_segments"] = 1
+            state.budget["proof_tail_segments"] = _MAX_PROOF_TAIL_SEGMENTS
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
             state.budget["proof_tail_baseline_debt_count"] = current_debt_count
@@ -4451,8 +4456,12 @@ def _artifact_source_target(state: HostTargetLoopState, uri: Any) -> str:
 def _intruder_has_bound_differential(payload: Mapping[str, Any]) -> bool:
     """Accept intruder output only when the control comparison is defensible."""
 
-    if bool(payload.get("evidence_ready")):
-        return True
+    explicit_ready = payload.get("evidence_ready")
+    if explicit_ready is not None:
+        # Current intruder receipts evaluate this explicitly. A result where
+        # every payload matches, or where no semantic flag exists, is transport
+        # success but not a validity oracle.
+        return bool(explicit_ready)
     rows = payload.get("matched_preview")
     for row in rows if isinstance(rows, (list, tuple)) else ():
         if not isinstance(row, Mapping):
@@ -6546,10 +6555,20 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "application resource set."
             )
         elif claim_class == "weak_session":
-            claim = (
-                f"{surface} uses a session identifier that target-side script can "
-                "read and replay as an authenticated session."
-            )
+            if "session_replay_success" in fact_kinds:
+                claim = (
+                    f"{surface} exposes a session identifier that target-side script "
+                    "can read and an independent client can replay as an authenticated session."
+                )
+            elif "session_cookie_script_access" in fact_kinds:
+                claim = (
+                    f"{surface} issues a session cookie that target-origin script can read; "
+                    "no replay or account-takeover effect is asserted without separate evidence."
+                )
+            else:
+                claim = (
+                    f"{surface} exposes a session-management weakness supported by the cited evidence."
+                )
         else:
             claim = (
                 f"{surface} contains a falsifiable {claim_class} condition supported "
@@ -11058,6 +11077,17 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         for endpoint in _durable_mutation_endpoints(row.get("endpoints") or ()):
             entry = by_surface.setdefault(endpoint, {"endpoint": endpoint, "reasons": []})
             entry["reasons"].append("unresolved_durable_mutation")
+            entry["requires_state_transaction"] = True
+            entry.setdefault("mechanism_class", "state_change")
+            entry.setdefault("effect_kind", "state_change")
+            entry.setdefault(
+                "evidence_shape",
+                "baseline, mutation, independent readback, compensating rollback, and same-path restoration readback",
+            )
+            entry.setdefault(
+                "candidate_tools",
+                ["http_state_change_workflow", "curl_http_probe"],
+            )
     saturated = {
         endpoint: count
         for endpoint, count in state.surface_focus_streaks.items()
@@ -11119,6 +11149,9 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         {
             "endpoint": row["endpoint"],
             "reasons": row["reasons"],
+            "requires_state_transaction": bool(
+                row.get("requires_state_transaction")
+            ),
             **{
                 key: row[key]
                 for key in (
@@ -11938,32 +11971,62 @@ def _enforce_finished_state_consistency(
     return update
 
 
-def _record_visited_endpoint(state: HostTargetLoopState, value: Any) -> None:
+def _record_visited_endpoint(
+    state: HostTargetLoopState,
+    value: Any,
+    *,
+    method: str = "GET",
+) -> None:
     endpoint = _canonical_endpoint(value)
     if endpoint and endpoint not in state.visited_endpoints:
         state.visited_endpoints = [*state.visited_endpoints[-255:], endpoint]
+    normalized_method = str(method or "GET").strip().upper() or "GET"
+    if endpoint and normalized_method:
+        methods = list(state.visited_endpoint_methods.get(endpoint) or ())
+        if normalized_method not in methods:
+            state.visited_endpoint_methods[endpoint] = [
+                *methods[-15:],
+                normalized_method,
+            ]
 
 
-def _record_visited_value(state: HostTargetLoopState, value: Any) -> None:
+def _record_visited_value(
+    state: HostTargetLoopState,
+    value: Any,
+    *,
+    method: str = "GET",
+) -> None:
     if isinstance(value, Mapping):
         for nested in value.values():
-            _record_visited_value(state, nested)
+            _record_visited_value(state, nested, method=method)
         return
     if isinstance(value, (list, tuple)):
         for nested in value:
-            _record_visited_value(state, nested)
+            _record_visited_value(state, nested, method=method)
         return
     text = str(value or "")
     if not text:
         return
-    _record_visited_endpoint(state, text)
+    _record_visited_endpoint(state, text, method=method)
     for match in _URL_IN_TEXT_RE.findall(text):
-        _record_visited_endpoint(state, match.rstrip(".,:;"))
+        _record_visited_endpoint(state, match.rstrip(".,:;"), method=method)
 
 
 def _durable_mutation_endpoints(value: Any) -> list[str]:
     """Endpoints actually addressed by a mutation, never URLs in its payload."""
 
+    if isinstance(value, str):
+        endpoint = _canonical_endpoint(value)
+        return [endpoint] if endpoint else []
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return list(
+            dict.fromkeys(
+                endpoint
+                for item in value
+                for endpoint in _durable_mutation_endpoints(item)
+                if endpoint
+            )
+        )
     if not isinstance(value, Mapping):
         return []
     phase_names = (
@@ -12192,6 +12255,7 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
         if isinstance(result.get("request_arguments"), Mapping)
         else {}
     )
+    request_method = str(arguments.get("method") or "GET").strip().upper() or "GET"
     for key in (
         "url",
         "urls",
@@ -12209,14 +12273,20 @@ def _merge_observed_surface(state: HostTargetLoopState, result: Mapping[str, Any
     ):
         value = arguments.get(key)
         if value:
-            _record_visited_value(state, value)
+            _record_visited_value(state, value, method=request_method)
     for stage in ("change", "rollback", "readback"):
         nested = arguments.get(stage)
         if isinstance(nested, Mapping):
+            stage_method = (
+                str(nested.get("method") or ("POST" if stage == "change" else "GET"))
+                .strip()
+                .upper()
+                or "GET"
+            )
             for key in ("url", "target", "endpoint", "uri"):
                 value = nested.get(key)
                 if value:
-                    _record_visited_value(state, value)
+                    _record_visited_value(state, value, method=stage_method)
 
 
 def _derived_probe_surfaces_from_evidence(

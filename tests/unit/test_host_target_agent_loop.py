@@ -2735,6 +2735,34 @@ def test_upload_workflow_request_descriptor_derives_parent_without_explicit_fact
     assert parent["source_ref"] == "ev-upload-transaction"
 
 
+def test_unresolved_mutation_is_a_mandatory_closure_surface() -> None:
+    mutation_target = "http://target.test/vulnerabilities/xss_s"
+    state = _state(
+        turn_index=16,
+        budget={"max_turns": 20},
+        obligations={},
+        durable_mutations=[
+            {
+                "mutation_id": "mutation-open",
+                "cleanup_status": "unresolved",
+                "change_verified": True,
+                "endpoints": [mutation_target],
+            }
+        ],
+    )
+
+    frontier = exploration_frontier(state)
+    surface = next(
+        row
+        for row in frontier["mandatory_closure_surfaces"]
+        if row["endpoint"] == mutation_target
+    )
+
+    assert surface["requires_state_transaction"] is True
+    assert surface["mechanism_class"] == "state_change"
+    assert "http_state_change_workflow" in surface["candidate_tools"]
+
+
 def test_claim_ready_directory_listing_has_a_model_editable_candidate_draft() -> None:
     state = _state(obligations={})
     state.evidence_facts = [
@@ -2781,6 +2809,57 @@ def test_claim_ready_directory_listing_has_a_model_editable_candidate_draft() ->
     assert draft["claim_class"] == "info_disclosure"
     assert "directory index" in draft["claim"]
     assert draft["evidence_refs"] == ["ev-directory"]
+
+
+def test_script_readable_cookie_draft_does_not_overclaim_replay() -> None:
+    state = _state(obligations={})
+    state.evidence_facts = [
+        {
+            "fact_id": "cookie-script-fact",
+            "kind": "session_cookie_script_access",
+            "target": "http://target.test/",
+            "method": "GET",
+            "summary": "target-origin JavaScript read PHPSESSID",
+            "evidence_refs": ["ev-cookie"],
+            "durable": True,
+        }
+    ]
+    state.evidence_index = {
+        "ev-cookie": {
+            "artifact_uri": "artifacts/cookie.json",
+            "agent_read": True,
+        }
+    }
+    state.evidence_opportunities = [
+        {
+            "opportunity_id": "opportunity-cookie",
+            "target": "http://target.test/",
+            "method": "GET",
+            "parameter": "",
+            "fact_kinds": ["session_cookie_script_access"],
+            "evidence_ref_fact_kinds": {
+                "ev-cookie": ["session_cookie_script_access"]
+            },
+            "evidence_atom_groups": [
+                {
+                    "kind": "session_cookie_script_access",
+                    "evidence_refs": ["ev-cookie"],
+                }
+            ],
+            "evidence_refs": ["ev-cookie"],
+            "suggested_claim_classes": ["weak_session"],
+        }
+    ]
+
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row["opportunity_id"] == "opportunity-cookie"
+    )
+    draft = opportunity["candidate_claim_drafts"][0]
+
+    assert "target-origin script can read" in draft["claim"]
+    assert "replay as an authenticated session" not in draft["claim"]
 
 
 def test_rephrased_hypothesis_reuses_an_accepted_semantic_obligation() -> None:
@@ -8202,6 +8281,27 @@ def test_redirect_to_login_is_not_a_content_visit() -> None:
     result.pop("payload")
     _merge_observed_surface(state, result)
     assert state.visited_endpoints == ["http://target.test/vulnerabilities/xss_r"]
+
+
+def test_observed_post_records_method_aware_endpoint_visit() -> None:
+    target = "http://target.test/guestbook"
+    state = _state(target=target)
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": "HTTP/1.1 200 OK",
+        "payload": {"body": "guestbook entry accepted"},
+        "request_arguments": {
+            "url": target,
+            "method": "POST",
+            "body": "message=probe",
+        },
+    }
+
+    _merge_observed_surface(state, result)
+
+    assert state.visited_endpoints == [target]
+    assert state.visited_endpoint_methods[target] == ["POST"]
 
 
 def test_tool_search_result_rows_are_visible_to_the_agent() -> None:

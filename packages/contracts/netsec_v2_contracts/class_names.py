@@ -59,6 +59,13 @@ CLASS_ALIASES: dict[str, str] = {
     "weak_authentication": "auth",
     "insufficient_session_entropy": "weak_session",
     "insecure_session_cookie": "weak_session",
+    # Models legitimately describe the observed effect before naming the
+    # weakness (for example ``session_cookie``). Both spellings are one
+    # domain identity, otherwise an accepted claim cannot consume the exact
+    # evidence opportunity that produced it and settlement reopens proof.
+    "session_cookie": "weak_session",
+    "session_cookie_security": "weak_session",
+    "cookie_security": "weak_session",
     "weak_credentials": "default_credentials",
     "weak_password_policy": "default_credentials",
     "sensitive_information_exposure": "info_disclosure",

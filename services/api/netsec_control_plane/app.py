@@ -14125,6 +14125,13 @@ def _is_report_maintenance_event(event: Any) -> bool:
             "agent_runtime.context_",
             "agent_runtime.scheduler_",
             "agent_runtime.dispatch_",
+            # LangGraph continuation and its service handler are execution
+            # plumbing. They do not add report facts, but R135 emitted both
+            # while the first report writer was finishing; the next poll then
+            # treated them as a new watermark and ran a second writer over the
+            # identical ledger.
+            "agent_framework.graph_run",
+            "agent_framework.service_handler_",
         )
     ):
         return True

@@ -103,6 +103,27 @@ def test_transaction_and_differential_tools_emit_their_structural_evidence() -> 
     assert replay[0]["kind"] == "http_differential"
 
 
+def test_intruder_all_matched_does_not_emit_a_credential_oracle() -> None:
+    facts = _facts(
+        "http_intruder",
+        {
+            "attempted_count": 6,
+            "matched_count": 6,
+            "evidence_ready": False,
+            "throttle_observed": False,
+        },
+        arguments={
+            "url": "https://target.test/login",
+            "insertion_point": "form:password",
+        },
+    )
+
+    kinds = {row["kind"] for row in facts}
+    assert "http_differential" not in kinds
+    assert "credential_validity_oracle" not in kinds
+    assert "bounded_repetition_observation" in kinds
+
+
 def test_http_headers_with_zero_body_do_not_become_content_readback() -> None:
     facts = _facts(
         "curl_http_probe",

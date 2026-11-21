@@ -200,6 +200,72 @@ def test_evidence_opportunity_merge_preserves_per_reference_fact_kinds() -> None
     assert len(rows[0]["evidence_atom_groups"]) == 2
 
 
+def test_accepted_session_cookie_alias_consumes_exact_evidence_opportunity() -> None:
+    target = "http://target.test/vulnerabilities/brute"
+    evidence_ref = "ev-session-cookie"
+    state = HostTargetLoopState(
+        engagement_id="eng-session-alias",
+        host_run_id="run-session-alias",
+        target=target,
+        evidence_opportunities=[
+            {
+                "opportunity_id": "session-cookie-opportunity",
+                "target": target,
+                "method": "GET",
+                "parameter": "username",
+                "fact_kinds": ["insecure_session_cookie"],
+                "evidence_refs": [evidence_ref],
+                "suggested_claim_classes": ["weak_session"],
+            }
+        ],
+        hypotheses=[
+            {
+                "id": "claim-session-cookie",
+                "claim": "The target issues a script-readable session cookie.",
+                "claim_class": "session_cookie",
+                "target": target,
+                "method": "GET",
+                "parameter": "username",
+                "status": "accepted",
+                "evidence_refs": [evidence_ref],
+            }
+        ],
+    )
+
+    assert canonical_evidence_opportunities(state) == []
+
+
+def test_completed_post_marks_the_method_surface_visited() -> None:
+    target = "http://target.test/guestbook"
+    state = HostTargetLoopState(
+        engagement_id="eng-method-coverage",
+        host_run_id="run-method-coverage",
+        target=target,
+        discovered_endpoints=[{"endpoint": target, "method": "POST"}],
+        visited_endpoints=[target],
+        visited_endpoint_methods={target: ["POST"]},
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+    coverage = ledger.coverage_summary()
+
+    assert coverage["endpoint_discovered_count"] == 2
+    assert coverage["endpoint_visited_count"] == 1
+    assert coverage["endpoint_unvisited_count"] == 1
+    post_surface = next(
+        row
+        for row in ledger.surface_facts
+        if row.kind == "endpoint" and row.target == target and row.method == "POST"
+    )
+    get_surface = next(
+        row
+        for row in ledger.surface_facts
+        if row.kind == "endpoint" and row.target == target and row.method == "GET"
+    )
+    assert post_surface.review_status == "visited"
+    assert get_surface.review_status == "discovered"
+
+
 def _state() -> HostTargetLoopState:
     target = "http://target.test/item"
     evidence_id = "ev-proof"

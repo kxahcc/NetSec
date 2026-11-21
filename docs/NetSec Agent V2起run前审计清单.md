@@ -1,6 +1,6 @@
 # NetSec Agent V2 起 run 前审计清单
 
-更新时间：2026-11-18
+更新时间：2026-11-21
 分支：`phase-r/v2`
 
 这份清单只回答一个问题：是否已经具备启动下一次真实 clean run 的理论条件。
@@ -30,6 +30,7 @@
 - [x] partial finish 必须保留真实 blocking/deferred debt。
 - [x] 广度调度不是模型输出合同：合法证明动作先继续，连续两次未推进广度后才 bounded deferral；canonical debt 不消失，冷却后重新出现。
 - [x] C07/C08 禁止把 pending/blocked Report Writer 当成无活动任务。
+- [x] endpoint coverage 使用真实 request method：已完成的 POST/PUT/PATCH 会关闭对应方法表面，不再被兼容用 `visited_endpoints` 误投影成 unvisited GET。
 
 ## C. ProofPlan 与证据原子性
 
@@ -51,6 +52,9 @@
 - [x] capability card 携带证据缺口、preconditions、cleanup、risk boundary、tools 和 Skill refs。
 - [x] resource-level accepted/refuted finding 以 target/method 关闭 endpoint observation；空 parameter 只表示它不能关闭具体 input，不再留下假 surface debt。
 - [x] model-authored applicability 可以用同一 target/method/parameter、机制和 typed fact/evidence alias 对账 evidence opportunity；tool receipt 或无关机制不能代模型消债。
+- [x] `session_cookie` / `session_cookie_security` / `cookie_security` 与 `weak_session` 使用同一 canonical identity；同证据已 accepted 后不会再生成额外 settlement claim triage。
+- [x] HTTP intruder 只有在 matched 与 unmatched payload 形成可区分集合、且有 regex/time/boolean semantic flag 时才产生 differential/credential oracle；全 payload 命中只记为 ambiguous repetition。
+- [x] stored-XSS state transaction 有 baseline/token、write、readback、browser execution、rollback、same-path absence 的完整合同回归。
 
 ## D. Judge 与批量合同
 
@@ -77,6 +81,7 @@
 - [x] state-change 的 change/rollback/readback 必须有内容断言；HTTP 200 本身不再证明服务端发生了写入。
 - [x] native `submit_claims` schema 对 reason、claim、evidence refs 和 report fields 有输出边界，避免 provider 截断后变成非法 JSON。
 - [x] `record_state` 的 native schema 支持独立、有界的 `source_usage`；来源归因可以作为一等 typed state 落账，不再只能藏在 claim 中。
+- [x] `http_intruder` 接受 provider 常见 payload 编码，并把裸字段/错误 location 映射到已观测的真实 form/query/header 字段；错误回执列出实际 insertion points 和 payload count。
 - [x] file-upload claim 前必须真实 `resource_read` 上传事务 artifact；Claim Compiler 会返回 `read_claim_evidence_artifact`，并拒绝无命令执行证据的 RCE 超范围 claim。
 - [x] CSRF password-change 由 state-changing semantic debt 和 closure-priority gate 持续前置，必须完成 baseline/change/readback/rollback 后再 claim。
 - [ ] 新 clean run 验证 artifact gate 被 Agent 实际执行，upload 和 CSRF 均形成 Judge-accepted finding。
@@ -91,6 +96,7 @@
 - [x] 回放按 Host/Judge/Web 组件拆分 prompt/cache/completion/duration。
 - [x] Report Writer component JSON 接受首个完整对象；合法 JSON 后附额外文字不再丢弃整段。
 - [x] Report Writer 在模型正文失败时生成完整 deterministic results/audit fallback，并标记 `narrative_source=deterministic_fallback`。
+- [x] Report Writer watermark 排除 `agent_framework.graph_run` 与 `agent_framework.service_handler_*` 自身 plumbing；R135 首份报告完成后因这两类事件重复运行的问题已由回归固定。
 - [ ] 新 clean run 验证 fallback report 持久化、Report Writer visibility task 关闭且报告与 ledger 一致。
 - [ ] 真实 run 验证 Host cache、Judge cache 和 prompt median。R111 为 Host 84.40%、Judge 27.02%、prompt median 50,357；Judge checkpoint 与 terminal guard 修复尚未进入真实 run。
 - [x] transcript ceiling 保持 900K profile 316.8K / 1M profile 320K 的 cache-safe watermark，压缩目标比例 25%；95K/105K 实验已撤回。

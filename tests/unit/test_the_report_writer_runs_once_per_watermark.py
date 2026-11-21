@@ -241,6 +241,28 @@ def test_a_completed_writer_is_reopened_when_new_run_facts_arrive(monkeypatch) -
 
     app_module._enqueue_report_writer(engagement, runtime=runtime)
     assert len(_ThreadStub.launched) == 1
+
+
+def test_agent_framework_plumbing_does_not_retrigger_report_writer(
+    monkeypatch,
+) -> None:
+    engagement = "eng-writer-framework-plumbing"
+    store = _Store()
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    store.events.append(
+        _Event("agent_runtime.report_writer_completed", "ev_writer_completed")
+    )
+    store.events.append(_Event("agent_framework.service_handler_executed", "ev_service"))
+    store.events.append(_Event("agent_framework.graph_run", "ev_graph"))
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert len(_ThreadStub.launched) == 1
     store.events.append(
         _Event("agent_runtime.report_writer_completed", "ev_report_completed")
     )

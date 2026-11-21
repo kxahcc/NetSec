@@ -579,7 +579,51 @@ class _FakeWorkflowClient:
                 "marker_changed": False,
                 "differential": {},
             }
+        if path.endswith("/web-traffic/intruder:run"):
+            payloads = [str(item) for item in payload.get("payloads") or ()]
+            return {
+                "status": "completed",
+                "run_id": "intruder-1",
+                "baseline": {"response_status": 200},
+                "results": [
+                    {
+                        "index": index,
+                        "payload": item,
+                        "response_status": 200,
+                        "response_length": 100 + index,
+                        "duration_ms": 10,
+                        "match_flags": [],
+                        "response_preview": "result",
+                    }
+                    for index, item in enumerate(payloads)
+                ],
+            }
         return {"template_id": "tpl-1"}
+
+
+class _AllMatchedIntruderClient(_FakeWorkflowClient):
+    def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if path.endswith("/web-traffic/intruder:run"):
+            self.calls.append((path, dict(payload)))
+            return {
+                "status": "completed",
+                "run_id": "all-matched",
+                "baseline": {"response_status": 200, "response_length": 100},
+                "results": [
+                    {
+                        "index": index,
+                        "payload": item,
+                        "matched": True,
+                        "response_status": 200,
+                        "response_length": 101,
+                        "duration_ms": 10,
+                        "match_flags": ["boolean_diff"],
+                        "response_preview": "same response",
+                    }
+                    for index, item in enumerate(payload.get("payloads") or ())
+                ],
+            }
+        return super().post_json(path, payload)
 
 
 def test_g41_replay_workflow_captures_modifies_replays_and_records_evidence(
@@ -1110,6 +1154,226 @@ def test_state_change_workflow_supports_multipart_upload_with_verified_cleanup(
         "http_state_change_workflow:readback",
     ]
     assert "assert_contains" not in calls[1][1]
+
+
+def test_state_change_workflow_auto_baselines_and_injects_form_token(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-auto-token",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    calls: list[dict[str, Any]] = []
+
+    def fake_replay(arguments: dict[str, Any]):
+        calls.append(dict(arguments))
+        method = str(arguments.get("method") or "GET").upper()
+        body = str(arguments.get("body") or "")
+        if method == "POST" and "clear=1" in body:
+            response_body = "cleared"
+            status = 200
+        elif method == "POST":
+            response_body = "marker accepted" if "user_token=tok123" in body else "token rejected"
+            status = 200
+        elif len(calls) == 1:
+            response_body = (
+                "<form><input type='hidden' name='user_token' value='tok123'>"
+                "</form>"
+            )
+            status = 200
+        elif "assert_contains" in arguments:
+            response_body = "marker accepted"
+            status = 200
+        else:
+            response_body = (
+                "<form><input type='hidden' name='user_token' value='tok123'>"
+                "</form>"
+            )
+            status = 200
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary=f"HTTP/1.1 {status}",
+            stdout={
+                "response_status": status,
+                "response_preview": response_body,
+                "url": str(arguments.get("url") or ""),
+                "method": method,
+            },
+            stderr="",
+            command=("curl", str(arguments.get("url") or "")),
+            request_arguments=arguments,
+        )
+
+    runtime._call_http_replay = fake_replay  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body_type": "form",
+                "body": "txtname=probe&mtxmessage=marker&btnSign=Sign+Guestbook",
+                "assert_contains": ["marker accepted"],
+            },
+            "post_change_readback": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["marker accepted"],
+            },
+            "rollback": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body_type": "form",
+                "body": "clear=1",
+                "assert_contains": ["cleared"],
+            },
+            "readback": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["marker accepted"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "success"
+    assert payload["auto_baseline_generated"] is True
+    assert payload["auto_form_token_injected"] == "user_token"
+    assert calls[0]["method"] == "GET"
+    assert "user_token=tok123" in calls[1]["body"]
+
+
+def test_stored_xss_workflow_proves_browser_execution_and_restoration(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-stored-xss-full-proof",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    calls: list[tuple[str, dict[str, Any]]] = []
+    stored = {"marker": False}
+
+    def fake_replay(arguments: dict[str, Any]):
+        calls.append(("curl_http_probe", dict(arguments)))
+        method = str(arguments.get("method") or "GET").upper()
+        body = str(arguments.get("body") or "")
+        if method == "POST" and "STORED_MARKER" in body:
+            stored["marker"] = True
+            response_body = "Guestbook entry accepted: STORED_MARKER"
+        elif method == "POST" and "clear=1" in body:
+            stored["marker"] = False
+            response_body = "Guestbook cleared"
+        elif stored["marker"]:
+            response_body = "<script>document.title='STORED_MARKER'</script>STORED_MARKER"
+        else:
+            response_body = "clean guestbook"
+        if method == "GET" and not stored["marker"]:
+            response_body += (
+                '<form method="post"><input type="hidden" name="user_token" '
+                'value="tok123"></form>'
+            )
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary="HTTP/1.1 200",
+            stdout={
+                "response_status": 200,
+                "response_preview": response_body,
+                "url": str(arguments.get("url") or ""),
+                "method": method,
+            },
+            stderr="",
+            command=("curl", str(arguments.get("url") or "")),
+            request_arguments=arguments,
+        )
+
+    def fake_runtime(tool_id: str, arguments: dict[str, Any]):
+        calls.append((tool_id, dict(arguments)))
+        return runtime._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary="browser execution observed",
+            stdout={
+                "execution_observed": stored["marker"],
+                "execution_assertions": [
+                    {
+                        "script": "document.title === 'STORED_MARKER'",
+                        "satisfied": stored["marker"],
+                    }
+                ],
+            },
+            stderr="",
+            command=("browser", str(arguments.get("url") or "")),
+            request_arguments=arguments,
+        )
+
+    runtime._call_http_replay = fake_replay  # type: ignore[method-assign]
+    runtime._call_tool_runtime = fake_runtime  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body_type": "form",
+                "body": "txtname=probe&mtxmessage=STORED_MARKER&btnSign=Sign+Guestbook",
+                "assert_contains": ["STORED_MARKER"],
+            },
+            "post_change_readback": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["STORED_MARKER"],
+            },
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "arguments": {
+                    "url": "http://target.test/guestbook",
+                    "assertion": "runtime",
+                    "script": "document.title === 'STORED_MARKER'",
+                },
+            },
+            "rollback": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body_type": "form",
+                "body": "clear=1",
+                "assert_contains": ["Guestbook cleared"],
+            },
+            "readback": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["STORED_MARKER"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "success"
+    assert payload["stage"] == "completed"
+    assert payload["auto_baseline_generated"] is True
+    assert payload["auto_form_token_injected"] == "user_token"
+    assert payload["effect_probe_verified"] is True
+    assert payload["restored_to_baseline"] is True
+    assert payload["rollback_verified"] is True
+    assert [tool_id for tool_id, _arguments in calls] == [
+        "curl_http_probe",
+        "curl_http_probe",
+        "curl_http_probe",
+        "browser_verify",
+        "curl_http_probe",
+        "curl_http_probe",
+    ]
+    assert "user_token=tok123" in calls[1][1]["body"]
+    assert calls[3][1]["url"] == "http://target.test/guestbook"
 
 
 def test_state_change_workflow_runs_stored_effect_probe_before_rollback(
@@ -1735,3 +1999,111 @@ def test_http_intruder_rejects_marker_only_and_weak_credential_repetition(tmp_pa
     header_absent_payload = json.loads(header_absent.output.stdout)
     assert header_absent.output.status == "invalid_arguments"
     assert header_absent_payload["error"] == "insertion_point_not_in_request"
+
+
+def test_http_intruder_infers_real_form_field_and_comma_payload_list(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-intruder-normalize",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    result = runtime._call_http_intruder(
+        {
+            "url": "http://target.test/login.php",
+            "method": "POST",
+            "body": "username=admin&password=password",
+            "body_type": "form",
+            "insertion_point": "password",
+            "payloads": "bad1,bad2,bad3,bad4,bad5,password",
+            "boolean_diff": True,
+        }
+    )
+
+    assert result.output.status == "success"
+    run_call = next(
+        payload
+        for path, payload in client.calls
+        if path.endswith("/web-traffic/intruder:run")
+    )
+    assert run_call["insertion_point"] == "form:password"
+    assert len(run_call["payloads"]) == 6
+
+
+def test_http_intruder_repairs_absent_query_kind_when_body_has_field(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-intruder-remap",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    result = runtime._call_http_intruder(
+        {
+            "url": "http://target.test/login.php",
+            "method": "POST",
+            "body": "username=admin&password=password",
+            "body_type": "form",
+            "insertion_point": "query:password",
+            "payloads": ["a", "b", "c", "d", "e"],
+            "boolean_diff": True,
+        }
+    )
+
+    assert result.output.status == "success"
+    run_call = next(
+        payload
+        for path, payload in client.calls
+        if path.endswith("/web-traffic/intruder:run")
+    )
+    assert run_call["insertion_point"] == "form:password"
+
+
+def test_http_intruder_all_matched_is_not_a_validity_oracle(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _AllMatchedIntruderClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-intruder-all-matched",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    result = runtime._call_http_intruder(
+        {
+            "url": "http://target.test/login.php",
+            "method": "POST",
+            "body": "username=admin&password=password",
+            "body_type": "form",
+            "insertion_point": "password",
+            "payloads": ["bad1", "bad2", "bad3", "bad4", "bad5", "password"],
+            "boolean_diff": True,
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "success"
+    assert payload["evidence_ready"] is False
+    assert payload["ambiguity"] == "all_payloads_matched"
+    assert payload["differential_profile"]["all_payloads_matched"] is True
+    assert payload["differential_profile"]["discriminating_match"] is False

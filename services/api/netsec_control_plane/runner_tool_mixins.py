@@ -98,12 +98,46 @@ def _normalize_intruder_payloads(value: Any) -> list[str]:
             parsed = None
         if isinstance(parsed, (list, tuple)):
             return [str(item) for item in parsed if str(item)]
-        return [line.strip() for line in text.splitlines() if line.strip()]
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if len(lines) > 1:
+            return lines
+        # Models commonly serialize an array as ``a,b,c,d,e`` when the
+        # provider does not preserve the JSON array type. Treat a comma string
+        # as multiple payloads while leaving a single payload untouched.
+        if "," in text:
+            return [item.strip() for item in text.split(",") if item.strip()]
+        return lines
     if isinstance(value, (list, tuple)):
         return [str(item) for item in value if str(item)]
     if isinstance(value, Mapping):
         return [str(item) for item in value.values() if str(item)]
     return [str(value)] if str(value).strip() else []
+
+
+def _extract_html_form_token(body: Any) -> tuple[str, str]:
+    """Return a hidden anti-CSRF form field and value from HTML bytes."""
+
+    text = str(body or "")
+    if not text:
+        return "", ""
+    token_names = (
+        "user_token",
+        "csrf_token",
+        "csrfmiddlewaretoken",
+        "_csrf",
+        "_token",
+        "authenticity_token",
+    )
+    for name in token_names:
+        patterns = (
+            rf"<input[^>]*name=['\"]{re.escape(name)}['\"][^>]*value=['\"]([^'\"]+)['\"]",
+            rf"<input[^>]*value=['\"]([^'\"]+)['\"][^>]*name=['\"]{re.escape(name)}['\"]",
+        )
+        for pattern in patterns:
+            match = re.search(pattern, text, flags=re.IGNORECASE | re.DOTALL)
+            if match:
+                return name, match.group(1)
+    return "", ""
 
 
 def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -2050,6 +2084,29 @@ class _WebTrafficToolMixin:
                 command=("web-traffic", "state-change-workflow", "baseline-required"),
                 request_arguments=arguments,
             )
+        auto_baseline_generated = False
+        if (
+            not baseline
+            and change
+            and str(change.get("method") or "GET").strip().upper()
+            in {"POST", "PUT", "PATCH", "DELETE"}
+            and not change.get("multipart_file")
+            and not change.get("multipart_fields")
+            and str(change.get("body_type") or "none").strip().lower()
+            in {"form", "none"}
+        ):
+            # A write workflow needs a pre-change observation for restoration
+            # proof and, for HTML forms, the live anti-CSRF token. Synthesize
+            # that read-only baseline from the exact change transport when the
+            # caller omitted it. Credential mutations still require an explicit
+            # baseline contract above.
+            baseline = {
+                "url": str(change.get("url") or change.get("target") or "").strip(),
+                "method": "GET",
+                "headers": dict(change.get("headers") or {}),
+            }
+            auto_baseline_generated = bool(baseline.get("url"))
+        auto_form_token_injected = ""
 
         def _uses_direct_transport(request: Mapping[str, Any]) -> bool:
             return bool(
@@ -2291,6 +2348,41 @@ class _WebTrafficToolMixin:
                 request_arguments=arguments,
             )
 
+        if change and baseline_snapshot:
+            change_body_type = str(
+                change.get("body_type") or "none"
+            ).strip().lower()
+            change_method = str(change.get("method") or "GET").strip().upper()
+            if (
+                change_method in {"POST", "PUT", "PATCH"}
+                and change_body_type in {"form", "none"}
+                and not change.get("multipart_file")
+                and not change.get("multipart_fields")
+            ):
+                token_name, token_value = _extract_html_form_token(
+                    baseline_snapshot.get("body")
+                )
+                if token_name and token_value:
+                    body = change.get("body")
+                    if isinstance(body, Mapping):
+                        if token_name not in body:
+                            change["body"] = {**dict(body), token_name: token_value}
+                            auto_form_token_injected = token_name
+                    else:
+                        body_text = str(body or "")
+                        if not re.search(
+                            rf"(?:^|&){re.escape(token_name)}=",
+                            body_text,
+                        ):
+                            change["body"] = (
+                                f"{body_text}&{token_name}={token_value}"
+                                if body_text
+                                else f"{token_name}={token_value}"
+                            )
+                            if change_body_type == "none":
+                                change["body_type"] = "form"
+                            auto_form_token_injected = token_name
+
         change_result = _call_phase("change", change)
         post_change_result = (
             _call_phase("post_change_readback", post_change_readback)
@@ -2488,6 +2580,8 @@ class _WebTrafficToolMixin:
             "failure_class": "" if ok else stage,
             "next_repair": repair_hint,
             "credential_mutation": credential_mutation,
+            "auto_baseline_generated": auto_baseline_generated,
+            "auto_form_token_injected": auto_form_token_injected,
             "baseline": baseline_snapshot,
             "change": change_snapshot,
             "post_change_readback": post_change_snapshot,
@@ -2611,14 +2705,8 @@ class _WebTrafficToolMixin:
             )
         body_type = str(arguments.get("body_type") or "none").strip().lower()
         kind, separator, key = insertion_point.partition(":")
-        if not separator or not key or kind not in {
-            "query",
-            "form",
-            "body",
-            "json",
-            "header",
-            "path",
-        }:
+        supported_kinds = {"query", "form", "body", "json", "header", "path"}
+        if separator and (not key or kind not in supported_kinds):
             return self._synthetic_result(
                 tool_id="http_intruder",
                 status="invalid_arguments",
@@ -2632,6 +2720,9 @@ class _WebTrafficToolMixin:
                 command=("web-traffic", "intruder", insertion_point),
                 request_arguments=arguments,
             )
+        if not separator:
+            key = insertion_point
+            kind = ""
         if separator and kind == "body" and key and body_type in {"form", "json"}:
             insertion_point = f"{body_type}:{key}"
             kind = body_type
@@ -2670,6 +2761,73 @@ class _WebTrafficToolMixin:
                 else {}
             )
         }
+        normalized_query = {name.casefold(): name for name in query_fields}
+        normalized_body = {name.casefold(): name for name in body_fields}
+        normalized_headers = {name.casefold(): name for name in header_fields}
+        bare_key = str(key or "").strip().casefold()
+        if bare_key:
+            body_prefix = (
+                "form" if body_type == "form" else "json" if body_type == "json" else "body"
+            )
+            available_by_location = {
+                body_prefix: normalized_body.get(bare_key),
+                "query": normalized_query.get(bare_key),
+                "header": normalized_headers.get(bare_key),
+            }
+            available_by_location = {
+                prefix: field
+                for prefix, field in available_by_location.items()
+                if field
+            }
+            if not kind and available_by_location:
+                # Prefer a request body for credential repetition; otherwise use
+                # the only observed location. This is transport normalization,
+                # not a vulnerability-class decision.
+                for preferred in ("form", "json", "body", "query", "header"):
+                    if preferred in available_by_location:
+                        kind = preferred
+                        key = available_by_location[preferred]
+                        insertion_point = f"{kind}:{key}"
+                        break
+            elif kind and key.casefold() not in (
+                normalized_query
+                if kind == "query"
+                else normalized_body
+                if kind in {"form", "json", "body"}
+                else normalized_headers
+                if kind == "header"
+                else {}
+            ) and len(available_by_location) == 1:
+                kind, key = next(iter(available_by_location.items()))
+                insertion_point = f"{kind}:{key}"
+        if not kind or not key:
+            body_prefix = (
+                "form" if body_type == "form" else "json" if body_type == "json" else "body"
+            )
+            field_names = sorted(
+                {
+                    *(f"{body_prefix}:{name}" for name in body_fields),
+                    *(f"query:{name}" for name in query_fields),
+                    *(f"header:{name}" for name in header_fields),
+                }
+            )
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "insertion_point 必须对应请求中的真实字段。",
+                    "insertion_point must match a real field in the request.",
+                ),
+                stdout={
+                    "error": "insertion_point_format_invalid",
+                    "provided": insertion_point,
+                    "available_insertion_points": field_names[:32],
+                },
+                stderr="insertion_point_format_invalid",
+                command=("web-traffic", "intruder", insertion_point),
+                request_arguments=arguments,
+            )
         fields_known = False
         field_names: set[str] = set()
         available_prefix = kind
@@ -2724,11 +2882,12 @@ class _WebTrafficToolMixin:
                 status="invalid_arguments",
                 summary=_localized(
                     self.envelope,
-                    f"登录凭证重复验证至少需要 5 个 payload，并使用真实字段 form:{password_field}。",
-                    f"Credential repetition requires at least 5 payloads and the real field form:{password_field}.",
+                    f"登录凭证重复验证至少需要 5 个 payload，并使用真实字段 {available_prefix}:{password_field}；当前 {len(payloads)} 个。",
+                    f"Credential repetition requires at least 5 payloads and the real field {available_prefix}:{password_field}; received {len(payloads)}.",
                 ),
                 stdout={
                     "error": "credential_repetition_requires_five_payloads",
+                    "payload_count": len(payloads),
                     "available_insertion_points": [
                         f"{kind}:{name}" for name in sorted(field_names)
                     ],
@@ -2779,16 +2938,80 @@ class _WebTrafficToolMixin:
             )
             results = response.get("results") if isinstance(response.get("results"), list) else []
             matched = [item for item in results if isinstance(item, dict) and item.get("matched")]
+            matched_indexes = [
+                item.get("index")
+                for item in matched
+                if item.get("index") is not None
+            ]
+            unmatched_indexes = [
+                item.get("index")
+                for item in results
+                if isinstance(item, dict)
+                and not item.get("matched")
+                and item.get("index") is not None
+            ]
+            matched_semantic_flags = sorted(
+                {
+                    str(flag).strip().lower()
+                    for item in matched
+                    for flag in (item.get("match_flags") or ())
+                    if str(flag).strip().lower()
+                    in {"regex", "time", "boolean_diff"}
+                }
+            )
+            discriminating_match = bool(
+                results
+                and 0 < len(matched) < len(results)
+                and matched_semantic_flags
+            )
+            all_payloads_matched = bool(
+                len(results) >= 5
+                and credential_form
+                and len(matched) == len(results)
+            )
+            evidence_ready = bool(discriminating_match)
+            ambiguity = ""
+            if all_payloads_matched:
+                ambiguity = "all_payloads_matched"
+            elif not matched:
+                ambiguity = "no_discriminating_match"
+            elif not discriminating_match:
+                ambiguity = "no_semantic_discriminator"
             summary = _localized(
                 self.envelope,
-                f"Intruder 完成：{len(results)} payloads，{len(matched)} 命中（插入点 {insertion_point}）。",
-                f"Intruder completed: {len(results)} payload(s), {len(matched)} matched (insertion point {insertion_point}).",
+                (
+                    f"Intruder 完成：{len(results)} payloads，{len(matched)} 命中（插入点 {insertion_point}）。"
+                    + (
+                        " 全部 payload 均命中，不能作为凭据有效性差分；请增加真实无效/控制 payload 或收紧语义条件。"
+                        if all_payloads_matched
+                        else ""
+                    )
+                ),
+                (
+                    f"Intruder completed: {len(results)} payload(s), {len(matched)} matched (insertion point {insertion_point})."
+                    + (
+                        " Every payload matched, so this is not a credential-validity oracle; add a real invalid/control payload or narrow the semantic condition."
+                        if all_payloads_matched
+                        else ""
+                    )
+                ),
             )
             stdout = {
                 "run_id": response.get("run_id") or "",
                 "insertion_point": insertion_point,
                 "baseline": response.get("baseline") or {},
                 "attempted_count": len(results),
+                "evidence_ready": evidence_ready,
+                "ambiguity": ambiguity,
+                "differential_profile": {
+                    "matched_indexes": matched_indexes[:20],
+                    "unmatched_indexes": unmatched_indexes[:20],
+                    "matched_count": len(matched),
+                    "unmatched_count": max(0, len(results) - len(matched)),
+                    "matched_semantic_flags": matched_semantic_flags,
+                    "discriminating_match": discriminating_match,
+                    "all_payloads_matched": all_payloads_matched,
+                },
                 "throttle_observed": any(
                     int(item.get("response_status") or 0) in {423, 429}
                     for item in results

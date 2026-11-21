@@ -1423,20 +1423,38 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         return surface_id
 
     target_endpoint = _canonical_target(getattr(state, "target", ""))
+    visited_methods: dict[str, set[str]] = {}
+    raw_visited_methods = getattr(state, "visited_endpoint_methods", {}) or {}
+    if isinstance(raw_visited_methods, Mapping):
+        for endpoint, methods in raw_visited_methods.items():
+            canonical = _canonical_target(endpoint)
+            if not canonical:
+                continue
+            values = methods if isinstance(methods, (list, tuple, set)) else (methods,)
+            visited_methods.setdefault(canonical, set()).update(
+                str(method or "GET").strip().upper() or "GET"
+                for method in values
+                if str(method or "").strip()
+            )
+    for endpoint in getattr(state, "visited_endpoints", ()) or ():
+        canonical = _canonical_target(endpoint)
+        if canonical and canonical not in visited_methods:
+            # Compatibility for persisted state written before method-aware
+            # request identities existed. New state records the exact method;
+            # its URL-only compatibility projection must not fabricate a GET.
+            visited_methods.setdefault(canonical, set()).add("GET")
+
+    def visited(endpoint: Any, method: Any) -> bool:
+        return (
+            str(method or "GET").strip().upper() or "GET"
+        ) in visited_methods.get(_canonical_target(endpoint), set())
+
     if target_endpoint:
         add_surface(
             kind="endpoint",
             target=target_endpoint,
             method="GET",
-            review_status=(
-                "visited"
-                if target_endpoint
-                in {
-                    _canonical_target(item)
-                    for item in getattr(state, "visited_endpoints", ()) or ()
-                }
-                else "discovered"
-            ),
+            review_status="visited" if visited(target_endpoint, "GET") else "discovered",
         )
 
     for raw in getattr(state, "input_points", ()) or ():
@@ -1473,7 +1491,11 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
             kind="endpoint",
             target=raw.get("endpoint"),
             method=raw.get("method") or "GET",
-            review_status="discovered",
+            review_status=(
+                "visited"
+                if visited(raw.get("endpoint"), raw.get("method") or "GET")
+                else "discovered"
+            ),
             evidence_refs=raw.get("source_ref") or raw.get("evidence_refs"),
             metadata={"tool_id": raw.get("tool_id")} if raw.get("tool_id") else {},
         )
@@ -1488,20 +1510,28 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
                 method=raw.get("method") or "GET",
                 location=raw.get("location") or raw.get("channel_type") or "",
                 name=raw.get("parameter") or raw.get("param") or raw.get("name") or "",
-                review_status="candidate",
+                review_status=(
+                    "visited"
+                    if visited(
+                        raw.get("url") or raw.get("endpoint") or raw.get("target"),
+                        raw.get("method") or "GET",
+                    )
+                    else "candidate"
+                ),
                 evidence_refs=raw.get("evidence_refs") or raw.get("evidence_ref"),
                 metadata={
                     "class": raw.get("category") or raw.get("claim_class"),
                     "channel_type": raw.get("channel_type"),
                 },
             )
-    for endpoint in getattr(state, "visited_endpoints", ()) or ():
-        add_surface(
-            kind="endpoint",
-            target=endpoint,
-            method="GET",
-            review_status="visited",
-        )
+    for endpoint, methods in visited_methods.items():
+        for method in sorted(methods):
+            add_surface(
+                kind="endpoint",
+                target=endpoint,
+                method=method,
+                review_status="visited",
+            )
     review_known_evidence = _evidence_aliases(
         tuple(getattr(state, "evidence_refs", ()) or ())
     )

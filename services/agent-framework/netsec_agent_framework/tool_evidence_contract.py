@@ -53,6 +53,13 @@ def _bool_flag(payload: Mapping[str, Any], *names: str) -> bool:
     return False
 
 
+def _non_negative_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _structured_sqli_signal(payload: Mapping[str, Any]) -> bool:
     for name in ("injection_detected", "injectable", "vulnerable", "is_vulnerable"):
         if payload.get(name) is True:
@@ -343,14 +350,22 @@ def normalize_tool_typed_evidence_facts(
                         "An out-of-band callback was observed before transaction rollback.",
                         fact_target=effect_target,
                     )
-    if tool_id == "http_intruder" and int(payload.get("matched_count") or 0) > 0:
+    attempted_count = _non_negative_int(payload.get("attempted_count"))
+    matched_count = _non_negative_int(payload.get("matched_count"))
+    explicit_ready = payload.get("evidence_ready")
+    discriminating = (
+        bool(explicit_ready)
+        if explicit_ready is not None
+        else 0 < matched_count < max(1, attempted_count)
+    )
+    if tool_id == "http_intruder" and matched_count > 0 and discriminating:
         add(
             "http_differential",
             "At least one payload produced a matched control/payload response difference.",
         )
     if tool_id == "http_intruder":
         try:
-            attempted = int(payload.get("attempted_count") or 0)
+            attempted = attempted_count
         except (TypeError, ValueError):
             attempted = 0
         insertion = str(
@@ -370,7 +385,7 @@ def normalize_tool_typed_evidence_facts(
                     "rate_limit_absence",
                     "The bounded repetition sequence produced no 423/429 throttle or lockout response.",
                 )
-            if credential_shaped and int(payload.get("matched_count") or 0) > 0:
+            if credential_shaped and matched_count > 0 and discriminating:
                 add(
                     "credential_validity_oracle",
                     "Credential-shaped repetitions produced distinguishable responses without observed throttling.",

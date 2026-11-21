@@ -1552,3 +1552,45 @@ regression，再决定是否允许 R135。
 结论：机制修复不是无效的，R135 从 R134 的 10 条恢复至 15 条并达到历史最高 score，
 但“成熟自主 Agent”仍未达标。下一轮 live run 前必须收口 stored-XSS transaction、
 brute-force tool contract、settlement 时序、无效参数/合同恢复和 endpoint breadth。
+
+## R135 后离线收口（2026-11-21，未起新 run）
+
+本轮没有用 live run 调试，先按 R135 trace 和事件流水定位共同根因，再补 fail-first 回归：
+
+1. **Session identity / settlement reopen**：`session_cookie` 原先不是 `weak_session` 的
+   canonical alias。R135 turn 105 因此无法用同 evidence 的 accepted claim 消费 evidence
+   opportunity，finish 被拒绝；turn 106 重交后 Judge 返回 `needs_evidence`，目标工具被重开。
+   现在 `session_cookie`、`session_cookie_security`、`cookie_security` 都归一到
+   `weak_session`，exact evidence opportunity 会被 accepted verdict 原子消费。
+2. **Stored-XSS transaction**：新增完整 guestbook 轨迹回归，覆盖自动 GET baseline、隐藏 token
+   注入、POST write、独立 readback、browser execution、rollback 与 same-path absence。该回归
+   不依赖模型记忆“稍后清理”，也不把 reflection 当成 browser execution。
+3. **Brute-force discrimination**：R135 的 6/6 match 曾被当成 credential oracle；现在
+   `http_intruder` 输出 `evidence_ready`、matched/unmatched indexes、semantic flags 和
+   ambiguity。只有 matched 为真子集且含 regex/time/boolean semantic flag 才可形成差分；
+   全命中明确标为 `all_payloads_matched`，不能进入 brute-force claim。
+   Payload 逗号字符串、裸字段名和错误 `query:` location 也在工具边界规范化，错误回执给出真实
+   insertion points。
+4. **Endpoint method coverage**：Host 现在记录
+   `visited_endpoint_methods[endpoint] = [methods...]`。canonical ledger 使用实际 request
+   method 关闭 surface；例如完成的 POST 不再因为兼容 URL 列表只有 GET 而被算作未访问。
+   `visited_endpoints` 仅作为旧 state 兼容投影保留。
+5. **Report Writer self-trigger**：R135 事件流水显示首份 writer 完成后只新增
+   `agent_framework.graph_run` / `agent_framework.service_handler_executed`，随后同一 content
+   被再次写作。两类 LangGraph 执行 plumbing 现已从 report watermark 排除，并有回归证明它们
+   不会触发第二份 writer。
+
+### 离线验证
+
+- Session alias / intruder / stored-XSS / Host loop 聚合：`511 passed`。
+- Report Writer / direct writer contract：`28 passed`。
+- Context / endpoint / input / report coverage：`124 passed`。
+- Scorecard / terminal endpoint / report writer constraints：`66 passed`。
+- ProofPlan / coverage contract / tool schema / surface discovery：`64 passed`。
+- Ruff、compileall、`git diff --check`：通过。
+- `tests/guard/lab_shape_scan.py`：`FAIL=0`，WARN 仅为既有注释/profile 文本。
+
+这些修复关闭了 R135 已定位的实现根因，但不宣称能力指标已通过。下一次 clean run 仍需验证：
+stored XSS 能进入 accepted finding；brute force 有真实 valid/invalid 子集；POST/PUT 覆盖真实
+收敛；settlement 不再因 session identity 重开；Report Writer 只运行一次。H05 finding 数、
+H07 risk resolution、J02/J05/J06 成本指标仍必须由新 run 重新测量，不能用离线结果替代。
