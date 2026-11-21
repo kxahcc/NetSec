@@ -1501,6 +1501,9 @@ regression，再决定是否允许 R135。
 - Release guards：`168 passed`。
 - `tests/guard/lab_shape_scan.py`：`FAIL=0`，仅保留历史注释/profile 的 warning。
 - Ruff、compileall、`git diff --check`：通过。
+- Exact package：`artifacts/packages/netsec-agent-v2-phase-r-v2-eab610974.zip`，manifest/SBOM 校验通过。
+- Kali release：`/home/kali/netsec-releases/r138/package`；`verify-v2-package.sh` 通过。
+- Kali exact-package 受影响回归：Host/context/tool/scope/domain/proof `645 passed`（首次缺空 `.tmp/` 的 28 个环境错误补建目录后全部通过）。
 
 结论仍不是 GO：这些修复消除了 R134 已确认的机制缺口，但必须通过下一次 clean run
 验证 scope、父目录探测、candidate 转化、proof tail、清理证明和 context/cache 的真实闭环。
