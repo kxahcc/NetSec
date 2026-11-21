@@ -1587,6 +1587,9 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
 - Context / endpoint / input / report coverage：`124 passed`。
 - Scorecard / terminal endpoint / report writer constraints：`66 passed`。
 - ProofPlan / coverage contract / tool schema / surface discovery：`64 passed`。
+- 全量 unit：`4437 passed, 4 skipped`；guard：`168 passed`。
+- R135 strict replay：`invariants_pass=true`、`violations=[]`、15 findings、23 debt，
+  说明本轮修复没有改变历史 finding 账本或掩盖真实 debt。
 - Ruff、compileall、`git diff --check`：通过。
 - `tests/guard/lab_shape_scan.py`：`FAIL=0`，WARN 仅为既有注释/profile 文本。
 
