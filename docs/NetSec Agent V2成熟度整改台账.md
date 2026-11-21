@@ -1602,6 +1602,12 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
 - G2 窄范围真实事务已执行：brute-force、stored-XSS、upload、CSRF 均通过；
   验收工件为 `docs/g2-mechanism-acceptance.json`。G2 过程中还关闭了 inline query、browser
   argument、structured-target scope、UTF-8 helper 输出和 multipart path 五个通用缺口。
+- G2 build `bd3809ac9` 已打包并部署到 Kali r140：
+  `/home/kali/netsec-releases/r140/bd3809ac9`，package SHA256
+  `e207a634b604031be9168c675aed411e107087ff360844845b35e105929d1e40`。
+- 当前控制面 `/health` 已确认 `bd3809ac9167011ac2cd373b495c4de86e6ccc07`、worker running、
+  active runs/lanes 0、`has_ready=false`。远端受影响回归 `493 passed`，本地相关聚合
+  `491 passed`，guard `170 passed`。DVWA uploads 目录已清空，管理员密码恢复为原值。
 - Ruff、compileall、`git diff --check`：通过。
 - `tests/guard/lab_shape_scan.py`：`FAIL=0`，WARN 仅为既有注释/profile 文本。
 
