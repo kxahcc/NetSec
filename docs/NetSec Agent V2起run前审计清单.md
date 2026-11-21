@@ -391,3 +391,18 @@ R145 最终起 run 前门：
 清单中仍有若干 `[ ]` 项明确属于“新 clean run 的验收观察项”，不是起 run 前的实现缺口。
 截至最终复核，**GO for one clean acceptance run**；只允许执行一次，结束后先 replay/归因，
 不得把 live run 当调试器。
+
+R145 已执行且未再启动第二轮。结果证明前门可运行，但能力门未通过：16 findings、8 classes、
+core 6/6、extended 5/8、evidence binding 100%、endpoint coverage 91.67%、cache 86.49%、
+110 turns、122 calls、17 blocking debt，报告 truthful partial，scorecard `0.78 / FAIL`。
+缺失 oracle 能力为 stored XSS、brute force、CSP POST；相对 R124 的 20 findings 和
+R124/R141 的 extended recall 均回退。
+
+run 后已关闭三个直接实现根因：JSON-string browser action double encoding、后续 cleanup
+证据未及时 reconcile、跨回合 successful action 未被 no-progress breaker 捕获。全量 unit
+`4485 passed, 4 skipped`、guard `170 passed`、受影响回归 `549 passed`。这些是 post-run
+修复，未经过新 live run 验证。
+
+当前重新回到 **NO-GO**。下一轮之前必须完成：stored-XSS fix 的离线 golden/真实机制复验；
+CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；context/turn/call
+效率门；最终 package 与远端回归。详见 `docs/r145-after-action.md`。

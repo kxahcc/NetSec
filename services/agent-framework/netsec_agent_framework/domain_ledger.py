@@ -2227,7 +2227,7 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
     reviewed_input_keys = set(terminal_input_keys)
     reviewed_endpoint_keys = set(terminal_endpoints)
     cleaned_mutation_endpoints = {
-        _coverage_target(endpoint)
+        _coverage_target(endpoint).casefold()
         for raw in getattr(state, "durable_mutations", ()) or ()
         if isinstance(raw, Mapping)
         and str(raw.get("cleanup_status") or "").lower() == "verified"
@@ -2458,6 +2458,18 @@ def build_canonical_domain_ledger(state: Any) -> CanonicalDomainLedger:
         disposition = str(raw.get("disposition") or "").strip().lower()
         basis = _strings(raw.get("basis"))
         evidence_refs = _strings(raw.get("evidence_refs"))
+        if (
+            endpoint.casefold() in cleaned_mutation_endpoints
+            and any("durable_mutation" in item for item in basis)
+        ):
+            # A later governed cleanup can supersede an earlier blocked review
+            # of the same artifact. The review records the state before cleanup;
+            # keeping it as debt after a verified restoration is a stale state,
+            # not an untested surface. R145 proved probe_up9f21.php absent with a
+            # same-path 404, yet still carried its old blocked review into report
+            # settlement.
+            reviewed_endpoint_keys.add((endpoint.casefold(), method))
+            continue
         terminal = disposition in {
             "tested",
             "not_applicable",

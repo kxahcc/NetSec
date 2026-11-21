@@ -5121,7 +5121,23 @@ def _normalize_browser_verify_arguments(
     normalized = dict(arguments)
     script = normalized.get("script")
     if isinstance(script, str) and script.strip():
-        normalized["script"] = {"kind": "expect", "script": script.strip()}
+        rendered = script.strip()
+        decoded: Any = None
+        if rendered.startswith(("{", "[")):
+            try:
+                decoded = json.loads(rendered)
+            except json.JSONDecodeError:
+                decoded = None
+        if isinstance(decoded, Mapping):
+            # The Host proof frontend emits a JSON object as a provider string
+            # field. Wrapping that string in ``{"kind":"expect"}`` sent the JSON
+            # itself to page.evaluate and raised ``Unexpected token ':'`` for
+            # every stored-XSS POST form (R145 turns 69/96/97).
+            normalized["script"] = dict(decoded)
+        elif isinstance(decoded, list):
+            normalized["script"] = {"actions": decoded}
+        else:
+            normalized["script"] = {"kind": "expect", "script": rendered}
     elif isinstance(script, Mapping):
         action = dict(script)
         if not action.get("kind") and action.get("script"):

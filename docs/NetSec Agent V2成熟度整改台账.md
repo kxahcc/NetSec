@@ -1817,3 +1817,38 @@ R145 最终离线与服务门已完成：
 因此起 run 前状态正式转为 **GO for one clean acceptance run**。该授权只覆盖一次 run；启动后
 不得并行开第二轮，结束后必须立即执行失败分类、strict replay、scorecard/oracle 对照与能力
 ratchet。若再次出现同一确定性根因，按既有规则回到故障注入层，而不是继续 live 修补。
+
+## R145 clean acceptance run（2026-11-22）
+
+Engagement `eng_r145_dvwa_20261121`，build `cb4be6cf8`。Host `succeeded / finished`，无活动
+task/lease。结果从 R143 的 8 findings 恢复到 **16 unique findings / 8 classes**，core recall
+6/6，extended recall 5/8，evidence binding 100%，duplicate finding 0，endpoint coverage
+91.67%。但 score 只有 `0.78`，报告因 17 条 blocking debt 保持 truthful partial，结论仍为
+**FAIL / NO-GO**。
+
+效率读数：110 turns / 122 calls / prompt median 74,957 / cache 86.49% / compaction 0。相对
+R143 的 116,630 prompt median 明显改善，但未达到 48K 与 90% cache 的成熟目标；turn/call
+数量仍高。
+
+能力回归：R145 高于 R141 的 15 findings，但低于 R124 的 20 findings；extended recall 也从
+83.33% 回退到 62.50%。缺失项是 stored XSS、brute force 和 CSP POST execution。16 条
+confirmed 均有目标绑定证据，未发现 surface observation 被当成 finding。
+
+三个直接实现根因已定位并修复：
+
+- `browser_verify.script` 已经是 JSON action sequence 字符串时，旧归一化器又把整段 JSON 包成
+  单条 `expect`，浏览器得到 `Unexpected token ':'`。stored-XSS 的 fill/click/expect 实际从未
+  执行。现在会解析 object/array JSON 为原生 browser actions。
+- durable mutation cleanup 只在 Host 初始化的旧实现之后，后续 404 和成功 cleanup 不会再
+  reconcile。现在每个 typed-fact tool batch 后都运行 reconciliation；verified mutation 会
+  supersede 基于该 mutation 的旧 blocked surface review。
+- no-progress breaker 只认识连续重复。R145 有 7 个跨回合的完全相同 successful read；现在相同
+  read 在已成功后必须声明 `intentional_refresh`，除非此后有成功登录/状态事务。
+
+这三个修复通过全量 unit `4485 passed, 4 skipped`、guard `170 passed`、受影响集 `549 passed`。
+但 R145 trace 仍是历史失败证据，不得回写为通过。后续优先级：stored-XSS 回归实证；CSP POST
+late-run 可执行性；brute bounded repetition；input/mechanism debt 收敛；context/call 效率；
+最后由新 golden replay 与一次新的 clean run 验证，不能把本次 post-run 修复视为已通过 live。
+
+完整结果与 artifacts 见 `docs/r145-after-action.md`、`docs/r145-acceptance-scorecard.md`、
+`docs/r145-dvwa-oracle.json`、`docs/r145-contract-replay.json` 及两份 oracle regression。

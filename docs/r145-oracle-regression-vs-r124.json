@@ -1,0 +1,46 @@
+{
+  "schema_version": "netsec.acceptance_oracle_regression/1",
+  "baseline_engagement_id": "eng_r124_dvwa_20261119",
+  "candidate_engagement_id": "eng_r145_dvwa_20261121",
+  "passed": false,
+  "failures": [
+    {
+      "kind": "capability_regressed",
+      "section": "extended",
+      "capability_id": "stored-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_s/"
+    },
+    {
+      "kind": "capability_regressed",
+      "section": "extended",
+      "capability_id": "brute-force",
+      "class": "brute_force",
+      "endpoint": "/vulnerabilities/brute/"
+    },
+    {
+      "kind": "confirmed_findings_regressed",
+      "baseline": 20.0,
+      "candidate": 16.0
+    },
+    {
+      "kind": "extended_recall_regressed",
+      "baseline": 0.8333,
+      "candidate": 0.625
+    }
+  ],
+  "baseline": {
+    "unique_confirmed_count": 20,
+    "core_recall": 1.0,
+    "extended_recall": 0.8333,
+    "evidence_bound_ratio": 1.0,
+    "duplicate_confirmed_count": 0
+  },
+  "candidate": {
+    "unique_confirmed_count": 16,
+    "core_recall": 1.0,
+    "extended_recall": 0.625,
+    "evidence_bound_ratio": 1.0,
+    "duplicate_confirmed_count": 0
+  }
+}

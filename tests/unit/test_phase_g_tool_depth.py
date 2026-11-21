@@ -2302,6 +2302,24 @@ def test_browser_verify_normalizes_script_string_and_assertion_alias() -> None:
     }
 
 
+def test_browser_verify_unwraps_json_string_action_sequences() -> None:
+    actions = {
+        "actions": [
+            {"kind": "fill", "selector": "[name='txtname']", "value": "probe"},
+            {"kind": "fill", "selector": "[name='mtxmessage']", "value": "marker"},
+            {"kind": "click", "selector": "form input[type='submit']"},
+            {"kind": "expect", "script": "document.title.includes('marker')"},
+        ]
+    }
+
+    normalized = _normalize_browser_verify_arguments(
+        {"url": "http://target.test/xss_s", "script": json.dumps(actions)}
+    )
+
+    assert normalized["script"] == actions
+    assert normalized["script"]["actions"][0]["kind"] == "fill"
+
+
 def test_helper_subprocesses_emit_utf8_on_non_utf8_console_codepages() -> None:
     completed = _run_subprocess_cancellable(
         [sys.executable, "-c", "print('\\u00a0')"],

@@ -1063,6 +1063,15 @@ class HostTargetLoopRunner:
             results,
             history=prior_recent_results,
         )
+        reconciled_cleanup = reconcile_durable_mutation_cleanup(update)
+        if reconciled_cleanup:
+            update.memory.append(
+                {
+                    "kind": "durable_mutation_cleanup_reconciled",
+                    "count": reconciled_cleanup,
+                    "turn_index": update.turn_index,
+                }
+            )
         _record_evidence_opportunities(update, results)
         transcript_results = tuple(
             {
@@ -15930,8 +15939,48 @@ def validate_agent_decision_turn(
         same_action_already_succeeded = bool(action_keys) and all(
             key in successful_prior_keys for key in action_keys
         )
+        matching_prior_results = [
+            result
+            for result in state.recent_results
+            if isinstance(result, Mapping)
+            and str(result.get("status") or "").strip().lower()
+            in {"success", "completed", "ok", "reused_prior_result"}
+            and (
+                str(result.get("argument_fingerprint") or "").strip()
+                or host_tool_reuse_key(
+                    str(result.get("tool_id") or ""),
+                    result.get("request_arguments")
+                    or result.get("arguments")
+                    or {},
+                )
+            )
+            in action_keys
+        ]
+        state_changed_since_prior_read = any(
+            isinstance(result, Mapping)
+            and str(result.get("tool_id") or "")
+            in {"web_login_form", "http_state_change_workflow"}
+            and str(result.get("status") or "").strip().lower()
+            in {"success", "completed", "ok"}
+            and _non_negative_int(result.get("turn_index"))
+            > max(
+                (
+                    _non_negative_int(row.get("turn_index"))
+                    for row in matching_prior_results
+                ),
+                default=0,
+            )
+            for result in state.recent_results
+        )
+        stale_successful_replay = bool(
+            matching_prior_results
+            and not refresh_requested
+            and not state_changed_since_prior_read
+        )
         stall_limit = (
-            2
+            1
+            if stale_successful_replay
+            else 2
             if (
                 ready_obligations
                 and not bool(update.budget.get("claim_repair_active"))
@@ -15941,9 +15990,13 @@ def validate_agent_decision_turn(
         )
         if consecutive >= stall_limit:
             marker = (
-                "ready_obligation_action_stalled"
-                if stall_limit == 2
-                else "agent_action_stalled_no_progress"
+                "previously_successful_action_requires_refresh"
+                if stale_successful_replay
+                else (
+                    "ready_obligation_action_stalled"
+                    if stall_limit == 2
+                    else "agent_action_stalled_no_progress"
+                )
             )
             update.budget["agent_action_stall_count"] = consecutive
             update.budget["decision_loop_breaker_count"] = (

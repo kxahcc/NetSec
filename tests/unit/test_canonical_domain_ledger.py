@@ -690,6 +690,47 @@ def test_duplicate_not_attempted_obligation_cannot_override_accepted_verdict() -
     )
 
 
+def test_verified_cleanup_supersedes_a_blocked_artifact_review() -> None:
+    artifact = "http://target.test/uploads/probe.php"
+    mutation_id = "mutation-upload-probe"
+    state = HostTargetLoopState(
+        engagement_id="eng-cleanup-review",
+        host_run_id="run-cleanup-review",
+        target="http://target.test/",
+        durable_mutations=[
+            {
+                "mutation_id": mutation_id,
+                "turn_index": 10,
+                "execution_status": "success",
+                "cleanup_status": "verified",
+                "cleanup_basis": "change_readback_rollback_verified",
+                "baseline_verified": True,
+                "change_verified": True,
+                "rollback_verified": True,
+                "restored_to_baseline": True,
+                "endpoints": [artifact],
+            }
+        ],
+        surface_review_records=[
+            {
+                "endpoint": artifact,
+                "method": "POST",
+                "disposition": "blocked",
+                "basis": [f"durable_mutation {mutation_id}"],
+                "reason": "cleanup had not yet been independently verified",
+                "decided_by": "model",
+            }
+        ],
+    )
+
+    ledger = build_canonical_domain_ledger(state)
+
+    assert not any(
+        debt.kind == "surface_review" and debt.target == artifact
+        for debt in ledger.coverage_debt
+    )
+
+
 def test_accepted_revision_does_not_inherit_missing_scope_from_a_lost_revision() -> None:
     state = _state()
     state.obligations["obligation:hypothesis:hyp-sqli:broad"] = {

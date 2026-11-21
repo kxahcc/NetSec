@@ -337,6 +337,69 @@ def test_post_mutation_404_restores_a_failed_transaction_cleanup() -> None:
     )
 
 
+def test_tool_turn_reconciles_cleanup_before_settlement_reads_stale_mutation() -> None:
+    artifact = "http://target.test/uploads/probe.php"
+    state = _state(
+        obligations={},
+        durable_mutations=[
+            {
+                "mutation_id": "m1",
+                "turn_index": 10,
+                "execution_status": "failed",
+                "cleanup_status": "unresolved",
+                "baseline_verified": True,
+                "change_verified": True,
+                "rollback_verified": False,
+                "endpoints": [artifact],
+            }
+        ],
+        evidence_refs=["ev-absent"],
+        pending_tool_calls=[
+            {
+                "call_id": "call-absent",
+                "tool_id": "curl_http_probe",
+                "arguments": {"url": artifact, "method": "GET"},
+            }
+        ],
+        budget={"max_turns": 20},
+        turn_index=11,
+    )
+    result = {
+        "call_id": "call-absent",
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": f"HTTP 404 from {artifact}",
+        "payload": {},
+        "request_arguments": {"url": artifact, "method": "GET"},
+        "evidence_refs": ["ev-absent"],
+        "typed_evidence_facts": [
+            {
+                "kind": "http_response",
+                "target": artifact,
+                "method": "GET",
+                "summary": f"HTTP 404 from {artifact}",
+                "evidence_refs": ["ev-absent"],
+            }
+        ],
+    }
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (result,),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=20,
+    )
+
+    updated = runner._tool_actions_node(state)
+    mutation = updated["durable_mutations"][0]
+
+    assert mutation["cleanup_status"] == "verified"
+    assert mutation["cleanup_basis"] == "post_mutation_target_absence_readback"
+    assert any(
+        row.get("kind") == "durable_mutation_cleanup_reconciled"
+        for row in updated["memory"]
+    )
+
+
 def test_diagnostic_surface_projects_an_editable_disclosure_candidate() -> None:
     target = "http://target.test/phpinfo.php"
     state = _state(
@@ -7296,12 +7359,49 @@ def test_repeating_an_action_that_already_succeeded_is_blocked_immediately() -> 
         ],
     }
 
-    first, _ = validate_agent_decision_turn(state, turn)
-    blocked, condition = validate_agent_decision_turn(first, turn)
+    blocked, condition = validate_agent_decision_turn(state, turn)
 
     assert condition == ""
     assert blocked.pending_tool_calls == []
     assert blocked.budget["decision_loop_breaker_count"] == 1
+
+
+def test_same_read_is_allowed_after_a_successful_state_change() -> None:
+    prior_read = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "turn_index": 5,
+        "request_arguments": {
+            "url": "http://target.test/item",
+            "method": "GET",
+        },
+        "summary": "HTTP/1.1 302 Found",
+    }
+    login = {
+        "tool_id": "web_login_form",
+        "status": "success",
+        "turn_index": 6,
+        "summary": "session established",
+    }
+    state = _state(obligations={}, recent_results=[prior_read, login])
+    turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "call_id": "post-login-read",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/item",
+                    "method": "GET",
+                },
+            }
+        ],
+    }
+
+    updated, condition = validate_agent_decision_turn(state, turn)
+
+    assert condition == "execute_tools"
+    assert updated.pending_tool_calls[0]["call_id"] == "post-login-read"
 
 
 def test_successful_truncated_state_change_result_still_breaks_identical_repeat() -> None:
@@ -7340,8 +7440,7 @@ def test_successful_truncated_state_change_result_still_breaks_identical_repeat(
         ],
     }
 
-    first, _ = validate_agent_decision_turn(state, turn)
-    blocked, condition = validate_agent_decision_turn(first, turn)
+    blocked, condition = validate_agent_decision_turn(state, turn)
 
     assert condition == ""
     assert blocked.pending_tool_calls == []

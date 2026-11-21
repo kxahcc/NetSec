@@ -768,6 +768,32 @@ def test_r143_revision_merge_does_not_legitimize_missing_scope() -> None:
     assert traversal.missing == ()
 
 
+def test_r145_golden_trace_preserves_partial_coverage_and_repeat_regression() -> None:
+    contract_path = ROOT / "docs" / "r145-host-contract-trace.json.gz"
+    behavior_path = ROOT / "docs" / "r145-behavior-trace.json.gz"
+    with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
+        contract_trace = json.load(handle)
+    with gzip.open(behavior_path, "rt", encoding="utf-8") as handle:
+        behavior_trace = json.load(handle)
+
+    contract = replay.audit_events(contract_trace)
+    behavior = replay.audit_behavior_trace(behavior_trace)
+
+    assert contract["invariants_pass"] is True
+    assert contract["violations"] == []
+    assert contract["terminal_status"] == "finished"
+    assert contract["turns"] == 110
+    assert contract["findings"] == 16
+    assert contract["coverage_debt"] == 17
+    assert len(
+        [
+            row
+            for row in behavior["failures"]
+            if row["kind"] == "duplicate_successful_tool_action"
+        ]
+    ) == 7
+
+
 def test_r135_behavior_trace_preserves_the_failure_signatures() -> None:
     trace_path = ROOT / "docs" / "r135-behavior-trace.json.gz"
     with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
