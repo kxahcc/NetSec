@@ -347,7 +347,8 @@ R141 后新增起 run 前门（仍未全部满足）：
 - [x] 独立执行 oracle 验证 CSP POST execution：真实 Chromium 记录目标 origin alert。
 - [x] 修正 `source-viewer-traversal` oracle：改用 CSP、匿名 users listing、authenticated
   phpinfo 三个独立验证项；selector 回显不再计为 traversal。
-- [ ] 上述 oracle 修正后重跑全量受影响回归、replay 和 clean package 验证。
+- [x] 上述 oracle 修正后重跑全量受影响回归、replay 和 clean package 验证；
+  r145 package strict verification 与远端 affected suite 均通过。
 
 独立 oracle 项均已通过；全量回归、replay 与 clean package 验证尚未完成，当前状态保持
 **NO-GO**。
@@ -366,7 +367,11 @@ R143 后补充审计：
 - [x] 已观察目录索引派生同源 child directory discovery，响应而非 URL 名决定是否暴露。
 - [x] settlement 允许 governed `resource_read` 读取本次 run 已创建的 artifact，仍禁止新 probe/mutation。
 - [x] R124/R141 历史能力门固化为回归测试；R143 不得成为新 baseline。
-- [ ] `/hackable` -> child directory discovery 与 CSP/JavaScript/XSS-D POST execution 的下一轮
-  真实数据面验证。
-- [ ] 104 turns / 113 calls / 116K prompt 的成本回退分析；不得降低 transcript watermark。
+- [x] `/hackable` -> child directory discovery 与 CSP/JavaScript/XSS-D 真实浏览器执行已通过；
+  证据见 `docs/r145-pre-run-mechanism-acceptance.json`。
+- [x] 104 turns / 113 calls / 116K prompt 的成本回退已归因：动态 workboard 仅约 18K chars，
+  append-only transcript 最大 688K chars；证据见 `docs/r145-prompt-cost-attribution.json`。
+- [x] 超大动态 guidance 在历史中只保留 kind/instruction/counts；typed workboard 保留完整当前行，
+  且未降低 316.8K/320K watermark。
+- [x] context metrics 增加 transcript 字符的 role/kind 归因，下一轮可直接验证成本改善。
 - [ ] 上述回归与 release package 全绿后才可再次起 run。

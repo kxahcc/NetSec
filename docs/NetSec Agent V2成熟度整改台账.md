@@ -1774,3 +1774,29 @@ skipped`，guard `170 passed`，Host/ledger/context/replay `549 passed`，oracle
 
 这些修改只关闭了已知根因，不是 clean run 授权。当前仍为 **NO-GO**：尚未完成 exact package
 verification、远端同 build 回归和新的 acceptance run；之后仍需单独决定是否允许一次 live run。
+
+### R145 起 run 前二次收口（2026-11-21）
+
+R143 的成本回退已按原始 trace 量化：prompt 最大 `716,148 chars`，平均 `279,719`；动态
+workboard 最大 `26,741 chars`，平均 `13,597`；append-only transcript 最大 `688,867
+chars / 304 messages`。因此降低 provider window 或重写历史都不是正确修法。新增
+`_guidance_transcript_message`：小消息保持 byte-stable，只有超过 `6,000 chars` 的
+checkpoint/coverage guidance 在历史中压缩为 kind、instruction、集合计数与原始大小；完整当前行
+仍由 typed workboard 提供。context metrics 同时增加 transcript 字符的 role/kind 归因。
+
+窄范围真实机制验收全部通过，证据见 `docs/r145-pre-run-mechanism-acceptance.json`：
+
+- 匿名 `/setup.php` 结构化 exposure；
+- authenticated `/phpinfo.php` diagnostic exposure；
+- `/hackable/` 响应派生 `flags/`、`uploads/`、`users/`；
+- CSP POST 通过同源 JSONP 触发真实 Chromium target-origin alert；
+- JavaScript Attacks 由浏览器生成 token 后提交得到 `Well done!`；
+- DOM XSS 通过正确保留 `decodeURI` 所需 URI 字符触发 `document.title=xssdR145`。
+
+验证：全量 unit `4480 passed, 4 skipped`、guard `170 passed`、Host/context/replay
+`510 passed`；r145 candidate package 通过 `--strict-clean`，远端 affected suite 为
+`591 passed` 加缺失临时目录修正后的 `2 passed`。packaging wrapper 的 `-AllowDirty` 传播
+缺陷也已修正。最终成本归因见 `docs/r145-prompt-cost-attribution.json`。
+
+当前仍保持 **NO-GO**：需要从包含成本修复的最终 commit 重新构建 exact package、重新执行
+远端 affected suite，并在切换服务前完成 DVWA preflight。不得直接把候选包用于 clean run。

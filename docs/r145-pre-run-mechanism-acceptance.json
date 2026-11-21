@@ -1,0 +1,48 @@
+{
+  "schema_version": "netsec.pre_run_mechanism_acceptance/1",
+  "generated_at": "2026-11-21T22:20:00+08:00",
+  "source_commit": "229cb1c8b",
+  "target": "http://127.0.0.1:9100",
+  "environment": "Kali r145 candidate package plus real Chromium",
+  "checks": {
+    "setup_structural_exposure": {
+      "status": "pass",
+      "detector": "info_disclosure/setup-surface-exposure",
+      "evidence": "Anonymous GET /setup.php returned HTTP 200 with a setup title and non-login state-changing form."
+    },
+    "authenticated_phpinfo": {
+      "status": "pass",
+      "detector": "info_disclosure/diagnostic-surface-exposure",
+      "evidence": "Authenticated Chromium/HTTP session observed PHP Version, Server API, Configuration File and PHP License markers."
+    },
+    "directory_child_discovery": {
+      "status": "pass",
+      "source": "http://127.0.0.1:9100/hackable/",
+      "derived": [
+        "http://127.0.0.1:9100/hackable/flags/",
+        "http://127.0.0.1:9100/hackable/uploads/",
+        "http://127.0.0.1:9100/hackable/users/"
+      ],
+      "evidence": "The target directory index itself supplied the child links; no oracle class list entered exploration policy."
+    },
+    "csp_post_execution": {
+      "status": "pass",
+      "transport": "POST form include=source/jsonp.php?callback=alert",
+      "evidence": "Real Chromium recorded a target-origin alert after submitting the observed CSP form."
+    },
+    "javascript_client_token": {
+      "status": "pass",
+      "evidence": "The page generated token 38581812b435834ebf84ebcc2c6424d6 in the browser and the browser submission returned 'Well done!'."
+    },
+    "dom_xss": {
+      "status": "pass",
+      "payload": "</option></select><script>document.title='xssdR145'</script>",
+      "evidence": "Real Chromium changed document.title to xssdR145 through the DOM sink."
+    }
+  },
+  "notes": [
+    "The first DOM-XSS probe was a false negative because the test URI-encoded reserved JS characters while DVWA uses decodeURI, not decodeURIComponent.",
+    "The corrected probe preserved /, = and apostrophes through decodeURI and executed the marker.",
+    "These are narrow mechanism checks, not a replacement for the full acceptance run."
+  ]
+}
