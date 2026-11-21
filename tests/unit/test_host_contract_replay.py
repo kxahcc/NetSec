@@ -717,6 +717,27 @@ def test_r141_unknown_terminal_evidence_is_deferred_before_judge() -> None:
     assert unknown_ref in json.dumps(target_review)
 
 
+def test_r143_golden_trace_freezes_lifecycle_and_capability_regression() -> None:
+    contract_path = ROOT / "docs" / "r143-host-contract-trace.json.gz"
+    behavior_path = ROOT / "docs" / "r143-behavior-trace.json.gz"
+    with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
+        contract_trace = json.load(handle)
+    with gzip.open(behavior_path, "rt", encoding="utf-8") as handle:
+        behavior_trace = json.load(handle)
+
+    contract = replay.audit_events(contract_trace)
+    behavior = replay.audit_behavior_trace(behavior_trace)
+
+    assert contract["invariants_pass"] is True
+    assert contract["violations"] == []
+    assert contract["terminal_status"] == "finished"
+    assert contract["findings"] == 8
+    assert contract["coverage_debt"] == 25
+    assert {
+        row["kind"] for row in behavior["failures"]
+    } == {"duplicate_successful_tool_action"}
+
+
 def test_r135_behavior_trace_preserves_the_failure_signatures() -> None:
     trace_path = ROOT / "docs" / "r135-behavior-trace.json.gz"
     with gzip.open(trace_path, "rt", encoding="utf-8") as handle:

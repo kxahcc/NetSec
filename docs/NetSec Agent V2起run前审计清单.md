@@ -351,3 +351,17 @@ R141 后新增起 run 前门（仍未全部满足）：
 
 独立 oracle 项均已通过；全量回归、replay 与 clean package 验证尚未完成，当前状态保持
 **NO-GO**。
+
+R143 后补充审计：
+
+- [x] weak-session Judge shape 与 Host proof lane 对齐：script access / replay / fixation。
+- [x] stored-XSS cross-user 超范围 claim 在 Judge 前阻断并给出收窄原因。
+- [x] setup/directory 机会保存并优先投影 anonymous evidence auth provenance。
+- [x] POST client-execution proof frontier 提供 browser fill/click contract。
+- [x] candidate claim 自带保守 report fields，避免 PoC marker 与 impact 漂移。
+- [x] raw-call argument fingerprint 不再被 secret redaction 覆盖。
+- [ ] R143 golden replay 固化 weak-session、stored-XSS、setup anonymous 和 duplicate metric。
+- [ ] `/hackable` -> child directory discovery 与 CSP/JavaScript/XSS-D POST execution 的下一轮
+  真实数据面验证。
+- [ ] 104 turns / 113 calls / 116K prompt 的成本回退分析；不得降低 transcript watermark。
+- [ ] 上述回归与 release package 全绿后才可再次起 run。

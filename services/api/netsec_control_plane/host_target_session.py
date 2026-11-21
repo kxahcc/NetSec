@@ -676,7 +676,8 @@ def _event_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         "status": str(result.get("status") or ""),
         "summary": tool_result_summary(result, limit=600),
         "request_arguments_preview": rendered_arguments,
-        "argument_fingerprint": host_tool_reuse_key(
+        "argument_fingerprint": str(result.get("argument_fingerprint") or "")
+        or host_tool_reuse_key(
             str(result.get("tool_id") or ""),
             arguments,
         ),

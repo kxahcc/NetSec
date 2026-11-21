@@ -516,6 +516,7 @@ class HostToolGatewayAdapter:
                 call.get("call_id") or call.get("id") or f"call-{index + 1}"
             ),
             "tool_id": tool_id,
+            "argument_fingerprint": host_tool_reuse_key(tool_id, arguments),
             "status": "blocked",
             "summary": f"tool_policy_blocked: {message}"[:4000],
             "payload": {
@@ -560,6 +561,7 @@ class HostToolGatewayAdapter:
         return {
             "call_id": call_id,
             "tool_id": tool_id,
+            "argument_fingerprint": host_tool_reuse_key(tool_id, call.get("arguments")),
             "status": "invalid_arguments",
             "summary": (
                 "tool_arguments_invalid: the model call was rejected before "
@@ -700,6 +702,10 @@ class HostToolGatewayAdapter:
         return {
             "call_id": str(call.get("call_id") or call.get("id") or f"call-{index + 1}"),
             "tool_id": effective_tool_id,
+            "argument_fingerprint": host_tool_reuse_key(
+                effective_tool_id,
+                call.get("arguments"),
+            ),
             "status": result.status,
             "summary": summary,
             "payload": dict(result.payload),
@@ -944,7 +950,8 @@ class HostTargetTransitionEventSink:
                         if isinstance(result.get("request_arguments"), Mapping)
                         else {}
                     ),
-                    "argument_fingerprint": host_tool_reuse_key(
+                    "argument_fingerprint": str(result.get("argument_fingerprint") or "")
+                    or host_tool_reuse_key(
                         str(result.get("tool_id") or ""),
                         result.get("request_arguments") or {},
                     ),

@@ -408,7 +408,8 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
         "parameter_selector": '[name="include"]',
         "submit_selector": (
             "form input[type='submit'], form button[type='submit'], "
-            "form button:has-text('Include'), form button:has-text('Submit')"
+            "form button:has-text('Include'), form button:has-text('Submit'), "
+            "form button"
         ),
         "required_action_kinds": ["fill", "click"],
         "instruction": (
@@ -417,3 +418,35 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
             "GET navigation containing the parameter does not exercise a POST sink."
         ),
     }
+
+
+def test_unauthenticated_disclosure_projection_prefers_anonymous_evidence() -> None:
+    opportunity = enrich_opportunity_with_proof_plan(
+        {
+            "opportunity_id": "setup-surface",
+            "target": "http://target.test/setup.php",
+            "method": "GET",
+            "parameter": "",
+            "fact_kinds": ["setup-surface-exposure"],
+            "evidence_refs": ["ev-credentialed", "ev-anonymous"],
+            "evidence_ref_fact_kinds": {
+                "ev-credentialed": ["setup-surface-exposure"],
+                "ev-anonymous": ["setup-surface-exposure"],
+            },
+            "evidence_ref_auth_modes": {
+                "ev-credentialed": ["credentialed_request"],
+                "ev-anonymous": ["anonymous"],
+            },
+            "suggested_claim_classes": ["info_disclosure"],
+        }
+    )
+
+    plan = opportunity["proof_plans"][0]
+    assert plan["claim_ready"] is True
+    assert plan["preferred_auth_modes"] == [
+        "anonymous",
+        "unauthenticated",
+        "no_auth",
+        "none",
+    ]
+    assert plan["claim_ready_evidence_refs"] == ["ev-anonymous"]

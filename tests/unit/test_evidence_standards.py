@@ -348,6 +348,23 @@ def test_a_version_association_is_candidate_only_for_every_class() -> None:
         assert MISSING_BASELINE_PAIR in record.missing, channel_class
 
 
+def test_weak_session_accepts_the_live_cookie_script_access_shape() -> None:
+    from netsec_control_plane.evidence_standards import evaluate  # noqa: PLC0415
+    from netsec_control_plane.judgement_ledger import EVIDENCE_SHAPES  # noqa: PLC0415
+
+    verdict = evaluate(
+        claim_class="weak_session",
+        shapes=["session_cookie_script_access"],
+        declared_shape=True,
+        has_sensitivity_basis=False,
+        recognized_shapes=tuple(EVIDENCE_SHAPES),
+    )
+
+    assert verdict.satisfied is True
+    assert verdict.needs_declared_shape is False
+    assert "session_cookie_script_access" in verdict.accepted_shapes
+
+
 def test_the_prompt_vocabulary_and_the_judge_list_are_one_list() -> None:
     """F114: two lists of the same fact is how a platform punishes the model for
     following its instructions.

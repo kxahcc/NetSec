@@ -1082,6 +1082,55 @@ def test_identical_post_calls_are_never_deduped_as_reads() -> None:
     assert [result["status"] for result in results] == ["success", "success"]
 
 
+def test_argument_fingerprint_uses_raw_call_not_redacted_tool_echo() -> None:
+    class Gateway:
+        def execute(self, tool_id: str, arguments: dict) -> ToolGatewayResult:
+            evidence_id = f"ev-{arguments['password']}"
+            return ToolGatewayResult(
+                tool_id=tool_id,
+                status="success",
+                payload={"status": 200},
+                evidence_refs=(evidence_id,),
+                evidence_records=(
+                    {
+                        "evidence_id": evidence_id,
+                        "artifact_uri": f"/tmp/{evidence_id}.json",
+                        "artifact_hash": "sha256:fingerprint",
+                    },
+                ),
+                request_arguments={
+                    "url": "http://target.test/login",
+                    "password": "[REDACTED]",
+                },
+                envelope={"envelope_id": f"env-{evidence_id}"},
+            )
+
+    adapter = HostToolGatewayAdapter(Gateway())
+    results = adapter(
+        (
+            {
+                "call_id": "one",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/login",
+                    "password": "one",
+                },
+            },
+            {
+                "call_id": "two",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/login",
+                    "password": "two",
+                },
+            },
+        ),
+        _state(),
+    )
+
+    assert results[0]["argument_fingerprint"] != results[1]["argument_fingerprint"]
+
+
 def test_read_only_reuse_ignores_platform_metadata_and_model_narration() -> None:
     class Gateway:
         def __init__(self) -> None:

@@ -659,10 +659,50 @@ def _proof_frontier_rows(
             readiness = "needs_effect_evidence"
         candidate_tools = list(_string_values(contract.get("candidate_tools")))[:6]
         missing = list(dict.fromkeys((*missing_required, *missing_one_of)))
+        parameters = [
+            str(unit.get("name") or "").strip()
+            for unit in (units if isinstance(units, (list, tuple)) else ())
+            if isinstance(unit, Mapping) and str(unit.get("name") or "").strip()
+        ][:8]
+        unit_rows = [
+            {
+                "location": str(unit.get("location") or "").strip().lower(),
+                "name": str(unit.get("name") or "").strip(),
+            }
+            for unit in (units if isinstance(units, (list, tuple)) else ())
+            if isinstance(unit, Mapping)
+        ][:12]
+        tool_contract: dict[str, Any] | None = None
+        if (
+            claim_class == "xss"
+            and str(first_unit.get("method") or group.get("method") or "GET").strip().upper()
+            in {"POST", "PUT", "PATCH"}
+            and parameters
+        ):
+            parameter_selector = f'[name="{parameters[0]}"]'
+            tool_contract = {
+                "tool_id": "browser_verify",
+                "form_submission_required": True,
+                "parameter_selector": parameter_selector,
+                "submit_selector": (
+                    "form input[type='submit'], form button[type='submit'], "
+                    "form button:has-text('Include'), form button:has-text('Submit'), "
+                    "form button"
+                ),
+                "required_action_kinds": ["fill", "click"],
+            }
         action = (
             "Triage existing target-bound evidence and submit or refute the mechanism."
             if evidence_ready
             else (
+                (
+                    "Submit the observed form in Chromium with a unique marker payload, then "
+                    "assert target-triggered execution; a GET navigation is insufficient. "
+                )
+                if tool_contract
+                else ""
+            )
+            + (
                 "Produce target-bound evidence for: " + ", ".join(missing)
                 if missing
                 else "Produce a target-bound effect matching the declared evidence shape."
@@ -684,10 +724,12 @@ def _proof_frontier_rows(
                 "class": claim_class,
                 "endpoint": _endpoint_path(endpoint),
                 "unit_count": int(group.get("unit_count") or len(units or ())),
+                **({"units": unit_rows} if len(unit_rows) > 1 else {}),
                 "readiness": readiness,
                 "observed": ",".join(sorted(effect_observed)[:8]),
                 "missing": ",".join(missing[:8]),
                 "tools": ",".join(candidate_tools),
+                **({"tool_contract": tool_contract} if tool_contract else {}),
                 "action": action,
                 "_score": score,
             }

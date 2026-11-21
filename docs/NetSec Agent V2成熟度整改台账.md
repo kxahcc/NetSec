@@ -1686,3 +1686,54 @@ adapter/replay/tool-depth `122 passed`、guard `170 passed`；Ruff、compileall 
 anonymous directory、authenticated diagnostics 和 CSP POST execution，source-viewer
 reflection-only oracle 已替换。**当前仍为 NO-GO**：剩余工作是重新运行全量受影响回归、
 replay、oracle 回归和 clean package 验证，然后再决定是否启动唯一一次 clean run。
+
+## R143 clean acceptance run 与回退归因（2026-11-21）
+
+Engagement：`eng_r143_dvwa_20261121`；build：`1736e150f5a6`。本轮只执行一次。
+
+生命周期修复有效：Host `succeeded / finished`，无活动任务和租约，evidence binding 100%，
+duplicate finding 0，cache 91.15%。但能力结果回退为 8 findings / 7 classes，core 5/6、
+extended 2/8，score `0.7143`，报告保持 truthful partial。不能把正常终态当成能力通过。
+
+根因与离线修复：
+
+- **Host 预检与 Judge 的 weak-session 语义不一致**：Host 已把
+  `session_cookie_script_access` 当作允许证据，Judge-only standards 仍只接受
+  `credential_accepted`。现已把 `session_cookie_script_access`、`session_replay_success`、
+  `session_fixation_signal` 加入统一 shape vocabulary、Judge depth/verifier 和 weak-session
+  standard。
+- **stored XSS claim 扩张到跨用户执行**：实际证据只覆盖同会话写入和后续读回执行，claim
+  却要求 any user/victim。现在 claim preflight 在没有 cross-identity 证据时直接拒绝
+  `cross_user_execution`，要求收窄，不再浪费一次 Judge 调用。
+- **setup 的匿名证据来源在 opportunity merge 后丢失**：同一 setup surface 同时有 anonymous
+  和 credentialed refs，但 candidate 选择按哈希顺序拿到 credentialed ref。现在 opportunity
+  保存 `evidence_ref_auth_modes`，proof projection 优先选择 anonymous/unauthenticated ref，
+  fact 被压缩后 auth 断言仍可从 opportunity 恢复。
+- **POST client-execution proof 不够可执行**：proof frontier 现在直接携带 browser
+  fill/click contract、parameter selector 和 submit selector，明确 GET navigation 不算 POST
+  sink 证明。
+- **候选报告字段由模型从零编写导致 PoC/impact 漂移**：claim-ready candidate 现在带完整、
+  保守的 report fields；XSS 不自动宣称跨用户/凭据窃取，weak-session 不自动宣称 replay。
+- **重复动作指标被脱敏回声污染**：raw call arguments 的 fingerprint 现在由 adapter 在执行前
+  固化；事件投影不再用 `[REDACTED]` 后的 request arguments 重算。不同密码请求不再被误算为
+  相同动作。
+
+R143 仍未关闭的部分：
+
+- `H04`：父目录 `/hackable` 已发现但未请求，因此 `/hackable/users/` 没有进入本轮证据；
+  这不是允许平台凭空补 finding 的理由。
+- CSP、JavaScript、DOM XSS 的方向已被模型看到，但 browser POST/form 动作没有在前段执行；
+  新 proof-frontier contract 只解决“可执行信息缺失”，实际选择仍需下一轮验证。
+- Host 仍有 104 turns / 113 calls / 116,630 prompt median / 27 contract repairs。AGENTS
+  规定的 316.8K/320K transcript watermark 不得为降低该指标回退；下阶段应继续压缩动态 workboard
+  与工具结果，而不是重写历史 transcript。
+- Report Writer 和 Host 生命周期正常，但 target review 仍有真实 blocking debt，因此报告
+  partial 是事实投影，不是报告 bug。
+
+结论：**NO-GO for another live run**。先完成 weak-session/stored-XSS/setup/auth/browser
+contract 的回归、R143 golden replay、全量 unit/guard、release package 与远端受影响集验证；
+不能以“R143 至少 finished”作为继续实测的依据。
+
+R143 后离线回归：全量 unit `4469 passed, 4 skipped`、guard `170 passed`、Ruff/compileall
+通过。新增 golden replay 固定 R143 的 `finished + 8 findings + 25 debt` 历史事实，并要求
+行为 trace 保留其中 14 个重复动作签名，防止未来重构把真实回退洗掉。

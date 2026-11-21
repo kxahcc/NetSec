@@ -6180,6 +6180,17 @@ def _record_evidence_opportunities(
             reference: sorted(set(kinds))
             for reference, kinds in ref_fact_kinds.items()
         }
+        ref_auth_modes: dict[str, list[str]] = {}
+        for fact in facts:
+            mode = str(fact.get("auth_mode") or "").strip().lower()
+            if not mode:
+                continue
+            for reference in set(_string_values(fact.get("evidence_refs"))).intersection(
+                evidence_refs
+            ):
+                ref_auth_modes[reference] = sorted(
+                    {*ref_auth_modes.get(reference, []), mode}
+                )
         atom_groups = [
             {
                 "kind": kind,
@@ -6187,6 +6198,15 @@ def _record_evidence_opportunities(
                     set(_string_values(fact.get("evidence_refs"))).intersection(
                         evidence_refs
                     )
+                ),
+                "auth_modes": sorted(
+                    {
+                        mode
+                        for reference in set(
+                            _string_values(fact.get("evidence_refs"))
+                        ).intersection(evidence_refs)
+                        for mode in ref_auth_modes.get(reference, [])
+                    }
                 ),
             }
             for fact in facts
@@ -6333,6 +6353,11 @@ def _record_evidence_opportunities(
                 if isinstance(prior.get("evidence_atom_groups"), (list, tuple))
                 else []
             )
+            prior_ref_auth_modes = (
+                prior.get("evidence_ref_auth_modes")
+                if isinstance(prior.get("evidence_ref_auth_modes"), Mapping)
+                else {}
+            )
             fact_refs = set(_string_values(fact.get("evidence_refs")))
             job_refs = fact_refs or set(evidence_refs)
             job_kinds = {fact_kind}
@@ -6354,6 +6379,11 @@ def _record_evidence_opportunities(
                     "evidence_refs": sorted(job_refs),
                 }
             ] if job_refs else []
+            job_ref_auth_modes = {
+                reference: list(ref_auth_modes.get(reference, []))
+                for reference in job_refs
+                if ref_auth_modes.get(reference)
+            }
             merged_ref_fact_kinds: dict[str, list[str]] = {}
             for source in (prior_ref_fact_kinds, ref_fact_kinds, job_ref_fact_kinds):
                 for reference, kinds in source.items():
@@ -6365,6 +6395,19 @@ def _record_evidence_opportunities(
                                 merged_ref_fact_kinds.get(str(reference))
                             ),
                             *_string_values(kinds),
+                        }
+                    )
+            merged_ref_auth_modes: dict[str, list[str]] = {}
+            for source in (prior_ref_auth_modes, ref_auth_modes, job_ref_auth_modes):
+                for reference, modes in source.items():
+                    if not str(reference or "").strip():
+                        continue
+                    merged_ref_auth_modes[str(reference)] = sorted(
+                        {
+                            *_string_values(
+                                merged_ref_auth_modes.get(str(reference))
+                            ),
+                            *_string_values(modes),
                         }
                     )
             merged_atom_groups = list(
@@ -6387,6 +6430,7 @@ def _record_evidence_opportunities(
                     }
                 ),
                 "evidence_ref_fact_kinds": merged_ref_fact_kinds,
+                "evidence_ref_auth_modes": merged_ref_auth_modes,
                 "evidence_atom_groups": merged_atom_groups,
                 "evidence_refs": merged_refs[:8],
                 "observations": merged_observations,
@@ -6588,6 +6632,97 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
                 f"{surface} contains a falsifiable {claim_class} condition supported "
                 f"by observed effects: {', '.join(sorted(fact_kinds)) or 'typed evidence'}."
             )
+        matrix = {
+            "command_injection": (
+                "Command injection with target-side output",
+                "CWE-78",
+                "critical",
+                "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H (8.8)",
+            ),
+            "sqli": (
+                "SQL injection with target-bound database truth readback",
+                "CWE-89",
+                "high",
+                "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N (8.1)",
+            ),
+            "path_traversal": (
+                "Resource selector crosses the intended file boundary",
+                "CWE-22",
+                "high",
+                "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N (6.5)",
+            ),
+            "file_upload": (
+                "Unrestricted upload with target-served readback",
+                "CWE-434",
+                "high",
+                "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:H/A:N (7.1)",
+            ),
+            "csrf": (
+                "Tokenless state change with independent restoration",
+                "CWE-352",
+                "high",
+                "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:U/C:H/I:H/A:H (8.0)",
+            ),
+            "xss": (
+                "Client-side script execution at the target origin",
+                "CWE-79",
+                "medium",
+                "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N (5.4)",
+            ),
+            "weak_session": (
+                "Session identifier weakness demonstrated by target-bound evidence",
+                "CWE-1004",
+                "low",
+                "CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:N/A:N (2.6)",
+            ),
+            "info_disclosure": (
+                "Information exposure returned by the target",
+                "CWE-200",
+                "low",
+                "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N (5.3)",
+            ),
+        }
+        report_title, cwe, risk_level, cvss = matrix.get(
+            claim_class,
+            (
+                f"Target-bound {claim_class} effect",
+                "",
+                "low",
+                "CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:L/A:N (3.1)",
+            ),
+        )
+        if claim_class == "info_disclosure":
+            auth_modes = {
+                mode
+                for modes in (
+                    row.get("evidence_ref_auth_modes")
+                    if isinstance(row.get("evidence_ref_auth_modes"), Mapping)
+                    else {}
+                ).values()
+                for mode in _string_values(modes)
+            }
+            privilege = "N" if auth_modes.intersection(
+                {"anonymous", "unauthenticated", "no_auth", "none"}
+            ) else "L"
+            cvss = (
+                f"CVSS:3.1/AV:N/AC:L/PR:{privilege}/UI:N/S:U/C:L/I:N/A:N "
+                f"({5.3 if privilege == 'N' else 4.3})"
+            )
+        safe_impact = (
+            "The cited target-bound evidence supports only the demonstrated effect. "
+            "No additional user, session, mechanism or cleanup result is asserted."
+        )
+        if claim_class == "xss":
+            safe_impact = (
+                "Attacker-controlled client-side content executed at the observed target "
+                "sink. No cross-user delivery, credential theft or persistence beyond the "
+                "cited observation is asserted."
+            )
+        elif claim_class == "weak_session":
+            safe_impact = (
+                "The cited evidence demonstrates the stated session weakness. Replay, "
+                "hijacking and account takeover require separate evidence."
+            )
         drafts.append(
             {
                 "claim_class": claim_class,
@@ -6596,6 +6731,26 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "method": method,
                 "parameter": parameter,
                 "target": target,
+                "report_fields": {
+                    "title": f"{report_title} at {target}",
+                    "description": claim,
+                    "impact": safe_impact,
+                    "poc": (
+                        "Replay the exact control and payload sequence recorded in the "
+                        "cited target-bound artifact and compare the observed effect."
+                    ),
+                    "repro": (
+                        f"Use the cited {method} target-bound evidence for "
+                        f"{target}{(' parameter '+parameter) if parameter else ''}."
+                    ),
+                    "remediation": (
+                        "Validate and constrain the demonstrated input/effect at the "
+                        "target boundary; verify the fix with the same control and payload."
+                    ),
+                    "cwe": cwe,
+                    "risk_level": risk_level,
+                    "cvss": cvss,
+                },
             }
         )
     return drafts[:3]
@@ -6773,6 +6928,22 @@ def _claim_preflight_text(claim: Mapping[str, Any]) -> str:
     )
 
 
+def _positive_claim_text(value: Any) -> str:
+    """Drop explicitly negated clauses before checking impact escalation."""
+
+    clauses = re.split(r"(?<=[.!?;])\s+|\n+", str(value or ""))
+    return "\n".join(
+        clause
+        for clause in clauses
+        if clause.strip()
+        and not re.search(
+            r"\b(?:no|not|without|unsupported|unproven|cannot|can't)\b",
+            clause,
+            re.I,
+        )
+    )
+
+
 def _missing_claim_lane_evidence(
     state: HostTargetLoopState,
     *,
@@ -6916,6 +7087,20 @@ def _missing_claim_lane_evidence(
         )
         if not (ref_matched or target_matched):
             continue
+        opportunity_auth_modes = (
+            opportunity.get("evidence_ref_auth_modes")
+            if isinstance(opportunity.get("evidence_ref_auth_modes"), Mapping)
+            else {}
+        )
+        for reference, modes in opportunity_auth_modes.items():
+            if ref_matched and not wanted_ref_aliases.intersection(
+                _evidence_reference_aliases([reference])
+            ):
+                continue
+            matched_auth_modes.update(
+                str(mode).strip().lower()
+                for mode in _string_values(modes)
+            )
         opportunity_method = str(opportunity.get("method") or "").strip().upper()
         ref_fact_kinds = (
             opportunity.get("evidence_ref_fact_kinds")
@@ -7008,6 +7193,26 @@ def _missing_claim_lane_evidence(
         not required_any or bool(matched_kinds.intersection(required_any))
     ):
         claim_text_key = str(claim_text or "").casefold()
+        positive_claim_text = _positive_claim_text(claim_text).casefold()
+        if class_name == "weak_session":
+            if re.search(
+                r"\b(?:replay|replayed|hijack|impersonat(?:e|ion)|takeover)\b",
+                positive_claim_text,
+            ) and "session_replay_success" not in matched_kinds:
+                return "weak_session_claim_exceeds_evidence:session_replay"
+            if re.search(
+                r"\b(?:exfiltrat(?:e|ed|ion)|off-origin|attacker-controlled server)\b",
+                positive_claim_text,
+            ) and not matched_kinds.intersection(
+                {"callback_received", "session_replay_success"}
+            ):
+                return "weak_session_claim_exceeds_evidence:off_origin_exfiltration"
+        if class_name == "xss" and re.search(
+            r"\b(?:another user|other user|any user|all users|victim|"
+            r"administrator|cross-user|cross user)\b",
+            positive_claim_text,
+        ) and "cross_identity" not in matched_kinds:
+            return "xss_claim_exceeds_evidence:cross_user_execution"
         if (
             class_name == "info_disclosure"
             and re.search(r"\b(?:unauthenticated|anonymous|without auth)\b", claim_text_key)
@@ -9302,6 +9507,7 @@ def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "call_id": str(result.get("call_id") or ""),
         "tool_id": str(result.get("tool_id") or ""),
+        "argument_fingerprint": str(result.get("argument_fingerprint") or ""),
         "status": str(result.get("status") or ""),
         "summary": tool_result_summary(result, limit=450),
         "request_arguments": arguments,
@@ -12206,6 +12412,20 @@ def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
     """Close legacy false debt when the workflow's own cleanup is proven."""
 
     reconciled = 0
+    missing_after_mutation: dict[str, int] = {}
+    for raw_fact in state.evidence_facts:
+        if not isinstance(raw_fact, Mapping):
+            continue
+        if str(raw_fact.get("kind") or "").strip().lower() != "http_response":
+            continue
+        if not str(raw_fact.get("summary") or "").strip().upper().startswith("HTTP 404"):
+            continue
+        target = str(raw_fact.get("target") or "").strip().rstrip("/")
+        if target:
+            missing_after_mutation[target] = max(
+                missing_after_mutation.get(target, 0),
+                _non_negative_int(raw_fact.get("turn_index")),
+            )
     rows: list[dict[str, Any]] = []
     for raw in state.durable_mutations:
         if not isinstance(raw, Mapping):
@@ -12220,6 +12440,18 @@ def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
             and row.get("restored_to_baseline") is True
             and row.get("baseline_verified")
         )
+        later_absence_proven = bool(
+            row.get("change_verified")
+            and row.get("baseline_verified")
+            and any(
+                missing_after_mutation.get(
+                    str(endpoint or "").strip().rstrip("/"),
+                    0,
+                )
+                >= _non_negative_int(row.get("turn_index"))
+                for endpoint in row.get("endpoints") or ()
+            )
+        )
         change_not_applied = bool(
             not row.get("change_verified")
             and row.get("baseline_verified")
@@ -12230,6 +12462,11 @@ def reconcile_durable_mutation_cleanup(state: HostTargetLoopState) -> int:
             row["cleanup_basis"] = (
                 "change_readback_rollback_verified_reconciled"
             )
+            reconciled += 1
+        elif later_absence_proven:
+            row["cleanup_status"] = "verified"
+            row["cleanup_basis"] = "post_mutation_target_absence_readback"
+            row["restored_to_baseline"] = True
             reconciled += 1
         elif (
             str(row.get("cleanup_status") or "").lower() != "verified"

@@ -312,6 +312,7 @@ def _claim_ready_evidence_refs(
     plan: Mapping[str, Any],
     ref_kinds: Mapping[str, list[str]],
     atom_groups: Iterable[Mapping[str, Any]] = (),
+    ref_auth_modes: Mapping[str, Iterable[Any]] | None = None,
 ) -> list[str]:
     """Pick refs that jointly satisfy the plan without borrowing uncited facts."""
 
@@ -327,6 +328,26 @@ def _claim_ready_evidence_refs(
         return []
     required = _strings(plan.get("required_evidence_kinds"))
     one_of = _strings(plan.get("one_of_evidence_kinds"))
+    preferred_auth_modes = {
+        str(item).strip().lower()
+        for item in _strings(plan.get("preferred_auth_modes"))
+        if str(item).strip()
+    }
+
+    def auth_preferred(references: Iterable[Any]) -> bool:
+        if not preferred_auth_modes:
+            return False
+        return any(
+            set(_strings((ref_auth_modes or {}).get(str(reference))))
+            .intersection(preferred_auth_modes)
+            for reference in references
+        )
+
+    def group_auth_preferred(group: Mapping[str, Any]) -> bool:
+        return bool(
+            set(_strings(group.get("auth_modes"))).intersection(preferred_auth_modes)
+        )
+
     chosen: list[str] = []
     for required_kind in required:
         matching_groups = [
@@ -334,17 +355,21 @@ def _claim_ready_evidence_refs(
             for group in groups
             if _kind_key(group["kind"]) == _kind_key(required_kind)
         ]
+        preferred_groups = [
+            group for group in matching_groups if group_auth_preferred(group)
+        ]
+        matching_groups = preferred_groups or matching_groups
         if matching_groups:
             chosen.extend(matching_groups[0]["evidence_refs"])
             continue
+        matches = [
+            reference
+            for reference, kinds in ref_kinds.items()
+            if _kind_key(required_kind) in {_kind_key(kind) for kind in kinds}
+        ]
         match = next(
-            (
-                reference
-                for reference, kinds in ref_kinds.items()
-                if _kind_key(required_kind)
-                in {_kind_key(kind) for kind in kinds}
-            ),
-            "",
+            (reference for reference in matches if auth_preferred((reference,))),
+            matches[0] if matches else "",
         )
         if not match:
             return []
@@ -356,16 +381,21 @@ def _claim_ready_evidence_refs(
             for group in groups
             if _kind_key(group["kind"]) in wanted
         ]
+        preferred_groups = [
+            group for group in matching_groups if group_auth_preferred(group)
+        ]
+        matching_groups = preferred_groups or matching_groups
         if matching_groups:
             chosen.extend(matching_groups[0]["evidence_refs"])
             return sorted(dict.fromkeys(chosen))
+        matches = [
+            reference
+            for reference, kinds in ref_kinds.items()
+            if wanted.intersection({_kind_key(kind) for kind in kinds})
+        ]
         match = next(
-            (
-                reference
-                for reference, kinds in ref_kinds.items()
-                if wanted.intersection({_kind_key(kind) for kind in kinds})
-            ),
-            "",
+            (reference for reference in matches if auth_preferred((reference,))),
+            matches[0] if matches else "",
         )
         if not match:
             return []
@@ -635,7 +665,8 @@ def enrich_opportunity_with_proof_plan(
                 "parameter_selector": f'[name="{parameter}"]',
                 "submit_selector": (
                     "form input[type='submit'], form button[type='submit'], "
-                    "form button:has-text('Include'), form button:has-text('Submit')"
+                    "form button:has-text('Include'), form button:has-text('Submit'), "
+                    "form button"
                 ),
                 "required_action_kinds": ["fill", "click"],
                 "instruction": (
@@ -644,12 +675,31 @@ def enrich_opportunity_with_proof_plan(
                     "GET navigation containing the parameter does not exercise a POST sink."
                 ),
             }
+        if (
+            str(plan.get("claim_class") or "").strip().lower()
+            == "info_disclosure"
+            and {
+                str(item).strip().lower()
+                for item in _strings(row.get("fact_kinds"))
+            }.intersection({"setup-surface-exposure", "directory-listing"})
+        ):
+            plan["preferred_auth_modes"] = [
+                "anonymous",
+                "unauthenticated",
+                "no_auth",
+                "none",
+            ]
     for plan in plans:
         if ref_kinds or atom_groups:
             ready_refs = _claim_ready_evidence_refs(
                 plan,
                 ref_kinds,
                 atom_groups,
+                ref_auth_modes=(
+                    row.get("evidence_ref_auth_modes")
+                    if isinstance(row.get("evidence_ref_auth_modes"), Mapping)
+                    else {}
+                ),
             )
             plan["claim_ready_evidence_refs"] = ready_refs
             plan["claim_ready"] = bool(ready_refs)

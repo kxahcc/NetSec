@@ -106,9 +106,9 @@ families:
 
   weak_session:
     source: review-02 §3 (E8)
-    required_shapes: [credential_accepted]
+    required_shapes: [session_cookie_script_access, session_replay_success, session_fixation_signal]
     not_enough: [response_bound, version_association]
-    notes: The predicted identifier must be accepted by the service.
+    notes: Prove the demonstrated session weakness directly, either target-origin script access to the live cookie, replay of the identifier against a protected resource, or a fixation signal. Cookie flags alone are not enough.
 
   jwt:
     source: review-02 §3 (E8)

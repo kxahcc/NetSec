@@ -257,6 +257,39 @@ def test_authenticated_phpinfo_style_diagnostics_form_a_claim_ready_disclosure()
     assert missing == ""
 
 
+def test_post_mutation_404_restores_a_failed_transaction_cleanup() -> None:
+    artifact = "http://target.test/uploads/probe.php"
+    state = _state(
+        durable_mutations=[
+            {
+                "mutation_id": "m1",
+                "turn_index": 10,
+                "execution_status": "failed",
+                "cleanup_status": "unresolved",
+                "baseline_verified": True,
+                "change_verified": True,
+                "rollback_verified": False,
+                "endpoints": [artifact],
+            }
+        ],
+        evidence_facts=[
+            {
+                "kind": "http_response",
+                "target": artifact,
+                "summary": f"HTTP 404 from {artifact}",
+                "turn_index": 12,
+                "evidence_refs": ["ev-absent"],
+            }
+        ],
+    )
+
+    assert reconcile_durable_mutation_cleanup(state) == 1
+    assert state.durable_mutations[0]["cleanup_status"] == "verified"
+    assert state.durable_mutations[0]["cleanup_basis"] == (
+        "post_mutation_target_absence_readback"
+    )
+
+
 def test_diagnostic_surface_projects_an_editable_disclosure_candidate() -> None:
     target = "http://target.test/phpinfo.php"
     state = _state(
@@ -298,6 +331,61 @@ def test_diagnostic_surface_projects_an_editable_disclosure_candidate() -> None:
     assert opportunity["candidate_claim_drafts"][0]["claim_class"] == "info_disclosure"
 
 
+def test_disclosure_projection_keeps_anonymous_provenance_after_fact_compaction() -> None:
+    target = "http://target.test/setup.php"
+    credentialed = "ev-setup-credentialed"
+    anonymous = "ev-setup-anonymous"
+    facts = [
+        {
+            "kind": "setup-surface-exposure",
+            "target": target,
+            "summary": "Setup page exposes database setup state.",
+            "evidence_refs": [credentialed],
+            "auth_mode": "credentialed_request",
+        },
+        {
+            "kind": "setup-surface-exposure",
+            "target": target,
+            "summary": "Setup page exposes database setup state.",
+            "evidence_refs": [anonymous],
+            "auth_mode": "anonymous",
+        },
+    ]
+    state = _state(
+        obligations={},
+        evidence_refs=[credentialed, anonymous],
+        evidence_facts=facts,
+        evidence_opportunities=[],
+    )
+    _record_evidence_opportunities(
+        state,
+        [
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "Setup check and database configuration",
+                "payload": {"body": "Database setup and configuration file"},
+                "request_arguments": {"url": target, "method": "GET"},
+                "evidence_refs": [credentialed, anonymous],
+            }
+        ],
+    )
+    opportunity = state.evidence_opportunities[0]
+    assert opportunity["evidence_ref_auth_modes"] == {
+        credentialed: ["credentialed_request"],
+        anonymous: ["anonymous"],
+    }
+
+    state.evidence_facts = []
+    assert _missing_claim_lane_evidence(
+        state,
+        claim_class="info_disclosure",
+        claim_text="An unauthenticated request exposes database setup state.",
+        target=target,
+        evidence_refs=[anonymous],
+    ) == ""
+
+
 def test_unauthenticated_disclosure_claim_requires_anonymous_evidence() -> None:
     target = "http://target.test/hackable/users/"
     state = _state(
@@ -323,6 +411,66 @@ def test_unauthenticated_disclosure_claim_requires_anonymous_evidence() -> None:
 
     state.evidence_facts[0]["auth_mode"] = "anonymous"
     assert _missing_claim_lane_evidence(state, **kwargs) == ""
+
+
+def test_weak_session_claim_cannot_expand_script_access_to_replay_or_exfiltration() -> None:
+    target = "http://target.test/"
+    state = _state(
+        evidence_facts=[
+            {
+                "kind": "session_cookie_script_access",
+                "target": target,
+                "evidence_refs": ["ev-cookie"],
+            }
+        ],
+    )
+    broad = {
+        "claim_class": "weak_session",
+        "claim_text": "The script accesses the cookie and can exfiltrate a replayable session.",
+        "target": target,
+        "evidence_refs": ["ev-cookie"],
+    }
+
+    assert _missing_claim_lane_evidence(state, **broad) == (
+        "weak_session_claim_exceeds_evidence:off_origin_exfiltration"
+    )
+
+    narrow = {
+        **broad,
+        "claim_text": "Target-origin JavaScript can read the live session cookie value.",
+    }
+    assert _missing_claim_lane_evidence(state, **narrow) == ""
+
+
+def test_stored_xss_claim_cannot_assert_cross_user_execution_without_cross_identity() -> None:
+    target = "http://target.test/guestbook"
+    state = _state(
+        evidence_facts=[
+            {
+                "kind": "browser_execution",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-stored"],
+            }
+        ],
+    )
+    broad = {
+        "claim_class": "xss",
+        "claim_text": "The stored payload executes for any user who opens the page.",
+        "target": target,
+        "evidence_refs": ["ev-stored"],
+        "contract": {"method": "POST"},
+    }
+
+    assert _missing_claim_lane_evidence(state, **broad) == (
+        "xss_claim_exceeds_evidence:cross_user_execution"
+    )
+
+    narrow = {
+        **broad,
+        "claim_text": "The stored payload executes when the same module page is loaded.",
+    }
+    assert _missing_claim_lane_evidence(state, **narrow) == ""
 
 
 def test_claim_preflight_cannot_borrow_an_uncited_evidence_kind() -> None:
