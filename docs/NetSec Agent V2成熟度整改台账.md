@@ -1625,6 +1625,9 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
   `claim_evidence_ref_unknown:<ref>` defer，并从 obligation 中剥离，禁止进入终态。
 - 验收工件：`docs/r141-run-acceptance.txt`、scorecard、oracle、contract/behavior trace。
 - 本轮不立即起第二轮；需部署修复并通过离线 replay/回归后再决定。
+- 修复已提交并部署为 build `18870675a`（Kali r142），package SHA256
+  `c01ee5fed20c1b5d1173ab14d3b932d655808cc1b50085f418104a9190530c90`；
+  远端受影响回归 `443 passed`。控制面 worker running，active run/lane 为 0。
 - Ruff、compileall、`git diff --check`：通过。
 - `tests/guard/lab_shape_scan.py`：`FAIL=0`，WARN 仅为既有注释/profile 文本。
 
