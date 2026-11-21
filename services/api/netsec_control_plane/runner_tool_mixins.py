@@ -114,6 +114,30 @@ def _normalize_intruder_payloads(value: Any) -> list[str]:
     return [str(value)] if str(value).strip() else []
 
 
+def _intruder_throttle_or_lockout(results: list[dict[str, Any]]) -> bool:
+    """Recognize rate limiting from status codes or common lockout responses."""
+
+    lockout_patterns = re.compile(
+        r"too many (?:requests|attempts)|rate.?limit|temporarily (?:locked|blocked)|"
+        r"account (?:is )?locked|try again later|retry-after|"
+        r"\u8bf7\u7a0d\u540e\u518d\u8bd5|\u8d26\u6237\u5df2(?:\u88ab)?\u9501\u5b9a|"
+        r"\u64cd\u4f5c\u8fc7\u4e8e\u9891\u7e41",
+        re.IGNORECASE,
+    )
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        if safe_int(item.get("response_status"), default=0) in {423, 429}:
+            return True
+        response_text = " ".join(
+            str(item.get(key) or "")
+            for key in ("response_preview", "body", "text", "message")
+        )
+        if lockout_patterns.search(response_text):
+            return True
+    return False
+
+
 def _extract_html_form_token(body: Any) -> tuple[str, str]:
     """Return a hidden anti-CSRF form field and value from HTML bytes."""
 
@@ -3025,6 +3049,7 @@ class _WebTrafficToolMixin:
                     )
                 ),
             )
+            throttle_or_lockout = _intruder_throttle_or_lockout(results)
             stdout = {
                 "run_id": response.get("run_id") or "",
                 "insertion_point": insertion_point,
@@ -3041,11 +3066,8 @@ class _WebTrafficToolMixin:
                     "discriminating_match": discriminating_match,
                     "all_payloads_matched": all_payloads_matched,
                 },
-                "throttle_observed": any(
-                    int(item.get("response_status") or 0) in {423, 429}
-                    for item in results
-                    if isinstance(item, dict)
-                ),
+                "throttle_observed": throttle_or_lockout,
+                "lockout_observed": throttle_or_lockout,
                 "matched_count": len(matched),
                 "matched_preview": [
                     {

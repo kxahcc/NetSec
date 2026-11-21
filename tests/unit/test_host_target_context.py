@@ -1191,6 +1191,86 @@ def test_capability_shortlist_prioritizes_the_live_proof_lane() -> None:
     assert "webshell_probe" in {row["tool_id"] for row in capabilities}
 
 
+def test_proof_frontier_exposes_concrete_browser_and_bruteforce_actions() -> None:
+    state = _state(obligations={}, evidence_facts=[])
+    rows = _proof_frontier_rows(
+        state,
+        (
+            {
+                "class": "xss",
+                "effect_kind": "client_execution",
+                "units": [
+                    {
+                        "endpoint": "http://target.test/comments",
+                        "method": "POST",
+                        "location": "body_form",
+                        "name": "comment",
+                    }
+                ],
+            },
+            {
+                "class": "brute_force",
+                "effect_kind": "authentication",
+                "units": [
+                    {
+                        "endpoint": "http://target.test/session",
+                        "method": "POST",
+                        "location": "body_form",
+                        "name": "login_id",
+                        "declared_type": "text",
+                    },
+                    {
+                        "endpoint": "http://target.test/session",
+                        "method": "POST",
+                        "location": "body_form",
+                        "name": "proof_secret",
+                        "declared_type": "password",
+                    },
+                ],
+            },
+            {
+                "class": "xss",
+                "effect_kind": "client_execution",
+                "units": [
+                    {
+                        "endpoint": "http://target.test/render",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "view",
+                    }
+                ],
+            },
+        ),
+        limit=4,
+    )
+    by_endpoint = {row["endpoint"]: row for row in rows}
+
+    browser_args = by_endpoint["/comments"]["tool_contract"][
+        "tool_arguments_template"
+    ]
+    assert browser_args["script"]["actions"][0]["kind"] == "fill"
+    assert browser_args["script"]["actions"][1]["kind"] == "click"
+    assert browser_args["script"]["actions"][2]["kind"] == "expect"
+
+    dom_args = by_endpoint["/render"]["tool_contract"][
+        "tool_arguments_template"
+    ]
+    assert dom_args["url"] == (
+        "http://target.test/render?view=<unique DOM execution marker>"
+    )
+    assert dom_args["script"]["actions"] == [
+        {
+            "kind": "expect",
+            "script": "document.title.includes('<same unique marker>')",
+        }
+    ]
+
+    brute_contract = by_endpoint["/session"]["tool_contract"]
+    assert brute_contract["tool_id"] == "http_intruder"
+    assert brute_contract["tool_arguments_template"]["insertion_point"] == "form:proof_secret"
+    assert brute_contract["required_trial_count"] >= 5
+
+
 def test_new_proof_frontier_exposes_specialist_discovery_hints() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(

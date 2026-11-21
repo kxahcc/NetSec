@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import base64
+import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -89,6 +92,61 @@ def test_concise_expect_and_direct_action_forms_are_normalized() -> None:
             {"kind": "expect", "script": "document.title === 'MARKER'"}
         ]
     }
+
+
+def test_json_string_browser_actions_execute_fill_and_click_end_to_end() -> None:
+    marker = "BROWSER_ACTION_MARKER_7C"
+    html = """<!doctype html>
+<html><body>
+<form>
+  <input name="comment">
+  <button id="submit-comment" type="button"
+    onclick="document.title=document.querySelector('[name=comment]').value">Submit</button>
+</form>
+</body></html>"""
+    url = "data:text/html;base64," + base64.b64encode(html.encode()).decode()
+    actions = {
+        "actions": [
+            {"kind": "fill", "selector": "[name='comment']", "value": marker},
+            {"kind": "click", "selector": "#submit-comment"},
+            {
+                "kind": "expect",
+                "script": f"document.title.includes('{marker}')",
+            },
+        ]
+    }
+    helper = (
+        Path(__file__).resolve().parents[2]
+        / "services"
+        / "web-intel-agent"
+        / "netsec_web_intel_agent"
+        / "browser_verify.py"
+    )
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(helper),
+            "--url",
+            url,
+            "--script",
+            json.dumps(json.dumps(actions)),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    result = json.loads(completed.stdout)
+    assert result["ok"] is True, result.get("error")
+    assert result["execution_observed"] is True
+    assert result["title"] == marker
+    assert any(
+        row.get("kind") == "expect" and row.get("satisfied") is True
+        for row in result["evaluations"]
+    )
 
 
 def test_cookie_jar_roundtrip_keeps_full_cookies(tmp_path: Path) -> None:

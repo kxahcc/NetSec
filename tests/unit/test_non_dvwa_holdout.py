@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +15,7 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 from netsec_agent_framework.host_target_loop import (  # noqa: E402
     HostTargetLoopRunner,
     HostTargetLoopState,
+    validate_agent_decision_turn,
 )
 
 
@@ -215,3 +217,183 @@ def test_non_dvwa_holdout_lets_the_model_open_and_prove_an_unknown_class() -> No
         and resource.external_id == "tenant-feed-cache"
         for resource in result.state.target_graph.resources
     )
+
+
+def test_late_run_target_can_move_from_get_observation_to_post_browser_proof() -> None:
+    target = "http://holdout.test/csp/report"
+    state = HostTargetLoopState(
+        engagement_id="eng-holdout-csp",
+        host_run_id="host-holdout-csp",
+        target="http://holdout.test/",
+        objective_scope={"objective": "Authorized synthetic holdout acceptance"},
+        risk_mode="open_mode",
+        turn_index=96,
+        discovered_endpoints=[{"endpoint": target, "method": "GET"}],
+        visited_endpoints=[target],
+        visited_endpoint_methods={target: ["GET"]},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "POST",
+                "location": "body_form",
+                "name": "include",
+                "declared_type": "text",
+            }
+        ],
+        recent_results=[
+            {
+                "call_id": "csp-get-observation",
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "turn_index": 95,
+                "summary": (
+                    "HTTP/1.1 200 OK\n"
+                    '<form method="post"><input name="include"></form>'
+                ),
+                "request_arguments": {"url": target, "method": "GET"},
+                "evidence_refs": ["ev-csp-get-observation"],
+            }
+        ],
+        budget={"max_turns": 96},
+    )
+    actions = json.dumps(
+        {
+            "actions": [
+                {
+                    "kind": "fill",
+                    "selector": "[name='include']",
+                    "value": "/assets/helper.json?callback=CSP_MARKER_9Q",
+                },
+                {"kind": "click", "selector": "#report-preview"},
+                {
+                    "kind": "expect",
+                    "script": "document.title.includes('CSP_MARKER_9Q')",
+                },
+            ]
+        }
+    )
+    decision = {
+        "decision": "execute_tools",
+        "hypothesis_updates": [
+            {
+                "id": "hyp-csp-post",
+                "claim": (
+                    "The POST include field is rendered into a same-origin script "
+                    "context and executes a callback-controlled JSONP response."
+                ),
+                "claim_class": "xss",
+                "effect_kind": "client_execution",
+                "target": target,
+                "method": "POST",
+                "parameter": "include",
+                "evidence_criteria": [
+                    "a POST form submission executes the marker-bearing callback in Chromium"
+                ],
+                "falsification_criteria": [
+                    "the POST submission blocks the script or produces no payload execution"
+                ],
+                "status": "hypothesis",
+            }
+        ],
+        "tool_calls": [
+            {
+                "call_id": "csp-post-browser",
+                "tool_id": "browser_verify",
+                "arguments": {"url": target, "script": actions},
+            }
+        ],
+    }
+    validated, condition = validate_agent_decision_turn(state, decision)
+
+    assert condition == "execute_tools"
+    assert validated.pending_tool_calls[0]["arguments"]["script"] == actions
+    obligation_id = "obligation:hypothesis:hyp-csp-post"
+    assert obligation_id in validated.obligations
+
+    def execute_tools(calls: list[dict], _state: HostTargetLoopState) -> tuple[dict, ...]:
+        return tuple(
+            {
+                "call_id": str(call.get("call_id") or ""),
+                "tool_id": "browser_verify",
+                "status": "success",
+                "summary": "Chromium executed the POST-submitted marker.",
+                "request_arguments": {
+                    **(call.get("arguments") or {}),
+                    "method": "POST",
+                },
+                "payload": {"execution_observed": True},
+                "execution_observed": True,
+                "evidence_refs": ["ev-csp-post-execution"],
+                "typed_evidence_facts": [
+                    {
+                        "kind": "browser_execution",
+                        "target": target,
+                        "method": "POST",
+                        "summary": "Chromium executed the POST-submitted marker.",
+                        "evidence_refs": ["ev-csp-post-execution"],
+                    }
+                ],
+                "evidence_records": [
+                    {
+                        "evidence_id": "ev-csp-post-execution",
+                        "target_binding": {"url": target, "method": "POST"},
+                        "summary": "The POST form submitted and the unique marker executed.",
+                        "key_facts": ["POST client execution observed"],
+                    }
+                ],
+            }
+            for call in calls
+        )
+
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=execute_tools,
+        verify_claims=lambda claims, _state: tuple(
+            {
+                "obligation_id": claim.get("obligation_id") or "",
+                "status": "accepted",
+                "evidence_refs": ["ev-csp-post-execution"],
+                "reason": "The POST browser action produced target-bound execution evidence.",
+            }
+            for claim in claims
+        ),
+        max_turns=104,
+    )
+    after_tools_data = runner._tool_actions_node(validated)
+    after_tools = HostTargetLoopState.model_validate(after_tools_data)
+
+    assert any(
+        row.get("kind") == "browser_execution"
+        and row.get("method") == "POST"
+        and "ev-csp-post-execution" in (row.get("evidence_refs") or ())
+        for row in after_tools.evidence_facts
+    )
+
+    claim_turn, condition = validate_agent_decision_turn(
+        after_tools,
+        {
+            "decision": "submit_claims",
+            "claim_submissions": [
+                {
+                    "obligation_id": obligation_id,
+                    "evidence_refs": ["ev-csp-post-execution"],
+                    "report_fields": {
+                        "title": "POST client-side execution",
+                        "description": "The POST include value executed in the browser.",
+                        "risk_level": "high",
+                        "impact": "An authorized proof marker executed in the target origin.",
+                        "poc": "Submit the include form and observe CSP_MARKER_9Q execution.",
+                        "remediation": "Allowlist script origins and sanitize the include value.",
+                    },
+                }
+            ],
+        },
+    )
+    assert condition == "submit_claims"
+
+    judged_data = runner._verify_claims_node(claim_turn)
+    judged = HostTargetLoopState.model_validate(judged_data)
+    assert judged.obligations[obligation_id]["status"] == "accepted"
+    assert judged.obligations[obligation_id]["evidence_refs"] == [
+        "ev-csp-post-execution"
+    ]

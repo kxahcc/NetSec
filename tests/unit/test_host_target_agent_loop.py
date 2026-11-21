@@ -1005,6 +1005,56 @@ def test_differential_preflight_requires_both_atomic_evidence_refs() -> None:
     assert full_pair == ""
 
 
+def test_brute_force_requires_a_discrete_absence_or_validity_oracle() -> None:
+    target = "http://target.test/login"
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": "credential_accepted",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-login"],
+            },
+            {
+                "kind": "bounded_repetition_observation",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-intruder"],
+            },
+            {
+                "kind": "http_differential",
+                "target": target,
+                "method": "POST",
+                "evidence_refs": ["ev-intruder"],
+            },
+        ],
+    )
+    kwargs = {
+        "claim_class": "brute_force",
+        "target": target,
+        "evidence_refs": ["ev-login", "ev-intruder"],
+        "contract": proof_lane_contract("brute_force"),
+    }
+
+    missing = _missing_claim_lane_evidence(state, **kwargs)
+
+    assert "missing_one_of=credential_validity_oracle,rate_limit_absence" in missing
+    assert "http_differential" not in proof_lane_contract("brute_force")[
+        "one_of_evidence_kinds"
+    ]
+
+    state.evidence_facts.append(
+        {
+            "kind": "rate_limit_absence",
+            "target": target,
+            "method": "POST",
+            "evidence_refs": ["ev-intruder"],
+        }
+    )
+    assert _missing_claim_lane_evidence(state, **kwargs) == ""
+
+
 def test_explicit_refresh_allows_an_intentional_identical_observation() -> None:
     state = _state(obligations={})
     turn = {
@@ -1887,6 +1937,8 @@ def test_coverage_lane_checkpoint_surfaces_observed_but_unopened_mechanisms() ->
     )
     assert checkpoint_mechanism["endpoint"]
     assert "proof_lane" not in checkpoint_mechanism
+    assert checkpoint_mechanism["capability_route"]["tools"]
+    assert checkpoint_mechanism["capability_route"]["one_of_evidence"]
     before = len(state.transcript)
     state.turn_index = 12
     _append_coverage_lane_checkpoint(state)
@@ -1913,7 +1965,7 @@ def test_oversized_checkpoint_history_keeps_guidance_and_counts_only() -> None:
     content = json.loads(message["content"])
 
     assert message["role"] == "user"
-    assert len(message["content"]) <= 6_000
+    assert len(message["content"]) <= 3_000
     assert content["kind"] == "coverage_closure_checkpoint"
     assert content["instruction"] == payload["instruction"]
     assert content["_history_compacted"] is True
@@ -2392,6 +2444,48 @@ def test_exploration_frontier_switches_after_three_turns_on_one_surface() -> Non
         },
     )
     assert switched.budget["exploration_switch_completed_count"] == 1
+
+
+def test_exploration_frontier_marks_unproven_client_and_credential_lanes() -> None:
+    xss_unit = {
+        "endpoint": "http://target.test/comments",
+        "method": "POST",
+        "location": "body_form",
+        "name": "comment",
+    }
+    brute_unit = {
+        "endpoint": "http://target.test/session",
+        "method": "POST",
+        "location": "body_form",
+        "name": "password",
+        "declared_type": "password",
+    }
+    user_unit = {**brute_unit, "name": "username", "declared_type": "text"}
+    state = _state(
+        obligations={},
+        turn_index=96,
+        input_points=[xss_unit, user_unit, brute_unit],
+        budget={"max_turns": 96},
+    )
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda _calls, _state: (),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=96,
+        max_settlement_turns=4,
+    )
+
+    frontier = exploration_frontier(state)
+    classes = {
+        row["mechanism_class"]
+        for row in frontier["high_value_proof_surfaces"]
+    }
+
+    assert {"xss", "brute_force"} <= classes
+    runner._enter_settlement_after_proof_budget(state)
+    assert state.budget["proof_tail_reason"] == (
+        "high_value_proof_lane_before_settlement"
+    )
 
 
 def test_resource_read_continues_the_previous_surface_focus() -> None:
@@ -3689,6 +3783,40 @@ def test_login_facts_require_an_established_session() -> None:
     }.issuperset(
         {"authentication_success", "credential_accepted", "authenticated_session"}
     )
+
+
+def test_documented_default_login_becomes_a_triage_opportunity_not_a_finding() -> None:
+    state = _state(obligations={})
+    result = {
+        "tool_id": "web_login_form",
+        "status": "success",
+        "summary": "Form login established",
+        "request_arguments": {
+            "target": "http://portal.test/login",
+            "username": "operator",
+            "reason": "Verify the documented default credentials from the product guide.",
+        },
+        "payload": {
+            "outcome": "established",
+            "session_id": "browser-session-default",
+        },
+        "evidence_refs": ["ev-default-login"],
+    }
+
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if "default_credentials" in row["suggested_claim_classes"]
+    )
+    assert opportunity["target"] == "http://portal.test/login"
+    assert opportunity["method"] == "POST"
+    assert opportunity["parameter"] == "username"
+    assert opportunity["claim_ready"] is True
+    assert state.hypotheses == []
+    assert state.obligations == {}
 
 
 def test_successful_login_persists_reviewed_form_units_after_recent_results_expire() -> None:
@@ -7402,6 +7530,162 @@ def test_same_read_is_allowed_after_a_successful_state_change() -> None:
 
     assert condition == "execute_tools"
     assert updated.pending_tool_calls[0]["call_id"] == "post-login-read"
+
+
+@pytest.mark.parametrize(
+    "state_change",
+    [
+        {
+            "tool_id": "curl_http_probe",
+            "status": "success",
+            "turn_index": 6,
+            "request_arguments": {
+                "url": "http://target.test/item",
+                "method": "POST",
+                "body": "comment=marker",
+            },
+            "summary": "HTTP/1.1 200 OK",
+        },
+        {
+            "tool_id": "browser_verify",
+            "status": "success",
+            "turn_index": 6,
+            "request_arguments": {
+                "url": "http://target.test/item",
+                "script": {
+                    "actions": [
+                        {"kind": "fill", "selector": "[name=comment]", "value": "marker"},
+                        {"kind": "click", "selector": "#preview"},
+                    ]
+                },
+            },
+            "summary": "browser action completed",
+        },
+    ],
+)
+def test_same_read_is_allowed_after_any_successful_target_mutation(
+    state_change: dict[str, Any],
+) -> None:
+    prior_read = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "turn_index": 5,
+        "request_arguments": {
+            "url": "http://target.test/item",
+            "method": "GET",
+        },
+        "summary": "HTTP/1.1 200 OK",
+    }
+    state = _state(obligations={}, recent_results=[prior_read, state_change])
+    turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "call_id": "post-mutation-read",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/item",
+                    "method": "GET",
+                },
+            }
+        ],
+    }
+
+    updated, condition = validate_agent_decision_turn(state, turn)
+
+    assert condition == "execute_tools"
+    assert updated.pending_tool_calls[0]["call_id"] == "post-mutation-read"
+
+
+def test_same_successful_read_is_blocked_even_after_unrelated_actions() -> None:
+    prior_read = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "turn_index": 5,
+        "request_arguments": {
+            "url": "http://target.test/item",
+            "method": "GET",
+        },
+        "summary": "HTTP/1.1 200 OK",
+    }
+    unrelated = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "turn_index": 6,
+        "request_arguments": {
+            "url": "http://target.test/other",
+            "method": "GET",
+        },
+        "summary": "HTTP/1.1 200 OK",
+    }
+    state = _state(obligations={}, recent_results=[prior_read, unrelated])
+    turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "call_id": "stale-repeat",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/item",
+                    "method": "GET",
+                },
+            }
+        ],
+    }
+
+    blocked, condition = validate_agent_decision_turn(state, turn)
+
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    assert any(
+        row.get("instruction") == "previously_successful_action_requires_refresh"
+        for row in blocked.memory
+    )
+
+
+def test_stale_successful_read_is_recognized_after_recent_result_eviction() -> None:
+    arguments = {
+        "url": "http://target.test/item",
+        "method": "GET",
+    }
+    receipt_key = host_tool_reuse_key("curl_http_probe", arguments)
+    state = _state(
+        obligations={},
+        recent_results=[],
+        budget={
+            "read_receipts": {
+                "schema_version": "netsec.host_read_receipts/1",
+                "epoch": 0,
+                "items": {
+                    receipt_key: {
+                        "tool_id": "curl_http_probe",
+                        "status": "success",
+                        "turn_index": 5,
+                        "request_arguments": arguments,
+                    }
+                },
+            }
+        },
+    )
+    turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "call_id": "stale-after-eviction",
+                "tool_id": "curl_http_probe",
+                "arguments": arguments,
+            }
+        ],
+    }
+
+    blocked, condition = validate_agent_decision_turn(state, turn)
+
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    assert any(
+        row.get("instruction") == "previously_successful_action_requires_refresh"
+        for row in blocked.memory
+    )
 
 
 def test_successful_truncated_state_change_result_still_breaks_identical_repeat() -> None:
@@ -14342,6 +14626,55 @@ def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
         "partial_after_model_finish"
     )
     assert result.state.budget["completion_mode"] == "truthful_partial_finish"
+
+
+def test_settlement_requires_one_model_source_attribution_before_finish() -> None:
+    state = _state(
+        obligations={},
+        source_tools_used=["knowledge"],
+        budget={
+            "max_turns": 2,
+            "settlement_mode": True,
+            "proof_budget_handoff_done": True,
+            "proof_budget_handoff_turn": 2,
+            "max_settlement_turns": 4,
+        },
+        turn_index=2,
+    )
+    finish = {"decision": "finish", "reason": "Evidence work is complete."}
+
+    rejected, condition = validate_agent_decision_turn(state, finish)
+
+    assert condition == ""
+    assert rejected.budget[
+        "settlement_finish_source_attribution_rejections"
+    ] == 1
+    assert any(
+        row.get("kind") == "settlement_finish_rejected_for_source_attribution"
+        for row in rejected.memory
+    )
+
+    accepted, condition = validate_agent_decision_turn(
+        rejected,
+        {
+            **finish,
+            "source_usage": [
+                {
+                    "claim_id": "session",
+                    "scope": "session",
+                    "sources": [],
+                    "no_source_reason": (
+                        "The retrieved knowledge was evaluated but did not materially "
+                        "change the evidence-backed claim set."
+                    ),
+                }
+            ],
+        },
+    )
+
+    assert condition == FINISH
+    assert accepted.terminal_status == ""
+    assert accepted.budget.get("settlement_model_partial_finish") is None
 
 
 def test_settlement_permits_governed_artifact_reads_but_not_new_target_probes() -> None:

@@ -1852,3 +1852,49 @@ late-run 可执行性；brute bounded repetition；input/mechanism debt 收敛�
 
 完整结果与 artifacts 见 `docs/r145-after-action.md`、`docs/r145-acceptance-scorecard.md`、
 `docs/r145-dvwa-oracle.json`、`docs/r145-contract-replay.json` 及两份 oracle regression。
+
+## R145 后第二轮离线收口（2026-11-22，未起新 run）
+
+本轮不是继续针对 R145 的 URL 打补丁，而是把“为什么修复会看似完成、实际仍漏”的通用机制补齐：
+
+1. **浏览器动作从入口到真实执行都已验证**：Host 的 JSON-string action sequence 归一化保留；
+   `browser_verify` helper 自身也接受双层 JSON 编码，避免任一边界再次把整段 JSON 当成一个
+   `expect` JavaScript 表达式。新增真实 Chromium E2E，实际完成 `fill → click → expect`，并
+   断言 marker 已在页面执行，不停留在参数形状测试。
+2. **陈旧成功动作不再依赖 bounded recent-result tail**：`recent_results` 只有 64 条，R145 中
+   turn 67 的成功读取到 turn 101 早已被淘汰，原“非连续重复”修复仍会漏。现在 breaker 同时检查
+   run 级的 `read_receipts` 指纹；命中后要求 `intentional_refresh`。登录、事务、HTTP 非只读方法
+   和浏览器 click 之后仍允许重读，不再用固定两个工具名判断“目标是否可能已变化”。
+3. **brute-force 证明合同收紧到真实能力**：通用 `http_differential` 不再单独替代
+   brute-force 终态；必须有 `rate_limit_absence` 或 `credential_validity_oracle`，并同时有
+   `credential_accepted + bounded_repetition_observation`。`http_intruder` 现在从 423/429 及
+   常见 lockout 文本识别 throttle，一旦观察到限速/lockout 就不得生成“无速率限制” oracle。
+4. **CSP 与 GET/DOM 证明路线可执行**：POST XSS proof frontier 提供原生 fill/click/expect 模板；
+   GET/DOM 路线提供带唯一 marker 的 query/fragment URL 与 payload-bound expect。晚期若仍存在
+   XSS、brute-force 或 auth 高价值证明债，允许一次有界的 6 回合 proof tail，避免过早冻结工具。
+5. **默认凭据证据不会静默丢失**：当模型在成功的 `web_login_form` 中明确声明该凭据来自
+   documented/configured/known/factory default 时，平台只生成 `default_credentials` triage
+   opportunity，保留方法/字段/evidence refs；不自动创建 hypothesis、obligation 或 finding，
+   Judge 仍是最终权威。
+6. **能力来源归因只做一次有界纠正**：使用了 Skill/Knowledge/MCP 但 settlement finish 没有
+   session-scope disposition 时，拒绝一次 finish 并给出精确字段要求；下一次仍无归因则如实记为
+   partial scoring gap，不把一次来源查询升级成整轮无限 repair。
+7. **上下文成本按内容投影降低，不牺牲缓存 runway**：只缩短历史 tool arguments、历史 guidance
+   和 typed-fact preview；900K/1M transcript watermark 与 stable prefix 机制未下调。
+
+对应 fail-first 回归包括：JSON-string 浏览器序列真实执行、read receipt 淘汰窗后 stale-repeat、
+非 GET/click 后合法重读、brute throttle/lockout、brute 合同缺 one-of、GET DOM 和 POST CSP
+可执行 proof route、默认凭据 opportunity、来源归因一次性 gate，以及非 DVWA unknown-class /
+late-run POST client-execution 场景。
+
+本轮本地门结果：
+
+- 全量 unit：`4498 passed, 4 skipped`。
+- guard：`170 passed`。
+- R145 strict/golden replay：22 passed，历史 16 findings / 17 debt 保持为失败基线，不改写为成功。
+- R124/R141 capability floor 与 acceptance oracle 回归：19 passed。
+- Host/context/replay/proof/tool/浏览器聚合：625 passed。
+- Ruff、compileall、`git diff --check`、Web typecheck/build/i18n/bundle gates 通过。
+
+当前结论：**本地代码门 GO；exact package 与 Kali 部署验证尚未完成，因此整个系统暂不为 release
+GO，也不应启动新 live run。** 两个用户已删除的 Skill 文件保持删除，不恢复、不重新加入包。

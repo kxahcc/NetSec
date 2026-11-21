@@ -296,7 +296,7 @@ _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
 _MAX_PROOF_TAIL_SEGMENTS = 1
-_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 480
+_MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 320
 _HOST_TRANSCRIPT_COMPACT_TO_RATIO = 0.25
 _PROOF_CLAIM_CHECKPOINT_INTERVAL = 8
 _COVERAGE_LANE_CHECKPOINT_INTERVAL = 6
@@ -409,9 +409,9 @@ _MODEL_SUMMARY_TOOL_LIMITS = {
 # preview for the next decision while exact bytes remain addressable through
 # evidence/artifact refs.  A 4K batch budget over 117 calls in r53 accumulated
 # more than 200K characters of duplicated tool output.
-_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 1_600
+_TOOL_BATCH_OUTPUT_CHAR_BUDGET = 1_200
 _MIN_TOOL_OUTPUT_CHARS = 200
-_TRANSCRIPT_GUIDANCE_MAX_CHARS = 6_000
+_TRANSCRIPT_GUIDANCE_MAX_CHARS = 3_000
 _SOURCE_KINDS = frozenset(
     {"skill", "knowledge", "online_search", "external_mcp", "experience"}
 )
@@ -2629,8 +2629,12 @@ class HostTargetLoopRunner:
             or open_obligation_ids(state)
             or unvisited_surface_endpoints(state, limit=1)
         )
+        frontier = exploration_frontier(state)
         mandatory_closure_surfaces = list(
-            exploration_frontier(state).get("mandatory_closure_surfaces") or ()
+            frontier.get("mandatory_closure_surfaces") or ()
+        )
+        high_value_proof_surfaces = list(
+            frontier.get("high_value_proof_surfaces") or ()
         )
         if (
             not safety_handoff
@@ -2669,6 +2673,43 @@ class HostTargetLoopRunner:
                         "mandatory state-changing mechanisms require proof or a "
                         "target-bound terminal disposition"
                     ),
+                    "turn_index": state.turn_index,
+                }
+            )
+            return
+        if (
+            not safety_handoff
+            and not in_granted_tail
+            and proof_tail_segments < _MAX_PROOF_TAIL_SEGMENTS
+            and proof_limit > 0
+            and _non_negative_int(state.turn_index) >= proof_limit
+            and current_blocking_debt_count
+            and high_value_proof_surfaces
+        ):
+            state.budget["proof_tail_used"] = True
+            state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
+            state.budget["proof_tail_segments"] = _MAX_PROOF_TAIL_SEGMENTS
+            state.budget["proof_tail_granted_turn"] = state.turn_index
+            state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
+            state.budget["proof_tail_baseline_debt_count"] = current_debt_count
+            state.budget["proof_tail_baseline_blocking_debt_count"] = (
+                current_blocking_debt_count
+            )
+            state.budget["proof_tail_baseline_accepted_count"] = current_accepted_count
+            state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
+            state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
+            state.budget["proof_tail_reason"] = (
+                "high_value_proof_lane_before_settlement"
+            )
+            state.memory.append(
+                {
+                    "kind": "proof_tail_granted",
+                    "turns": _PROOF_TAIL_TURNS,
+                    "reason": (
+                        "client-execution or bounded-credential surfaces require "
+                        "their registered proof lane before settlement"
+                    ),
+                    "surfaces": high_value_proof_surfaces[:6],
                     "turn_index": state.turn_index,
                 }
             )
@@ -3084,6 +3125,54 @@ def host_tool_reuse_key(tool_id: str, arguments: Any) -> str:
         default=str,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _successful_result_may_change_target_state(result: Mapping[str, Any]) -> bool:
+    """Whether a successful prior action makes a later reread meaningful.
+
+    The stale-read breaker must not equate "same URL was read before" with
+    "the page cannot have changed".  State writes can arrive through a login,
+    governed transaction, generic HTTP mutation or a browser click.  This
+    predicate is intentionally about the action that ran, not about assuming a
+    particular target or proof lane.
+    """
+
+    if str(result.get("status") or "").strip().lower() not in {
+        "success",
+        "completed",
+        "ok",
+    }:
+        return False
+    tool_id = str(result.get("tool_id") or "").strip().lower()
+    if tool_id in {"web_login_form", "http_state_change_workflow"}:
+        return True
+    arguments = result.get("request_arguments") or result.get("arguments")
+    arguments = arguments if isinstance(arguments, Mapping) else {}
+    method = str(arguments.get("method") or "").strip().upper()
+    if method and method not in {"GET", "HEAD", "OPTIONS"}:
+        return True
+    if tool_id == "browser_verify":
+        script = arguments.get("script")
+        text = (
+            json.dumps(script, ensure_ascii=False, default=str)
+            if isinstance(script, (Mapping, list, tuple))
+            else str(script or "")
+        ).casefold()
+        if '"kind": "click"' in text or '"action": "click"' in text:
+            return True
+    for fact in result.get("typed_evidence_facts") or ():
+        if not isinstance(fact, Mapping):
+            continue
+        if str(fact.get("kind") or "").strip().lower() in {
+            "authenticated_session",
+            "credential_accepted",
+            "csrf_state_change",
+            "state_change_readback",
+            "upload_acceptance",
+            "upload_readback",
+        }:
+            return True
+    return False
 
 
 def _bounded_resource_read_batch(
@@ -6123,6 +6212,12 @@ _EVIDENCE_OPPORTUNITY_HINTS = {
     "content_readback": "info_disclosure",
 }
 
+_DEFAULT_CREDENTIAL_REASON = re.compile(
+    r"\b(?:documented|known|configured|initial|factory|vendor)\s+default\s+"
+    r"(?:credentials?|login|account)s?\b|\bdefault\s+(?:credentials?|login|account)s?\b",
+    re.IGNORECASE,
+)
+
 #: Evidence opportunities are observations, not vulnerability guesses. The
 #: ordering below only prevents a bounded prompt window from being monopolised
 #: by old informational responses. Unknown differentials remain prominent so a
@@ -6299,6 +6394,22 @@ def _record_evidence_opportunities(
                 {},
             )
             jobs.append(("file_upload", "upload_readback", fact))
+        if (
+            str(result.get("tool_id") or "") == "web_login_form"
+            and "credential_accepted" in fact_kinds
+            and _DEFAULT_CREDENTIAL_REASON.search(
+                str(arguments.get("reason") or "")
+            )
+        ):
+            fact = next(
+                (
+                    row
+                    for row in reversed(facts)
+                    if str(row.get("kind") or "") == "credential_accepted"
+                ),
+                {},
+            )
+            jobs.append(("default_credentials", "credential_accepted", fact))
 
         sensitive_surfaces = _sensitive_surface_observations(
             arguments,
@@ -6364,6 +6475,11 @@ def _record_evidence_opportunities(
                             f"{parsed_target.scheme.casefold()}://"
                             f"{parsed_target.netloc.casefold()}"
                         )
+            if fact_kind == "credential_accepted" and class_name == "default_credentials":
+                method = "POST"
+                parameter = str(
+                    arguments.get("username_field") or "username"
+                ).strip()
             confidence_basis = str(fact.get("summary") or fact_kind)
             candidate_id = hashlib.sha256(
                 "|".join((fact_kind, target, method, parameter)).encode("utf-8")
@@ -8621,7 +8737,7 @@ def _typed_evidence_fact_preview(
     state: HostTargetLoopState,
     result: Mapping[str, Any],
     *,
-    limit: int = 4,
+    limit: int = 3,
 ) -> list[dict[str, Any]]:
     """Return the current result's durable typed facts in model-facing form."""
 
@@ -8639,7 +8755,7 @@ def _typed_evidence_fact_preview(
         target = str(fact.get("target") or "")
         summary = _bounded_text(
             redact_secrets(fact.get("summary") or ""),
-            limit=260,
+            limit=180,
         )
         identity = (kind, target, summary)
         if identity in seen:
@@ -8680,7 +8796,7 @@ def _tool_transcript_message(
         # both ``summary`` and ``output``.  r61 grew to 539K transcript chars
         # and compacted at 180K.  Keep the status/header digest small once the
         # body-bearing output is present; full bytes remain artifact-addressable.
-        summary_limit = min(summary_limit, 600)
+        summary_limit = min(summary_limit, 450)
     summary_source: Mapping[str, Any] = result
     if model_output:
         # Do not let the generic summary fall back to the same payload that is
@@ -8697,8 +8813,10 @@ def _tool_transcript_message(
         summary = summary.split(model_output, 1)[0].rstrip()
     typed_fact_preview = bounded_typed_evidence_facts(
         result.get("typed_evidence_facts") or (),
-        limit=4,
+        limit=3,
     )
+    if typed_fact_preview:
+        summary_limit = min(summary_limit, 320)
     content = json.dumps(
         redact_secrets({
             "kind": "tool_result",
@@ -11223,6 +11341,28 @@ def _typed_work_ledger_signature(state: HostTargetLoopState) -> str:
     )
 
 
+def _has_model_session_source_attribution(state: HostTargetLoopState) -> bool:
+    """Whether used capability sources have one explicit session disposition."""
+
+    used = {
+        str(kind).strip().lower()
+        for kind in state.source_tools_used
+        if str(kind).strip()
+    }.intersection({"skill", "knowledge", "external_mcp"})
+    if not used:
+        return True
+    return any(
+        isinstance(row, Mapping)
+        and str(row.get("scope") or "claim").strip().lower() == "session"
+        and str(row.get("decided_by") or "model").strip().lower() == "model"
+        and (
+            _string_values(row.get("sources"))
+            or str(row.get("no_source_reason") or "").strip()
+        )
+        for row in state.source_usage
+    )
+
+
 def _remaining_coverage_gap_count(state: HostTargetLoopState) -> int:
     """Return the canonical settlement debt count.
 
@@ -11517,6 +11657,28 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
         }
         for row in mandatory_closure
     ]
+    high_value_proof_surfaces = [
+        {
+            "endpoint": row["endpoint"],
+            "reasons": row["reasons"],
+            **{
+                key: row[key]
+                for key in (
+                    "mechanism_class",
+                    "effect_kind",
+                    "method",
+                    "evidence_shape",
+                    "candidate_tools",
+                    "methodology_skill_refs",
+                )
+                if row.get(key)
+            },
+        }
+        for row in debt_rows
+        if str(row.get("mechanism_class") or "").strip().lower()
+        in {"xss", "brute_force", "auth"}
+        and not row["currently_proving"]
+    ][:6]
     debt_count = (
         len(unreviewed)
         + len(unvisited)
@@ -11570,6 +11732,14 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
             if mandatory_closure
             else {}
         ),
+        **(
+            {
+                "high_value_proof_surfaces": high_value_proof_surfaces,
+                "high_value_proof_count": len(high_value_proof_surfaces),
+            }
+            if high_value_proof_surfaces
+            else {}
+        ),
         "policy": (
             "When switch_recommended is true, do not spend another non-repair turn "
             "on a saturated surface. Select from recommended_surfaces or persist a "
@@ -11581,6 +11751,12 @@ def exploration_frontier(state: HostTargetLoopState) -> dict[str, Any]:
                 " Closure-window target actions prioritize mandatory state-transaction "
                 "surfaces; evidence reads are exempt."
                 if mandatory_closure
+                else ""
+            )
+            + (
+                " Client-execution and bounded-credential surfaces require their "
+                "registered proof lane before settlement."
+                if high_value_proof_surfaces
                 else ""
             )
         ),
@@ -11646,7 +11822,12 @@ def _compact_coverage_checkpoint_candidate(
         if isinstance(candidate.get("unit"), Mapping)
         else {}
     )
-    return {
+    lane = (
+        candidate.get("proof_lane")
+        if isinstance(candidate.get("proof_lane"), Mapping)
+        else {}
+    )
+    compact = {
         "kind": _bounded_text(candidate.get("kind") or "mechanism", limit=40),
         "class": _bounded_text(
             canonical_class_name(candidate.get("class")),
@@ -11662,6 +11843,17 @@ def _compact_coverage_checkpoint_candidate(
         ],
         "basis": _bounded_text(candidate.get("basis"), limit=120),
     }
+    if lane:
+        compact["capability_route"] = {
+            "tools": list(_string_values(lane.get("candidate_tools")))[:4],
+            "required_evidence": list(
+                _string_values(lane.get("required_evidence_kinds"))
+            )[:6],
+            "one_of_evidence": list(
+                _string_values(lane.get("one_of_evidence_kinds"))
+            )[:6],
+        }
+    return compact
 
 
 def _append_coverage_lane_checkpoint(state: HostTargetLoopState) -> None:
@@ -15936,6 +16128,22 @@ def validate_agent_decision_turn(
             in {"success", "completed", "ok", "reused_prior_result"}
             and str(result.get("tool_id") or "")
         }
+        read_receipts = state.budget.get("read_receipts")
+        receipt_items = (
+            read_receipts.get("items")
+            if isinstance(read_receipts, Mapping)
+            else {}
+        )
+        receipt_items = (
+            receipt_items if isinstance(receipt_items, Mapping) else {}
+        )
+        successful_prior_keys.update(
+            str(key)
+            for key in receipt_items
+            if isinstance(receipt_items.get(key), Mapping)
+            and str(receipt_items[key].get("status") or "").strip().lower()
+            in {"success", "completed", "ok", "reused_prior_result"}
+        )
         same_action_already_succeeded = bool(action_keys) and all(
             key in successful_prior_keys for key in action_keys
         )
@@ -15956,12 +16164,19 @@ def validate_agent_decision_turn(
             )
             in action_keys
         ]
+        matching_prior_results.extend(
+            {
+                "tool_id": str(receipt.get("tool_id") or ""),
+                "status": str(receipt.get("status") or "success"),
+                "turn_index": _non_negative_int(receipt.get("turn_index")),
+                "request_arguments": receipt.get("request_arguments") or {},
+            }
+            for key, receipt in receipt_items.items()
+            if str(key) in action_keys and isinstance(receipt, Mapping)
+        )
         state_changed_since_prior_read = any(
             isinstance(result, Mapping)
-            and str(result.get("tool_id") or "")
-            in {"web_login_form", "http_state_change_workflow"}
-            and str(result.get("status") or "").strip().lower()
-            in {"success", "completed", "ok"}
+            and _successful_result_may_change_target_state(result)
             and _non_negative_int(result.get("turn_index"))
             > max(
                 (
@@ -17237,6 +17452,9 @@ def validate_agent_decision_turn(
         target_unreachable = bool(settlement.get("target_unreachable")) or isinstance(
             update.budget.get("target_unreachable"), Mapping
         )
+        source_attribution_rejections = _non_negative_int(
+            update.budget.get("settlement_finish_source_attribution_rejections")
+        )
         if (
             bool(update.budget.get("settlement_mode"))
             and (triage_obligation_ids or triage_opportunity_ids)
@@ -17267,6 +17485,42 @@ def validate_agent_decision_turn(
                     "A repeated finish after this one triage correction will be "
                     "recorded as an explicit partial result; it cannot silently "
                     "discard a ready finding."
+                ),
+            }
+        elif (
+            bool(update.budget.get("settlement_mode"))
+            and not _has_model_session_source_attribution(update)
+            and source_attribution_rejections < 1
+            and _settlement_has_followup_turn(update)
+            and not target_unreachable
+        ):
+            update.budget["settlement_finish_source_attribution_rejections"] = 1
+            update.loop_condition = ""
+            used_sources = sorted(
+                {
+                    str(kind)
+                    for kind in update.source_tools_used
+                    if str(kind) in {"skill", "knowledge", "external_mcp"}
+                }
+            )
+            update.memory.append(
+                {
+                    "kind": "settlement_finish_rejected_for_source_attribution",
+                    "sources": used_sources,
+                    "turn_index": update.turn_index,
+                }
+            )
+            coverage_gap_message = {
+                "kind": "settlement_finish_rejected",
+                "reason": "capability_source_attribution_required",
+                "sources": used_sources,
+                "instruction": (
+                    "Before the next finish, include one source_usage row with "
+                    "scope=session and decide whether each used Skill/Knowledge/MCP "
+                    "source materially shaped the strategy or finding. If none did, "
+                    "provide a concrete no_source_reason. This attribution never "
+                    "replaces target evidence. A repeated finish without attribution "
+                    "will remain an explicit scoring gap."
                 ),
             }
         elif (

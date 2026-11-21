@@ -597,8 +597,10 @@ def _group_unresolved_coverage_requirements(
             group["effect_kind"] = raw_effect_kind
         group["units"].append(
             {
+                "method": method,
                 "location": str(unit.get("location") or "").strip().lower(),
                 "name": str(unit.get("name") or "").strip(),
+                "declared_type": str(unit.get("declared_type") or "").strip().lower(),
             }
         )
         for field in ("basis", "evidence_shape", "why"):
@@ -725,7 +727,130 @@ def _proof_frontier_rows(
                     "form button"
                 ),
                 "required_action_kinds": ["fill", "click"],
+                "tool_arguments_template": {
+                    "url": endpoint,
+                    "script": {
+                        "actions": [
+                            {
+                                "kind": "fill",
+                                "selector": parameter_selector,
+                                "value": "<unique benign marker payload>",
+                            },
+                            {
+                                "kind": "click",
+                                "selector": (
+                                    "form input[type='submit'], form button[type='submit'], "
+                                    "form button"
+                                ),
+                            },
+                            {
+                                "kind": "expect",
+                                "script": (
+                                    "document.title.includes('<same unique marker>')"
+                                ),
+                            },
+                        ]
+                    },
+                    "load_cookie_jar_path": (
+                        "<ready authenticated browser session when the form requires auth>"
+                    ),
+                },
             }
+        elif claim_class == "xss" and parameters:
+            parameter_name = parameters[0]
+            parameter_unit = next(
+                (
+                    unit
+                    for unit in (units if isinstance(units, (list, tuple)) else ())
+                    if isinstance(unit, Mapping)
+                    and str(unit.get("name") or "").strip() == parameter_name
+                ),
+                first_unit,
+            )
+            location = str(parameter_unit.get("location") or "").strip().lower()
+            source_url = (
+                f"{endpoint}?{parameter_name}=<unique DOM execution marker>"
+                if location in {"query", "url", "redirect"}
+                else f"{endpoint}#<unique DOM execution marker>"
+            )
+            tool_contract = {
+                "tool_id": "browser_verify",
+                "source_location": location or "observed DOM source",
+                "required_action_kinds": ["expect"],
+                "payload_bound_assertion_required": True,
+                "tool_arguments_template": {
+                    "url": source_url,
+                    "script": {
+                        "actions": [
+                            {
+                                "kind": "expect",
+                                "script": (
+                                    "document.title.includes('<same unique marker>')"
+                                ),
+                            }
+                        ]
+                    },
+                    "load_cookie_jar_path": (
+                        "<ready authenticated browser session when required>"
+                    ),
+                },
+            }
+        elif claim_class == "brute_force":
+            parameter_units = [
+                unit
+                for unit in (units if isinstance(units, (list, tuple)) else ())
+                if isinstance(unit, Mapping)
+                and str(unit.get("name") or "").strip()
+            ]
+            password_unit = next(
+                (
+                    unit
+                    for unit in parameter_units
+                    if str(unit.get("declared_type") or "").casefold()
+                    in {"password", "passwd", "secret"}
+                    or str(unit.get("name") or "").casefold()
+                    in {"password", "passwd", "pass", "secret", "passcode"}
+                ),
+                parameter_units[0] if parameter_units else {},
+            )
+            parameter_name = str(password_unit.get("name") or "").strip()
+            location = str(password_unit.get("location") or "").strip().lower()
+            insertion_kind = (
+                "json"
+                if location in {"json", "body_json"}
+                else "form"
+                if location in {"body_form", "form", "body"}
+                else "query"
+                if location in {"query", "url"}
+                else ""
+            )
+            if parameter_name and insertion_kind:
+                tool_contract = {
+                    "tool_id": "http_intruder",
+                    "required_trial_count": 5,
+                    "requires_known_valid_control": True,
+                    "requires_throttle_observation": True,
+                    "tool_arguments_template": {
+                        "url": endpoint,
+                        "method": str(
+                            password_unit.get("method")
+                            or first_unit.get("method")
+                            or group.get("method")
+                            or "GET"
+                        ).strip().upper(),
+                        "insertion_point": f"{insertion_kind}:{parameter_name}",
+                        "payloads": [
+                            "<at least five known-invalid credential controls>",
+                            "<one independently known-valid credential>",
+                        ],
+                        "boolean_diff": True,
+                    },
+                    "required_evidence": [
+                        "distinguishable valid/invalid credential responses",
+                        "bounded repeated attempts",
+                        "no throttle or lockout, or an explicit lockout terminal",
+                    ],
+                }
         action = (
             "Triage existing target-bound evidence and submit or refute the mechanism."
             if evidence_ready

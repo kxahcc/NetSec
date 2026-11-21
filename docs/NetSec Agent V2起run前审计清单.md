@@ -406,3 +406,27 @@ run 后已关闭三个直接实现根因：JSON-string browser action double enc
 当前重新回到 **NO-GO**。下一轮之前必须完成：stored-XSS fix 的离线 golden/真实机制复验；
 CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；context/turn/call
 效率门；最终 package 与远端回归。详见 `docs/r145-after-action.md`。
+
+## R145 后第二轮起 run 前复核（2026-11-22）
+
+- [x] JSON-string browser action 在 Host 归一化与 helper 边界均可解析；真实 Chromium 完成
+  `fill → click → expect` 且 marker 实际执行。
+- [x] stale successful action 使用 run 级 `read_receipts` 识别，不再受 64 条 recent-result
+  窗口淘汰影响；合法登录、事务、非只读 HTTP 和浏览器 click 后的重读白名单有回归。
+- [x] POST CSP 与 GET/DOM XSS proof frontier 都给出可执行 browser action contract。
+- [x] brute-force 合同要求 `credential_accepted + bounded_repetition_observation`，并从
+  `rate_limit_absence` / `credential_validity_oracle` 中至少满足一项；throttle/lockout 会阻断。
+- [x] 模型声明 documented/configured/known default credential 时，成功登录只生成
+  `default_credentials` triage opportunity，不越过 Judge 自动成为 finding。
+- [x] XSS/brute-force/auth 高价值 proof debt 在 proof limit 前获得一次 6 回合 bounded tail。
+- [x] Skill/Knowledge/MCP 使用后，settlement finish 最多纠正一次 session source attribution；
+  第二次仍缺失时保持 truthful partial，不无限 repair。
+- [x] 非 DVWA holdout 覆盖 unknown class 和 late-run GET observation → POST browser proof。
+- [x] 全量 unit `4498 passed, 4 skipped`；guard `170 passed`；R145 replay 22 passed；
+  capability/oracle 19 passed；affected aggregation 625 passed。
+- [x] Ruff、compileall、diff check、Web typecheck/build/i18n/bundle gates 通过。
+- [ ] exact clean package 构建、sidecar/SBOM/strict-clean 校验。
+- [ ] Kali 部署同一 package 后执行远端 affected regression、`/health` build identity 和 workload=0
+  检查。
+
+当前状态：**本地代码门 GO，release/live-run 仍为 NO-GO，等待最后两项 package/deploy 门。**

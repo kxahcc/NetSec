@@ -124,6 +124,27 @@ def test_intruder_all_matched_does_not_emit_a_credential_oracle() -> None:
     assert "bounded_repetition_observation" in kinds
 
 
+def test_intruder_throttle_blocks_credential_oracle_and_absence_claim() -> None:
+    facts = _facts(
+        "http_intruder",
+        {
+            "attempted_count": 6,
+            "matched_count": 5,
+            "evidence_ready": True,
+            "throttle_observed": True,
+        },
+        arguments={
+            "url": "https://target.test/login",
+            "insertion_point": "form:password",
+        },
+    )
+
+    kinds = {row["kind"] for row in facts}
+    assert "bounded_repetition_observation" in kinds
+    assert "rate_limit_absence" not in kinds
+    assert "credential_validity_oracle" not in kinds
+
+
 def test_http_headers_with_zero_body_do_not_become_content_readback() -> None:
     facts = _facts(
         "curl_http_probe",

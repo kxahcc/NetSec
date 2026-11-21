@@ -385,7 +385,12 @@ def normalize_tool_typed_evidence_facts(
                     "rate_limit_absence",
                     "The bounded repetition sequence produced no 423/429 throttle or lockout response.",
                 )
-            if credential_shaped and matched_count > 0 and discriminating:
+            if (
+                credential_shaped
+                and matched_count > 0
+                and discriminating
+                and not bool(payload.get("throttle_observed"))
+            ):
                 add(
                     "credential_validity_oracle",
                     "Credential-shaped repetitions produced distinguishable responses without observed throttling.",

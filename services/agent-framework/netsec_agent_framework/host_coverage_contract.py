@@ -182,7 +182,6 @@ _ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
     "brute_force": (
         "rate_limit_absence",
         "credential_validity_oracle",
-        "http_differential",
     ),
     # A response difference is not proof that a file-system boundary was
     # crossed. Reflection of the selector, redirects, validation pages and
@@ -657,6 +656,14 @@ def proof_lane_contract(
         # The authentication effect vocabulary is about login/session
         # establishment, not session weakness. Keeping credential_accepted in
         # this lane made a successful login look like proof of a weak cookie.
+        any_required = tuple(
+            dict.fromkeys((*class_any_required, *explicit_any))
+        )
+    if class_name == "brute_force" and compatible_class_contract:
+        # Authentication alone proves that one credential works. Brute-force
+        # exposure additionally requires evidence that bounded repetition had a
+        # usable validity side and that rate limiting/lockout was not observed.
+        # A generic session effect must not replace that absence observation.
         any_required = tuple(
             dict.fromkeys((*class_any_required, *explicit_any))
         )

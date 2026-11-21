@@ -250,6 +250,19 @@ def _assertion_is_only_session_cookie_read(
 def _normalize_browser_script(script: object) -> dict:
     """Accept concise model-authored action forms without losing semantics."""
 
+    if isinstance(script, str):
+        text = script.strip()
+        if not text:
+            return {}
+        try:
+            decoded = json.loads(text)
+        except (TypeError, ValueError):
+            decoded = None
+        if isinstance(decoded, dict):
+            return _normalize_browser_script(decoded)
+        if isinstance(decoded, list):
+            return {"actions": [item for item in decoded if isinstance(item, dict)]}
+        return {"actions": [{"kind": "expect", "script": text}]}
     if not isinstance(script, dict):
         return {}
     actions = script.get("actions")

@@ -35,6 +35,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
 )
 from netsec_control_plane.context_planner import _tool_preflight  # noqa: E402
 from netsec_control_plane.runner_tool_mixins import (  # noqa: E402
+    _intruder_throttle_or_lockout,
     _normalize_assert_status,
     _normalize_intruder_payloads,
     _tool_schema_summary,
@@ -59,6 +60,18 @@ def test_intruder_payload_string_encodings_are_repaired_without_losing_bytes() -
     assert _normalize_intruder_payloads('["a", "b;id"]') == ["a", "b;id"]
     assert _normalize_intruder_payloads("a\nb;id") == ["a", "b;id"]
     assert _normalize_intruder_payloads("single;id") == ["single;id"]
+
+
+def test_intruder_throttle_detection_handles_status_and_lockout_text() -> None:
+    assert _intruder_throttle_or_lockout(
+        [{"response_status": 429, "response_preview": "Too Many Requests"}]
+    )
+    assert _intruder_throttle_or_lockout(
+        [{"response_status": 200, "response_preview": "Account temporarily blocked"}]
+    )
+    assert not _intruder_throttle_or_lockout(
+        [{"response_status": 200, "response_preview": "Invalid password"}]
+    )
 
 
 def test_tool_schema_summary_exposes_required_and_array_arguments() -> None:
