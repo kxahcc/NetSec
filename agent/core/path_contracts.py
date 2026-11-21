@@ -23,6 +23,12 @@ def is_agent_cookie_jar_path(path: str) -> bool:
     )
 
 
+def is_agent_owned_file_path(path: str) -> bool:
+    """Only Agent-owned artifacts/tmp files may be read as tool input."""
+
+    return is_agent_cookie_jar_path(path)
+
+
 def invalid_cookie_jar_paths(value: object, *, depth: int = 0) -> list[str]:
     """Return nested cookie-jar paths that violate the Agent-owned boundary."""
 

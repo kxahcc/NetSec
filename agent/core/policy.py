@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from ipaddress import ip_address, ip_network
 from typing import Any
 from urllib.parse import urlparse
@@ -193,12 +194,28 @@ class PolicyEngine:
 
     def _validate_targets(self, tool: ToolSpec, arguments: dict[str, Any]) -> list[str]:
         errors: list[str] = []
+
+        def target_values(value: Any):
+            if isinstance(value, Mapping):
+                yielded = False
+                for key in ("url", "target", "host", "endpoint", "ip"):
+                    if key in value:
+                        yielded = True
+                        yield from target_values(value[key])
+                if not yielded:
+                    return
+                return
+            if isinstance(value, (list, tuple)):
+                for item in value:
+                    yield from target_values(item)
+                return
+            if value is not None and str(value).strip():
+                yield str(value)
+
         for key in _scope_target_argument_keys(tool):
             if key not in arguments:
                 continue
-            values = arguments[key] if isinstance(arguments[key], list) else [arguments[key]]
-            for value in values:
-                raw_value = str(value)
+            for raw_value in target_values(arguments[key]):
                 host = _extract_host(raw_value)
                 if not host:
                     # A value that names a target but cannot be read is not a value to skip:

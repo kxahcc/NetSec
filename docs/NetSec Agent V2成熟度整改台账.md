@@ -1599,6 +1599,9 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
 - Host state 新增 `decision_journal`：每个被接受的模型决策记录 sanitized 的完整 tool calls、
   claims 和 record_state 输入。未来 trace 不再依赖被截断的 transcript。R135 旧 trace 的非工具
   决策原文已无法恢复，作为历史限制记录；当前 build 的 G1 输入不再有该缺口。
+- G2 窄范围真实事务已执行：brute-force、stored-XSS、upload、CSRF 均通过；
+  验收工件为 `docs/g2-mechanism-acceptance.json`。G2 过程中还关闭了 inline query、browser
+  argument、structured-target scope、UTF-8 helper 输出和 multipart path 五个通用缺口。
 - Ruff、compileall、`git diff --check`：通过。
 - `tests/guard/lab_shape_scan.py`：`FAIL=0`，WARN 仅为既有注释/profile 文本。
 

@@ -5107,6 +5107,35 @@ def _replay_approved_tool_actions(
     }
 
 
+def _normalize_browser_verify_arguments(
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    """Accept the equivalent browser action encodings providers emit.
+
+    The registry schema is intentionally structural, but models commonly send
+    ``script`` as the expression itself and add a descriptive ``assertion``
+    field. Normalize those forms before schema validation so a valid browser
+    proof is not rejected as an invalid argument.
+    """
+
+    normalized = dict(arguments)
+    script = normalized.get("script")
+    if isinstance(script, str) and script.strip():
+        normalized["script"] = {"kind": "expect", "script": script.strip()}
+    elif isinstance(script, Mapping):
+        action = dict(script)
+        if not action.get("kind") and action.get("script"):
+            action["kind"] = "expect"
+        normalized["script"] = action
+    elif not script and isinstance(normalized.get("expect"), str):
+        normalized["script"] = {
+            "kind": "expect",
+            "script": str(normalized.pop("expect")).strip(),
+        }
+    normalized.pop("assertion", None)
+    return normalized
+
+
 class _TaskToolRuntime(
     _TestIdentityToolMixin,
     _Stage1PrioritisationToolMixin,
@@ -6041,6 +6070,8 @@ class _TaskToolRuntime(
 
 
     def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        if tool_id == "browser_verify":
+            arguments = _normalize_browser_verify_arguments(arguments)
         handled = self._call_first_party_tool(tool_id, arguments)
         if handled is not None:
             return handled

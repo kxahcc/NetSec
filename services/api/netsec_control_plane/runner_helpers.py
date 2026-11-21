@@ -4667,13 +4667,33 @@ def _build_envelope_for_result(output: ToolOutput, observation: ToolObservation,
         namespace=namespace or None,
     )
 def _scope_from_envelope(envelope: dict[str, Any], *, fallback: Scope) -> Scope:
-    target_value = str(envelope.get("target") or "")
+    target_raw = envelope.get("target")
+    if isinstance(target_raw, dict):
+        target_raw = (
+            target_raw.get("url")
+            or target_raw.get("target")
+            or target_raw.get("endpoint")
+            or target_raw.get("host")
+            or target_raw.get("ip")
+            or ""
+        )
+    target_value = str(target_raw or "")
     target = _target_host(target_value)
     context_scope = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
     scope = context_scope.get("scope") if isinstance(context_scope.get("scope"), dict) else {}
     for key in ("target", "host", "ip", "url"):
         if not target:
-            target_value = str(scope.get(key) or "")
+            scope_value = scope.get(key)
+            if isinstance(scope_value, dict):
+                scope_value = (
+                    scope_value.get("url")
+                    or scope_value.get("target")
+                    or scope_value.get("endpoint")
+                    or scope_value.get("host")
+                    or scope_value.get("ip")
+                    or ""
+                )
+            target_value = str(scope_value or "")
             target = _target_host(target_value)
     if target:
         endpoint = _target_endpoint(target_value)

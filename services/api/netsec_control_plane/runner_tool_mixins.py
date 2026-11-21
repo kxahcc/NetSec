@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, parse_qsl, quote, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, urlparse, urlunparse
 from agent.core.common import safe_int
 from agent.core.path_contracts import invalid_cookie_jar_paths
 from netsec_agent_framework.tool_gateway import ExternalMCPToolGateway
@@ -1660,6 +1660,18 @@ class _WebTrafficToolMixin:
         ).strip()
         if not url:
             return ""
+        parsed_url = urlparse(url)
+        query_params = {
+            str(key): [str(item) for item in (values or [])]
+            for key, values in (arguments.get("query_params") or {}).items()
+        }
+        if parsed_url.query:
+            for key, values in parse_qs(
+                parsed_url.query,
+                keep_blank_values=True,
+            ).items():
+                query_params.setdefault(str(key), [str(item) for item in values])
+            url = urlunparse(parsed_url._replace(query=""))
         try:
             payload = self.client.post_json(
                 f"/engagements/{quote(self.config.engagement_id, safe='')}/web-traffic/templates",
@@ -1669,10 +1681,7 @@ class _WebTrafficToolMixin:
                     "method": str(arguments.get("method") or "GET"),
                     "url": url,
                     "headers": dict(arguments.get("headers") or {}),
-                    "query_params": {
-                        str(key): [str(item) for item in (values or [])]
-                        for key, values in (arguments.get("query_params") or {}).items()
-                    },
+                    "query_params": query_params,
                     "body": str(arguments.get("body") or ""),
                     "body_type": str(arguments.get("body_type") or "none"),
                     "cookies": dict(arguments.get("cookies") or {}),
@@ -2938,6 +2947,11 @@ class _WebTrafficToolMixin:
             )
             results = response.get("results") if isinstance(response.get("results"), list) else []
             matched = [item for item in results if isinstance(item, dict) and item.get("matched")]
+            unmatched = [
+                item
+                for item in results
+                if isinstance(item, dict) and not item.get("matched")
+            ]
             matched_indexes = [
                 item.get("index")
                 for item in matched
@@ -3029,6 +3043,17 @@ class _WebTrafficToolMixin:
                         "response_preview": (item.get("response_preview") or "")[:300],
                     }
                     for item in matched[:10]
+                ],
+                "unmatched_preview": [
+                    {
+                        "index": item.get("index"),
+                        "payload": item.get("payload"),
+                        "response_status": item.get("response_status"),
+                        "response_length": item.get("response_length"),
+                        "duration_ms": item.get("duration_ms"),
+                        "response_preview": (item.get("response_preview") or "")[:300],
+                    }
+                    for item in unmatched[:10]
                 ],
             }
             return self._synthetic_result(

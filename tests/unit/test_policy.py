@@ -80,6 +80,24 @@ def test_endpoint_scope_accepts_scheme_less_host_port_and_path() -> None:
     assert decision.decision == "allow"
 
 
+def test_structured_target_mapping_is_validated_by_its_url() -> None:
+    scope = Scope(
+        allowed_hosts=("127.0.0.1",),
+        allowed_endpoints=("127.0.0.1:9100",),
+    )
+    policy = PolicyEngine(scope, mode="open_mode")
+
+    decision = policy.evaluate(
+        _tool("browser_verify", risk="medium", min_mode="manual_review"),
+        ToolCall(
+            tool_id="browser_verify",
+            arguments={"target": {"url": "http://127.0.0.1:9100/xss_s/"}},
+        ),
+    )
+
+    assert decision.decision == "allow"
+
+
 def test_endpoint_scope_still_blocks_scheme_less_host_port_path_on_wrong_port() -> None:
     scope = Scope(
         allowed_hosts=("127.0.0.1",),

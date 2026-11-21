@@ -20,3 +20,21 @@ def test_execution_envelope_carries_the_exact_target_endpoint() -> None:
 
     assert scope.allowed_hosts == ("127.0.0.1",)
     assert scope.allowed_endpoints == ("127.0.0.1:9100",)
+
+
+def test_execution_envelope_structured_target_uses_its_url() -> None:
+    fallback = Scope(allowed_hosts=("fallback.test",))
+
+    scope = _scope_from_envelope(
+        {
+            "target": {
+                "url": "http://127.0.0.1:9100/vulnerabilities/xss_s/",
+                "ip": "127.0.0.1",
+                "port": 9100,
+            }
+        },
+        fallback=fallback,
+    )
+
+    assert scope.allowed_hosts == ("127.0.0.1",)
+    assert scope.allowed_endpoints == ("127.0.0.1:9100",)

@@ -7,8 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from agent.core.executor import ToolExecutor  # noqa: E402
-from agent.core.models import Decision, PolicyDecision, ToolCall  # noqa: E402
+from agent.core.executor import (  # noqa: E402
+    ToolExecutor,
+    _build_curl_http_probe,
+    _run_subprocess_cancellable,
+    _utf8_process_env,
+)
+from agent.core.models import Decision, PolicyDecision, ToolCall, ToolSpec  # noqa: E402
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 
@@ -25,6 +30,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _fold_chain_history,
     _fold_tool_message,
     _initial_messages,
+    _normalize_browser_verify_arguments,
     _tool_schema_fingerprint,
 )
 from netsec_control_plane.context_planner import _tool_preflight  # noqa: E402
@@ -622,6 +628,34 @@ class _AllMatchedIntruderClient(_FakeWorkflowClient):
                     }
                     for index, item in enumerate(payload.get("payloads") or ())
                 ],
+            }
+        return super().post_json(path, payload)
+
+
+class _MixedIntruderClient(_FakeWorkflowClient):
+    def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if path.endswith("/web-traffic/intruder:run"):
+            self.calls.append((path, dict(payload)))
+            results = []
+            for index, item in enumerate(payload.get("payloads") or ()):
+                matched = item != "password"
+                results.append(
+                    {
+                        "index": index,
+                        "payload": item,
+                        "matched": matched,
+                        "response_status": 200,
+                        "response_length": 100 if matched else 180,
+                        "duration_ms": 10,
+                        "match_flags": ["boolean_diff"] if matched else [],
+                        "response_preview": "Login failed" if matched else "Welcome admin",
+                    }
+                )
+            return {
+                "status": "completed",
+                "run_id": "mixed-differential",
+                "baseline": {"response_status": 200, "response_length": 180},
+                "results": results,
             }
         return super().post_json(path, payload)
 
@@ -2107,3 +2141,141 @@ def test_http_intruder_all_matched_is_not_a_validity_oracle(tmp_path) -> None:
     assert payload["ambiguity"] == "all_payloads_matched"
     assert payload["differential_profile"]["all_payloads_matched"] is True
     assert payload["differential_profile"]["discriminating_match"] is False
+
+
+def test_http_intruder_exposes_the_unmatched_validity_side(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _MixedIntruderClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-intruder-mixed",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    result = runtime._call_http_intruder(
+        {
+            "url": "http://target.test/login.php",
+            "method": "POST",
+            "body": "username=admin&password=password",
+            "body_type": "form",
+            "insertion_point": "password",
+            "payloads": ["bad1", "bad2", "bad3", "bad4", "bad5", "password"],
+            "boolean_diff": True,
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert payload["evidence_ready"] is True
+    assert payload["matched_count"] == 5
+    assert payload["unmatched_preview"] == [
+        {
+            "index": 5,
+            "payload": "password",
+            "response_status": 200,
+            "response_length": 180,
+            "duration_ms": 10,
+            "response_preview": "Welcome admin",
+        }
+    ]
+
+
+def test_web_traffic_template_splits_inline_query_into_query_params(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-template-query",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    runtime._ensure_web_traffic_template(
+        {
+            "url": "http://target.test/brute/?username=admin&password=password&Login=Login",
+            "method": "GET",
+            "query_params": {"Login": ["Override"]},
+        }
+    )
+
+    template_call = next(
+        payload
+        for path, payload in client.calls
+        if path.endswith("/web-traffic/templates")
+    )
+    assert template_call["url"] == "http://target.test/brute/"
+    assert template_call["query_params"] == {
+        "Login": ["Override"],
+        "username": ["admin"],
+        "password": ["password"],
+    }
+
+
+def test_browser_verify_normalizes_script_string_and_assertion_alias() -> None:
+    normalized = _normalize_browser_verify_arguments(
+        {
+            "url": "http://target.test/guestbook",
+            "script": "document.title === 'STORED_MARKER'",
+            "assertion": "runtime",
+        }
+    )
+
+    assert normalized == {
+        "url": "http://target.test/guestbook",
+        "script": {
+            "kind": "expect",
+            "script": "document.title === 'STORED_MARKER'",
+        },
+    }
+
+
+def test_helper_subprocesses_emit_utf8_on_non_utf8_console_codepages() -> None:
+    completed = _run_subprocess_cancellable(
+        [sys.executable, "-c", "print('\\u00a0')"],
+        timeout=10,
+        cancellation=None,
+        env=_utf8_process_env(),
+    )
+
+    assert completed.returncode == 0
+    assert completed.stdout.rstrip("\r\n") == "\u00a0"
+
+
+def test_curl_multipart_file_path_reads_agent_owned_content(tmp_path) -> None:
+    artifact = tmp_path / "artifacts" / "upload.php"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("<?php echo 'UPLOAD_MARKER'; ?>", encoding="utf-8")
+    tool = ToolSpec(
+        id="curl_http_probe",
+        binary="curl",
+        category="web_enumeration",
+        phases=("validation",),
+        risk_level="low",
+        timeout_seconds=30,
+    )
+
+    plan = _build_curl_http_probe(
+        tool,
+        {
+            "url": "http://target.test/upload",
+            "method": "POST",
+            "multipart_file": {
+                "name": "uploaded",
+                "filename": "probe.php",
+                "path": str(artifact),
+            },
+        },
+    )
+
+    assert plan.stdin == "<?php echo 'UPLOAD_MARKER'; ?>"
+    assert "uploaded=@-;filename=probe.php" in " ".join(plan.argv)

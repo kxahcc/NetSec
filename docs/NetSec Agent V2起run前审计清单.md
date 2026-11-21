@@ -156,10 +156,10 @@
 
 不启动完整 Agent run，只对真实 DVWA 执行可独立清理的机制事务：
 
-- [ ] stored XSS：baseline/token、写入、readback、browser execution、rollback、same-path absence。
-- [ ] brute force：真实有效凭据与非有效控制形成语义差分，且全命中不能被判为 oracle。
-- [ ] upload：写入、访问、删除、父目录状态恢复。
-- [ ] CSRF：无 token 判定、状态变更、readback、rollback。
+- [x] stored XSS：baseline/token、写入、readback、browser execution、rollback、same-path absence。
+- [x] brute force：真实有效凭据与非有效控制形成语义差分，且全命中不能被判为 oracle。
+- [x] upload：写入、访问、删除、父目录状态恢复。
+- [x] CSRF：无 token 判定、状态变更、readback、rollback。
 - [ ] Report Writer：同一 content watermark 只运行一次，final/partial 必须与 canonical ledger 一致。
 - [ ] G2 每次结束必须确认 uploads 为空、账户状态恢复、无 active task/lease/session。
 
@@ -176,7 +176,7 @@
 
 - G0：完成。
 - G1：当前 build 完成；behavior trace、decision journal、execute_tools 重放、failure signature audit、fault matrix 与 G1 门命令均通过。R135 旧 trace 因当时 transcript 截断，claims/record_state 无法事后恢复，作为只读历史限制保留，不再阻断新 build 的 G2。
-- G2：未开始；stored XSS、brute force、upload、CSRF 尚未在当前 build 上做窄范围真实事务验收。
+- G2：四项机制真实事务验收通过；证据见 `docs/g2-mechanism-acceptance.json`。Report Writer 仍以单元/Judge 合同门为准。
 - G3：阻断，禁止启动。
 
 ## 起 run 结论

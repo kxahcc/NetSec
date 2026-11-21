@@ -1,0 +1,58 @@
+{
+  "schema_version": "netsec.g2_mechanism_acceptance/1",
+  "generated_at": "2026-11-21",
+  "target": "http://127.0.0.1:9100",
+  "control_plane_build_under_test": "8f8a21a46065",
+  "results": {
+    "brute_force": {
+      "status": "pass",
+      "engagement_id": "eng_g2_brute_threshold_64bed1aa0d",
+      "attempted_payloads": 6,
+      "matched_invalid_payloads": 5,
+      "unmatched_valid_payloads": ["password"],
+      "evidence_ready": true,
+      "ambiguity": ""
+    },
+    "stored_xss": {
+      "status": "pass",
+      "engagement_id": "eng_g2_xsss_success3_1cf18c2f09",
+      "stage": "completed",
+      "baseline_verified": true,
+      "change_verified": true,
+      "post_change_readback_verified": true,
+      "browser_execution_observed": true,
+      "browser_assertion_satisfied": true,
+      "rollback_verified": true,
+      "restored_to_baseline": true
+    },
+    "upload": {
+      "status": "pass",
+      "engagement_id": "eng_g2_upload3_872e5c16bf",
+      "stage": "completed",
+      "baseline_verified": true,
+      "upload_accepted": true,
+      "post_change_readback_verified": true,
+      "compensating_delete_verified": true,
+      "post_rollback_404_verified": true,
+      "restored_to_baseline": true,
+      "uploads_directory_clean": true
+    },
+    "csrf": {
+      "status": "pass",
+      "engagement_id": "eng_g2_csrf_2726e6cbe6",
+      "change_http_status": 200,
+      "changed_password_login_verified": true,
+      "rollback_http_status": 200,
+      "original_password_login_verified": true
+    }
+  },
+  "implementations_closed_by_g2": [
+    "inline_url_query_is_split_into_query_params",
+    "intruder_receipt_exposes_unmatched_validity_side",
+    "browser_verify_accepts_script_and_expect_encodings",
+    "structured_target_mapping_is_scope_safe",
+    "browser_scope_extracts_url_from_target_mapping",
+    "helper_subprocesses_use_utf8",
+    "multipart_file_path_reads_agent_owned_content"
+  ]
+}

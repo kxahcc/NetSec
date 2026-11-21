@@ -19,7 +19,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from agent.core.common import utc_now_iso
-from agent.core.path_contracts import is_agent_cookie_jar_path
+from agent.core.path_contracts import is_agent_cookie_jar_path, is_agent_owned_file_path
 from agent.integrations.metasploit import (
     MetasploitRPCClient,
     MetasploitRPCConfig,
@@ -95,6 +95,15 @@ def _terminate_process_group(process: subprocess.Popen[Any]) -> None:
     process.wait(timeout=1.0)
 
 
+def _utf8_process_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """Keep Python helper tools from inheriting a non-UTF-8 console codec."""
+
+    normalized = dict(os.environ) if env is None else dict(env)
+    normalized.setdefault("PYTHONIOENCODING", "utf-8")
+    normalized.setdefault("PYTHONUTF8", "1")
+    return normalized
+
+
 def _run_subprocess_cancellable(
     argv: list[str],
     *,
@@ -111,6 +120,7 @@ def _run_subprocess_cancellable(
     and terminates the whole process group when an operator cancels the run.
     """
 
+    process_env = _utf8_process_env(env)
     if cancellation is None:
         return subprocess.run(
             argv,
@@ -122,7 +132,7 @@ def _run_subprocess_cancellable(
             timeout=timeout,
             encoding="utf-8",
             errors="replace",
-            env=env,
+            env=process_env,
             **_subprocess_stdin_kwargs(stdin),
         )
 
@@ -135,7 +145,7 @@ def _run_subprocess_cancellable(
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=env,
+        env=process_env,
         start_new_session=os.name == "posix",
     )
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="netsec-tool") as pool:
@@ -447,6 +457,7 @@ class ToolExecutor:
                     timeout=effective_timeout,
                     encoding="utf-8",
                     errors="replace",
+                    env=_utf8_process_env(),
                     **_subprocess_stdin_kwargs(plan.stdin),
                 )
             else:
@@ -2171,6 +2182,21 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
         field_name = str(multipart_file.get("name") or multipart_file.get("field") or "").strip()
         filename = str(multipart_file.get("filename") or "").strip()
         content = str(multipart_file.get("content") or "")
+        content_path = str(multipart_file.get("path") or "").strip()
+        if content_path:
+            if not is_agent_owned_file_path(content_path):
+                raise ToolExecutionError(
+                    "multipart_file path must point inside artifacts/ or tmp/"
+                )
+            try:
+                content = Path(content_path).read_text(
+                    encoding="utf-8",
+                    errors="replace",
+                )
+            except OSError as exc:
+                raise ToolExecutionError(
+                    f"multipart_file path cannot be read: {exc}"
+                ) from exc
         content_type = str(multipart_file.get("content_type") or "application/octet-stream").strip()
         if not re.fullmatch(r"[A-Za-z0-9_\[\]-]+", field_name):
             raise ToolExecutionError("multipart_file name contains unsupported characters")
