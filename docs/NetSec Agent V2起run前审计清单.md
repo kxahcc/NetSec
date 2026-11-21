@@ -130,6 +130,50 @@
 - [x] R111 的 14→7 findings、core recall 100%→50%、Judge prefix 13 次变化和 terminal resurrection 已形成失败回归样本，不作为新基线。
 - [ ] 真实 run 验证最终报告能正常 final，而不是仅 truthful partial。
 
+## J. 分层收敛门与止环规则
+
+目标不是“某次 run 完全没有新现象”，而是把失败发生的位置逐层前移，并禁止同一个根因再次进入完整 run。
+
+### G0：基线冻结
+
+- [x] 每个失败 run 原样保存 trace、scorecard、oracle 和事件流水。
+- [x] 修复不得改写历史失败结果，也不得降低 oracle 或 acceptance threshold。
+- [x] R135 build `eab61097427c` 与其 15 findings / 23 debt 作为能力与状态回归基线。
+
+### G1：确定性与故障注入门
+
+- [ ] 用当前代码回放 R135 的模型决策、工具结果、Judge 结果和报告事件，而不是只做状态快照 invariant 检查。
+- [ ] 故障注入至少覆盖：全 payload 命中、工具参数字段漂移、重复 native/non-native tool call、malformed JSON、provider timeout、settlement `needs_evidence`、终态复活、POST/GET 方法错配、Report Writer 自身 plumbing 触发。
+- [ ] G1 必须满足：`violations=[]`、已知根因复现数 `0`、不可恢复合同错误 `0`、事件幂等冲突 `0`。
+- [ ] 所有修复必须有 fail-first 回归；没有先失败的测试，不能标记为收口。
+
+### G2：窄范围真实能力门
+
+不启动完整 Agent run，只对真实 DVWA 执行可独立清理的机制事务：
+
+- [ ] stored XSS：baseline/token、写入、readback、browser execution、rollback、same-path absence。
+- [ ] brute force：真实有效凭据与非有效控制形成语义差分，且全命中不能被判为 oracle。
+- [ ] upload：写入、访问、删除、父目录状态恢复。
+- [ ] CSRF：无 token 判定、状态变更、readback、rollback。
+- [ ] Report Writer：同一 content watermark 只运行一次，final/partial 必须与 canonical ledger 一致。
+- [ ] G2 每次结束必须确认 uploads 为空、账户状态恢复、无 active task/lease/session。
+
+### G3：单次完整 clean run
+
+- [ ] 只有 G1/G2 全绿后才能启动；完整 run 不是调试器。
+- [ ] 一次 run 结束后先做失败分类和 trace replay，不立即启动下一次 run。
+- [ ] 能力 ratchet：findings、core/extended recall、证据绑定、重复率和 endpoint coverage 不得低于冻结基线。
+- [ ] 效率 ratchet：turns、model calls、prompt median、cache、contract failures 必须相对基线改善或至少不退化。
+- [ ] 终态必须是自然 `finished` 或有明确外因的 `target_unreachable/provider_failure`；`budget_exhausted`、空转 settlement 和残留 lease 均为阻断。
+- [ ] 同一个确定性根因第二次出现，视为 G1 设计失败，停止 live run 并回到故障注入层。
+
+### 当前门状态
+
+- G0：完成。
+- G1：部分完成；现有 unit/guard/strict replay 通过，但缺少“按 R135 模型决策与工具结果重新执行新代码”的行为回放门和完整故障注入矩阵。
+- G2：未开始；stored XSS、brute force、upload、CSRF 尚未在当前 build 上做窄范围真实事务验收。
+- G3：阻断，禁止启动。
+
 ## 起 run 结论
 
 本地实现门已重新通过：
