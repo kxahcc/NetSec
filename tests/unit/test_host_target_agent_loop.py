@@ -13387,6 +13387,70 @@ def test_different_recoverable_contract_errors_do_not_exhaust_the_session() -> N
     assert "model_contract_failure_signature" not in result.state.budget
 
 
+def test_decision_journal_preserves_exact_replay_inputs_and_redacts_secrets() -> None:
+    state = _state(obligations={})
+    turn = {
+        "decision": "execute_tools",
+        "phase_label": "validate",
+        "reason": "Replay this exact request.",
+        "tool_calls": [
+            {
+                "call_id": "call-journal",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "url": "http://target.test/login.php",
+                    "method": "POST",
+                    "password": "journal-secret",
+                },
+            }
+        ],
+    }
+
+    update, _condition = validate_agent_decision_turn(state, turn)
+
+    journal = update.decision_journal[-1]
+    assert journal["schema_version"] == "netsec.host_model_decision_journal/1"
+    assert journal["turn_index"] == 1
+    assert journal["effective_decision"] == "execute_tools"
+    assert journal["tool_calls"][0]["call_id"] == "call-journal"
+    assert journal["tool_calls"][0]["arguments"]["url"].endswith("/login.php")
+    assert "journal-secret" not in json.dumps(journal)
+
+
+def test_decision_journal_replaces_same_turn_and_stays_bounded() -> None:
+    state = _state(
+        obligations={},
+        decision_journal=[
+            {"turn_index": index + 1, "effective_decision": "finish"}
+            for index in range(128)
+        ],
+    )
+    turn = {
+        "decision": "record_state",
+        "phase_label": "close",
+        "reason": "One bounded disposition.",
+        "applicability_records": [
+            {
+                "endpoint": "http://target.test/",
+                "method": "GET",
+                "name": "",
+                "classes": ["target_review"],
+                "narrowed": ["target_review"],
+                "reason": "Already observed.",
+                "basis": ["ev-existing"],
+                "evidence_refs": ["ev-existing"],
+                "decided_by": "model",
+            }
+        ],
+    }
+
+    update, _condition = validate_agent_decision_turn(state, turn)
+
+    assert len(update.decision_journal) == 128
+    assert [row["turn_index"] for row in update.decision_journal].count(1) == 1
+    assert update.decision_journal[-1]["effective_decision"] == "record_state"
+
+
 def test_lifetime_contract_failures_do_not_stop_a_recovering_session() -> None:
     turns: list[dict[str, Any]] = []
     for index in range(13):

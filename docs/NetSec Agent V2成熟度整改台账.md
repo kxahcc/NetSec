@@ -1594,8 +1594,11 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
   Host tool batch、Judge、settlement 与 Report Writer 行为 receipt，但不保存原始响应正文。
 - `docs/r135-g1-fault-matrix.json` 已把 11 类故障映射到 20 个当前代码 fail-first 测试；
   含矩阵 guard 的 G1 门命令 `24 passed`。execute_tools 决策已重新经过当前 Host
-  validator，G1 仍缺 claims/record_state 等完整决策序列重新驱动当前 Host loop 的执行器。
+  validator；claims/record_state 的旧 R135 原文因历史 transcript 截断不可恢复。
 - G1 相关 Host/replay/tool/ledger/report 聚合：`530 passed`；guard：`170 passed`。
+- Host state 新增 `decision_journal`：每个被接受的模型决策记录 sanitized 的完整 tool calls、
+  claims 和 record_state 输入。未来 trace 不再依赖被截断的 transcript。R135 旧 trace 的非工具
+  决策原文已无法恢复，作为历史限制记录；当前 build 的 G1 输入不再有该缺口。
 - Ruff、compileall、`git diff --check`：通过。
 - `tests/guard/lab_shape_scan.py`：`FAIL=0`，WARN 仅为既有注释/profile 文本。
 

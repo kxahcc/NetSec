@@ -457,6 +457,13 @@ def test_behavior_trace_keeps_receipts_without_raw_response_bodies() -> None:
                             "evidence_refs": ["ev-1"],
                         }
                     ],
+                    "decision_journal": [
+                        {
+                            "turn_index": 1,
+                            "effective_decision": "execute_tools",
+                            "tool_calls": [{"call_id": "call-1"}],
+                        }
+                    ],
                     "raw_response_body": "RAW_RESPONSE_BODY",
                 },
             },
@@ -493,6 +500,9 @@ def test_behavior_trace_keeps_receipts_without_raw_response_bodies() -> None:
     ]
     assert "raw_response_body" not in json.dumps(trace)
     assert trace["events"][0]["payload"]["recent_results"][0]["call_id"] == "call-1"
+    assert trace["events"][0]["payload"]["decision_journal"][0][
+        "effective_decision"
+    ] == "execute_tools"
     assert trace["events"][1]["payload"]["verdicts"][0]["verdict_id"] == "v1"
 
 

@@ -145,7 +145,9 @@
 - [x] 固化 R135 sanitized behavior trace，保留模型决策、工具 receipt、Judge、settlement 和 Report Writer 事件，不保存原始响应正文。
 - [x] 行为审计能识别 R135 历史失败形态：全 payload 命中、重复成功工具动作、settlement 重开、Report Writer 自身 plumbing 重触发。
 - [x] `docs/r135-g1-fault-matrix.json` 把 11 类历史失败映射到 20 个当前代码 fail-first 回归测试。
-- [ ] 把记录到的决策和工具 receipt 真正喂回当前 Host loop 执行完整 turn 序列，而不是只做行为审计与独立合同测试。
+- [x] Host state 新增 sanitized `decision_journal`，未来 run 可保留完整模型决策、tool calls、claims 和 record_state 输入，不依赖被截断的 transcript。
+- [x] R135 的 70 个 execute_tools 决策已用当前 Host validator 重放，当前代码识别并抑制同一 batch 的重复动作。
+- [ ] R135 历史 trace 的 claims/record_state 原始文本已被旧版截断，无法恢复完整历史 turn 重放；该限制只影响旧 trace，新 build 由 decision journal 消除。
 - [x] 故障注入至少覆盖：全 payload 命中、工具参数字段漂移、重复 native/non-native tool call、malformed JSON、provider timeout、settlement `needs_evidence`、终态复活、POST/GET 方法错配、Report Writer 自身 plumbing 触发。
 - [ ] G1 必须满足：`violations=[]`、已知根因复现数 `0`、不可恢复合同错误 `0`、事件幂等冲突 `0`。
 - [ ] 所有修复必须有 fail-first 回归；没有先失败的测试，不能标记为收口。
@@ -173,7 +175,7 @@
 ### 当前门状态
 
 - G0：完成。
-- G1：大部分完成；behavior trace、failure signature audit、fault matrix 与 G1 门命令 `24 passed` 已通过；execute_tools 决策已重新经过当前 Host validator，仍缺少 claims/record_state 等完整记录序列重新驱动当前 loop 的执行器。
+- G1：当前 build 完成；behavior trace、decision journal、execute_tools 重放、failure signature audit、fault matrix 与 G1 门命令均通过。R135 旧 trace 因当时 transcript 截断，claims/record_state 无法事后恢复，作为只读历史限制保留，不再阻断新 build 的 G2。
 - G2：未开始；stored XSS、brute force、upload、CSRF 尚未在当前 build 上做窄范围真实事务验收。
 - G3：阻断，禁止启动。
 

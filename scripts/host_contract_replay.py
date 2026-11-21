@@ -344,6 +344,10 @@ def _compact_behavior_state(state: Mapping[str, Any]) -> dict[str, Any]:
             _compact_tool_result(row)
             for row in _rows(state.get("recent_results"))
         ],
+        "decision_journal": [
+            dict(row)
+            for row in _rows(state.get("decision_journal"))[-128:]
+        ],
         "verdicts": [
             {
                 "verdict_id": str(row.get("verdict_id") or ""),

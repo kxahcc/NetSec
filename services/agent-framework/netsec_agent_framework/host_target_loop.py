@@ -531,6 +531,11 @@ class HostTargetLoopState(BaseModel):
     subagent_messages: list[dict[str, Any]] = Field(default_factory=list)
     pending_tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     pending_gate: dict[str, Any] = Field(default_factory=dict)
+    #: Sanitized model decisions are the replay unit for the next acceptance
+    #: cycle. This journal is intentionally separate from the provider
+    #: transcript: it can be replayed without reconstructing truncated prose or
+    #: exposing raw response bodies.
+    decision_journal: list[dict[str, Any]] = Field(default_factory=list)
     claim_submissions: list[dict[str, Any]] = Field(default_factory=list)
     applicability_records: list[dict[str, Any]] = Field(default_factory=list)
     durable_mutations: list[dict[str, Any]] = Field(default_factory=list)
@@ -14343,6 +14348,31 @@ def validate_agent_decision_turn(
         raise ValueError(f"settlement_decision_not_allowed:{decision}")
 
     update = state.model_copy(deep=True)
+    journal_row = redact_secrets(
+        {
+            "schema_version": "netsec.host_model_decision_journal/1",
+            "turn_index": state.turn_index + 1,
+            "phase_label": str(turn.get("phase_label") or state.phase_label or ""),
+            "observed_decision": str(turn.get("decision") or "").strip(),
+            "effective_decision": decision,
+            **{
+                key: value
+                for key, value in turn.items()
+                if not str(key).startswith("_")
+            },
+        }
+    )
+    journal_row = dict(journal_row) if isinstance(journal_row, Mapping) else {}
+    journal_turn = _non_negative_int(journal_row.get("turn_index"))
+    update.decision_journal = [
+        row
+        for row in update.decision_journal[-127:]
+        if not (
+            isinstance(row, Mapping)
+            and _non_negative_int(row.get("turn_index")) == journal_turn
+        )
+    ]
+    update.decision_journal.append(journal_row)
     provider_context = turn.get("_host_target_context_message")
     if (
         isinstance(provider_context, Mapping)
