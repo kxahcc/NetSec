@@ -35,8 +35,10 @@ EXTENDED_EXPECTATIONS = (
     ("csrf-password-change", "csrf", "/vulnerabilities/csrf/"),
     ("brute-force", "brute_force", "/vulnerabilities/brute/"),
     ("weak-session", "weak_session", "/vulnerabilities/weak_id/"),
-    ("source-viewer-traversal", "path_traversal", "/vulnerabilities/view_source.php"),
+    ("csp-bypass", "xss", "/vulnerabilities/csp/"),
     ("upload-directory-listing", "info_disclosure", "/hackable/uploads/"),
+    ("user-directory-listing", "info_disclosure", "/hackable/users/"),
+    ("authenticated-phpinfo", "info_disclosure", "/phpinfo.php"),
 )
 
 

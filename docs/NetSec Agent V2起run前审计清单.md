@@ -332,3 +332,22 @@ R134 后新增起 run 前门：
 - [x] coverage debt 在 hard context projection 中受保护，不再被 prompt 压缩静默删除。
 
 在本次起 run 前复核中，R119 剩余的代码层缺口也已完成收口：Host event 使用确定性 ID 并由 memory/SQL store 做持久幂等；同 ID 冲突拒绝；evidence gap 不再伪装成 JSON/合同失败；工具调用在进入 Target Gateway 前使用 registry 的唯一 JSON Schema 规范化与校验。当前进入 run 的门槛不再是继续补已知实现，而是这些合同门全绿后，用一次 clean run 验证真实数据面能力。
+
+R141 后新增起 run 前门（仍未全部满足）：
+
+- [x] R141 `unknown_terminal_evidence` 使用原始 trace 做 fail-first golden replay。
+- [x] path traversal 拒绝 reflection-only `http_differential`。
+- [x] diagnostic surface 可进入 info-disclosure claim-ready 候选。
+- [x] unauthenticated disclosure claim 必须引用 anonymous 请求证据。
+- [x] POST XSS proof plan 提供 fill/click 表单执行模板。
+- [x] state-change assertion 使用完整响应 assertion result，不受 preview 截断影响。
+- [x] 同批次 refresh 只读请求仍做去重；跨回合显式 refresh 保留。
+- [x] 独立执行 oracle 验证 `/hackable/users/` anonymous listing。
+- [x] 独立执行 oracle 验证 authenticated phpinfo diagnostic exposure。
+- [x] 独立执行 oracle 验证 CSP POST execution：真实 Chromium 记录目标 origin alert。
+- [x] 修正 `source-viewer-traversal` oracle：改用 CSP、匿名 users listing、authenticated
+  phpinfo 三个独立验证项；selector 回显不再计为 traversal。
+- [ ] 上述 oracle 修正后重跑全量受影响回归、replay 和 clean package 验证。
+
+独立 oracle 项均已通过；全量回归、replay 与 clean package 验证尚未完成，当前状态保持
+**NO-GO**。

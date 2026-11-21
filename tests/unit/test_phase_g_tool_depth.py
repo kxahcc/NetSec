@@ -1709,6 +1709,69 @@ def test_state_change_workflow_does_not_report_login_page_as_success_and_still_r
     assert len([path for path, _ in client.calls if path.endswith("/web-traffic/replay")]) == 3
 
 
+def test_state_change_assertions_use_full_response_results_not_preview_truncation(
+    tmp_path,
+) -> None:
+    class _LongPageClient(_FakeWorkflowClient):
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            response = super().post_json(path, payload)
+            if path.endswith("/web-traffic/replay"):
+                response["response_preview"] = "x" * 800
+                response["assertion_results"] = {
+                    str(marker): True
+                    for marker in payload.get("assert_contains") or ()
+                }
+            return response
+
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_LongPageClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-long-page-assertion",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "baseline": {
+                "url": "http://target.test/account",
+                "assert_contains": ["Password Changed"],
+            },
+            "change": {
+                "url": "http://target.test/change",
+                "method": "POST",
+                "body": "password_new=new&password_conf=new&Change=Change",
+                "assert_contains": ["Password Changed"],
+            },
+            "post_change_readback": {
+                "url": "http://target.test/account",
+                "assert_contains": ["Password Changed"],
+            },
+            "rollback": {
+                "url": "http://target.test/change",
+                "method": "POST",
+                "body": "password_new=old&password_conf=old&Change=Change",
+                "assert_contains": ["Password Changed"],
+            },
+            "readback": {
+                "url": "http://target.test/account",
+                "assert_contains": ["Password Changed"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "success"
+    assert payload["change_verified"] is True
+    assert payload["rollback_verified"] is True
+    assert payload["readback_verified"] is True
+
+
 def test_state_change_workflow_requires_rollback(tmp_path) -> None:
     config_path = _write_minimal_config(tmp_path)
     runtime = _TaskToolRuntime(

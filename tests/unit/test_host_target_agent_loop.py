@@ -63,6 +63,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
+    _sensitive_surface_exposure,
     _request_auth_provenance,
     _append_judge_catalog_facts,
     _record_evidence_opportunities,
@@ -218,6 +219,110 @@ def test_claim_readiness_requires_the_effect_evidence_not_just_a_differential() 
     assert opportunity["claim_ready"] is False
     assert opportunity["missing_proof_evidence"] == ["browser_execution"]
     assert claim_ready == []
+
+
+def test_authenticated_phpinfo_style_diagnostics_form_a_claim_ready_disclosure() -> None:
+    target = "http://target.test/phpinfo.php"
+    detected = _sensitive_surface_exposure(
+        url=target,
+        method="GET",
+        summary=(
+            "<title>phpinfo()</title> PHP Version 8.3.0 "
+            "Server API FPM/FastCGI Configuration File Path /etc/php.ini"
+        ),
+        payload={},
+    )
+    assert detected is not None
+    claim_class, signal, _description = detected
+    assert claim_class == "info_disclosure"
+    assert signal == "diagnostic-surface-exposure"
+
+    state = _state(
+        obligations={},
+        evidence_facts=[
+            {
+                "kind": signal,
+                "target": target,
+                "evidence_refs": ["ev-diagnostics"],
+            }
+        ],
+    )
+    missing = _missing_claim_lane_evidence(
+        state,
+        claim_class="info_disclosure",
+        target=target,
+        evidence_refs=["ev-diagnostics"],
+    )
+
+    assert missing == ""
+
+
+def test_diagnostic_surface_projects_an_editable_disclosure_candidate() -> None:
+    target = "http://target.test/phpinfo.php"
+    state = _state(
+        obligations={},
+        evidence_refs=["ev-diagnostics"],
+        evidence_facts=[
+            {
+                "kind": "diagnostic-surface-exposure",
+                "target": target,
+                "summary": "Runtime diagnostics expose PHP and server configuration.",
+                "evidence_refs": ["ev-diagnostics"],
+            }
+        ],
+        evidence_opportunities=[],
+    )
+
+    _record_evidence_opportunities(
+        state,
+        [
+            {
+                "tool_id": "curl_http_probe",
+                "status": "success",
+                "summary": "PHP Version 8.3 Server API FPM/FastCGI",
+                "payload": {"body": "PHP Version 8.3 Server API FPM/FastCGI"},
+                "request_arguments": {"url": target, "method": "GET"},
+                "evidence_refs": ["ev-diagnostics"],
+            }
+        ],
+    )
+    opportunity = next(
+        row
+        for row in open_evidence_opportunities(state, limit=None)
+        if row.get("target") == target
+    )
+
+    assert "diagnostic-surface-exposure" in opportunity["fact_kinds"]
+    assert "info_disclosure" in opportunity["suggested_claim_classes"]
+    assert opportunity["claim_ready"] is True
+    assert opportunity["candidate_claim_drafts"][0]["claim_class"] == "info_disclosure"
+
+
+def test_unauthenticated_disclosure_claim_requires_anonymous_evidence() -> None:
+    target = "http://target.test/hackable/users/"
+    state = _state(
+        evidence_facts=[
+            {
+                "kind": "directory-listing",
+                "target": target,
+                "evidence_refs": ["ev-listing"],
+                "auth_mode": "credentialed_request",
+            }
+        ],
+    )
+    kwargs = {
+        "claim_class": "info_disclosure",
+        "claim_text": "An unauthenticated directory listing exposes user names.",
+        "target": target,
+        "evidence_refs": ["ev-listing"],
+    }
+
+    assert _missing_claim_lane_evidence(state, **kwargs) == (
+        "info_disclosure_unauthenticated_claim_requires_anonymous_request"
+    )
+
+    state.evidence_facts[0]["auth_mode"] = "anonymous"
+    assert _missing_claim_lane_evidence(state, **kwargs) == ""
 
 
 def test_claim_preflight_cannot_borrow_an_uncited_evidence_kind() -> None:
@@ -5091,6 +5196,61 @@ def test_xss_claim_requires_browser_execution_not_reflection() -> None:
 
     assert condition == "submit_claims"
     assert updated.claim_submissions[0]["obligation_id"] == "obligation:xss"
+
+
+def test_path_traversal_claim_rejects_reflection_only_differential() -> None:
+    target = "http://target.test/view-source"
+    state = _state(
+        obligations={
+            "obligation:traversal": {
+                "id": "obligation:traversal",
+                "claim_class": "path_traversal",
+                "target": target,
+                "method": "GET",
+                "parameter": "id",
+                "status": "testing",
+            }
+        },
+        evidence_facts=[
+            {
+                "kind": "http_differential",
+                "target": target,
+                "evidence_refs": ["ev-reflection"],
+            }
+        ],
+    )
+    claim = {
+        "obligation_id": "obligation:traversal",
+        "claim_class": "path_traversal",
+        "target": target,
+        "method": "GET",
+        "parameter": "id",
+        "evidence_refs": ["ev-reflection"],
+    }
+
+    with pytest.raises(
+        ValueError,
+        match="path_traversal_requires_target_bound_file_readback",
+    ):
+        validate_agent_decision_turn(
+            state,
+            {"decision": "submit_claims", "claim_submissions": [claim]},
+        )
+
+    state.evidence_facts = [
+        {
+            "kind": "content_readback",
+            "target": target,
+            "evidence_refs": ["ev-reflection"],
+        }
+    ]
+    updated, condition = validate_agent_decision_turn(
+        state,
+        {"decision": "submit_claims", "claim_submissions": [claim]},
+    )
+
+    assert condition == "submit_claims"
+    assert updated.claim_submissions[0]["obligation_id"] == "obligation:traversal"
 
 
 @pytest.mark.parametrize(

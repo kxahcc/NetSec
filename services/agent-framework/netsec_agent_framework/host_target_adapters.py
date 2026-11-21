@@ -283,7 +283,6 @@ class HostToolGatewayAdapter:
         if not (
             self.parallel_safe is not None
             and self.parallel_safe(probe_call)
-            and str(call.get("reuse_policy") or "reuse_read_only") != "refresh"
         ):
             return ""
         return host_tool_reuse_key(

@@ -624,6 +624,26 @@ def enrich_opportunity_with_proof_plan(
             plan["required_sequence"] = sequence
             if plan.get("missing_evidence"):
                 plan["next_action"] = "execute_required_sequence"
+        if (
+            str(plan.get("claim_class") or "").strip().lower() == "xss"
+            and str(row.get("method") or "").strip().upper()
+            in {"POST", "PUT", "PATCH"}
+            and str(row.get("parameter") or row.get("name") or "").strip()
+        ):
+            parameter = str(row.get("parameter") or row.get("name") or "").strip()
+            plan["browser_action_template"] = {
+                "parameter_selector": f'[name="{parameter}"]',
+                "submit_selector": (
+                    "form input[type='submit'], form button[type='submit'], "
+                    "form button:has-text('Include'), form button:has-text('Submit')"
+                ),
+                "required_action_kinds": ["fill", "click"],
+                "instruction": (
+                    "Submit the observed form in Chromium with the model-chosen "
+                    "marker payload, then assert target-triggered execution. A "
+                    "GET navigation containing the parameter does not exercise a POST sink."
+                ),
+            }
     for plan in plans:
         if ref_kinds or atom_groups:
             ready_refs = _claim_ready_evidence_refs(

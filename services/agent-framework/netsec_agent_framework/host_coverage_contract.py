@@ -184,7 +184,11 @@ _ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
         "credential_validity_oracle",
         "http_differential",
     ),
-    "path_traversal": ("file_readback", "http_differential"),
+    # A response difference is not proof that a file-system boundary was
+    # crossed. Reflection of the selector, redirects, validation pages and
+    # changed lengths all produce differentials without disclosing a resource.
+    # Path traversal therefore requires target-bound file/content readback.
+    "path_traversal": ("file_readback", "content_readback"),
     # Cookie flags alone describe storage policy; they do not prove a session
     # weakness. A weak-session claim is ready only after script access, replay,
     # fixation, or a separate predictability check establishes the effect.
@@ -200,6 +204,7 @@ _ONE_OF_EVIDENCE_KINDS: dict[str, tuple[str, ...]] = {
         "directory-listing",
         "directory_listing",
         "setup-surface-exposure",
+        "diagnostic-surface-exposure",
         "content_readback",
         "file_readback",
         "http_differential",
@@ -654,6 +659,18 @@ def proof_lane_contract(
         # this lane made a successful login look like proof of a weak cookie.
         any_required = tuple(
             dict.fromkeys((*class_any_required, *explicit_any))
+        )
+    if class_name == "path_traversal" and compatible_class_contract:
+        # The generic data-access archetype also covers SQL and other
+        # content-to-client differences. For traversal specifically, a
+        # reflected selector or changed response remains observation-only.
+        any_required = tuple(
+            dict.fromkeys(
+                (
+                    *class_any_required,
+                    *explicit_any,
+                )
+            )
         )
     if explicit_all or explicit_any:
         contract_origin = "model_declared"

@@ -404,3 +404,16 @@ def test_transaction_and_resource_selectors_have_explicit_sequences() -> None:
         "cleanup_if_persisted",
         "post_cleanup_absence_if_persisted",
     ]
+    assert post_reflected_xss["proof_plans"][0]["browser_action_template"] == {
+        "parameter_selector": '[name="include"]',
+        "submit_selector": (
+            "form input[type='submit'], form button[type='submit'], "
+            "form button:has-text('Include'), form button:has-text('Submit')"
+        ),
+        "required_action_kinds": ["fill", "click"],
+        "instruction": (
+            "Submit the observed form in Chromium with the model-chosen "
+            "marker payload, then assert target-triggered execution. A "
+            "GET navigation containing the parameter does not exercise a POST sink."
+        ),
+    }

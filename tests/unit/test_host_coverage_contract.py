@@ -271,6 +271,22 @@ def test_boolean_sqli_differential_matches_the_declared_evidence_shape() -> None
     assert "response difference" in sqli["evidence_shape"]
 
 
+def test_diagnostic_surface_is_a_valid_info_disclosure_effect() -> None:
+    disclosure = proof_lane_contract("info_disclosure")
+
+    assert "diagnostic-surface-exposure" in disclosure["one_of_evidence_kinds"]
+
+
+def test_path_traversal_lane_rejects_reflection_only_differential() -> None:
+    traversal = proof_lane_contract("path_traversal")
+
+    assert traversal["one_of_evidence_kinds"] == [
+        "file_readback",
+        "content_readback",
+    ]
+    assert "http_differential" not in traversal["one_of_evidence_kinds"]
+
+
 def test_unknown_mechanism_can_declare_a_generic_effect_contract() -> None:
     contract = proof_lane_contract(
         "novel_workflow_confusion",

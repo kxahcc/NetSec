@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -657,6 +659,62 @@ def test_r133_golden_trace_replays_without_invariant_violations() -> None:
     assert result["invariants_pass"] is True
     assert result["violations"] == []
     assert result["findings"] == 14
+
+
+def test_r141_unknown_terminal_evidence_is_deferred_before_judge() -> None:
+    trace_path = ROOT / "docs" / "r141-host-contract-trace.json.gz"
+    with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
+        trace = json.load(handle)
+
+    host_state = trace["host_state"]
+    target_review = next(
+        row
+        for row in host_state["obligations"]
+        if row.get("id") == "obligation:objective:target_review"
+    )
+    unknown_ref = (
+        "ev_tool_host_asset_url_798054e338c75cb22395_"
+        "handoff_713b8e39f79d71a7:4a2cdf1e2296129eb9b0"
+    )
+    target = str(target_review["target"])
+    state = HostTargetLoopState(
+        engagement_id=trace["engagement_id"],
+        host_run_id="host_asset_url_798054e338c75cb22395_handoff_713b8e39f79d71a7",
+        target=target,
+        turn_index=107,
+        phase_label="close",
+        evidence_refs=list(host_state.get("evidence_refs") or ()),
+        evidence_facts=list(host_state.get("evidence_facts") or ()),
+        obligations={
+            "obligation:objective:target_review": {
+                **target_review,
+                "status": "ready_for_claim",
+            }
+        },
+    )
+
+    with pytest.raises(ValueError, match="claim_evidence_ref_unknown"):
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "submit_claims",
+                "phase_label": "validate",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:objective:target_review",
+                        "claim_class": "target_review",
+                        "claim_kind": "coverage",
+                        "claim_goal": "refute",
+                        "target": target,
+                        "method": "GET",
+                        "evidence_refs": list(target_review.get("evidence_refs") or ()),
+                        "reason": "The recorded target review cannot cite absent evidence.",
+                    }
+                ],
+            },
+        )
+
+    assert unknown_ref in json.dumps(target_review)
 
 
 def test_r135_behavior_trace_preserves_the_failure_signatures() -> None:

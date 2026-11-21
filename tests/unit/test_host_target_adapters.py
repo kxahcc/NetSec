@@ -1019,6 +1019,7 @@ def test_identical_safe_reads_in_one_batch_are_deduped_even_when_marked_fresh() 
                 "call_id": "fresh-2",
                 "tool_id": "curl_http_probe",
                 "fresh_observation": True,
+                "reuse_policy": "refresh",
                 "arguments": arguments,
             },
         ),

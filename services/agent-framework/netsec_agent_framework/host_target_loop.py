@@ -114,6 +114,7 @@ _DURABLE_EVIDENCE_FACT_KINDS = frozenset(
         "credential_accepted",
         "browser_execution",
         "csrf_state_change",
+        "diagnostic-surface-exposure",
         "upload_acceptance",
         "upload_readback",
         "upload_cleanup_verified",
@@ -6070,6 +6071,7 @@ _EVIDENCE_OPPORTUNITY_HINTS = {
     "upload_acceptance": "file_upload",
     "upload_readback": "file_upload",
     "setup-surface-exposure": "info_disclosure",
+    "diagnostic-surface-exposure": "info_disclosure",
     "directory-listing": "info_disclosure",
     "content_readback": "info_disclosure",
 }
@@ -6096,6 +6098,7 @@ _EVIDENCE_OPPORTUNITY_KIND_PRIORITY = {
     # generic page metadata. Rank it with other immediately actionable evidence
     # so it is triaged before the bounded context window fills with listings.
     "setup-surface-exposure": 1,
+    "diagnostic-surface-exposure": 1,
     "directory-listing": 4,
     "http_response": 5,
 }
@@ -6492,6 +6495,7 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
             "browser_execution",
             "command_output",
             "csrf_state_change",
+            "diagnostic-surface-exposure",
             "directory-listing",
             "file_readback",
             "insecure_session_cookie",
@@ -6523,6 +6527,11 @@ def _candidate_claim_drafts(row: Mapping[str, Any]) -> list[dict[str, Any]]:
             claim = (
                 f"{surface} exposes setup or installation state outside the "
                 "application's authenticated workflow."
+            )
+        elif "diagnostic-surface-exposure" in fact_kinds:
+            claim = (
+                f"{surface} exposes runtime or deployment diagnostics that are "
+                "not ordinary application content."
             )
         elif "source-or-config-exposure" in fact_kinds:
             claim = (
@@ -6841,6 +6850,7 @@ def _missing_claim_lane_evidence(
                 unread_records[:3]
             )
     matched_kinds: set[str] = set()
+    matched_auth_modes: set[str] = set()
     matched_effect_methods: dict[str, set[str]] = {}
     matched_state_change_methods: set[str] = set()
     matched_target_evidence = False
@@ -6879,6 +6889,9 @@ def _missing_claim_lane_evidence(
         if kind in {*required_all, *required_any}:
             matched_kinds.add(kind)
             matched_effect_methods.setdefault(kind, set()).add(fact_method)
+            matched_auth_modes.add(
+                str(fact.get("auth_mode") or "").strip().lower()
+            )
         if kind in _STATE_CHANGE_EVIDENCE_KINDS and fact_method:
             matched_state_change_methods.add(fact_method)
     # Evidence facts are intentionally bounded, while strong evidence
@@ -6995,6 +7008,14 @@ def _missing_claim_lane_evidence(
         not required_any or bool(matched_kinds.intersection(required_any))
     ):
         claim_text_key = str(claim_text or "").casefold()
+        if (
+            class_name == "info_disclosure"
+            and re.search(r"\b(?:unauthenticated|anonymous|without auth)\b", claim_text_key)
+            and not matched_auth_modes.intersection(
+                {"anonymous", "unauthenticated", "no_auth", "none"}
+            )
+        ):
+            return "info_disclosure_unauthenticated_claim_requires_anonymous_request"
         if class_name == "file_upload" and claim_text_key:
             if re.search(
                 r"\b(?:rce|remote code execution|arbitrary command|"
@@ -7043,7 +7064,7 @@ def _missing_claim_lane_evidence(
         "xss": "xss_requires_browser_execution_evidence",
         "sqli": "sqli_requires_control_differential_sql_signal_or_database_readback",
         "command_injection": "command_injection_requires_command_output_or_bound_differential",
-        "path_traversal": "path_traversal_requires_file_readback_or_bound_differential",
+        "path_traversal": "path_traversal_requires_target_bound_file_readback",
     }.get(class_name, "claim_evidence_contract_unsatisfied")
     missing_all = sorted(set(required_all) - matched_kinds)
     missing_any = (

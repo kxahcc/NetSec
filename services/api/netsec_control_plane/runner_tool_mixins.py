@@ -2190,11 +2190,26 @@ class _WebTrafficToolMixin:
                     json.dumps(snapshot, ensure_ascii=False, default=str),
                 )
             )
-            if any(
-                str(marker) not in response_text
+            contains_markers = [
+                str(marker)
                 for marker in (request.get("assert_contains") or ())
                 if str(marker)
+            ]
+            assertion_results = snapshot.get("assertions")
+            assertion_results = (
+                assertion_results if isinstance(assertion_results, Mapping) else {}
+            )
+            # The replay response keeps only an 800-character model-facing
+            # preview, while assertion_results is evaluated against the complete
+            # response before projection. Rechecking contains markers against
+            # the truncated preview made a valid "Password Changed" result fail
+            # whenever that text appeared later in a normal HTML page.
+            if contains_markers and all(
+                marker in assertion_results for marker in contains_markers
             ):
+                if not all(bool(assertion_results.get(marker)) for marker in contains_markers):
+                    return False
+            elif any(marker not in response_text for marker in contains_markers):
                 return False
             if any(
                 str(marker) in response_text

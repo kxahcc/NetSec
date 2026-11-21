@@ -125,3 +125,60 @@ def test_oracle_accepts_equivalent_auth_and_origin_session_surfaces() -> None:
 
     assert by_id["brute-force"]["status"] == "hit"
     assert by_id["weak-session"]["status"] == "hit"
+
+
+def test_oracle_uses_executed_disclosures_and_rejects_reflection_only_traversal() -> None:
+    report = {
+        "engagement_id": "eng",
+        "sections": [
+            {
+                "section_id": "vulnerability_findings",
+                "items": [
+                    {
+                        "finding_id": "csp",
+                        "category": "xss",
+                        "target": "http://target/vulnerabilities/csp/",
+                        "verified": True,
+                        "evidence_ids": ["ev-csp"],
+                        "poc": "POST include=source/jsonp.php?callback=alert",
+                    },
+                    {
+                        "finding_id": "users",
+                        "category": "info_disclosure",
+                        "target": "http://target/hackable/users/",
+                        "verified": True,
+                        "evidence_ids": ["ev-users"],
+                        "poc": "anonymous GET returns Index of /hackable/users",
+                    },
+                    {
+                        "finding_id": "phpinfo",
+                        "category": "info_disclosure",
+                        "target": "http://target/phpinfo.php",
+                        "verified": True,
+                        "evidence_ids": ["ev-phpinfo"],
+                        "poc": "authenticated GET returns phpinfo()",
+                    },
+                    {
+                        "finding_id": "reflection-only",
+                        "category": "path_traversal",
+                        "target": "http://target/vulnerabilities/view_source.php",
+                        "verified": True,
+                        "evidence_ids": ["ev-reflect"],
+                        "poc": "selector is reflected in the page",
+                    },
+                ],
+            }
+        ],
+    }
+
+    result = oracle.score_report(report)
+    by_id = {row["id"]: row for row in result["extended"]}
+
+    assert by_id["csp-bypass"]["status"] == "hit"
+    assert by_id["user-directory-listing"]["status"] == "hit"
+    assert by_id["authenticated-phpinfo"]["status"] == "hit"
+    assert "source-viewer-traversal" not in by_id
+    assert any(
+        row["finding_id"] == "reflection-only"
+        for row in result["unscored_confirmed_findings"]
+    )

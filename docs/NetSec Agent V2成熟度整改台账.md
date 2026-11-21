@@ -1635,3 +1635,54 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
 stored XSS 能进入 accepted finding；brute force 有真实 valid/invalid 子集；POST/PUT 覆盖真实
 收敛；settlement 不再因 session identity 重开；Report Writer 只运行一次。H05 finding 数、
 H07 risk resolution、J02/J05/J06 成本指标仍必须由新 run 重新测量，不能用离线结果替代。
+
+## R141 后离线验证与覆盖面审计（2026-11-21，未起新 run）
+
+R141 的 exact trace 已转为 fail-first golden replay：`target_review` 中真实出现过的
+`ev_tool_...:4a2cdf1e2296129eb9b0` 会在 claim 进入 Judge 前被
+`claim_evidence_ref_unknown` 拒绝。这不是合成反例，而是 R141 原始 terminal state 的重放。
+
+本轮复核又关闭了四类通用缺口：
+
+- path traversal 不再接受普通 `http_differential` 作为充分证据。selector 反射、长度变化和
+  页面差异只能说明输入影响了输出，不能证明文件系统边界被跨越；现在只接受
+  `file_readback` / `content_readback`。
+- `diagnostic-surface-exposure` 已进入 info-disclosure 证明合同、证据候选和可编辑 claim
+  projection。此前 phpinfo 类响应虽能被识别，却不能进入 claim-ready 状态。
+- claim 文案声称 unauthenticated/anonymous disclosure 时，引用证据必须具有 anonymous 请求
+  来源； credentialed readback 不能再冒充未授权暴露。
+- POST client-execution proof plan 现在给出 fill/click 动作模板，明确 GET navigation 不能
+  替代已观测表单的 POST sink。状态事务断言优先使用完整响应上的 `assertion_results`，
+  不再因 800 字符 preview 截断而误判长页面断言。
+- 同一工具批次中的相同只读请求即使模型标记 refresh 也只执行一次，跨回合 refresh 语义不变。
+
+R141 的 15 个 confirmed finding 均有目标绑定证据，未发现应直接删除的重复项。独立覆盖率
+审计显示它们仍不完整，但原因不同：
+
+- 独立执行核验：`/hackable/users/` 无 cookie 请求返回 HTTP 200 和
+  `Index of /hackable/users`；R141 保存的三次读取均带有 credentialed request 来源，因此只能
+  作为真实漏项，不能自动补写 finding。
+- 独立执行核验：复用已认证会话请求 `phpinfo.php` 返回 HTTP 200、`phpinfo()`、PHP Version、
+  Configuration File 和 Server API，确认是可达诊断暴露；R141 未取得该页面证据，证据合同和
+  候选投影已补。
+- default credential 登录已获得 `credential_accepted`，但现有事实不含 credential-origin，
+  不能把任何成功登录自动称为默认口令；需要模型/知识能力给出来源依据。
+- CAPTCHA 当前实例的 recaptcha key 缺失；直接 step-2 no-op 请求仍返回表单且数据库密码未变化，
+  不能把源码层面的理论旁路直接算作已证明漏洞。
+- CSP 已用真实 Chromium 独立验证：低安全级 POST `include=source/jsonp.php?callback=alert`
+  触发目标 origin alert；R141 的漏报是 GET navigation 错配 POST form，proof plan 现在给出
+  表单提交动作。
+- `view_source.php` 的 traversal oracle 证据只有 selector 回显和 “Unknown Vulnerability
+  Source”，没有文件字节。R127 的 reflection-only low finding 属于验证口径错误，不能被
+  继续当作能力基线。外部 oracle 已用三个独立验证的真实项替换该项：CSP POST execution、
+  匿名 `/hackable/users/` 列表和 authenticated phpinfo；oracle 仍不进入 Agent prompt。
+- JavaScript Attacks 是客户端挑战语义，当前没有独立影响证据，不自动生成 finding。
+
+离线验收：全量 unit `4461 passed, 4 skipped`；Host/coverage/proof-plan `436 passed`、
+adapter/replay/tool-depth `122 passed`、guard `170 passed`；Ruff、compileall 与
+`git diff --check` 通过。新 oracle 对 R141 历史报告重算为 core 6/6、extended 5/8，说明 R141
+的 15 条结果确实不完整，同时不再把 source-viewer 回显算作命中。
+这些数字证明合同和回归门通过，不证明真实 recall 或成本改善。独立执行 oracle 已确认
+anonymous directory、authenticated diagnostics 和 CSP POST execution，source-viewer
+reflection-only oracle 已替换。**当前仍为 NO-GO**：剩余工作是重新运行全量受影响回归、
+replay、oracle 回归和 clean package 验证，然后再决定是否启动唯一一次 clean run。
