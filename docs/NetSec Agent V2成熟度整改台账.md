@@ -1608,6 +1608,23 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
 - 当前控制面 `/health` 已确认 `bd3809ac9167011ac2cd373b495c4de86e6ccc07`、worker running、
   active runs/lanes 0、`has_ready=false`。远端受影响回归 `493 passed`，本地相关聚合
   `491 passed`，guard `170 passed`。DVWA uploads 目录已清空，管理员密码恢复为原值。
+
+## R141 clean acceptance run（2026-11-21）
+
+- Engagement：`eng_r141_dvwa_20261121`
+- Build：`89fce51a709a30769e3ba52d46eed645df659d8c`
+- Host：108 turns、117 scorecard model calls、152 tool calls，最终 `failed`。
+- 能力结果：15 findings、9 classes、core recall 6/6、extended recall 5/6、
+  evidence binding 100%、duplicate 0、cache 92.2%、prompt median 109,404。
+- extended 仅缺 source-viewer traversal；oracle 外的 blind SQLi、DOM XSS、
+  `/hackable/flags` 和 `/vulnerabilities` 也被确认。
+- 失败根因：`target_review` terminal obligation 引用了 evidence ledger 中不存在的
+  `ev_tool_...:4a2cdf1e2296129eb9b0`，直到 finish preflight 才由
+  `unknown_terminal_evidence` 拒绝。
+- 修复：claim 进入 Judge 前统一校验 evidence refs；未知 ref 会以
+  `claim_evidence_ref_unknown:<ref>` defer，并从 obligation 中剥离，禁止进入终态。
+- 验收工件：`docs/r141-run-acceptance.txt`、scorecard、oracle、contract/behavior trace。
+- 本轮不立即起第二轮；需部署修复并通过离线 replay/回归后再决定。
 - Ruff、compileall、`git diff --check`：通过。
 - `tests/guard/lab_shape_scan.py`：`FAIL=0`，WARN 仅为既有注释/profile 文本。
 

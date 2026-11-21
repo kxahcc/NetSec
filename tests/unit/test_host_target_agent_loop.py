@@ -8058,6 +8058,54 @@ def test_model_declared_unknown_evidence_contract_overrides_class_defaults() -> 
     ).startswith("claim_evidence_contract_unsatisfied")
 
 
+def test_claim_with_unknown_evidence_ref_is_deferred_before_judge() -> None:
+    target = "http://target.test/"
+    state = _state(
+        target=target,
+        evidence_refs=["ev-known"],
+        evidence_index={
+            "ev-known": {
+                "tool_id": "curl_http_probe",
+                "summary": "known target observation",
+            }
+        },
+        obligations={
+            "obligation:objective:target_review": {
+                "id": "obligation:objective:target_review",
+                "claim_class": "target_review",
+                "claim_kind": "coverage",
+                "target": target,
+                "method": "GET",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-known"],
+            }
+        },
+    )
+
+    with pytest.raises(ValueError) as excinfo:
+        validate_agent_decision_turn(
+            state,
+            {
+                "decision": "submit_claims",
+                "phase_label": "validate",
+                "claim_submissions": [
+                    {
+                        "obligation_id": "obligation:objective:target_review",
+                        "claim_class": "target_review",
+                        "claim_kind": "coverage",
+                        "claim_goal": "refute",
+                        "target": target,
+                        "method": "GET",
+                        "evidence_refs": ["ev-known", "ev-fabricated"],
+                        "reason": "The cited evidence disproves the review proposition.",
+                    }
+                ],
+            },
+        )
+
+    assert "claim_evidence_ref_unknown:ev-fabricated" in str(excinfo.value)
+
+
 def test_opportunity_facts_satisfy_evidence_contracts_after_fact_compaction() -> None:
     weak_target = "http://target.test/"
     docs_target = "http://target.test/docs"

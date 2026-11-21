@@ -1,0 +1,217 @@
+{
+  "schema_version": "netsec.host_contract_replay/1",
+  "turns": 108,
+  "state_snapshots": 112,
+  "terminal_status": "failed",
+  "findings": 15,
+  "verdicts": 21,
+  "coverage_debt": 29,
+  "model_calls": 122,
+  "cache_hit_rate": 0.9185,
+  "component_usage": {
+    "web_surface": {
+      "calls": 4,
+      "prompt_tokens": 84226,
+      "cached_tokens": 72960,
+      "completion_tokens": 7502,
+      "duration_ms": 37849,
+      "cache_hit_rate": 0.8662
+    },
+    "host_pentest": {
+      "calls": 112,
+      "prompt_tokens": 14500854,
+      "cached_tokens": 13510784,
+      "completion_tokens": 295276,
+      "duration_ms": 1831836,
+      "cache_hit_rate": 0.9317
+    },
+    "evidence_judge": {
+      "calls": 21,
+      "prompt_tokens": 354794,
+      "cached_tokens": 190336,
+      "completion_tokens": 118468,
+      "duration_ms": 700991,
+      "cache_hit_rate": 0.5365
+    }
+  },
+  "judge_prefix_change_count": 4,
+  "judge_batch_sizes": [
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "tool_usage": [
+    {
+      "tool_id": "curl_http_probe",
+      "calls": 84,
+      "successful_calls": 82,
+      "failed_calls": 2
+    },
+    {
+      "tool_id": "web_login_form",
+      "calls": 4,
+      "successful_calls": 3,
+      "failed_calls": 1
+    },
+    {
+      "tool_id": "resource_read",
+      "calls": 37,
+      "successful_calls": 37,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "tool_search",
+      "calls": 1,
+      "successful_calls": 1,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "sqlmap_safe_probe",
+      "calls": 1,
+      "successful_calls": 1,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "http_state_change_workflow",
+      "calls": 13,
+      "successful_calls": 8,
+      "failed_calls": 4
+    },
+    {
+      "tool_id": "browser_verify",
+      "calls": 8,
+      "successful_calls": 8,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "tool_detail",
+      "calls": 1,
+      "successful_calls": 1,
+      "failed_calls": 0
+    },
+    {
+      "tool_id": "http_intruder",
+      "calls": 3,
+      "successful_calls": 2,
+      "failed_calls": 0
+    }
+  ],
+  "prompt_token_median": 109404,
+  "host_prompt_token_median": 156436,
+  "contract_failures": 24,
+  "decision_loop_breaker_count": 5,
+  "violations": [],
+  "invariants_pass": true,
+  "behavior": {
+    "schema_version": "netsec.host_behavior_replay/1",
+    "events": 1033,
+    "tool_batches": 54,
+    "settlement_window_count": 1,
+    "report_writer_completion_count": 1,
+    "failures": [
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 14,
+        "first_turn": 3,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "62f2750dcdc5bb3eebfa0a52ae8874fcc518256834df5566926e6e0ffdc267d6"
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 29,
+        "first_turn": 28,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "748bb3883d49022961e7bbf2056ecbfc1de98af8aaa147d22bdb4b18481d9fc9"
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 32,
+        "first_turn": 28,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "748bb3883d49022961e7bbf2056ecbfc1de98af8aaa147d22bdb4b18481d9fc9"
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 32,
+        "first_turn": 28,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "748bb3883d49022961e7bbf2056ecbfc1de98af8aaa147d22bdb4b18481d9fc9"
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 32,
+        "first_turn": 28,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "748bb3883d49022961e7bbf2056ecbfc1de98af8aaa147d22bdb4b18481d9fc9"
+      },
+      {
+        "kind": "all_payloads_matched",
+        "turn": 46,
+        "tool_id": "http_intruder",
+        "payload_count": 5
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 58,
+        "first_turn": 58,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "d089a214e160957b6553d630ff60b30368a691aaf9c42c6dec97035ef0108c24"
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 64,
+        "first_turn": 58,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "d089a214e160957b6553d630ff60b30368a691aaf9c42c6dec97035ef0108c24"
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 64,
+        "first_turn": 58,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "d089a214e160957b6553d630ff60b30368a691aaf9c42c6dec97035ef0108c24"
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 67,
+        "first_turn": 49,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "9ba0138468032dd4f4c3cc7c8e44b505f82ae0c3e73a47cee429f73436799e19"
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 70,
+        "first_turn": 58,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "d089a214e160957b6553d630ff60b30368a691aaf9c42c6dec97035ef0108c24"
+      },
+      {
+        "kind": "duplicate_successful_tool_action",
+        "turn": 70,
+        "first_turn": 58,
+        "tool_id": "curl_http_probe",
+        "argument_fingerprint": "d089a214e160957b6553d630ff60b30368a691aaf9c42c6dec97035ef0108c24"
+      }
+    ],
+    "passed": false
+  },
+  "baseline_failures": []
+}

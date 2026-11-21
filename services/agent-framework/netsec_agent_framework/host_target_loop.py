@@ -15982,6 +15982,67 @@ def validate_agent_decision_turn(
             claim["obligation_id"] = obligation_id
             submission_obligation_ids.append(obligation_id)
             bound_obligation = update.obligations[obligation_id]
+            claim_evidence_refs = _string_values(
+                claim.get("evidence_refs") or claim.get("evidence_ref")
+            )
+            if claim_evidence_refs:
+                ledger_evidence_refs = set(
+                    _evidence_reference_aliases(update.evidence_refs)
+                )
+                ledger_evidence_refs.update(
+                    _evidence_reference_aliases(update.evidence_index.keys())
+                )
+                known_evidence_refs = set(ledger_evidence_refs)
+                for fact in update.evidence_facts:
+                    if isinstance(fact, Mapping):
+                        known_evidence_refs.update(
+                            _evidence_reference_aliases(fact.get("evidence_refs"))
+                        )
+                unknown_evidence_refs = (
+                    [
+                        reference
+                        for reference in claim_evidence_refs
+                        if not set(
+                            _evidence_reference_aliases([reference])
+                        ).intersection(known_evidence_refs)
+                    ]
+                    if ledger_evidence_refs
+                    else []
+                )
+                if unknown_evidence_refs:
+                    reason = (
+                        "claim_evidence_ref_unknown:"
+                        + ",".join(unknown_evidence_refs[:8])
+                    )
+                    contract_deferred_claims.append(
+                        {"obligation_id": obligation_id, "reason": reason}
+                    )
+                    update.obligations[obligation_id] = {
+                        **bound_obligation,
+                        "status": "testing",
+                        "ready_for_claim": False,
+                        "evidence_refs": [
+                            reference
+                            for reference in bound_obligation.get("evidence_refs") or ()
+                            if not set(
+                                _evidence_reference_aliases([reference])
+                            ).intersection(
+                                _evidence_reference_aliases(unknown_evidence_refs)
+                            )
+                        ],
+                        "claim_contract_gap": reason,
+                        "claim_repair_deferred_at_turn": update.turn_index,
+                        "claim_repair_deferred_reason": reason,
+                    }
+                    update.memory.append(
+                        {
+                            "kind": "claim_deferred_for_unknown_evidence_ref",
+                            "obligation_id": obligation_id,
+                            "unknown_evidence_refs": unknown_evidence_refs[:8],
+                            "turn_index": update.turn_index,
+                        }
+                    )
+                    continue
             if not str(
                 claim.get("claim_class") or claim.get("class") or ""
             ).strip():

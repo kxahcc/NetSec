@@ -179,6 +179,12 @@
 - G2：四项机制真实事务验收通过；证据见 `docs/g2-mechanism-acceptance.json`。Report Writer 仍以单元/Judge 合同门为准。
 - G3：阻断，禁止启动。
 
+R141 执行后更新：
+
+- G3 唯一 clean run 已执行，Host 因 `unknown_terminal_evidence` 失败；本轮未启动第二轮。
+- unknown evidence ref 已在 Judge 前 fail closed，并有 R141 失败回归。
+- G3 重新阻断，待修复 build 部署并通过 replay 后再申请下一次唯一 run。
+
 ## 起 run 结论
 
 本地实现门已重新通过：
