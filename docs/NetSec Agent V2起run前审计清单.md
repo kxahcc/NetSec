@@ -431,7 +431,8 @@ CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；c
 - [x] Kali 部署同一 package 后 affected regression `625 passed`，`/health` build identity
   `b71e76eead21`、dirty=false、embedded worker running、active run/lane/claimed/ready 均为 0。
 - [x] DVWA preflight：Kali→target 200、真实表单登录建立、scratch engagement 清理通过；
-  tool preflight `PASS=19 FAIL=0`，Playwright/Chromium 可用。
+  target reset 到 `admin/password`、认证后 uploads `upload_entries=0`；tool preflight
+  `PASS=19 FAIL=0`，Playwright/Chromium 可用。
 
 当前状态：**GO for one clean acceptance run**（仅一次）。包与部署见
 `docs/NetSec Agent V2成熟度整改台账.md` 的 “Exact package 与 Kali 门”。

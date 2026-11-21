@@ -1910,7 +1910,8 @@ GO，也不应启动新 live run。** 两个用户已删除的 Skill 文件保�
 - 同一包在 Kali 的 affected Host/context/replay/proof/tool/browser/oracle 回归：
   `625 passed`。
 - DVWA preflight：Kali→target login 200、真实表单登录建立、scratch engagement 清理后
-  active task/lease 为 0。
+  active task/lease 为 0；数据库已 reset 到 `admin/password`，认证后的 uploads 目录
+  `upload_entries=0`。
 - Tool preflight：`PASS=19 FAIL=0`，Playwright/Chromium 可用。
 - 控制面 `/health`：commit `b71e76eead21`、dirty=false、worker running、active run/lane=0、
   claimed task=0、`has_ready=false`。
