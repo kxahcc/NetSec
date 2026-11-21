@@ -1898,3 +1898,22 @@ late-run POST client-execution 场景。
 
 当前结论：**本地代码门 GO；exact package 与 Kali 部署验证尚未完成，因此整个系统暂不为 release
 GO，也不应启动新 live run。** 两个用户已删除的 Skill 文件保持删除，不恢复、不重新加入包。
+
+### Exact package 与 Kali 门
+
+- 源提交：`b71e76eead21ba96454f8db0abec3091d9b71141`（branch `phase-r/v2`）。
+- 包：`artifacts/packages/netsec-agent-v2-phase-r-v2-b71e76eea.zip`。
+- archive SHA256：`9a9282aba7712a03b86ada79c9aa6dd9faf61b2b56f8cdef8f707226521af89e`。
+- package manifest/health SHA256：`deabf81e9eb9e638ba18b260d4f474fd034693e1385870a5158343c1e05d9a61`。
+- Kali release：`/home/kali/netsec-releases/r146/package`；`--strict-clean` 校验通过
+  `41 required paths + 405 SBOM components`，shell entrypoint syntax 全通过。
+- 同一包在 Kali 的 affected Host/context/replay/proof/tool/browser/oracle 回归：
+  `625 passed`。
+- DVWA preflight：Kali→target login 200、真实表单登录建立、scratch engagement 清理后
+  active task/lease 为 0。
+- Tool preflight：`PASS=19 FAIL=0`，Playwright/Chromium 可用。
+- 控制面 `/health`：commit `b71e76eead21`、dirty=false、worker running、active run/lane=0、
+  claimed task=0、`has_ready=false`。
+
+因此 release/live-run 门正式转为 **GO for one clean acceptance run**。该授权仍只覆盖一次 run；
+启动后若再次出现确定性合同回归，必须回到 replay/fault-injection 层修复，不能并行开第二轮。
