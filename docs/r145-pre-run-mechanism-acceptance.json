@@ -1,7 +1,8 @@
 {
   "schema_version": "netsec.pre_run_mechanism_acceptance/1",
   "generated_at": "2026-11-21T22:20:00+08:00",
-  "source_commit": "229cb1c8b",
+  "source_commit": "cb4be6cf8",
+  "mechanism_verified_on_parent": "14ad31575",
   "target": "http://127.0.0.1:9100",
   "environment": "Kali r145 candidate package plus real Chromium",
   "checks": {

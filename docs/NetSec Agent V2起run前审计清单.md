@@ -350,8 +350,8 @@ R141 后新增起 run 前门（仍未全部满足）：
 - [x] 上述 oracle 修正后重跑全量受影响回归、replay 和 clean package 验证；
   r145 package strict verification 与远端 affected suite 均通过。
 
-独立 oracle 项均已通过；全量回归、replay 与 clean package 验证尚未完成，当前状态保持
-**NO-GO**。
+独立 oracle 项均已通过；全量回归、replay 与 clean package 验证已完成，最终证据见下节的
+R145 pre-run gate。
 
 R143 后补充审计：
 
@@ -374,4 +374,20 @@ R143 后补充审计：
 - [x] 超大动态 guidance 在历史中只保留 kind/instruction/counts；typed workboard 保留完整当前行，
   且未降低 316.8K/320K watermark。
 - [x] context metrics 增加 transcript 字符的 role/kind 归因，下一轮可直接验证成本改善。
-- [ ] 上述回归与 release package 全绿后才可再次起 run。
+- [x] 上述回归与 release package 全绿后才可再次起 run。
+
+R145 最终起 run 前门：
+
+- [x] 最终 build `cb4be6cf8` 的 exact package 通过 `verify-v2-package.sh --strict-clean`。
+- [x] 同一 package 在 Kali 的 affected Host/ledger/context/replay/capability gates 为 `596 passed`。
+- [x] `/health` 报告 commit `cb4be6cf8e0c2a92db19e3e5bea5f09cf68efcbd`、dirty=false、
+  package SHA `6827fd070f3d3343f09cefa264a83fe78b056b4d8cfbf73e530c17d6dd423e7c`。
+- [x] embedded worker 为 running，active runs/lanes/leased tasks/ready work 均为 0。
+- [x] DVWA preflight 通过：Kali→target login 200、真实表单登录建立、scratch engagement 清理后
+  active task/lease 为 0。
+- [x] 最终全量 unit `4480 passed, 4 skipped`、guard `170 passed`、受影响集 `510 passed`。
+- [x] 窄范围真实机制与成本归因证据已保存。
+
+清单中仍有若干 `[ ]` 项明确属于“新 clean run 的验收观察项”，不是起 run 前的实现缺口。
+截至最终复核，**GO for one clean acceptance run**；只允许执行一次，结束后先 replay/归因，
+不得把 live run 当调试器。

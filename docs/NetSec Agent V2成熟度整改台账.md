@@ -1800,3 +1800,20 @@ checkpoint/coverage guidance 在历史中压缩为 kind、instruction、集合�
 
 当前仍保持 **NO-GO**：需要从包含成本修复的最终 commit 重新构建 exact package、重新执行
 远端 affected suite，并在切换服务前完成 DVWA preflight。不得直接把候选包用于 clean run。
+
+R145 最终离线与服务门已完成：
+
+- final source commit：`cb4be6cf8e0c2a92db19e3e5bea5f09cf68efcbd`；
+- package：`netsec-agent-v2-phase-r-v2-cb4be6cf8.zip`；
+- sidecar SHA256：`0946e92029da3e8a2a6df56b8a129886156193fbba6af9e7cbc95ec78866452d`；
+- manifest/embedded package SHA256：`6827fd070f3d3343f09cefa264a83fe78b056b4d8cfbf73e530c17d6dd423e7c`；
+- Kali strict package verification：通过，41 required paths、405 SBOM components；
+- Kali affected suite：`596 passed`；
+- service `/health`：commit 精确匹配、dirty=false、embedded worker running；
+- service workload：active runs/lanes/leased tasks/ready work 全部为 0；
+- DVWA preflight：login path 200、session established、scratch cleanup verified；
+- final full unit：`4480 passed, 4 skipped`；guard：`170 passed`；affected：`510 passed`。
+
+因此起 run 前状态正式转为 **GO for one clean acceptance run**。该授权只覆盖一次 run；启动后
+不得并行开第二轮，结束后必须立即执行失败分类、strict replay、scorecard/oracle 对照与能力
+ratchet。若再次出现同一确定性根因，按既有规则回到故障注入层，而不是继续 live 修补。
