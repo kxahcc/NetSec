@@ -436,3 +436,19 @@ CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；c
 
 当前状态：**GO for one clean acceptance run**（仅一次）。包与部署见
 `docs/NetSec Agent V2成熟度整改台账.md` 的 “Exact package 与 Kali 门”。
+
+## R146 验收结果与再次收口门（2026-11-22）
+
+- [x] 唯一 clean acceptance run 已执行：`eng_r146_dvwa_20261122`，build `b71e76eea`。
+- [x] 结果冻结：12 findings、7 classes、core 6/6、extended 2/8、evidence binding 100%、
+  endpoint coverage 95.65%、cache 88.37%、102 turns / 117 calls、26 debt、score `0.6633 / FAIL`。
+- [x] 确认 Host 的 `target_unreachable` 是 false positive：turn 94/98 的 `browser_verify`
+  `Page.fill` timeout 被错误归为网络 outage；run 后 Windows/Kali 访问 target 均为 HTTP 200。
+- [x] false unreachable 分类、case-only input alias、sibling browser `expect`、directory finding
+  resource retarget 四个确定性根因已实现修复并有 fail-first 回归。
+- [x] R146 scorecard、oracle、strict replay 与 host/behavior trace 已归档为失败基线。
+- [ ] 全量 unit/guard/replay/oracle 与 Web gates 在新修复上重新通过。
+- [ ] exact package 重建、Kali 同包部署及远端 affected suite 重新通过。
+
+当前状态：**NO-GO for any new live run**。R146 不是成功验收；必须先完成上面两个发布/回归门，
+再由 operator 单独决定是否允许下一次 run。

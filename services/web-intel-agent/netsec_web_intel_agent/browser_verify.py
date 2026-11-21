@@ -267,7 +267,23 @@ def _normalize_browser_script(script: object) -> dict:
         return {}
     actions = script.get("actions")
     if isinstance(actions, list):
-        return script
+        normalized = dict(script)
+        expression = script.get("expect") or script.get("assert")
+        has_expect = any(
+            isinstance(action, dict)
+            and str(action.get("kind") or "").strip().lower() == "expect"
+            for action in actions
+        )
+        if expression and not has_expect:
+            # Providers commonly emit both ``actions`` and a sibling
+            # ``expect`` field. The latter is still a required proof action;
+            # dropping it silently turns a browser transaction into an
+            # unverified sequence of clicks.
+            normalized["actions"] = [
+                *actions,
+                {"kind": "expect", "script": str(expression)},
+            ]
+        return normalized
     if script.get("kind"):
         return {"actions": [dict(script)]}
     if script.get("action"):

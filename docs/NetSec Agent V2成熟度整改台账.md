@@ -1918,3 +1918,33 @@ GO，也不应启动新 live run。** 两个用户已删除的 Skill 文件保�
 
 因此 release/live-run 门正式转为 **GO for one clean acceptance run**。该授权仍只覆盖一次 run；
 启动后若再次出现确定性合同回归，必须回到 replay/fault-injection 层修复，不能并行开第二轮。
+
+## R146 clean acceptance run 与失败归因（2026-11-22）
+
+Engagement `eng_r146_dvwa_20261122`，build `b71e76eea`。Host 在 turn 102 以
+`budget_exhausted / target_unreachable` 结束，得到 12 unique findings、7 classes、core recall
+6/6、extended recall 2/8、evidence binding 100%、endpoint coverage 95.65%、cache 88.37%、
+prompt median 91,342、102 turns / 117 calls、26 条 blocking debt，scorecard `0.6633 / FAIL`。
+该 run 保留为失败基线，未启动第二轮。
+
+根因不是靶场掉线。turn 94 和 98 的 `browser_verify` 均因 `Page.fill` selector timeout
+失败，而通用错误文本包含 `timeout`，被 reachability 层误判为连续网络不可达。run 结束后
+Windows 和 Kali 对 `/login.php` 都仍是 HTTP 200。底层输入账本同时存在 evidence-bound
+`txtName/mtxMessage` 和 model-only `txtname/mtxmessage`，proof lane 使用了 lowercase alias；
+且 turn 94 的 sibling `expect` 被 browser helper 忽略。上述三个缺陷共同造成 false
+target-unreachable settlement，后续 CSRF/brute/CSP/stored-XSS proof tail 被提前冻结。
+
+本轮已形成 fail-first 回归并修复：
+
+- browser selector/click/assertion failure 不再计为 target unreachable；只有
+  navigation network error / `Page.goto` timeout 才进入网络不可达计数；
+- browser helper 将 sibling `expect/assert` 合并进 `actions`；
+- input inventory 以 case-insensitive semantic key 去重，保留 evidence-bound 字段拼写与类型；
+  applicability identity 自动恢复这一拼写；proof selector 使用 DOM `i` modifier；
+- canonical directory finding 保留已经证明的 child directory，不再因为 report prose 提及父目录
+  而把 `/hackable/uploads` 改写成 `/hackable`，修复 accepted verdict 与 finding 的一对一关系；
+- R146 12 findings / 26 debt / 6 duplicate action / false-unreachable terminal 已冻结为 golden
+  failure trace。
+
+完整结果与 artifacts 见 `docs/r146-after-action.md`、`docs/r146-acceptance-scorecard.*`、
+`docs/r146-dvwa-oracle.json`、`docs/r146-contract-replay.json` 和 R146 两份 trace。

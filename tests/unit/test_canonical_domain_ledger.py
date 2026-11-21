@@ -42,6 +42,31 @@ def test_directory_finding_ignores_escaped_line_suffix_in_url_candidate() -> Non
     assert method == "GET"
 
 
+def test_directory_finding_keeps_the_exact_proved_child_directory() -> None:
+    verdict = SimpleNamespace(
+        claim_class="info_disclosure",
+        target="http://target.test/hackable/uploads",
+        method="GET",
+        parameter="",
+    )
+
+    target, method = _resource_finding_subject(
+        verdict,
+        {
+            "title": "Apache autoindex enabled on upload storage",
+            "description": (
+                "GET http://target.test/hackable/uploads/ returned "
+                "Index of /hackable/uploads; its parent "
+                "http://target.test/hackable/ also exposes child directories."
+            ),
+            "poc": "GET /hackable/uploads/ and /hackable/",
+        },
+    )
+
+    assert target == "http://target.test/hackable/uploads"
+    assert method == "GET"
+
+
 def test_input_surface_review_debts_collapse_to_one_page_batch() -> None:
     rows = _merge_coverage_debts(
         (

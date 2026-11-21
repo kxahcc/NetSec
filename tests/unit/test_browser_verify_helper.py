@@ -92,6 +92,22 @@ def test_concise_expect_and_direct_action_forms_are_normalized() -> None:
             {"kind": "expect", "script": "document.title === 'MARKER'"}
         ]
     }
+    assert _normalize_browser_script(
+        {
+            "actions": [
+                {"kind": "fill", "selector": "[name='comment']", "value": "MARKER"},
+                {"kind": "click", "selector": "#submit-comment"},
+            ],
+            "expect": "document.title.includes('MARKER')",
+        }
+    ) == {
+        "actions": [
+            {"kind": "fill", "selector": "[name='comment']", "value": "MARKER"},
+            {"kind": "click", "selector": "#submit-comment"},
+            {"kind": "expect", "script": "document.title.includes('MARKER')"},
+        ],
+        "expect": "document.title.includes('MARKER')",
+    }
 
 
 def test_json_string_browser_actions_execute_fill_and_click_end_to_end() -> None:

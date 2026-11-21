@@ -716,7 +716,10 @@ def _proof_frontier_rows(
             in {"POST", "PUT", "PATCH"}
             and parameters
         ):
-            parameter_selector = f'[name="{parameters[0]}"]'
+            # Browser form-field names are often normalized differently by
+            # discovery layers. The proof selector should retain the observed
+            # spelling while matching case-insensitively at the DOM boundary.
+            parameter_selector = f'[name="{parameters[0]}" i]'
             tool_contract = {
                 "tool_id": "browser_verify",
                 "form_submission_required": True,

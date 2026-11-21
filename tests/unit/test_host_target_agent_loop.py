@@ -39,6 +39,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _merge_tool_shortlist,
     _merge_source_shortlist,
     _merge_discovered_endpoints,
+    _merge_input_points,
+    _complete_applicability_identity,
     _merge_observed_surface,
     _merge_exercised_input_coverage,
     _merge_successful_login_coverage,
@@ -6585,6 +6587,106 @@ def test_two_transport_failure_batches_close_target_obligations() -> None:
     assert state.budget["target_unreachable"]["blocked_obligation_ids"] == [
         "obligation:blind"
     ]
+
+
+def test_browser_selector_timeout_is_not_target_unreachable() -> None:
+    target = "http://target.test/vulnerabilities/xss_s/"
+    state = _state(
+        target=target,
+        obligations={
+            "obligation:stored-xss": {
+                "id": "obligation:stored-xss",
+                "status": "needs_evidence",
+                "target": target,
+                "claim_class": "xss",
+            }
+        },
+    )
+    selector_failure = {
+        "tool_id": "browser_verify",
+        "status": "failed",
+        "request_arguments": {"url": target},
+        "summary": (
+            "browser_verify failed (failed): TimeoutError: Page.fill: "
+            "Timeout 30000ms exceeded. Call log: waiting for locator([name='txtname'])"
+        ),
+        "call_id": "browser-selector-1",
+    }
+
+    assert _record_target_reachability_outcomes(state, (selector_failure,)) is False
+    assert _record_target_reachability_outcomes(
+        state,
+        ({**selector_failure, "call_id": "browser-selector-2"},),
+    ) is False
+    assert "target_unreachable" not in state.budget
+    assert state.obligations["obligation:stored-xss"]["status"] == "needs_evidence"
+
+
+def test_browser_navigation_network_error_still_counts_as_unreachable() -> None:
+    target = "http://target.test/vulnerabilities/xss_s/"
+    state = _state(
+        target=target,
+        obligations={
+            "obligation:stored-xss": {
+                "id": "obligation:stored-xss",
+                "status": "needs_evidence",
+                "target": target,
+                "claim_class": "xss",
+            }
+        },
+    )
+    network_failure = {
+        "tool_id": "browser_verify",
+        "status": "failed",
+        "request_arguments": {"url": target},
+        "summary": "Page.goto: net::ERR_CONNECTION_REFUSED",
+        "call_id": "browser-network-1",
+    }
+
+    assert _record_target_reachability_outcomes(state, (network_failure,)) is False
+    assert _record_target_reachability_outcomes(
+        state,
+        ({**network_failure, "call_id": "browser-network-2"},),
+    ) is True
+    assert state.budget["target_unreachable"]["consecutive_failed_batches"] == 2
+
+
+def test_form_input_aliases_keep_the_evidence_bound_field_case() -> None:
+    endpoint = "http://target.test/vulnerabilities/xss_s"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "txtName",
+                "declared_type": "text",
+                "source_ref": "ev-tool-form",
+                "tool_id": "curl_http_probe",
+            },
+            {
+                "endpoint": endpoint,
+                "method": "POST",
+                "location": "body_form",
+                "name": "txtname",
+            },
+        ],
+    )
+
+    _merge_input_points(state, ())
+    completed = _complete_applicability_identity(
+        state,
+        {
+            "endpoint": endpoint,
+            "method": "POST",
+            "location": "body_form",
+            "name": "txtname",
+        },
+    )
+
+    assert [row["name"] for row in state.input_points] == ["txtName"]
+    assert completed["name"] == "txtName"
 
 
 def test_unreachable_target_forces_settlement_without_a_third_probe() -> None:

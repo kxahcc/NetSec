@@ -950,7 +950,11 @@ def _resource_finding_subject(
     ):
         return original_target, original_method
     original = urlparse(original_target)
-    candidates: list[str] = []
+    # Keep the proved subject in the comparison. The retarget is needed when
+    # the verdict target is the form that initiated an effect, but it must not
+    # replace an already-correct directory URL merely because report prose also
+    # mentions its parent index.
+    candidates: list[str] = [original_target]
     for raw in re.findall(r"https?://[^\s<>'\"`)\\\\}]+", text, re.IGNORECASE):
         candidate = _coverage_target(raw.rstrip(".,;:"))
         parsed = urlparse(candidate)
@@ -975,6 +979,8 @@ def _resource_finding_subject(
             score += 10
         if path and path in lowered:
             score += 3
+        if candidate.casefold() == original_target.casefold():
+            score += 2
         scored.append((score, candidate))
     if scored:
         score, selected = max(scored, key=lambda row: (row[0], len(row[1])))

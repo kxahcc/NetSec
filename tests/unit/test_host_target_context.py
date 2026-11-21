@@ -1484,7 +1484,7 @@ def test_coverage_context_keeps_mechanism_units_and_executable_lane_contracts() 
     }
     assert "browser_verify" in frontier_by_class["xss"]["tools"]
     assert frontier_by_class["xss"]["tool_contract"]["parameter_selector"] == (
-        '[name="body"]'
+        '[name="body" i]'
     )
     assert (
         "http_state_change_workflow"
@@ -1591,7 +1591,7 @@ def test_proof_frontier_prioritizes_existing_ready_evidence_and_missing_deltas()
     assert "browser_execution" in xss["observed"]
     assert "browser_verify" in xss["tools"]
     assert xss["tool_contract"]["form_submission_required"] is True
-    assert xss["tool_contract"]["parameter_selector"] == '[name="message"]'
+    assert xss["tool_contract"]["parameter_selector"] == '[name="message" i]'
     assert auth["readiness"] == "needs_effect_evidence"
     assert "web_login_form" in auth["tools"]
 

@@ -274,6 +274,26 @@ _TARGET_TRANSPORT_ERROR_MARKERS = (
     "status 000",
     "http=000",
 )
+_BROWSER_ACTION_FAILURE_MARKERS = (
+    "page.fill:",
+    "page.click:",
+    "page.select_option:",
+    "waiting for locator(",
+    "waiting for selector",
+    "strict mode violation",
+    "element is not visible",
+    "element is not attached",
+    "execution context was destroyed",
+)
+_BROWSER_NETWORK_FAILURE_MARKERS = (
+    "net::err_connection_refused",
+    "net::err_name_not_resolved",
+    "net::err_address_unreachable",
+    "net::err_network_unreachable",
+    "net::err_internet_disconnected",
+    "net::err_timed_out",
+)
+_BROWSER_NAVIGATION_TIMEOUT = re.compile(r"page\.goto:.*timeout", re.IGNORECASE)
 _TARGET_TRANSPORT_TOOL_IDS = frozenset(
     {
         "curl_http_probe",
@@ -3488,6 +3508,15 @@ def _result_transport_failure(result: Mapping[str, Any]) -> bool:
         str(result.get(key) or "")
         for key in ("error", "summary", "stdout", "stderr")
     ).lower()
+    if str(result.get("tool_id") or "") == "browser_verify":
+        # A selector/action failure proves the browser reached a page but the
+        # proposed DOM contract was wrong. It is repairable proof-lane work,
+        # not evidence that the target host is unavailable.
+        if any(marker in text for marker in _BROWSER_ACTION_FAILURE_MARKERS):
+            return False
+        if _BROWSER_NAVIGATION_TIMEOUT.search(text):
+            return True
+        return any(marker in text for marker in _BROWSER_NETWORK_FAILURE_MARKERS)
     return any(marker in text for marker in _TARGET_TRANSPORT_ERROR_MARKERS)
 
 
@@ -6955,20 +6984,23 @@ def _complete_applicability_identity(
     name = str(row.get("name") or "").strip()
     method = str(row.get("method") or "").strip().upper()
     location = str(row.get("location") or "").strip().lower()
-    if not endpoint or not name or (method and location):
+    if not endpoint or not name:
         return row
     matches = [
         candidate
         for candidate in state.input_points
         if isinstance(candidate, Mapping)
         and _canonical_endpoint(candidate.get("endpoint")) == endpoint
-        and str(candidate.get("name") or "").strip() == name
+        and str(candidate.get("name") or "").strip().casefold() == name.casefold()
         and (not method or str(candidate.get("method") or "").strip().upper() == method)
         and (
             not location
             or str(candidate.get("location") or "").strip().lower() == location
         )
     ]
+    matches.sort(key=_input_point_evidence_rank, reverse=True)
+    if matches:
+        row["name"] = str(matches[0].get("name") or name).strip()
     identities = {
         (
             str(candidate.get("method") or "GET").strip().upper(),
@@ -6976,7 +7008,7 @@ def _complete_applicability_identity(
         )
         for candidate in matches
     }
-    if len(identities) == 1:
+    if (not method or not location) and len(identities) == 1:
         observed_method, observed_location = next(iter(identities))
         row["method"] = method or observed_method
         row["location"] = location or observed_location
@@ -11030,6 +11062,24 @@ def _input_unit_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
     )
 
 
+def _input_semantic_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
+    """Identity for inventory/review dedupe while retaining the exact field case."""
+
+    endpoint, method, location, name = _input_unit_key(row)
+    return (endpoint, method, location, name.casefold())
+
+
+def _input_point_evidence_rank(row: Mapping[str, Any]) -> tuple[int, int, int, int]:
+    """Prefer evidence-bound, typed inventory rows over model-only aliases."""
+
+    return (
+        1 if str(row.get("source_ref") or "").strip() else 0,
+        1 if str(row.get("tool_id") or "").strip() else 0,
+        1 if str(row.get("declared_type") or "").strip() else 0,
+        1 if str(row.get("sample") or "").strip() else 0,
+    )
+
+
 def _bounded_inventory_rows(
     state: HostTargetLoopState,
     *,
@@ -11077,7 +11127,12 @@ def _merge_input_points(
             continue
         normalized = _normalize_input_point(row)
         if normalized is not None:
-            merged[_input_unit_key(normalized)] = normalized
+            key = _input_semantic_key(normalized)
+            existing = merged.get(key)
+            if existing is None or _input_point_evidence_rank(
+                normalized
+            ) > _input_point_evidence_rank(existing):
+                merged[key] = normalized
     added = 0
     for raw in rows:
         if not isinstance(raw, Mapping):
@@ -11087,15 +11142,26 @@ def _merge_input_points(
             continue
         if target and _origin_key(row["endpoint"]) != _origin_key(target):
             continue
-        key = _input_unit_key(row)
+        key = _input_semantic_key(row)
         existing = merged.get(key)
         if existing is None:
             merged[key] = row
             added += 1
         else:
+            preferred, fallback = (
+                (row, existing)
+                if _input_point_evidence_rank(row)
+                > _input_point_evidence_rank(existing)
+                else (existing, row)
+            )
             merged[key] = {
-                **existing,
-                **{name: value for name, value in row.items() if value not in ("", False, None)},
+                **fallback,
+                **{
+                    name: value
+                    for name, value in preferred.items()
+                    if value not in ("", False, None)
+                },
+                "name": str(preferred.get("name") or fallback.get("name") or "").strip(),
             }
     state.input_points = _bounded_inventory_rows(
         state,
