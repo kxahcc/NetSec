@@ -1590,6 +1590,12 @@ brute-force tool contract、settlement 时序、无效参数/合同恢复和 end
 - 全量 unit：`4437 passed, 4 skipped`；guard：`168 passed`。
 - R135 strict replay：`invariants_pass=true`、`violations=[]`、15 findings、23 debt，
   说明本轮修复没有改变历史 finding 账本或掩盖真实 debt。
+- R135 behavior trace 已生成：`docs/r135-behavior-trace.json.gz`。它保留模型决策、
+  Host tool batch、Judge、settlement 与 Report Writer 行为 receipt，但不保存原始响应正文。
+- `docs/r135-g1-fault-matrix.json` 已把 11 类故障映射到 20 个当前代码 fail-first 测试；
+  含矩阵 guard 的 G1 门命令 `24 passed`。execute_tools 决策已重新经过当前 Host
+  validator，G1 仍缺 claims/record_state 等完整决策序列重新驱动当前 Host loop 的执行器。
+- G1 相关 Host/replay/tool/ledger/report 聚合：`530 passed`；guard：`170 passed`。
 - Ruff、compileall、`git diff --check`：通过。
 - `tests/guard/lab_shape_scan.py`：`FAIL=0`，WARN 仅为既有注释/profile 文本。
 

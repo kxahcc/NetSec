@@ -1,0 +1,93 @@
+{
+  "schema_version": "netsec.g1_fault_matrix/1",
+  "engagement_id": "eng_r135_dvwa_20261121",
+  "behaviour_trace": "docs/r135-behavior-trace.json.gz",
+  "scenarios": [
+    {
+      "id": "all_payloads_matched",
+      "source_turns": [84],
+      "tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_http_intruder_all_matched_is_not_a_validity_oracle",
+        "tests/unit/test_tool_evidence_contract.py::test_intruder_all_matched_does_not_emit_a_credential_oracle"
+      ]
+    },
+    {
+      "id": "duplicate_successful_tool_action",
+      "source_turns": [24, 28, 36, 39, 40, 41, 55, 56, 61, 64, 73, 74, 83, 100],
+      "tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_identical_no_progress_tool_batch_is_blocked_without_contract_failure",
+        "tests/unit/test_host_target_agent_loop.py::test_repeated_semantic_duplicate_submission_trips_a_circuit_breaker",
+        "tests/unit/test_host_contract_replay.py::test_r135_execute_tool_decisions_run_through_current_host_validation"
+      ]
+    },
+    {
+      "id": "settlement_reopened",
+      "source_turns": [102, 110],
+      "tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_mandatory_state_change_debt_gets_a_proof_tail_before_settlement",
+        "tests/unit/test_host_target_agent_loop.py::test_early_claim_verification_returns_to_proof_without_settlement"
+      ]
+    },
+    {
+      "id": "report_writer_reopened_by_plumbing",
+      "source_turns": [116],
+      "tests": [
+        "tests/unit/test_the_report_writer_runs_once_per_watermark.py::test_agent_framework_plumbing_does_not_retrigger_report_writer"
+      ]
+    },
+    {
+      "id": "session_cookie_identity",
+      "source_turns": [105, 106, 107],
+      "tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_accepted_session_cookie_alias_consumes_exact_evidence_opportunity"
+      ]
+    },
+    {
+      "id": "post_method_coverage",
+      "source_turns": [96, 116],
+      "tests": [
+        "tests/unit/test_canonical_domain_ledger.py::test_completed_post_marks_the_method_surface_visited",
+        "tests/unit/test_host_target_agent_loop.py::test_observed_post_records_method_aware_endpoint_visit"
+      ]
+    },
+    {
+      "id": "stored_xss_transaction",
+      "source_turns": [76, 94, 97, 101],
+      "tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_stored_xss_workflow_proves_browser_execution_and_restoration",
+        "tests/unit/test_host_target_agent_loop.py::test_stored_xss_accepts_one_atomic_transaction_effect_probe"
+      ]
+    },
+    {
+      "id": "intruder_argument_normalization",
+      "source_turns": [65, 74, 79, 84],
+      "tests": [
+        "tests/unit/test_phase_g_tool_depth.py::test_http_intruder_infers_real_form_field_and_comma_payload_list",
+        "tests/unit/test_phase_g_tool_depth.py::test_http_intruder_repairs_absent_query_kind_when_body_has_field"
+      ]
+    },
+    {
+      "id": "missing_native_tool_call",
+      "source_turns": [56, 57, 58, 59],
+      "tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_missing_native_tool_calls_enter_settlement_instead_of_failing"
+      ]
+    },
+    {
+      "id": "terminal_resurrection",
+      "source_turns": [],
+      "tests": [
+        "tests/unit/test_host_contract_replay.py::test_replay_detects_resurrection_duplicate_and_missing_evidence",
+        "tests/unit/test_host_target_agent_loop.py::test_terminal_claim_resubmit_does_not_restore_settlement_coverage_mutation"
+      ]
+    },
+    {
+      "id": "malformed_model_contract",
+      "source_turns": [],
+      "tests": [
+        "tests/unit/test_host_target_agent_loop.py::test_scalar_model_array_fields_are_repairable_contract_errors",
+        "tests/unit/test_host_target_agent_loop.py::test_model_contract_repair_is_bounded"
+      ]
+    }
+  ]
+}

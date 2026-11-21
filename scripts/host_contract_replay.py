@@ -13,6 +13,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import re
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Mapping
@@ -276,6 +277,263 @@ def compact_trace_payload(payload: Any) -> dict[str, Any]:
             host_state,
             include_details=True,
         ),
+    }
+
+
+def _bounded_text(value: Any, limit: int) -> str:
+    text = str(value or "")
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
+def _compact_tool_result(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep the behavior identity and bounded receipt, never a full body."""
+
+    return {
+        "call_id": str(row.get("call_id") or ""),
+        "tool_id": str(row.get("tool_id") or ""),
+        "status": str(row.get("status") or ""),
+        "summary": _bounded_text(row.get("summary"), 700),
+        "request_arguments_preview": _bounded_text(
+            row.get("request_arguments_preview"),
+            1_200,
+        ),
+        "argument_fingerprint": str(row.get("argument_fingerprint") or ""),
+        "evidence_refs": [
+            str(item) for item in _values(row.get("evidence_refs"))[:8]
+        ],
+        "turn_index": int(row.get("turn_index") or 0),
+        "error": _bounded_text(row.get("error"), 300),
+    }
+
+
+def _compact_behavior_state(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Compact a Host transition into inputs needed by behavior replay."""
+
+    ledger = _mapping(state.get("domain_ledger"))
+    settlement = _mapping(state.get("settlement"))
+    return {
+        "turn_index": int(state.get("turn_index") or 0),
+        "phase_label": str(state.get("phase_label") or ""),
+        "terminal_status": str(state.get("terminal_status") or ""),
+        "last_decision": dict(_mapping(state.get("last_decision"))),
+        "hypotheses": [
+            {
+                "id": str(row.get("id") or row.get("hypothesis_id") or ""),
+                "claim_class": str(row.get("claim_class") or row.get("class") or ""),
+                "target": str(row.get("target") or ""),
+                "method": str(row.get("method") or ""),
+                "parameter": str(row.get("parameter") or ""),
+                "status": str(row.get("status") or ""),
+                "evidence_refs": _values(row.get("evidence_refs")),
+            }
+            for row in _hypothesis_rows(state.get("hypotheses"))
+        ],
+        "obligations": [
+            {
+                "id": str(row.get("id") or row.get("obligation_id") or ""),
+                "claim_class": str(row.get("claim_class") or row.get("class") or ""),
+                "target": str(row.get("target") or ""),
+                "method": str(row.get("method") or ""),
+                "parameter": str(row.get("parameter") or ""),
+                "status": str(row.get("status") or ""),
+                "evidence_refs": _values(row.get("evidence_refs")),
+            }
+            for row in _obligation_rows(state.get("obligations"))
+        ],
+        "recent_results": [
+            _compact_tool_result(row)
+            for row in _rows(state.get("recent_results"))
+        ],
+        "verdicts": [
+            {
+                "verdict_id": str(row.get("verdict_id") or ""),
+                "obligation_id": str(row.get("obligation_id") or ""),
+                "claim_class": str(row.get("claim_class") or row.get("class") or ""),
+                "claim_kind": str(row.get("claim_kind") or ""),
+                "status": str(row.get("status") or ""),
+                "target": str(row.get("target") or ""),
+                "method": str(row.get("method") or ""),
+                "parameter": str(row.get("parameter") or ""),
+                "evidence_refs": _values(row.get("evidence_refs")),
+            }
+            for row in (*_rows(ledger.get("verdicts")), *_rows(state.get("domain_verdicts")))
+        ],
+        "settlement": {
+            "complete": bool(settlement.get("complete")),
+            "safe_to_finish": bool(settlement.get("safe_to_finish")),
+            "debt_count": int(settlement.get("debt_count") or 0),
+            "blocking_debt_count": int(settlement.get("blocking_debt_count") or 0),
+            "counts": dict(_mapping(settlement.get("counts"))),
+        },
+        "domain_ledger": {
+            "revision": int(ledger.get("revision") or 0),
+            "finding_count": int(ledger.get("finding_count") or 0),
+            "verdict_count": int(ledger.get("verdict_count") or 0),
+            "coverage_debt_count": int(ledger.get("coverage_debt_count") or 0),
+        },
+        "budget": _compact_budget(state.get("budget")),
+    }
+
+
+def compact_behavior_trace(payload: Any) -> dict[str, Any]:
+    """Build a deterministic behavior fixture for one recorded Host session."""
+
+    envelope = _mapping(payload)
+    events = _event_rows(payload)
+    compact_events: list[dict[str, Any]] = []
+    for event in events:
+        event_type = str(event.get("event_type") or "")
+        state = _mapping(event.get("payload"))
+        compact_payload: dict[str, Any]
+        if event_type in {
+            "host.agent_turn.completed",
+            "host.tool_batch.completed",
+            "host.evidence.judged",
+            "host_run.completed",
+            "host.session.finished",
+        }:
+            compact_payload = _compact_behavior_state(state)
+        elif event_type == "agent_runtime.model_call_completed":
+            if str(state.get("worker_kind") or "") not in {"host_pentest", "evidence_judge"}:
+                continue
+            metadata = _mapping(state.get("metadata"))
+            provider_response = _mapping(metadata.get("provider_response"))
+            compact_payload = {
+                "task_id": str(state.get("task_id") or ""),
+                "turn_index": int(state.get("turn_index") or 0),
+                "status": str(state.get("status") or ""),
+                "worker_kind": str(state.get("worker_kind") or ""),
+                "summary": str(state.get("summary") or ""),
+                "usage": dict(_mapping(state.get("usage"))),
+                "duration_ms": int(state.get("duration_ms") or 0),
+                "provider_response": {
+                    key: provider_response.get(key)
+                    for key in (
+                        "finish_reason",
+                        "content_chars",
+                        "reasoning_chars",
+                        "tool_call_count",
+                        "decision_name",
+                        "claim_submission_count",
+                    )
+                    if provider_response.get(key) not in (None, "", [], {})
+                },
+            }
+        elif event_type.startswith(("agent_framework.", "report.", "agent_runtime.report_writer_")):
+            compact_payload = {
+                "turn_index": int(state.get("turn_index") or state.get("host_target_turn_index") or 0),
+                "status": str(state.get("status") or ""),
+                "content_watermark": str(state.get("content_watermark") or ""),
+                "report_id": str(
+                    state.get("results_report_id")
+                    or state.get("audit_report_id")
+                    or _mapping(state.get("report")).get("report_id")
+                    or _mapping(state.get("lifecycle")).get("report_id")
+                    or ""
+                ),
+            }
+        else:
+            continue
+        compact_events.append(
+            {
+                "event_id": str(event.get("event_id") or ""),
+                "event_type": event_type,
+                "payload": compact_payload,
+            }
+        )
+    return {
+        "schema_version": "netsec.host_behavior_trace/1",
+        "engagement_id": str(envelope.get("engagement_id") or ""),
+        "events": compact_events,
+    }
+
+
+def audit_behavior_trace(payload: Any) -> dict[str, Any]:
+    """Detect deterministic failure signatures in a recorded behavior trace."""
+
+    events = _event_rows(payload)
+    failures: list[dict[str, Any]] = []
+    tool_batches = 0
+    seen_successful_actions: dict[tuple[str, str], int] = {}
+    settlement_starts: list[int] = []
+    previous_settlement = False
+    report_completions: list[int] = []
+    plumbing_between_reports: list[str] = []
+
+    for index, event in enumerate(events):
+        event_type = str(event.get("event_type") or "")
+        state = _mapping(event.get("payload"))
+        turn = int(state.get("turn_index") or 0)
+        raw_settlement_mode = _mapping(state.get("budget")).get("settlement_mode")
+        if raw_settlement_mode is not None:
+            settlement_mode = bool(raw_settlement_mode)
+            if settlement_mode and not previous_settlement:
+                settlement_starts.append(turn)
+            previous_settlement = settlement_mode
+
+        if event_type == "host.tool_batch.completed":
+            tool_batches += 1
+            for result in _rows(state.get("recent_results")):
+                summary = str(result.get("summary") or "")
+                all_match = re.search(
+                    r"(?:Intruder completed:\s*)?(\d+)\s+payload\(s\),\s*(\d+)\s+matched",
+                    summary,
+                    re.IGNORECASE,
+                )
+                if all_match and int(all_match.group(1)) >= 5 and int(all_match.group(2)) == int(all_match.group(1)):
+                    failures.append(
+                        {
+                            "kind": "all_payloads_matched",
+                            "turn": turn,
+                            "tool_id": str(result.get("tool_id") or ""),
+                            "payload_count": int(all_match.group(1)),
+                        }
+                    )
+                tool_id = str(result.get("tool_id") or "")
+                fingerprint = str(result.get("argument_fingerprint") or "")
+                status = str(result.get("status") or "").strip().lower()
+                if tool_id and fingerprint and status in {"success", "completed"}:
+                    identity = (tool_id, fingerprint)
+                    if identity in seen_successful_actions:
+                        failures.append(
+                            {
+                                "kind": "duplicate_successful_tool_action",
+                                "turn": turn,
+                                "first_turn": seen_successful_actions[identity],
+                                "tool_id": tool_id,
+                                "argument_fingerprint": fingerprint,
+                            }
+                        )
+                    else:
+                        seen_successful_actions[identity] = turn
+
+        if event_type == "agent_runtime.report_writer_completed":
+            report_completions.append(index)
+        elif report_completions and event_type.startswith("agent_framework."):
+            plumbing_between_reports.append(event_type)
+
+    if len(settlement_starts) > 1:
+        failures.append(
+            {
+                "kind": "settlement_reopened",
+                "turns": settlement_starts,
+            }
+        )
+    if len(report_completions) > 1 and plumbing_between_reports:
+        failures.append(
+            {
+                "kind": "report_writer_reopened_by_plumbing",
+                "event_types": sorted(set(plumbing_between_reports)),
+            }
+        )
+    return {
+        "schema_version": "netsec.host_behavior_replay/1",
+        "events": len(events),
+        "tool_batches": tool_batches,
+        "settlement_window_count": len(settlement_starts),
+        "report_writer_completion_count": len(report_completions),
+        "failures": failures,
+        "passed": not failures,
     }
 
 
@@ -766,6 +1024,42 @@ def _fetch_host_state(base_url: str, engagement_id: str) -> dict[str, Any]:
         return dict(_mapping(json.load(response)))
 
 
+def _write_trace_file(path_text: str, trace: Mapping[str, Any]) -> None:
+    from pathlib import Path
+
+    output = Path(path_text)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.suffix == ".gz":
+        rendered = (
+            json.dumps(
+                trace,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            )
+            + "\n"
+        ).encode("utf-8")
+        with output.open("wb") as raw:
+            with gzip.GzipFile(
+                filename="",
+                fileobj=raw,
+                mode="wb",
+                mtime=0,
+            ) as handle:
+                handle.write(rendered)
+        return
+    output.write_text(
+        json.dumps(
+            trace,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engagement_id", nargs="?")
@@ -782,7 +1076,17 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="write a sanitized deterministic trace fixture",
     )
+    parser.add_argument(
+        "--write-behavior-trace",
+        default="",
+        help="write a deterministic model/tool/Judge/report behavior fixture",
+    )
     parser.add_argument("--strict", action="store_true")
+    parser.add_argument(
+        "--behavior-strict",
+        action="store_true",
+        help="fail on deterministic behavior failure signatures",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.events_json:
@@ -810,41 +1114,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         parser.error("engagement_id or --events-json is required")
     if args.write_compact_trace:
-        from pathlib import Path
-
-        output = Path(args.write_compact_trace)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        trace = compact_trace_payload(payload)
-        if output.suffix == ".gz":
-            rendered = (
-                json.dumps(
-                    trace,
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                    sort_keys=True,
-                )
-                + "\n"
-            ).encode("utf-8")
-            with output.open("wb") as raw:
-                with gzip.GzipFile(
-                    filename="",
-                    fileobj=raw,
-                    mode="wb",
-                    mtime=0,
-                ) as handle:
-                    handle.write(rendered)
-        else:
-            output.write_text(
-                json.dumps(
-                    trace,
-                    ensure_ascii=False,
-                    indent=2,
-                    sort_keys=True,
-                )
-                + "\n",
-                encoding="utf-8",
-            )
+        _write_trace_file(args.write_compact_trace, compact_trace_payload(payload))
+    if args.write_behavior_trace:
+        _write_trace_file(args.write_behavior_trace, compact_behavior_trace(payload))
     replay = audit_events(payload)
+    replay["behavior"] = audit_behavior_trace(payload)
     failures: list[str] = []
     if args.baseline_json:
         from pathlib import Path
@@ -862,6 +1136,8 @@ def main(argv: list[str] | None = None) -> int:
     if not replay["invariants_pass"]:
         return 1
     if failures and args.strict:
+        return 1
+    if args.behavior_strict and not replay["behavior"]["passed"]:
         return 1
     return 0
 

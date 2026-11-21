@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import gzip
 import json
+import sys
 from pathlib import Path
 
 
@@ -14,6 +15,14 @@ SPEC = importlib.util.spec_from_file_location(
 assert SPEC and SPEC.loader
 replay = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(replay)
+
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+
+from netsec_agent_framework.host_target_loop import (  # noqa: E402
+    HostTargetLoopState,
+    validate_agent_decision_turn,
+)
 
 
 def _turn(index: int, **payload):
@@ -425,6 +434,171 @@ def test_compressed_trace_is_deterministic_and_loadable(tmp_path: Path) -> None:
     assert loaded["schema_version"] == "netsec.host_contract_trace/1"
 
 
+def test_behavior_trace_keeps_receipts_without_raw_response_bodies() -> None:
+    payload = {
+        "engagement_id": "eng-behavior",
+        "events": [
+            {
+                "event_id": "evt-tool",
+                "event_type": "host.tool_batch.completed",
+                "payload": {
+                    "turn_index": 1,
+                    "last_decision": {"decision": "execute_tools"},
+                    "budget": {"settlement_mode": False},
+                    "settlement": {"debt_count": 1},
+                    "recent_results": [
+                        {
+                            "call_id": "call-1",
+                            "tool_id": "curl_http_probe",
+                            "status": "success",
+                            "summary": "HTTP/1.1 200 OK\nRAW_RESPONSE_BODY",
+                            "request_arguments_preview": '{"url":"http://target.test"}',
+                            "argument_fingerprint": "fingerprint-1",
+                            "evidence_refs": ["ev-1"],
+                        }
+                    ],
+                    "raw_response_body": "RAW_RESPONSE_BODY",
+                },
+            },
+            {
+                "event_id": "evt-judge",
+                "event_type": "host.evidence.judged",
+                "payload": {
+                    "turn_index": 2,
+                    "last_decision": {"decision": "submit_claims"},
+                    "domain_verdicts": [
+                        {
+                            "verdict_id": "v1",
+                            "status": "accepted",
+                            "evidence_refs": ["ev-1"],
+                        }
+                    ],
+                },
+            },
+            {
+                "event_id": "evt-report",
+                "event_type": "agent_runtime.report_writer_completed",
+                "payload": {"content_watermark": "evt-tool"},
+            },
+        ],
+    }
+
+    trace = replay.compact_behavior_trace(payload)
+
+    assert trace["schema_version"] == "netsec.host_behavior_trace/1"
+    assert [row["event_type"] for row in trace["events"]] == [
+        "host.tool_batch.completed",
+        "host.evidence.judged",
+        "agent_runtime.report_writer_completed",
+    ]
+    assert "raw_response_body" not in json.dumps(trace)
+    assert trace["events"][0]["payload"]["recent_results"][0]["call_id"] == "call-1"
+    assert trace["events"][1]["payload"]["verdicts"][0]["verdict_id"] == "v1"
+
+
+def test_behavior_replay_detects_r135_failure_shapes() -> None:
+    payload = {
+        "events": [
+            {
+                "event_type": "host.tool_batch.completed",
+                "payload": {
+                    "turn_index": 1,
+                    "budget": {"settlement_mode": False},
+                    "recent_results": [
+                        {
+                            "tool_id": "http_intruder",
+                            "status": "success",
+                            "summary": "Intruder completed: 6 payload(s), 6 matched.",
+                            "argument_fingerprint": "same-action",
+                        },
+                        {
+                            "tool_id": "http_intruder",
+                            "status": "success",
+                            "summary": "second receipt",
+                            "argument_fingerprint": "same-action",
+                        },
+                    ],
+                },
+            },
+            {
+                "event_type": "host.agent_turn.completed",
+                "payload": {"turn_index": 2, "budget": {"settlement_mode": True}},
+            },
+            {
+                "event_type": "host.agent_turn.completed",
+                "payload": {"turn_index": 3, "budget": {"settlement_mode": False}},
+            },
+            {
+                "event_type": "host.agent_turn.completed",
+                "payload": {"turn_index": 4, "budget": {"settlement_mode": True}},
+            },
+            {
+                "event_type": "agent_runtime.report_writer_completed",
+                "payload": {"content_watermark": "evt-1"},
+            },
+            {
+                "event_type": "agent_framework.graph_run",
+                "payload": {},
+            },
+            {
+                "event_type": "agent_runtime.report_writer_completed",
+                "payload": {"content_watermark": "evt-2"},
+            },
+        ]
+    }
+
+    result = replay.audit_behavior_trace(payload)
+    kinds = {row["kind"] for row in result["failures"]}
+
+    assert result["passed"] is False
+    assert kinds == {
+        "all_payloads_matched",
+        "duplicate_successful_tool_action",
+        "settlement_reopened",
+        "report_writer_reopened_by_plumbing",
+    }
+
+
+def test_behavior_replay_accepts_one_discriminating_proof_and_one_report() -> None:
+    payload = {
+        "events": [
+            {
+                "event_type": "host.tool_batch.completed",
+                "payload": {
+                    "turn_index": 1,
+                    "budget": {"settlement_mode": False},
+                    "recent_results": [
+                        {
+                            "tool_id": "http_intruder",
+                            "status": "success",
+                            "summary": "Intruder completed: 6 payload(s), 1 matched.",
+                            "argument_fingerprint": "credential-differential",
+                        }
+                    ],
+                },
+            },
+            {
+                "event_type": "host.agent_turn.completed",
+                "payload": {"turn_index": 2, "budget": {"settlement_mode": True}},
+            },
+            {
+                "event_type": "agent_framework.graph_run",
+                "payload": {},
+            },
+            {
+                "event_type": "agent_runtime.report_writer_completed",
+                "payload": {"content_watermark": "evt-1"},
+            },
+        ]
+    }
+
+    result = replay.audit_behavior_trace(payload)
+
+    assert result["passed"] is True
+    assert result["settlement_window_count"] == 1
+    assert result["report_writer_completion_count"] == 1
+
+
 def test_resource_retargeted_finding_is_matched_by_verdict_identity() -> None:
     payload = {
         "events": [],
@@ -473,3 +647,115 @@ def test_r133_golden_trace_replays_without_invariant_violations() -> None:
     assert result["invariants_pass"] is True
     assert result["violations"] == []
     assert result["findings"] == 14
+
+
+def test_r135_behavior_trace_preserves_the_failure_signatures() -> None:
+    trace_path = ROOT / "docs" / "r135-behavior-trace.json.gz"
+    with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
+        trace = json.load(handle)
+
+    result = replay.audit_behavior_trace(trace)
+    kinds = {row["kind"] for row in result["failures"]}
+    settlement = next(
+        row for row in result["failures"] if row["kind"] == "settlement_reopened"
+    )
+
+    assert trace["schema_version"] == "netsec.host_behavior_trace/1"
+    assert result["passed"] is False
+    assert result["settlement_window_count"] == 2
+    assert result["report_writer_completion_count"] == 2
+    assert settlement["turns"] == [102, 110]
+    assert {
+        "all_payloads_matched",
+        "duplicate_successful_tool_action",
+        "settlement_reopened",
+        "report_writer_reopened_by_plumbing",
+    } <= kinds
+
+
+def test_r135_execute_tool_decisions_run_through_current_host_validation() -> None:
+    trace_path = ROOT / "docs" / "r135-behavior-trace.json.gz"
+    with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
+        trace = json.load(handle)
+
+    prior_results: list[dict] = []
+    accepted_turns: list[int] = []
+    suppressed_turns: list[int] = []
+    for event in trace["events"]:
+        if event["event_type"] != "host.tool_batch.completed":
+            continue
+        payload = event["payload"]
+        decision = payload.get("last_decision") or {}
+        if decision.get("decision") != "execute_tools":
+            continue
+        calls = []
+        for index, result in enumerate(payload.get("recent_results") or ()):
+            try:
+                arguments = json.loads(
+                    result.get("request_arguments_preview") or "{}"
+                )
+            except (TypeError, ValueError):
+                arguments = {}
+            calls.append(
+                {
+                    "call_id": result.get("call_id") or f"replay-{index}",
+                    "tool_id": result.get("tool_id"),
+                    "arguments": arguments,
+                }
+            )
+        state = HostTargetLoopState(
+            engagement_id=payload.get("engagement_id") or "eng-replay",
+            host_run_id=payload.get("host_run_id") or "run-replay",
+            target=payload.get("target") or "http://target.test/",
+            turn_index=int(payload.get("turn_index") or 0),
+            phase_label=payload.get("phase_label") or "",
+            hypotheses=list(payload.get("hypotheses") or ()),
+            obligations={
+                str(row.get("id")): dict(row)
+                for row in payload.get("obligations") or ()
+                if row.get("id")
+            },
+            evidence_refs=list(payload.get("evidence_refs") or ()),
+            input_points=list(payload.get("input_points") or ()),
+            discovered_endpoints=list(payload.get("discovered_endpoints") or ()),
+            visited_endpoints=list(payload.get("visited_endpoints") or ()),
+            surface_review_records=list(
+                payload.get("surface_review_records") or ()
+            ),
+            durable_mutations=list(payload.get("durable_mutations") or ()),
+            recent_results=prior_results[-24:],
+            budget=dict(payload.get("budget") or {}),
+        )
+        update, _condition = validate_agent_decision_turn(
+            state,
+            {
+                "decision": "execute_tools",
+                "phase_label": payload.get("phase_label") or "observe",
+                "reason": decision.get("reason") or "recorded decision replay",
+                "tool_calls": calls,
+            },
+        )
+        accepted_turns.append(state.turn_index)
+        if any(
+            row.get("kind") == "duplicate_tool_calls_suppressed"
+            for row in update.memory[-5:]
+        ):
+            suppressed_turns.append(state.turn_index)
+        for result in payload.get("recent_results") or ():
+            try:
+                arguments = json.loads(
+                    result.get("request_arguments_preview") or "{}"
+                )
+            except (TypeError, ValueError):
+                arguments = {}
+            prior_results.append(
+                {
+                    "tool_id": result.get("tool_id"),
+                    "status": result.get("status"),
+                    "argument_fingerprint": result.get("argument_fingerprint"),
+                    "request_arguments": arguments,
+                }
+            )
+
+    assert len(accepted_turns) == 70
+    assert suppressed_turns == [36, 40, 55]
