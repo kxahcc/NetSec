@@ -1,0 +1,29 @@
+{
+  "schema_version": "netsec.acceptance_oracle_regression/1",
+  "baseline_engagement_id": "eng_r134_dvwa_20261120",
+  "candidate_engagement_id": "eng_r135_dvwa_20261121",
+  "passed": false,
+  "failures": [
+    {
+      "kind": "capability_regressed",
+      "section": "extended",
+      "capability_id": "stored-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_s/"
+    }
+  ],
+  "baseline": {
+    "unique_confirmed_count": 10,
+    "core_recall": 1.0,
+    "extended_recall": 0.5,
+    "evidence_bound_ratio": 1.0,
+    "duplicate_confirmed_count": 0
+  },
+  "candidate": {
+    "unique_confirmed_count": 15,
+    "core_recall": 1.0,
+    "extended_recall": 0.5,
+    "evidence_bound_ratio": 1.0,
+    "duplicate_confirmed_count": 0
+  }
+}

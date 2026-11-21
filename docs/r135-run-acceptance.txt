@@ -1,0 +1,98 @@
+R135 CLEAN ACCEPTANCE RUN
+=======================
+
+Engagement: eng_r135_dvwa_20261121
+Host run: host_asset_url_798054e338c75cb22395_handoff_2eb38c32f6b557ff
+Execution build: eab61097427c / eab61097427cac002bd1f3f2b2079c6ccda7dc1a
+Lab profile: intentionally empty
+Result: FAIL / NO-GO for benchmark, but highest aggregate score so far
+
+Lifecycle
+---------
+- Host status: succeeded
+- Terminal: finished
+- Completion mode: truthful_partial_finish
+- Turns: 116
+- Settlement windows: 96 proof -> 102 mandatory proof tail -> 110 settlement -> 118 second settlement window
+- Model calls: 134
+- Host tool calls: 177; scorecard observed 185
+- Open obligations: 0
+- Accepted verdicts: 15
+- Confirmed findings: 15
+- Confirmed classes: 9
+- Canonical coverage debt: 23
+- Active tasks after finish: 0
+- Active leases: 0
+- Active sessions: 0
+- Report Writer: completed results report (draft lifecycle)
+
+Capability
+----------
+- Core recall: 6/6 (100%)
+- Extended recall: 3/6 (50%)
+- Evidence-bound findings: 100%
+- Duplicate findings: 0
+- Endpoint coverage: 75.6%
+- Confirmed: command injection, SQLi, blind SQLi, reflected XSS, DOM XSS,
+  file inclusion, unrestricted file upload, CSRF password change, weak session,
+  setup exposure, phpinfo exposure, /hackable/flags listing, /hackable/users
+  listing and /hackable/uploads listing.
+- Missing oracle capabilities: stored XSS, brute force, source-viewer traversal.
+
+Comparison
+----------
+Run   Findings  Classes  Core   Extended  Cache   Prompt median  Turns  Calls  Score
+R124  20        9        6/6    5/6       89.83%  115,798        117    148    0.7188
+R133  14        7        5/6    4/6       91.11%  102,065        106    121    0.7000
+R134  10        8        6/6    3/6       91.19%   92,396        102    109    0.7941
+R135  15        9        6/6    3/6       90.02%   88,267        116    134    0.8061
+
+The generic fixes worked in the live path:
+- Upload readback produced /hackable/uploads as a high-priority sibling surface
+  and it became a confirmed directory-listing finding.
+- The scope fix no longer rejected brute-force attempts as out of scope.
+- Unknown evidence produced additional DOM XSS, phpinfo and directory findings.
+- At turn 96 the mandatory proof tail triggered and execution did not freeze in
+  settlement; the run continued through 102 and still finished naturally.
+- No upload artifact remained after the run, and admin/password login works.
+
+Remaining failures / root causes
+--------------------------------
+1. Stored XSS regressed from R134. The xss_s mutation was not restored with a
+   complete baseline/readback proof, and no browser execution was bound to a
+   claim. The unresolved mutation and blocked surface review remained debt.
+2. Brute force still did not close. Scoping is fixed, but http_intruder rejected
+   the first ten attempts on insertion-point/payload contracts. The two accepted
+   runs did not establish a useful credential-validity differential on the real
+   form; a later GET query run matched all payloads and was not valid brute-force
+   proof.
+3. The run required two settlement extensions (110 and 118) after an early
+   finish attempt, indicating settlement/frontier timing is still too late.
+4. Contract failures remain high: state reports 11; replay sees 19 contract
+   failures. Invalid tool arguments: 13. Tool failure repair rate: 13%.
+5. Context/cost remain above target: prompt median 88,267 tokens, Host prompt
+   median 155,987, 134 model calls and 116 turns. Cache is 90.02%.
+6. Endpoint coverage fell to 75.6% while discovered-but-unvisited status remains
+   a scorecard failure; evidence conversion is better but discovery completion is
+   still not broad enough.
+7. The first report-writer task completed, then a second report-writer task ran
+   and superseded it. Final state is clean, but duplicate lifecycle work adds cost.
+
+Acceptance artifacts
+--------------------
+- docs/r135-acceptance-scorecard.md
+- docs/r135-acceptance-scorecard.json
+- docs/r135-dvwa-oracle.json
+- docs/r135-oracle-regression-vs-r124.json
+- docs/r135-oracle-regression-vs-r134.json
+- docs/r135-contract-replay.json
+- docs/r135-host-contract-trace.json.gz
+- docs/r135-cache-prefix-replay.json
+- docs/r135-run-report.md
+
+Gate decision
+-------------
+The system is materially healthier and the live proof-tail/candidate fixes work,
+but it remains NO-GO. Stored XSS, brute-force proof, settlement scheduling,
+contract recovery, tool argument quality and endpoint breadth must be closed
+before another live acceptance run.

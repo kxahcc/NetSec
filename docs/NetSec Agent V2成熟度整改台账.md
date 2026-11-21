@@ -1507,3 +1507,48 @@ regression，再决定是否允许 R135。
 
 结论仍不是 GO：这些修复消除了 R134 已确认的机制缺口，但必须通过下一次 clean run
 验证 scope、父目录探测、candidate 转化、proof tail、清理证明和 context/cache 的真实闭环。
+
+## R135 clean run 验收（2026-11-21）
+
+- Engagement：`eng_r135_dvwa_20261121`
+- Host run：`host_asset_url_798054e338c75cb22395_handoff_2eb38c32f6b557ff`
+- 执行 build：`eab61097427cac002bd1f3f2b2079c6ccda7dc1a`
+- Host：`succeeded / finished`，116 turns，134 model calls，177 Host tool calls。
+- 结果：15 confirmed findings、9 classes、0 duplicate、core recall 6/6，
+  extended recall 3/6，evidence-bound 100%，endpoint coverage 75.6%。
+- scorecard `0.8061`，为历史最高，但仍为 **FAIL / NO-GO**。
+- cache `90.02%`，prompt median `88,267`，Host prompt median `155,987`。
+- R134 后新增机制在 live 中生效：`/hackable/uploads` 父目录自动进入 frontier 并成为
+  confirmed finding；scope 修复后 brute 不再被误判为 scope 外；DOM XSS、phpinfo、
+  `/hackable/flags`、`/hackable/users` 等额外发现进入结果。
+- turn 96 的 mandatory proof tail 实际触发，上限从 102 扩展到 110/118；Host 没有
+  被无工具 settlement 提前冻结，最终 0 open obligation、0 active task/lease。
+- 运行后 uploads 目录为空，DVWA `admin/password` 登录正常。
+
+### R135 未收口
+
+1. stored XSS 回归缺失：`xss_s` mutation 没有完整 restoration proof，也没有浏览器执行
+   绑定，保留为 mutation/surface debt。
+2. brute force 缺失：scope 已修复，但 `http_intruder` 十次左右的 insertion point /
+   payload contract 失败；最终有效请求没有建立可信的重复凭据差分。
+3. settlement 进行了两次扩展（110、118），说明 closure/frontier 进入终端仍偏晚。
+4. state 记录 11 次 contract failure，replay 统计 19；无效参数 13 次，工具失败修复率 13%。
+5. endpoint coverage 75.6%，仍低于 85%；模型声明风险相关输入处置率 74%，剩余 12 项。
+6. Report Writer 首份完成后又有第二份 superseding writer task，最终清理干净但产生重复成本。
+
+验收产物：
+
+- `docs/r135-run-acceptance.txt`
+- `docs/r135-acceptance-scorecard.md`
+- `docs/r135-acceptance-scorecard.json`
+- `docs/r135-dvwa-oracle.json`
+- `docs/r135-oracle-regression-vs-r124.json`
+- `docs/r135-oracle-regression-vs-r134.json`
+- `docs/r135-contract-replay.json`
+- `docs/r135-host-contract-trace.json.gz`
+- `docs/r135-cache-prefix-replay.json`
+- `docs/r135-run-report.md`
+
+结论：机制修复不是无效的，R135 从 R134 的 10 条恢复至 15 条并达到历史最高 score，
+但“成熟自主 Agent”仍未达标。下一轮 live run 前必须收口 stored-XSS transaction、
+brute-force tool contract、settlement 时序、无效参数/合同恢复和 endpoint breadth。
