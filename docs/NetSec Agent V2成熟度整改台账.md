@@ -2249,3 +2249,21 @@ strict package verification 通过，同包相关 suite `615 passed`；服务绑
 `9325fd6be52c`、dirty=false、worker running、active workload 全 0，固定
 `deepseek_official / deepseek-flash`、1M/900K，live provider probe=`ok`，tooling
 required/recommended missing 均为 0。未启动新的 live run。
+
+## R160 clean acceptance run（2026-11-22）
+
+Engagement `eng_r160_dvwa_20261122`，build `9325fd6be52c`。Host 终态为
+`budget_exhausted / unresolved_work_at_settlement_end`，12 unique findings、7 classes、
+core 4/6、extended 2/8、evidence binding 100%、endpoint coverage 79.07%、cache 89.02%、
+prompt median 97,006、109 turns / 122 model calls / 173 tool calls、15 debt，
+scorecard `0.6633 / FAIL`。这是唯一一次 R160 acceptance run，未补跑。
+
+确认通过的能力：命令注入、反射 XSS、文件包含、setup exposure、weak session、
+uploads directory。仍缺失：SQLi、文件上传、stored XSS、CSRF、brute-force、CSP、
+用户目录和 phpinfo。capability gate 对 R124/R145 均失败。
+
+主要根因：SQLi 的 UNION 证据被错误扩大为 users 表读回；upload workflow 在 change 阶段
+未形成 accepted write；CSRF baseline 被工具拒绝为写入型 baseline；stored XSS/CSP/JS
+在工具冻结前没有完成浏览器执行证明；brute-force 只覆盖 `/login.php` 而没有覆盖计分
+`/vulnerabilities/brute/`；用户目录和 phpinfo 未访问；behavior replay 仍有 4 个重复成功
+动作和 1 次 all-payload matched intruder。完整结果见 `docs/r160-after-action.md`。

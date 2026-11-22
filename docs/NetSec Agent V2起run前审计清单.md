@@ -626,3 +626,19 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
   fixed `deepseek_official / deepseek-flash`、1M/900K，live provider probe=`ok`，
   tooling required/recommended missing 均为 0。
 - [ ] 下一次唯一 clean acceptance run 仍需用 R124/R145 高水位门验证真实能力恢复。
+
+### R160 acceptance 结果（失败，禁止补跑）
+
+- [x] 唯一一次 R160 clean acceptance run 已执行，engagement `eng_r160_dvwa_20261122`。
+- [x] 结果、oracle、capability gate、scorecard、replay 和两份 trace 已冻结。
+- [x] uploads autoindex 运行后为空；`zt99.txt` 返回 404。
+- [ ] Host 终态为 `budget_exhausted / unresolved_work_at_settlement_end`，不是成功终态。
+- [ ] 12 findings、core 4/6、extended 2/8，低于 R124/R145 历史高水位。
+- [ ] SQLi、upload、stored XSS、CSRF、brute-force、CSP、user directory 和 phpinfo 未形成
+  全部 accepted findings。
+- [ ] 17 contract failures、12 invalid arguments、4 duplicate successful actions；
+  behavior replay 仍失败。
+- [ ] 下一次起跑前必须先修复 upload change-stage、CSRF baseline、SQLi conservative
+  promotion、scored brute endpoint 和 duplicate-action identity。
+
+当前继续保持 **NO-GO for another live run**；不得以补跑掩盖 R160 失败。
