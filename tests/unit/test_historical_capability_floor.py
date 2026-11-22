@@ -48,3 +48,31 @@ def test_a_candidate_must_preserve_both_r124_and_r141_high_watermarks() -> None:
     assert compare_oracles(r124, r124)["passed"] is True
     assert compare_oracles(r141, r141)["passed"] is True
     assert compare_oracles(r124, r141)["passed"] is False
+
+
+def test_r148_is_a_failure_baseline_below_r124_and_r145() -> None:
+    r124 = _oracle(124)
+    r145 = _oracle(145)
+    r148 = _oracle(148)
+
+    for baseline in (r124, r145):
+        result = compare_oracles(baseline, r148)
+
+        assert result["passed"] is False
+        assert any(
+            row["kind"] == "confirmed_findings_regressed"
+            for row in result["failures"]
+        )
+
+    r124_result = compare_oracles(r124, r148)
+    regressed = {
+        row["capability_id"]
+        for row in r124_result["failures"]
+        if row["kind"] == "capability_regressed"
+    }
+    assert {
+        "setup-exposure",
+        "csrf-password-change",
+        "brute-force",
+        "upload-directory-listing",
+    } <= regressed

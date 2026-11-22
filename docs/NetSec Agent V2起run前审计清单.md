@@ -547,3 +547,7 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 - [x] r156 `/health`：commit/dirty/package 身份一致，worker running，active run/lane/ready/lease 全 0；
   `host_pentest` 为固定 `deepseek_official / deepseek-flash`、1M / 900K，live provider probe=`ok`。
 - [x] 新 data root 当前 engagement 数为 0；未启动新 live run。
+- [x] R148 已固化为失败基线；对 R124 和 R145 的 oracle 比较均失败，明确包含
+  setup exposure、CSRF、brute-force 和 upload-directory regression。
+- [ ] 在重新起 run 前，任何候选结果若低于 R124/R145 历史 capability high-watermark，
+  必须停止后续 live 调试，先把真实 capability 恢复到基线；不能以 unit/guard 全绿替代。

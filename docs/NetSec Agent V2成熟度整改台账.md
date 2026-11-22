@@ -2114,3 +2114,9 @@ strict-clean 校验通过，同包 Host/context/worker 回归 `605 passed`。服
 `183abc039849`、dirty=false、worker running、active workload 全 0；固定模型
 `deepseek_official / deepseek-flash`、1M context / 900K target，live probe=`ok`。
 新 data root 的 engagement 数仍为 0，未启动新的 live run。
+
+R148 已固化为低于 R124/R145 的失败基线：
+`docs/r148-oracle-regression-vs-r124.json` 与
+`docs/r148-oracle-regression-vs-r145.json` 均明确记录 setup、CSRF、brute-force
+和目录暴露的 capability regression。历史高水位门现在同时覆盖“不能把 R148 当作
+新 floor”的回归，避免后续把更严格的状态语义误判为能力改进。

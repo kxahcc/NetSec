@@ -34,6 +34,47 @@ Compared with R145, R148 used 15% more tool calls and read artifacts repeatedly
 18 times versus 7 times. Coverage-lane starvation age reached 14 versus 0.
 Those extra operations did not produce more findings.
 
+Machine-readable high-watermark comparisons are stored in
+`docs/r148-oracle-regression-vs-r124.json` and
+`docs/r148-oracle-regression-vs-r145.json`. Both fail: setup exposure, CSRF,
+brute-force, and directory exposure were true capabilities already demonstrated
+in the older runs, not merely lenient classifications that stricter gates
+should remove.
+
+## Why the “better” architecture regressed recall
+
+The regression is a direct consequence of optimizing several proxies without
+making capability preservation the first release gate:
+
+1. **Correctness checks were allowed to become execution blockers.** A claim
+   that failed a transport/proof check was cooled down or held in `testing`.
+   The system treated “contract not yet valid” as a reason to stop advancing
+   that proof lane, instead of preserving the candidate and automatically
+   planning the missing request. Correctness improved while proof liveness fell.
+2. **State projection and transport mutation changed proof semantics.** Anonymous
+   reads became credentialed, and compressed debt rows lost evidence identity.
+   The system still possessed the evidence, but the model-facing contract no
+   longer represented it correctly.
+3. **Settlement was optimized as a stopping condition.** A model-authored
+   truthful partial finish could end the Host session with claim-ready work
+   still moving into `testing`/proof debt. This made the terminal state cleaner
+   while leaving real findings unclaimed.
+4. **Coverage fairness competed with proof progress.** Breadth checkpoints,
+   cooldowns and claim-repair turns consumed work that older runs used for
+   direct proof. R148 had 179 tool calls but fewer successful findings than
+   R145's 155.
+5. **The high-watermark regression was measured but not enforced as a hard
+   pre-run gate.** R145 was already below R124's 20 findings and extended recall,
+   yet later live runs continued. The team fixed individual symptoms instead of
+   stopping at the capability regression.
+
+The result is non-monotonic because the changes optimized different objectives:
+R124 maximized exploration/proof under a looser completion contract; later
+versions optimized state invariants, evidence precision, normal termination and
+prompt size. Those are important, but they are constraints around the product,
+not substitutes for discovery recall. A release must satisfy both: preserve all
+historical true capabilities, then improve precision/state/cost.
+
 ## Confirmed primary causes
 
 ### 1. Explicit anonymous requests were converted into authenticated requests
