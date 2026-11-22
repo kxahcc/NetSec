@@ -572,3 +572,5 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 - [x] provider batch 分流的 claim 已持久化为 deferred draft，并在后续 workboard 中保留。
 - [x] core dependency pins 已加入，远端 framework 在 pinned venv 下 `144 passed`。
 - [x] 最新全量 unit `4534 passed, 4 skipped`、guard `170 passed`。
+- [x] exact package `40849ae5b` 部署 Kali r158；strict-clean、同包 Host/framework/
+  high-watermark suite `799 passed`，服务 clean/idle，模型与 context profile 正确。

@@ -2170,3 +2170,10 @@ GET、真实 Chromium CSP POST execution 均通过。source-viewer traversal 是
 - 最新全量 unit `4534 passed, 4 skipped`、guard `170 passed`、相关聚合 `660 passed`。
 
 仍未完成的是下一候选 run 对这些能力的真实 Agent claim/Judge 转化认证；本轮没有启动 run。
+
+Final implementation commit `40849ae5be535f2b98c9fa14ed3e12434083f168` is deployed as
+`netsec-agent-v2-phase-r-v2-40849ae5b.zip` (SHA256
+`4755ffeca70076d1cb8125450449cb96333709d63e3af44a03cc0c3ef9b58647`). Kali r158
+strict-clean passed and the exact-package Host/context/worker/framework/high-watermark suite
+passed `799`. Service `/health` is clean, worker running, active workload zero; fixed
+`deepseek-flash`, 1M/900K, live probe `ok`, engagement count zero. No live run was started.
