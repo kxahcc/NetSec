@@ -1,3 +1,7 @@
+param(
+    [string]$CandidateOracle = ""
+)
+
 $ErrorActionPreference = "Stop"
 
 Write-Host "== backend acceptance =="
@@ -11,6 +15,8 @@ python -m pytest `
   tests/unit/test_create_app_smoke.py `
   tests/unit/test_host_stage_wait_map.py `
   tests/unit/test_host_stage_no_unbounded_deferred.py `
+  tests/unit/test_historical_capability_floor.py `
+  tests/unit/test_acceptance_oracle_regression.py `
   -q
 
 Write-Host "== ruff =="
@@ -18,6 +24,14 @@ python -m ruff check `
   --config pyproject.toml `
   --select E4,E7,E9,F `
   services/api/netsec_control_plane
+
+if ($CandidateOracle) {
+  Write-Host "== historical capability high-watermark gate =="
+  python scripts/capability_release_gate.py $CandidateOracle
+  if ($LASTEXITCODE -ne 0) {
+    throw "candidate capability oracle regressed below R124/R145 high-watermarks"
+  }
+}
 
 Write-Host "== frontend typecheck/build =="
 Push-Location apps/web

@@ -71,6 +71,17 @@ The full baseline comparison and remaining-gap classification are in
 Ruff/compileall/diff check pass. This remains an offline gate; no replacement
 live run has been started.
 
+The follow-up proof-liveness changes add executable release guards:
+
+- `scripts/capability_release_gate.py` fails any candidate below R124/R145;
+- claim-ready obligations/opportunities make `safe_to_finish=false`;
+- deferred claims expose an executable `repair_plan`;
+- unresolved settlement work ends as `budget_exhausted`, never false `finished`;
+- ready proof suspends competing breadth/fairness checkpoints.
+
+The combined related suite is `773 passed`; guard remains `170 passed`; the full
+unit suite is `4530 passed, 4 skipped`.
+
 - Core missing: setup exposure reached evidence-backed claim materialisation but remained
   `not_attempted` when tools froze; one cookie-free readback was needed.
 - Extended missing: CSRF, brute endpoint binding, CSP, authenticated phpinfo,

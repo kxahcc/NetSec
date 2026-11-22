@@ -75,6 +75,37 @@ prompt size. Those are important, but they are constraints around the product,
 not substitutes for discovery recall. A release must satisfy both: preserve all
 historical true capabilities, then improve precision/state/cost.
 
+## Implemented release guards
+
+The five causes above now have executable guards:
+
+1. **Capability high-watermark gate.** `scripts/capability_release_gate.py`
+   compares a candidate against R124 and R145 and exits non-zero on any lost
+   capability or count/recall regression. `scripts/run_acceptance.ps1` accepts
+   `-CandidateOracle` and runs this gate. R148 is permanently classified as a
+   failure baseline.
+2. **Evidence candidate durability.** Strong tool evidence still creates a
+   typed opportunity and model-editable candidate draft automatically. The
+   settlement reading now includes the exact claim-ready obligation/opportunity
+   IDs and cannot report `safe_to_finish=true` while either queue is non-empty.
+3. **Deterministic proof repair.** Deferred obligations expose
+   `claim_contract_gap` plus a `repair_plan` containing required/one-of evidence
+   kinds, evidence shape and candidate tools. The next action no longer depends
+   on rediscovering why the claim was deferred.
+4. **No false successful completion.** A model finish is rejected while
+   claim-ready work remains and another settlement turn exists. At the end of
+   the bounded settlement window, unresolved work is reported as
+   `budget_exhausted`, not `finished`. The old
+   `terminal_guard_finished_partial=true` success projection is removed.
+5. **Proof before optional breadth.** While a claim or opportunity is ready,
+   coverage-lane and exploration-switch checkpoints are suspended for that
+   decision. Durable breadth debt remains canonical and resumes after the ready
+   proof is converted.
+
+These guards close the architectural failure mode; they do not assert that the
+next live run will automatically recover every historical vuln. That still
+requires the candidate oracle to pass the high-watermark gate.
+
 ## Confirmed primary causes
 
 ### 1. Explicit anonymous requests were converted into authenticated requests

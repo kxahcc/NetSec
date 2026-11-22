@@ -2536,7 +2536,7 @@ def _compact_obligation(
     obligation_id: str,
     row: Mapping[str, Any],
 ) -> dict[str, Any]:
-    return {
+    compact = {
         "id": obligation_id,
         "status": str(row.get("status") or "pending"),
         "claim_class": str(
@@ -2559,6 +2559,30 @@ def _compact_obligation(
         ),
         "evidence_refs": list(_strings(row.get("evidence_refs"))[:6]),
     }
+    contract_gap = _bounded_text_value(row.get("claim_contract_gap"), 240)
+    if contract_gap:
+        compact["claim_contract_gap"] = contract_gap
+    status = str(row.get("status") or "pending").strip().lower()
+    if status in {"testing", "needs_evidence", "ready_for_claim"}:
+        lane = proof_lane_contract(
+            str(row.get("claim_class") or row.get("class") or ""),
+            effect_kind=str(row.get("effect_kind") or ""),
+        )
+        repair_plan = {
+            "required_evidence_kinds": list(
+                _strings(lane.get("required_evidence_kinds"))[:8]
+            ),
+            "one_of_evidence_kinds": list(
+                _strings(lane.get("one_of_evidence_kinds"))[:8]
+            ),
+            "evidence_shape": _bounded_text_value(
+                lane.get("evidence_shape"), 240
+            ),
+            "candidate_tools": list(_strings(lane.get("candidate_tools"))[:6]),
+        }
+        if any(repair_plan.values()):
+            compact["repair_plan"] = repair_plan
+    return compact
 
 
 def _target_state_context(

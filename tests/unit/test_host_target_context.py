@@ -1772,6 +1772,36 @@ def test_live_mechanism_source_ranks_ahead_of_an_unrelated_loaded_skill() -> Non
     assert context["source_shortlist"][0]["name"] == "wstg-sess-05"
 
 
+def test_deferred_claim_exposes_an_executable_repair_plan() -> None:
+    context = _current_turn_context(
+        _state(
+            obligations={
+                "obligation:csrf": {
+                    "id": "obligation:csrf",
+                    "claim_class": "csrf",
+                    "effect_kind": "state_change",
+                    "target": "http://target.test/account",
+                    "status": "testing",
+                    "claim_contract_gap": (
+                        "csrf_requires_verified_change_readback_rollback"
+                    ),
+                }
+            }
+        )
+    )
+
+    obligation = context["obligations"][0]
+    assert obligation["claim_contract_gap"] == (
+        "csrf_requires_verified_change_readback_rollback"
+    )
+    assert "csrf_state_change" in obligation["repair_plan"][
+        "required_evidence_kinds"
+    ]
+    assert "http_state_change_workflow" in obligation["repair_plan"][
+        "candidate_tools"
+    ]
+
+
 def test_context_separates_control_fields_from_unreviewed_proof_inputs() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(

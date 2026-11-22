@@ -55,6 +55,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _append_coverage_closure_checkpoint,
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
+    _prepare_turn_guidance,
     _guidance_transcript_message,
     _enforce_closure_priority,
     _coverage_candidate_key,
@@ -13149,13 +13150,14 @@ def test_claim_settlement_records_unfixable_lane_gap_honestly() -> None:
         )
     )
 
-    assert result.status == "finished", result.reason
+    assert result.status == "budget_exhausted", result.reason
     assert result.state.turn_index <= 6
     assert result.state.budget["judge_evidence_tail_segments"] == 1
     assert result.state.obligations["obligation:custom"]["status"] == "not_attempted"
     assert result.state.budget["claim_repair_active"] is False
     assert result.state.budget["settlement_mode"] is True
-    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is False
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
     assert result.state.budget["terminal_guard_completion_safe"] is False
     assert not settlement_reading(result.state)["complete"]
 
@@ -14992,8 +14994,8 @@ def test_settlement_contract_repair_exhaustion_finishes_partial_truthfully() -> 
         )
     )
 
-    assert result.status == "finished"
-    assert result.state.terminal_status == "finished"
+    assert result.status == "budget_exhausted"
+    assert result.state.terminal_status == "budget_exhausted"
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_settlement_contract_repairs"
     )
@@ -15043,10 +15045,11 @@ def test_settlement_model_finish_allows_a_truthful_partial_result() -> None:
         )
     )
 
-    assert result.status == "finished"
-    assert result.state.terminal_status == "finished"
+    assert result.status == "budget_exhausted"
+    assert result.state.terminal_status == "budget_exhausted"
     assert result.state.budget["settlement_model_partial_finish"] is True
-    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is False
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
     assert result.state.obligations["obligation:open"]["status"] == "not_attempted"
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_model_finish"
@@ -15229,16 +15232,91 @@ def test_settlement_finish_cannot_discard_ready_claim_evidence_silently() -> Non
         )
     )
 
-    assert model_calls == 2
-    assert result.status == "finished"
+    assert model_calls == 3
+    assert result.status == "budget_exhausted"
     assert result.state.budget["settlement_finish_triage_rejections"] == 1
-    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is False
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
     assert result.state.budget["terminal_guard_completion_safe"] is False
     assert any(
         row.get("kind") == "settlement_finish_rejected_for_claim_triage"
         for row in result.state.memory
     )
     assert result.state.obligations["obligation:ready"]["status"] == "not_attempted"
+
+
+def test_claim_ready_work_always_blocks_partial_finish() -> None:
+    state = _state(
+        obligations={
+            "obligation:ready": {
+                "id": "obligation:ready",
+                "status": "ready_for_claim",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "evidence_refs": ["ev-1"],
+            }
+        }
+    )
+    state.completion_policy = state.completion_policy.model_copy(
+        update={"allow_partial_completion": True}
+    )
+
+    reading = settlement_reading(state)
+
+    assert reading["safe_to_finish"] is False
+    assert reading["claim_ready_obligation_ids"] == ["obligation:ready"]
+    assert reading["claim_ready_count"] == 1
+
+
+def test_claim_ready_evidence_opportunity_also_blocks_finish() -> None:
+    state = _state(
+        obligations={},
+        evidence_opportunities=[
+            {
+                "opportunity_id": "evidence-opportunity-auto",
+                "target": "http://target.test/setup.php",
+                "method": "GET",
+                "fact_kinds": ["setup-surface-exposure", "http_response"],
+                "evidence_refs": ["ev-setup"],
+                "claim_ready": True,
+                "claim_ready_evidence_refs": ["ev-setup"],
+                "suggested_claim_classes": ["info_disclosure"],
+            }
+        ],
+    )
+
+    reading = settlement_reading(state)
+
+    assert reading["safe_to_finish"] is False
+    assert reading["claim_ready_opportunity_ids"] == [
+        "evidence-opportunity-auto"
+    ]
+
+
+def test_claim_ready_work_suspends_competing_breadth_guidance() -> None:
+    state = _state(
+        obligations={
+            "obligation:ready": {
+                "id": "obligation:ready",
+                "status": "ready_for_claim",
+                "claim_class": "sqli",
+                "target": "http://target.test/item",
+                "evidence_refs": ["ev-1"],
+            }
+        },
+        budget={
+            "coverage_lane_required_candidates": [{"kind": "mechanism"}],
+            "exploration_switch_required_surfaces": [
+                "http://target.test/saturated"
+            ],
+        },
+    )
+
+    _prepare_turn_guidance(state)
+
+    assert state.budget["proof_priority_active"] is True
+    assert "coverage_lane_required_candidates" not in state.budget
+    assert "exploration_switch_required_surfaces" not in state.budget
 
 
 def test_settlement_last_turn_finish_preserves_triage_as_truthful_partial() -> None:
@@ -15283,11 +15361,12 @@ def test_settlement_last_turn_finish_preserves_triage_as_truthful_partial() -> N
     )
 
     assert model_calls == 1
-    assert result.status == "finished"
-    assert result.state.terminal_status == "finished"
+    assert result.status == "budget_exhausted"
+    assert result.state.terminal_status == "budget_exhausted"
     assert result.state.budget.get("settlement_finish_triage_rejections") is None
     assert result.state.budget["settlement_model_partial_finish"] is True
-    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.state.budget["terminal_guard_finished_partial"] is False
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
     assert result.state.obligations["obligation:ready"]["status"] == "not_attempted"
 
 
@@ -15530,9 +15609,10 @@ def test_settlement_budget_closes_open_obligations_as_not_attempted() -> None:
         )
     )
 
-    assert result.status == "finished"
-    assert result.state.terminal_status == "finished"
-    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.status == "budget_exhausted"
+    assert result.state.terminal_status == "budget_exhausted"
+    assert result.state.budget["terminal_guard_finished_partial"] is False
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_model_finish"
     )
@@ -15608,9 +15688,10 @@ def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited
         )
     )
 
-    assert result.status == "finished"
-    assert result.state.terminal_status == "finished"
-    assert result.state.budget["terminal_guard_finished_partial"] is True
+    assert result.status == "budget_exhausted"
+    assert result.state.terminal_status == "budget_exhausted"
+    assert result.state.budget["terminal_guard_finished_partial"] is False
+    assert result.state.budget["terminal_guard_partial_budget_exhausted"] is True
     assert result.state.budget["coverage_disposition"] == (
         "partial_after_model_finish"
     )

@@ -141,6 +141,8 @@ try {
                 "tests/unit/test_agent_framework.py",
                 "tests/unit/test_control_plane_api.py",
                 "tests/unit/test_flow_eval.py",
+                "tests/unit/test_historical_capability_floor.py",
+                "tests/unit/test_acceptance_oracle_regression.py",
                 "tests/unit/test_host_run_scheduler.py",
                 "tests/unit/test_knowledge_service_registry.py",
                 "tests/unit/test_skill_service_registry.py",

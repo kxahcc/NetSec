@@ -2120,3 +2120,23 @@ R148 已固化为低于 R124/R145 的失败基线：
 `docs/r148-oracle-regression-vs-r145.json` 均明确记录 setup、CSRF、brute-force
 和目录暴露的 capability regression。历史高水位门现在同时覆盖“不能把 R148 当作
 新 floor”的回归，避免后续把更严格的状态语义误判为能力改进。
+
+### 能力回退硬门与 proof-liveness 收口（2026-11-22）
+
+本轮把“为什么优化后更差”的五项原因落实为运行时/发布时不变量：
+
+- 新增 `scripts/capability_release_gate.py`，候选 oracle 必须同时不低于 R124/R145；
+  `scripts/run_acceptance.ps1 -CandidateOracle <json>` 在候选低于高水位时非零退出。
+  release-focused tests 和 acceptance tests 均纳入历史高水位回归。
+- settlement 现在直接读取 canonical claim-ready obligations/opportunities；
+  任一非空时 `safe_to_finish=false`，不能再被 partial-completion policy 绕过。
+- deferred obligation 在模型上下文里携带 `claim_contract_gap` 和确定性 `repair_plan`
+  （required/one-of evidence、evidence shape、candidate tools），不再只有冷却提示。
+- finish 在仍有 claim-ready work 且 settlement 尚有回合时必须被拒绝；结算窗口结束时
+  若仍不完整，终态为 `budget_exhausted`，不再把 partial work 投影成 `finished`。
+- claim/opportunity ready 时暂停 coverage-lane/exploration fairness checkpoint，先转换
+  已有 proof；canonical breadth debt 不删除，proof 转换后恢复。
+
+本轮相关聚合回归 `773 passed`、guard `170 passed`、全量 unit `4530 passed, 4 skipped`。
+这些门仍只是离线/运行时不变量，
+真实能力恢复必须由下一次候选 run 的 oracle 高水位门证明。

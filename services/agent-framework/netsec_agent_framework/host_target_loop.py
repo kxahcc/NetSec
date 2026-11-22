@@ -937,9 +937,7 @@ class HostTargetLoopRunner:
             compact_to_ratio=_HOST_TRANSCRIPT_COMPACT_TO_RATIO,
         )
         state = state.model_copy(deep=True)
-        _append_exploration_switch_checkpoint(state)
-        _append_coverage_lane_checkpoint(state)
-        _append_coverage_closure_checkpoint(state)
+        _prepare_turn_guidance(state)
         self._remember(state)
         try:
             turn = dict(self.model_turn(state) or {})
@@ -12196,6 +12194,31 @@ def _append_exploration_switch_checkpoint(state: HostTargetLoopState) -> None:
     )
 
 
+def _prepare_turn_guidance(state: HostTargetLoopState) -> None:
+    """Give ready proof priority over optional breadth checkpoints."""
+
+    ready_obligations, ready_opportunities = claim_ready_ids(state)
+    if ready_obligations or ready_opportunities:
+        # Durable breadth debt remains canonical, but a completed proof must be
+        # converted before the platform injects a competing fairness request.
+        state.budget["proof_priority_active"] = True
+        state.budget["proof_priority_ready_obligation_ids"] = list(
+            ready_obligations
+        )
+        state.budget["proof_priority_ready_opportunity_ids"] = list(
+            ready_opportunities
+        )
+        state.budget.pop("exploration_switch_required_surfaces", None)
+        state.budget.pop("coverage_lane_required_candidates", None)
+        return
+    state.budget.pop("proof_priority_active", None)
+    state.budget.pop("proof_priority_ready_obligation_ids", None)
+    state.budget.pop("proof_priority_ready_opportunity_ids", None)
+    _append_exploration_switch_checkpoint(state)
+    _append_coverage_lane_checkpoint(state)
+    _append_coverage_closure_checkpoint(state)
+
+
 def _coverage_candidate_key(candidate: Mapping[str, Any]) -> str:
     unit = (
         candidate.get("unit")
@@ -12857,10 +12880,20 @@ def _enforce_finished_state_consistency(
         or update.budget.get("settlement_model_partial_finish")
     )
     if forced_partial_finish:
-        update.terminal_status = "finished"
+        # A truthful partial result remains useful evidence, but it is not a
+        # successful completion. Reporting it as `finished` hid unresolved
+        # claim-ready work from C02/C06 and repeatedly made capability
+        # regressions look like clean runs.
+        update.terminal_status = "budget_exhausted"
         update.loop_condition = ""
         update.budget["terminal_guard_completion_safe"] = False
-        update.budget["terminal_guard_finished_partial"] = True
+        update.budget["terminal_guard_finished_partial"] = False
+        update.budget["terminal_guard_partial_budget_exhausted"] = True
+        update.budget["exhausted_reason"] = "unresolved_work_at_settlement_end"
+        update.budget["coverage_disposition"] = (
+            str(update.budget.get("coverage_disposition") or "").strip()
+            or "partial_at_terminal_guard"
+        )
         update.budget["completion_blocking_debt_count"] = settlement[
             "blocking_debt_count"
         ]
@@ -14812,9 +14845,10 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         canonical_state,
         domain_ledger.coverage_debt,
     )
+    ready_obligations, ready_opportunities = claim_ready_ids(canonical_state)
     blocking_debts = [_compact_coverage_debt(debt) for debt in blocking_rows]
     deferrable_debts = [_compact_coverage_debt(debt) for debt in deferrable_rows]
-    safe_to_finish = not blocking_debts and (
+    safe_to_finish = not blocking_debts and not ready_obligations and not ready_opportunities and (
         policy.allow_partial_completion or debt_count == 0
     )
     return {
@@ -14837,6 +14871,9 @@ def settlement_reading(state: HostTargetLoopState) -> dict[str, Any]:
         "unresolved_surface_reviews": unresolved_reviews,
         "unresolved_durable_mutations": unresolved_mutations,
         "unreviewed_visited_endpoints": unreviewed_visited,
+        "claim_ready_obligation_ids": ready_obligations,
+        "claim_ready_opportunity_ids": ready_opportunities,
+        "claim_ready_count": len(ready_obligations) + len(ready_opportunities),
         "coverage_resolution": resolution,
         "canonical_coverage": domain_ledger.coverage_summary(),
         "target_unreachable": bool(canonical_counts.get("target_unreachable")),
@@ -18011,10 +18048,6 @@ def validate_agent_decision_turn(
             and bool(update.budget.get("settlement_mode"))
             and _settlement_disposition_debts(settlement)
             and _settlement_has_followup_turn(update)
-            and _non_negative_int(
-                update.budget.get("settlement_finish_disposition_rejections")
-            )
-            < 1
         ):
             rejection_count = (
                 _non_negative_int(
@@ -18054,6 +18087,7 @@ def validate_agent_decision_turn(
         elif (
             not settlement["safe_to_finish"]
             and bool(update.budget.get("settlement_mode"))
+            and not _settlement_has_followup_turn(update)
         ):
             unresolved_obligation_ids = _terminalize_unresolved_obligations(
                 update,

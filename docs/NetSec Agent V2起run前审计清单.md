@@ -551,3 +551,12 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
   setup exposure、CSRF、brute-force 和 upload-directory regression。
 - [ ] 在重新起 run 前，任何候选结果若低于 R124/R145 历史 capability high-watermark，
   必须停止后续 live 调试，先把真实 capability 恢复到基线；不能以 unit/guard 全绿替代。
+- [x] 添加可执行高水位门 `scripts/capability_release_gate.py`；`run_acceptance.ps1
+  -CandidateOracle` 对低于 R124/R145 的候选直接失败。
+- [x] settlement 的 `safe_to_finish` 直接绑定 claim-ready obligations/opportunities；
+  ready work 非空时不能 partial finish。
+- [x] deferred claim 暴露 `claim_contract_gap` 与 `repair_plan`（证据种类、shape、
+  candidate tools），不再依赖模型记忆缺失原因。
+- [x] settlement 末仍有未结工作时终态为 `budget_exhausted`；
+  不再用 `terminal_guard_finished_partial=true` 伪装成功。
+- [x] ready proof 优先于 coverage fairness；breadth debt 保留，但不会注入竞争 checkpoint。
