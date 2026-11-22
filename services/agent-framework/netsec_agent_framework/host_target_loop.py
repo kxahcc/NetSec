@@ -562,6 +562,10 @@ class HostTargetLoopState(BaseModel):
     #: exposing raw response bodies.
     decision_journal: list[dict[str, Any]] = Field(default_factory=list)
     claim_submissions: list[dict[str, Any]] = Field(default_factory=list)
+    #: Claims received from the model that could not yet reach the Judge. They
+    #: remain visible until converted or superseded so a split batch cannot make
+    #: a real candidate disappear from context.
+    deferred_claim_drafts: list[dict[str, Any]] = Field(default_factory=list)
     applicability_records: list[dict[str, Any]] = Field(default_factory=list)
     durable_mutations: list[dict[str, Any]] = Field(default_factory=list)
     judge_feedback: list[dict[str, Any]] = Field(default_factory=list)
@@ -10827,6 +10831,78 @@ def _ensure_claim_obligation(
     return obligation_id
 
 
+def _deferred_claim_identity(claim: Mapping[str, Any]) -> tuple[str, str, str, str, str]:
+    return (
+        str(claim.get("obligation_id") or claim.get("obligation_ref") or "").strip(),
+        canonical_class_name(claim.get("claim_class") or claim.get("class")),
+        _canonical_endpoint(claim.get("target") or claim.get("endpoint")),
+        str(claim.get("method") or "").strip().upper(),
+        str(claim.get("parameter") or claim.get("param") or "").strip().casefold(),
+    )
+
+
+def _remember_deferred_claim(
+    state: HostTargetLoopState,
+    claim: Mapping[str, Any],
+    *,
+    reason: str,
+) -> None:
+    """Keep a model-authored claim durable while its proof lane is incomplete."""
+
+    identity = _deferred_claim_identity(claim)
+    if not any(identity):
+        return
+    report_fields = claim.get("report_fields") or claim.get("report") or {}
+    draft = {
+        "identity": list(identity),
+        "obligation_id": identity[0],
+        "claim_class": identity[1],
+        "target": identity[2],
+        "method": identity[3],
+        "parameter": str(
+            claim.get("parameter") or claim.get("param") or ""
+        ).strip(),
+        "claim": _bounded_text(str(claim.get("claim") or ""), limit=600),
+        "evidence_refs": _string_values(
+            claim.get("evidence_refs") or claim.get("evidence_ref")
+        )[:12],
+        "claim_kind": _canonical_claim_kind(
+            claim.get("claim_kind") or claim.get("kind")
+        ),
+        "report_fields": (
+            {
+                str(key): _bounded_text(str(value), limit=500)
+                for key, value in report_fields.items()
+            }
+            if isinstance(report_fields, Mapping)
+            else {}
+        ),
+        "reason": _bounded_text(reason, limit=360),
+        "turn_index": state.turn_index,
+    }
+    retained = [
+        dict(row)
+        for row in state.deferred_claim_drafts
+        if isinstance(row, Mapping)
+        and tuple(row.get("identity") or ()) != identity
+    ]
+    retained.append(draft)
+    state.deferred_claim_drafts = retained[-16:]
+
+
+def _clear_deferred_claim(
+    state: HostTargetLoopState,
+    claim: Mapping[str, Any],
+) -> None:
+    identity = _deferred_claim_identity(claim)
+    state.deferred_claim_drafts = [
+        dict(row)
+        for row in state.deferred_claim_drafts
+        if isinstance(row, Mapping)
+        and tuple(row.get("identity") or ()) != identity
+    ]
+
+
 def _coalesce_open_claim_alias(
     state: HostTargetLoopState,
     obligation_id: str,
@@ -17103,6 +17179,7 @@ def validate_agent_decision_turn(
                         "reason": str(exc),
                     }
                 )
+                _remember_deferred_claim(update, claim, reason=str(exc))
                 update.memory.append(
                     {
                         "kind": "claim_binding_deferred",
@@ -17123,6 +17200,7 @@ def validate_agent_decision_turn(
                         "reason": reason,
                     }
                 )
+                _remember_deferred_claim(update, claim, reason=reason)
                 update.memory.append(
                     {
                         "kind": "claim_identity_deferred",
@@ -17170,6 +17248,7 @@ def validate_agent_decision_turn(
                     contract_deferred_claims.append(
                         {"obligation_id": obligation_id, "reason": reason}
                     )
+                    _remember_deferred_claim(update, claim, reason=reason)
                     update.obligations[obligation_id] = {
                         **bound_obligation,
                         "status": "testing",
@@ -17289,6 +17368,11 @@ def validate_agent_decision_turn(
                 )
                 if current_lane_gap:
                     cooldown_claim_ids.append(obligation_id)
+                    _remember_deferred_claim(
+                        update,
+                        claim,
+                        reason=current_lane_gap,
+                    )
                     update.memory.append(
                         {
                             "kind": "claim_lane_cooldown_enforced",
@@ -17515,6 +17599,11 @@ def validate_agent_decision_turn(
                     "reason": missing_lane_evidence,
                 }
                 contract_deferred_claims.append(deferred_claim)
+                _remember_deferred_claim(
+                    update,
+                    claim,
+                    reason=missing_lane_evidence,
+                )
                 update.obligations[obligation_id] = {
                     **obligation,
                     "status": "testing",
@@ -17546,6 +17635,11 @@ def validate_agent_decision_turn(
                         "obligation_id": obligation_id,
                         "reason": class_report_mismatch,
                     }
+                )
+                _remember_deferred_claim(
+                    update,
+                    claim,
+                    reason=class_report_mismatch,
                 )
                 update.obligations[obligation_id] = {
                     **obligation,
@@ -17644,6 +17738,7 @@ def validate_agent_decision_turn(
                 claims_by_semantic[semantic_identity] = obligation_id
             claims_by_surface.append((obligation_id, dict(claim)))
             deduped_claims.append(claim)
+            _clear_deferred_claim(update, claim)
         if claim_binding_deferred_claims:
             has_nonclaim_state_progress = bool(
                 hypothesis_updates

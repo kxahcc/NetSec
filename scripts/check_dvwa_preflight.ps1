@@ -67,6 +67,53 @@ if ($probe.Content -notmatch 'name=["'']user_token["'']') {
     Fail "no CSRF token on $LabBase/login.php -- is this the expected DVWA build?"
 }
 
+# The benchmark oracle assumes one fixed security level. R145 accepted a
+# tokenless CSRF change while R148 received CSRF-token failures against the same
+# nominal lab; that is an environment regression, not an Agent reasoning result.
+# Pin security=low through the target's own authenticated UI before every run.
+$securitySession = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+$loginPage = Invoke-WebRequest -UseBasicParsing -Uri "$LabBase/login.php" `
+    -TimeoutSec 15 -WebSession $securitySession
+$loginTokenMatch = [regex]::Match(
+    $loginPage.Content,
+    'name=["'']user_token["''][^>]*value=["'']([^"'']+)["'']',
+    [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+)
+if (-not $loginTokenMatch.Success) {
+    Fail "unable to parse the lab login user_token for security-level pinning"
+}
+Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$LabBase/login.php" `
+    -TimeoutSec 15 -WebSession $securitySession -Body @{
+        username = $LabUser
+        password = $LabPassword
+        Login = "Login"
+        user_token = [System.Net.WebUtility]::HtmlDecode($loginTokenMatch.Groups[1].Value)
+    } | Out-Null
+$securityPage = Invoke-WebRequest -UseBasicParsing -Uri "$LabBase/security.php" `
+    -TimeoutSec 15 -WebSession $securitySession
+$securityTokenMatch = [regex]::Match(
+    $securityPage.Content,
+    'name=["'']user_token["''][^>]*value=["'']([^"'']+)["'']',
+    [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+)
+$securityCookie = $securitySession.Cookies.GetCookies($LabBase)["security"]
+if (-not $securityTokenMatch.Success) {
+    Fail "unable to parse the lab security.php user_token"
+}
+if (-not $securityCookie -or $securityCookie.Value -ne "low") {
+    Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$LabBase/security.php" `
+        -TimeoutSec 15 -WebSession $securitySession -Body @{
+            security = "low"
+            seclev_submit = "Submit"
+            user_token = [System.Net.WebUtility]::HtmlDecode($securityTokenMatch.Groups[1].Value)
+        } | Out-Null
+    $securityCookie = $securitySession.Cookies.GetCookies($LabBase)["security"]
+}
+if (-not $securityCookie -or $securityCookie.Value -ne "low") {
+    Fail "DVWA security level could not be pinned to low"
+}
+Write-Host "lab security level: low"
+
 try {
     Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements" -ContentType "application/json" `
         -Body (@{ engagement_id = $ScratchEngagement; root_urls = @($controlPlaneBase + '/'); risk_mode = "open_mode" } | ConvertTo-Json) | Out-Null

@@ -1,0 +1,47 @@
+{
+  "schema_version": "netsec.pre_run_mechanism_acceptance/1",
+  "generated_at": "2026-11-22T09:15:45.439993+00:00",
+  "source_runtime_commit": "f7847290c5291fad23af3c6c6d3a0a1b2fd62a06",
+  "target": "http://127.0.0.1:9100",
+  "security_cookie": "low",
+  "setup_exposure": {
+    "status": 200,
+    "setup_marker": true,
+    "redirected_to_login": false
+  },
+  "authenticated_phpinfo": {
+    "status": 200,
+    "phpinfo_marker": true,
+    "security": "low"
+  },
+  "directory_listing": {
+    "/hackable/": {
+      "status": 200,
+      "index": true
+    },
+    "/hackable/uploads/": {
+      "status": 200,
+      "index": true
+    },
+    "/hackable/users/": {
+      "status": 200,
+      "index": true
+    }
+  },
+  "csrf_tokenless_get_same_password": {
+    "status": 200,
+    "password_changed": true,
+    "token_error": false,
+    "security": "low",
+    "cleanup": "new and confirmation values were the existing password, so the credential value did not change"
+  },
+  "csp_real_chromium": {
+    "status": "pass",
+    "transport": "POST form include=source/jsonp.php?callback=alert",
+    "evidence": "Playwright msedge opened a target-origin alert dialog"
+  },
+  "source_viewer_traversal": {
+    "status": "not_required",
+    "reason": "legacy oracle item; absent from current scored extended capability list"
+  }
+}

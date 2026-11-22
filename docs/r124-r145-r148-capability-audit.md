@@ -38,16 +38,16 @@ preservation.
 | Reflected XSS | hit | hit | hit | stable |
 | File inclusion/traversal | hit | hit | hit | stable |
 | File upload | hit | hit | hit | stable |
-| Setup exposure | hit | hit | missing | implementation repaired; live proof pending |
+| Setup exposure | hit | hit | missing | contract repaired; narrow mechanism re-verified |
 | Stored XSS | hit | missing | hit | recovered in R148 |
-| CSRF password change | hit | hit | missing | not closed |
+| CSRF password change | hit | hit | missing | environment root identified; narrow mechanism re-verified |
 | Brute-force behavior | hit | missing | missing | not closed |
 | Weak session | hit | hit | hit | stable |
-| Upload directory listing | hit | hit | missing | not closed |
-| User directory listing | unscored | hit | missing | not closed |
-| Authenticated phpinfo | unscored | hit | missing | implementation repaired; live proof pending |
-| CSP execution | unscored | missing | missing | not closed in any acceptance run |
-| Source-viewer traversal | missing | missing | missing | not closed in any acceptance run |
+| Upload directory listing | hit | hit | missing | mechanism re-verified; live claim conversion pending |
+| User directory listing | unscored | hit | missing | mechanism re-verified; live claim conversion pending |
+| Authenticated phpinfo | unscored | hit | missing | contract repaired; narrow mechanism re-verified |
+| CSP execution | unscored | missing | missing | real Chromium mechanism re-verified |
+| Source-viewer traversal | missing | missing | missing | legacy item; not in current scored extended list |
 | Blind SQLi | unscored | unscored | unscored | evidence appears, candidate promotion not scored |
 | DOM XSS | unscored | not scored | unscored | evidence appears, oracle promotion not closed |
 
@@ -72,30 +72,54 @@ preservation.
    any capability/count/recall regression.
 7. R124 and R145 are now golden replay floors; R148 is frozen as a failure
    baseline.
+8. Claims split out of a provider batch are no longer ephemeral. They are kept
+   in `deferred_claim_drafts`, projected back into the next workboard, and
+   removed only when the same identity reaches the Judge.
+9. The DVWA preflight now authenticates, pins and verifies `security=low`
+   through the target UI. R148's CSRF token failures cannot recur merely because
+   the environment silently changed level.
+10. Core web and LangGraph dependencies are pinned to the locally verified
+    versions. The previous Kali environment drift reproduced eight false test
+    failures; the pinned environment passes the full framework suite remotely.
+
+## Capability mechanism verification
+
+R157 pre-run mechanism acceptance (`docs/r157-pre-run-mechanism-acceptance.json`)
+re-verified on the current lab:
+
+- security cookie pinned to `low`;
+- anonymous setup exposure;
+- authenticated phpinfo;
+- `/hackable/`, `/hackable/uploads/` and `/hackable/users/` autoindexes;
+- a tokenless GET password change using the existing password value, which
+  produced `Password Changed` without changing credentials;
+- CSP POST execution through a real msedge/Playwright target-origin dialog.
+
+These checks reduce mechanism risk but still do not prove that the Host Agent
+will discover, claim and receive an accepted Judge verdict for every capability.
 
 ## Critical gaps still open
 
 These prevent declaring the system mature:
 
-- A new live run has not demonstrated that setup exposure, CSRF, brute-force,
-  directory listings and authenticated phpinfo reach accepted findings again.
-- CSRF in R148 was refuted because the recorded request produced explicit
-  `CSRF token is incorrect` responses, while R145 had accepted a tokenless
-  state change. The security-level/session baseline and proof contract must be
-  reconciled before CSRF can be called restored.
-- CSP execution and source-viewer traversal have never been accepted in the
-  three compared runs.
+- A new live run has not demonstrated that the re-verified setup, CSRF,
+  directory and phpinfo mechanisms reach accepted Agent findings again.
+- R148's CSRF token failures are now attributed to an unlocked security-level
+  baseline; preflight pins and verifies `low`, but the Agent proof conversion
+  still needs live certification.
+- CSP is mechanically proven with real Chromium but has never become an
+  accepted finding in the compared full runs.
 - R148 still had 31 contract-recovery events, 24 workflow corrections, 18
   repeated artifact reads, nine duplicate successful actions and two
   settlement windows.
-- Claim partitioning can still defer a subset of a provider claim batch. The
-  new repair plan/finish gates prevent silent loss, but an efficient durable
-  claim queue is still needed.
+- Claim partitioning now preserves deferred drafts and repair plans, but final
+  conversion still requires the model to re-submit after the missing evidence is
+  produced. Automatic claim re-authoring remains the next efficiency step.
 - Offline replay validates historical traces; it does not yet execute R124/R145
   model outputs through every current decision branch as a full counterfactual.
-- Eight remote framework tests fail on the reused Kali environment and reproduce
-  on the previous build. They are deployment-environment debt, but still leave
-  the exact-package gate not fully green.
+- The eight remote framework failures were environmental drift; pinned
+  dependencies and location-tolerant fail-closed assertions now pass all 144
+  framework tests. The exact package still needs rebuilding after these changes.
 
 ## Release rule
 

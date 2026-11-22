@@ -2153,3 +2153,20 @@ R124/R145/R148 的逐能力审计已固化到
 `docs/r124-r145-r148-capability-audit.md`。当前判断是：确定性 proof-liveness
 根因已经收起，但 setup、CSRF、brute-force、目录暴露、authenticated phpinfo、CSP 和
 source-viewer traversal 仍未获得新的 live capability 认证，因此系统不能宣称成熟。
+
+R157 窄机制复核记录在 `docs/r157-pre-run-mechanism-acceptance.json`：security level 已
+固定为 low；匿名 setup、认证 phpinfo、三个 hackable 目录、tokenless same-password CSRF
+GET、真实 Chromium CSP POST execution 均通过。source-viewer traversal 是旧 oracle 项，
+已确认不在当前计分 extended 列表，不再作为 DVWA 成熟度阻塞项。
+
+后续 proof-liveness 收口又加入：
+
+- provider batch 中被分流的 claim 进入持久 `deferred_claim_drafts`，后续 workboard 可见，
+  同 identity 到达 Judge 后才清除；
+- 核心依赖 pin 到本地验证版本（Pydantic 2.12.4、Starlette 1.0.0、LangGraph 1.1.10、
+  LangChain Core 1.5.2、LangChain 1.2.18）；
+- 远端 framework 的 8 个伪失败由路由状态码/元数据位置和依赖漂移导致，修正 fail-closed
+  断言后 r157 pinned venv 全量 framework `144 passed`；
+- 最新全量 unit `4534 passed, 4 skipped`、guard `170 passed`、相关聚合 `660 passed`。
+
+仍未完成的是下一候选 run 对这些能力的真实 Agent claim/Judge 转化认证；本轮没有启动 run。

@@ -1710,6 +1710,16 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             else {}
         ),
         **(
+            {
+                "deferred_claim_drafts": [
+                    _compact_deferred_claim_draft(row)
+                    for row in state.deferred_claim_drafts[-4:]
+                ]
+            }
+            if state.deferred_claim_drafts
+            else {}
+        ),
+        **(
             {"claim_revision_opportunities": claim_revision_opportunities}
             if claim_revision_opportunities
             else {}
@@ -1812,6 +1822,7 @@ _TURN_CONTEXT_DROP_ORDER = (
 
 _HARD_CONTEXT_PROTECTED_LISTS = (
     "coverage_debt",
+    "deferred_claim_drafts",
     "evidence_opportunities",
     "claim_ready_opportunities",
 )
@@ -3221,6 +3232,19 @@ def _compact_claim_ready_opportunity(
     if drafts:
         compact["candidate_claim_drafts"] = drafts
     return compact
+
+
+def _compact_deferred_claim_draft(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "obligation_id": _bounded_text_value(row.get("obligation_id"), 160),
+        "claim_class": _bounded_text_value(row.get("claim_class"), 80),
+        "target": _bounded_text_value(row.get("target"), 240),
+        "method": _bounded_text_value(row.get("method"), 12),
+        "parameter": _bounded_text_value(row.get("parameter"), 120),
+        "claim": _bounded_text_value(row.get("claim"), 180),
+        "evidence_refs": _string_values(row.get("evidence_refs"))[:4],
+        "reason": _bounded_text_value(row.get("reason"), 120),
+    }
 
 
 def _compact_proof_plans(value: Any) -> list[dict[str, Any]]:

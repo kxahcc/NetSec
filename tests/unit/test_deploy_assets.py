@@ -10,6 +10,19 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_core_web_and_agent_runtime_dependencies_are_pinned() -> None:
+    requirements = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
+
+    for pin in (
+        "pydantic==2.12.4",
+        "fastapi==0.139.2",
+        "starlette==1.0.0",
+        "langchain-core==1.5.2",
+        "langgraph==1.1.10",
+    ):
+        assert pin in requirements
+
+
 def test_worker_pool_systemd_service_uses_sigint_and_wrapper() -> None:
     service = (REPO_ROOT / "deploy" / "systemd" / "netsec-v2-worker-pool@.service").read_text(encoding="utf-8")
 

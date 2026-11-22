@@ -1802,6 +1802,30 @@ def test_deferred_claim_exposes_an_executable_repair_plan() -> None:
     ]
 
 
+def test_deferred_claim_draft_survives_context_projection() -> None:
+    context = _current_turn_context(
+        _state(
+            deferred_claim_drafts=[
+                {
+                    "obligation_id": "obligation:xss",
+                    "claim_class": "xss",
+                    "target": "http://target.test/comment",
+                    "method": "POST",
+                    "parameter": "message",
+                    "claim": "Stored content executes in the browser.",
+                    "evidence_refs": ["ev-diff"],
+                    "reason": "xss_requires_browser_execution_evidence",
+                }
+            ]
+        )
+    )
+
+    draft = context["deferred_claim_drafts"][0]
+    assert draft["claim_class"] == "xss"
+    assert draft["evidence_refs"] == ["ev-diff"]
+    assert "browser_execution" in draft["reason"]
+
+
 def test_context_separates_control_fields_from_unreviewed_proof_inputs() -> None:
     prompt = HostTargetPromptAssembler()(
         _state(

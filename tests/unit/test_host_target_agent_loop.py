@@ -6453,6 +6453,14 @@ def test_deferred_claim_does_not_poison_surface_dedupe_for_a_valid_sibling() -> 
         row.get("kind") == "claim_deferred_for_missing_proof_lane"
         for row in updated.memory
     )
+    assert len(updated.deferred_claim_drafts) == 1
+    deferred = updated.deferred_claim_drafts[0]
+    assert deferred["claim_class"] == "xss"
+    assert deferred["method"] == "POST"
+    assert deferred["parameter"] == "txtName"
+    assert deferred["reason"] == (
+        "claim_evidence_transport_method_mismatch;required_method=POST"
+    )
 
 
 def test_upload_claim_requires_acceptance_and_independent_readback() -> None:

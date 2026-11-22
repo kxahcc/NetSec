@@ -567,3 +567,8 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
   该问题不阻塞本次 Host proof-liveness 相关影响面，但继续保留为部署工程债。
 - [ ] 对照 `docs/r124-r145-r148-capability-audit.md`，setup/CSRF/brute-force/目录/
   phpinfo/CSP/source-viewer 的 live capability recovery 尚未认证。
+- [x] R157 机制复核：security=low 锁定；setup/phpinfo/目录/tokenless CSRF 和
+  real-Chromium CSP 均通过；source-viewer 确认不是当前计分 extended 项。
+- [x] provider batch 分流的 claim 已持久化为 deferred draft，并在后续 workboard 中保留。
+- [x] core dependency pins 已加入，远端 framework 在 pinned venv 下 `144 passed`。
+- [x] 最新全量 unit `4534 passed, 4 skipped`、guard `170 passed`。
