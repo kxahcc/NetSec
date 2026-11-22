@@ -49,6 +49,14 @@ finding projection 把所有 accepted finding 都硬编码为 `l5_impact`，会�
 - 中文 Markdown 必须输出专用执行完整性 section，而不是普通宽表。
 - 最终验证：全量 unit `4519 passed, 4 skipped`；guard `170 passed`；报告族与 Writer
   affected suite `144 passed`；Ruff/compileall/diff check 通过。
+- Web：typecheck、全部 vocabulary/i18n contracts、Vite build、bundle budget 通过；
+  `dos` / `integrity_impact` 的中英文标签已覆盖。
+- Exact package：`netsec-agent-v2-phase-r-v2-494208165.zip`，archive SHA256
+  `30bd89bd81e1b43cb235459135ff1f080e6a52524f6586b874ab8ccfc6709888`；
+  strict-clean 通过（43 required paths），Kali 同包 affected suite `146 passed`。
+- Kali release `/home/kali/netsec-releases/r153/package`；`/health` commit
+  `494208165fad57bf651b4aaff76fc6a316640cbb`、dirty=false、worker online、
+  active run/lane/claimed/ready 全 0；DVWA preflight 通过。
 
 ## 结果边界
 
