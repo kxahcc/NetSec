@@ -8437,6 +8437,25 @@ def _report_writer_full_markdown(
                     "按事实写出 Judge/Host 接受、否定、证据不足和未尝试的判定；没有外部证明通道时如实说明，但不能误写成没有判定。",
                     {key: readable.get(key) for key in ("判定反馈", "证明通道", "提交次数")},
                 ),
+                *(
+                    (
+                        (
+                            "执行完整性与目标影响"
+                            if zh
+                            else "Execution Integrity & Target Impact",
+                            "写明 Host 终态、失败归属和精确原因；内部运行时失败不得写成目标漏洞；"
+                            "只有列出的 target-impact findings 才能作为已验证影响。",
+                            {
+                                "执行完整性与目标影响": readable.get(
+                                    "执行完整性与目标影响"
+                                )
+                                or []
+                            },
+                        ),
+                    )
+                    if has_execution_integrity
+                    else ()
+                ),
                 (
                     "修复建议汇总",
                     "按已确认问题给出面向运维的修复优先级和验证建议；候选只能作为待验证方向。",
@@ -8472,6 +8491,7 @@ def _report_writer_full_markdown(
                     "范围与授权": "Scope & Authorization",
                     "测试方法与限制": "Testing Approach & Limitations",
                     "判定反馈": "Judgement Feedback",
+                    "Execution Integrity & Target Impact": "Execution Integrity & Target Impact",
                     "修复建议汇总": "Remediation Summary",
                 }
                 if not zh
@@ -8480,6 +8500,7 @@ def _report_writer_full_markdown(
                     "范围与授权": "范围与授权",
                     "测试方法与限制": "测试方法与限制",
                     "判定反馈": "判定反馈",
+                    "执行完整性与目标影响": "执行完整性与目标影响",
                     "修复建议汇总": "修复建议汇总",
                 }
             )

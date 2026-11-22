@@ -1,0 +1,77 @@
+# R148 clean acceptance: result, fixes and residual gaps
+
+## Result
+
+- Engagement: `eng_r148_dvwa_20261122`
+- Build: `c35c601d6b0b55d12dc2959321d21d748fdb5bdf`
+- Host run: `host_asset_url_bafd3a744caf88caff06_handoff_3573da0b55791bad`
+- Host terminal: `succeeded / finished`
+- Findings: 13 unique confirmed, 8 classes
+- Core recall: 5/6
+- Extended recall: 2/8
+- Evidence binding: 100%
+- Endpoint coverage: 91.49%
+- Cache: 87.56%
+- Prompt median: 82,384 overall; 135,057 Host
+- Canonical turns / Host calls: 115 / 131
+- Tool calls: 179
+- Coverage debt: 27
+- Scorecard: 0.7041 / FAIL
+
+The run recovered SQL injection, reflected/stored/DOM XSS, unrestricted upload,
+command injection, file inclusion, brute-force credential behavior and weak session
+cookies. It also produced unscored findings for blind SQLi, DOM XSS, config autoindex
+and bounded credential testing. The DVWA oracle remains narrower than the Agent's full
+evidence set.
+
+## New deterministic defects found by R148
+
+### Results Writer missing the new execution-integrity section
+
+The Results Writer batched path did not include `执行完整性与目标影响` in its generated
+narrative sections, while validation required the heading. Results generation therefore
+fell back to deterministic markdown. The section list, heading map and exact failure facts
+are now part of the batched Writer contract.
+
+### Terminal task lease leaked
+
+`HostRunScheduler._close_run_owned_tasks()` cancelled the task but did not release an active
+lease. A watchdog/re-lease race left the terminal Host task with an active lease after the
+run succeeded. Terminal closure now releases the lease, persists the released lease and
+emits `agent_runtime.task_released` atomically with task closure.
+
+### Claim class contradicted its structured CWE
+
+One accepted row was labelled `xss` while its report fields and CWE-1004 described a missing
+HttpOnly session cookie, and the description explicitly said no attacker-controlled script
+executed. Claims now fail closed for repair when the claim class conflicts with a known
+structured CWE class. Unknown/custom classes remain representable.
+
+## Residual capability gaps
+
+- Core missing: setup exposure reached evidence-backed claim materialisation but remained
+  `not_attempted` when tools froze; one cookie-free readback was needed.
+- Extended missing: CSRF, brute endpoint binding, CSP, authenticated phpinfo,
+  uploads-directory and users-directory findings were not claimed before finish.
+- 27 debt: 7 evidence triage, 7 mechanism, 8 proof, 2 endpoint visit, 2 mutation and
+  1 surface review.
+- 31 contract failures, 24 workflow corrections, 18 repeated artifact reads, 9 duplicate
+  successful calls and two settlement windows materially reduced productive throughput.
+- 115 turns / 131 Host calls remain far above the mature budget. Prompt median and cache
+  remain below target.
+
+These are not all fixed by the two deterministic repairs above. A new live run is still
+blocked until the claim/settlement and throughput gaps are addressed offline.
+
+## Post-run cleanup
+
+The leaked R148 lease was explicitly released after the acceptance result was frozen. No
+second run was started.
+
+Frozen-source verification after these repairs: full unit `4522 passed, 4 skipped`;
+guard `170 passed`; affected Host/Writer/scheduler/daemon aggregation `549 passed`;
+Ruff, compileall and `git diff --check` passed.
+
+Artifacts: `docs/r148-acceptance-scorecard.*`, `docs/r148-dvwa-oracle.json`,
+`docs/r148-contract-replay.json`, `docs/r148-host-contract-trace.json.gz` and
+`docs/r148-behavior-trace.json.gz`.

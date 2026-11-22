@@ -34,8 +34,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeTaskCreateRequest,
+    AgentRuntimeTaskLeaseRequest,
     open_tasks_for_run,
     task_from_create_request,
+    task_with_lease,
 )
 from netsec_control_plane.host_scheduler import (  # noqa: E402
     HostRunLaunch,
@@ -134,6 +136,62 @@ def test_a_terminal_run_closes_the_tasks_it_still_owns() -> None:
     ]
     assert len(closures) == 1
     assert closures[0].payload["update"]["status"] == "cancelled"
+
+
+def test_terminal_closure_releases_an_active_task_lease() -> None:
+    store, engagement_id, run_id = _running_store()
+    task = task_from_create_request(
+        engagement_id=engagement_id,
+        current_phase="host_pentest",
+        request=AgentRuntimeTaskCreateRequest(
+            agent_role="host_pentest",
+            status="ready",
+            title="leased run task",
+            objective="Prove terminal closure releases its live lease.",
+            worker_kind="host_pentest",
+            host_run_id=run_id,
+            actor_id="operator",
+        ),
+    )
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_created",
+        actor="operator",
+        payload={"task": task.model_dump(mode="json")},
+    )
+    leased = task_with_lease(
+        task,
+        AgentRuntimeTaskLeaseRequest(
+            worker_id="worker-host",
+            holder_id="worker-host",
+            actor_id="worker-host",
+        ),
+    )
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_leased",
+        actor="worker-host",
+        payload={
+            "task_id": task.task_id,
+            "lease": leased.lease.model_dump(mode="json") if leased.lease else None,
+            "note": "terminal race fixture",
+        },
+    )
+
+    HostRunScheduler(store, executor=_RunningExecutor()).complete_host_run(
+        engagement_id,
+        run_id,
+        actor="agent_runtime",
+    )
+
+    release_events = [
+        event for event in store.list_events(engagement_id)
+        if event.event_type == "agent_runtime.task_released"
+        and event.payload.get("task_id") == task.task_id
+    ]
+    assert len(release_events) == 1
+    assert release_events[0].payload["lease"]["status"] == "released"
+    assert release_events[0].payload["metadata"]["terminal_closure"] is True
 
 
 def test_a_terminal_host_run_rejects_new_tasks() -> None:

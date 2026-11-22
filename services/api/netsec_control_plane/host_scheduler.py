@@ -15,7 +15,11 @@ from pydantic import BaseModel, ConfigDict
 
 from netsec_v2_contracts import ContractViolation, HostRunRecord, HostRunStatus
 
-from .agent_runtime import open_tasks_for_run
+from .agent_runtime import (
+    AgentRuntimeTaskReleaseRequest,
+    open_tasks_for_run,
+    task_with_release,
+)
 from .store import ControlPlaneStore
 
 
@@ -515,6 +519,52 @@ class HostRunScheduler:
                     },
                 },
             )
+            if task.lease is not None and task.lease.status == "active":
+                released_task = task_with_release(
+                    task,
+                    AgentRuntimeTaskReleaseRequest(
+                        lease_id=task.lease.lease_id,
+                        status="cancelled",
+                        actor_id=actor,
+                        reason=reason,
+                        metadata={
+                            "terminal_closure": True,
+                            "terminal_closure_reason": reason,
+                            "terminal_closure_run_id": run_id,
+                        },
+                    ),
+                )
+                if released_task.lease is not None:
+                    self.store.persist_runtime_lease(
+                        engagement_id,
+                        released_task.task_id,
+                        released_task.lease,
+                    )
+                emit_control_plane_event(
+                    self.store,
+                    engagement_id,
+                    event_type="agent_runtime.task_released",
+                    actor=actor,
+                    run_id=run_id,
+                    mission_id=task.mission_id,
+                    conversation_id=task.conversation_id,
+                    graph_run_id=task.graph_run_id,
+                    payload={
+                        "task_id": task.task_id,
+                        "status": released_task.status,
+                        "lease": (
+                            released_task.lease.model_dump(mode="json")
+                            if released_task.lease is not None
+                            else None
+                        ),
+                        "reason": reason,
+                        "metadata": {
+                            "terminal_closure": True,
+                            "terminal_closure_reason": reason,
+                            "terminal_closure_run_id": run_id,
+                        },
+                    },
+                )
             closed.append(task.task_id)
         return tuple(closed)
 

@@ -11347,6 +11347,34 @@ def _normalize_report_fields(value: Any) -> dict[str, Any]:
     return normalized
 
 
+def _claim_report_class_consistency_error(
+    claim_class: Any,
+    report_fields: Mapping[str, Any],
+) -> str:
+    """Reject a structured CWE that proves a different claim class."""
+
+    normalized_claim_class = canonical_class_name(claim_class)
+    if not normalized_claim_class or normalized_claim_class in {
+        "custom",
+        "unclassified",
+        "unknown",
+    }:
+        return ""
+    cwe_text = str(report_fields.get("cwe") or "").strip()
+    match = re.search(r"\bCWE[-_ ]?(\d+)\b", cwe_text, flags=re.IGNORECASE)
+    if not match:
+        return ""
+    cwe_class = canonical_class_name(f"cwe_{match.group(1)}")
+    if not cwe_class or cwe_class == f"cwe_{match.group(1)}":
+        return ""
+    if cwe_class == normalized_claim_class:
+        return ""
+    return (
+        "claim_class_report_cwe_mismatch:"
+        f"{normalized_claim_class}:{cwe_class}"
+    )
+
+
 def _input_unit_key(row: Mapping[str, Any]) -> tuple[str, str, str, str]:
     method = str(row.get("method") or "GET").strip().upper()
     location = _normalize_input_location(row.get("location"))
@@ -17462,6 +17490,34 @@ def validate_agent_decision_turn(
                 claim.get("report_fields") or claim.get("report")
             )
             claim["report_fields"] = report_fields
+            class_report_mismatch = _claim_report_class_consistency_error(
+                claim_class_for_lane,
+                report_fields,
+            )
+            if class_report_mismatch:
+                contract_deferred_claims.append(
+                    {
+                        "obligation_id": obligation_id,
+                        "reason": class_report_mismatch,
+                    }
+                )
+                update.obligations[obligation_id] = {
+                    **obligation,
+                    "status": "testing",
+                    "ready_for_claim": False,
+                    "claim_contract_gap": class_report_mismatch,
+                    "claim_repair_deferred_at_turn": update.turn_index,
+                    "claim_repair_deferred_reason": class_report_mismatch,
+                }
+                update.memory.append(
+                    {
+                        "kind": "claim_deferred_for_class_report_mismatch",
+                        "obligation_id": obligation_id,
+                        "reason": class_report_mismatch,
+                        "turn_index": update.turn_index,
+                    }
+                )
+                continue
             obligation_kind = _canonical_claim_kind(
                 obligation.get("claim_kind")
                 or obligation.get("kind"),

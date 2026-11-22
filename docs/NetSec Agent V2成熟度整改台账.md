@@ -2053,3 +2053,25 @@ API replay；历史 artifacts 仍保留在 docs。恢复固定 `deepseek-flash` 
 data-root 策略前禁止测试。详见 `docs/NetSec Agent V2当前起run前审计-2026-11-22.md`。
 Context profile 也发生回退：当前 host_pentest 为 `131072 / 117964`，不是批准的 1M / 900K；
 不能在只补 API key 后直接起 run。
+
+## R148 clean acceptance run（2026-11-22）
+
+恢复批准模型与 1M/900K profile 后启动唯一一次 R148。Host 自然 `succeeded / finished`，
+得到 13 findings、8 classes、core 5/6、extended 2/8、evidence binding 100%、endpoint
+coverage 91.49%、cache 87.56%、115 turns / 131 Host calls、179 tool calls、27 debt，
+scorecard `0.7041 / FAIL`。没有启动补跑。
+
+R148 新暴露并修复两个确定性缺陷：Results Writer batched path 缺少新增执行完整性 section，
+导致模型正文被 deterministic fallback 替换；terminal task closure 未释放 active lease，
+造成终态遗留租约。另有一个 accepted finding 以 `xss` 类别承载 CWE-1004 cookie 属性证据，
+现新增 claim class 与 structured CWE 一致性 repair gate。
+
+结果层仍未收口：setup exposure 已有证据和 materialized claim，但在 tools frozen 前未完成
+匿名 readback/Judge；CSRF、CSP、authenticated phpinfo 和目录 findings 未 claim。另有 31 次
+contract failure、24 次 workflow correction、18 次重复 artifact read、9 次 duplicate action
+和两次 settlement window，说明 claim/proof/coverage 的调度效率仍需设计级修正。
+完整归因见 `docs/r148-after-action.md`。
+
+R148 后三个确定性修复的冻结源码验证：全量 unit `4522 passed, 4 skipped`、guard
+`170 passed`、affected Host/Writer/scheduler/daemon 聚合 `549 passed`，Ruff/compileall/
+diff check 通过。能力与效率缺口仍在，当前仍不允许直接补跑。

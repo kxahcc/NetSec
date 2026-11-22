@@ -527,6 +527,34 @@ def test_narrative_batch_is_given_every_section_and_truth_fact() -> None:
     assert "硬性事实锁定" in prompt
 
 
+def test_batched_results_include_execution_integrity_section_and_exact_reason() -> None:
+    reason = "Port could not be cast to integer value as '9100$u'"
+    dossier = _dossier(observations=4)
+    dossier["execution_integrity_rows"] = [
+        {
+            "run_id": "host-check",
+            "host_terminal_status": "failed",
+            "failure_owner": "agent_runtime",
+            "terminal_reason": reason,
+            "security_classification": "not_a_security_finding",
+            "target_availability_conclusion": "no_target_impact_finding_recorded",
+            "target_impact_finding_ids": [],
+            "reporting_note": "runtime failure is not a target vulnerability",
+        }
+    ]
+    provider = _BatchedSchemaProvider()
+
+    markdown = _report_writer_full_markdown(
+        provider,
+        dossier,
+        "results",
+        "zh-CN",
+    )
+
+    assert "## 执行完整性与目标影响" in markdown
+    assert any(reason in str(message.get("content") or "") for call in provider.calls for message in call)
+
+
 def test_one_contradictory_narrative_retries_the_structured_batch() -> None:
     class _BadScopeOnceProvider(_BatchedSchemaProvider):
         def __init__(self) -> None:

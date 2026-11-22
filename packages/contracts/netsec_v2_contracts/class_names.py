@@ -81,6 +81,7 @@ CLASS_ALIASES: dict[str, str] = {
     "data_destruction": "integrity_impact",
     "data_integrity_impact": "integrity_impact",
     "integrity_violation": "integrity_impact",
+    "cwe_1004": "weak_session",
 }
 
 

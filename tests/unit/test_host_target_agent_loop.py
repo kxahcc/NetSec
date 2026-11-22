@@ -51,6 +51,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _synchronize_coverage_guidance,
     _trim_memory_rows,
     _contract_repair_correction,
+    _claim_report_class_consistency_error,
     _append_coverage_closure_checkpoint,
     _append_coverage_lane_checkpoint,
     _append_exploration_switch_checkpoint,
@@ -15821,6 +15822,23 @@ def test_tool_can_emit_a_cross_domain_effect_fact_without_regex_guessing() -> No
     )
     assert fact["resource_kind"] == "dependency"
     assert fact["resource_id"] == "pkg:update-lib@1.2.3"
+
+
+def test_claim_class_must_match_its_structured_cwe() -> None:
+    mismatch = _claim_report_class_consistency_error(
+        "xss",
+        {"cwe": "CWE-1004 (missing HttpOnly) with execution precondition not satisfied"},
+    )
+
+    assert mismatch == "claim_class_report_cwe_mismatch:xss:weak_session"
+    assert not _claim_report_class_consistency_error(
+        "weak_session",
+        {"cwe": "CWE-1004"},
+    )
+    assert not _claim_report_class_consistency_error(
+        "custom_target_effect_1",
+        {"cwe": "CWE-9999"},
+    )
 
 
 def test_model_can_record_non_web_resources_relations_and_data_flows() -> None:

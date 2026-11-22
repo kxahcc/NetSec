@@ -497,6 +497,22 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 - [x] exact package `c35c601d6b0b` strict-clean 通过；Kali 同包 affected suite `146 passed`，
   `/health` dirty=false、active workload 全 0，DVWA preflight 通过。
 
+## R148 验收结果（NO-GO）
+
+- [x] 唯一 R148 run 已执行并自然 `finished`：13 findings、8 classes、core 5/6、
+  extended 2/8、evidence 100%、endpoint 91.49%、cache 87.56%、115 turns / 131 Host calls、
+  27 debt、score `0.7041 / FAIL`。
+- [x] Results Writer 缺失执行完整性 section 的 batched-path 缺陷已 fail-first 修复。
+- [x] terminal closure active lease 泄漏已 fail-first 修复；R148 遗留 lease 已清理。
+- [x] claim class 与 structured CWE 冲突现在进入 repair，不再允许 xss 承载 CWE-1004。
+- [x] 修复后冻结源码：unit `4522 passed, 4 skipped`、guard `170 passed`、affected
+  Host/Writer/scheduler/daemon 聚合 `549 passed`；静态检查通过。
+- [ ] claim/settlement/coverage 效率未达标：31 contract failures、24 workflow corrections、
+  18 repeated artifact reads、9 duplicate actions、2 settlement windows。
+- [ ] setup exposure、CSRF、CSP、authenticated phpinfo 和目录 findings 未形成最终 finding。
+
+当前仍为 **NO-GO for another live run**。先离线收口 claim/settlement 与覆盖效率，再做唯一一次新验收。
+
 ### 最终环境审计（NO-GO）
 
 - [ ] 恢复批准的 `deepseek_official / deepseek-flash` provider、secret 和 1M context / 900K target
