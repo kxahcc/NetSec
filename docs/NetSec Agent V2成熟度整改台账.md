@@ -2001,3 +2001,30 @@ R146 后修复已重新通过发布门：
 
 技术门已恢复到可再次验收的状态，但没有启动第二次 live run。是否允许新的唯一一次 acceptance run
 由 operator 单独决定。
+
+## R147 clean acceptance run 与失败归因（2026-11-22）
+
+Engagement `eng_r147_dvwa_20261122`，build `ded8cb012`。Host 在 turn 22 以 `failed` 结束，
+得到 6 unique findings、3 classes、core recall 3/6、extended recall 1/8、evidence binding
+100%、endpoint coverage 82.5%、cache 77.43%、28 debt，scorecard `0.6837 / FAIL`。本轮只启动
+一次，未启动补跑。
+
+终止原因不是模型或靶场不可达。turn 22 的 bounded shell loop 含
+`http://127.0.0.1:9100$u`；`urlparse` 成功后读取 `parsed.port` 抛
+`Port could not be cast to integer value as '9100$u'`，而 `_origin_key()` 只包住了初始解析，
+导致整个持久 Host session 崩溃。`_canonical_endpoint()` 同时可能把该 shell 模板误收为 surface。
+两处现均验证 lazy port 并拒绝畸形候选；Intake Router 的同类 `.port` 读取也已收紧。
+
+第二个确定性问题是 report projection：canonical Host state/replay 为 22 turns / 26 calls，
+旧 scorecard 却为 17 / 21。`_latest_host_obligation_rows()` 原先优先返回较旧的、含
+`report_snapshot` 的 turn；现在最新 Host workboard 始终优先，snapshot 不能覆盖更新状态。
+
+本轮保留的正面事实：Report Writer 仅运行一次并完成；终态无 active task/lease；uploads 为空；
+已发现的 command injection、file inclusion、setup exposure 和 uploads directory 均有证据。
+Stage-1 的错误 evidence id 被 fail closed，没有为通过合同而模糊匹配证据。
+
+冻结源码的本地验证为全量 unit `4513 passed, 4 skipped`、guard `170 passed`、受影响聚合
+`673 passed`，Ruff/compileall/diff check 通过。exact package 与远端验证状态在下一次起 run 前重新执行。
+R147 仍是失败基线；本轮修复
+不是 live certified，当前状态为 **NO-GO for another live run until exact-package gates pass**。
+完整归因见 `docs/r147-after-action.md`。

@@ -460,3 +460,28 @@ R146 本身仍是失败验收；本轮没有启动第二次 live run。
 
 最终跨域审计结论见 `docs/NetSec Agent V2全面收口审计-2026-11-22.md`：实现门 GO，
 不足项集中在尚未由新 live run 验证的 recall、coverage 收敛、prompt/cache 成本和 reflexion 实战效果。
+
+## R147 验收结果与再次收口门（2026-11-22）
+
+- [x] 唯一 clean acceptance run 已执行：`eng_r147_dvwa_20261122`，build `ded8cb012`。
+- [x] 结果冻结：6 findings、3 classes、core 3/6、extended 1/8、evidence binding 100%、
+  endpoint coverage 82.5%、cache 77.43%、22 canonical turns / 26 Host calls、28 debt、
+  score `0.6837 / FAIL`。
+- [x] 确认终止根因是 shell URL template `127.0.0.1:9100$u` 触发 lazy `parsed.port` 异常，
+  不是 target unreachable 或模型工具选择错误。
+- [x] `_origin_key()` 与 `_canonical_endpoint()` 的畸形端口 fail-first 回归通过；非法模板既不
+  杀死 Host session，也不进入 surface/coverage。
+- [x] Intake Router 的同类 `urlsplit(...).port` 风险有独立 fail-first 回归；只丢弃畸形 URL hint，
+  保留同一消息中的合法 IP/端口事实。
+- [x] report projection 的旧 snapshot 覆盖新 workboard 缺陷有 fail-first 回归；最新 Host
+  workboard 重新成为唯一读数来源。
+- [x] R147 scorecard、oracle、strict replay、host/behavior trace 已归档；旧 scorecard 的
+  17/21 读数作为历史 bug 保留，不改写失败结果。
+- [x] Report Writer 仅运行一次并完成；终态无 active task/lease；uploads 为空。
+- [x] 冻结源码验证：全量 unit `4513 passed, 4 skipped`、guard `170 passed`、受影响聚合
+  `673 passed`；Ruff/compileall/diff check 通过。
+
+当前状态：**NO-GO for another live run**。必须先完成冻结源码后的全量 unit/guard、affected
+aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA preflight；之后仍须 operator
+单独授权唯一一次新 clean run。R147 的缺失 oracle 项主要是早期 crash 造成的未到覆盖，不得写成
+能力已证明或已否定。

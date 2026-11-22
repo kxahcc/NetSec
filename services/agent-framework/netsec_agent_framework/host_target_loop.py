@@ -11224,6 +11224,11 @@ def _canonical_endpoint(value: Any) -> str:
         return ""
     try:
         parsed = urlparse(text)
+        # ``urlparse`` defers port validation until ``parsed.port`` is read.
+        # Shell URL templates such as ``http://host:9100$u`` parse as an
+        # authority but have no valid port. They are command text, not a
+        # discovered target endpoint, and must not poison surface coverage.
+        _ = parsed.port
     except ValueError:
         return ""
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -11270,15 +11275,17 @@ def _is_static_source_target(url: str) -> bool:
 def _origin_key(value: Any) -> tuple[str, str, int] | None:
     try:
         parsed = urlparse(str(value or "").strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return None
+        port = int(parsed.port or (443 if parsed.scheme == "https" else 80))
     except ValueError:
+        # Tool commands can contain shell URL templates such as
+        # ``http://host:9100$u``.  ``urlparse`` accepts the authority but the
+        # lazy ``port`` property rejects the unexpanded suffix.  Candidate
+        # text that cannot form an origin is simply not target surface; it must
+        # never abort the persistent Host session.
         return None
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return None
-    return (
-        parsed.scheme.lower(),
-        parsed.hostname.lower(),
-        int(parsed.port or (443 if parsed.scheme == "https" else 80)),
-    )
+    return (parsed.scheme.lower(), parsed.hostname.lower(), port)
 
 
 def _is_placeholder_endpoint(value: Any) -> bool:

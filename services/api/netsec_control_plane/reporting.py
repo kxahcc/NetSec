@@ -413,7 +413,6 @@ def _latest_host_obligation_rows(
 ) -> tuple[Mapping[str, Any], tuple[Mapping[str, Any], ...]]:
     """The newest durable Host workboard carried by the event stream."""
 
-    fallback: tuple[Mapping[str, Any], tuple[Mapping[str, Any], ...]] | None = None
     for event in reversed(events):
         if isinstance(event, Mapping):
             event_type = str(event.get("event_type") or "")
@@ -440,14 +439,12 @@ def _latest_host_obligation_rows(
             rows = ()
         if not rows:
             continue
-        candidate = (payload, rows)
-        if fallback is None:
-            fallback = candidate
-        if isinstance(payload.get("report_snapshot"), Mapping) or isinstance(
-            payload.get("report_projection"), Mapping
-        ):
-            return candidate
-    return fallback or ({}, ())
+        # The newest event carrying obligations is the canonical workboard.
+        # An older event containing a report snapshot must not override newer
+        # turns (R147: canonical turn 22 was projected as turn 17 because only
+        # the older event happened to include a snapshot).
+        return payload, rows
+    return {}, ()
 
 
 def _model_report_fields(value: Any) -> dict[str, Any]:

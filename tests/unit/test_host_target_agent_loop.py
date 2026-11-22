@@ -90,6 +90,7 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _HOST_TRANSCRIPT_COMPACT_TO_RATIO,
     exploration_frontier,
     _canonical_endpoint,
+    _origin_key,
     _bind_target_session_identity,
     _coalesce_open_claim_alias,
     _normalize_report_fields,
@@ -15970,3 +15971,18 @@ def test_finish_can_apply_structured_opportunity_triage_atomically() -> None:
     assert condition == "finish"
     assert updated.surface_review_records[-1]["decided_by"] == "model"
     assert updated.budget.get("settlement_finish_triage_rejections") is None
+
+
+def test_origin_key_ignores_unexpanded_shell_template_ports() -> None:
+    """A shell wrapper URL template must not crash the persistent Host loop.
+
+    R147 turn 22 executed a bounded ``kali_bash_exec`` loop whose command
+    contained ``http://127.0.0.1:9100$u``.  ``urlparse`` accepts that string,
+    but reading ``parsed.port`` raises ``ValueError`` because ``9100$u`` is not
+    an integer.  Candidate extraction may reject the malformed template, but
+    it must never terminate the Agent's target session.
+    """
+
+    assert _origin_key("http://127.0.0.1:9100/") == ("http", "127.0.0.1", 9100)
+    assert _origin_key("http://127.0.0.1:9100$u") is None
+    assert _canonical_endpoint("http://127.0.0.1:9100$u") == ""

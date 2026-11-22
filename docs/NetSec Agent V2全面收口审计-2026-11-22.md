@@ -3,7 +3,8 @@
 日期：2026-11-22
 代码提交：`ded8cb01236b2af5eb321fc6cc02de246ca516b9`
 范围：Host Agent、domain ledger、coverage/proof、context/cache、tool repair/reflexion、
-report lifecycle、Kali package/deployment。未启动新的 live run。
+report lifecycle、Kali package/deployment。本文最初记录 R146 后起 run 前审计；R147 已随后执行，
+因此其 GO 结论只对当时的 `ded8cb012` 输入有效，当前以 `docs/r147-after-action.md` 的 NO-GO 为准。
 
 ## 结论
 

@@ -545,7 +545,14 @@ def _extract_target_hints(message: str) -> tuple[AgentIntakeTargetHint, ...]:
         if not host:
             continue
         consumed_hosts.add(host)
-        port = parsed.port if parsed.port and 1 <= parsed.port <= 65535 else None
+        try:
+            parsed_port = parsed.port
+        except ValueError:
+            # Shell URL templates (for example ``http://host:9100$u/``) are
+            # command text, not operator-approved target identities. Reject the
+            # hint instead of crashing intake before scope confirmation.
+            continue
+        port = parsed_port if parsed_port and 1 <= parsed_port <= 65535 else None
         targets.append(
             AgentIntakeTargetHint(
                 target_type="url",
@@ -881,7 +888,11 @@ def _normalize_url(raw_url: str) -> str:
     parsed = urlsplit(raw_url)
     scheme = (parsed.scheme or "https").lower()
     host = (parsed.hostname or "").lower().rstrip(".")
-    port = parsed.port if parsed.port and 1 <= parsed.port <= 65535 else None
+    try:
+        parsed_port = parsed.port
+    except ValueError:
+        return ""
+    port = parsed_port if parsed_port and 1 <= parsed_port <= 65535 else None
     netloc = host
     if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
         netloc = f"{host}:{port}"

@@ -122,6 +122,46 @@ def test_failed_target_loop_publishes_terminal_status_and_model_usage() -> None:
     assert readings["host_target_tool_call_count"] == 30
 
 
+def test_writer_readings_prefer_newest_host_workboard_over_older_snapshot() -> None:
+    """A report snapshot on an older turn must not hide newer Host state.
+
+    R147 canonical state reached turn 22 / 26 model calls. The scorecard
+    projected turn 17 / 21 calls because the newest event had no
+    ``report_snapshot`` while an older turn did.
+    """
+
+    older_with_snapshot = SimpleNamespace(
+        event_type="host.agent_turn.completed",
+        payload={
+            "turn_index": 17,
+            "terminal_status": "",
+            "obligations": [{"id": "obligation:open", "status": "pending"}],
+            "model_usage": {"calls": 21},
+            "budget": {"tool_calls_used": 70},
+            "report_snapshot": {"schema_version": "netsec.host_report_snapshot/1"},
+        },
+    )
+    newest_without_snapshot = SimpleNamespace(
+        event_type="host.agent_turn.completed",
+        payload={
+            "turn_index": 22,
+            "terminal_status": "failed",
+            "obligations": [{"id": "obligation:open", "status": "pending"}],
+            "model_usage": {"calls": 26},
+            "budget": {"tool_calls_used": 80},
+        },
+    )
+
+    readings = _writer_coverage_readings(
+        ledger=None,
+        events=(older_with_snapshot, newest_without_snapshot),
+    )
+
+    assert readings["host_target_turn_count"] == 22
+    assert readings["host_target_model_call_count"] == 26
+    assert readings["host_target_tool_call_count"] == 80
+
+
 def test_contract_repair_terminal_is_not_collapsed_to_generic_failed() -> None:
     events = (
         SimpleNamespace(
