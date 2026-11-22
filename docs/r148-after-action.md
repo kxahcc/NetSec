@@ -49,6 +49,28 @@ structured CWE class. Unknown/custom classes remain representable.
 
 ## Residual capability gaps
 
+### Post-run regression diagnosis
+
+Two deterministic conversion defects explain why target evidence did not become
+findings:
+
+- both Host and generic worker session helpers attached a saved browser session
+  even when the model explicitly requested `auth_mode=anonymous|none`. Turn
+  12-19 therefore failed the anonymous disclosure proof lane repeatedly despite
+  target-bound config/setup/phpinfo responses. Explicit anonymous/none is now a
+  hard no-session boundary; contradictory explicit cookies remain credentialed.
+- the hard-cap context projection reduced coverage debt to kind/target/class/
+  reason and discarded evidence refs, method, parameter and basis. Turn 115
+  explicitly reported that these details had been dropped. Debt projection now
+  retains an executable identity and up to six evidence refs while preserving
+  the existing prompt cap by shortening description-only strings.
+
+The full baseline comparison and remaining-gap classification are in
+`docs/r148-regression-analysis.md`. The related affected suite is
+`605 passed`, guard is `170 passed`, full unit is `4523 passed, 4 skipped`, and
+Ruff/compileall/diff check pass. This remains an offline gate; no replacement
+live run has been started.
+
 - Core missing: setup exposure reached evidence-backed claim materialisation but remained
   `not_attempted` when tools froze; one cookie-free readback was needed.
 - Extended missing: CSRF, brute endpoint binding, CSP, authenticated phpinfo,
@@ -71,6 +93,13 @@ second run was started.
 Frozen-source verification after these repairs: full unit `4522 passed, 4 skipped`;
 guard `170 passed`; affected Host/Writer/scheduler/daemon aggregation `549 passed`;
 Ruff, compileall and `git diff --check` passed.
+
+The repaired runtime was then packaged and deployed as commit
+`757e94c887638f69a6c30724a5caada4b1049245`: archive
+`netsec-agent-v2-phase-r-v2-757e94c88.zip`, SHA256
+`a0fb940a11bddc9d3e982e9c396dbcec423b43bbc3035af732b35e3bc94aed15`.
+Kali release `/home/kali/netsec-releases/r155/package` passed strict-clean and the same-package
+affected suite (`549 passed`). The live service reports dirty=false, worker running and no active workload.
 
 Artifacts: `docs/r148-acceptance-scorecard.*`, `docs/r148-dvwa-oracle.json`,
 `docs/r148-contract-replay.json`, `docs/r148-host-contract-trace.json.gz` and

@@ -2075,3 +2075,34 @@ contract failure、24 次 workflow correction、18 次重复 artifact read、9 �
 R148 后三个确定性修复的冻结源码验证：全量 unit `4522 passed, 4 skipped`、guard
 `170 passed`、affected Host/Writer/scheduler/daemon 聚合 `549 passed`，Ruff/compileall/
 diff check 通过。能力与效率缺口仍在，当前仍不允许直接补跑。
+
+修复 build `757e94c88763` 已生成 exact package，archive SHA256
+`a0fb940a11bddc9d3e982e9c396dbcec423b43bbc3035af732b35e3bc94aed15`。Kali
+`/home/kali/netsec-releases/r155/package` strict-clean 通过，同包 affected suite
+`549 passed`；服务 clean、worker running、active workload 全 0。
+
+### R148 回退根因复核（2026-11-22）
+
+R148 与 R145/R124 的同口径对照表明，回退主要发生在 evidence → claim → settlement
+的转化，而不是目标发现能力消失。R148 仍有 13 findings、8 classes、100% evidence binding、
+91.49% endpoint coverage；相对 R145，tool calls 增加 15%、重复 artifact read 从 7 增至 18、
+coverage starvation age 从 0 增至 14，但 findings 从 16 降至 13。
+
+确认并修复两个直接根因：
+
+- Host 和通用 worker 在自动附加浏览器会话时忽略显式
+  `auth_mode=anonymous|none`，把模型请求的匿名 readback 变成 session-attached。
+  R148 turn 12–19 因此反复触发
+  `info_disclosure_unauthenticated_claim_requires_anonymous_request`，已有内容的
+  setup/config/phpinfo claims 无法终结。两条附加路径现均以显式匿名作为硬边界；若同时出现
+  cookie，则继续保持 credentialed/fail-closed。
+- hard-cap context projection 曾把 coverage debt 压到只剩 kind/target/class/reason，
+  删除结算所需的 `evidence_refs`、method、parameter 和 basis。R148 turn 115 明确因此无法
+  triage。现债务行在硬上限内仍保留可执行身份和最多 6 个 evidence refs；只缩短说明文本，
+  不改写 canonical ledger。
+
+验证：相关 Host/context/worker 聚合 `605 passed`、guard `170 passed`、全量 unit
+`4523 passed, 4 skipped`；Ruff、compileall、diff check 通过。仍未关闭 six claim
+tools-frozen、two mutation debt、重复读取/动作和 settlement window 等能力与效率问题，
+因此当前状态为 **NO-GO for another live run**。完整分析见
+`docs/r148-regression-analysis.md`。

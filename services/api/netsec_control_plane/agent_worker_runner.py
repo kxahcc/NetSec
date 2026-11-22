@@ -22,7 +22,10 @@ from tenacity import Retrying, retry_if_exception, stop_after_attempt
 from agent.core.common import safe_int
 
 from .gate_policy import BudgetPolicy
-from .browser_sessions import authenticated_session_is_fresh
+from .browser_sessions import (
+    arguments_request_explicit_anonymous,
+    authenticated_session_is_fresh,
+)
 from agent.core.config import apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig, ToolOutput
 from agent.core.prompt_guard import guard_tool_message
@@ -6686,6 +6689,9 @@ def _apply_browser_session_to_tool_call(
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
     """Attach a recorded browser session without exposing cookie bytes."""
 
+    if arguments_request_explicit_anonymous(arguments):
+        return dict(raw_call), dict(arguments), ""
+
     session_ids = {
         str(session.get("session_id") or "")
         for session in sessions
@@ -6708,6 +6714,8 @@ def _apply_browser_session_to_tool_call(
         ):
             request = updated_arguments.get(request_key)
             if not isinstance(request, Mapping):
+                continue
+            if arguments_request_explicit_anonymous(request):
                 continue
             target = str(request.get("url") or request.get("target") or "").strip()
             headers = request.get("headers")
@@ -6737,6 +6745,8 @@ def _apply_browser_session_to_tool_call(
                 if isinstance(effect_probe.get("arguments"), Mapping)
                 else {}
             )
+            if arguments_request_explicit_anonymous(probe_arguments):
+                probe_arguments = {}
             probe_target = str(
                 probe_arguments.get("url")
                 or probe_arguments.get("target")

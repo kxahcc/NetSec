@@ -496,6 +496,43 @@ def test_recorded_session_is_attached_to_http_tools_without_cookie_exposure() ->
     assert "session-value" in updated_call["function"]["arguments"]
 
 
+def test_explicit_anonymous_request_never_receives_the_saved_session() -> None:
+    raw_call = {
+        "id": "call-anonymous",
+        "function": {
+            "name": "curl_http_probe",
+            "arguments": (
+                "{\"url\":\"http://target.test/setup.php\","
+                "\"auth_mode\":\"anonymous\"}"
+            ),
+        },
+    }
+    sessions = [
+        {
+            "session_id": "browser-session-1",
+            "target": "http://target.test/login.php",
+            "created_at": "2026-01-01T00:00:00Z",
+            "authenticated": True,
+            "cookies": {"PHPSESSID": "session-value"},
+        }
+    ]
+
+    updated_call, arguments, session_id = _apply_browser_session_to_tool_call(
+        raw_call=raw_call,
+        tool_id="curl_http_probe",
+        arguments={
+            "url": "http://target.test/setup.php",
+            "auth_mode": "anonymous",
+        },
+        sessions=sessions,
+    )
+
+    assert session_id == ""
+    assert "cookie" not in arguments
+    assert updated_call == raw_call
+    assert "session-value" not in updated_call["function"]["arguments"]
+
+
 def test_authenticated_session_wins_over_a_newer_anonymous_session() -> None:
     cookie_header, session_id = _browser_session_cookie_for_target(
         [

@@ -42,7 +42,10 @@ from netsec_agent_framework.tool_gateway import (
 )
 
 from .host_target_adapters import build_control_plane_claim_judge
-from .browser_sessions import authenticated_session_is_fresh
+from .browser_sessions import (
+    arguments_request_explicit_anonymous,
+    authenticated_session_is_fresh,
+)
 from .coverage_guidance import coverage_gap_guidance
 from .costing import estimate_llm_cost
 from .judgement_ledger import (
@@ -1118,6 +1121,12 @@ def run_host_target_session(
                 nested = True
                 effective_tool_id = nested_tool_id
                 effective_arguments = nested_arguments
+        if arguments_request_explicit_anonymous(effective_arguments):
+            # Explicit anonymous/none is an evidence-bearing request contract:
+            # auto-attaching a saved login would silently turn pre-auth proof
+            # into a credentialed observation and leave disclosure claims in a
+            # repair loop even though the target already returned the bytes.
+            return call
         target = _tool_target_from_arguments(effective_arguments)
         if not target:
             return call

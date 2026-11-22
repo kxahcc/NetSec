@@ -195,8 +195,38 @@ def test_typed_http_facts_preserve_anonymous_and_session_auth_provenance() -> No
     assert _request_auth_provenance(authenticated)["auth_mode"] == "session_attached"
     assert _request_auth_provenance(authenticated)["cookie_present"] is False
 
+    explicit_anonymous = {
+        **anonymous,
+        "evidence_refs": ["ev-explicit-anonymous-setup"],
+        "request_arguments": {
+            **anonymous["request_arguments"],
+            "auth_mode": "anonymous",
+        },
+    }
+    assert _request_auth_provenance(explicit_anonymous) == {
+        "auth_mode": "anonymous",
+        "cookie_present": False,
+        "session_attached": False,
+        "auth_basis": "explicit_anonymous_request",
+    }
+
+    contradictory = {
+        **explicit_anonymous,
+        "evidence_refs": ["ev-contradictory-anonymous-setup"],
+        "request_arguments": {
+            **explicit_anonymous["request_arguments"],
+            "cookie": "PHPSESSID=session-value",
+        },
+    }
+    assert _request_auth_provenance(contradictory)["auth_mode"] == (
+        "credentialed_request"
+    )
+
     state = _state(obligations={})
-    _record_typed_evidence_facts(state, [anonymous, authenticated])
+    _record_typed_evidence_facts(
+        state,
+        [anonymous, authenticated, explicit_anonymous, contradictory],
+    )
     facts = {
         row["evidence_refs"][0]: row
         for row in state.evidence_facts
@@ -205,6 +235,10 @@ def test_typed_http_facts_preserve_anonymous_and_session_auth_provenance() -> No
 
     assert facts["ev-anonymous-setup"]["auth_mode"] == "anonymous"
     assert facts["ev-authenticated-setup"]["auth_mode"] == "session_attached"
+    assert facts["ev-explicit-anonymous-setup"]["auth_mode"] == "anonymous"
+    assert facts["ev-contradictory-anonymous-setup"]["auth_mode"] == (
+        "credentialed_request"
+    )
 
 
 def test_claim_readiness_requires_the_effect_evidence_not_just_a_differential() -> None:

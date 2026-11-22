@@ -9612,6 +9612,12 @@ def _request_auth_provenance(result: Mapping[str, Any]) -> dict[str, Any]:
         or result.get("browser_session_id")
         or ""
     ).strip()
+    explicit_auth_mode = str(arguments.get("auth_mode") or "").strip().lower()
+    explicit_anonymous = (
+        explicit_auth_mode in {"anonymous", "none"}
+        and not cookie_present
+        and not session_id
+    )
     credential_ref = bool(
         str(arguments.get("credential_ref") or "").strip()
         or str(arguments.get("password_ref") or "").strip()
@@ -9619,6 +9625,9 @@ def _request_auth_provenance(result: Mapping[str, Any]) -> dict[str, Any]:
     if session_id:
         auth_mode = "session_attached"
         basis = "agent_attached_browser_session"
+    elif explicit_anonymous:
+        auth_mode = "anonymous"
+        basis = "explicit_anonymous_request"
     elif cookie_present or credential_ref:
         auth_mode = "credentialed_request"
         basis = "explicit_cookie_or_credential"

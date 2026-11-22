@@ -1013,6 +1013,12 @@ def test_coverage_window_keeps_proof_frontier_ahead_of_surface_bookkeeping() -> 
     assert kinds[:3] == ["proof", "evidence_triage", "mechanism"]
     assert any(row.get("class") == "xss" for row in coverage_debt)
     assert kinds.index("mechanism") < kinds.index("surface_review")
+    actionable = next(
+        row for row in coverage_debt if row.get("evidence_refs") == ["ev-xss"]
+    )
+    assert actionable["method"] == "POST"
+    assert actionable["parameter"] == "message"
+    assert actionable["evidence_refs"] == ["ev-xss"]
 
 
 def test_memory_context_keeps_operator_instructions_before_bookkeeping() -> None:

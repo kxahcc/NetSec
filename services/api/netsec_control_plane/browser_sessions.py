@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -25,6 +26,15 @@ BROWSER_SESSION_SCHEMA_VERSION = "netsec.browser_sessions/1"
 ChallengeKind = Literal["ruiyin", "cloudflare", "akamai", "aws_waf", "generic_js", "captcha", "none"]
 SessionSource = Literal["browser_verify", "challenge_solve", "manual", "replay"]
 AUTHENTICATED_SESSION_REUSE_SECONDS = 30 * 60
+
+
+def arguments_request_explicit_anonymous(value: Any) -> bool:
+    """Whether tool arguments explicitly disable reusable auth state."""
+
+    if not isinstance(value, Mapping):
+        return False
+    auth_mode = str(value.get("auth_mode") or "").strip().lower()
+    return auth_mode in {"anonymous", "none"}
 
 
 def authenticated_session_is_fresh(

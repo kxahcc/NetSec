@@ -1000,6 +1000,40 @@ def _rank_coverage_debt(
     )[: max(0, limit)]
 
 
+def _coverage_debt_context_row(row: Any) -> dict[str, Any]:
+    """Keep one debt actionable even after its transcript detail is compacted."""
+
+    def field(name: str, default: Any = "") -> Any:
+        if isinstance(row, Mapping):
+            return row.get(name, default)
+        return getattr(row, name, default)
+
+    metadata = field("metadata", {})
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    compact: dict[str, Any] = {
+        "kind": field("kind"),
+        "target": field("target"),
+    }
+    mechanism_class = field("mechanism_class")
+    if mechanism_class:
+        compact["class"] = mechanism_class
+    effect_kind = field("effect_kind")
+    if field("kind") in {"mechanism", "proof", "evidence_triage"} and effect_kind:
+        compact["effect_kind"] = effect_kind
+    keys = ("method", "parameter", "evidence_shape")
+    if field("kind") == "surface_review":
+        keys = (*keys, "basis")
+    for key in keys:
+        value = str(metadata.get(key) or "").strip()
+        if value:
+            compact[key] = value
+    evidence_refs = _string_values(metadata.get("evidence_refs"))[:6]
+    if evidence_refs:
+        compact["evidence_refs"] = evidence_refs
+    compact["reason"] = field("reason")
+    return compact
+
+
 def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
     limits = _context_limits(state)
     settlement = settlement_reading(state)
@@ -1548,22 +1582,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             else {}
         ),
         "coverage_debt": [
-            {
-                "debt_id": debt.debt_id,
-                "kind": debt.kind,
-                "target": debt.target,
-                **(
-                    {"class": debt.mechanism_class}
-                    if debt.mechanism_class
-                    else {}
-                ),
-                **(
-                    {"effect_kind": debt.effect_kind}
-                    if debt.kind in {"mechanism", "proof", "evidence_triage"}
-                    else {}
-                ),
-                "reason": debt.reason,
-            }
+            _coverage_debt_context_row(debt)
             for debt in _rank_coverage_debt(
                 domain_ledger.coverage_debt,
                 limit=limits["coverage"],
@@ -2016,16 +2035,26 @@ def _bounded_turn_context(
                     key: value
                     for key, value in {
                         "kind": _bounded_text_value(row.get("kind"), 48),
-                        "target": _bounded_text_value(row.get("target"), 180),
+                        "target": _bounded_text_value(row.get("target"), 120),
                         "class": _bounded_text_value(row.get("class"), 80),
                         "effect_kind": _bounded_text_value(
                             row.get("effect_kind"), 80
                         ),
-                        "reason": _bounded_text_value(row.get("reason"), 120),
+                        "method": _bounded_text_value(row.get("method"), 16),
+                        "parameter": _bounded_text_value(
+                            row.get("parameter"), 80
+                        ),
+                        "basis": _bounded_text_value(row.get("basis"), 80),
+                        "evidence_refs": _bounded_json_value(
+                            row.get("evidence_refs"),
+                            max_string=240,
+                            max_items=6,
+                        ),
+                        "reason": _bounded_text_value(row.get("reason"), 56),
                     }.items()
                     if value not in ("", None)
                 }
-                for row in coverage_debt_value[:6]
+                for row in coverage_debt_value[:5]
                 if isinstance(row, Mapping)
             ]
         if isinstance(coverage_value, Mapping):

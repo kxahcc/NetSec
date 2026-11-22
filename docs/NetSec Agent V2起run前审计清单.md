@@ -507,6 +507,8 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 - [x] claim class 与 structured CWE 冲突现在进入 repair，不再允许 xss 承载 CWE-1004。
 - [x] 修复后冻结源码：unit `4522 passed, 4 skipped`、guard `170 passed`、affected
   Host/Writer/scheduler/daemon 聚合 `549 passed`；静态检查通过。
+- [x] 修复 build `757e94c88763` exact package strict-clean 通过；Kali r155 同包
+  affected suite `549 passed`，服务 clean、active workload 全 0。
 - [ ] claim/settlement/coverage 效率未达标：31 contract failures、24 workflow corrections、
   18 repeated artifact reads、9 duplicate actions、2 settlement windows。
 - [ ] setup exposure、CSRF、CSP、authenticated phpinfo 和目录 findings 未形成最终 finding。
@@ -521,3 +523,20 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 - [ ] 明确选择 clean-state 或共享/迁移 data root；当前新 release 使用新 SQLite，
   `/engagements` 为空，R147 无法从 live API replay。
 - [ ] 模型配置恢复后重跑 model-provider probe、tooling、DVWA preflight 与 active-workload 检查。
+
+### R148 回退根因复核
+
+- [x] 显式 `auth_mode=anonymous|none` 不再被 Host 或通用 worker 的浏览器会话自动附加覆盖；
+  匿名 proof 不会被静默改写成 credentialed evidence。
+- [x] 若显式匿名请求同时携带 cookie，typed provenance 仍标记为 credentialed，保持 fail-closed。
+- [x] coverage debt 的 hard-cap projection 保留 `evidence_refs`、method、parameter、basis 和
+  effect identity；压缩只缩短展示文本，不删除结算所需身份。
+- [x] fail-first 定向测试、Host/context/worker 聚合 `605 passed`、guard `170 passed`、全量 unit
+  `4523 passed, 4 skipped`，Ruff/compileall/diff check 通过。
+- [ ] 尚未证明 six evidence-backed claims 能在 tools freeze 前全部获得 Judge terminal state。
+- [ ] 尚未证明两个 upload mutation debt 能在终态前完成 same-path rollback/readback。
+- [ ] 31 contract failures、24 workflow corrections、18 repeated artifact reads、9 duplicate
+  successful actions 和 2 settlement windows 仍未经过新 live run 验证收敛。
+
+当前仍为 **NO-GO for another live run**。回退原因已写入口径化分析：
+`docs/r148-regression-analysis.md`。
