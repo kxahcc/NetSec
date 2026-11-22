@@ -457,3 +457,6 @@ CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；c
 
 当前状态：**技术门 GO for a new single acceptance run, awaiting operator authorization**。
 R146 本身仍是失败验收；本轮没有启动第二次 live run。
+
+最终跨域审计结论见 `docs/NetSec Agent V2全面收口审计-2026-11-22.md`：实现门 GO，
+不足项集中在尚未由新 live run 验证的 recall、coverage 收敛、prompt/cache 成本和 reflexion 实战效果。

@@ -1973,6 +1973,18 @@ R146 报告生命周期审计进一步确认：第二次 writer 由真实 `stage
 所有 `agent_framework.*`、worker-pool 和 production-service-handler 事件，同时继续让真实
 `host.*`、`evidence.*`、`stage1.summary`、judgement 与 finding 事件推进内容版本。
 
+最终审计 build `ded8cb012`：
+
+- 全量 unit `4510 passed, 4 skipped`；guard `170 passed`；report/Host 聚合 `634 passed`。
+- exact package archive SHA256
+  `43b5bdcc3cce1153cd3929f2d3b1585d17f0304b3dd2d3dacd4bf1f820532280`，
+  strict-clean 通过；Kali 同包 affected suite `634 passed`。
+- 服务 `/health` 绑定 `ded8cb01236b2af5eb321fc6cc02de246ca516b9`、dirty=false、worker running、
+  active run/lane/claimed/ready 全 0。
+
+最终跨域审计矩阵与剩余风险见
+`docs/NetSec Agent V2全面收口审计-2026-11-22.md`。实现门为 GO；生产成熟度仍未由新 live run 认证。
+
 完整结果与 artifacts 见 `docs/r146-after-action.md`、`docs/r146-acceptance-scorecard.*`、
 `docs/r146-dvwa-oracle.json`、`docs/r146-contract-replay.json` 和 R146 两份 trace。
 
