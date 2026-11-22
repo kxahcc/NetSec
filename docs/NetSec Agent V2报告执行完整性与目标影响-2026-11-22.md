@@ -51,11 +51,11 @@ finding projection 把所有 accepted finding 都硬编码为 `l5_impact`，会�
   affected suite `144 passed`；Ruff/compileall/diff check 通过。
 - Web：typecheck、全部 vocabulary/i18n contracts、Vite build、bundle budget 通过；
   `dos` / `integrity_impact` 的中英文标签已覆盖。
-- Exact package：`netsec-agent-v2-phase-r-v2-494208165.zip`，archive SHA256
-  `30bd89bd81e1b43cb235459135ff1f080e6a52524f6586b874ab8ccfc6709888`；
+- Exact package：`netsec-agent-v2-phase-r-v2-c35c601d6.zip`，archive SHA256
+  `9cd417d53c34b4b0b320d63a5e1dc933a859b60954d7c6daf59d8e35d7b9446c`；
   strict-clean 通过（43 required paths），Kali 同包 affected suite `146 passed`。
-- Kali release `/home/kali/netsec-releases/r153/package`；`/health` commit
-  `494208165fad57bf651b4aaff76fc6a316640cbb`、dirty=false、worker online、
+- Kali release `/home/kali/netsec-releases/r154/package`；`/health` commit
+  `c35c601d6b0b55d12dc2959321d21d748fdb5bdf`、dirty=false、worker online、
   active run/lane/claimed/ready 全 0；DVWA preflight 通过。
 
 ## 结果边界

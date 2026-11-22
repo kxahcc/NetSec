@@ -494,5 +494,5 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 - [x] 真实目标不可用/完整性破坏仍须 evidence-bound accepted finding，即使 Host 随后失败也保留。
 - [x] 中文 Markdown、摘要、执行摘要、脱敏与多 Host-run 目标关联均有 fail-first 回归。
 - [x] `dos` / `integrity_impact` 已进入 canonical class/effect、后端标签、前端 vocabulary 和中英文 locale。
-- [x] exact package `494208165fad` strict-clean 通过；Kali 同包 affected suite `146 passed`，
+- [x] exact package `c35c601d6b0b` strict-clean 通过；Kali 同包 affected suite `146 passed`，
   `/health` dirty=false、active workload 全 0，DVWA preflight 通过。

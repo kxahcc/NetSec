@@ -2040,8 +2040,8 @@ R147 后的报告层收口进一步修复了两个语义缺陷：
 finding 与 target-impact 统计。R147 历史报告不改写。详见
 `docs/NetSec Agent V2报告执行完整性与目标影响-2026-11-22.md`。
 
-报告层最终 release gate：commit `494208165fad`；全量 unit `4519 passed, 4 skipped`、
+报告层最终 release gate：runtime commit `c35c601d6b0b`；全量 unit `4519 passed, 4 skipped`、
 guard `170 passed`；Web typecheck/build/i18n/run-vocabulary/bundle contracts 通过。Exact package
-archive SHA256 `30bd89bd81e1b43cb235459135ff1f080e6a52524f6586b874ab8ccfc6709888`，
+archive SHA256 `9cd417d53c34b4b0b320d63a5e1dc933a859b60954d7c6daf59d8e35d7b9446c`，
 Kali strict-clean 通过、同包 affected suite `146 passed`。服务 `/health` 绑定该 commit，
 active workload 全 0；DVWA preflight 通过。未启动新的 live run。
