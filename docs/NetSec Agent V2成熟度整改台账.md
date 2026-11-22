@@ -2045,3 +2045,9 @@ guard `170 passed`；Web typecheck/build/i18n/run-vocabulary/bundle contracts �
 archive SHA256 `9cd417d53c34b4b0b320d63a5e1dc933a859b60954d7c6daf59d8e35d7b9446c`，
 Kali strict-clean 通过、同包 affected suite `146 passed`。服务 `/health` 绑定该 commit，
 active workload 全 0；DVWA preflight 通过。未启动新的 live run。
+
+最终起 run 前环境审计发现 **NO-GO**：当前 r154 environment 的 model provider 未配置，
+`host_pentest` 路由回落到默认 `deepseek-v4-pro` 且 `configured=false`，worker 为
+`waiting_for_model`。此外新 release 使用新 SQLite，当前 `/engagements` 为空，R147 无法从 live
+API replay；历史 artifacts 仍保留在 docs。恢复固定 `deepseek-flash` 配置并明确 clean-state/
+data-root 策略前禁止测试。详见 `docs/NetSec Agent V2当前起run前审计-2026-11-22.md`。

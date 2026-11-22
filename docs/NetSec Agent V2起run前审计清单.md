@@ -496,3 +496,11 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 - [x] `dos` / `integrity_impact` 已进入 canonical class/effect、后端标签、前端 vocabulary 和中英文 locale。
 - [x] exact package `c35c601d6b0b` strict-clean 通过；Kali 同包 affected suite `146 passed`，
   `/health` dirty=false、active workload 全 0，DVWA preflight 通过。
+
+### 最终环境审计（NO-GO）
+
+- [ ] 恢复批准的 `deepseek_official / deepseek-flash` provider 与 secret；当前 r154 为
+  `deepseek-v4-pro / configured=false / waiting_for_model`。
+- [ ] 明确选择 clean-state 或共享/迁移 data root；当前新 release 使用新 SQLite，
+  `/engagements` 为空，R147 无法从 live API replay。
+- [ ] 模型配置恢复后重跑 model-provider probe、tooling、DVWA preflight 与 active-workload 检查。
