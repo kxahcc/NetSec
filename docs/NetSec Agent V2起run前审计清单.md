@@ -560,3 +560,8 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 - [x] settlement 末仍有未结工作时终态为 `budget_exhausted`；
   不再用 `terminal_guard_finished_partial=true` 伪装成功。
 - [x] ready proof 优先于 coverage fairness；breadth debt 保留，但不会注入竞争 checkpoint。
+- [x] exact package `f7847290c` 部署 Kali r157；strict-clean 通过，相关
+  Host/context/worker/high-watermark suite `614 passed`；服务 clean、idle、
+  固定 `deepseek-flash` 1M/900K，live probe=`ok`，engagement 数 0。
+- [ ] 远端 8 个旧 framework 环境测试在 r156/r157 同样失败，需单独修远端测试环境；
+  该问题不阻塞本次 Host proof-liveness 相关影响面，但继续保留为部署工程债。

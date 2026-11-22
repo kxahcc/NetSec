@@ -82,6 +82,13 @@ The follow-up proof-liveness changes add executable release guards:
 The combined related suite is `773 passed`; guard remains `170 passed`; the full
 unit suite is `4530 passed, 4 skipped`.
 
+Implementation commit `f7847290c529` was packaged as
+`netsec-agent-v2-phase-r-v2-f7847290c.zip` (`SHA256
+be1b40284f8d292fcd8976987107d7e06ac2bc61f70494268e62dba94bf844ec`) and deployed
+to Kali r157. Strict-clean passed and the Host/context/worker/high-watermark
+suite passed `614` tests. The service is clean, idle, on the fixed
+`deepseek-flash` 1M/900K profile, with a successful live provider probe.
+
 - Core missing: setup exposure reached evidence-backed claim materialisation but remained
   `not_attempted` when tools froze; one cookie-free readback was needed.
 - Extended missing: CSRF, brute endpoint binding, CSP, authenticated phpinfo,

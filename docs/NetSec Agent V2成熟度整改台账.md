@@ -2140,3 +2140,11 @@ R148 已固化为低于 R124/R145 的失败基线：
 本轮相关聚合回归 `773 passed`、guard `170 passed`、全量 unit `4530 passed, 4 skipped`。
 这些门仍只是离线/运行时不变量，
 真实能力恢复必须由下一次候选 run 的 oracle 高水位门证明。
+
+实现提交 `f7847290c5291fad23af3c6c6d3a0a1b2fd62a06` 已推送。exact package
+`netsec-agent-v2-phase-r-v2-f7847290c.zip` SHA256 为
+`be1b40284f8d292fcd8976987107d7e06ac2bc61f70494268e62dba94bf844ec`；Kali r157
+strict-clean 通过，相关 Host/context/worker/high-watermark suite `614 passed`。服务已绑定
+`f7847290c529`，dirty=false、worker running、active workload 全 0；固定模型
+`deepseek-flash`、1M / 900K，live probe=`ok`，engagement 数 0。远端另有 8 个旧 framework
+环境测试在 r156 同包同样失败，已确认不是本提交引入；后续单独修部署测试环境，不用 live run 掩盖。
