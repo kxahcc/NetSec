@@ -601,3 +601,21 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 
 当前仍为 **NO-GO for another live run**；上述未完成项全部通过 replay、contract、
 high-watermark 和能力不退化门后，才可申请下一次唯一 clean acceptance run。
+
+### R159 后离线修复门
+
+- [x] artifact per-URI read cap=2；R159 的重复读取投影最多降到 10 次。
+- [x] browser action identity 在 script JSON string/object 两种 provider 序列化下稳定；
+  重复已成功 browser action 会在执行前阻断。
+- [x] stored-XSS frontier 使用 `http_state_change_workflow`，并要求 effect_probe browser
+  + rollback/readback；workflow 产生带 method/target 的 `state_change_readback`。
+- [x] CSRF 和 upload frontier 暴露完整 state transaction 模板。
+- [x] `http_intruder.payloads` provider schema 为 array；`known_valid_payload` 必须同时出现在
+  payloads 中，只有正控制匹配才产生 `credential_accepted`。
+- [x] sensitive surface opportunity 按具体请求保留 anonymous/credentialed provenance。
+- [x] mandatory state-change/client-execution proof checkpoint 优先于 generic breadth；
+  通用 debt 仍保留，不被删除。
+- [x] 全量 unit `4542 passed, 4 skipped`；新增 R159 冻结 trace 反事实测试通过；
+  guard `170 passed`；Ruff/diff check 通过。
+- [ ] 仍未进行新的 live run；上述修复只完成离线/合同验证，不能替代 R124/R145 capability
+  high-watermark 的真实认证。

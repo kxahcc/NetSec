@@ -138,6 +138,7 @@ _MAX_READ_RECEIPTS = 128
 # keep artifact reads bounded but give a comprehensive target session enough
 # headroom. Exact read receipts still suppress duplicates.
 _MAX_HOST_RESOURCE_READS = 128
+_MAX_HOST_RESOURCE_READS_PER_URI = 2
 _MAX_TARGET_OBSERVATIONS = 64
 _MAX_HYPOTHESES = 512
 _MAX_OBLIGATIONS = 256
@@ -3189,6 +3190,49 @@ def _tool_failure_action_key(tool_id: str, arguments: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _browser_action_identity_arguments(arguments: Any) -> dict[str, Any]:
+    """Normalize provider serialization without discarding action semantics."""
+
+    args = arguments if isinstance(arguments, Mapping) else {}
+    script = args.get("script")
+    if isinstance(script, str):
+        try:
+            script = json.loads(script)
+        except (TypeError, ValueError):
+            script = {}
+    identity: dict[str, Any] = {
+        "url": str(args.get("url") or args.get("target") or "").strip(),
+    }
+    if isinstance(script, Mapping):
+        identity["script"] = dict(script)
+    elif script not in (None, "", []):
+        identity["script"] = script
+    for key in (
+        "include",
+        "load_cookie_jar_path",
+        "cookie_jar_path",
+        "auth_mode",
+        "intentional_refresh",
+        "fresh_observation",
+        "reuse_policy",
+    ):
+        if key in args and args.get(key) not in (None, "", [], {}):
+            identity[key] = args.get(key)
+    return identity
+
+
+def _tool_action_identity_key(tool_id: str, arguments: Any) -> str:
+    """Stable action identity used by the no-progress breaker."""
+
+    normalized_tool = str(tool_id or "").strip()
+    if normalized_tool == "browser_verify":
+        return host_tool_reuse_key(
+            normalized_tool,
+            _browser_action_identity_arguments(arguments),
+        )
+    return host_tool_reuse_key(normalized_tool, arguments)
+
+
 def _compact_tool_repair_facts(repair: Mapping[str, Any] | None) -> dict[str, Any]:
     if not isinstance(repair, Mapping):
         return {}
@@ -3479,14 +3523,73 @@ def _successful_result_may_change_target_state(result: Mapping[str, Any]) -> boo
     return False
 
 
+def _resource_read_uri(arguments: Any) -> str:
+    if not isinstance(arguments, Mapping):
+        return ""
+    return str(arguments.get("uri") or arguments.get("resource_uri") or "").strip()
+
+
+def _resource_read_turns_by_uri(state: HostTargetLoopState) -> dict[str, list[int]]:
+    """Recover per-artifact read history from durable read receipts."""
+
+    history: dict[str, list[int]] = {}
+    receipts = state.budget.get("read_receipts")
+    items = receipts.get("items") if isinstance(receipts, Mapping) else {}
+    if not isinstance(items, Mapping):
+        return history
+    for receipt in items.values():
+        if not isinstance(receipt, Mapping):
+            continue
+        if str(receipt.get("tool_id") or "") != "resource_read":
+            continue
+        if str(receipt.get("status") or "").strip().lower() not in {
+            "success",
+            "completed",
+            "ok",
+            "reused_prior_result",
+        }:
+            continue
+        uri = _resource_read_uri(receipt.get("request_arguments"))
+        if not uri:
+            continue
+        history.setdefault(uri, []).append(
+            _non_negative_int(receipt.get("turn_index"))
+        )
+    return history
+
+
+def _resource_read_refresh_allowed(
+    state: HostTargetLoopState,
+    arguments: Any,
+    prior_turns: Iterable[int],
+) -> bool:
+    """Allow a third read only for an explicit refresh after target mutation."""
+
+    if not isinstance(arguments, Mapping):
+        return False
+    requested = bool(arguments.get("fresh_observation")) or str(
+        arguments.get("reuse_policy") or ""
+    ).strip().lower() == "refresh"
+    if not requested:
+        return False
+    last_turn = max((int(turn) for turn in prior_turns), default=0)
+    return any(
+        _successful_result_may_change_target_state(result)
+        and _non_negative_int(result.get("turn_index")) > last_turn
+        for result in state.recent_results
+        if isinstance(result, Mapping)
+    )
+
+
 def _bounded_resource_read_batch(
     state: HostTargetLoopState,
     calls: Iterable[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Cap artifact reads across the whole Host session, not one worker claim."""
+    """Cap artifact reads globally and per artifact across the Host session."""
 
     used = _non_negative_int(state.budget.get("resource_reads_used"))
     remaining = max(0, _MAX_HOST_RESOURCE_READS - used)
+    read_turns = _resource_read_turns_by_uri(state)
     allowed: list[dict[str, Any]] = []
     blocked: list[dict[str, Any]] = []
     for index, raw in enumerate(calls):
@@ -3494,8 +3597,45 @@ def _bounded_resource_read_batch(
         if str(call.get("tool_id") or "") != "resource_read":
             allowed.append(call)
             continue
+        arguments = call.get("arguments")
+        uri = _resource_read_uri(arguments)
+        prior_turns = list(read_turns.get(uri, ())) if uri else []
+        if uri and len(prior_turns) >= _MAX_HOST_RESOURCE_READS_PER_URI:
+            if not _resource_read_refresh_allowed(state, arguments, prior_turns):
+                call_id = str(call.get("call_id") or f"call-{index + 1}")
+                blocked.append(
+                    {
+                        "call_id": call_id,
+                        "tool_id": "resource_read",
+                        "status": "blocked",
+                        "summary": (
+                            "artifact_read_limit_reached: "
+                            f"{uri} has already been opened "
+                            f"{len(prior_turns)} times in this run. Use typed evidence "
+                            "facts and existing evidence refs. A further read requires "
+                            "fresh_observation=true after a successful target-state change."
+                        ),
+                        "payload": {
+                            "uri": uri,
+                            "read_count": len(prior_turns),
+                            "limit": _MAX_HOST_RESOURCE_READS_PER_URI,
+                            "error": "artifact_read_limit_reached",
+                        },
+                        "artifact_refs": {},
+                        "evidence_refs": [],
+                        "evidence_records": [],
+                        "request_arguments": dict(arguments or {}),
+                        "envelope_id": "",
+                        "envelope": {},
+                        "error": "artifact_read_limit_reached",
+                        "duration_ms": 0,
+                    }
+                )
+                continue
         if remaining > 0:
             remaining -= 1
+            if uri:
+                read_turns.setdefault(uri, []).append(state.turn_index)
             allowed.append(call)
             continue
         call_id = str(call.get("call_id") or f"call-{index + 1}")
@@ -4785,7 +4925,7 @@ def _sensitive_surface_observations(
 ) -> list[dict[str, Any]]:
     """Evaluate direct and transactional requests with their own HTTP semantics."""
 
-    candidates: list[tuple[str, str, Mapping[str, Any]]] = []
+    candidates: list[tuple[str, str, Mapping[str, Any], Mapping[str, Any]]] = []
     outer_url = str(
         arguments.get("url")
         or arguments.get("target")
@@ -4798,6 +4938,7 @@ def _sensitive_surface_observations(
                 outer_url,
                 str(arguments.get("method") or "GET").strip().upper(),
                 payload,
+                arguments,
             )
         )
     for phase in (
@@ -4825,11 +4966,12 @@ def _sensitive_surface_observations(
                     or "GET"
                 ).strip().upper(),
                 snapshot,
+                request,
             )
         )
     observations: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
-    for url, method, response in candidates:
+    for url, method, response, request in candidates:
         response_summary = (
             json.dumps(response, ensure_ascii=False, default=str)[:20_000]
             if response is not payload
@@ -4855,6 +4997,7 @@ def _sensitive_surface_observations(
                 "claim_class": claim_class,
                 "signal": signal,
                 "summary": description,
+                "request_arguments": dict(request),
             }
         )
     return observations
@@ -5927,6 +6070,7 @@ def _record_typed_evidence_facts(
         dynamic_source_target = bool(target) and not _is_static_source_target(target)
         kinds: list[tuple[str, str]] = []
         fact_targets: dict[str, str] = {}
+        fact_methods: dict[str, str] = {}
         http_match = re.search(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
         if http_match:
             kinds.append(("http_response", f"HTTP {http_match.group(1)} from {target}"))
@@ -6028,6 +6172,30 @@ def _record_typed_evidence_facts(
             )
         )
         if transaction_proof:
+            change_method = str(
+                change_request.get("method")
+                or arguments.get("method")
+                or "GET"
+            ).strip().upper()
+            post_change_method = str(
+                post_change_request.get("method") or "GET"
+            ).strip().upper()
+            post_change_target = _canonical_endpoint(
+                str(
+                    post_change_request.get("url")
+                    or post_change_request.get("target")
+                    or target
+                )
+            ) or target
+            if payload.get("post_change_readback_verified"):
+                kinds.append(
+                    (
+                        "state_change_readback",
+                        "The target state was independently read back before rollback.",
+                    )
+                )
+                fact_targets["state_change_readback"] = post_change_target
+                fact_methods["state_change_readback"] = post_change_method
             upload_request = _upload_request_descriptor(arguments)
             if upload_request:
                 url, _, parameter, filename = upload_request
@@ -6052,6 +6220,8 @@ def _record_typed_evidence_facts(
                 )
                 fact_targets["upload_acceptance"] = url
                 fact_targets["upload_readback"] = readback_url
+                fact_methods["upload_acceptance"] = change_method
+                fact_methods["upload_readback"] = post_change_method
                 if workflow_complete:
                     kinds.append(
                         (
@@ -6060,6 +6230,7 @@ def _record_typed_evidence_facts(
                         )
                     )
                     fact_targets["upload_cleanup_verified"] = readback_url
+                    fact_methods["upload_cleanup_verified"] = "GET"
                 state.memory.append(
                     {
                         "kind": (
@@ -6093,6 +6264,9 @@ def _record_typed_evidence_facts(
                 fact_targets["csrf_state_change"] = _canonical_endpoint(
                     str(change.get("url") or change.get("target") or target)
                 )
+                fact_methods["csrf_state_change"] = str(
+                    change.get("method") or arguments.get("method") or "GET"
+                ).strip().upper()
         effect_probe = payload.get("effect_probe")
         if isinstance(effect_probe, Mapping) and bool(
             effect_probe.get("verified")
@@ -6128,6 +6302,9 @@ def _record_typed_evidence_facts(
                     )
                 )
                 fact_targets["browser_execution"] = effect_target or target
+                fact_methods["browser_execution"] = str(
+                    effect_arguments.get("method") or "GET"
+                ).strip().upper()
             elif effect_tool_id == "interaction_poll":
                 records = effect_payload.get("records")
                 if isinstance(records, list) and records:
@@ -6176,6 +6353,7 @@ def _record_typed_evidence_facts(
                     "Chromium observed target-triggered client-side execution",
                 )
             )
+            fact_methods["browser_execution"] = request_method or "GET"
         session_readings = payload.get("session_readings")
         if isinstance(session_readings, list):
             session_rows = [
@@ -6283,7 +6461,7 @@ def _record_typed_evidence_facts(
                     "fact_id": fact_id,
                     "kind": kind,
                     "target": fact_target,
-                    "method": request_method,
+                        "method": fact_methods.get(kind, request_method),
                     "summary": _bounded_text(text, limit=360),
                     "evidence_refs": evidence_refs[:8],
                     "artifact_refs": (
@@ -6740,6 +6918,16 @@ def _record_evidence_opportunities(
             signal = str(sensitive_surface["signal"])
             observation = str(sensitive_surface["summary"])
             sensitive_target = str(sensitive_surface["target"])
+            surface_auth = _request_auth_provenance(
+                {
+                    "tool_id": str(result.get("tool_id") or ""),
+                    "status": "success",
+                    "request_arguments": sensitive_surface.get(
+                        "request_arguments"
+                    )
+                    or {},
+                }
+            )
             fact_kinds.add(signal)
             jobs.append(
                 (
@@ -6749,6 +6937,7 @@ def _record_evidence_opportunities(
                         "target": sensitive_target,
                         "summary": observation,
                         "evidence_refs": sorted(evidence_refs),
+                        **surface_auth,
                     },
                 )
             )
@@ -6866,6 +7055,15 @@ def _record_evidence_opportunities(
                 for reference in job_refs
                 if ref_auth_modes.get(reference)
             }
+            fact_auth_mode = str(fact.get("auth_mode") or "").strip().lower()
+            if fact_auth_mode:
+                for reference in job_refs:
+                    reference_key = str(reference)
+                    if reference_key in job_ref_auth_modes:
+                        # Per-reference typed facts are more precise than the
+                        # aggregate tool call's fallback provenance.
+                        continue
+                    job_ref_auth_modes[reference_key] = [fact_auth_mode]
             merged_ref_fact_kinds: dict[str, list[str]] = {}
             for source in (prior_ref_fact_kinds, ref_fact_kinds, job_ref_fact_kinds):
                 for reference, kinds in source.items():
@@ -12270,6 +12468,87 @@ def _append_exploration_switch_checkpoint(state: HostTargetLoopState) -> None:
     )
 
 
+def _mandatory_proof_rows(frontier: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return the compact proof queue that outranks generic breadth debt."""
+
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for row in (
+        *(frontier.get("mandatory_closure_surfaces") or ()),
+        *(frontier.get("high_value_proof_surfaces") or ()),
+    ):
+        if not isinstance(row, Mapping):
+            continue
+        endpoint = _canonical_endpoint(row.get("endpoint"))
+        if not endpoint:
+            continue
+        mechanism = str(row.get("mechanism_class") or "").strip().lower()
+        reason = ",".join(_string_values(row.get("reasons")))
+        identity = (endpoint, mechanism, reason)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        compact = {
+            "endpoint": endpoint,
+            "mechanism_class": mechanism,
+            "reasons": list(_string_values(row.get("reasons")))[:6],
+        }
+        for key in (
+            "method",
+            "effect_kind",
+            "evidence_shape",
+            "candidate_tools",
+            "methodology_skill_refs",
+        ):
+            value = row.get(key)
+            if value not in (None, "", [], {}):
+                compact[key] = value
+        rows.append(compact)
+    return rows[:8]
+
+
+def _append_mandatory_proof_checkpoint(
+    state: HostTargetLoopState,
+    rows: list[dict[str, Any]],
+) -> None:
+    """Keep observed proof lanes ahead of optional breadth and triage work."""
+
+    if not rows:
+        return
+    signature = hashlib.sha256(
+        json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str).encode(
+            "utf-8"
+        )
+    ).hexdigest()
+    state.budget["mandatory_proof_required_surfaces"] = [
+        str(row.get("endpoint") or "") for row in rows
+    ]
+    state.budget["mandatory_proof_required_details"] = rows
+    if str(state.budget.get("mandatory_proof_checkpoint_signature") or "") == signature:
+        return
+    state.transcript.append(
+        _guidance_transcript_message(
+            {
+                "kind": "mandatory_proof_checkpoint",
+                "surfaces": rows,
+                "instruction": (
+                    "Observed mechanism proof outranks generic breadth and evidence triage. "
+                    "Use the exact tool_contract in proof_frontier. Durable writes and stored "
+                    "client execution must use http_state_change_workflow with change, "
+                    "post_change_readback, effect_probe when needed, rollback and restoration "
+                    "readback; browser fill/click alone is not a state-change proof. For "
+                    "credential repetition use an array payloads value containing at least "
+                    "five invalid controls and one already-known valid control. Do not open the "
+                    "same artifact more than twice; use typed facts or wait for target mutation. "
+                    "If a browser action already succeeded, do not replay it unchanged."
+                ),
+                "cache_policy": "append_only_volatile_tail",
+            }
+        )
+    )
+    state.budget["mandatory_proof_checkpoint_signature"] = signature
+
+
 def _prepare_turn_guidance(state: HostTargetLoopState) -> None:
     """Give ready proof priority over optional breadth checkpoints."""
 
@@ -12290,6 +12569,19 @@ def _prepare_turn_guidance(state: HostTargetLoopState) -> None:
     state.budget.pop("proof_priority_active", None)
     state.budget.pop("proof_priority_ready_obligation_ids", None)
     state.budget.pop("proof_priority_ready_opportunity_ids", None)
+    frontier = exploration_frontier(state)
+    mandatory_proof = _mandatory_proof_rows(frontier)
+    if mandatory_proof:
+        # Generic fairness, surface-review and endpoint-visit guidance remains
+        # canonical debt, but it must not displace a proof lane already grounded
+        # in observed state-changing or client-execution semantics.
+        _append_coverage_closure_checkpoint(state)
+        _append_mandatory_proof_checkpoint(state, mandatory_proof)
+        state.budget.pop("exploration_switch_required_surfaces", None)
+        state.budget.pop("coverage_lane_required_candidates", None)
+        return
+    state.budget.pop("mandatory_proof_required_surfaces", None)
+    state.budget.pop("mandatory_proof_required_details", None)
     _append_exploration_switch_checkpoint(state)
     _append_coverage_lane_checkpoint(state)
     _append_coverage_closure_checkpoint(state)
@@ -16579,7 +16871,7 @@ def validate_agent_decision_turn(
             raw_calls = deduplicated_calls
         turn = {**turn, "tool_calls": raw_calls}
         action_keys = [
-            host_tool_reuse_key(
+            _tool_action_identity_key(
                 str(call.get("tool_id") or call.get("name") or ""),
                 call.get("arguments")
                 or call.get("parameters")
@@ -16631,20 +16923,31 @@ def validate_agent_decision_turn(
             if repeated
             else 1
         )
-        successful_prior_keys = {
-            str(result.get("argument_fingerprint") or "").strip()
-            or host_tool_reuse_key(
-                str(result.get("tool_id") or ""),
+        successful_prior_keys: set[str] = set()
+        for result in state.recent_results:
+            if not isinstance(result, Mapping):
+                continue
+            if str(result.get("status") or "").strip().lower() not in {
+                "success",
+                "completed",
+                "ok",
+                "reused_prior_result",
+            }:
+                continue
+            prior_tool_id = str(result.get("tool_id") or "")
+            if not prior_tool_id:
+                continue
+            prior_arguments = (
                 result.get("request_arguments")
                 or result.get("arguments")
-                or {},
+                or {}
             )
-            for result in state.recent_results
-            if isinstance(result, Mapping)
-            and str(result.get("status") or "").strip().lower()
-            in {"success", "completed", "ok", "reused_prior_result"}
-            and str(result.get("tool_id") or "")
-        }
+            successful_prior_keys.add(
+                _tool_action_identity_key(prior_tool_id, prior_arguments)
+            )
+            fingerprint = str(result.get("argument_fingerprint") or "").strip()
+            if fingerprint:
+                successful_prior_keys.add(fingerprint)
         read_receipts = state.budget.get("read_receipts")
         receipt_items = (
             read_receipts.get("items")
@@ -16654,13 +16957,23 @@ def validate_agent_decision_turn(
         receipt_items = (
             receipt_items if isinstance(receipt_items, Mapping) else {}
         )
-        successful_prior_keys.update(
-            str(key)
-            for key in receipt_items
-            if isinstance(receipt_items.get(key), Mapping)
-            and str(receipt_items[key].get("status") or "").strip().lower()
-            in {"success", "completed", "ok", "reused_prior_result"}
-        )
+        for key, receipt in receipt_items.items():
+            if not isinstance(receipt, Mapping):
+                continue
+            if str(receipt.get("status") or "").strip().lower() not in {
+                "success",
+                "completed",
+                "ok",
+                "reused_prior_result",
+            }:
+                continue
+            successful_prior_keys.add(str(key))
+            successful_prior_keys.add(
+                _tool_action_identity_key(
+                    str(receipt.get("tool_id") or ""),
+                    receipt.get("request_arguments") or {},
+                )
+            )
         same_action_already_succeeded = bool(action_keys) and all(
             key in successful_prior_keys for key in action_keys
         )
@@ -16697,7 +17010,7 @@ def validate_agent_decision_turn(
             in {"success", "completed", "ok", "reused_prior_result"}
             and (
                 str(result.get("argument_fingerprint") or "").strip()
-                or host_tool_reuse_key(
+                or _tool_action_identity_key(
                     str(result.get("tool_id") or ""),
                     result.get("request_arguments")
                     or result.get("arguments")

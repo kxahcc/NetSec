@@ -1246,17 +1246,57 @@ def test_proof_frontier_exposes_concrete_browser_and_bruteforce_actions() -> Non
                     }
                 ],
             },
+            {
+                "class": "csrf",
+                "effect_kind": "state_change",
+                "units": [
+                    {
+                        "endpoint": "http://target.test/account/password",
+                        "method": "GET",
+                        "location": "query",
+                        "name": "password_new",
+                    }
+                ],
+            },
+            {
+                "class": "file_upload",
+                "effect_kind": "state_change",
+                "units": [
+                    {
+                        "endpoint": "http://target.test/upload",
+                        "method": "POST",
+                        "location": "body_form",
+                        "name": "uploaded",
+                    }
+                ],
+            },
         ),
-        limit=4,
+        limit=6,
     )
     by_endpoint = {row["endpoint"]: row for row in rows}
 
-    browser_args = by_endpoint["/comments"]["tool_contract"][
-        "tool_arguments_template"
-    ]
-    assert browser_args["script"]["actions"][0]["kind"] == "fill"
-    assert browser_args["script"]["actions"][1]["kind"] == "click"
-    assert browser_args["script"]["actions"][2]["kind"] == "expect"
+    stored_contract = by_endpoint["/comments"]["tool_contract"]
+    stored_args = stored_contract["tool_arguments_template"]
+    assert stored_contract["tool_id"] == "http_state_change_workflow"
+    assert stored_args["change"]["method"] == "POST"
+    assert "comment=" in stored_args["change"]["body"]
+    assert stored_args["post_change_readback"]["method"] == "GET"
+    assert stored_args["effect_probe"]["tool_id"] == "browser_verify"
+    assert stored_args["effect_probe"]["arguments"]["script"]["actions"][0][
+        "kind"
+    ] == "expect"
+    assert stored_args["readback"]["assert_not_contains"]
+
+    csrf_contract = by_endpoint["/account/password"]["tool_contract"]
+    assert csrf_contract["tool_id"] == "http_state_change_workflow"
+    assert csrf_contract["tool_arguments_template"]["change"]["method"] == "GET"
+    assert csrf_contract["tool_arguments_template"]["rollback"]["query_params"]
+
+    upload_contract = by_endpoint["/upload"]["tool_contract"]
+    assert upload_contract["tool_id"] == "http_state_change_workflow"
+    assert upload_contract["tool_arguments_template"]["change"][
+        "multipart_file"
+    ]["name"] == "uploaded"
 
     dom_args = by_endpoint["/render"]["tool_contract"][
         "tool_arguments_template"
@@ -1274,6 +1314,8 @@ def test_proof_frontier_exposes_concrete_browser_and_bruteforce_actions() -> Non
     brute_contract = by_endpoint["/session"]["tool_contract"]
     assert brute_contract["tool_id"] == "http_intruder"
     assert brute_contract["tool_arguments_template"]["insertion_point"] == "form:proof_secret"
+    assert isinstance(brute_contract["tool_arguments_template"]["payloads"], list)
+    assert brute_contract["tool_arguments_template"]["known_valid_payload"]
     assert brute_contract["required_trial_count"] >= 5
 
 

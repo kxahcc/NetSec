@@ -60,6 +60,15 @@ def test_model_facing_tool_description_exposes_selection_contract() -> None:
     assert "repeatable" in description
 
 
+def test_http_intruder_provider_schema_accepts_payload_array_and_valid_control() -> None:
+    schema = REGISTRY.parameters_schema("http_intruder")
+    properties = schema["properties"]
+
+    assert properties["payloads"]["type"] == "array"
+    assert properties["payloads"]["items"]["type"] == "string"
+    assert properties["known_valid_payload"]["type"] == "string"
+
+
 def test_catalog_rows_carry_structured_capability_contracts() -> None:
     catalog = build_agent_tool_catalog(
         agent_role="host_pentest",

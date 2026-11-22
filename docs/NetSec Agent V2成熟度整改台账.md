@@ -2214,3 +2214,30 @@ R159 后已执行的环境与门禁收口：
 
 当前状态是 **NO-GO for another live run**。下一阶段必须先修复上述能力转化和证明闭环，
 通过 replay/contract/high-watermark 门后再申请新的一次 clean run。
+
+### R159 后离线修复收口（2026-11-22）
+
+本轮没有启动新的 live run，只针对 R159 暴露的确定性根因做实现收口：
+
+- `resource_read` 增加每个 artifact URI 最多打开两次的硬上限；R159 的 54 次读取、
+  24 个 URI、30 次重复读取，在新规则下最多为 34 次实际读取、10 次重复读取。第三次读取
+  只有在目标状态发生成功变化后显式 `fresh_observation=true` 才允许。
+- browser action identity 对 `script` 的 JSON 字符串/对象序列化做稳定归一；相同已成功动作
+  不再因为 provider 序列化差异绕过 no-progress breaker。
+- stored-XSS proof frontier 改用 `http_state_change_workflow`，包含 change、
+  post_change_readback、effect_probe browser、rollback 和 restoration readback；
+  workflow 现在会生成带正确 method/target 的 `state_change_readback` typed fact。
+- CSRF 与 upload proof frontier 增加完整事务模板；upload 明确要求 acceptance、独立
+  readback、cleanup/restoration readback。
+- `http_intruder.payloads` 的 registry 类型修正为 array；新增 `known_valid_payload`，
+  只有已知有效控制实际匹配时才生成 `credential_accepted`，避免把“重复但无正控制”误当
+  brute-force 证据。
+- sensitive surface opportunity 保留每个请求的 auth provenance，anonymous uploads
+  directory 证据不再被聚合请求的 cookie 状态污染。
+- mandatory state-change/client-execution proof checkpoint 会压过 generic breadth 和
+  evidence triage，减少 R159 中 closure priority 空转与 proof 被挤占。
+
+离线验证：全量 unit `4542 passed, 4 skipped`，新增 R159 冻结 trace 反事实测试通过，
+guard `170 passed`，Ruff 通过，`git diff --check` 通过。仍不能宣称 R159 已修复：下一次唯一 clean run 必须验证
+stored XSS、CSRF、brute-force、uploads-directory、upload cleanup 以及 R124/R145
+历史能力高水位。当前继续保持 **NO-GO for another live run**。

@@ -2219,6 +2219,37 @@ def test_http_intruder_all_matched_is_not_a_validity_oracle(tmp_path) -> None:
     assert payload["differential_profile"]["discriminating_match"] is False
 
 
+def test_http_intruder_reports_known_valid_control_membership(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_AllMatchedIntruderClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-intruder-known-valid",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    result = runtime._call_http_intruder(
+        {
+            "url": "http://target.test/login.php",
+            "method": "POST",
+            "body": "username=admin&password=password",
+            "body_type": "form",
+            "insertion_point": "password",
+            "payloads": ["bad1", "bad2", "bad3", "bad4", "bad5", "password"],
+            "known_valid_payload": "password",
+            "boolean_diff": True,
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert payload["known_valid_payload_matched"] is True
+
+
 def test_http_intruder_exposes_the_unmatched_validity_side(tmp_path) -> None:
     config_path = _write_minimal_config(tmp_path)
     client = _MixedIntruderClient()

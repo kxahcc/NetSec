@@ -126,3 +126,41 @@ Artifacts:
 - `docs/r159-contract-replay.json`
 - `docs/r159-host-contract-trace.json.gz`
 - `docs/r159-behavior-trace.json.gz`
+
+## Post-run implementation closure (offline)
+
+The following fixes were implemented after R159 was frozen. They are not a
+replacement result and do not convert R159 into a successful run:
+
+- `resource_read` now has a two-open limit per artifact URI. R159 performed 54
+  reads over 24 URIs with 30 repeated opens; this rule caps the same trace at
+  at most 34 actual reads and 10 repeated opens. A third read is allowed only
+  with `fresh_observation=true` after a successful target mutation.
+- Browser actions use a serialization-stable action identity, so the repeated
+  identical `browser_verify` calls from turns 99-101 are stopped before
+  execution even when the provider serializes `script` differently.
+- Stored-XSS proof frontier contracts now use
+  `http_state_change_workflow`: change, post-change readback, browser
+  `effect_probe`, rollback and same-path restoration readback. Browser
+  fill/click alone is no longer presented as a state-change proof.
+- Transaction workflows emit a typed `state_change_readback` fact with the
+  readback method and target, so stored-XSS claims can bind the POST write to
+  the GET/browser execution instead of remaining `testing`.
+- CSRF and upload frontier contracts now expose complete transaction templates
+  with baseline, change, readback, rollback and restoration evidence.
+- `http_intruder.payloads` is generated as a real array schema, and the new
+  `known_valid_payload` field creates `credential_accepted` only when the
+  already-known valid control actually matches.
+- Sensitive-surface evidence now preserves per-request auth provenance. An
+  anonymous uploads-directory readback remains anonymous in the Judge-facing
+  opportunity instead of being widened by an unrelated aggregate request.
+- Mandatory state-change/client-execution proof checkpoints suppress generic
+  breadth and evidence-triage guidance until the observed proof lane is
+  addressed or explicitly dispositioned.
+
+Offline verification for this closure is `4542 passed, 4 skipped` in the full
+unit suite before the frozen-trace closure test was added; that R159
+counterfactual test separately passes, guard is `170 passed`, Ruff is clean, and
+`git diff --check` is clean. No new live run was started. The R124/R145
+capability high-watermark remains the release floor; a future run must still
+prove the four missing conversions and upload cleanup on the live target.

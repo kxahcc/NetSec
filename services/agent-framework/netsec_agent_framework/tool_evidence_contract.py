@@ -395,6 +395,11 @@ def normalize_tool_typed_evidence_facts(
                     "credential_validity_oracle",
                     "Credential-shaped repetitions produced distinguishable responses without observed throttling.",
                 )
+                if bool(payload.get("known_valid_payload_matched")):
+                    add(
+                        "credential_accepted",
+                        "The already-known positive credential produced the valid response control.",
+                    )
     if tool_id == "http_replay_workflow" and _bool_flag(payload, "evidence_ready"):
         add(
             "http_differential",

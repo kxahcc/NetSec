@@ -797,6 +797,74 @@ def test_stored_xss_accepts_one_atomic_transaction_effect_probe() -> None:
     assert missing == ""
 
 
+def test_state_change_workflow_emits_bound_readback_and_browser_execution_methods() -> None:
+    target = "http://target.test/xss_s"
+    state = _state(obligations={})
+    _record_typed_evidence_facts(
+        state,
+        (
+            {
+                "tool_id": "http_state_change_workflow",
+                "status": "success",
+                "summary": "state-change workflow completed",
+                "evidence_refs": ["ev-transaction"],
+                "request_arguments": {
+                    "change": {
+                        "url": target,
+                        "method": "POST",
+                        "body": "message=marker-1234",
+                        "assert_contains": ["accepted"],
+                    },
+                    "post_change_readback": {
+                        "url": target,
+                        "method": "GET",
+                        "assert_contains": ["marker-1234"],
+                    },
+                    "rollback": {
+                        "url": target,
+                        "method": "POST",
+                        "assert_contains": ["restored"],
+                    },
+                    "readback": {
+                        "url": target,
+                        "method": "GET",
+                        "assert_contains": ["baseline"],
+                    },
+                },
+                "payload": {
+                    "change_verified": True,
+                    "post_change_readback_verified": True,
+                    "readback_verified": True,
+                    "rollback_verified": True,
+                    "change_semantic_assertion_present": True,
+                    "post_change_readback_semantic_assertion_present": True,
+                    "restored_to_baseline": True,
+                    "effect_probe": {
+                        "verified": True,
+                        "tool_id": "browser_verify",
+                        "arguments": {"url": target, "method": "GET"},
+                        "payload": {
+                            "execution_observed": True,
+                            "execution_assertions": [
+                                {
+                                    "satisfied": True,
+                                    "script": "document.title.includes('marker-1234')",
+                                }
+                            ],
+                        },
+                    },
+                },
+            },
+        ),
+    )
+
+    facts = {row["kind"]: row for row in state.evidence_facts}
+    assert facts["state_change_readback"]["method"] == "GET"
+    assert facts["state_change_readback"]["target"] == target
+    assert facts["browser_execution"]["method"] == "GET"
+    assert facts["browser_execution"]["target"] == target
+
+
 def test_upload_claim_is_blocked_before_judge_until_artifact_is_read() -> None:
     target = "http://target.test/vulnerabilities/upload"
     state = _state(
@@ -2353,6 +2421,75 @@ def test_resource_read_budget_is_enforced_for_the_whole_host_session() -> None:
     assert [row["call_id"] for row in allowed] == ["call-curl"]
     assert blocked[0]["status"] == "blocked"
     assert blocked[0]["error"] == "resource_read_budget_exhausted"
+
+
+def test_same_artifact_cannot_be_reopened_more_than_twice_without_mutation() -> None:
+    uri = "artifacts/runs/test/evidence/000001.stdout.txt"
+    first = {"uri": uri, "query": "first marker"}
+    second = {"uri": uri, "query": "second marker"}
+    third = {"uri": uri, "query": "third marker"}
+    state = _state(
+        budget={
+            "resource_reads_used": 2,
+            "read_receipts": {
+                "schema_version": "netsec.host_read_receipts/1",
+                "epoch": 0,
+                "items": {
+                    host_tool_reuse_key("resource_read", first): {
+                        "tool_id": "resource_read",
+                        "status": "success",
+                        "turn_index": 2,
+                        "request_arguments": first,
+                    },
+                    host_tool_reuse_key("resource_read", second): {
+                        "tool_id": "resource_read",
+                        "status": "success",
+                        "turn_index": 3,
+                        "request_arguments": second,
+                    },
+                },
+            },
+        }
+    )
+
+    allowed, blocked = _bounded_resource_read_batch(
+        state,
+        (
+            {
+                "call_id": "third-read",
+                "tool_id": "resource_read",
+                "arguments": third,
+            },
+        ),
+    )
+
+    assert allowed == []
+    assert blocked[0]["error"] == "artifact_read_limit_reached"
+    assert blocked[0]["payload"]["read_count"] == 2
+
+    state.recent_results.append(
+        {
+            "tool_id": "http_state_change_workflow",
+            "status": "success",
+            "turn_index": 4,
+            "request_arguments": {
+                "change": {"url": "http://target.test/item", "method": "POST"}
+            },
+        }
+    )
+    allowed, blocked = _bounded_resource_read_batch(
+        state,
+        (
+            {
+                "call_id": "refresh-after-change",
+                "tool_id": "resource_read",
+                "arguments": {**third, "fresh_observation": True},
+            },
+        ),
+    )
+
+    assert blocked == []
+    assert [row["call_id"] for row in allowed] == ["refresh-after-change"]
 
 
 def test_repeated_artifact_reads_emit_an_efficiency_checkpoint() -> None:
@@ -4496,6 +4633,61 @@ def test_setup_exposure_is_promoted_to_a_claim_ready_candidate() -> None:
     after_prune = open_evidence_opportunities(state, limit=None)
     assert after_prune[0]["claim_ready"] is True
     assert after_prune[0]["claim_ready_evidence_refs"] == ["ev-setup"]
+
+
+def test_directory_listing_opportunity_preserves_anonymous_request_provenance() -> None:
+    target = "http://target.test/hackable/uploads/"
+    result = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "summary": "state-change workflow completed",
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "assert_contains": ["uploaded"],
+            },
+            "post_change_readback": {
+                "url": target,
+                "method": "GET",
+                "auth_mode": "anonymous",
+                "assert_contains": ["Index of"],
+            },
+            "rollback": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "assert_contains": ["removed"],
+            },
+            "readback": {
+                "url": target,
+                "method": "GET",
+                "auth_mode": "anonymous",
+                "assert_not_contains": ["probe"],
+            },
+        },
+        "payload": {
+            "post_change_readback": {
+                "url": target,
+                "method": "GET",
+                "status_code": 200,
+                "body": "<title>Index of /hackable/uploads</title>",
+            }
+        },
+        "evidence_refs": ["ev-uploads"],
+    }
+    state = _state(obligations={})
+    _record_typed_evidence_facts(state, (result,))
+    _record_evidence_opportunities(state, (result,))
+
+    rows = open_evidence_opportunities(state, limit=None)
+    directory = next(
+        row
+        for row in rows
+        if "directory-listing" in row.get("fact_kinds", ())
+    )
+
+    assert directory["target"] == _canonical_endpoint(target)
+    assert directory["evidence_ref_auth_modes"]["ev-uploads"] == ["anonymous"]
 
 
 def test_resource_level_opportunities_do_not_crowd_sibling_evidence() -> None:
@@ -7927,6 +8119,54 @@ def test_repeating_an_action_that_already_succeeded_is_blocked_immediately() -> 
     assert condition == ""
     assert blocked.pending_tool_calls == []
     assert blocked.budget["decision_loop_breaker_count"] == 1
+
+
+def test_browser_action_identity_is_stable_across_json_string_serialization() -> None:
+    script = {
+        "actions": [
+            {
+                "kind": "expect",
+                "script": "document.title.includes('marker-1234')",
+            }
+        ]
+    }
+    state = _state(
+        obligations={},
+        recent_results=[
+            {
+                "tool_id": "browser_verify",
+                "status": "success",
+                "turn_index": 5,
+                "request_arguments": {
+                    "url": "http://target.test/xss_s",
+                    "script": script,
+                },
+                "summary": "browser execution completed",
+            }
+        ],
+    )
+    turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "call_id": "repeat-browser",
+                "tool_id": "browser_verify",
+                "arguments": {
+                    "url": "http://target.test/xss_s",
+                    "script": json.dumps(script),
+                },
+            }
+        ],
+    }
+
+    blocked, condition = validate_agent_decision_turn(state, turn)
+
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    assert any(
+        row.get("instruction") == "previously_successful_action_requires_refresh"
+        for row in blocked.memory
+    )
 
 
 def test_same_read_is_allowed_after_a_successful_state_change() -> None:
@@ -15323,6 +15563,40 @@ def test_claim_ready_work_suspends_competing_breadth_guidance() -> None:
     _prepare_turn_guidance(state)
 
     assert state.budget["proof_priority_active"] is True
+    assert "coverage_lane_required_candidates" not in state.budget
+    assert "exploration_switch_required_surfaces" not in state.budget
+
+
+def test_mandatory_state_change_proof_suspends_generic_breadth_guidance() -> None:
+    target = "http://target.test/account/password"
+    state = _state(
+        obligations={},
+        input_points=[
+            {
+                "endpoint": target,
+                "method": "GET",
+                "location": "query",
+                "name": "password_new",
+            }
+        ],
+        budget={
+            "max_turns": 96,
+            "coverage_lane_required_candidates": [{"kind": "mechanism"}],
+            "exploration_switch_required_surfaces": [target],
+        },
+        turn_index=72,
+    )
+
+    _prepare_turn_guidance(state)
+
+    messages = [
+        json.loads(row["content"])
+        for row in state.transcript
+        if row.get("role") == "user"
+        and str(row.get("content") or "").lstrip().startswith("{")
+    ]
+    assert any(row.get("kind") == "mandatory_proof_checkpoint" for row in messages)
+    assert state.budget["mandatory_proof_required_surfaces"] == [target]
     assert "coverage_lane_required_candidates" not in state.budget
     assert "exploration_switch_required_surfaces" not in state.budget
 

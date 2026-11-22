@@ -145,6 +145,31 @@ def test_intruder_throttle_blocks_credential_oracle_and_absence_claim() -> None:
     assert "credential_validity_oracle" not in kinds
 
 
+def test_intruder_known_valid_control_emits_credential_accepted() -> None:
+    facts = _facts(
+        "http_intruder",
+        {
+            "attempted_count": 6,
+            "matched_count": 1,
+            "evidence_ready": True,
+            "throttle_observed": False,
+            "known_valid_payload_matched": True,
+        },
+        arguments={
+            "url": "https://target.test/login",
+            "insertion_point": "form:password",
+        },
+    )
+
+    kinds = {row["kind"] for row in facts}
+    assert {
+        "credential_accepted",
+        "credential_validity_oracle",
+        "bounded_repetition_observation",
+        "rate_limit_absence",
+    } <= kinds
+
+
 def test_http_headers_with_zero_body_do_not_become_content_readback() -> None:
     facts = _facts(
         "curl_http_probe",

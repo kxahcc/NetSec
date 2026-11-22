@@ -638,6 +638,176 @@ def _group_unresolved_coverage_requirements(
     return grouped
 
 
+def _state_change_xss_tool_contract(
+    endpoint: str,
+    parameter: str,
+) -> dict[str, Any]:
+    """Describe the only write/readback/effect/rollback proof that can close stored XSS."""
+
+    selector = f'[name="{parameter}" i]'
+    marker = "<unique benign script payload that sets document.title to the same marker>"
+    return {
+        "tool_id": "http_state_change_workflow",
+        "form_submission_required": True,
+        "parameter_selector": selector,
+        "required_action_kinds": [
+            "change",
+            "post_change_readback",
+            "effect_probe",
+            "rollback",
+            "readback",
+        ],
+        "required_evidence": [
+            "state_change_readback",
+            "browser_execution bound to the same marker",
+            "same-path restoration readback",
+        ],
+        "tool_arguments_template": {
+            "baseline": {
+                "url": endpoint,
+                "method": "GET",
+                "assert_contains": ["<observed baseline form or state marker>"],
+            },
+            "change": {
+                "url": endpoint,
+                "method": "POST",
+                "body_type": "form",
+                "body": f"{parameter}={marker}",
+                "assert_contains": ["<observed acceptance marker>"],
+            },
+            "post_change_readback": {
+                "url": endpoint,
+                "method": "GET",
+                "assert_contains": [marker],
+            },
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "arguments": {
+                    "url": endpoint,
+                    "script": {
+                        "actions": [
+                            {
+                                "kind": "expect",
+                                "script": "document.title.includes('<same unique marker>')",
+                            }
+                        ]
+                    },
+                    "load_cookie_jar_path": (
+                        "<ready authenticated browser session when required>"
+                    ),
+                },
+            },
+            "rollback": {
+                "url": endpoint,
+                "method": "POST",
+                "body_type": "form",
+                "body": f"{parameter}=<bounded restoration value>",
+                "assert_contains": ["<observed restoration marker>"],
+            },
+            "readback": {
+                "url": endpoint,
+                "method": "GET",
+                "assert_not_contains": [marker],
+            },
+        },
+    }
+
+
+def _csrf_tool_contract(endpoint: str, method: str, parameter: str) -> dict[str, Any]:
+    """Describe a tokenless change/readback/rollback transaction without fixing payloads."""
+
+    return {
+        "tool_id": "http_state_change_workflow",
+        "required_evidence": [
+            "csrf_state_change",
+            "state_change_readback",
+            "verified restoration",
+        ],
+        "tool_arguments_template": {
+            "baseline": {
+                "url": endpoint,
+                "method": "GET",
+                "assert_contains": ["<current authenticated state marker>"],
+            },
+            "change": {
+                "url": endpoint,
+                "method": method,
+                "query_params": {parameter: "<bounded reversible value>"}
+                if method == "GET"
+                else {},
+                "body_type": "form" if method != "GET" else "none",
+                "body": f"{parameter}=<bounded reversible value>"
+                if method != "GET"
+                else "",
+                "assert_contains": ["<observed success marker>"],
+            },
+            "post_change_readback": {
+                "url": endpoint,
+                "method": "GET",
+                "assert_contains": ["<changed-state marker>"],
+            },
+            "rollback": {
+                "url": endpoint,
+                "method": method,
+                "query_params": {parameter: "<original value>"}
+                if method == "GET"
+                else {},
+                "body_type": "form" if method != "GET" else "none",
+                "body": f"{parameter}=<original value>"
+                if method != "GET"
+                else "",
+                "assert_contains": ["<observed restoration marker>"],
+            },
+            "readback": {
+                "url": endpoint,
+                "method": "GET",
+                "assert_contains": ["<original state marker>"],
+            },
+        },
+    }
+
+
+def _upload_tool_contract(endpoint: str, parameter: str) -> dict[str, Any]:
+    """Describe upload, independent readback, cleanup and restoration evidence."""
+
+    return {
+        "tool_id": "http_state_change_workflow",
+        "required_evidence": [
+            "upload_acceptance",
+            "upload_readback",
+            "same-path cleanup/restoration readback",
+        ],
+        "tool_arguments_template": {
+            "change": {
+                "url": endpoint,
+                "method": "POST",
+                "multipart_file": {
+                    "name": parameter,
+                    "filename": "<unique benign marker file>",
+                    "content": "<same unique marker>",
+                    "content_type": "text/plain",
+                },
+                "assert_contains": ["<observed upload acceptance marker>"],
+            },
+            "post_change_readback": {
+                "url": "<returned upload location or derived parent path>",
+                "method": "GET",
+                "assert_contains": ["<same unique marker>"],
+            },
+            "rollback": {
+                "url": "<same-path delete or restore endpoint>",
+                "method": "<observed supported method>",
+                "assert_contains": ["<observed cleanup marker>"],
+            },
+            "readback": {
+                "url": "<same uploaded path>",
+                "method": "GET",
+                "assert_not_contains": ["<same unique marker>"],
+            },
+        },
+    }
+
+
 def _proof_frontier_rows(
     state: HostTargetLoopState,
     groups: Iterable[Mapping[str, Any]],
@@ -716,49 +886,25 @@ def _proof_frontier_rows(
             in {"POST", "PUT", "PATCH"}
             and parameters
         ):
-            # Browser form-field names are often normalized differently by
-            # discovery layers. The proof selector should retain the observed
-            # spelling while matching case-insensitively at the DOM boundary.
-            parameter_selector = f'[name="{parameters[0]}" i]'
-            tool_contract = {
-                "tool_id": "browser_verify",
-                "form_submission_required": True,
-                "parameter_selector": parameter_selector,
-                "submit_selector": (
-                    "form input[type='submit'], form button[type='submit'], "
-                    "form button:has-text('Include'), form button:has-text('Submit'), "
-                    "form button"
-                ),
-                "required_action_kinds": ["fill", "click"],
-                "tool_arguments_template": {
-                    "url": endpoint,
-                    "script": {
-                        "actions": [
-                            {
-                                "kind": "fill",
-                                "selector": parameter_selector,
-                                "value": "<unique benign marker payload>",
-                            },
-                            {
-                                "kind": "click",
-                                "selector": (
-                                    "form input[type='submit'], form button[type='submit'], "
-                                    "form button"
-                                ),
-                            },
-                            {
-                                "kind": "expect",
-                                "script": (
-                                    "document.title.includes('<same unique marker>')"
-                                ),
-                            },
-                        ]
-                    },
-                    "load_cookie_jar_path": (
-                        "<ready authenticated browser session when the form requires auth>"
-                    ),
-                },
-            }
+            tool_contract = _state_change_xss_tool_contract(
+                endpoint,
+                parameters[0],
+            )
+        elif claim_class == "csrf":
+            tool_contract = _csrf_tool_contract(
+                endpoint,
+                str(
+                    first_unit.get("method")
+                    or group.get("method")
+                    or "GET"
+                ).strip().upper(),
+                parameters[0] if parameters else "<observed state field>",
+            )
+        elif claim_class == "file_upload":
+            tool_contract = _upload_tool_contract(
+                endpoint,
+                parameters[0] if parameters else "file",
+            )
         elif claim_class == "xss" and parameters:
             parameter_name = parameters[0]
             parameter_unit = next(
@@ -846,9 +992,12 @@ def _proof_frontier_rows(
                             "<at least five known-invalid credential controls>",
                             "<one independently known-valid credential>",
                         ],
+                        "known_valid_payload": "<same independently known-valid credential>",
                         "boolean_diff": True,
+                        "regex": "<observed success marker for the valid credential>",
                     },
                     "required_evidence": [
+                        "one already-known valid credential as a positive control",
                         "distinguishable valid/invalid credential responses",
                         "bounded repeated attempts",
                         "no throttle or lockout, or an explicit lockout terminal",

@@ -2737,6 +2737,24 @@ class _WebTrafficToolMixin:
                 request_arguments=arguments,
             )
         insertion_point = str(arguments.get("insertion_point") or "").strip()
+        known_valid_payload = str(arguments.get("known_valid_payload") or "")
+        if known_valid_payload and known_valid_payload not in payloads:
+            return self._synthetic_result(
+                tool_id="http_intruder",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "known_valid_payload 必须同时出现在 payloads 中。",
+                    "known_valid_payload must also appear in payloads.",
+                ),
+                stdout={
+                    "error": "known_valid_payload_not_in_payloads",
+                    "known_valid_payload": known_valid_payload,
+                },
+                stderr="known_valid_payload_not_in_payloads",
+                command=("web-traffic", "intruder", insertion_point),
+                request_arguments=arguments,
+            )
         if not insertion_point:
             return self._synthetic_result(
                 tool_id="http_intruder",
@@ -3023,6 +3041,15 @@ class _WebTrafficToolMixin:
                 and len(matched) == len(results)
             )
             evidence_ready = bool(discriminating_match)
+            known_valid_payload_matched = bool(
+                known_valid_payload
+                and any(
+                    str(item.get("payload") or "") == known_valid_payload
+                    and bool(item.get("matched"))
+                    for item in results
+                    if isinstance(item, dict)
+                )
+            )
             ambiguity = ""
             if all_payloads_matched:
                 ambiguity = "all_payloads_matched"
@@ -3056,6 +3083,7 @@ class _WebTrafficToolMixin:
                 "baseline": response.get("baseline") or {},
                 "attempted_count": len(results),
                 "evidence_ready": evidence_ready,
+                "known_valid_payload_matched": known_valid_payload_matched,
                 "ambiguity": ambiguity,
                 "differential_profile": {
                     "matched_indexes": matched_indexes[:20],

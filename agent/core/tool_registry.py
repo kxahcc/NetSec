@@ -801,7 +801,11 @@ def _semantic_json_type(name: str, semantic_type: str) -> str:
         "impact_check_ports",
     }:
         return "array"
-    if "list" in semantic_type or semantic_type in {"allowlisted_targets_only", "metasploit_console_command_list"}:
+    if (
+        "array" in semantic_type
+        or "list" in semantic_type
+        or semantic_type in {"allowlisted_targets_only", "metasploit_console_command_list"}
+    ):
         return "array"
     if "integer" in semantic_type or semantic_type == "port":
         return "integer"
