@@ -17,6 +17,7 @@ python -m pytest `
   tests/unit/test_host_stage_no_unbounded_deferred.py `
   tests/unit/test_historical_capability_floor.py `
   tests/unit/test_acceptance_oracle_regression.py `
+  tests/unit/test_host_contract_replay.py `
   -q
 
 Write-Host "== ruff =="

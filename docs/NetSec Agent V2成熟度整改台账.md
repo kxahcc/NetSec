@@ -2148,3 +2148,8 @@ strict-clean 通过，相关 Host/context/worker/high-watermark suite `614 passe
 `f7847290c529`，dirty=false、worker running、active workload 全 0；固定模型
 `deepseek-flash`、1M / 900K，live probe=`ok`，engagement 数 0。远端另有 8 个旧 framework
 环境测试在 r156 同包同样失败，已确认不是本提交引入；后续单独修部署测试环境，不用 live run 掩盖。
+
+R124/R145/R148 的逐能力审计已固化到
+`docs/r124-r145-r148-capability-audit.md`。当前判断是：确定性 proof-liveness
+根因已经收起，但 setup、CSRF、brute-force、目录暴露、authenticated phpinfo、CSP 和
+source-viewer traversal 仍未获得新的 live capability 认证，因此系统不能宣称成熟。

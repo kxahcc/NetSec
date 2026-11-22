@@ -794,6 +794,35 @@ def test_r145_golden_trace_preserves_partial_coverage_and_repeat_regression() ->
     ) == 7
 
 
+def test_r124_golden_trace_preserves_the_twenty_finding_high_watermark() -> None:
+    contract_path = ROOT / "docs" / "r124-host-contract-trace.json.gz"
+    with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
+        contract_trace = json.load(handle)
+
+    contract = replay.audit_events(contract_trace)
+
+    assert contract["invariants_pass"] is True
+    assert contract["violations"] == []
+    assert contract["terminal_status"] == "budget_exhausted"
+    assert contract["turns"] == 117
+    assert contract["findings"] == 20
+    assert contract["coverage_debt"] == 16
+
+
+def test_r148_golden_trace_is_a_capability_failure_baseline() -> None:
+    contract_path = ROOT / "docs" / "r148-host-contract-trace.json.gz"
+    with gzip.open(contract_path, "rt", encoding="utf-8") as handle:
+        contract_trace = json.load(handle)
+
+    contract = replay.audit_events(contract_trace)
+
+    assert contract["invariants_pass"] is True
+    assert contract["turns"] == 115
+    assert contract["findings"] == 13
+    assert contract["coverage_debt"] == 27
+    assert contract["findings"] < 20
+
+
 def test_r146_golden_trace_preserves_false_unreachable_regression() -> None:
     contract_path = ROOT / "docs" / "r146-host-contract-trace.json.gz"
     behavior_path = ROOT / "docs" / "r146-behavior-trace.json.gz"

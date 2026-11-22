@@ -565,3 +565,5 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
   固定 `deepseek-flash` 1M/900K，live probe=`ok`，engagement 数 0。
 - [ ] 远端 8 个旧 framework 环境测试在 r156/r157 同样失败，需单独修远端测试环境；
   该问题不阻塞本次 Host proof-liveness 相关影响面，但继续保留为部署工程债。
+- [ ] 对照 `docs/r124-r145-r148-capability-audit.md`，setup/CSRF/brute-force/目录/
+  phpinfo/CSP/source-viewer 的 live capability recovery 尚未认证。
