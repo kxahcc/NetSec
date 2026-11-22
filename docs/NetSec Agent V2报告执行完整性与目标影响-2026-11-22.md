@@ -37,6 +37,8 @@ finding projection 把所有 accepted finding 都硬编码为 `l5_impact`，会�
 8. `denial_of_service` / `service_disruption` 归一到 `dos`，`data_destruction` /
    `data_integrity_impact` 归一到 `integrity_impact`；对应 effect 分别保持
    `availability_impact` / `integrity_impact`，不会退化为 `custom`。
+9. 前端 run-vocabulary 与中英文 locale 已补齐 `dos` / `integrity_impact` 标签，避免 UI
+   向操作员显示 raw token。
 
 ## 回归合同
 

@@ -4521,6 +4521,8 @@ _ZH_CATEGORY_LABELS = {
     "auth": "认证/弱口令",
     "brute_force": "暴力破解",
     "weak_session": "弱会话",
+    "dos": "拒绝服务/可用性影响",
+    "integrity_impact": "完整性破坏",
     "captcha": "验证码绕过",
     "csp": "CSP 绕过",
     "open_redirect": "开放重定向",
