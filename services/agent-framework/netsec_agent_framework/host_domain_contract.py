@@ -706,6 +706,8 @@ _EFFECT_KINDS: dict[str, str] = {
     "ssrf": "server_side_request",
     "ssti": "execution",
     "xxe": "data_access",
+    "dos": "availability_impact",
+    "integrity_impact": "integrity_impact",
 }
 
 

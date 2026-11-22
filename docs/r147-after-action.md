@@ -75,7 +75,7 @@ returns the newest Host event with obligations; a snapshot cannot make an older 
 - The newest Host workboard wins over an older report snapshot.
 - Existing valid URLs, explicit ports, default ports, scope checks and evidence identity remain
   unchanged.
-- Frozen-source verification: full unit `4513 passed, 4 skipped`; guard `170 passed`; affected
+- Frozen-source verification: full unit `4519 passed, 4 skipped`; guard `170 passed`; affected
   Host/context/policy/ledger/report aggregation `673 passed`; Ruff, compileall and
   `git diff --check` passed.
 

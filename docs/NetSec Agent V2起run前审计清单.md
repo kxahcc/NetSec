@@ -478,10 +478,18 @@ R146 本身仍是失败验收；本轮没有启动第二次 live run。
 - [x] R147 scorecard、oracle、strict replay、host/behavior trace 已归档；旧 scorecard 的
   17/21 读数作为历史 bug 保留，不改写失败结果。
 - [x] Report Writer 仅运行一次并完成；终态无 active task/lease；uploads 为空。
-- [x] 冻结源码验证：全量 unit `4513 passed, 4 skipped`、guard `170 passed`、受影响聚合
+- [x] 冻结源码验证：全量 unit `4519 passed, 4 skipped`、guard `170 passed`、受影响聚合
   `673 passed`；Ruff/compileall/diff check 通过。
 
 当前状态：**NO-GO for another live run**。必须先完成冻结源码后的全量 unit/guard、affected
 aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA preflight；之后仍须 operator
 单独授权唯一一次新 clean run。R147 的缺失 oracle 项主要是早期 crash 造成的未到覆盖，不得写成
 能力已证明或已否定。
+
+报告层追加收口：
+
+- [x] 每个 Host run 输出 `execution_integrity`：终态、精确原因、失败归属、安全分类和 target-impact IDs。
+- [x] 普通 accepted finding 不再硬编码为 `l5_impact`；只有真实影响类 effect 才进入 L5/核心影响统计。
+- [x] Report Writer 的 dossier、prompt 与 required sections 强制区分内部执行失败和目标漏洞。
+- [x] 真实目标不可用/完整性破坏仍须 evidence-bound accepted finding，即使 Host 随后失败也保留。
+- [x] 中文 Markdown、摘要、执行摘要、脱敏与多 Host-run 目标关联均有 fail-first 回归。

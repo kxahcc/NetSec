@@ -6279,6 +6279,20 @@ def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             "候选": _risk_counts(candidates),
         },
         "判定反馈": judgements,
+        "执行完整性与目标影响": [
+            {
+                "运行": str(item.get("run_id") or ""),
+                "Host 终态": str(item.get("host_terminal_status") or ""),
+                "失败归属": str(item.get("failure_owner") or ""),
+                "失败原因": str(item.get("terminal_reason") or ""),
+                "安全分类": str(item.get("security_classification") or ""),
+                "目标可用性结论": str(item.get("target_availability_conclusion") or ""),
+                "目标影响 finding": list(item.get("target_impact_finding_ids") or []),
+                "报告边界": str(item.get("reporting_note") or ""),
+            }
+            for item in (dossier.get("execution_integrity_rows") or [])
+            if isinstance(item, dict)
+        ],
         "执行时间线": list(dossier.get("timeline_rows") or [])[:30],
         "报告事实": _report_context_readable(dossier.get("report_context") or {}),
     }
@@ -7446,6 +7460,7 @@ def _report_writer_full_markdown(
     has_operator_objective = bool(str(dossier.get("operator_objective") or "").strip())
     has_poc = bool(dossier.get("poc_available"))
     has_timeline = bool(dossier.get("timeline_available"))
+    has_execution_integrity = bool(dossier.get("execution_integrity_rows"))
     zh = response_language == "zh-CN"
     stable_system = (
         "You are a senior authorized security-testing report writer. Write in "
@@ -7516,12 +7531,24 @@ def _report_writer_full_markdown(
             "- 判定反馈：配置了外部证明通道则说明提交记录与判定结果；未配置时写明“未配置外部证明通道”，"
             "同时必须按事实上下文完整写出 Host/Judge 的 accepted、refuted 等判定、证据与原因，"
             "不得把“没有外部证明通道”写成“没有判定记录”。"
+            + (
+                "\n### 执行完整性与目标影响要求\n"
+                "事实上下文中的「执行完整性与目标影响」是权威运维事实。必须写明 Host 终态、"
+                "失败归属和具体失败原因；Agent、runtime、tool、provider 或 parser 的失败不得"
+                "改写成目标漏洞。只有目标影响 finding 列表中带证据绑定的条目才能作为核心安全发现；"
+                "若存在目标不可用或完整性影响 finding，即使 Host 随后失败也必须完整写入漏洞发现，"
+                "并说明已验证的目标影响。"
+                if has_execution_integrity
+                else ""
+            )
         )
         user = "完整事实上下文（请据此生成完整测试结果报告，不要遗漏任何发现）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
         required = [
             "## 执行摘要", "## 范围与授权", "## 测试方法与限制",
             "## 判定反馈", "## 攻击面观测", "## 漏洞发现", "## 修复建议汇总",
         ]
+        if has_execution_integrity:
+            required.insert(4, "## 执行完整性与目标影响")
         if not zh:
             findings_heading = "## Vulnerability Findings"
             observations_heading = "## Attack-Surface Observations"
@@ -7571,6 +7598,17 @@ def _report_writer_full_markdown(
                 "- Never expose internal identifiers: finding_id, evidence_id, task_id, eng_, host_stage, reportdoc_, mission_, conversation_id, rpt_, tool_id, cve_lookup, proof_refs, evidence_refs, etc.;\n"
                 "- The executive summary must include risk statistics (critical/high/medium/low/info) and the most important conclusions;\n"
                 "- Judgement feedback: if an external proof channel is configured, describe submissions and judgements; otherwise state \"No external proof channel configured\", while still reporting every Host/Judge accepted/refuted verdict, its evidence and reason from the factual context. Never turn the absence of an external channel into a claim that there are no judgements."
+                + (
+                    "\n### Execution Integrity and Target Impact requirements\n"
+                    "The execution-integrity rows are authoritative operational facts. State the Host "
+                    "terminal status, failure owner and exact failure reason. Agent, runtime, tool, "
+                    "provider or parser failures must not be rewritten as target vulnerabilities. Only "
+                    "evidence-bound target-impact findings may be presented as core security findings; "
+                    "if target availability or integrity was affected, report it even when the Host "
+                    "later failed.\n"
+                    if has_execution_integrity
+                    else ""
+                )
             )
             user = "Complete factual context (generate the full test report from it, do not omit any finding):\n" + _json_dumps_readable(_readable_results_dossier(dossier))
             required = [
@@ -7578,6 +7616,8 @@ def _report_writer_full_markdown(
                 "## Judgement Feedback", "## Attack-Surface Observations",
                 "## Vulnerability Findings", "## Remediation Summary",
             ]
+            if has_execution_integrity:
+                required.insert(4, "## Execution Integrity and Target Impact")
     else:
         findings_heading = ""
         observations_heading = ""
@@ -12371,6 +12411,7 @@ def _report_writer_dossier(
         )
     findings: list[dict[str, Any]] = []
     observations: list[dict[str, Any]] = []
+    execution_integrity_rows: list[dict[str, Any]] = []
     evidence_ids: list[str] = []
     for section in results.sections:
         if section.section_id == "vulnerability_findings":
@@ -12427,6 +12468,8 @@ def _report_writer_dossier(
                         "next_step": str(item.get("next_step") or ""),
                     }
                 )
+        elif section.section_id == "execution_integrity":
+            execution_integrity_rows.extend(dict(item) for item in section.items)
     # Mission reports must stay focused on their own stage: a Host mission
     # report shows verified host findings, an ASM mission report shows the
     # web candidates; the project report aggregates everything.
@@ -12640,6 +12683,7 @@ def _report_writer_dossier(
         "candidate_findings": candidate_finding_rows,
         "observations": observations,
         "observation_count": len(observations),
+        "execution_integrity_rows": execution_integrity_rows,
         "judgement_rows": judgement_rows,
         "proof_channels": proof_channels,
         "submission_rows": submission_rows,

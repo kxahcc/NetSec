@@ -71,6 +71,16 @@ CLASS_ALIASES: dict[str, str] = {
     "sensitive_information_exposure": "info_disclosure",
     "sensitive_interface_exposure": "info_disclosure",
     "exposed_sensitive_file": "info_disclosure",
+    # Availability and integrity effects are security outcomes in their own
+    # right. They must retain a canonical target-impact identity instead of
+    # falling back to an opaque custom class.
+    "availability_impact": "dos",
+    "denial_of_service": "dos",
+    "service_disruption": "dos",
+    "target_availability": "dos",
+    "data_destruction": "integrity_impact",
+    "data_integrity_impact": "integrity_impact",
+    "integrity_violation": "integrity_impact",
 }
 
 

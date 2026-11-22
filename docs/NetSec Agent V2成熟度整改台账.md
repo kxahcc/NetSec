@@ -2023,8 +2023,19 @@ Engagement `eng_r147_dvwa_20261122`，build `ded8cb012`。Host 在 turn 22 以 `
 已发现的 command injection、file inclusion、setup exposure 和 uploads directory 均有证据。
 Stage-1 的错误 evidence id 被 fail closed，没有为通过合同而模糊匹配证据。
 
-冻结源码的本地验证为全量 unit `4513 passed, 4 skipped`、guard `170 passed`、受影响聚合
+冻结源码的本地验证为全量 unit `4519 passed, 4 skipped`、guard `170 passed`、受影响聚合
 `673 passed`，Ruff/compileall/diff check 通过。exact package 与远端验证状态在下一次起 run 前重新执行。
 R147 仍是失败基线；本轮修复
 不是 live certified，当前状态为 **NO-GO for another live run until exact-package gates pass**。
 完整归因见 `docs/r147-after-action.md`。
+
+R147 后的报告层收口进一步修复了两个语义缺陷：
+
+- 所有 accepted finding 曾被硬编码为 `l5_impact`，会把普通信息泄露误标为真实目标影响；
+  现在只有 availability/integrity/destruction 类 effect 才使用 L5 impact proof；
+- 失败报告只写 `failed` 而不写原因；现在每个 Host run 生成 `execution_integrity` section，
+  Report Writer 必须写明 terminal reason、失败归属以及“内部失败不是目标漏洞”的边界。
+
+真实目标不可用或完整性破坏仍必须由 accepted、evidence-bound finding 证明，并进入核心
+finding 与 target-impact 统计。R147 历史报告不改写。详见
+`docs/NetSec Agent V2报告执行完整性与目标影响-2026-11-22.md`。

@@ -20,6 +20,7 @@ from netsec_v2_contracts import (
 from netsec_v2_contracts.input_semantics import is_valid_input_name
 
 from agent.core.common import dedupe_strings
+from agent.core.redaction import redact_secrets
 
 from .conformance import ConformanceReportResponse
 from .host_evidence import (
@@ -361,6 +362,20 @@ def _dedupe_strings(values: Any) -> list[str]:
     return dedupe_strings(values, none_as_string=True)
 
 
+_TARGET_IMPACT_CLASSES = frozenset(
+    {
+        "availability",
+        "availability_impact",
+        "data_destruction",
+        "denial_of_service",
+        "dos",
+        "integrity",
+        "integrity_impact",
+        "service_disruption",
+    }
+)
+
+
 def _canonical_domain_finding_rows(
     rows: Iterable[Mapping[str, Any]],
 ) -> tuple[dict[str, Any], ...]:
@@ -374,6 +389,14 @@ def _canonical_domain_finding_rows(
         if not finding_id or not title or not target:
             continue
         evidence_refs = _clean_evidence_ids(finding.get("evidence_refs"))
+        effect_kind = normalize_class_name(finding.get("effect_kind"))
+        claim_class = normalize_class_name(finding.get("claim_class"))
+        proof_channel = (
+            "l5_impact"
+            if effect_kind in _TARGET_IMPACT_CLASSES
+            or claim_class in _TARGET_IMPACT_CLASSES
+            else "accepted_claim"
+        )
         projected.append(
             {
                 "finding_id": finding_id,
@@ -382,8 +405,8 @@ def _canonical_domain_finding_rows(
                 "ledger_status": LEDGER_STATUS_ACCEPTED,
                 "ledger_claim_kind": LEDGER_KIND_FINDING,
                 "status": "confirmed",
-                "channel": "l5_impact",
-                "proof_refs": [f"l5_impact:{finding_id}"],
+                "channel": proof_channel,
+                "proof_refs": [f"{proof_channel}:{finding_id}"],
                 "category": str(finding.get("claim_class") or ""),
                 "target": target,
                 "method": str(finding.get("method") or "GET"),
@@ -1398,6 +1421,18 @@ def build_engagement_report(
         sections = _localize_sections((
             _process_timeline_section(events, response_language=response_language),
             _process_stats_section(events, response_language=response_language),
+            *(
+                (
+                    _execution_integrity_section(
+                        host_runs,
+                        host_validation_findings=host_validation_findings,
+                        events=events,
+                        response_language=response_language,
+                    ),
+                )
+                if host_runs
+                else ()
+            ),
             _host_run_section(host_runs, events=events, host_syncs_by_run=host_syncs_by_run),
             _host_tool_runtime_section(host_runs, events=events),
             _host_evidence_section(host_evidence_syncs),
@@ -1408,6 +1443,18 @@ def build_engagement_report(
     else:
         sections = _localize_sections((
             _summary_section(candidate_findings, host_validation_findings, events, host_runs=host_runs),
+            *(
+                (
+                    _execution_integrity_section(
+                        host_runs,
+                        host_validation_findings=host_validation_findings,
+                        events=events,
+                        response_language=response_language,
+                    ),
+                )
+                if host_runs
+                else ()
+            ),
             *( (stage_reports_section,) if stage_reports_section is not None else () ),
             _scope_section(
                 engagement.scope_snapshot,
@@ -2681,11 +2728,29 @@ def _executive_summary(
         or 0
     )
     host_terminal_counts: dict[str, int] = {}
+    host_failure_notes: list[str] = []
     for host_run in host_runs:
         raw_status = getattr(host_run, "status", "")
         status = str(getattr(raw_status, "value", raw_status) or "").strip().lower()
         if status:
             host_terminal_counts[status] = host_terminal_counts.get(status, 0) + 1
+        if status in {
+            "budget_exhausted",
+            "cancelled",
+            "canceled",
+            "contract_repair_exhausted",
+            "failed",
+        }:
+            message = str(getattr(host_run, "last_message", "") or "").strip()
+            if message:
+                redacted = redact_secrets({"message": message})
+                cleaned = str(
+                    redacted.get("message") if isinstance(redacted, Mapping) else message
+                ).strip()
+                if cleaned:
+                    host_failure_notes.append(
+                        f"{getattr(host_run, 'run_id', 'Host run')}: {_compact_text(cleaned, 260)}"
+                    )
     open_action_count = sum(1 for action in agent_actions if action.status.value in {"awaiting_user", "ready_for_retry", "proposed"})
     suffix = f"\n\n{scope_note}" if scope_note else ""
     # What the run did *not* reach belongs in the same breath as what it did.  The summary
@@ -2734,6 +2799,11 @@ def _executive_summary(
     )
     if response_language == "zh-CN":
         phase_label = _zh_flow_phase(str(flow.get("current_phase") or "unknown"))
+        failure_note = (
+            f"最近 Host 运行失败原因：{'; '.join(host_failure_notes)}。"
+            if host_failure_notes
+            else ""
+        )
         return (
             f"当前阶段为 {phase_label}。"
             f"已确认漏洞 {confirmed_count} 个；Host 终态："
@@ -2742,8 +2812,13 @@ def _executive_summary(
             f"{url_count} 个已观测 Web URL、{finding_count} 个非破坏性 Web 候选发现、"
             f"{len(host_runs)} 条主机深测任务记录、{len(host_evidence_syncs)} 个已同步的主机深测证据包，"
             f"以及 {open_action_count} 个等待修复、重试、审批或恢复的 Agent 动作。"
-            f"{coverage_zh}{suffix}"
+            f"{failure_note}{coverage_zh}{suffix}"
         )
+    failure_note_en = (
+        f"Latest Host failure reason: {'; '.join(host_failure_notes)}. "
+        if host_failure_notes
+        else ""
+    )
     return (
         f"Current phase is {_en_flow_phase(str(flow.get('current_phase') or 'unknown'))}. "
         f"Confirmed findings: {confirmed_count}; Host terminal states: "
@@ -2752,7 +2827,7 @@ def _executive_summary(
         f"{url_count} observed Web URL(s), {finding_count} non-destructive Web candidate finding(s), "
         f"{len(host_runs)} Host Agent run record(s), {len(host_evidence_syncs)} synced host evidence package(s), "
         f"and {open_action_count} open agent action(s) for repair, retry, approval or recovery. "
-        f"{coverage_en}{suffix}"
+        f"{failure_note_en}{coverage_en}{suffix}"
     )
 
 
@@ -2846,6 +2921,10 @@ def _safety_boundary(
 
 _ZH_SECTION_TEXT: dict[str, tuple[str, str]] = {
     "summary": ("测试结论", "确认发现、候选发现、最高风险等级与阶段进度。"),
+    "execution_integrity": (
+        "执行完整性与目标影响",
+        "区分 Agent 运行时失败、目标可达性变化和带证据确认的目标影响。",
+    ),
     "scope": ("授权范围与边界", "Stage 1 和 Stage 2 共用的不可变授权快照。"),
     "assets": ("资产清单", "当前 Engagement 中发现、归一化和审批后的资产。"),
     # The platform's own component names stay out of a reader-facing string: the report-writer
@@ -4146,6 +4225,7 @@ def _summary_section(
     host_runs: tuple[Any, ...] = (),
 ) -> ReportSection:
     confirmed = len(host_validation_findings)
+    target_impact_finding_ids = _target_impact_finding_ids(host_validation_findings)
     # ``highest_risk_level`` is the risk of what was *confirmed*; the candidate
     # set is published separately.  Mixing the two made the r11 narrative claim
     # "confirmed highest risk = critical" while every confirmed row was
@@ -4196,6 +4276,8 @@ def _summary_section(
                     "candidate_finding_count": len(candidate_findings),
                     "highest_risk_level": highest,
                     "highest_candidate_risk_level": highest_candidate,
+                    "target_impact_finding_count": len(target_impact_finding_ids),
+                    "target_impact_finding_ids": target_impact_finding_ids,
                     **stages,
                 }
             ]
@@ -6112,7 +6194,7 @@ def _extract_thought_summary_from_broken_json(text: str) -> str:
 def _ref_human_label(ref: str) -> str:
     """Turn 'l4_control:<target>-login-default-credential' into a readable label."""
     label = str(ref or "").strip()
-    for prefix in ("l5_impact:", "l4_control:", "command_primitive:", "l3_candidate:", "candidate:", "work_order:", "finding:"):
+    for prefix in ("l5_impact:", "l4_control:", "command_primitive:", "l3_candidate:", "accepted_claim:", "candidate:", "work_order:", "finding:"):
         if label.startswith(prefix):
             label = label[len(prefix):]
             break
@@ -6498,6 +6580,172 @@ def _host_run_section(
                 for run in host_runs
             ]
         ),
+    )
+
+
+def _execution_event_payload(event: Any) -> tuple[str, Mapping[str, Any]]:
+    if isinstance(event, Mapping):
+        return str(event.get("event_type") or ""), event.get("payload") or {}
+    return (
+        str(getattr(event, "event_type", "") or ""),
+        getattr(event, "payload", None) or {},
+    )
+
+
+def _latest_host_completion_payload(
+    run_id: str,
+    events: tuple[Any, ...],
+) -> dict[str, Any]:
+    for event in reversed(events):
+        event_type, payload = _execution_event_payload(event)
+        if event_type != "host_run.completed" or not isinstance(payload, Mapping):
+            continue
+        if str(payload.get("run_id") or "") == run_id:
+            return dict(payload)
+    return {}
+
+
+def _target_impact_finding_rows(
+    host_validation_findings: tuple[dict[str, Any], ...],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for row in host_validation_findings:
+        if not isinstance(row, Mapping):
+            continue
+        refs = [
+            str(value)
+            for value in (
+                list(row.get("proof_refs") or ())
+                + list(row.get("host_proof_refs") or ())
+            )
+        ]
+        effect = normalize_class_name(
+            row.get("effect_kind") or row.get("category") or row.get("claim_class")
+        )
+        if not (
+            any("l5_impact" in ref.lower() for ref in refs)
+            or effect in _TARGET_IMPACT_CLASSES
+            or normalize_class_name(row.get("category")) in _TARGET_IMPACT_CLASSES
+        ):
+            continue
+        finding_id = str(row.get("finding_id") or row.get("id") or "").strip()
+        if finding_id:
+            rows.append(dict(row))
+    return rows
+
+
+def _target_impact_finding_ids(
+    host_validation_findings: tuple[dict[str, Any], ...],
+) -> list[str]:
+    return sorted(
+        {
+            str(row.get("finding_id") or row.get("id") or "").strip()
+            for row in _target_impact_finding_rows(host_validation_findings)
+            if str(row.get("finding_id") or row.get("id") or "").strip()
+        }
+    )
+
+
+def _execution_integrity_section(
+    host_runs: tuple[Any, ...],
+    *,
+    host_validation_findings: tuple[dict[str, Any], ...],
+    events: tuple[Any, ...],
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    """Separate operational failure from evidence-bound target impact."""
+
+    zh = response_language == "zh-CN"
+    impact_rows = _target_impact_finding_rows(host_validation_findings)
+    items: list[dict[str, Any]] = []
+    for run in host_runs:
+        run_id = str(getattr(run, "run_id", "") or "")
+        try:
+            run_target = _host_run_target(run)
+        except (AttributeError, TypeError):
+            run_target = ""
+        run_origin = endpoint_origin(run_target)
+        run_impact_ids = sorted(
+            {
+                str(row.get("finding_id") or row.get("id") or "").strip()
+                for row in impact_rows
+                if (
+                    not run_origin
+                    or endpoint_origin(str(row.get("target") or "")) == run_origin
+                )
+                and str(row.get("finding_id") or row.get("id") or "").strip()
+            }
+        )
+        completion = _latest_host_completion_payload(run_id, events)
+        raw_status = completion.get("status") or getattr(run, "status", "")
+        status = str(getattr(raw_status, "value", raw_status) or "").strip().lower()
+        raw_terminal_reason = str(
+            completion.get("host_terminal_reason")
+            or completion.get("terminal_reason")
+            or completion.get("message")
+            or getattr(run, "last_message", "")
+            or ""
+        ).strip()
+        redacted_reason = redact_secrets({"reason": raw_terminal_reason})
+        terminal_reason = str(
+            redacted_reason.get("reason")
+            if isinstance(redacted_reason, Mapping)
+            else raw_terminal_reason
+        ).strip()
+        reason_lower = terminal_reason.lower()
+        if any(token in reason_lower for token in ("target_unreachable", "target unreachable")):
+            failure_owner = "target_transport_or_impact"
+            availability = (
+                "impact_finding_recorded"
+                if run_impact_ids
+                else "reachability_loss_observed_without_accepted_impact_finding"
+            )
+        elif status in {"failed", "contract_repair_exhausted"}:
+            failure_owner = "agent_runtime"
+            availability = "no_target_impact_finding_recorded"
+        elif status == "budget_exhausted":
+            failure_owner = "agent_runtime_budget_or_coverage"
+            availability = "no_target_impact_finding_recorded"
+        elif status in {"cancelled", "canceled"}:
+            failure_owner = "operator_or_runtime_cancellation"
+            availability = "no_target_impact_finding_recorded"
+        else:
+            failure_owner = "none"
+            availability = "no_target_impact_finding_recorded"
+        items.append(
+            {
+                "run_id": run_id,
+                "host_terminal_status": status or "unknown",
+                "completion_outcome": str(
+                    completion.get("completion_outcome") or status or "unknown"
+                ),
+                "turn_index": int(completion.get("turn_index") or 0),
+                "failure_owner": failure_owner,
+                "terminal_reason": terminal_reason or ("未提供" if zh else "not provided"),
+                "target_impact_finding_count": len(run_impact_ids),
+                "target_impact_finding_ids": run_impact_ids,
+                "target_availability_conclusion": availability,
+                "security_classification": (
+                    "target_impact_finding"
+                    if run_impact_ids
+                    else "not_a_security_finding"
+                ),
+                "reporting_note": (
+                    "运行时、工具、provider 或解析失败仅在有独立目标影响证据时才会提升为安全 finding。"
+                    if zh
+                    else "Runtime, tool, provider or parser failures become security findings only when independent evidence proves a target impact."
+                ),
+            }
+        )
+    return ReportSection(
+        section_id="execution_integrity",
+        title="执行完整性与目标影响" if zh else "Execution integrity and target impact",
+        summary=(
+            "区分内部执行失败、目标可达性变化和带证据确认的目标影响。"
+            if zh
+            else "Separates internal execution failure, target reachability changes and evidence-bound target impact."
+        ),
+        items=_bounded_items(items),
     )
 
 
@@ -7422,6 +7670,24 @@ def _markdown_section(
             response_language=response_language,
             evidence_number_map=evidence_number_map,
         )
+    if section.section_id == "execution_integrity":
+        zh = response_language == "zh-CN"
+        for row in section.items:
+            impact_ids = ", ".join(str(item) for item in row.get("target_impact_finding_ids") or ())
+            lines.extend(
+                [
+                    f"- {'运行引用' if zh else 'Run'}: `{row.get('run_id', '')}`",
+                    f"- {'Host 终态' if zh else 'Host terminal'}: `{row.get('host_terminal_status', '')}`",
+                    f"- {'失败归属' if zh else 'Failure owner'}: `{row.get('failure_owner', '')}`",
+                    f"- {'失败原因' if zh else 'Terminal reason'}: {row.get('terminal_reason', '')}",
+                    f"- {'安全分类' if zh else 'Security classification'}: `{row.get('security_classification', '')}`",
+                    f"- {'目标可用性结论' if zh else 'Target availability conclusion'}: `{row.get('target_availability_conclusion', '')}`",
+                    f"- {'目标影响 finding' if zh else 'Target-impact findings'}: {impact_ids or '0'}",
+                    f"- {'报告边界' if zh else 'Reporting boundary'}: {row.get('reporting_note', '')}",
+                    "",
+                ]
+            )
+        return lines
     if section.section_id == "summary" and response_language == "zh-CN" and section.items:
         row = section.items[0]
         lines.extend([
@@ -7430,6 +7696,7 @@ def _markdown_section(
             # The fact pack is read by the report writer, which writes Chinese here: handing
             # it the enum's raw token is how a finished report came to say "最高风险为 none。"
             f"- 最高风险等级：{_zh_risk_label(str(row.get('highest_risk_level') or 'none'))}",
+            f"- 目标影响 finding：{row.get('target_impact_finding_count', 0)} 项",
             f"- Stage 1 ASM 已完成：{'是' if row.get('stage1_asm_completed') else '否'}",
             f"- Stage 2 Host 已启动：{'是' if row.get('stage2_host_started') else '否'}",
             "",
