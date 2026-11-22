@@ -50,6 +50,24 @@ def test_the_watermark_ignores_the_maintenance_own_writes() -> None:
     assert app_module._report_draft_watermark("eng-x", runtime=_Runtime(store)) == "ev_1"
 
 
+def test_worker_pool_and_service_plumbing_do_not_reopen_the_report_writer() -> None:
+    store = _Store(
+        [
+            _Event("ev_content", "stage1.summary"),
+            _Event("ev_pool", "agent_runtime.worker_pool_configured"),
+            _Event(
+                "ev_service",
+                "agent_runtime.production_service_handler_completed",
+            ),
+            _Event("ev_graph", "agent_framework.gate_auto_approved"),
+        ]
+    )
+
+    assert app_module._report_draft_watermark("eng-y", runtime=_Runtime(store)) == (
+        "ev_content"
+    )
+
+
 def test_an_unchanged_stream_returns_before_the_rebuild(monkeypatch) -> None:
     engagement = "eng-x"
     store = _Store([_Event("ev_1", "host.asset.observed")])

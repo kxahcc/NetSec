@@ -13899,6 +13899,8 @@ _REPORT_WATERMARK_PLUMBING_EVENTS: frozenset[str] = frozenset(
     {
         "agent_framework.graph_run",
         "agent_framework.service_handler_executed",
+        "agent_runtime.worker_pool_configured",
+        "agent_runtime.production_service_handler_completed",
     }
 )
 
@@ -14119,12 +14121,15 @@ def _is_report_maintenance_event(event: Any) -> bool:
     # judgement.*, worker_reported or explicit asset/finding events.
     if event_type.startswith(
         (
+            "agent_framework.",
             "agent_runtime.task_",
             "agent_runtime.model_call_",
             "agent_runtime.tool_",
             "agent_runtime.context_",
             "agent_runtime.scheduler_",
             "agent_runtime.dispatch_",
+            "agent_runtime.worker_pool_",
+            "agent_runtime.production_service_handler_",
             # LangGraph continuation and its service handler are execution
             # plumbing. They do not add report facts, but R135 emitted both
             # while the first report writer was finishing; the next poll then

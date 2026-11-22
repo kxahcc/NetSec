@@ -61,8 +61,11 @@ is present; form-to-resource retargeting still works.
 ## Remaining observations
 
 - The first report writer completed, then a second writer ran after a later Stage1 assessment emitted a
-  content event. Final task state has both writers completed and no active lease/task, but the duplicate
-  writer generation remains a regression signature in the behavior replay.
+  real `stage1.summary` content event. A later third launch was traced to
+  `agent_runtime.worker_pool_configured`, a pure scheduler event. The report watermark now excludes all
+  `agent_framework.*`, worker-pool and production-service-handler plumbing while retaining real
+  `host.*`, `evidence.*`, `stage1.summary` and judgement facts. Final task state has all writers completed
+  and no active lease/task.
 - Four successful-read repeats predate the R146 run and are preserved in the behavior baseline. They do not
   breach the loop-breaker score target but show the importance of durable receipt checks.
 - CSRF, brute force, CSP, stored XSS and two directory findings were not claimed before the false

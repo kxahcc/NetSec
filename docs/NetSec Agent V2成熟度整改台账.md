@@ -1968,6 +1968,11 @@ Reflexion build `55c770048` 已完成 exact package 与部署：
 - 服务 `/health` 绑定 `55c770048598fb62aab504c953ecf3213453cf66`、dirty=false、worker running、
   active run/lane/claimed/ready 全 0。
 
+R146 报告生命周期审计进一步确认：第二次 writer 由真实 `stage1.summary` 触发；后续
+`agent_runtime.worker_pool_configured` 引发的 writer 才是 plumbing 自触发。报告 watermark 现排除
+所有 `agent_framework.*`、worker-pool 和 production-service-handler 事件，同时继续让真实
+`host.*`、`evidence.*`、`stage1.summary`、judgement 与 finding 事件推进内容版本。
+
 完整结果与 artifacts 见 `docs/r146-after-action.md`、`docs/r146-acceptance-scorecard.*`、
 `docs/r146-dvwa-oracle.json`、`docs/r146-contract-replay.json` 和 R146 两份 trace。
 
