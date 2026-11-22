@@ -1961,6 +1961,13 @@ Reflexion 层最终验证：全量 unit `4508 passed, 4 skipped`、guard `170 pa
 context/domain/replay 聚合 `623 passed`。测试同时断言 reminder 插入前后 system/scope hash 不变，
 只允许 volatile tail 变化。
 
+Reflexion build `55c770048` 已完成 exact package 与部署：
+
+- package archive SHA256 `b36fc7c6b8851f64bde6a16eba1aa89d124cdd4f8045266f57e4f43fdcbbb2dd`；
+  strict-clean 通过，Kali 同包 affected suite `681 passed`。
+- 服务 `/health` 绑定 `55c770048598fb62aab504c953ecf3213453cf66`、dirty=false、worker running、
+  active run/lane/claimed/ready 全 0。
+
 完整结果与 artifacts 见 `docs/r146-after-action.md`、`docs/r146-acceptance-scorecard.*`、
 `docs/r146-dvwa-oracle.json`、`docs/r146-contract-replay.json` 和 R146 两份 trace。
 
