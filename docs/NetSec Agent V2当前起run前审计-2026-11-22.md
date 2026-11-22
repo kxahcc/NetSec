@@ -38,6 +38,11 @@ Kali release：`/home/kali/netsec-releases/r154/package`
 `deepseek-flash`；不能由系统自行切换模型或恢复密钥。必须先恢复 operator 批准的 provider 配置与
 secret，再进行一次非模型型 readiness/probe 检查。
 
+同一 probe 还显示 `host_pentest` 的 `context_window_tokens=131072`、
+`max_context_tokens=117964`，不是此前验证过的 1M provider window / 900K target profile。
+这不只是密钥缺失，而是模型和上下文 profile 的配置回退；必须先恢复完整批准 profile，不能只补 key
+后直接运行。
+
 ### P1：跨 release 状态连续性未定义
 
 新 release 默认使用自身目录下的 `runtime/state/netsec-control-plane.sqlite3`：
@@ -60,7 +65,8 @@ R147 的 sanitized/frozen artifacts 仍在 docs 中，不丢失历史失败证�
 
 ## 再次起 run 前必须完成
 
-1. 恢复固定的 `deepseek_official / deepseek-flash` provider 与 secret，并确认 `configured=true`。
+1. 恢复固定的 `deepseek_official / deepseek-flash` provider、secret、1M context / 900K target
+   profile，并确认 `configured=true`。
 2. 让 host_pentest/web/Judge/Report Writer role 均指向该批准配置，不能回落到 `deepseek-v4-pro` 默认值。
 3. 明确选择 clean-state 或迁移/共享 data root；记录选择与目标数据库身份。
 4. 重跑 DVWA/tool/model-provider/active-workload preflight。

@@ -2051,3 +2051,5 @@ active workload 全 0；DVWA preflight 通过。未启动新的 live run。
 `waiting_for_model`。此外新 release 使用新 SQLite，当前 `/engagements` 为空，R147 无法从 live
 API replay；历史 artifacts 仍保留在 docs。恢复固定 `deepseek-flash` 配置并明确 clean-state/
 data-root 策略前禁止测试。详见 `docs/NetSec Agent V2当前起run前审计-2026-11-22.md`。
+Context profile 也发生回退：当前 host_pentest 为 `131072 / 117964`，不是批准的 1M / 900K；
+不能在只补 API key 后直接起 run。

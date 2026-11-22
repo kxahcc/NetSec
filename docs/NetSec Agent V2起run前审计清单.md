@@ -499,8 +499,9 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 
 ### 最终环境审计（NO-GO）
 
-- [ ] 恢复批准的 `deepseek_official / deepseek-flash` provider 与 secret；当前 r154 为
-  `deepseek-v4-pro / configured=false / waiting_for_model`。
+- [ ] 恢复批准的 `deepseek_official / deepseek-flash` provider、secret 和 1M context / 900K target
+  profile；当前 r154 为 `deepseek-v4-pro / configured=false / waiting_for_model`，且 host context
+  回退到 `131072 / 117964`。
 - [ ] 明确选择 clean-state 或共享/迁移 data root；当前新 release 使用新 SQLite，
   `/engagements` 为空，R147 无法从 live API replay。
 - [ ] 模型配置恢复后重跑 model-provider probe、tooling、DVWA preflight 与 active-workload 检查。
