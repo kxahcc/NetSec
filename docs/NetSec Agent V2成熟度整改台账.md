@@ -1,6 +1,6 @@
 # NetSec Agent V2 成熟度整改台账
 
-更新时间：2026-11-15
+更新时间：2026-11-22
 维护分支：`phase-r/v2`
 
 ## 目标
@@ -2178,3 +2178,39 @@ Final implementation commit `40849ae5be535f2b98c9fa14ed3e12434083f168` is deploy
 strict-clean passed and the exact-package Host/context/worker/framework/high-watermark suite
 passed `799`. Service `/health` is clean, worker running, active workload zero; fixed
 `deepseek-flash`, 1M/900K, live probe `ok`, engagement count zero. No live run was started.
+
+## R159 clean acceptance run 与失败归因（2026-11-22）
+
+Engagement `eng_r159_dvwa_20261122` 是该 build 唯一一次 clean acceptance run。
+Host `host_asset_url_bafd3a744caf88caff06_handoff_6add282608f990ef` 终态为
+`budget_exhausted / unresolved_work_at_settlement_end`，得到 16 unique findings、7 classes、
+core recall 6/6、extended recall 4/8、evidence binding 100%、endpoint coverage 100%、
+input coverage 20.93%、cache 88.96%、prompt median 94,509、110 turns / 126 Host calls /
+187 tool calls、25 coverage debt，scorecard `0.71 / FAIL`。该 run 未补跑，结果作为失败基线冻结。
+
+正向结果包括六个核心能力，以及 weak session、CSP execution、user-directory listing 和
+authenticated phpinfo。仍缺少 stored XSS、CSRF、brute-force 和 uploads-directory listing；
+capability release gate 对 R124 与 R145 均失败，不能以本次 16 findings 替代历史高水位。
+
+R159 的主要根因：
+
+- stored-XSS 的真实浏览器 marker 与写入证据不匹配，turn 98/101/102 重复同一动作；
+- CSRF 没有完成 tokenless change/readback/rollback，因其它 proof debt 竞争而在冻结前未执行；
+- brute-force 缺少绑定到 endpoint 的 durable `credential_accepted` typed fact；
+- uploads-directory claim 的 Judge-facing evidence 未清楚展示 anonymous/cookie-free provenance；
+- upload mutation cleanup 与 uploads 目录残留仍形成债务；
+- 23 contract failures、2 次 decision-loop breaker 和 7 个 duplicate successful actions 消耗了
+  大量有效回合；
+- Report Writer 的 results narrative 最终回退到 deterministic fallback；
+- 运行结束后 embedded worker 仍残留 `active_run_count=1`，但实际 Host run/task/lease 已完成。
+
+R159 后已执行的环境与门禁收口：
+
+- 删除旧 run 残留 `cspfnz918.js`，认证 autoindex 当前为空；
+- `scripts/check_dvwa_preflight.ps1` 增加 uploads 空目录 fail-closed 硬门；
+- 同 exact package r158 服务重启后，commit/dirty/package 身份一致，worker running，
+  active run/lane/ready/claimed/lease 全 0；
+- 完整结果、gate、scorecard、replay 和 trace 已固化到 `docs/r159-*`。
+
+当前状态是 **NO-GO for another live run**。下一阶段必须先修复上述能力转化和证明闭环，
+通过 replay/contract/high-watermark 门后再申请新的一次 clean run。

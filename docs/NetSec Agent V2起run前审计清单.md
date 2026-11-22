@@ -1,6 +1,6 @@
 # NetSec Agent V2 起 run 前审计清单
 
-更新时间：2026-11-21
+更新时间：2026-11-22
 分支：`phase-r/v2`
 
 这份清单只回答一个问题：是否已经具备启动下一次真实 clean run 的理论条件。
@@ -574,3 +574,30 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 - [x] 最新全量 unit `4534 passed, 4 skipped`、guard `170 passed`。
 - [x] exact package `40849ae5b` 部署 Kali r158；strict-clean、同包 Host/framework/
   high-watermark suite `799 passed`，服务 clean/idle，模型与 context profile 正确。
+
+### R159 clean acceptance 结果与新的起 run 门
+
+- [x] 只启动一次 R159 clean acceptance run；未补跑，结果未改写。
+- [x] R159 的 scorecard、oracle、capability gate、contract replay 和两份 trace 已冻结。
+- [x] R159 invariant replay 通过，`violations=[]`；behavior-strict 仍因 7 个 duplicate
+  successful actions 失败。
+- [x] R159 终态诚实记录为 `budget_exhausted / unresolved_work_at_settlement_end`，
+  未伪装成 `finished`。
+- [ ] R159 capability gate 对 R124 和 R145 均失败：缺 stored XSS、CSRF、brute-force 和
+  uploads-directory；16 findings 低于 R124 的 20，extended recall 4/8 低于历史高水位。
+- [ ] stored-XSS 的 marker/assertion 与 durable write 必须统一，且重复 browser action 必须
+  在第二次出现时切换策略或明确终结。
+- [ ] CSRF 必须完成 tokenless state change、readback、rollback 和 restoration readback。
+- [ ] brute-force 必须形成 durable `credential_accepted` oracle，并绑定 brute endpoint。
+- [ ] uploads-directory Judge evidence 必须显式携带 anonymous/cookie-free provenance。
+- [ ] upload mutation cleanup 与 coverage debt 必须在冻结前收口。
+- [ ] 23 contract failures、2 次 decision-loop breaker、7 个 duplicate successful actions
+  必须由 fail-first replay/合同测试证明收敛。
+- [ ] prompt median 94,509、110 turns、126 Host calls 和 187 tool calls 仍需按能力不退化门优化。
+- [x] R159 后旧上传残留已删除；`/hackable/uploads/` 认证 autoindex 已验证为空。
+- [x] `check_dvwa_preflight.ps1` 已加入 uploads 空目录硬门。
+- [x] r158 服务已重启清除陈旧 daemon 投影：active run/lane/ready/claimed/lease 全 0。
+- [ ] Results Writer narrative 不得依赖 deterministic fallback 才完成。
+
+当前仍为 **NO-GO for another live run**；上述未完成项全部通过 replay、contract、
+high-watermark 和能力不退化门后，才可申请下一次唯一 clean acceptance run。

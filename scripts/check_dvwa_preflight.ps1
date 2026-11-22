@@ -114,6 +114,33 @@ if (-not $securityCookie -or $securityCookie.Value -ne "low") {
 }
 Write-Host "lab security level: low"
 
+# Uploaded PoCs and prior-run artefacts change both the target's attack surface
+# and the acceptance oracle (for example, /hackable/uploads/ becomes non-empty).
+# Require a clean authenticated autoindex before every acceptance run.
+$uploadsPage = Invoke-WebRequest -UseBasicParsing -Uri "$LabBase/hackable/uploads/" `
+    -TimeoutSec 15 -WebSession $securitySession
+if ($uploadsPage.Content -notmatch '<title>\s*Index of /hackable/uploads\s*</title>') {
+    Fail "the DVWA uploads directory is not an exposed autoindex"
+}
+$uploadsEntries = @(
+    foreach ($match in [regex]::Matches(
+        $uploadsPage.Content,
+        '<a href=["'']([^"'']+)["'']>([^<]+)</a>',
+        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+    )) {
+        $href = [System.Net.WebUtility]::HtmlDecode($match.Groups[1].Value)
+        $name = [System.Net.WebUtility]::HtmlDecode($match.Groups[2].Value).Trim()
+        if ($href -match '^\?' -or $href -in @('../', '..', '/hackable/')) {
+            continue
+        }
+        $name
+    }
+)
+if ($uploadsEntries.Count -gt 0) {
+    Fail "the DVWA uploads directory is not clean: $($uploadsEntries -join ', ')"
+}
+Write-Host "lab uploads directory: empty"
+
 try {
     Invoke-RestMethod -UseBasicParsing -Method Post -Uri "$base/engagements" -ContentType "application/json" `
         -Body (@{ engagement_id = $ScratchEngagement; root_urls = @($controlPlaneBase + '/'); risk_mode = "open_mode" } | ConvertTo-Json) | Out-Null

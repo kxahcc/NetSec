@@ -11,6 +11,9 @@ capability high-watermarks.
   16 findings.
 - R148 improved from the crashed R147 but regressed further to 13 findings and
   core 5/6.
+- R159 recovered core to 6/6 and produced 16 findings, but still failed both the
+  R124 and R145 capability gates: stored XSS, CSRF, brute-force and
+  uploads-directory listing were missing.
 - Current offline replay still reconstructs R124's 20 findings and R145's 16
   findings with zero invariant violations. That proves the historical evidence
   is preserved by the current audit path, not that a new model execution will
@@ -23,6 +26,7 @@ capability high-watermarks.
 | R124 | 20 | 6/6 | 5/6 | 27.66% | 98.31% | 117 / 148 / 208 | 89.83% | budget_exhausted |
 | R145 | 16 | 6/6 | 5/8 | 15.56% | 91.67% | 110 / 122 / 155 | 86.49% | finished partial |
 | R148 | 13 | 5/6 | 2/8 | 34.21% | 91.49% | 115 / 131 / 179 | 87.56% | finished partial |
+| R159 | 16 | 6/6 | 4/8 | 20.93% | 100% | 110 / 126 / 187 | 88.96% | budget_exhausted |
 
 This table exposes the core objective conflict: R145 scored higher while
 finding fewer vulnerabilities because it terminated more cleanly and used fewer
@@ -136,3 +140,41 @@ No new live run should be treated as an improvement unless:
 
 Until then, the correct status is **implementation improved, capability recovery
 not yet live-certified**.
+
+## R159 acceptance result
+
+R159 was the sole clean acceptance run for build `40849ae5be53`. It produced 16
+unique findings and restored core recall to 6/6, but it did not clear the
+historical capability floor:
+
+| Capability | R124 | R145 | R159 | Judgement |
+| --- | --- | --- | --- | --- |
+| Stored XSS | hit | missing | missing | regressed from R124 |
+| CSRF password change | hit | hit | missing | regressed from both |
+| Brute-force behavior | hit | missing | missing | regressed from R124 |
+| Upload directory listing | hit | hit | missing | regressed from both |
+| CSP execution | missing | missing | hit | recovered as a live finding |
+| User directory listing | unscored | hit | hit | live finding recovered |
+| Authenticated phpinfo | unscored | hit | hit | live finding recovered |
+
+The candidate oracle also remained below the finding-count and extended-recall
+floors: 16 findings versus R124's 20, and extended recall 0.5 versus R124's
+0.8333 and R145's 0.625.
+
+The failure was not target unreachability. R159 reached endpoint coverage 100%,
+kept evidence binding at 100%, and ended with 25 coverage-debt rows. The
+settlement window ended before stored XSS, CSRF, brute-force and
+uploads-directory proof conversion completed. Replay found no state-invariant
+violations, but behavior-strict replay found seven duplicate successful actions.
+The report also fell back to deterministic results markdown.
+
+After the run, the old uploads artefact was removed, the uploads autoindex was
+verified empty, and the DVWA preflight was changed to fail closed on any upload
+residue. The service was restarted with the same exact r158 package to clear a
+stale `active_run_count=1` projection; real run/lane/ready/claimed/lease counts
+are now all zero.
+
+R159 therefore remains a frozen failed acceptance baseline. R124/R145 are still
+the capability and lifecycle floors, and no subsequent live run is justified
+until the four missing conversions and duplicate-action behavior are closed
+offline.

@@ -1,0 +1,76 @@
+{
+  "schema_version": "netsec.capability_release_gate/1",
+  "candidate": "/home/kali/netsec-releases/r158/r159-dvwa-oracle.json",
+  "passed": false,
+  "comparisons": [
+    {
+      "baseline": "docs/r124-dvwa-oracle.json",
+      "passed": false,
+      "failures": [
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "stored-xss",
+          "class": "xss",
+          "endpoint": "/vulnerabilities/xss_s/"
+        },
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "csrf-password-change",
+          "class": "csrf",
+          "endpoint": "/vulnerabilities/csrf/"
+        },
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "brute-force",
+          "class": "brute_force",
+          "endpoint": "/vulnerabilities/brute/"
+        },
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "upload-directory-listing",
+          "class": "info_disclosure",
+          "endpoint": "/hackable/uploads/"
+        },
+        {
+          "kind": "confirmed_findings_regressed",
+          "baseline": 20.0,
+          "candidate": 16.0
+        },
+        {
+          "kind": "extended_recall_regressed",
+          "baseline": 0.8333,
+          "candidate": 0.5
+        }
+      ]
+    },
+    {
+      "baseline": "docs/r145-dvwa-oracle.json",
+      "passed": false,
+      "failures": [
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "csrf-password-change",
+          "class": "csrf",
+          "endpoint": "/vulnerabilities/csrf/"
+        },
+        {
+          "kind": "capability_regressed",
+          "section": "extended",
+          "capability_id": "upload-directory-listing",
+          "class": "info_disclosure",
+          "endpoint": "/hackable/uploads/"
+        },
+        {
+          "kind": "extended_recall_regressed",
+          "baseline": 0.625,
+          "candidate": 0.5
+        }
+      ]
+    }
+  ]
+}
