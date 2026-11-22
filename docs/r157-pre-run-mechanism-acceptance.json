@@ -40,6 +40,22 @@
     "transport": "POST form include=source/jsonp.php?callback=alert",
     "evidence": "Playwright msedge opened a target-origin alert dialog"
   },
+  "brute_force_oracle": {
+    "status": "pass",
+    "failures": {
+      "count": 5,
+      "http_status": 200,
+      "response_lengths": [4375, 4375, 4375, 4375, 4375],
+      "success_marker": false,
+      "throttle_or_lockout": false
+    },
+    "valid_control": {
+      "http_status": 200,
+      "response_length": 4413,
+      "success_marker": true,
+      "throttle_or_lockout": false
+    }
+  },
   "source_viewer_traversal": {
     "status": "not_required",
     "reason": "legacy oracle item; absent from current scored extended capability list"

@@ -2156,7 +2156,8 @@ source-viewer traversal 仍未获得新的 live capability 认证，因此系统
 
 R157 窄机制复核记录在 `docs/r157-pre-run-mechanism-acceptance.json`：security level 已
 固定为 low；匿名 setup、认证 phpinfo、三个 hackable 目录、tokenless same-password CSRF
-GET、真实 Chromium CSP POST execution 均通过。source-viewer traversal 是旧 oracle 项，
+GET、5 次错误凭据 + 1 次有效凭据的 brute-force oracle、真实 Chromium CSP POST execution
+均通过。source-viewer traversal 是旧 oracle 项，
 已确认不在当前计分 extended 列表，不再作为 DVWA 成熟度阻塞项。
 
 后续 proof-liveness 收口又加入：

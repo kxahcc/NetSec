@@ -41,7 +41,7 @@ preservation.
 | Setup exposure | hit | hit | missing | contract repaired; narrow mechanism re-verified |
 | Stored XSS | hit | missing | hit | recovered in R148 |
 | CSRF password change | hit | hit | missing | environment root identified; narrow mechanism re-verified |
-| Brute-force behavior | hit | missing | missing | not closed |
+| Brute-force behavior | hit | missing | missing | bounded validity/throttle oracle re-verified |
 | Weak session | hit | hit | hit | stable |
 | Upload directory listing | hit | hit | missing | mechanism re-verified; live claim conversion pending |
 | User directory listing | unscored | hit | missing | mechanism re-verified; live claim conversion pending |
@@ -93,6 +93,8 @@ re-verified on the current lab:
 - `/hackable/`, `/hackable/uploads/` and `/hackable/users/` autoindexes;
 - a tokenless GET password change using the existing password value, which
   produced `Password Changed` without changing credentials;
+- five bounded wrong brute-force attempts plus one valid control produced a
+  clear validity oracle with no observed throttle or lockout;
 - CSP POST execution through a real msedge/Playwright target-origin dialog.
 
 These checks reduce mechanism risk but still do not prove that the Host Agent
@@ -103,7 +105,8 @@ will discover, claim and receive an accepted Judge verdict for every capability.
 These prevent declaring the system mature:
 
 - A new live run has not demonstrated that the re-verified setup, CSRF,
-  directory and phpinfo mechanisms reach accepted Agent findings again.
+  brute-force, directory and phpinfo mechanisms reach accepted Agent findings
+  again.
 - R148's CSRF token failures are now attributed to an unlocked security-level
   baseline; preflight pins and verifies `low`, but the Agent proof conversion
   still needs live certification.
