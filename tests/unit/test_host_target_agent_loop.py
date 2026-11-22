@@ -6820,7 +6820,19 @@ def test_action_reflexion_is_tail_only_and_clears_after_a_successful_repair() ->
         "tool_id": "browser_verify",
         "status": "success",
         "turn_index": 11,
-        "request_arguments": failure["request_arguments"],
+        "request_arguments": {
+            "url": "http://target.test/xss_s",
+            "script": {
+                "actions": [
+                    {
+                        "kind": "fill",
+                        "selector": '[name="txtName" i]',
+                        "value": "REPAIRED",
+                    },
+                    {"kind": "click", "selector": "input[type=submit]"},
+                ]
+            },
+        },
         "summary": "browser action completed",
     }
     failure_key = _tool_failure_action_key(
@@ -6872,6 +6884,59 @@ def test_invalid_tool_arguments_create_a_generic_reflexion_fact() -> None:
         "readback",
         "rollback",
     ]
+
+
+def test_reflexion_reminder_is_appended_after_the_tool_result_pair() -> None:
+    arguments = {
+        "url": "http://target.test/xss_s",
+        "script": {
+            "actions": [
+                {"kind": "fill", "selector": "[name='txtname']", "value": "ONE"},
+                {"kind": "click", "selector": "input[type=submit]"},
+            ]
+        },
+    }
+    state = _state(
+        obligations={},
+        pending_tool_calls=[
+            {
+                "call_id": "browser-failed",
+                "tool_id": "browser_verify",
+                "arguments": arguments,
+            }
+        ],
+    )
+    repair_facts = {
+        "failure_stage": "browser_action",
+        "failed_action_kind": "fill",
+        "failed_selector": "[name=txtname]",
+        "suggested_selectors": ['[name="txtName" i]'],
+    }
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda calls, _state: tuple(
+            {
+                "call_id": call["call_id"],
+                "tool_id": "browser_verify",
+                "status": "failed",
+                "request_arguments": call["arguments"],
+                "payload": {"repair_facts": repair_facts},
+                "summary": "Page.fill timeout",
+            }
+            for call in calls
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=8,
+    )
+
+    updated = HostTargetLoopState.model_validate(runner._tool_actions_node(state))
+
+    assert updated.transcript[-2]["role"] == "tool"
+    assert updated.transcript[-2]["tool_call_id"] == "browser-failed"
+    assert updated.transcript[-1]["role"] == "user"
+    assert json.loads(updated.transcript[-1]["content"])["kind"] == (
+        "action_reflexion_required"
+    )
 
 
 def test_form_input_aliases_keep_the_evidence_bound_field_case() -> None:

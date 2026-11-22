@@ -1085,7 +1085,6 @@ class HostTargetLoopRunner:
             history=prior_recent_results,
         )
         _record_tool_repair_facts(update, results)
-        _append_action_reflexion_checkpoint(update, results)
         reconciled_cleanup = reconcile_durable_mutation_cleanup(update)
         if reconciled_cleanup:
             update.memory.append(
@@ -1107,6 +1106,7 @@ class HostTargetLoopRunner:
             for result in results
         )
         update.transcript.extend(_tool_transcript_messages(transcript_results))
+        _append_action_reflexion_checkpoint(update, results)
         _record_artifact_read_efficiency(
             update,
             results,
@@ -3297,9 +3297,23 @@ def _record_tool_repair_facts(
         status = str(result.get("status") or "").strip().lower()
         tool_id = str(result.get("tool_id") or "").strip()
         arguments = result.get("request_arguments") or result.get("arguments") or {}
+        result_target = str(
+            arguments.get("url") or arguments.get("target") or ""
+        ).strip()
         key = _tool_failure_action_key(tool_id, arguments)
         if status in {"success", "completed", "ok"}:
             ledger.pop(key, None)
+            active = state.budget.get("active_action_reflexion")
+            if (
+                isinstance(active, Mapping)
+                and str(active.get("tool_id") or "") == tool_id
+                and (
+                    not str(active.get("target") or "").strip()
+                    or str(active.get("target") or "").strip() == result_target
+                )
+                and str(active.get("signature") or "").strip()
+            ):
+                ledger.pop(str(active["signature"]), None)
             continue
         if status not in {"failed", "error", "timeout", "invalid_arguments", "blocked"}:
             continue
@@ -3332,14 +3346,21 @@ def _append_action_reflexion_checkpoint(
     for result in results:
         tool_id = str(result.get("tool_id") or "")
         status = str(result.get("status") or "").strip().lower()
+        arguments = result.get("request_arguments") or result.get("arguments") or {}
+        result_target = str(
+            arguments.get("url") or arguments.get("target") or ""
+        ).strip()
         if (
             status in {"success", "completed", "ok"}
             and active
             and tool_id == str(active.get("tool_id") or "")
+            and (
+                not str(active.get("target") or "").strip()
+                or result_target == str(active.get("target") or "").strip()
+            )
         ):
             repaired_tool_id = tool_id
             continue
-        arguments = result.get("request_arguments") or result.get("arguments") or {}
         signature = _tool_failure_action_key(tool_id, arguments)
         repair = _tool_repair_facts_from_result(result)
         if not repair:
@@ -3347,6 +3368,9 @@ def _append_action_reflexion_checkpoint(
         latest_failure = {
             "signature": signature,
             "tool_id": tool_id,
+            "target": str(
+                arguments.get("url") or arguments.get("target") or ""
+            ).strip(),
             "repair_facts": repair,
             "summary": tool_result_summary(result, limit=500),
         }
