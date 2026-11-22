@@ -6816,20 +6816,22 @@ def test_action_reflexion_is_tail_only_and_clears_after_a_successful_repair() ->
     ]
     assert state.budget["active_action_reflexion"]["attempt_count"] == 1
 
-    _append_action_reflexion_checkpoint(
-        state,
-        (
-            {
-                "tool_id": "browser_verify",
-                "status": "success",
-                "turn_index": 11,
-                "request_arguments": failure["request_arguments"],
-                "summary": "browser action completed",
-            },
-        ),
+    repaired_result = {
+        "tool_id": "browser_verify",
+        "status": "success",
+        "turn_index": 11,
+        "request_arguments": failure["request_arguments"],
+        "summary": "browser action completed",
+    }
+    failure_key = _tool_failure_action_key(
+        "browser_verify", failure["request_arguments"]
     )
+    assert failure_key in state.budget["tool_repair_facts"]
+    _record_tool_repair_facts(state, (repaired_result,))
+    _append_action_reflexion_checkpoint(state, (repaired_result,))
 
     assert "active_action_reflexion" not in state.budget
+    assert failure_key not in state.budget["tool_repair_facts"]
     assert state.memory[-1]["kind"] == "action_reflexion_resolved"
     assert sum(
         json.loads(row["content"]).get("kind") == "action_reflexion_required"

@@ -3295,11 +3295,14 @@ def _record_tool_repair_facts(
     }
     for result in results:
         status = str(result.get("status") or "").strip().lower()
-        if status not in {"failed", "error", "timeout", "invalid_arguments", "blocked"}:
-            continue
         tool_id = str(result.get("tool_id") or "").strip()
         arguments = result.get("request_arguments") or result.get("arguments") or {}
         key = _tool_failure_action_key(tool_id, arguments)
+        if status in {"success", "completed", "ok"}:
+            ledger.pop(key, None)
+            continue
+        if status not in {"failed", "error", "timeout", "invalid_arguments", "blocked"}:
+            continue
         repair = _tool_repair_facts_from_result(result)
         if not repair:
             # Transient transport failures need a bounded retry for the
@@ -3359,7 +3362,7 @@ def _append_action_reflexion_checkpoint(
                 }
             )
         state.budget.pop("active_action_reflexion", None)
-        return
+        active = {}
     if not latest_failure:
         return
     signature = str(latest_failure["signature"])
@@ -16480,41 +16483,8 @@ def validate_agent_decision_turn(
         same_action_already_succeeded = bool(action_keys) and all(
             key in successful_prior_keys for key in action_keys
         )
-        failed_prior_results = [
-            result
-            for result in state.recent_results
-            if isinstance(result, Mapping)
-            and str(result.get("status") or "").strip().lower()
-            in {"failed", "error", "timeout", "invalid_arguments", "blocked"}
-            and (
-                str(result.get("argument_fingerprint") or "").strip()
-                or host_tool_reuse_key(
-                    str(result.get("tool_id") or ""),
-                    result.get("request_arguments")
-                    or result.get("arguments")
-                    or {},
-                )
-            )
-            in action_keys
-            and (
-                str(result.get("status") or "").strip().lower()
-                in {"invalid_arguments", "blocked"}
-                or isinstance(
-                    _result_payload_mapping(result).get("repair_facts"),
-                    Mapping,
-                )
-                or isinstance(result.get("repair_facts"), Mapping)
-            )
-        ]
-        failed_action_replay = bool(failed_prior_results and not refresh_requested)
+        failed_action_replay = False
         failed_repair_facts: dict[str, Any] = {}
-        if failed_prior_results:
-            failed_payload = _result_payload_mapping(failed_prior_results[-1])
-            raw_repair = failed_payload.get("repair_facts")
-            if not isinstance(raw_repair, Mapping):
-                raw_repair = failed_prior_results[-1].get("repair_facts")
-            if isinstance(raw_repair, Mapping):
-                failed_repair_facts = dict(raw_repair)
         repair_ledger = state.budget.get("tool_repair_facts")
         repair_ledger = repair_ledger if isinstance(repair_ledger, Mapping) else {}
         current_failure_keys = [
