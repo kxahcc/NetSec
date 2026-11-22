@@ -619,3 +619,10 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
   guard `170 passed`；Ruff/diff check 通过。
 - [ ] 仍未进行新的 live run；上述修复只完成离线/合同验证，不能替代 R124/R145 capability
   high-watermark 的真实认证。
+- [x] 提交 `9325fd6be52c` 的 exact package `9325fd6be.zip` SHA256
+  `ba63128b1a68ac26976a926a49a09bba51e2c209d1a4dee51faf21769421ebe2` 已部署 Kali r160；
+  strict verify 通过，同包相关 suite `615 passed`。
+- [x] r160 `/health` clean、worker running、active run/lane/ready/claimed/lease 全 0；
+  fixed `deepseek_official / deepseek-flash`、1M/900K，live provider probe=`ok`，
+  tooling required/recommended missing 均为 0。
+- [ ] 下一次唯一 clean acceptance run 仍需用 R124/R145 高水位门验证真实能力恢复。

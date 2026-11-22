@@ -2241,3 +2241,11 @@ R159 后已执行的环境与门禁收口：
 guard `170 passed`，Ruff 通过，`git diff --check` 通过。仍不能宣称 R159 已修复：下一次唯一 clean run 必须验证
 stored XSS、CSRF、brute-force、uploads-directory、upload cleanup 以及 R124/R145
 历史能力高水位。当前继续保持 **NO-GO for another live run**。
+
+实现提交 `9325fd6be52c34f3ea7d3d25d3a0cdf19987084b` 已推送。exact package
+`netsec-agent-v2-phase-r-v2-9325fd6be.zip` SHA256 为
+`ba63128b1a68ac26976a926a49a09bba51e2c209d1a4dee51faf21769421ebe2`。Kali r160
+strict package verification 通过，同包相关 suite `615 passed`；服务绑定
+`9325fd6be52c`、dirty=false、worker running、active workload 全 0，固定
+`deepseek_official / deepseek-flash`、1M/900K，live provider probe=`ok`，tooling
+required/recommended missing 均为 0。未启动新的 live run。

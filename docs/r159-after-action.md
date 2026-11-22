@@ -164,3 +164,12 @@ counterfactual test separately passes, guard is `170 passed`, Ruff is clean, and
 `git diff --check` is clean. No new live run was started. The R124/R145
 capability high-watermark remains the release floor; a future run must still
 prove the four missing conversions and upload cleanup on the live target.
+
+The closure commit is `9325fd6be52c34f3ea7d3d25d3a0cdf19987084b`. Exact package
+`netsec-agent-v2-phase-r-v2-9325fd6be.zip` has SHA256
+`ba63128b1a68ac26976a926a49a09bba51e2c209d1a4dee51faf21769421ebe2`. Kali r160
+passed strict package verification and the same-package affected suite
+`615 passed`. The service reports commit `9325fd6be52c`, dirty=false, worker
+running, active run/lane/ready/claimed/lease all zero, fixed
+`deepseek_official / deepseek-flash`, 1M/900K profile and live provider
+probe=`ok`; tooling required/recommended missing counts are both zero.
