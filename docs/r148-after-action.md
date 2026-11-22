@@ -101,6 +101,16 @@ The repaired runtime was then packaged and deployed as commit
 Kali release `/home/kali/netsec-releases/r155/package` passed strict-clean and the same-package
 affected suite (`549 passed`). The live service reports dirty=false, worker running and no active workload.
 
+The subsequent regression fix is commit
+`183abc0398496dead48c62e6dca2f2e44aeaeb14`. Its exact package
+`netsec-agent-v2-phase-r-v2-183abc039.zip` has SHA256
+`0b01adb1a2d90d25b51708b4bbfcd486241f1a74cc0dd892a277a8d827306343`.
+Kali r156 passed strict-clean verification and the same-package
+Host/context/worker suite (`605 passed`). The running service reports commit
+`183abc039849`, dirty=false, worker running, zero active workload, the fixed
+`deepseek_official / deepseek-flash` model, 1M/900K context profile and a
+successful live provider probe. No live run was started.
+
 Artifacts: `docs/r148-acceptance-scorecard.*`, `docs/r148-dvwa-oracle.json`,
 `docs/r148-contract-replay.json`, `docs/r148-host-contract-trace.json.gz` and
 `docs/r148-behavior-trace.json.gz`.

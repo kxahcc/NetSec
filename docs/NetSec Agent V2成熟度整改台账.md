@@ -2106,3 +2106,11 @@ coverage starvation age 从 0 增至 14，但 findings 从 16 降至 13。
 tools-frozen、two mutation debt、重复读取/动作和 settlement window 等能力与效率问题，
 因此当前状态为 **NO-GO for another live run**。完整分析见
 `docs/r148-regression-analysis.md`。
+
+该修复已提交为 `183abc0398496dead48c62e6dca2f2e44aeaeb14` 并推送 GitHub。exact package
+`netsec-agent-v2-phase-r-v2-183abc039.zip` 的 SHA256 为
+`0b01adb1a2d90d25b51708b4bbfcd486241f1a74cc0dd892a277a8d827306343`；Kali r156
+strict-clean 校验通过，同包 Host/context/worker 回归 `605 passed`。服务 `/health` 已绑定
+`183abc039849`、dirty=false、worker running、active workload 全 0；固定模型
+`deepseek_official / deepseek-flash`、1M context / 900K target，live probe=`ok`。
+新 data root 的 engagement 数仍为 0，未启动新的 live run。

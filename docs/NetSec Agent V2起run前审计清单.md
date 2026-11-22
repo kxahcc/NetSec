@@ -540,3 +540,10 @@ aggregation、Ruff/compileall、exact package、Kali 同包回归和 DVWA prefli
 
 当前仍为 **NO-GO for another live run**。回退原因已写入口径化分析：
 `docs/r148-regression-analysis.md`。
+
+- [x] exact package `183abc039` 已推送 GitHub 并部署 Kali r156；archive SHA256
+  `0b01adb1a2d90d25b51708b4bbfcd486241f1a74cc0dd892a277a8d827306343`，strict-clean 通过，
+  同包 Host/context/worker 回归 `605 passed`。
+- [x] r156 `/health`：commit/dirty/package 身份一致，worker running，active run/lane/ready/lease 全 0；
+  `host_pentest` 为固定 `deepseek_official / deepseek-flash`、1M / 900K，live provider probe=`ok`。
+- [x] 新 data root 当前 engagement 数为 0；未启动新 live run。
