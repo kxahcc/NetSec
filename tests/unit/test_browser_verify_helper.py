@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-i
 
 from netsec_web_intel_agent.browser_verify import (  # noqa: E402
     _assertion_has_payload_marker,
+    _browser_action_failure_details,
     _browser_execution_observed,
     _client_side_execution_observed,
     _cookie_security_readings,
@@ -85,6 +86,28 @@ def test_concise_expect_and_direct_action_forms_are_normalized() -> None:
             {"kind": "expect", "script": "document.title === 'MARKER'"}
         ]
     }
+
+
+def test_browser_action_failure_points_to_the_actual_form_field_case() -> None:
+    details = _browser_action_failure_details(
+        {"kind": "fill", "selector": "[name='txtname']", "_action_index": 0},
+        TimeoutError("Page.fill: Timeout 30000ms exceeded"),
+        [
+            {
+                "action": "/vulnerabilities/xss_s/",
+                "method": "POST",
+                "fields": [
+                    {"name": "txtName", "type": "text"},
+                    {"name": "mtxMessage", "type": "textarea"},
+                ],
+            }
+        ],
+    )
+
+    assert details["failure_stage"] == "browser_action"
+    assert details["requested_field_name"] == "txtname"
+    assert details["suggested_selectors"] == ['[name="txtName" i]']
+    assert details["available_fields"][0]["name"] == "txtName"
     assert _normalize_browser_script(
         {"kind": "expect", "script": "document.title === 'MARKER'"}
     ) == {

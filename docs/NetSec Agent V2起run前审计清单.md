@@ -446,6 +446,9 @@ CSP POST late-run route；brute bounded repetition；17 debt 的通用收敛；c
   `Page.fill` timeout 被错误归为网络 outage；run 后 Windows/Kali 访问 target 均为 HTTP 200。
 - [x] false unreachable 分类、case-only input alias、sibling browser `expect`、directory finding
   resource retarget 四个确定性根因已实现修复并有 fail-first 回归。
+- [x] action failure 现在返回结构化 repair facts；Host 在 volatile tail 注入去重后的
+  `action_reflexion_required`，重复失败 shape 会先被阻断，成功修复后清除；
+  system/scope stable hashes 和 transcript watermark 不改。
 - [x] R146 scorecard、oracle、strict replay 与 host/behavior trace 已归档为失败基线。
 - [x] 全量 unit `4503 passed, 4 skipped`；guard `170 passed`；R146 golden replay 与 oracle gates 通过。
 - [x] exact package `958815f95` 重建并通过 strict-clean；Kali 同包 affected suite `694 passed`。

@@ -1946,6 +1946,21 @@ target-unreachable settlement，后续 CSRF/brute/CSP/stored-XSS proof tail 被�
 - R146 12 findings / 26 debt / 6 duplicate action / false-unreachable terminal 已冻结为 golden
   failure trace。
 
+R146 后第二轮进一步把“平台猜失败原因”改为“Agent 结构化反思”：
+
+- `browser_verify` 失败返回 `failure_stage`、失败动作/selector、页面实际可用 fields 与建议 selector；
+- Host 持久化 bounded `tool_repair_facts`，不再依赖 recent-results 窗口；
+- 在 volatile append-only tail 注入一次 `action_reflexion_required`，固定 system/scope cache prefix
+  和 watermark 不变；
+- 相同浏览器失败动作结构即使只改 marker 也不能重复执行，必须改变 selector/action 或显式
+  `intentional_refresh`；
+- 成功修复后清除 active reflexion；同时把 active reflexion 作为模型可见动态 budget fact，
+  在 transcript compaction 后仍保留。
+
+Reflexion 层最终验证：全量 unit `4508 passed, 4 skipped`、guard `170 passed`、Host/browser/
+context/domain/replay 聚合 `623 passed`。测试同时断言 reminder 插入前后 system/scope hash 不变，
+只允许 volatile tail 变化。
+
 完整结果与 artifacts 见 `docs/r146-after-action.md`、`docs/r146-acceptance-scorecard.*`、
 `docs/r146-dvwa-oracle.json`、`docs/r146-contract-replay.json` 和 R146 两份 trace。
 

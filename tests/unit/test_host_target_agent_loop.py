@@ -66,6 +66,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     reconcile_durable_mutation_cleanup,
     _durable_mutation_endpoints,
     _record_typed_evidence_facts,
+    _record_tool_repair_facts,
+    _append_action_reflexion_checkpoint,
     _sensitive_surface_exposure,
     _derived_probe_surfaces_from_evidence,
     _request_auth_provenance,
@@ -93,6 +95,8 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _normalize_report_fields,
     _normalize_hypothesis_update,
     _tool_transcript_messages,
+    _tool_transcript_message,
+    _tool_failure_action_key,
     _resolve_obligation_reference,
     _ensure_claim_obligation,
     _bind_claim_to_evidence_opportunity,
@@ -6606,10 +6610,8 @@ def test_browser_selector_timeout_is_not_target_unreachable() -> None:
         "tool_id": "browser_verify",
         "status": "failed",
         "request_arguments": {"url": target},
-        "summary": (
-            "browser_verify failed (failed): TimeoutError: Page.fill: "
-            "Timeout 30000ms exceeded. Call log: waiting for locator([name='txtname'])"
-        ),
+        "summary": "browser_verify failed: timeout",
+        "payload": {"failure_stage": "browser_action"},
         "call_id": "browser-selector-1",
     }
 
@@ -6639,7 +6641,8 @@ def test_browser_navigation_network_error_still_counts_as_unreachable() -> None:
         "tool_id": "browser_verify",
         "status": "failed",
         "request_arguments": {"url": target},
-        "summary": "Page.goto: net::ERR_CONNECTION_REFUSED",
+        "summary": "browser_verify failed: timeout",
+        "payload": {"failure_stage": "browser_navigation"},
         "call_id": "browser-network-1",
     }
 
@@ -6649,6 +6652,224 @@ def test_browser_navigation_network_error_still_counts_as_unreachable() -> None:
         ({**network_failure, "call_id": "browser-network-2"},),
     ) is True
     assert state.budget["target_unreachable"]["consecutive_failed_batches"] == 2
+
+
+def test_browser_failure_repair_facts_reach_the_model_and_block_repeat_shape() -> None:
+    repair_facts = {
+        "schema_version": "netsec.browser_action_repair/1",
+        "failure_stage": "browser_action",
+        "failed_action_kind": "fill",
+        "failed_selector": "[name='txtname']",
+        "requested_field_name": "txtname",
+        "available_fields": [
+            {
+                "name": "txtName",
+                "type": "text",
+                "selector": '[name="txtName" i]',
+            }
+        ],
+        "suggested_selectors": ['[name="txtName" i]'],
+        "instruction": "Use an exact available field selector.",
+    }
+    prior_arguments = {
+        "url": "http://target.test/xss_s",
+        "script": {
+            "actions": [
+                {"kind": "fill", "selector": "[name='txtname']", "value": "FIRST"},
+                {"kind": "click", "selector": "input[type=submit]"},
+            ]
+        },
+    }
+    state = _state(obligations={})
+    _record_tool_repair_facts(
+        state,
+        (
+            {
+                "tool_id": "browser_verify",
+                "status": "failed",
+                "request_arguments": prior_arguments,
+                "payload": {"repair_facts": repair_facts},
+                "summary": "Page.fill timeout",
+                "turn_index": 5,
+            },
+        ),
+    )
+
+    tool_message = _tool_transcript_message(
+        {
+            "tool_id": "browser_verify",
+            "status": "failed",
+            "request_arguments": prior_arguments,
+            "payload": {"repair_facts": repair_facts},
+            "summary": "Page.fill timeout",
+        }
+    )
+    assert json.loads(tool_message["content"])["repair_facts"] == repair_facts
+
+    repeat_turn = {
+        "decision": "execute_tools",
+        "tool_calls": [
+            {
+                "call_id": "repeat-failed-browser",
+                "tool_id": "browser_verify",
+                "arguments": {
+                    "url": "http://target.test/xss_s",
+                    "script": {
+                        "actions": [
+                            {
+                                "kind": "fill",
+                                "selector": "[name='txtname']",
+                                "value": "CHANGED-MARKER",
+                            },
+                            {
+                                "kind": "click",
+                                "selector": "input[type=submit]",
+                            },
+                        ]
+                    },
+                },
+            }
+        ],
+    }
+    blocked, condition = validate_agent_decision_turn(state, repeat_turn)
+
+    assert condition == ""
+    assert blocked.pending_tool_calls == []
+    breaker = next(
+        json.loads(row["content"])
+        for row in reversed(blocked.transcript)
+        if row.get("role") == "user"
+        and json.loads(row["content"]).get("kind") == "model_action_loop_breaker"
+    )
+    assert breaker["repair_facts"]["suggested_selectors"] == [
+        '[name="txtName" i]'
+    ]
+
+
+def test_browser_failure_shape_is_stable_across_payload_marker_changes() -> None:
+    first = {
+        "url": "http://target.test/xss_s",
+        "script": {
+            "actions": [
+                {"kind": "fill", "selector": "[name='txtname']", "value": "ONE"},
+                {"kind": "click", "selector": "input[type=submit]"},
+            ]
+        },
+    }
+    second = {
+        **first,
+        "script": {
+            "actions": [
+                {"kind": "fill", "selector": "[name='txtname']", "value": "TWO"},
+                {"kind": "click", "selector": "input[type=submit]"},
+            ]
+        },
+    }
+
+    assert _tool_failure_action_key("browser_verify", first) == (
+        _tool_failure_action_key("browser_verify", second)
+    )
+
+
+def test_action_reflexion_is_tail_only_and_clears_after_a_successful_repair() -> None:
+    state = _state(obligations={}, turn_index=10)
+    assembler = HostTargetPromptAssembler()
+    before = assembler(state)
+    repair_facts = {
+        "failure_stage": "browser_action",
+        "failed_action_kind": "fill",
+        "failed_selector": "[name='txtname']",
+        "suggested_selectors": ['[name="txtName" i]'],
+    }
+    failure = {
+        "tool_id": "browser_verify",
+        "status": "failed",
+        "turn_index": 10,
+        "request_arguments": {
+            "url": "http://target.test/xss_s",
+            "script": {
+                "actions": [
+                    {"kind": "fill", "selector": "[name='txtname']", "value": "ONE"},
+                    {"kind": "click", "selector": "input[type=submit]"},
+                ]
+            },
+        },
+        "payload": {"repair_facts": repair_facts},
+        "summary": "Page.fill timeout",
+    }
+
+    _record_tool_repair_facts(state, (failure,))
+    _append_action_reflexion_checkpoint(state, (failure,))
+    after = assembler(state)
+
+    assert before.messages[:2] == after.messages[:2]
+    assert before.segment_metrics["system_sha"] == after.segment_metrics["system_sha"]
+    assert before.segment_metrics["scope_sha"] == after.segment_metrics["scope_sha"]
+    after_context = json.loads(after.context_message["content"])
+    assert after_context["budget"]["active_action_reflexion"][
+        "repair_facts"
+    ]["suggested_selectors"] == ['[name="txtName" i]']
+    reflexion = json.loads(state.transcript[-1]["content"])
+    assert reflexion["kind"] == "action_reflexion_required"
+    assert reflexion["repair_facts"]["suggested_selectors"] == [
+        '[name="txtName" i]'
+    ]
+    assert state.budget["active_action_reflexion"]["attempt_count"] == 1
+
+    _append_action_reflexion_checkpoint(
+        state,
+        (
+            {
+                "tool_id": "browser_verify",
+                "status": "success",
+                "turn_index": 11,
+                "request_arguments": failure["request_arguments"],
+                "summary": "browser action completed",
+            },
+        ),
+    )
+
+    assert "active_action_reflexion" not in state.budget
+    assert state.memory[-1]["kind"] == "action_reflexion_resolved"
+    assert sum(
+        json.loads(row["content"]).get("kind") == "action_reflexion_required"
+        for row in state.transcript
+        if row.get("role") == "user"
+    ) == 1
+
+
+def test_invalid_tool_arguments_create_a_generic_reflexion_fact() -> None:
+    state = _state(obligations={}, turn_index=12)
+    failure = {
+        "tool_id": "http_state_change_workflow",
+        "status": "invalid_arguments",
+        "turn_index": 12,
+        "request_arguments": {"baseline": "not-an-object"},
+        "payload": {
+            "error": "tool_arguments_invalid",
+            "missing": ["change", "rollback", "readback"],
+            "available_request_fields": ["baseline", "change", "readback", "rollback"],
+        },
+        "summary": "tool_arguments_invalid: missing=change,rollback,readback",
+    }
+
+    _record_tool_repair_facts(state, (failure,))
+    _append_action_reflexion_checkpoint(state, (failure,))
+
+    reflexion = json.loads(state.transcript[-1]["content"])
+    assert reflexion["kind"] == "action_reflexion_required"
+    assert reflexion["repair_facts"]["failure_stage"] == "tool_arguments"
+    assert reflexion["repair_facts"]["missing"] == [
+        "change",
+        "rollback",
+        "readback",
+    ]
+    assert reflexion["repair_facts"]["available_request_fields"] == [
+        "baseline",
+        "change",
+        "readback",
+        "rollback",
+    ]
 
 
 def test_form_input_aliases_keep_the_evidence_bound_field_case() -> None:

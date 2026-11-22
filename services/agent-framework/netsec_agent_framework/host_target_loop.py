@@ -187,6 +187,7 @@ MODEL_VISIBLE_BUDGET_KEYS = (
     "resource_reads_used",
     "resource_reads_remaining",
     "target_unreachable_streak",
+    "active_action_reflexion",
     "claim_repair_active",
     "claim_repair_tool_turns_remaining",
     "claim_repair_tool_calls_remaining",
@@ -1083,6 +1084,8 @@ class HostTargetLoopRunner:
             results,
             history=prior_recent_results,
         )
+        _record_tool_repair_facts(update, results)
+        _append_action_reflexion_checkpoint(update, results)
         reconciled_cleanup = reconcile_durable_mutation_cleanup(update)
         if reconciled_cleanup:
             update.memory.append(
@@ -3147,6 +3150,258 @@ def host_tool_reuse_key(tool_id: str, arguments: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _tool_failure_action_key(tool_id: str, arguments: Any) -> str:
+    """Identify a failed browser action shape without ignoring the wrong selector."""
+
+    if str(tool_id or "") != "browser_verify" or not isinstance(arguments, Mapping):
+        return host_tool_reuse_key(tool_id, arguments)
+    script = arguments.get("script")
+    if isinstance(script, str):
+        try:
+            script = json.loads(script)
+        except (TypeError, ValueError):
+            script = {}
+    actions = script.get("actions") if isinstance(script, Mapping) else script
+    action_shape: list[tuple[str, str]] = []
+    if isinstance(actions, list):
+        for action in actions:
+            if not isinstance(action, Mapping):
+                continue
+            kind = str(action.get("kind") or action.get("action") or "").strip().lower()
+            if kind not in {"fill", "click", "wait"}:
+                continue
+            action_shape.append((kind, str(action.get("selector") or "").strip()))
+    if not action_shape:
+        return host_tool_reuse_key(tool_id, arguments)
+    payload = json.dumps(
+        {
+            "tool_id": "browser_verify",
+            "url": str(arguments.get("url") or arguments.get("target") or "").strip(),
+            "actions": action_shape,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _compact_tool_repair_facts(repair: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(repair, Mapping):
+        return {}
+    compact: dict[str, Any] = {}
+    for key in (
+        "schema_version",
+        "failure_stage",
+        "failed_action_kind",
+        "failed_selector",
+        "requested_field_name",
+        "error_type",
+    ):
+        if str(repair.get(key) or "").strip():
+            compact[key] = _bounded_text(repair.get(key), limit=240)
+    if repair.get("failed_action_index") is not None:
+        compact["failed_action_index"] = _non_negative_int(
+            repair.get("failed_action_index")
+        )
+    if repair.get("error"):
+        compact["error"] = _bounded_text(repair.get("error"), limit=600)
+    available = repair.get("available_fields")
+    if isinstance(available, (list, tuple)):
+        compact["available_fields"] = [
+            {
+                "name": _bounded_text(row.get("name"), limit=120),
+                "type": _bounded_text(row.get("type"), limit=80),
+                "selector": _bounded_text(row.get("selector"), limit=220),
+            }
+            for row in list(available)[:8]
+            if isinstance(row, Mapping) and str(row.get("name") or "").strip()
+        ]
+    suggestions = _string_values(repair.get("suggested_selectors"))
+    if suggestions:
+        compact["suggested_selectors"] = suggestions[:6]
+    if repair.get("instruction"):
+        compact["instruction"] = _bounded_text(repair.get("instruction"), limit=500)
+    for key, value in repair.items():
+        lowered_key = str(key).lower()
+        if key in compact or not any(
+            token in lowered_key
+            for token in ("available", "expected", "required", "missing", "unknown")
+        ):
+            continue
+        if isinstance(value, (list, tuple)):
+            compact[str(key)] = [
+                _bounded_text(item, limit=240) for item in list(value)[:12]
+            ]
+        elif isinstance(value, Mapping):
+            compact[str(key)] = [
+                _bounded_text(item, limit=80) for item in list(value)[:16]
+            ]
+        else:
+            compact[str(key)] = _bounded_text(value, limit=300)
+    return compact
+
+
+def _tool_repair_facts_from_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    payload = _result_payload_mapping(result)
+    repair = payload.get("repair_facts")
+    if not isinstance(repair, Mapping):
+        repair = result.get("repair_facts")
+    if isinstance(repair, Mapping):
+        return _compact_tool_repair_facts(repair)
+    status = str(result.get("status") or "").strip().lower()
+    if status not in {"invalid_arguments", "blocked"}:
+        return {}
+    available: dict[str, Any] = {}
+    for key, value in payload.items():
+        if any(
+            token in str(key).lower()
+            for token in ("available", "expected", "required", "missing", "unknown")
+        ):
+            if isinstance(value, (str, int, float, bool, list, tuple)):
+                available[str(key)] = value
+            elif isinstance(value, Mapping):
+                available[str(key)] = list(value)[:16]
+    return _compact_tool_repair_facts(
+        {
+            "schema_version": "netsec.tool_repair_facts/1",
+            "failure_stage": (
+                "tool_policy" if status == "blocked" else "tool_arguments"
+            ),
+            "failed_action_kind": str(result.get("tool_id") or ""),
+            "error_type": status,
+            "error": tool_result_summary(result, limit=800),
+            "instruction": (
+                "Use tool_detail or the structured available/required fields, then "
+                "change the failing tool arguments before retrying."
+            ),
+            **available,
+        }
+    )
+
+
+def _record_tool_repair_facts(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+) -> None:
+    """Persist failed action shapes and structured repair facts across result eviction."""
+
+    previous = state.budget.get("tool_repair_facts")
+    ledger = {
+        str(key): dict(value)
+        for key, value in (previous.items() if isinstance(previous, Mapping) else ())
+        if isinstance(value, Mapping)
+    }
+    for result in results:
+        status = str(result.get("status") or "").strip().lower()
+        if status not in {"failed", "error", "timeout", "invalid_arguments", "blocked"}:
+            continue
+        tool_id = str(result.get("tool_id") or "").strip()
+        arguments = result.get("request_arguments") or result.get("arguments") or {}
+        key = _tool_failure_action_key(tool_id, arguments)
+        repair = _tool_repair_facts_from_result(result)
+        if not repair:
+            # Transient transport failures need a bounded retry for the
+            # reachability classifier. Structural repair reminders only apply
+            # to actionable contract failures or explicit repair receipts.
+            continue
+        ledger[key] = {
+            "tool_id": tool_id,
+            "status": status,
+            "summary": tool_result_summary(result, limit=500),
+            "repair_facts": repair,
+            "turn_index": _non_negative_int(result.get("turn_index")),
+        }
+    state.budget["tool_repair_facts"] = dict(list(ledger.items())[-128:])
+
+
+def _append_action_reflexion_checkpoint(
+    state: HostTargetLoopState,
+    results: Iterable[Mapping[str, Any]],
+) -> None:
+    """Append one cache-safe repair reminder after a structural tool failure."""
+
+    active = state.budget.get("active_action_reflexion")
+    active = dict(active) if isinstance(active, Mapping) else {}
+    latest_failure: dict[str, Any] = {}
+    repaired_tool_id = ""
+    for result in results:
+        tool_id = str(result.get("tool_id") or "")
+        status = str(result.get("status") or "").strip().lower()
+        if (
+            status in {"success", "completed", "ok"}
+            and active
+            and tool_id == str(active.get("tool_id") or "")
+        ):
+            repaired_tool_id = tool_id
+            continue
+        arguments = result.get("request_arguments") or result.get("arguments") or {}
+        signature = _tool_failure_action_key(tool_id, arguments)
+        repair = _tool_repair_facts_from_result(result)
+        if not repair:
+            continue
+        latest_failure = {
+            "signature": signature,
+            "tool_id": tool_id,
+            "repair_facts": repair,
+            "summary": tool_result_summary(result, limit=500),
+        }
+    if repaired_tool_id:
+        if active:
+            state.memory.append(
+                {
+                    "kind": "action_reflexion_resolved",
+                    "signature": str(active.get("signature") or ""),
+                    "tool_id": repaired_tool_id,
+                    "attempt_count": _non_negative_int(active.get("attempt_count")),
+                    "turn_index": state.turn_index,
+                }
+            )
+        state.budget.pop("active_action_reflexion", None)
+        return
+    if not latest_failure:
+        return
+    signature = str(latest_failure["signature"])
+    attempts = (
+        _non_negative_int(active.get("attempt_count")) + 1
+        if str(active.get("signature") or "") == signature
+        else 1
+    )
+    active = {
+        **latest_failure,
+        "attempt_count": attempts,
+        "turn_index": state.turn_index,
+        "status": "active",
+    }
+    state.budget["active_action_reflexion"] = active
+    if attempts > 2:
+        return
+    state.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "action_reflexion_required",
+                    "attempt_count": attempts,
+                    "failure_signature": signature,
+                    "repair_facts": latest_failure["repair_facts"],
+                    "instruction": (
+                        "Before the next target action, use the structured repair facts. "
+                        "Do not repeat the same failed tool argument/action shape with only "
+                        "a changed payload marker. Change the failing fields or selector; "
+                        "optionally call tool_detail. Use intentional_refresh=true only "
+                        "after a relevant state change."
+                    ),
+                    "cache_policy": "append_only_volatile_tail",
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
+
+
 def _successful_result_may_change_target_state(result: Mapping[str, Any]) -> bool:
     """Whether a successful prior action makes a later reread meaningful.
 
@@ -3509,6 +3764,12 @@ def _result_transport_failure(result: Mapping[str, Any]) -> bool:
         for key in ("error", "summary", "stdout", "stderr")
     ).lower()
     if str(result.get("tool_id") or "") == "browser_verify":
+        payload = _result_payload_mapping(result)
+        failure_stage = str(payload.get("failure_stage") or "").strip().lower()
+        if failure_stage == "browser_action":
+            return False
+        if failure_stage == "browser_navigation":
+            return True
         # A selector/action failure proves the browser reached a page but the
         # proposed DOM contract was wrong. It is repairable proof-lane work,
         # not evidence that the target host is unavailable.
@@ -8847,6 +9108,11 @@ def _tool_transcript_message(
         result.get("typed_evidence_facts") or (),
         limit=3,
     )
+    result_payload = _result_payload_mapping(result)
+    repair_facts = result_payload.get("repair_facts")
+    if not isinstance(repair_facts, Mapping):
+        repair_facts = result.get("repair_facts")
+    repair_facts = dict(repair_facts) if isinstance(repair_facts, Mapping) else {}
     if typed_fact_preview:
         summary_limit = min(summary_limit, 320)
     content = json.dumps(
@@ -8873,6 +9139,7 @@ def _tool_transcript_message(
                 if model_output.endswith(" ...[truncated]")
                 else {}
             ),
+            **({"repair_facts": repair_facts} if repair_facts else {}),
             "evidence_refs": _string_values(result.get("evidence_refs"))[:8],
             "artifact_refs": dict(
                 list((result.get("artifact_refs") or {}).items())[:4]
@@ -16213,6 +16480,64 @@ def validate_agent_decision_turn(
         same_action_already_succeeded = bool(action_keys) and all(
             key in successful_prior_keys for key in action_keys
         )
+        failed_prior_results = [
+            result
+            for result in state.recent_results
+            if isinstance(result, Mapping)
+            and str(result.get("status") or "").strip().lower()
+            in {"failed", "error", "timeout", "invalid_arguments", "blocked"}
+            and (
+                str(result.get("argument_fingerprint") or "").strip()
+                or host_tool_reuse_key(
+                    str(result.get("tool_id") or ""),
+                    result.get("request_arguments")
+                    or result.get("arguments")
+                    or {},
+                )
+            )
+            in action_keys
+            and (
+                str(result.get("status") or "").strip().lower()
+                in {"invalid_arguments", "blocked"}
+                or isinstance(
+                    _result_payload_mapping(result).get("repair_facts"),
+                    Mapping,
+                )
+                or isinstance(result.get("repair_facts"), Mapping)
+            )
+        ]
+        failed_action_replay = bool(failed_prior_results and not refresh_requested)
+        failed_repair_facts: dict[str, Any] = {}
+        if failed_prior_results:
+            failed_payload = _result_payload_mapping(failed_prior_results[-1])
+            raw_repair = failed_payload.get("repair_facts")
+            if not isinstance(raw_repair, Mapping):
+                raw_repair = failed_prior_results[-1].get("repair_facts")
+            if isinstance(raw_repair, Mapping):
+                failed_repair_facts = dict(raw_repair)
+        repair_ledger = state.budget.get("tool_repair_facts")
+        repair_ledger = repair_ledger if isinstance(repair_ledger, Mapping) else {}
+        current_failure_keys = [
+            _tool_failure_action_key(
+                str(call.get("tool_id") or call.get("name") or ""),
+                call.get("arguments")
+                or call.get("parameters")
+                or call.get("input")
+                or {},
+            )
+            for call in raw_calls
+            if isinstance(call, Mapping)
+        ]
+        matching_repair_entries = [
+            repair_ledger[key]
+            for key in current_failure_keys
+            if isinstance(repair_ledger.get(key), Mapping)
+        ]
+        if matching_repair_entries and not refresh_requested:
+            failed_action_replay = True
+            prior_repair = matching_repair_entries[-1].get("repair_facts")
+            if isinstance(prior_repair, Mapping):
+                failed_repair_facts = dict(prior_repair)
         matching_prior_results = [
             result
             for result in state.recent_results
@@ -16260,7 +16585,7 @@ def validate_agent_decision_turn(
         )
         stall_limit = (
             1
-            if stale_successful_replay
+            if stale_successful_replay or failed_action_replay
             else 2
             if (
                 ready_obligations
@@ -16271,7 +16596,9 @@ def validate_agent_decision_turn(
         )
         if consecutive >= stall_limit:
             marker = (
-                "previously_successful_action_requires_refresh"
+                "previously_failed_action_requires_change"
+                if failed_action_replay
+                else "previously_successful_action_requires_refresh"
                 if stale_successful_replay
                 else (
                     "ready_obligation_action_stalled"
@@ -16346,14 +16673,20 @@ def validate_agent_decision_turn(
                         {
                             "kind": "model_action_loop_breaker",
                             "instruction": (
-                                "The identical action batch already ran without any "
+                                "The identical action batch already failed or ran without "
                                 "typed-ledger progress and was not executed again. "
-                                "Choose a materially different tool, arguments, claim, "
-                                "or evidence-backed disposition. Set "
+                                "Use the attached repair_facts when present; change the "
+                                "selector/action, observe the current form, choose a "
+                                "different tool, or record an evidence-backed disposition. Set "
                                 "arguments.intentional_refresh=true only for a genuine "
                                 "fresh observation after a relevant state change."
                             ),
                             "repeat_count": consecutive,
+                            **(
+                                {"repair_facts": failed_repair_facts}
+                                if failed_repair_facts
+                                else {}
+                            ),
                             "ready_obligation_ids": ready_obligations[:8],
                         },
                         ensure_ascii=False,

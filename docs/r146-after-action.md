@@ -70,6 +70,33 @@ is present; form-to-resource retargeting still works.
   that the corresponding evidence engines are absent.
 - Context remains above the mature target: prompt median 91,342, cache 88.37%, 102 turns and 117 calls.
 
+## Reflexion and cache-safe reminder closure
+
+The first repair round separated browser-action failures from transport failures, but that was still too much
+platform-side guessing. The runtime now treats a failed browser action as an explicit reflection event:
+
+- `browser_verify` reports structured `failure_stage`, failed action/selector, available form fields and
+  suggested exact selectors instead of placing a diagnostic JSON blob only in prose.
+- Host persists failed action shapes in a bounded repair ledger, so the error survives the recent-result
+  window.
+- A compact `action_reflexion_required` reminder is appended once per failed action shape. It is placed in
+  the volatile append-only tail, never in the system/scope/stable prefix, and is capped by signature and
+  attempt count.
+- The reminder survives transcript compression through the model-visible active reflexion state, while the
+  stable system/scope hashes remain unchanged.
+- Repeating the same failed browser action shape with only a changed marker is blocked before execution,
+  even if the bytes differ. The model must change the selector/action or explicitly use
+  `intentional_refresh` after a state change.
+- A successful browser repair clears the active reflexion and records a bounded resolution receipt.
+
+This addresses the actual autonomy gap: the agent now receives an actionable diagnosis and is forced to
+change strategy, rather than relying on the operator to infer intent from a generic timeout string.
+
+Verification for this reflexion layer: full unit `4508 passed, 4 skipped`; guard `170 passed`; affected
+Host/browser/context/domain/replay aggregation `623 passed`. The regression explicitly checks that the
+system and scope hashes remain byte-stable before and after the reminder is inserted, while only the
+volatile tail changes.
+
 ## Regression gates added
 
 - Browser selector/action timeouts never increment target-unreachable state.

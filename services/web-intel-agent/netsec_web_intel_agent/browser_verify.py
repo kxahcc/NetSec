@@ -301,6 +301,70 @@ def _normalize_browser_script(script: object) -> dict:
     return script
 
 
+def _selector_field_name(selector: object) -> str:
+    match = re.search(
+        r"\[\s*name\s*=\s*(['\"])(.*?)\1(?:\s+[is])?\s*\]",
+        str(selector or ""),
+        re.IGNORECASE,
+    )
+    return match.group(2) if match else ""
+
+
+def _field_selector(name: str) -> str:
+    escaped = str(name or "").replace("\\", "\\\\").replace('"', '\\"')
+    return f'[name="{escaped}" i]'
+
+
+def _browser_action_failure_details(
+    action: dict,
+    exc: Exception,
+    forms: list[dict],
+) -> dict:
+    selector = str(action.get("selector") or "")
+    requested_name = _selector_field_name(selector)
+    available_fields = [
+        {
+            "name": str(field.get("name") or ""),
+            "type": str(field.get("type") or ""),
+            "selector": _field_selector(str(field.get("name") or "")),
+        }
+        for form in forms
+        if isinstance(form, dict)
+        for field in form.get("fields") or ()
+        if isinstance(field, dict) and str(field.get("name") or "").strip()
+    ][:40]
+    matching_fields = [
+        field
+        for field in available_fields
+        if requested_name
+        and field["name"].casefold() == requested_name.casefold()
+    ]
+    suggested_selectors = list(
+        dict.fromkeys(
+            field["selector"]
+            for field in (matching_fields or available_fields)
+            if field.get("selector")
+        )
+    )[:12]
+    return {
+        "schema_version": "netsec.browser_action_repair/1",
+        "failure_stage": "browser_action",
+        "failed_action_index": int(action.get("_action_index") or 0),
+        "failed_action_kind": str(action.get("kind") or ""),
+        "failed_selector": selector,
+        "requested_field_name": requested_name,
+        "error_type": type(exc).__name__,
+        "error": str(exc)[:1200],
+        "available_fields": available_fields,
+        "suggested_selectors": suggested_selectors,
+        "instruction": (
+            "The page was reached, but the browser action selector did not match. "
+            "Use an available field selector or observe the form before retrying; "
+            "do not classify this as target unreachable."
+        ),
+    }
+
+
 def _write_cookie_jar(path: str, cookies: list[dict]) -> str:
     jar_path = Path(path).expanduser()
     jar_path.parent.mkdir(parents=True, exist_ok=True)
@@ -440,6 +504,41 @@ def _run(
             page_errors: list[dict] = []
             active_trigger = "page_load"
 
+            def _snapshot_forms() -> list[dict]:
+                try:
+                    values = page.evaluate(
+                        """() => Array.from(document.forms).slice(0, 32).map(form => ({
+                          action: form.getAttribute('action') || '',
+                          method: (form.getAttribute('method') || 'get').toUpperCase(),
+                          enctype: (form.getAttribute('enctype') || '').toLowerCase(),
+                          fields: Array.from(form.elements || []).slice(0, 80).map(field => ({
+                            name: field.getAttribute('name') || '',
+                            type: (field.getAttribute('type') || field.tagName || 'text').toLowerCase(),
+                            required: Boolean(field.required),
+                            value: String(field.value || '').slice(0, 240)
+                          })).filter(field => field.name)
+                        }))"""
+                    )
+                except Exception:
+                    return []
+                return values if isinstance(values, list) else []
+
+            def _record_action_failure(action: dict, exc: Exception) -> None:
+                forms = _snapshot_forms()
+                repair = _browser_action_failure_details(action, exc, forms)
+                result.update(
+                    {
+                        "title": page.title(),
+                        "final_url": page.url,
+                        "forms": forms[:32],
+                        "failure_stage": "browser_action",
+                        "failed_action_index": repair["failed_action_index"],
+                        "failed_action_kind": repair["failed_action_kind"],
+                        "failed_selector": repair["failed_selector"],
+                        "repair_facts": repair,
+                    }
+                )
+
             def _record_dialog(dialog: object) -> None:
                 dialog_type = str(getattr(dialog, "type", "") or "")[:40]
                 dialogs.append(
@@ -474,7 +573,23 @@ def _run(
             page.on("dialog", _record_dialog)
             page.on("console", _record_console)
             page.on("pageerror", _record_page_error)
-            page.goto(url, timeout=30000, wait_until="domcontentloaded")
+            try:
+                page.goto(url, timeout=30000, wait_until="domcontentloaded")
+            except Exception as exc:  # noqa: BLE001 - structured navigation receipt
+                result.update(
+                    {
+                        "failure_stage": "browser_navigation",
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:1200],
+                    }
+                )
+                raise
+            result.update(
+                {
+                    "title": page.title(),
+                    "final_url": page.url,
+                }
+            )
             evaluations: list[dict] = []
             execution_assertions: list[dict] = []
             script = _normalize_browser_script(script)
@@ -497,14 +612,27 @@ def _run(
             for action_index, action in enumerate((script or {}).get("actions", [])):
                 if not isinstance(action, dict):
                     continue
+                action = {**action, "_action_index": action_index}
                 kind = action.get("kind")
                 active_trigger = f"action:{action_index}:{kind or 'unknown'}"
                 if kind == "fill":
-                    page.fill(action.get("selector", ""), action.get("value", ""))
+                    try:
+                        page.fill(action.get("selector", ""), action.get("value", ""))
+                    except Exception as exc:  # noqa: BLE001 - structured repair receipt
+                        _record_action_failure(action, exc)
+                        raise
                 elif kind == "click":
-                    page.click(action.get("selector", ""))
+                    try:
+                        page.click(action.get("selector", ""))
+                    except Exception as exc:  # noqa: BLE001 - structured repair receipt
+                        _record_action_failure(action, exc)
+                        raise
                 elif kind == "wait":
-                    page.wait_for_timeout(int(action.get("ms", 500)))
+                    try:
+                        page.wait_for_timeout(int(action.get("ms", 500)))
+                    except Exception as exc:  # noqa: BLE001 - structured repair receipt
+                        _record_action_failure(action, exc)
+                        raise
                 elif kind == "evaluate":
                     try:
                         evaluated = page.evaluate(action.get("script", ""))
@@ -554,24 +682,7 @@ def _run(
                         )
             page.wait_for_timeout(250)
             active_trigger = "settle"
-            try:
-                forms = page.evaluate(
-                    """() => Array.from(document.forms).slice(0, 32).map(form => ({
-                      action: form.getAttribute('action') || '',
-                      method: (form.getAttribute('method') || 'get').toUpperCase(),
-                      enctype: (form.getAttribute('enctype') || '').toLowerCase(),
-                      fields: Array.from(form.elements || []).slice(0, 80).map(field => ({
-                        name: field.getAttribute('name') || '',
-                        type: (field.getAttribute('type') || field.tagName || 'text').toLowerCase(),
-                        required: Boolean(field.required),
-                        value: String(field.value || '').slice(0, 240)
-                      })).filter(field => field.name)
-                    }))"""
-                )
-            except Exception:
-                forms = []
-            if not isinstance(forms, list):
-                forms = []
+            forms = _snapshot_forms()
             cookies = context.cookies()
             session_readings = _cookie_security_readings(cookies)
             try:
