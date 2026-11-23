@@ -479,12 +479,18 @@ def audit_behavior_trace(payload: Any) -> dict[str, Any]:
             tool_batches += 1
             for result in _rows(state.get("recent_results")):
                 summary = str(result.get("summary") or "")
+                status = str(result.get("status") or "").strip().lower()
                 all_match = re.search(
                     r"(?:Intruder completed:\s*)?(\d+)\s+payload\(s\),\s*(\d+)\s+matched",
                     summary,
                     re.IGNORECASE,
                 )
-                if all_match and int(all_match.group(1)) >= 5 and int(all_match.group(2)) == int(all_match.group(1)):
+                if (
+                    all_match
+                    and status in {"success", "completed"}
+                    and int(all_match.group(1)) >= 5
+                    and int(all_match.group(2)) == int(all_match.group(1))
+                ):
                     failures.append(
                         {
                             "kind": "all_payloads_matched",
@@ -495,7 +501,6 @@ def audit_behavior_trace(payload: Any) -> dict[str, Any]:
                     )
                 tool_id = str(result.get("tool_id") or "")
                 fingerprint = str(result.get("argument_fingerprint") or "")
-                status = str(result.get("status") or "").strip().lower()
                 if tool_id and fingerprint and status in {"success", "completed"}:
                     identity = (tool_id, fingerprint)
                     if identity in seen_successful_actions:

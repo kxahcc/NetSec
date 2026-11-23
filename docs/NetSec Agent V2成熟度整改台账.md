@@ -2320,3 +2320,28 @@ R161 本身仍缺 setup exposure、CSP 和 user-directory，且存在 22
 acceptance/backend `264 passed`，Ruff/compile/frontend typecheck/build/i18n/bundle gates 通过。
 exact package、远端 Kali 和新的 live run 均未在本轮 post-R161 修复后执行；当前 **NO-GO**。
 完整归因见 `docs/r161-after-action.md`。
+
+### R161 后续缺口闭环（2026-11-23）
+
+在三个终止/投影根因之后，R161 的 39 条 debt 和 21 次 contract repair 进一步归并为以下通用修复：
+
+- stored-XSS 的浏览器独立执行现在可以补足 write response 不回显 marker 的语义，但仍强制
+  rollback + restoration；credential baseline/readback 无条件共用只读 transport；multipart
+  upload 从 artifact readback 路径自动生成写前缺席 baseline。
+- 已发现的同源 GET surface 由平台做有界观察 sweep（每 turn 最多 4、每 run 最多 24），不进入
+  mutation/settlement turn；它只增加 observation fact，不做漏洞判定，模型仍拥有机制和证明选择。
+- HTML 中同源 `<script src>` 自动成为 evidence-bound surface；JSONP/callback 脚本成为
+  `script-callback-surface` XSS opportunity，但仍要求浏览器在 consumer sink 证明执行。
+- `http_intruder` 的 all-payloads-matched 不再返回 success；behaviour replay 只把 successful
+  ambiguity 视为失败，修复后的 failed/inconclusive 结果进入 repair 而不是伪证书。
+- `tested_surface` disposition、class-backed descriptive applicability、`auth`/`brute_force`
+  等同类 obligation 绑定、截断但可唯一恢复的 evidence id 均做确定性归一；真正未知引用继续
+  fail closed。
+- provider 同一 turn 混合 target call 和 control call 时先执行 target observation，把 control
+  intent 延迟到下一 turn，不再制造合同失败。
+
+对应交叉回归 `668 passed`；全量 unit `4576 passed, 4 skipped`、guard `170 passed`、acceptance
+`265 passed`，Ruff/compile/frontend gates 通过。逐项缺口和“仍须 live evidence 才能结案”的
+项目见 `docs/r161-gap-closure.md`。当前仍为 **NO-GO**：blind SQLi differential、CSP browser
+execution、真实目录/setup 响应、上下文/缓存目标以及 exact package/Kali 都尚未在新的 live run
+中认证。

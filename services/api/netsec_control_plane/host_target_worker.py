@@ -2396,7 +2396,34 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
             if len(control_calls) > 1:
                 raise ValueError("multiple_control_calls_in_one_turn")
             if control_calls and action_calls:
-                raise ValueError("control_and_target_tools_must_not_be_mixed")
+                # Target actions and terminal/state control are separate
+                # transactions. Execute the observed target action first and
+                # defer the control intent to the next model turn instead of
+                # turning a recoverable ordering choice into a contract failure.
+                control_name, control_arguments = control_calls[0]
+                decision = {
+                    **typed_updates,
+                    "decision": "execute_tools",
+                    "reason": str(
+                        content
+                        or "provider requested target actions before control"
+                    ),
+                    "tool_calls": [
+                        _tool_call_from_provider(row) for row in action_calls
+                    ],
+                    "_provider_deferred_control_calls": [
+                        {
+                            "decision": str(control_name),
+                            "arguments": (
+                                dict(control_arguments)
+                                if isinstance(control_arguments, Mapping)
+                                else control_arguments
+                            ),
+                        }
+                    ],
+                    "usage": dict(getattr(result, "usage", {}) or {}),
+                }
+                return decision
             decision: dict[str, Any] = {
                 **typed_updates,
                 "reason": str(content or "provider typed-state update"),

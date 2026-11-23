@@ -173,6 +173,8 @@ _COVERAGE_CONTRACT_REPAIR_MARKERS = (
 )
 _MAX_TOOL_CALLS_PER_TURN = 12
 _MAX_UPDATES_PER_TURN = 64
+_MAX_AUTOMATIC_SAFE_GET_PER_TURN = 4
+_MAX_AUTOMATIC_SAFE_GET_PER_RUN = 24
 _NATIVE_TOOL_CALL_MISS_LIMIT = 3
 _CRITICAL_NATIVE_TOOL_CALL_MISS_LIMIT = 5
 MODEL_VISIBLE_BUDGET_KEYS = (
@@ -339,6 +341,8 @@ _TERMINAL_SURFACE_REVIEW_DISPOSITIONS = frozenset(
 _SURFACE_REVIEW_DISPOSITION_ALIASES = {
     "testable": "tested",
     "testable_surface": "tested",
+    "tested_surface": "tested",
+    "tested_input": "tested",
     "visited": "tested",
     "reviewed": "tested",
     "verified": "tested",
@@ -1006,7 +1010,7 @@ class HostTargetLoopRunner:
             state,
             state.pending_tool_calls,
         )
-        results = tuple(
+        model_results = tuple(
             {
                 **dict(row),
                 "turn_index": state.turn_index,
@@ -1016,9 +1020,56 @@ class HostTargetLoopRunner:
                 state,
             )
             if isinstance(row, Mapping)
-        ) + tuple(blocked_calls)
+        )
+        safe_get_calls = _automatic_safe_get_sweep_calls(state, allowed_calls)
+        safe_get_results = (
+            tuple(
+                {
+                    **dict(row),
+                    "turn_index": state.turn_index,
+                }
+                for row in self.execute_tools(safe_get_calls, state)
+                if isinstance(row, Mapping)
+            )
+            if safe_get_calls
+            else ()
+        )
+        results = model_results + safe_get_results + tuple(blocked_calls)
         update = state.model_copy(deep=True)
         update.recent_results.extend(results)
+        if safe_get_calls:
+            update.budget["automatic_safe_get_sweeps_used"] = (
+                _non_negative_int(
+                    update.budget.get("automatic_safe_get_sweeps_used")
+                )
+                + len(safe_get_calls)
+            )
+            update.budget["automatic_safe_get_sweep_keys"] = list(
+                dict.fromkeys(
+                    (
+                        *_string_values(
+                            update.budget.get("automatic_safe_get_sweep_keys")
+                        ),
+                        *(
+                            host_tool_reuse_key(
+                                "curl_http_probe",
+                                call.get("arguments"),
+                            )
+                            for call in safe_get_calls
+                        ),
+                    )
+                )
+            )[-_MAX_AUTOMATIC_SAFE_GET_PER_RUN:]
+            update.memory.append(
+                {
+                    "kind": "automatic_safe_get_sweep",
+                    "endpoints": [
+                        str((call.get("arguments") or {}).get("url") or "")
+                        for call in safe_get_calls
+                    ],
+                    "turn_index": state.turn_index,
+                }
+            )
         _record_read_receipts(update, results)
         resource_reads = sum(
             1
@@ -4126,6 +4177,58 @@ def _evidence_reference_aliases(value: Any) -> set[str]:
     return aliases
 
 
+def _reconcile_claim_evidence_refs(
+    state: HostTargetLoopState,
+    row: dict[str, Any],
+) -> list[str]:
+    """Drop impossible evidence citations from a model-authored claim.
+
+    A claim cannot prove anything from an id absent from the evidence ledger.
+    This is transport/schema normalization, not accepting the claim: valid refs
+    remain, and the verdict still belongs to the Judge.
+    """
+
+    known_refs = set(_string_values(getattr(state, "evidence_refs", ())))
+    known_refs.update(str(key) for key in getattr(state, "evidence_index", {}))
+    for collection in (
+        getattr(state, "evidence_facts", ()),
+        getattr(state, "recent_results", ()),
+        getattr(state, "evidence_opportunities", ()),
+    ):
+        for item in collection or ():
+            if isinstance(item, Mapping):
+                known_refs.update(_string_values(item.get("evidence_refs")))
+    if not known_refs:
+        return _string_values(row.get("evidence_refs") or row.get("evidence_ref"))
+    known_aliases = {
+        alias
+        for reference in known_refs
+        for alias in _evidence_reference_aliases(reference)
+    }
+    canonical: list[str] = []
+    unresolved: list[str] = []
+    for reference in _string_values(
+        row.get("evidence_refs") or row.get("evidence_ref")
+    ):
+        if _evidence_reference_aliases(reference).intersection(known_aliases):
+            canonical.append(reference)
+            continue
+        prefix_matches = [
+            known
+            for known in known_refs
+            if known.startswith(reference) or reference.startswith(known)
+        ]
+        if len(prefix_matches) == 1:
+            canonical.append(prefix_matches[0])
+        else:
+            canonical.append(reference)
+            unresolved.append(reference)
+    row["evidence_refs"] = list(dict.fromkeys(canonical))
+    if unresolved:
+        row["unresolved_evidence_refs"] = list(dict.fromkeys(unresolved))
+    return row["evidence_refs"]
+
+
 def _non_negative_int(value: Any) -> int:
     try:
         return max(0, int(value or 0))
@@ -4936,6 +5039,29 @@ def _sensitive_surface_exposure(
                 "diagnostic-surface-exposure",
                 "A diagnostic or metrics surface returned runtime/deployment details that are not ordinary public application content.",
             )
+    callback_values = [
+        value
+        for name, values in parse_qs(
+            urlparse(str(url or "")).query,
+            keep_blank_values=True,
+        ).items()
+        if name.casefold() in {"callback", "callbacks", "cb", "jsonp"}
+        for value in values
+        if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]{0,63}", value)
+    ]
+    if method == "GET" and callback_values and any(
+        re.search(
+            rf"(?m)^\s*{re.escape(callback)}\s*\(",
+            body,
+            re.IGNORECASE,
+        )
+        for callback in callback_values
+    ):
+        return (
+            "xss",
+            "script-callback-surface",
+            "The target returned a same-origin script response whose JSONP callback is attacker-selectable; browser execution at a consumer sink must still be demonstrated.",
+        )
     source_like_path = any(
         token in path
         for token in (".bak", ".dist", ".old", ".orig", ".save", ".swp", ".inc", "/config", "/source")
@@ -6700,7 +6826,7 @@ def bounded_typed_evidence_facts(
     """
 
     ordered: list[tuple[int, dict[str, Any]]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for index, raw in enumerate(rows):
         if not isinstance(raw, Mapping):
             continue
@@ -6735,6 +6861,7 @@ def bounded_typed_evidence_facts(
 
 _EVIDENCE_OPPORTUNITY_HINTS = {
     "browser_execution": "xss",
+    "script-callback-surface": "xss",
     "dom_source_sink": "xss",
     "html_execution_sink": "xss",
     "csrf_state_change": "csrf",
@@ -6768,6 +6895,7 @@ _DEFAULT_CREDENTIAL_REASON = re.compile(
 #: model can reason about mechanisms that are not in this vocabulary.
 _EVIDENCE_OPPORTUNITY_KIND_PRIORITY = {
     "browser_execution": 0,
+    "script-callback-surface": 1,
     "command_output": 0,
     "file_readback": 0,
     "sql_error_signal": 0,
@@ -8225,6 +8353,33 @@ def _canonical_claim_kind(value: Any, *, default: str = "finding") -> str:
     # Preserve legacy proof-lane labels such as ``testing`` or ``hypothesis``;
     # they are not vulnerability findings and therefore do not own report fields.
     return kind
+
+
+_RELATED_CLAIM_CLASS_GROUPS = (
+    frozenset({"auth", "brute_force", "default_credentials", "weak_session"}),
+    frozenset({"file_upload", "upload"}),
+    frozenset({"path_traversal", "file_read"}),
+    frozenset({"command_injection", "rce"}),
+)
+
+
+def _claim_classes_are_related(left: str, right: str) -> bool:
+    """Whether two class labels can name one proof surface at different depth.
+
+    The obligation, not the submission wording, owns the canonical class. A
+    model may describe an authentication weakness as ``auth`` while its exact
+    obligation is ``brute_force`` (or vice versa); both bind to the same target,
+    method and parameter and Judge still decides the claim. Unrelated classes
+    remain a hard semantic mismatch.
+    """
+
+    first = canonical_class_name(left)
+    second = canonical_class_name(right)
+    if not first or not second:
+        return False
+    if first == second:
+        return True
+    return any(first in group and second in group for group in _RELATED_CLAIM_CLASS_GROUPS)
 
 
 def _hypothesis_claims_are_rephrasing(
@@ -11047,6 +11202,21 @@ def _ensure_claim_obligation(
                 claim_identity = _hypothesis_semantic_identity(
                     claim_for_resolution
                 )
+        if (
+            claim_identity is not None
+            and obligation_identity is not None
+            and claim_identity != obligation_identity
+            and claim_identity[:3] == obligation_identity[:3]
+            and _claim_classes_are_related(
+                claim_identity[3],
+                obligation_identity[3],
+            )
+        ):
+            # The exact obligation owns the canonical class. Preserve its class
+            # while accepting the model's more specific/less specific wording;
+            # the Judge still evaluates the submitted evidence and report text.
+            claim_for_resolution["claim_class"] = obligation_identity[3]
+            claim_identity = _hypothesis_semantic_identity(claim_for_resolution)
         if (
             claim_identity is not None
             and obligation_identity is not None
@@ -13948,6 +14118,44 @@ def _derived_probe_surfaces_from_evidence(
                     "priority": "medium",
                 },
             )
+    if base.scheme in {"http", "https"} and base.netloc:
+        # A same-origin script referenced by an observed document is a concrete
+        # executable surface. This is generic document discovery: the script
+        # response, not its filename, determines whether callback/JSONP or other
+        # executable behavior is exposed.
+        for raw_src in re.findall(
+            r"<script[^>]+src\s*=\s*['\"]([^'\"]+)['\"]",
+            response_text,
+            re.IGNORECASE,
+        ):
+            source = raw_src.replace("&amp;", "&").strip()
+            if not source or source.startswith(("data:", "javascript:")):
+                continue
+            child = urlparse(urljoin(base_url, source))
+            if (
+                child.scheme not in {"http", "https"}
+                or child.netloc.casefold() != base.netloc.casefold()
+                or not child.path
+            ):
+                continue
+            endpoint = urlunsplit(
+                (child.scheme, child.netloc, child.path, child.query, "")
+            )
+            derived.setdefault(
+                endpoint,
+                {
+                    "endpoint": endpoint,
+                    "method": "GET",
+                    "source_ref": result_refs[0] if result_refs else "",
+                    "tool_id": str(result.get("tool_id") or "").strip(),
+                    "source_kind": "script_source",
+                    "derivation_reason": (
+                        "A target document referenced this same-origin script; "
+                        "observe the script response before judging its behavior."
+                    ),
+                    "priority": "high",
+                },
+            )
     return list(derived.values())
 
 
@@ -15273,12 +15481,12 @@ def unvisited_surface_endpoints(
         method = str(row.get("method") or "GET").upper()
         if (
             not endpoint
-            or endpoint in seen
+            or (endpoint, method) in seen
             or _is_placeholder_endpoint(endpoint)
             or (endpoint.casefold(), method) not in wanted
         ):
             continue
-        seen.add(endpoint)
+        seen.add((endpoint, method))
         source_ref = str(row.get("source_ref") or "")
         priority, priority_reasons = surface_frontier_priority(
             endpoint,
@@ -15302,6 +15510,118 @@ def unvisited_surface_endpoints(
         )
     ordered = [row for _, row in sorted(unvisited, key=lambda item: (-item[0], item[1]["endpoint"], item[1]["method"]))]
     return ordered if limit is None else ordered[: max(0, limit)]
+
+
+_AUTO_SAFE_GET_BLOCKED_PATH_TOKENS = frozenset(
+    {
+        "delete",
+        "destroy",
+        "logout",
+        "remove",
+        "reset",
+        "shutdown",
+        "uninstall",
+    }
+)
+
+
+def _tool_call_may_change_target_state(call: Mapping[str, Any]) -> bool:
+    tool_id = str(call.get("tool_id") or call.get("name") or "")
+    arguments = call.get("arguments")
+    arguments = arguments if isinstance(arguments, Mapping) else {}
+    if tool_id in {"web_login_form", "http_state_change_workflow", "browser_verify"}:
+        return True
+    if tool_id == "curl_http_probe":
+        return str(arguments.get("method") or "GET").upper() not in {"GET", "HEAD"}
+    return tool_id not in {
+        "resource_read",
+        "skill_search",
+        "skill_load",
+        "tool_detail",
+        "tool_search",
+        "knowledge_search",
+    }
+
+
+def _automatic_safe_get_sweep_calls(
+    state: HostTargetLoopState,
+    model_calls: Iterable[Mapping[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    """Observe already-discovered, same-origin GET surfaces without inventing findings.
+
+    This is an observation sweep, not vulnerability testing: it follows only
+    endpoints the target already exposed, never changes method, never runs in
+    settlement, and is skipped on a turn that performs a login, transaction or
+    browser action. The model still decides which mechanisms to test and which
+    evidence to claim.
+    """
+
+    model_calls = tuple(model_calls)
+    if bool(state.budget.get("settlement_mode")):
+        return ()
+    if any(_tool_call_may_change_target_state(call) for call in model_calls):
+        return ()
+    used_total = _non_negative_int(
+        state.budget.get("automatic_safe_get_sweeps_used")
+    )
+    remaining_total = _MAX_AUTOMATIC_SAFE_GET_PER_RUN - used_total
+    if remaining_total <= 0:
+        return ()
+    used_keys = set(
+        _string_values(state.budget.get("automatic_safe_get_sweep_keys"))
+    )
+    model_keys = {
+        _tool_action_identity_key(
+            str(call.get("tool_id") or call.get("name") or ""),
+            call.get("arguments") or {},
+        )
+        for call in model_calls
+    }
+    target_origin = _origin_key(str(state.target or ""))
+    calls: list[dict[str, Any]] = []
+    for candidate in unvisited_surface_endpoints(
+        state,
+        limit=_MAX_AUTOMATIC_SAFE_GET_PER_TURN + len(used_keys),
+    ):
+        endpoint = str(candidate.get("endpoint") or "")
+        method = str(candidate.get("method") or "GET").upper()
+        parsed = urlparse(endpoint)
+        path_tokens = {
+            token
+            for token in re.split(r"[^a-z0-9]+", parsed.path.casefold())
+            if token
+        }
+        if (
+            method != "GET"
+            or not endpoint
+            or _origin_key(endpoint) != target_origin
+            or path_tokens.intersection(_AUTO_SAFE_GET_BLOCKED_PATH_TOKENS)
+        ):
+            continue
+        key = host_tool_reuse_key(
+            "curl_http_probe",
+            {"method": "GET", "url": endpoint},
+        )
+        if key in used_keys or key in model_keys:
+            continue
+        used_keys.add(key)
+        calls.append(
+            {
+                "call_id": f"auto-safe-get-{key[:16]}",
+                "tool_id": "curl_http_probe",
+                "arguments": {
+                    "method": "GET",
+                    "url": endpoint,
+                    "reason": (
+                        "Automatic safe observation sweep of a discovered "
+                        "same-origin GET endpoint."
+                    ),
+                },
+            }
+        )
+        if len(calls) >= min(_MAX_AUTOMATIC_SAFE_GET_PER_TURN, remaining_total):
+            break
+    return tuple(calls)
 
 
 def unreviewed_visited_endpoints(
@@ -16899,11 +17219,30 @@ def validate_agent_decision_turn(
                 location = location or "resource"
                 normalized_raw["name"] = name
                 normalized_raw["location"] = location
-            if not endpoint or not is_valid_input_name(name):
-                raise ValueError(
-                    "applicability_record_invalid_name:"
-                    f"endpoint={endpoint!r}:name={name[:120]!r}"
+            if not endpoint:
+                update.memory.append(
+                    {
+                        "kind": "applicability_record_skipped",
+                        "reason": "missing_endpoint",
+                        "turn_index": update.turn_index,
+                    }
                 )
+                continue
+            if not is_valid_input_name(name):
+                # A mechanism/resource disposition is not a form field. When
+                # the model supplied a class family but wrote a human sentence
+                # as the subject, bind it to a stable resource identity rather
+                # than failing the whole state batch.
+                if classes:
+                    name = canonical_class_name(classes[0]) or "resource"
+                    location = "resource"
+                    normalized_raw["name"] = name
+                    normalized_raw["location"] = location
+                else:
+                    raise ValueError(
+                        "applicability_record_invalid_name:"
+                        f"endpoint={endpoint!r}:name={name[:120]!r}"
+                    )
             narrowed_values = _string_values(
                 raw.get("narrowed") or raw.get("narrowed_classes")
             )
@@ -17483,6 +17822,8 @@ def validate_agent_decision_turn(
             for row in raw_claims
             if isinstance(row, dict)
         ]
+        for claim in claims:
+            _reconcile_claim_evidence_refs(update, claim)
         if not claims:
             raise ValueError(
                 "submit_claims_requires_non_empty_claim_submissions: emit at least one "
@@ -18750,6 +19091,15 @@ def validate_agent_decision_turn(
             update.budget["finish_decision_completion_safe"] = True
             update.budget["finish_decision_deferred_debt_count"] = len(deferred_debts)
             update.budget["finish_decision_deferred_debt"] = deferred_debts[:64]
+    deferred_control_calls = turn.get("_provider_deferred_control_calls")
+    if isinstance(deferred_control_calls, list) and deferred_control_calls:
+        update.memory.append(
+            {
+                "kind": "provider_control_deferred_after_target_action",
+                "calls": deferred_control_calls[:4],
+                "turn_index": update.turn_index,
+            }
+        )
     # Durable provenance for the model-authored decision.  The provider chooses
     # every Host action; without this record the participation reader can only
     # see older graph-level decisions and falsely reports that the platform

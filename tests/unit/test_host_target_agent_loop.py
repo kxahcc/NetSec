@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import sys
 from pathlib import Path
@@ -84,12 +85,16 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _missing_claim_lane_evidence,
     _augment_auth_context_evidence_refs,
     _record_read_receipts,
+    _reconcile_claim_evidence_refs,
     _record_target_reachability_outcomes,
     _claims_share_surface,
     _hypothesis_semantic_identity,
     host_tool_reuse_key,
     _bounded_resource_read_batch,
+    _automatic_safe_get_sweep_calls,
+    _tool_call_may_change_target_state,
     _MAX_HOST_RESOURCE_READS,
+    _MAX_AUTOMATIC_SAFE_GET_PER_TURN,
     _MAX_CLAIMS_PER_TURN,
     _HOST_TRANSCRIPT_COMPACT_TO_RATIO,
     exploration_frontier,
@@ -169,6 +174,163 @@ def test_identical_no_progress_tool_batch_is_blocked_without_contract_failure() 
     assert json.loads(blocked.transcript[-1]["content"])["kind"] == (
         "model_action_loop_breaker"
     )
+
+
+def test_automatic_safe_get_sweep_observes_only_discovered_same_origin_reads() -> None:
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/hackable/users", "method": "GET"},
+            {"endpoint": "http://target.test/hackable/flags", "method": "GET"},
+            {"endpoint": "http://target.test/logout", "method": "GET"},
+            {"endpoint": "http://target.test/change", "method": "POST"},
+            {"endpoint": "http://other.test/outside", "method": "GET"},
+        ],
+    )
+
+    calls = _automatic_safe_get_sweep_calls(
+        state,
+        [
+            {
+                "tool_id": "curl_http_probe",
+                "arguments": {"method": "GET", "url": "http://target.test/known"},
+            }
+        ],
+    )
+
+    assert {call["arguments"]["url"] for call in calls} == {
+        "http://target.test/hackable/users",
+        "http://target.test/hackable/flags",
+    }
+    assert len(calls) <= _MAX_AUTOMATIC_SAFE_GET_PER_TURN
+
+
+def test_automatic_safe_get_sweep_does_not_overlap_a_state_changing_turn() -> None:
+    state = _state(
+        obligations={},
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/hackable/users", "method": "GET"}
+        ],
+    )
+    mutation = {
+        "tool_id": "http_state_change_workflow",
+        "arguments": {"change": {"method": "POST", "url": "http://target.test/change"}},
+    }
+
+    assert _tool_call_may_change_target_state(mutation) is True
+    assert _automatic_safe_get_sweep_calls(state, [mutation]) == ()
+
+
+def test_r161_trace_now_yields_safe_get_candidates_and_reconciles_truncated_ref() -> None:
+    trace_path = ROOT / "docs" / "r161-host-contract-trace.json.gz"
+    with gzip.open(trace_path, "rt", encoding="utf-8") as handle:
+        trace = json.load(handle)
+    raw_state = dict(trace["host_state"])
+    obligations = {
+        str(row["id"]): dict(row)
+        for row in raw_state.pop("obligations", ())
+        if isinstance(row, dict) and row.get("id")
+    }
+    tool_usage = {
+        str(row["tool_id"]): dict(row)
+        for row in raw_state.pop("tool_usage", ())
+        if isinstance(row, dict) and row.get("tool_id")
+    }
+    state = HostTargetLoopState(
+        engagement_id=trace["engagement_id"],
+        host_run_id=(
+            "host_asset_url_798054e338c75cb22395_"
+            "handoff_8eeccdbe112386c5"
+        ),
+        target="http://127.0.0.1:9100/login.php",
+        obligations=obligations,
+        tool_usage=tool_usage,
+        **raw_state,
+    )
+    if not state.discovered_endpoints:
+        state.discovered_endpoints = [
+            {
+                "endpoint": debt.get("target"),
+                "method": (debt.get("metadata") or {}).get("method") or "GET",
+                "source_kind": (debt.get("metadata") or {}).get("source_kind") or "",
+                "priority": (debt.get("metadata") or {}).get("priority") or "",
+            }
+            for debt in (trace["host_state"].get("domain_ledger") or {}).get(
+                "coverage_debt", []
+            )
+            if isinstance(debt, dict) and debt.get("kind") == "endpoint_visit"
+        ]
+    state.budget["settlement_mode"] = False
+
+    calls = _automatic_safe_get_sweep_calls(state, ())
+    endpoints = {call["arguments"]["url"] for call in calls}
+    assert endpoints
+    assert endpoints.intersection(
+        {
+            "http://127.0.0.1:9100/hackable/users",
+            "http://127.0.0.1:9100/hackable/flags",
+            "http://127.0.0.1:9100/setup.php",
+        }
+    )
+
+    full_ref = (
+        "ev_tool_host_asset_url_798054e338c75cb22395_"
+        "handoff_8eeccdbe112386c5:82f90c8d3a2a1cff5a0783d0"
+    )
+    truncated_ref = full_ref[:-4]
+    claim = {"evidence_refs": [truncated_ref]}
+    refs = _reconcile_claim_evidence_refs(state, claim)
+
+    assert refs == [full_ref]
+    assert "unresolved_evidence_refs" not in claim
+
+
+def test_tool_actions_persist_automatic_safe_get_observation_results() -> None:
+    executed: list[dict[str, Any]] = []
+    runner = HostTargetLoopRunner(
+        model_turn=lambda _state: {"decision": "finish"},
+        execute_tools=lambda calls, _state: (
+            executed.extend(dict(call) for call in calls)
+            or [
+                {
+                    "tool_id": str(call.get("tool_id") or ""),
+                    "status": "success",
+                    "summary": "HTTP/1.1 200 OK",
+                    "request_arguments": dict(call.get("arguments") or {}),
+                    "evidence_refs": [f"ev-safe-{index}"],
+                    "artifact_refs": {},
+                }
+                for index, call in enumerate(calls)
+            ]
+        ),
+        verify_claims=lambda _claims, _state: (),
+        max_turns=4,
+    )
+    state = _state(
+        obligations={},
+        loop_condition="execute_tools",
+        pending_tool_calls=[],
+        discovered_endpoints=[
+            {"endpoint": "http://target.test/hackable/users", "method": "GET"},
+            {"endpoint": "http://target.test/hackable/flags", "method": "GET"},
+        ],
+    )
+
+    payload = runner._tool_actions_node(state)
+
+    assert {call["arguments"]["url"] for call in executed} == {
+        "http://target.test/hackable/users",
+        "http://target.test/hackable/flags",
+    }
+    assert payload["budget"]["automatic_safe_get_sweeps_used"] == 2
+    assert {
+        row["request_arguments"]["url"]
+        for row in payload["recent_results"]
+        if row.get("request_arguments")
+    } == {
+        "http://target.test/hackable/users",
+        "http://target.test/hackable/flags",
+    }
 
 
 def test_typed_http_facts_preserve_anonymous_and_session_auth_provenance() -> None:
@@ -320,6 +482,36 @@ def test_setup_title_with_a_non_login_form_is_structural_setup_exposure() -> Non
     assert detected[:2] == ("info_disclosure", "setup-surface-exposure")
 
 
+def test_jsonp_callback_response_is_preserved_as_an_xss_evidence_opportunity() -> None:
+    detected = _sensitive_surface_exposure(
+        url=(
+            "http://target.test/source/jsonp.php"
+            "?callback=r161Callback"
+        ),
+        method="GET",
+        summary='r161Callback({"name":"probe"})',
+        payload={"response_preview": 'r161Callback({"name":"probe"})'},
+    )
+
+    assert detected is not None
+    assert detected[:2] == ("xss", "script-callback-surface")
+
+
+def test_claim_evidence_reconciles_unique_truncated_known_ref() -> None:
+    known = "ev_tool_run_1234567890abcdef"
+    state = _state(
+        obligations={},
+        evidence_refs=[known],
+        evidence_index={known: {"evidence_id": known}},
+    )
+    claim = {"evidence_refs": [known[:27], "ev_missing"]}
+
+    refs = _reconcile_claim_evidence_refs(state, claim)
+
+    assert refs == [known, "ev_missing"]
+    assert claim["unresolved_evidence_refs"] == ["ev_missing"]
+
+
 def test_directory_index_derives_child_directories_without_oracle_terms() -> None:
     result = {
         "tool_id": "curl_http_probe",
@@ -347,6 +539,33 @@ def test_directory_index_derives_child_directories_without_oracle_terms() -> Non
     } == {"http://target.test/storage/reports/"}
     assert surfaces[0]["source_kind"] == "directory_index_child"
     assert surfaces[0]["source_ref"] == "ev-storage-index"
+
+
+def test_observed_document_derives_same_origin_script_surfaces() -> None:
+    result = {
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "summary": (
+            "HTTP/1.1 200 OK\r\n\r\n"
+            "<script src='/assets/app.js'></script>"
+            "<script src=\"https://other.test/third-party.js\"></script>"
+            "<script src='/source/jsonp.php?callback=probe'></script>"
+        ),
+        "payload": {"output": "document"},
+        "request_arguments": {
+            "url": "http://target.test/vulnerabilities/csp/",
+            "method": "GET",
+        },
+        "evidence_refs": ["ev-csp-page"],
+    }
+
+    surfaces = _derived_probe_surfaces_from_evidence(result)
+
+    assert {row["endpoint"] for row in surfaces} == {
+        "http://target.test/assets/app.js",
+        "http://target.test/source/jsonp.php?callback=probe",
+    }
+    assert {row["source_kind"] for row in surfaces} == {"script_source"}
 
 
 def test_post_mutation_404_restores_a_failed_transaction_cleanup() -> None:
@@ -1442,6 +1661,40 @@ def test_claim_reference_cannot_bind_a_finding_to_the_target_review_obligation()
             claim,
             requested_obligation_id="obligation:objective:target_review",
         )
+
+
+def test_related_auth_and_brute_force_claim_bind_to_the_exact_obligation() -> None:
+    state = _state(
+        obligations={
+            "obligation:claim-revision:auth-surface": {
+                "id": "obligation:claim-revision:auth-surface",
+                "claim_class": "auth",
+                "claim_kind": "finding",
+                "target": "http://target.test/vulnerabilities/brute",
+                "method": "GET",
+                "parameter": "username",
+                "status": "ready_for_claim",
+                "evidence_refs": ["ev-brute"],
+            }
+        }
+    )
+    claim = {
+        "obligation_id": "obligation:claim-revision:auth-surface",
+        "claim_kind": "finding",
+        "claim_class": "brute_force",
+        "target": "http://target.test/vulnerabilities/brute",
+        "method": "GET",
+        "parameter": "username",
+    }
+
+    resolved = _ensure_claim_obligation(
+        state,
+        claim,
+        requested_obligation_id="obligation:claim-revision:auth-surface",
+    )
+
+    assert resolved == "obligation:claim-revision:auth-surface"
+    assert state.obligations[resolved]["claim_class"] == "auth"
 
 
 def test_exact_open_obligation_is_not_merged_into_an_accepted_semantic_duplicate() -> None:
@@ -12055,6 +12308,27 @@ def test_surface_review_semantic_disposition_is_normalized_and_closes_endpoint()
     assert unvisited_surface_endpoints(state, limit=None) == []
 
 
+def test_tested_surface_disposition_alias_is_normalized() -> None:
+    state, _condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "record_state",
+            "surface_review_records": [
+                {
+                    "endpoint": "http://target.test/item",
+                    "method": "GET",
+                    "disposition": "tested_surface",
+                    "basis": ["ev_tool_1"],
+                    "evidence_refs": ["ev_tool_1"],
+                    "reason": "The observed endpoint was requested and inspected.",
+                }
+            ],
+        },
+    )
+
+    assert state.surface_review_records[0]["disposition"] == "tested"
+
+
 def test_unknown_surface_review_disposition_has_a_specific_contract_error() -> None:
     with pytest.raises(
         ValueError,
@@ -15270,6 +15544,32 @@ def test_implicit_resource_applicability_normalizes_descriptive_name() -> None:
                     "narrowed": ["info_disclosure"],
                     "basis": ["ev-install-page"],
                     "reason": "The page is a public install-state disclosure.",
+                }
+            ],
+        },
+    )
+
+    assert condition == ""
+    row = updated.applicability_records[-1]
+    assert row["location"] == "resource"
+    assert row["name"] == "info_disclosure"
+
+
+def test_classed_applicability_normalizes_a_descriptive_subject_on_any_location() -> None:
+    updated, condition = validate_agent_decision_turn(
+        _state(obligations={}),
+        {
+            "decision": "record_state",
+            "applicability_records": [
+                {
+                    "endpoint": "http://target.test/vulnerabilities/exec",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "exec path traversal / file readback",
+                    "classes": ["info_disclosure"],
+                    "narrowed": ["info_disclosure"],
+                    "basis": ["ev-exec-response"],
+                    "reason": "The target response was bound at the resource level.",
                 }
             ],
         },

@@ -128,6 +128,40 @@ def test_empty_control_json_does_not_mask_an_actionable_native_tool_call() -> No
     assert [row["tool_id"] for row in decision["tool_calls"]] == ["curl_http_probe"]
 
 
+def test_mixed_control_and_target_calls_execute_target_action_first() -> None:
+    result = SimpleNamespace(
+        message={"role": "assistant", "content": "observe then decide"},
+        tool_calls=(
+            {
+                "id": "call-finish",
+                "function": {
+                    "name": "finish",
+                    "arguments": json.dumps({"reason": "ready to close"}),
+                },
+            },
+            {
+                "id": "call-probe",
+                "function": {
+                    "name": "curl_http_probe",
+                    "arguments": json.dumps(
+                        {
+                            "url": "http://target.test/hackable/users",
+                            "method": "GET",
+                        }
+                    ),
+                },
+            },
+        ),
+        usage={"prompt_tokens": 10},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert [row["tool_id"] for row in decision["tool_calls"]] == ["curl_http_probe"]
+    assert decision["_provider_deferred_control_calls"][0]["decision"] == "finish"
+
+
 def test_text_protocol_function_call_alias_is_executable() -> None:
     result = SimpleNamespace(
         message={

@@ -612,6 +612,45 @@ def test_behavior_replay_accepts_one_discriminating_proof_and_one_report() -> No
     assert result["report_writer_completion_count"] == 1
 
 
+def test_all_payloads_matched_is_not_a_success_signature() -> None:
+    payload = {
+        "events": [
+            {
+                "event_type": "host.tool_batch.completed",
+                "payload": {
+                    "turn_index": 1,
+                    "budget": {"settlement_mode": False},
+                    "recent_results": [
+                        {
+                            "tool_id": "http_intruder",
+                            "status": "failed",
+                            "summary": (
+                                "Intruder completed: 6 payload(s), 6 matched. "
+                                "Every payload matched, so this is not a "
+                                "credential-validity oracle."
+                            ),
+                            "argument_fingerprint": "ambiguous-intruder",
+                        }
+                    ],
+                },
+            },
+            {
+                "event_type": "host.agent_turn.completed",
+                "payload": {"turn_index": 2, "budget": {"settlement_mode": True}},
+            },
+            {
+                "event_type": "agent_runtime.report_writer_completed",
+                "payload": {"content_watermark": "evt-1"},
+            },
+        ]
+    }
+
+    result = replay.audit_behavior_trace(payload)
+
+    assert result["passed"] is True
+    assert result["failures"] == []
+
+
 def test_resource_retargeted_finding_is_matched_by_verdict_identity() -> None:
     payload = {
         "events": [],

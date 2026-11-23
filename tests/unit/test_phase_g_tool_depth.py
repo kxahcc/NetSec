@@ -1006,8 +1006,66 @@ def test_credential_baseline_is_normalized_to_a_read_only_oracle(tmp_path) -> No
     assert result.output.status == "success"
     baseline = result.output.request_arguments["baseline"]
     assert baseline["method"] == "GET"
-    assert baseline["url"] == "http://target.test/change"
+    assert baseline["url"] == "http://target.test/change?Change=Change"
     assert "password_new" not in json.dumps(baseline)
+
+
+def test_credential_baseline_and_readback_normalize_only_credential_fields(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-credential-normalized-transport",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "baseline": {
+                "url": "http://target.test/profile?user=admin",
+                "assert_contains": "Password Changed",
+            },
+            "change": {
+                "url": (
+                    "http://target.test/change?password_new=temporary"
+                    "&password_conf=temporary"
+                ),
+                "method": "GET",
+                "assert_contains": "Password Changed",
+            },
+            "rollback": {
+                "url": (
+                    "http://target.test/change?password_new=password"
+                    "&password_conf=password"
+                ),
+                "method": "GET",
+                "assert_contains": "Password Changed",
+            },
+            "readback": {
+                "url": (
+                    "http://target.test/profile?user=admin"
+                    "&password_new=password&password_conf=password"
+                ),
+                "method": "GET",
+                "assert_contains": "Password Changed",
+            },
+        }
+    )
+
+    assert result.output.status == "success"
+    assert result.output.request_arguments["baseline"]["url"] == (
+        "http://target.test/profile?user=admin"
+    )
+    assert result.output.request_arguments["readback"]["url"] == (
+        "http://target.test/profile?user=admin"
+    )
 
 
 def test_state_change_workflow_accepts_target_and_url_template_aliases(tmp_path) -> None:
@@ -1296,6 +1354,81 @@ def test_state_change_workflow_auto_baselines_and_injects_form_token(tmp_path) -
     assert "user_token=tok123" in calls[1]["body"]
 
 
+def test_upload_workflow_synthesizes_absence_baseline_for_cleanup(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-upload-auto-baseline",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+    calls: list[dict[str, Any]] = []
+
+    def fake_transport(tool_id: str, arguments: dict[str, Any]):
+        calls.append(dict(arguments))
+        url = str(arguments.get("url") or "")
+        method = str(arguments.get("method") or "GET").upper()
+        if url.endswith("/upload"):
+            status, body = 200, "uploaded"
+        elif url.endswith("/uploads/probe.php") and method == "GET" and len(calls) == 3:
+            status, body = 200, "UPLOAD_MARKER"
+        elif url.endswith("/cleanup"):
+            status, body = 200, "deleted"
+        else:
+            status, body = 404, "Not Found"
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary=f"HTTP/1.1 {status}",
+            stdout={"status": status, "body": body},
+            stderr="",
+            command=("curl", url),
+            request_arguments=arguments,
+        )
+
+    runtime._call_tool_runtime = fake_transport  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/upload",
+                "method": "POST",
+                "multipart_file": {
+                    "name": "uploaded",
+                    "filename": "probe.php",
+                    "content": "UPLOAD_MARKER",
+                    "content_type": "application/x-php",
+                },
+                "assert_contains": ["uploaded"],
+            },
+            "post_change_readback": {
+                "url": "http://target.test/uploads/probe.php",
+                "assert_contains": ["UPLOAD_MARKER"],
+            },
+            "rollback": {
+                "url": "http://target.test/cleanup",
+                "assert_contains": ["deleted"],
+            },
+            "readback": {
+                "url": "http://target.test/uploads/probe.php",
+                "assert_not_contains": ["UPLOAD_MARKER"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "success"
+    assert payload["auto_baseline_generated"] is True
+    assert payload["baseline"]["status"] == 404
+    assert payload["restored_to_baseline"] is True
+    assert calls[0]["url"] == "http://target.test/uploads/probe.php"
+    assert calls[0]["method"] == "GET"
+
+
 def test_stored_xss_workflow_proves_browser_execution_and_restoration(
     tmp_path,
 ) -> None:
@@ -1539,6 +1672,101 @@ def test_state_change_workflow_runs_stored_effect_probe_before_rollback(
     assert calls[3][1]["url"] == "http://target.test/guestbook"
     assert calls[3][1]["reason"] == "http_state_change_workflow:effect_probe"
     assert calls[4][1]["url"] == "http://target.test/guestbook/clear"
+
+
+def test_stored_xss_browser_execution_proves_change_without_response_echo(
+    tmp_path,
+) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-stored-xss-effect-without-echo",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    def fake_runtime(tool_id: str, arguments: dict[str, Any]):
+        if tool_id == "browser_verify":
+            return runtime._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary="runtime execution observed",
+                stdout={
+                    "execution_observed": True,
+                    "url": "http://target.test/guestbook",
+                    "title": "R161_STORED_MARKER",
+                },
+                stderr="",
+                command=("browser", arguments.get("url", "")),
+                request_arguments=arguments,
+            )
+        raise AssertionError(tool_id)
+
+    def fake_replay(arguments: dict[str, Any]):
+        # The write and readback return ordinary pages, not the stored marker.
+        body = "clean" if arguments.get("assert_not_contains") else "normal response"
+        return runtime._synthetic_result(
+            tool_id="curl_http_probe",
+            status="success",
+            summary="HTTP/1.1 200",
+            stdout={
+                "response_status": 200,
+                "response_preview": body,
+                "url": str(arguments.get("url") or ""),
+                "method": str(arguments.get("method") or "GET"),
+            },
+            stderr="",
+            command=("curl", str(arguments.get("url") or "")),
+            request_arguments=arguments,
+        )
+
+    runtime._call_tool_runtime = fake_runtime  # type: ignore[method-assign]
+    runtime._call_http_replay = fake_replay  # type: ignore[method-assign]
+    result = runtime._call_http_state_change_workflow(
+        {
+            "baseline": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["R161_STORED_MARKER"],
+            },
+            "change": {
+                "url": "http://target.test/guestbook",
+                "method": "POST",
+                "body": "txtName=R161_STORED_MARKER&mtxMessage=payload",
+                "assert_contains": ["R161_STORED_MARKER"],
+            },
+            "post_change_readback": {
+                "url": "http://target.test/guestbook",
+                "assert_contains": ["R161_STORED_MARKER"],
+            },
+            "effect_probe": {
+                "tool_id": "browser_verify",
+                "arguments": {
+                    "url": "http://target.test/guestbook",
+                    "script": "document.title === 'R161_STORED_MARKER'",
+                },
+            },
+            "rollback": {
+                "url": "http://target.test/guestbook/clear",
+                "assert_not_contains": ["R161_STORED_MARKER"],
+            },
+            "readback": {
+                "url": "http://target.test/guestbook",
+                "assert_not_contains": ["R161_STORED_MARKER"],
+            },
+        }
+    )
+
+    payload = json.loads(result.output.stdout)
+    assert result.output.status == "success"
+    assert payload["change_verified"] is True
+    assert payload["post_change_readback_verified"] is True
+    assert payload["effect_probe_verified"] is True
+    assert payload["rollback_verified"] is True
 
 
 def test_invalid_state_change_effect_probe_stops_before_mutation(tmp_path) -> None:
@@ -2214,7 +2442,7 @@ def test_http_intruder_all_matched_is_not_a_validity_oracle(tmp_path) -> None:
     )
 
     payload = json.loads(result.output.stdout)
-    assert result.output.status == "success"
+    assert result.output.status == "failed"
     assert payload["evidence_ready"] is False
     assert payload["ambiguity"] == "all_payloads_matched"
     assert payload["differential_profile"]["all_payloads_matched"] is True

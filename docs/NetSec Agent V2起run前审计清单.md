@@ -672,14 +672,22 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
   core 5/6、extended 6/8。
 - [x] terminal closure 会释放已 `failed` task 上的 active lease，同时保留 `failed` 状态；
   `active task=0 / active lease=1` 的终态组合已由回归阻断。
-- [ ] R161 本身仍缺 setup exposure、CSP 和 user-directory evidence，不能由修复补造。
-- [ ] `http_state_change_workflow` 22 calls / 6 success / 15 failed；21 contract failures；
-  8 duplicate successful actions；6 次 intruder all-payload matched。
+- [x] stored-XSS browser execution、credential baseline/readback 和 multipart absence
+  baseline 已形成通用 workflow 闭环；真实 target response 仍须新 run 验证。
+- [x] 同源 discovered GET 采用有界 automatic observation sweep；HTML script source 和 JSONP
+  callback 可自动成为 surface/opportunity，不自动认定漏洞。
+- [x] intruder all-matches 不再返回 success；provider control/action 混批、surface/class/
+  applicability 方言和可唯一恢复的截断 evidence ref 已做确定性归一。
+- [ ] R161 本身仍缺 setup exposure、CSP browser execution 和 user-directory evidence；
+  new mechanics 可让下次 run 自动观察 primary pages，但不能改写 R161。
+- [ ] R161 原始 22 calls / 6 success / 15 failed workflow、21 contract failures 和 8 个
+  duplicate successful action 仍是历史 trace 读数；其共同机制已有回归，但需下一次 trace 认证。
 - [ ] endpoint coverage 66.1%、39 debt、11 discovered endpoints 未访问；prompt median
   74,399、cache 88.13%（scorecard 88.43%）仍高于/低于成熟门。
-- [x] post-R161 targeted Host/report/runtime/oracle/scorecard/replay suite `681 passed`；
-  全量 unit `4561 passed, 4 skipped`、guard `170 passed`、acceptance `264 passed`，
-  Ruff/compile/frontend gates 通过。
+- [x] R161 frozen trace 已证明 11 个 endpoint debt 可产生 safe-GET 候选，截断 evidence ref
+  可唯一恢复为完整 ledger id。
+- [x] post-R161 cross-domain targeted suite `668 passed`；全量 unit `4576 passed, 4 skipped`、
+  guard `170 passed`、acceptance `265 passed`，Ruff/compile/frontend gates 通过。
 - [ ] post-R161 exact package、远端 Kali 同包回归和新的 live run 尚未执行。
 
 当前继续保持 **NO-GO for another live run**。完整归因见

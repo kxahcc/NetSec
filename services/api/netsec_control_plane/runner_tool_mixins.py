@@ -6,7 +6,15 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, parse_qsl, quote, urlparse, urlunparse
+from urllib.parse import (
+    parse_qs,
+    parse_qsl,
+    quote,
+    urlencode,
+    urlparse,
+    urlunparse,
+    urlunsplit,
+)
 from agent.core.common import safe_int
 from agent.core.path_contracts import invalid_cookie_jar_paths
 from netsec_agent_framework.tool_gateway import ExternalMCPToolGateway
@@ -2118,6 +2126,34 @@ class _WebTrafficToolMixin:
                 request_arguments=arguments,
             )
         auto_baseline_generated = False
+        upload_request_preflight = bool(
+            change.get("multipart_file") or change.get("multipart_fields")
+        )
+        if upload_request_preflight and not baseline:
+            cleanup_readback = (
+                readback
+                if isinstance(readback, Mapping) and readback.get("url")
+                else post_change_readback
+                if isinstance(post_change_readback, Mapping)
+                and post_change_readback.get("url")
+                else {}
+            )
+            cleanup_url = str(
+                cleanup_readback.get("url")
+                or cleanup_readback.get("target")
+                or ""
+            ).strip()
+            if cleanup_url:
+                # The uploaded artifact path is normally absent before the
+                # write. Recording that exact GET state gives cleanup a
+                # meaningful baseline; the same URL after rollback must return
+                # to the same absence/content identity.
+                baseline = {
+                    "url": cleanup_url,
+                    "method": "GET",
+                    "headers": dict(cleanup_readback.get("headers") or {}),
+                }
+                auto_baseline_generated = True
         if (
             not baseline
             and change
@@ -2243,6 +2279,28 @@ class _WebTrafficToolMixin:
                 return False
             return True
 
+        def _request_transport_verified(
+            result: Any,
+            request: Mapping[str, Any],
+            snapshot: Mapping[str, Any],
+        ) -> bool:
+            """Verify transport and status only.
+
+            Some state changes are proved by an independent effect oracle rather
+            than by the mutation response body. In that case the response still
+            has to be a successfully accepted request, but it need not echo the
+            marker that the browser later executes.
+            """
+
+            output = getattr(result, "output", None)
+            return bool(
+                str(getattr(output, "status", "") or "").lower() == "success"
+                and _assert_status_matches(
+                    request.get("assert_status"),
+                    snapshot.get("status"),
+                )
+            )
+
         def _snapshot_identity(snapshot: Mapping[str, Any]) -> str:
             return (
                 f"status={snapshot.get('status')}\n"
@@ -2313,7 +2371,28 @@ class _WebTrafficToolMixin:
             for key in ("url", "target", "url_template"):
                 value = str(sanitized.get(key) or "")
                 if value:
-                    sanitized[key] = value.split("?", 1)[0]
+                    parsed = urlparse(value)
+                    kept_query = [
+                        (name, item)
+                        for name, item in parse_qsl(
+                            parsed.query,
+                            keep_blank_values=True,
+                        )
+                        if not re.search(
+                            r"password[_-]?(?:new|conf|confirm)|new[_-]?password|confirm[_-]?password",
+                            name,
+                            re.IGNORECASE,
+                        )
+                    ]
+                    sanitized[key] = urlunsplit(
+                        (
+                            parsed.scheme,
+                            parsed.netloc,
+                            parsed.path,
+                            urlencode(kept_query, doseq=True),
+                            "",
+                        )
+                    )
             return sanitized
 
         if credential_mutation and not _phase_has_assertion(baseline):
@@ -2329,17 +2408,15 @@ class _WebTrafficToolMixin:
                 command=("web-traffic", "state-change-workflow", "baseline-assertion-required"),
                 request_arguments=arguments,
             )
-        if credential_mutation and _contains_credential_write(baseline):
-            # A model often reuses the write URL as the baseline assertion. The
-            # baseline is a pre-state oracle, not a second mutation. Normalize it
-            # before execution so a valid CSRF/credential proof is not discarded
-            # merely because the model copied the form URL into the baseline.
+        if credential_mutation:
+            # A credential baseline is always a read-only state oracle. Apply the
+            # same canonical transport to the pre-state and post-rollback reads
+            # regardless of whether the model happened to copy write fields into
+            # only one side. Only credential-write query fields are removed;
+            # selectors and ordinary state-oracle parameters remain intact.
             baseline = _read_only_baseline(baseline)
             arguments["baseline"] = baseline
-            # The post-rollback oracle must use the same read-only transport as
-            # the baseline; otherwise a correctly restored credential state is
-            # rejected because the model copied the write URL into both phases.
-            if _contains_credential_write(readback):
+            if readback:
                 readback = _read_only_baseline(readback)
                 arguments["readback"] = readback
 
@@ -2554,6 +2631,33 @@ class _WebTrafficToolMixin:
                 and isinstance(records, list)
                 and records
             )
+        change_transport_ok = _request_transport_verified(
+            change_result,
+            change,
+            change_snapshot,
+        )
+        post_change_transport_ok = bool(
+            post_change_result is None
+            or _request_transport_verified(
+                post_change_result,
+                post_change_readback,
+                post_change_snapshot or {},
+            )
+        )
+        if (
+            effect_probe_tool_id == "browser_verify"
+            and effect_probe_ok
+            and change_transport_ok
+            and post_change_transport_ok
+        ):
+            # A browser-executed target effect is a stronger state oracle than a
+            # human-readable marker in the write response. Stored XSS commonly
+            # returns a generic success page while the injected script executes
+            # on the independent read. Keep the transport/status checks and the
+            # rollback/restoration checks; replace only the marker-based change
+            # assertion for this exact effect shape.
+            change_ok = True
+            post_change_ok = True
         # Rollback transport can be a bodyless DELETE/204. Its semantic proof is
         # the independently asserted readback below, not a fabricated body
         # marker on the deletion response.
@@ -3160,10 +3264,16 @@ class _WebTrafficToolMixin:
             }
             return self._synthetic_result(
                 tool_id="http_intruder",
-                status="success" if str(response.get("status") or "") == "completed" else "failed",
+                status=(
+                    "failed"
+                    if all_payloads_matched
+                    else "success"
+                    if str(response.get("status") or "") == "completed"
+                    else "failed"
+                ),
                 summary=summary,
                 stdout=stdout,
-                stderr="",
+                stderr="all_payloads_matched" if all_payloads_matched else "",
                 command=("web-traffic", "intruder", insertion_point),
                 request_arguments=arguments,
             )
