@@ -2141,6 +2141,87 @@ def test_state_change_workflow_preserves_server_side_assertions(tmp_path) -> Non
     assert payload["readback"]["assertions"] == {"password_new": True}
 
 
+def test_state_change_template_accepts_scalar_query_params(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-scalar-query",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    template_id = runtime._ensure_web_traffic_template(
+        {
+            "method": "GET",
+            "url": "http://target.test/vulnerabilities/brute/",
+            "query_params": {
+                "username": "admin",
+                "password": "password",
+                "Login": "",
+            },
+        }
+    )
+
+    assert template_id == "tpl-1"
+    template_payload = next(
+        payload
+        for path, payload in client.calls
+        if path.endswith("/web-traffic/templates")
+    )
+    assert template_payload["query_params"] == {
+        "Login": [""],
+        "password": ["password"],
+        "username": ["admin"],
+    }
+
+
+def test_http_intruder_accepts_scalar_query_params_as_real_fields(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-intruder-scalar-query",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "open_mode", "target": {}},
+    )
+
+    result = runtime._call_http_intruder(
+        {
+            "method": "GET",
+            "url": "http://target.test/vulnerabilities/brute/",
+            "query_params": {
+                "username": "admin",
+                "password": "password",
+                "Login": "Login",
+            },
+            "insertion_point": "query:password",
+            "payloads": ["wrong-1", "wrong-2", "wrong-3", "wrong-4", "password"],
+            "known_valid_payload": "password",
+        }
+    )
+
+    assert result.output.status != "invalid_arguments", result.output.summary
+    template_payload = next(
+        payload
+        for path, payload in client.calls
+        if path.endswith("/web-traffic/templates")
+    )
+    assert template_payload["query_params"]["username"] == ["admin"]
+    assert template_payload["query_params"]["password"] == ["password"]
+    assert template_payload["query_params"]["Login"] == ["Login"]
+
+
 def test_state_change_workflow_applies_shared_headers_and_string_assertions(
     tmp_path,
 ) -> None:

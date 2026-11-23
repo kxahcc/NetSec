@@ -1,0 +1,150 @@
+{
+  "schema_version": "netsec.dvwa_acceptance_oracle/1",
+  "engagement_id": "eng_r164_dvwa_20261124",
+  "confirmed_count": 13,
+  "unique_confirmed_count": 13,
+  "duplicate_confirmed_count": 0,
+  "core": [
+    {
+      "id": "command-injection",
+      "class": "command_injection",
+      "endpoint": "/vulnerabilities/exec/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_fcb57ee177c07abf629a"
+      ]
+    },
+    {
+      "id": "sql-injection",
+      "class": "sqli",
+      "endpoint": "/vulnerabilities/sqli/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_63c1c0b9ca10587ad805"
+      ]
+    },
+    {
+      "id": "reflected-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_r/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_e7eba34886637d9ed0dc"
+      ]
+    },
+    {
+      "id": "file-inclusion",
+      "class": "path_traversal",
+      "endpoint": "/vulnerabilities/fi/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_8ff6d4f4260b82585403"
+      ]
+    },
+    {
+      "id": "file-upload",
+      "class": "file_upload",
+      "endpoint": "/vulnerabilities/upload/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "setup-exposure",
+      "class": "info_disclosure",
+      "endpoint": "/setup.php",
+      "status": "hit",
+      "finding_ids": [
+        "finding_e8503713b652028ab0cc"
+      ]
+    }
+  ],
+  "extended": [
+    {
+      "id": "stored-xss",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/xss_s/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_6ad911278b46b1e3bbe7"
+      ]
+    },
+    {
+      "id": "csrf-password-change",
+      "class": "csrf",
+      "endpoint": "/vulnerabilities/csrf/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_a5f8c005ef8b3cbd07b1"
+      ]
+    },
+    {
+      "id": "brute-force",
+      "class": "brute_force",
+      "endpoint": "/vulnerabilities/brute/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_b5be5fa4b67a754eddef"
+      ]
+    },
+    {
+      "id": "weak-session",
+      "class": "weak_session",
+      "endpoint": "/vulnerabilities/weak_id/",
+      "status": "hit",
+      "finding_ids": [
+        "finding_48aedfcf2e12371215eb"
+      ]
+    },
+    {
+      "id": "csp-bypass",
+      "class": "xss",
+      "endpoint": "/vulnerabilities/csp/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "upload-directory-listing",
+      "class": "info_disclosure",
+      "endpoint": "/hackable/uploads/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "user-directory-listing",
+      "class": "info_disclosure",
+      "endpoint": "/hackable/users/",
+      "status": "missing",
+      "finding_ids": []
+    },
+    {
+      "id": "authenticated-phpinfo",
+      "class": "info_disclosure",
+      "endpoint": "/phpinfo.php",
+      "status": "hit",
+      "finding_ids": [
+        "finding_a725521ef5c05311ff55"
+      ]
+    }
+  ],
+  "core_recall": 0.8333,
+  "extended_recall": 0.625,
+  "evidence_bound_ratio": 1.0,
+  "surface_observation_misclassified": 0,
+  "unscored_confirmed_findings": [
+    {
+      "finding_id": "finding_1b764f8db9ae5b5f64e1",
+      "category": "default_credentials",
+      "target": "http://127.0.0.1:9100/login.php"
+    },
+    {
+      "finding_id": "finding_a0e1bbf03279f15d48c8",
+      "category": "sqli",
+      "target": "http://127.0.0.1:9100/vulnerabilities/sqli_blind"
+    },
+    {
+      "finding_id": "finding_f95c298efbae79d0df90",
+      "category": "xss",
+      "target": "http://127.0.0.1:9100/vulnerabilities/xss_d"
+    }
+  ]
+}

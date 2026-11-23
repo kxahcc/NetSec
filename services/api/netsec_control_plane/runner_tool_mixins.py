@@ -50,6 +50,24 @@ def _normalize_http_request_object(value: Any) -> dict[str, Any]:
     return normalized
 
 
+def _normalize_query_parameter_map(value: Any) -> dict[str, list[str]]:
+    """Normalize provider query maps without splitting scalar values."""
+
+    if not isinstance(value, Mapping):
+        return {}
+    normalized: dict[str, list[str]] = {}
+    for raw_key, raw_values in value.items():
+        key = str(raw_key)
+        if raw_values is None:
+            items: tuple[Any, ...] = ()
+        elif isinstance(raw_values, (list, tuple, set, frozenset)):
+            items = tuple(raw_values)
+        else:
+            items = (raw_values,)
+        normalized[key] = [str(item) for item in items]
+    return normalized
+
+
 def _normalize_assert_status(value: Any) -> tuple[int, ...]:
     """Normalize a status assertion into a bounded set of HTTP status codes.
 
@@ -1693,10 +1711,9 @@ class _WebTrafficToolMixin:
         if not url:
             return ""
         parsed_url = urlparse(url)
-        query_params = {
-            str(key): [str(item) for item in (values or [])]
-            for key, values in (arguments.get("query_params") or {}).items()
-        }
+        query_params = _normalize_query_parameter_map(
+            arguments.get("query_params")
+        )
         if parsed_url.query:
             for key, values in parse_qs(
                 parsed_url.query,
@@ -1748,10 +1765,9 @@ class _WebTrafficToolMixin:
         if arguments.get("headers"):
             payload["headers_override"] = dict(arguments["headers"])
         if arguments.get("query_params"):
-            payload["query_params_override"] = {
-                str(key): [str(item) for item in (values or [])]
-                for key, values in arguments["query_params"].items()
-            }
+            payload["query_params_override"] = _normalize_query_parameter_map(
+                arguments["query_params"]
+            )
         if arguments.get("body") is not None:
             payload["body_override"] = str(arguments["body"])
         markers = tuple(str(item) for item in (arguments.get("assert_contains") or ()) if str(item))
@@ -1958,6 +1974,10 @@ class _WebTrafficToolMixin:
             normalized = dict(value)
             if shared_headers and not isinstance(normalized.get("headers"), Mapping):
                 normalized["headers"] = dict(shared_headers)
+            if "query_params" in normalized:
+                normalized["query_params"] = _normalize_query_parameter_map(
+                    normalized.get("query_params")
+                )
             for key in ("assert_contains", "assert_not_contains"):
                 marker_value = normalized.get(key)
                 if isinstance(marker_value, str):
@@ -2943,7 +2963,11 @@ class _WebTrafficToolMixin:
                 if "=" in inline_body
                 else "none"
             )
+        normalized_query_params = _normalize_query_parameter_map(
+            arguments.get("query_params")
+        )
         query_fields = set(parse_qs(urlparse(inline_url).query))
+        query_fields.update(normalized_query_params)
         body_fields: set[str] = set()
         if inline_body and body_type == "form":
             body_fields = {
@@ -3039,7 +3063,7 @@ class _WebTrafficToolMixin:
         field_names: set[str] = set()
         available_prefix = kind
         if kind == "query":
-            fields_known = bool(inline_url)
+            fields_known = bool(inline_url or normalized_query_params)
             field_names = query_fields
         elif kind in {"form", "json", "body"}:
             fields_known = bool(inline_body)

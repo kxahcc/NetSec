@@ -71,6 +71,10 @@ from netsec_agent_framework.host_target_loop import (  # noqa: E402
     _record_typed_evidence_facts,
     _record_tool_repair_facts,
     _append_action_reflexion_checkpoint,
+    _compact_durable_tool_result,
+    _execution_observation_control,
+    _state_change_is_relevant_to_read,
+    _proof_tail_turn_allowance,
     _sensitive_surface_exposure,
     _derived_probe_surfaces_from_evidence,
     _request_auth_provenance,
@@ -11384,6 +11388,78 @@ def test_settlement_boundary_resets_only_the_consecutive_repair_streak() -> None
     assert "consecutive_model_contract_failures" not in state.budget
     assert "model_contract_failure_signature" not in state.budget
     assert "contract_repair_ledger_fingerprint" not in state.budget
+
+
+def test_compensated_sibling_state_change_authorizes_credential_oracle_refresh() -> None:
+    workflow = {
+        "tool_id": "http_state_change_workflow",
+        "status": "success",
+        "request_arguments": {
+            "change": {
+                "url": "http://target.test/vulnerabilities/csrf/",
+                "method": "GET",
+                "query_params": {
+                    "password_new": "temporary",
+                    "password_conf": "temporary",
+                },
+            },
+            "rollback": {
+                "url": "http://target.test/vulnerabilities/csrf/",
+                "method": "GET",
+            },
+        },
+    }
+
+    assert _state_change_is_relevant_to_read(
+        {
+            "url": "http://target.test/vulnerabilities/brute/",
+            "method": "GET",
+        },
+        workflow,
+    )
+
+
+def test_proof_tail_scales_for_distinct_mandatory_surfaces() -> None:
+    surfaces = [
+        {"endpoint": f"http://target.test/mechanism/{index}"}
+        for index in range(5)
+    ]
+    surfaces.append({"endpoint": "http://target.test/mechanism/0"})
+
+    assert _proof_tail_turn_allowance(surfaces) == 10
+    assert _proof_tail_turn_allowance(
+        [{"endpoint": f"http://target.test/mechanism/{index}"} for index in range(12)]
+    ) == 12
+
+
+def test_observation_control_survives_durable_result_compaction() -> None:
+    call = {
+        "call_id": "call-refresh",
+        "tool_id": "curl_http_probe",
+        "arguments": {
+            "url": "http://target.test/credential-oracle",
+            "method": "GET",
+            "fresh_observation": True,
+            "reuse_policy": "refresh",
+        },
+    }
+    result = {
+        "call_id": "call-refresh",
+        "tool_id": "curl_http_probe",
+        "status": "success",
+        "request_arguments": call["arguments"],
+        "turn_index": 5,
+    }
+    result["observation_control"] = _execution_observation_control(result, call)
+    result["intentional_refresh"] = True
+
+    compact = _compact_durable_tool_result(result)
+
+    assert compact["observation_control"] == {
+        "fresh_observation": True,
+        "reuse_policy": "refresh",
+    }
+    assert compact["intentional_refresh"] is True
 
 
 def test_new_evidence_at_the_proof_boundary_gets_one_bounded_proof_tail() -> None:

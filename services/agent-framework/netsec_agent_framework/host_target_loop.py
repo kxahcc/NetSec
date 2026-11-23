@@ -322,6 +322,7 @@ _TARGET_UNREACHABLE_SETTLEMENT_THRESHOLD = 2
 _MAX_COVERAGE_RECORDS_PER_TURN = 10
 _MAX_CLAIMS_PER_TURN = 8
 _PROOF_TAIL_TURNS = 6
+_MAX_PROOF_TAIL_TURNS = 12
 _MAX_PROOF_TAIL_SEGMENTS = 1
 _MAX_TRANSCRIPT_TOOL_ARGUMENT_CHARS = 320
 _HOST_TRANSCRIPT_COMPACT_TO_RATIO = 0.25
@@ -1038,6 +1039,25 @@ class HostTargetLoopRunner:
             else ()
         )
         results = model_results + safe_get_results + tuple(blocked_calls)
+        calls_by_id = {
+            str(call.get("call_id") or call.get("id") or ""): call
+            for call in allowed_calls
+            if isinstance(call, Mapping)
+        }
+        annotated_results: list[dict[str, Any]] = []
+        for result in results:
+            row = dict(result)
+            call = calls_by_id.get(str(row.get("call_id") or ""))
+            if call is not None:
+                control = _execution_observation_control(row, call)
+                if control:
+                    row["observation_control"] = control
+                    if control.get("fresh_observation") or (
+                        str(control.get("reuse_policy") or "") == "refresh"
+                    ):
+                        row["intentional_refresh"] = True
+            annotated_results.append(row)
+        results = tuple(annotated_results)
         update = state.model_copy(deep=True)
         update.recent_results.extend(results)
         if safe_get_calls:
@@ -2730,13 +2750,18 @@ class HostTargetLoopRunner:
             and current_blocking_debt_count
             and mandatory_closure_surfaces
         ):
+            tail_turns = _proof_tail_turn_allowance(
+                mandatory_closure_surfaces,
+                high_value_proof_surfaces,
+                unvisited_surface_endpoints(state),
+            )
             # Settlement is for organizing existing evidence, not for proving
             # a state-changing mechanism. If the proof boundary arrives while
             # mandatory closure surfaces are still live, give exactly one
             # bounded target-tool continuation. The existing no-progress guard
             # prevents this from becoming a second unlimited proof loop.
             state.budget["proof_tail_used"] = True
-            state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
+            state.budget["proof_tail_turns"] = tail_turns
             state.budget["proof_tail_segments"] = _MAX_PROOF_TAIL_SEGMENTS
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
@@ -2745,7 +2770,7 @@ class HostTargetLoopRunner:
                 current_blocking_debt_count
             )
             state.budget["proof_tail_baseline_accepted_count"] = current_accepted_count
-            state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
+            state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = (
                 "mandatory_closure_surfaces_before_settlement"
@@ -2753,7 +2778,7 @@ class HostTargetLoopRunner:
             state.memory.append(
                 {
                     "kind": "proof_tail_granted",
-                    "turns": _PROOF_TAIL_TURNS,
+                    "turns": tail_turns,
                     "reason": (
                         "mandatory state-changing mechanisms require proof or a "
                         "target-bound terminal disposition"
@@ -2771,8 +2796,13 @@ class HostTargetLoopRunner:
             and current_blocking_debt_count
             and high_value_proof_surfaces
         ):
+            tail_turns = _proof_tail_turn_allowance(
+                mandatory_closure_surfaces,
+                high_value_proof_surfaces,
+                unvisited_surface_endpoints(state),
+            )
             state.budget["proof_tail_used"] = True
-            state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
+            state.budget["proof_tail_turns"] = tail_turns
             state.budget["proof_tail_segments"] = _MAX_PROOF_TAIL_SEGMENTS
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
@@ -2781,7 +2811,7 @@ class HostTargetLoopRunner:
                 current_blocking_debt_count
             )
             state.budget["proof_tail_baseline_accepted_count"] = current_accepted_count
-            state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
+            state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = (
                 "high_value_proof_lane_before_settlement"
@@ -2789,7 +2819,7 @@ class HostTargetLoopRunner:
             state.memory.append(
                 {
                     "kind": "proof_tail_granted",
-                    "turns": _PROOF_TAIL_TURNS,
+                    "turns": tail_turns,
                     "reason": (
                         "client-execution or bounded-credential surfaces require "
                         "their registered proof lane before settlement"
@@ -2807,6 +2837,9 @@ class HostTargetLoopRunner:
             and _non_negative_int(state.turn_index) >= proof_limit
             and unvisited_surface_endpoints(state, limit=1)
         ):
+            tail_turns = _proof_tail_turn_allowance(
+                unvisited_surface_endpoints(state)
+            )
             # A comprehensive target session must not enter settlement merely
             # because its proof-turn counter hit the limit while already
             # discovered same-origin endpoints are still unvisited. R93 reached
@@ -2815,7 +2848,7 @@ class HostTargetLoopRunner:
             # impossible. Grant one bounded breadth tail to visit/ disposition
             # the remaining surface.
             state.budget["proof_tail_used"] = True
-            state.budget["proof_tail_turns"] = _PROOF_TAIL_TURNS
+            state.budget["proof_tail_turns"] = tail_turns
             state.budget["proof_tail_segments"] = _MAX_PROOF_TAIL_SEGMENTS
             state.budget["proof_tail_granted_turn"] = state.turn_index
             state.budget["proof_tail_baseline_evidence_turn"] = last_evidence_turn
@@ -2824,13 +2857,13 @@ class HostTargetLoopRunner:
                 current_blocking_debt_count
             )
             state.budget["proof_tail_baseline_accepted_count"] = current_accepted_count
-            state.budget["proof_tail_end_turn"] = state.turn_index + _PROOF_TAIL_TURNS
+            state.budget["proof_tail_end_turn"] = state.turn_index + tail_turns
             state.budget["effective_turn_limit"] = state.budget["proof_tail_end_turn"]
             state.budget["proof_tail_reason"] = "unvisited_surface_frontier_before_settlement"
             state.memory.append(
                 {
                     "kind": "proof_tail_granted",
-                    "turns": _PROOF_TAIL_TURNS,
+                    "turns": tail_turns,
                     "reason": "remaining discovered endpoints require final breadth review",
                     "turn_index": state.turn_index,
                 }
@@ -3582,6 +3615,66 @@ def _successful_result_may_change_target_state(result: Mapping[str, Any]) -> boo
     return False
 
 
+def _proof_tail_turn_allowance(*surface_groups: Iterable[Any]) -> int:
+    """Scale the final proof allowance to the number of distinct live surfaces.
+
+    Each unresolved surface may need one observation and one proof action. A
+    single six-turn tail was too short when several mandatory surfaces were
+    still live at the proof boundary. Keep the allowance bounded and deduplicate
+    by endpoint so broad state/input debt on one page cannot inflate it.
+    """
+
+    endpoints: set[str] = set()
+    for rows in surface_groups:
+        for row in rows or ():
+            if isinstance(row, Mapping):
+                endpoint = (
+                    row.get("endpoint")
+                    or row.get("target")
+                    or row.get("url")
+                    or ""
+                )
+            else:
+                endpoint = row
+            key = _canonical_endpoint(endpoint)
+            if key:
+                endpoints.add(key)
+    return min(
+        _MAX_PROOF_TAIL_TURNS,
+        max(_PROOF_TAIL_TURNS, len(endpoints) * 2),
+    )
+
+
+def _execution_observation_control(
+    result: Mapping[str, Any],
+    call: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Carry an explicit freshness decision into the durable result audit."""
+
+    arguments = call.get("arguments")
+    arguments = arguments if isinstance(arguments, Mapping) else {}
+    existing = result.get("observation_control")
+    existing = dict(existing) if isinstance(existing, Mapping) else {}
+    fresh = bool(
+        call.get("fresh_observation")
+        or arguments.get("fresh_observation")
+        or existing.get("fresh_observation")
+    )
+    reuse_policy = str(
+        call.get("reuse_policy")
+        or arguments.get("reuse_policy")
+        or existing.get("reuse_policy")
+        or "reuse_read_only"
+    )
+    if not fresh and reuse_policy != "refresh" and not existing:
+        return {}
+    return {
+        **existing,
+        "fresh_observation": fresh,
+        "reuse_policy": reuse_policy,
+    }
+
+
 def _state_change_is_relevant_to_read(
     read_arguments: Any,
     state_result: Mapping[str, Any],
@@ -3614,6 +3707,25 @@ def _state_change_is_relevant_to_read(
         return False
     if tool_id == "web_login_form":
         return True
+    if tool_id == "http_state_change_workflow":
+        change_text = json.dumps(change, ensure_ascii=False, default=str).casefold()
+        if any(
+            marker in change_text
+            for marker in (
+                "password_new",
+                "password_conf",
+                "change_password",
+                "change-password",
+                "security_level",
+                "seclev_submit",
+                "role",
+                "session",
+            )
+        ):
+            # Credential, role, security-level and session writes can affect
+            # sibling resources even when the mutation endpoint differs from
+            # the later oracle endpoint.
+            return True
     read_path = urlparse(read_url).path.rstrip("/") or "/"
     state_path = urlparse(state_url).path.rstrip("/") or "/"
     return (
@@ -10582,6 +10694,16 @@ def _compact_durable_tool_result(result: Mapping[str, Any]) -> dict[str, Any]:
         "turn_index": _non_negative_int(result.get("turn_index")),
         "duration_ms": _non_negative_int(result.get("duration_ms")),
         "error": str(result.get("error") or "")[:600],
+        "observation_control": (
+            dict(result.get("observation_control") or {})
+            if isinstance(result.get("observation_control"), Mapping)
+            else {}
+        ),
+        **(
+            {"intentional_refresh": True}
+            if bool(result.get("intentional_refresh"))
+            else {}
+        ),
         **({"loaded_skill": loaded_skill} if loaded_skill else {}),
         **(
             {

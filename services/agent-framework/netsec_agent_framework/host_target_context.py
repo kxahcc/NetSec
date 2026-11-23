@@ -1807,7 +1807,7 @@ def _current_turn_context(state: HostTargetLoopState) -> dict[str, Any]:
             ),
         },
         "coordination_contract": {
-            "mutation": "Use http_state_change_workflow; credential changes require asserted baseline + identical readback after rollback.",
+            "mutation": "State workflow = durable cross-request writes; transient POST form = browser fill/click/expect.",
             "negative": "Close mechanism debt only with applicability_records.narrowed=[class], evidence basis and reason.",
             "test_artifact": "Payload/control paths are not target endpoints; disposition them, do not create endpoint debt.",
             "target_graph": "record_state: target_resource_updates, target_relation_updates, target_flow_updates.",

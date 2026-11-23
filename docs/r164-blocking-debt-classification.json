@@ -1,0 +1,613 @@
+{
+  "schema_version": "netsec.r164_blocking_debt_classification/1",
+  "engagement_id": "eng_r164_dvwa_20261124",
+  "host_run_id": "host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881",
+  "total_count": 18,
+  "blocking_count": 18,
+  "deferred_count": 0,
+  "rows": [
+    {
+      "debt_id": "debt_0d704586b70709a6263e",
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/javascript",
+      "mechanism_class": "xss",
+      "effect_kind": "client_execution",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_9427dfeff1352856a0b6",
+      "hypothesis_id": "",
+      "metadata": {
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/javascript",
+            "method": "POST",
+            "location": "body_form",
+            "name": "phrase"
+          }
+        ],
+        "effect_kind": "",
+        "unit_count": 1,
+        "observed_basis": [
+          "surface_semantics",
+          "text input can reach an HTML or script sink"
+        ],
+        "evidence_shapes": [
+          "browser execution at the exact observed client sink; the claimed field must be bound by the evidence"
+        ],
+        "origins": [
+          "surface_semantics"
+        ],
+        "mechanism_classes": [
+          "xss"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_0e7e8f2b22b718ffac3c",
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/upload",
+      "mechanism_class": "file_upload",
+      "effect_kind": "state_change",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_d5e2bfce708c4ebc4d2c",
+      "hypothesis_id": "",
+      "metadata": {
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/upload",
+            "method": "POST",
+            "location": "upload",
+            "name": "uploaded"
+          }
+        ],
+        "effect_kind": "",
+        "unit_count": 1,
+        "observed_basis": [
+          "surface_semantics",
+          "file control can write attacker-selected content"
+        ],
+        "evidence_shapes": [
+          "accepted write + independent readback/execution; cleanup is tracked as separate operational debt"
+        ],
+        "origins": [
+          "surface_semantics"
+        ],
+        "mechanism_classes": [
+          "file_upload"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_1cf9bbd1061c84a255c9",
+      "kind": "mutation",
+      "target": "http://127.0.0.1:9100/vulnerabilities/brute",
+      "mechanism_class": "",
+      "effect_kind": "custom",
+      "reason": "durable mutation has not been verified as restored",
+      "classification": "requires_target_cleanup_readback",
+      "surface_fact_id": "",
+      "hypothesis_id": "",
+      "metadata": {
+        "mutation_id": "f4e6dc29d8c4e02d64950ece"
+      }
+    },
+    {
+      "debt_id": "debt_2ade9663af3e48e6b820",
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/captcha",
+      "mechanism_class": "",
+      "effect_kind": "custom",
+      "reason": "input semantics have not been reviewed",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_d821f3de72472a773dad",
+      "hypothesis_id": "",
+      "metadata": {
+        "basis": "unreviewed_input",
+        "unit": {
+          "endpoint": "http://127.0.0.1:9100/vulnerabilities/captcha",
+          "method": "POST",
+          "location": "body_form",
+          "name": "password_conf"
+        },
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/captcha",
+            "method": "POST",
+            "location": "body_form",
+            "name": "password_new"
+          },
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/captcha",
+            "method": "POST",
+            "location": "body_form",
+            "name": "password_conf"
+          }
+        ],
+        "merged_debt_ids": [
+          "debt_9841cbb74c246fbcb301",
+          "debt_0d731c7f91a22d9d82a4"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_2d3c84ad91e1ab48448e",
+      "kind": "evidence_triage",
+      "target": "http://127.0.0.1:9100/vulnerabilities/javascript",
+      "mechanism_class": "",
+      "effect_kind": "custom",
+      "reason": "strong target evidence has not been attributed to a model-owned hypothesis or explicitly disposed of",
+      "classification": "requires_model_disposition_of_existing_evidence",
+      "surface_fact_id": "",
+      "hypothesis_id": "",
+      "metadata": {
+        "opportunity_id": "evidence-opportunity-5b39511c0fcd12c9",
+        "opportunity_ids": [
+          "evidence-opportunity-5b39511c0fcd12c9"
+        ],
+        "merged_debt_ids": [
+          "debt_2d3c84ad91e1ab48448e"
+        ],
+        "method": "GET",
+        "parameter": "phrase",
+        "fact_kinds": [
+          "http_differential",
+          "http_response"
+        ],
+        "evidence_refs": [
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:a3b7152bda3fe7ea71d42a67"
+        ],
+        "suggested_claim_classes": []
+      }
+    },
+    {
+      "debt_id": "debt_4794b7302499fba38ba6",
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/javascript",
+      "mechanism_class": "",
+      "effect_kind": "custom",
+      "reason": "input semantics have not been reviewed",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_9427dfeff1352856a0b6",
+      "hypothesis_id": "",
+      "metadata": {
+        "basis": "unreviewed_input",
+        "unit": {
+          "endpoint": "http://127.0.0.1:9100/vulnerabilities/javascript",
+          "method": "POST",
+          "location": "body_form",
+          "name": "phrase"
+        },
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/javascript",
+            "method": "POST",
+            "location": "body_form",
+            "name": "phrase"
+          }
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_528df080404494b696d5",
+      "kind": "evidence_triage",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "mechanism_class": "",
+      "effect_kind": "custom",
+      "reason": "strong target evidence has not been attributed to a model-owned hypothesis or explicitly disposed of",
+      "classification": "requires_model_disposition_of_existing_evidence",
+      "surface_fact_id": "",
+      "hypothesis_id": "",
+      "metadata": {
+        "opportunity_id": "evidence-opportunity-d6038919793fa89b",
+        "opportunity_ids": [
+          "evidence-opportunity-d6038919793fa89b"
+        ],
+        "merged_debt_ids": [
+          "debt_528df080404494b696d5"
+        ],
+        "method": "GET",
+        "parameter": "include",
+        "fact_kinds": [
+          "http_differential",
+          "http_response"
+        ],
+        "evidence_refs": [
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:5606b5717eb363088a94839a"
+        ],
+        "suggested_claim_classes": []
+      }
+    },
+    {
+      "debt_id": "debt_5d3479ff51dd0c89f7cb",
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/javascript",
+      "mechanism_class": "xss",
+      "effect_kind": "client_execution",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_b81a432d2a57451e3b22",
+      "hypothesis_id": "",
+      "metadata": {
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/javascript",
+            "method": "GET",
+            "location": "query",
+            "name": "phrase"
+          }
+        ],
+        "effect_kind": "",
+        "unit_count": 1,
+        "observed_basis": [
+          "surface_semantics",
+          "text input can reach an HTML or script sink",
+          "browser_verify",
+          "curl_http_probe",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:50eed6c508d8cbb99b6fbf0a",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:8934671fa69ecda782943d21",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:a3b7152bda3fe7ea71d42a67",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:f3ce57a5a81eae45b1e3ff23",
+          "successful_target_observation"
+        ],
+        "evidence_shapes": [
+          "browser execution at the exact observed client sink; the claimed field must be bound by the evidence"
+        ],
+        "origins": [
+          "surface_semantics"
+        ],
+        "mechanism_classes": [
+          "xss"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_676ec899421d7fc35729",
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp/source/jsonp.php",
+      "mechanism_class": "open_redirect",
+      "effect_kind": "redirection",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_420505c71b30e6cdc760",
+      "hypothesis_id": "",
+      "metadata": {
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/csp/source/jsonp.php",
+            "method": "GET",
+            "location": "query",
+            "name": "callback"
+          }
+        ],
+        "effect_kind": "",
+        "unit_count": 1,
+        "observed_basis": [
+          "surface_semantics",
+          "destination-like input can influence redirects",
+          "browser_verify",
+          "curl_http_probe",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:2d3ca56a63af8a070f40e713",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:3b121a56edf1bf5cb86018e8",
+          "successful_target_observation"
+        ],
+        "evidence_shapes": [
+          "control destination versus external destination response behavior"
+        ],
+        "origins": [
+          "surface_semantics"
+        ],
+        "mechanism_classes": [
+          "open_redirect"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_682576d28cc91f591db3",
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/captcha",
+      "mechanism_class": "csrf",
+      "effect_kind": "state_change",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_d821f3de72472a773dad",
+      "hypothesis_id": "",
+      "metadata": {
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/captcha",
+            "method": "POST",
+            "location": "body_form",
+            "name": "password_new"
+          },
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/captcha",
+            "method": "POST",
+            "location": "body_form",
+            "name": "password_conf"
+          }
+        ],
+        "effect_kind": "",
+        "unit_count": 2,
+        "observed_basis": [
+          "surface_semantics",
+          "password-change request needs anti-CSRF verification"
+        ],
+        "evidence_shapes": [
+          "cross-site ambient-session state change allowed by cookie SameSite/method semantics, independent readback and verified restoration"
+        ],
+        "origins": [
+          "surface_semantics"
+        ],
+        "mechanism_classes": [
+          "csrf"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_6b6a20a4f3f45d0a6243",
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "mechanism_class": "xss",
+      "effect_kind": "client_execution",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_f0fc25a26d5e8739da6c",
+      "hypothesis_id": "",
+      "metadata": {
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/csp",
+            "method": "GET",
+            "location": "query",
+            "name": "include"
+          }
+        ],
+        "effect_kind": "",
+        "unit_count": 1,
+        "observed_basis": [
+          "surface_semantics",
+          "text input can reach an HTML or script sink",
+          "browser_verify",
+          "curl_http_probe",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:23e469a405d51108379b730c",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:5606b5717eb363088a94839a",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:88070e17640e1456264bbf22",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:d007ea8674f5479704e0dbdc",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:dbda489bbd4e6be101f80a81",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:ec70f3bd86d844bcc7bbc8cb",
+          "successful_target_observation"
+        ],
+        "evidence_shapes": [
+          "browser execution at the exact observed client sink; the claimed field must be bound by the evidence"
+        ],
+        "origins": [
+          "surface_semantics"
+        ],
+        "mechanism_classes": [
+          "xss"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_71fa7853bd98b4cf2756",
+      "kind": "evidence_triage",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp/source/jsonp.php",
+      "mechanism_class": "",
+      "effect_kind": "custom",
+      "reason": "strong target evidence has not been attributed to a model-owned hypothesis or explicitly disposed of",
+      "classification": "requires_model_disposition_of_existing_evidence",
+      "surface_fact_id": "",
+      "hypothesis_id": "",
+      "metadata": {
+        "opportunity_id": "evidence-opportunity-84d857df3f9dc67a",
+        "opportunity_ids": [
+          "evidence-opportunity-84d857df3f9dc67a"
+        ],
+        "merged_debt_ids": [
+          "debt_71fa7853bd98b4cf2756"
+        ],
+        "method": "GET",
+        "parameter": "callback",
+        "fact_kinds": [
+          "http_response",
+          "script-callback-surface"
+        ],
+        "evidence_refs": [
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:3b121a56edf1bf5cb86018e8"
+        ],
+        "suggested_claim_classes": [
+          "xss"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_9347f9797a923367adf3",
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "mechanism_class": "xss",
+      "effect_kind": "client_execution",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_b1a2a41390d08c68f777",
+      "hypothesis_id": "",
+      "metadata": {
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/csp",
+            "method": "POST",
+            "location": "body_form",
+            "name": "include"
+          }
+        ],
+        "effect_kind": "",
+        "unit_count": 1,
+        "observed_basis": [
+          "surface_semantics",
+          "text input can reach an HTML or script sink"
+        ],
+        "evidence_shapes": [
+          "browser execution at the exact observed client sink; the claimed field must be bound by the evidence"
+        ],
+        "origins": [
+          "surface_semantics"
+        ],
+        "mechanism_classes": [
+          "xss"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_a113942e93a6de27d0c4",
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp/source/jsonp.php",
+      "mechanism_class": "xss",
+      "effect_kind": "client_execution",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_420505c71b30e6cdc760",
+      "hypothesis_id": "",
+      "metadata": {
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/csp/source/jsonp.php",
+            "method": "GET",
+            "location": "query",
+            "name": "callback"
+          }
+        ],
+        "effect_kind": "",
+        "unit_count": 1,
+        "observed_basis": [
+          "surface_semantics",
+          "observed client-rendered surface accepts content that can reach a markup or script sink",
+          "browser_verify",
+          "curl_http_probe",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:2d3ca56a63af8a070f40e713",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:3b121a56edf1bf5cb86018e8",
+          "successful_target_observation"
+        ],
+        "evidence_shapes": [
+          "browser execution at the exact observed client sink; the claimed field must be bound by the evidence"
+        ],
+        "origins": [
+          "surface_semantics"
+        ],
+        "mechanism_classes": [
+          "xss"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_ab05e8df7d975f2c9f22",
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp",
+      "mechanism_class": "",
+      "effect_kind": "custom",
+      "reason": "input semantics have not been reviewed",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_b1a2a41390d08c68f777",
+      "hypothesis_id": "",
+      "metadata": {
+        "basis": "unreviewed_input",
+        "unit": {
+          "endpoint": "http://127.0.0.1:9100/vulnerabilities/csp",
+          "method": "POST",
+          "location": "body_form",
+          "name": "include"
+        },
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/csp",
+            "method": "POST",
+            "location": "body_form",
+            "name": "include"
+          }
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_c6274872f19de9296eff",
+      "kind": "surface_review",
+      "target": "http://127.0.0.1:9100/vulnerabilities/upload",
+      "mechanism_class": "",
+      "effect_kind": "custom",
+      "reason": "input semantics have not been reviewed",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_d5e2bfce708c4ebc4d2c",
+      "hypothesis_id": "",
+      "metadata": {
+        "basis": "unreviewed_input",
+        "unit": {
+          "endpoint": "http://127.0.0.1:9100/vulnerabilities/upload",
+          "method": "POST",
+          "location": "upload",
+          "name": "uploaded"
+        },
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/upload",
+            "method": "POST",
+            "location": "upload",
+            "name": "uploaded"
+          }
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_d9e3748df7537f5f7d5d",
+      "kind": "mechanism",
+      "target": "http://127.0.0.1:9100/vulnerabilities/csp/source/jsonp.php",
+      "mechanism_class": "ssrf",
+      "effect_kind": "server_side_request",
+      "reason": "surface_semantics_requires_review_or_justified_narrowing",
+      "classification": "requires_target_observation_or_proof",
+      "surface_fact_id": "surface_420505c71b30e6cdc760",
+      "hypothesis_id": "",
+      "metadata": {
+        "units": [
+          {
+            "endpoint": "http://127.0.0.1:9100/vulnerabilities/csp/source/jsonp.php",
+            "method": "GET",
+            "location": "query",
+            "name": "callback"
+          }
+        ],
+        "effect_kind": "",
+        "unit_count": 1,
+        "observed_basis": [
+          "surface_semantics",
+          "destination-like input can influence a server-side fetch",
+          "browser_verify",
+          "curl_http_probe",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:2d3ca56a63af8a070f40e713",
+          "ev_tool_host_asset_url_798054e338c75cb22395_handoff_2eba39c6302c4881:3b121a56edf1bf5cb86018e8",
+          "successful_target_observation"
+        ],
+        "evidence_shapes": [
+          "server-side fetch of an attacker-chosen destination with independent effect"
+        ],
+        "origins": [
+          "surface_semantics"
+        ],
+        "mechanism_classes": [
+          "ssrf"
+        ]
+      }
+    },
+    {
+      "debt_id": "debt_ea41478b49f1c23564b8",
+      "kind": "mutation",
+      "target": "http://127.0.0.1:9100/vulnerabilities/brute",
+      "mechanism_class": "",
+      "effect_kind": "custom",
+      "reason": "durable mutation has not been verified as restored",
+      "classification": "requires_target_cleanup_readback",
+      "surface_fact_id": "",
+      "hypothesis_id": "",
+      "metadata": {
+        "mutation_id": "aa419bb9d2d2dc26d116a18c"
+      }
+    }
+  ]
+}

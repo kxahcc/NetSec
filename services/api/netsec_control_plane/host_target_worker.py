@@ -404,10 +404,14 @@ _HOST_TARGET_TOOL_CONTRACT_HINTS = {
     ),
     "browser_verify": (
         "Use for browser observation or execution assertions. Durable browser "
-        "state changes must use http_state_change_workflow with rollback proof."
+        "state changes must use http_state_change_workflow with rollback proof. "
+        "A transient POST form whose script/client effect is produced by the "
+        "submitted response can be proved directly with fill/click/expect."
     ),
     "http_state_change_workflow": (
-        "For credential changes include baseline, change, post-change readback, "
+        "Use for durable cross-request writes, not every POST. Every HTTP stage "
+        "accepts scalar or array query_params. For credential changes include "
+        "baseline, change, post-change readback, "
         "rollback, and the same readback after rollback. For stored client-side "
         "execution, set effect_probe to browser_verify while the write is still "
         "present; rollback remains mandatory and executes afterward."

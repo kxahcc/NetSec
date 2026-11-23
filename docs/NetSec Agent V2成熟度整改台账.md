@@ -2427,3 +2427,35 @@ compileall、diff-check、frontend typecheck/build/i18n/run-vocabulary/bundle �
 当前结论：代码层通过，但 live-run 仍为 **NO-GO**。必须先按
 `docs/r163-closure-audit.md` 完成 current-commit exact package、Kali strict-clean、同包回归、
 service health、provider/tooling/DVWA preflight，才具备下一次单一 clean acceptance run 资格。
+
+### R164 clean acceptance run 与事后收口（2026-11-24）
+
+R164 按授权只运行一次，build `a4f1d4d37`、dirty=false、模型
+`deepseek_official/deepseek-flash`。Host 在 turn 102 以
+`budget_exhausted / max_turns_exhausted` 结束；Report Writer 最终完成，运行后 task/run/lane/lease
+均为 0。结果不改写为成功。
+
+R164 得到 13 confirmed findings、13 accepted verdicts、0 orphan、0 duplicate，core recall
+`5/6`、extended `5/8`、endpoint coverage `96.97%`、coverage debt 18、cache `90.04%`。
+接受评分 `0.70 / FAIL`，capability high-watermark、behavior-strict 和 scorecard 仍失败。
+
+共同根因和修复：
+
+- scalar `query_params` 被按字符串逐字符拆分，导致 8 个 intruder invalid-argument 和约 10 个
+  credential oracle/CSRF workflow baseline 失败。模板、replay、state workflow 和 intruder
+  field discovery 统一归一 scalar/list query 值，并有 fail-first 回归。
+- proof tail 固定 6 回合，无法覆盖多个 live mandatory surfaces。现在按 distinct
+  mandatory/high-value/unvisited endpoint 扩展，最低 6、最高 12，仍只允许一个 bounded tail。
+- transient POST form 与 durable write 分离。CSP 这类响应内 client execution 使用
+  `browser_verify` fill/click/expect；不得被迫进入跨请求 rollback 事务。
+- mutation 后合法 refresh 标记在 result compaction 中丢失。call-scoped
+  `observation_control` 现在进入 durable result；凭据/角色/安全级别/session 变更可授权同源
+  sibling oracle 刷新，无关 upload 写仍不能授权 SQLi 页面重读。
+- R164 的 file upload、CSP、uploads/users directory 未在 proof tail 前闭环。这部分不能靠
+  reducer 洗白，仍需下一轮 live 验证；本轮只关闭了已由 trace 证明的共同确定性原因。
+
+冻结产物：`docs/r164-after-action.md`、`docs/r164-acceptance-scorecard.*`、
+`docs/r164-dvwa-oracle.json`、`docs/r164-capability-gate.json`、
+`docs/r164-maturity-gate.json`、`docs/r164-contract-replay.json`、R164 contract/behavior
+traces 和两份 oracle regression。当前仍为 **NO-GO for another live run**，等待本轮后续
+全量回归与 exact-package gate。
