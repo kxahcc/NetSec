@@ -72,6 +72,10 @@
 - maturity gate 单元测试：通过。
 - 全量 unit：`4558 passed, 4 skipped`；guard：`170 passed`；发布门脚本：`264 passed`。
 - R160 maturity gate 当前明确为 FAIL：能力高水位、behavior-strict 和 scorecard 均未通过。
+- 实现提交 `5ac41c440b8609eb634a5efac94fbdae1060df1b` 已打包并部署 Kali r161：
+  exact package SHA256 `a4d533ab270c0f64e72ed5607e4e7c8a3910cfe3e892fcc344df42e1fb5e0cde`，
+  strict verify 通过，同包相关 suite `629 passed`；服务 idle、固定 deepseek-flash
+  1M/900K，live probe=`ok`。
 
 ## 仍然不能宣称的事项
 

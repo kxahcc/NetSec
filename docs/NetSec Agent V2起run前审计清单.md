@@ -654,4 +654,6 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
   behavior-strict 和 scorecard 统一成 fail-closed 门。
 - [x] 新增能力转换矩阵测试，覆盖 9 个 effect shape。
 - [x] 全量 unit `4558 passed, 4 skipped`；guard `170 passed`；发布门脚本 `264 passed`。
-- [ ] exact package 和跨目标场景验证仍需完成；当前仍为 NO-GO。
+- [x] exact package `5ac41c440` 已部署 Kali r161；strict verify 通过，同包相关 suite
+  `629 passed`；服务 idle、固定 deepseek-flash 1M/900K，live probe=`ok`。
+- [ ] 跨目标场景验证仍需完成；当前仍为 NO-GO。

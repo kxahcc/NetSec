@@ -2284,3 +2284,10 @@ uploads directory。仍缺失：SQLi、文件上传、stored XSS、CSRF、brute-
 - 新增能力转换矩阵测试，覆盖 9 个 effect shape；相关 Host/context/tool suite
   `618 passed`；全量 unit `4558 passed, 4 skipped`，guard `170 passed`，发布门脚本
   `264 passed`。详细门定义见 `docs/NetSec Agent V2能力成熟度门.md`。
+
+实现提交 `5ac41c440b8609eb634a5efac94fbdae1060df1b` 已推送并打包为
+`netsec-agent-v2-phase-r-v2-5ac41c440.zip`，SHA256
+`a4d533ab270c0f64e72ed5607e4e7c8a3910cfe3e892fcc344df42e1fb5e0cde`。Kali r161
+strict verify 通过，同包相关 suite `629 passed`；服务绑定 `5ac41c440b86`、dirty=false、
+worker running、active workload 全 0，固定 `deepseek_official / deepseek-flash`、
+1M/900K，live provider probe=`ok`。未启动新的 live run。
