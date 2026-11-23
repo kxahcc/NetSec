@@ -2413,3 +2413,17 @@ targeted Host/coverage/ledger/context/report `655 passed`，Ruff/compileall/diff
 冻结结果见 `docs/r163-postfix-counterfactual.json` 与 `docs/r163-postfix-closure.md`。
 当前仍为 **NO-GO for live run**，下一次 live 验收必须证明 stored XSS、CSP、匿名 setup control
 实际完成并恢复 R124 能力高水位。
+
+### R163 后全面收口审计（2026-11-24）
+
+代码层已知确定性回退已关闭：R163 反事实 orphan accepted verdict `2 → 0`，finish preflight
+passed，canonical debt `46/43 → 37/34`（total/blocking）。剩余 34 条 blocking debt 已逐项归类为
+empirical target interaction，不是已知 reducer 假债。
+
+最终回归：全量 unit `4577 passed, 4 skipped`、guard `170 passed`、acceptance/backend `265 passed`、
+Host/ledger/coverage/contracts `552 passed`、Host target/worker/replay `545 passed`，Ruff、
+compileall、diff-check、frontend typecheck/build/i18n/run-vocabulary/bundle 全部通过。
+
+当前结论：代码层通过，但 live-run 仍为 **NO-GO**。必须先按
+`docs/r163-closure-audit.md` 完成 current-commit exact package、Kali strict-clean、同包回归、
+service health、provider/tooling/DVWA preflight，才具备下一次单一 clean acceptance run 资格。
