@@ -16189,6 +16189,23 @@ def _claim_batch_in_terminal_submission_cooldown(
     return bool(resolved) and all(item in cooldown_ids for item in resolved)
 
 
+def _claim_lane_surface_signature(
+    claim_class: Any,
+    target: Any,
+    method: Any,
+    parameter: Any,
+) -> str:
+    normalized_class = canonical_class_name(claim_class)
+    normalized_target = _canonical_endpoint(target).casefold()
+    normalized_method = str(method or "GET").strip().upper()
+    normalized_parameter = str(parameter or "").strip().casefold()
+    if not normalized_class or not normalized_target:
+        return ""
+    return "\x1f".join(
+        (normalized_class, normalized_target, normalized_method, normalized_parameter)
+    )
+
+
 def validate_agent_decision_turn(
     state: HostTargetLoopState,
     turn: dict[str, Any],
@@ -18196,6 +18213,26 @@ def validate_agent_decision_turn(
                 claim_goal = "prove"
             claim["claim_goal"] = claim_goal
             update.obligations[obligation_id]["claim_goal"] = claim_goal
+            lane_signature = _claim_lane_surface_signature(
+                str(
+                    bound_obligation.get("claim_class")
+                    or claim.get("claim_class")
+                    or claim.get("class")
+                    or ""
+                ),
+                str(bound_obligation.get("target") or claim.get("target") or ""),
+                str(bound_obligation.get("method") or claim.get("method") or ""),
+                str(bound_obligation.get("parameter") or claim.get("parameter") or ""),
+            )
+            cooldown_signatures = update.budget.get(
+                "claim_lane_cooldown_signatures"
+            )
+            if lane_signature and isinstance(cooldown_signatures, Mapping):
+                cooldown_until = _non_negative_int(
+                    cooldown_signatures.get(lane_signature)
+                )
+                if update.turn_index < cooldown_until:
+                    deferred_claim_ids.add(obligation_id)
             update.memory.append(
                 {
                     "kind": (
@@ -18472,6 +18509,25 @@ def validate_agent_decision_turn(
                 # recorded yet; the single raised contract error discarded both.
                 # Keep the under-proven obligation open and cool it down, while
                 # allowing the rest of the batch to reach the independent Judge.
+                lane_signature = _claim_lane_surface_signature(
+                    claim_class_for_lane,
+                    str(obligation.get("target") or claim.get("target") or ""),
+                    str(obligation.get("method") or claim.get("method") or ""),
+                    str(
+                        obligation.get("parameter")
+                        or claim.get("parameter")
+                        or ""
+                    ),
+                )
+                if lane_signature:
+                    cooldowns = dict(
+                        update.budget.get("claim_lane_cooldown_signatures") or {}
+                    )
+                    cooldowns[lane_signature] = max(
+                        _non_negative_int(cooldowns.get(lane_signature)),
+                        update.turn_index + 2,
+                    )
+                    update.budget["claim_lane_cooldown_signatures"] = cooldowns
                 deferred_claim = {
                     "obligation_id": obligation_id,
                     "reason": missing_lane_evidence,

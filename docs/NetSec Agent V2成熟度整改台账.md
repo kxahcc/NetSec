@@ -2385,6 +2385,8 @@ R163 暴露的四类确定性回退已在代码层关闭：
   proof frontier，配置面显式携带 anonymous/none preferred auth modes。
 - report snapshot 使用旧 budget 字段，曾出现真实 blocking debt 43 但快照写 0；快照现在从
   canonical ledger 和 completion policy 重新计算 blocking/deferrable 读数。
+- claim lane cooldown 现在按 `class+target+method+parameter` 生效，模型换 obligation alias
+  不能反复提交同一缺证据 claim；R163 的 15/24 次 contract failure 属于该模式。
 
 R163 frozen state 反事实重建结果：16 findings、18 accepted verdicts、
 `accepted_verdict_without_finding=0`、finish preflight passed，canonical debt 46（blocking 43、

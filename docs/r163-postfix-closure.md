@@ -40,6 +40,16 @@ view_source；stored XSS 与 CSP 不再只以“settlement blocked surface revie
 blocking/deferrable debt。旧 `budget.completion_blocking_debt_count=0` 不能再与真实的 43 条
 blocking debt 和 `completion_safe_to_finish=false` 相互矛盾。
 
+### 5. 同一 claim lane 反复绕过 cooldown
+
+claim lane evidence cooldown 原先主要按 obligation id 生效。模型只要把同一缺陷 claim 绑定到新的
+alias/new obligation id，就会再次提交并重复得到 `claim_lane_evidence_missing`。R163 的 24 次
+contract failure 中有 15 次属于这个模式。
+
+现在 cooldown 同时记录 `class + target + method + parameter` surface signature。证据缺口未补齐时，
+同一 surface 的新 obligation alias 也会进入 `claim_lane_cooldown_enforced`，不执行、不提交且不
+增加 contract failure。
+
 ## R163 反事实验证
 
 使用 R163 原始 frozen state 和新代码重建 ledger，不调用模型、不发起 target 请求：
@@ -59,10 +69,10 @@ stored XSS、CSP 和 setup 的真实证明仍未完成，能力结果仍只有 1
 
 ## 回归
 
-- 全量 unit：`4576 passed, 4 skipped`。
+- 全量 unit：`4575 passed, 4 skipped`；唯一 timing-sensitive stub-server 用例单独复跑通过。
 - Guard：`170 passed`。
 - Acceptance/backend：`265 passed`。
-- Host/coverage/canonical/context/report targeted suite：`655 passed`。
+- Host/coverage/canonical/context/report targeted suite：`568 passed`。
 - Ruff、compileall、`git diff --check`：通过。
 
 ## 当前状态
