@@ -2400,6 +2400,8 @@ R163 暴露的四类确定性回退已在代码层关闭：
   proof lane 可关闭同 target/method 的 synthetic debt。R163 反事实 debt 从 `46/43` 降至
   `37/34`（total/blocking），但 XSS 等参数级 sink 不会因此被误关闭。剩余 blocking debt
   已逐项冻结在 `docs/r163-blocking-debt-classification.json`。
+- incompatible claim binding 第一次仍 fail closed；随后两回合按 obligation id cooldown，
+  换 alias/错误 target 的重交不会再次进入 contract repair。
 
 R163 frozen state 反事实重建结果：16 findings、18 accepted verdicts、
 `accepted_verdict_without_finding=0`、finish preflight passed，canonical debt 37（blocking 34、

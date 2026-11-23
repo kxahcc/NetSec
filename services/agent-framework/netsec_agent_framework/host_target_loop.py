@@ -16182,6 +16182,81 @@ def _claim_batch_in_terminal_submission_cooldown(
     return bool(resolved) and all(item in cooldown_ids for item in resolved)
 
 
+def _claim_batch_in_binding_cooldown(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> bool:
+    cooldown_ids = {
+        str(item).strip()
+        for item in state.budget.get("claim_binding_cooldown_obligation_ids") or ()
+        if str(item).strip()
+    }
+    cooldown_until = _non_negative_int(
+        state.budget.get("claim_binding_cooldown_until_turn")
+    )
+    if not cooldown_ids or state.turn_index >= cooldown_until:
+        return False
+    resolved: list[str] = []
+    for claim in turn.get("claim_submissions") or ():
+        if not isinstance(claim, Mapping):
+            continue
+        reference = str(
+            claim.get("obligation_id") or claim.get("obligation_ref") or ""
+        ).strip()
+        obligation_id = _resolve_obligation_reference(state, reference, claim)
+        if not obligation_id:
+            return False
+        resolved.append(obligation_id)
+    return bool(resolved) and all(item in cooldown_ids for item in resolved)
+
+
+def _recover_claim_binding_cooldown(
+    state: HostTargetLoopState,
+    turn: Mapping[str, Any],
+) -> tuple[HostTargetLoopState, str]:
+    update = state.model_copy(deep=True)
+    update.turn_index += 1
+    update.loop_condition = ""
+    update.pending_tool_calls = []
+    update.budget["claim_binding_cooldown_rejections"] = (
+        _non_negative_int(update.budget.get("claim_binding_cooldown_rejections")) + 1
+    )
+    update.memory.append(
+        {
+            "kind": "claim_binding_cooldown_enforced",
+            "obligation_ids": list(
+                update.budget.get("claim_binding_cooldown_obligation_ids") or ()
+            ),
+            "cooldown_until_turn": _non_negative_int(
+                update.budget.get("claim_binding_cooldown_until_turn")
+            ),
+            "turn_index": update.turn_index,
+        }
+    )
+    update.transcript.append(
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "kind": "claim_binding_cooldown",
+                    "instruction": (
+                        "The same obligation identity conflict is in cooldown. Do not "
+                        "resubmit it with an alias or a different unrelated target. Use "
+                        "the exact obligation target/method/parameter/class from state, "
+                        "or continue the target proof lane that can justify the claim."
+                    ),
+                    "decision_reason": _bounded_text(
+                        str(turn.get("reason") or ""), limit=240
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        }
+    )
+    return update, ""
+
+
 def _claim_lane_surface_signature(
     claim_class: Any,
     target: Any,
@@ -16240,6 +16315,8 @@ def validate_agent_decision_turn(
         "finish",
     }:
         raise ValueError(f"unknown Host Agent decision {decision!r}")
+    if decision == "submit_claims" and _claim_batch_in_binding_cooldown(state, turn):
+        return _recover_claim_binding_cooldown(state, turn)
     if (
         decision == "submit_claims"
         and bool(state.budget.get("semantic_duplicate_breaker_tripped"))
@@ -18118,6 +18195,25 @@ def validate_agent_decision_turn(
                         "reason": str(exc),
                     }
                 )
+                if requested_obligation_id:
+                    update.budget["claim_binding_cooldown_obligation_ids"] = list(
+                        dict.fromkeys(
+                            (
+                                *_string_values(
+                                    update.budget.get(
+                                        "claim_binding_cooldown_obligation_ids"
+                                    )
+                                ),
+                                requested_obligation_id,
+                            )
+                        )
+                    )
+                    update.budget["claim_binding_cooldown_until_turn"] = max(
+                        _non_negative_int(
+                            update.budget.get("claim_binding_cooldown_until_turn")
+                        ),
+                        update.turn_index + 2,
+                    )
                 _remember_deferred_claim(update, claim, reason=str(exc))
                 update.memory.append(
                     {

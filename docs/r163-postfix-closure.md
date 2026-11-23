@@ -90,6 +90,13 @@ R163 反事实 debt 从 `46/43` 降至 `37/34`（total/blocking）。
 `docs/r163-blocking-debt-classification.json`，当前全部属于需要目标交互才能关闭的 empirical
 proof/debt，不是已知 canonical reducer 假债。
 
+### 10. Incompatible claim binding cooldown
+
+第一次 obligation identity 冲突仍然 fail closed，并返回精确 expected/submitted identity。该
+obligation 随后进入两回合 binding cooldown；cooldown 内换 alias 或重复同一错误 target 不会再次
+消耗 contract repair，而是直接返回 `claim_binding_cooldown_enforced` 并要求使用精确 obligation
+identity或继续 proof lane。状态机实测结果：`submissions=0`、`condition=""`。
+
 ## R163 反事实验证
 
 使用 R163 原始 frozen state 和新代码重建 ledger，不调用模型、不发起 target 请求：
