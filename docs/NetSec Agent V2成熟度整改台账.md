@@ -2390,6 +2390,9 @@ R163 暴露的四类确定性回退已在代码层关闭：
 - bounded settlement re-entry 必须在 runtime 中显式授权并记录 reason；历史 R135/R163
   `settlement_reopened` 基线保持不变，不会被新审计追溯改写。重复成功动作只有带
   `observation_control.fresh_observation`/`reuse_policy=refresh` 时才视为显式刷新。
+- provider content 中仅缺少末尾 JSON 闭合括号时，可按括号栈恢复含 `decision` 的对象；
+  mid-string 截断和 reasoning prose 示例仍 fail closed。R163 的 non-JSON contract repair
+  因此有了确定性恢复路径。
 
 R163 frozen state 反事实重建结果：16 findings、18 accepted verdicts、
 `accepted_verdict_without_finding=0`、finish preflight passed，canonical debt 46（blocking 43、

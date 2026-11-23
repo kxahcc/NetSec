@@ -65,6 +65,14 @@ settlement 的 bounded re-entry 现在必须显式携带
 `fresh_observation=true`、`reuse_policy=refresh`。无关 mutation 仍不能授权刷新；这不是放宽
 duplicate 检测，而是把合法的状态后回读与盲目重复区分开。
 
+### 7. 截断 JSON decision 的受控恢复
+
+DeepSeek 兼容接口偶尔会在 content 中返回完整 decision/tool-call payload，但缺少末尾一个或数个
+闭合括号。现在仅在 content 以 JSON object 开头、能通过括号平衡恢复出 `decision` 字段时执行
+salvage；reasoning prose 中的示例 JSON 不会被提取，mid-string 截断也仍然 fail closed。
+
+对应回归：`test_host_target_worker.py` `68 passed`。
+
 ## R163 反事实验证
 
 使用 R163 原始 frozen state 和新代码重建 ledger，不调用模型、不发起 target 请求：

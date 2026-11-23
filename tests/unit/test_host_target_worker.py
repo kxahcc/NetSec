@@ -229,6 +229,27 @@ def test_reasoning_json_recovers_when_content_is_non_json_prose() -> None:
     assert decision["reason"] == "all obligations are terminal"
 
 
+def test_truncated_json_decision_recovers_when_only_outer_brace_is_missing() -> None:
+    result = SimpleNamespace(
+        raw={"choices": [{"finish_reason": "stop"}]},
+        message={
+            "content": (
+                '{"decision":"execute_tools","reason":"probe",'
+                '"tool_calls":[{"tool_id":"tool_search",'
+                '"arguments":{"query":"web"}}]'
+            ),
+            "reasoning_content": "",
+        },
+        tool_calls=(),
+        usage={},
+    )
+
+    decision = host_target_worker._decision_from_provider_result(result)
+
+    assert decision["decision"] == "execute_tools"
+    assert decision["tool_calls"][0]["tool_id"] == "tool_search"
+
+
 def test_reasoning_fallback_does_not_extract_json_from_thinking_prose() -> None:
     result = SimpleNamespace(
         raw={"choices": [{"finish_reason": "length"}]},

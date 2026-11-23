@@ -2235,6 +2235,58 @@ def _parse_exact_json_object(text: Any) -> dict[str, Any]:
     return dict(parsed) if isinstance(parsed, Mapping) else {}
 
 
+def _parse_truncated_decision_object(text: Any) -> dict[str, Any]:
+    """Salvage a decision object truncated only at its outer braces.
+
+    Some compatible providers stop after a complete decision/tool-call payload
+    but omit one or more closing object braces. Only content that starts with a
+    JSON object is considered, and the recovered object must contain a decision.
+    """
+
+    value = str(text or "").strip()
+    if value.startswith("```"):
+        lines = value.splitlines()[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        value = "\n".join(lines).strip()
+    start = value.find("{")
+    if start < 0:
+        return {}
+    prefix = value[start:].rstrip()
+    stack: list[str] = []
+    in_string = False
+    escaped = False
+    for char in prefix:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            stack.append(char)
+        elif char in "]}":
+            expected = "[" if char == "]" else "{"
+            if not stack or stack.pop() != expected:
+                return {}
+    if in_string:
+        return {}
+    if prefix.endswith(","):
+        prefix = prefix[:-1].rstrip()
+    candidate = prefix + "".join("}" if item == "{" else "]" for item in reversed(stack))
+    try:
+        parsed = json.loads(candidate)
+    except json.JSONDecodeError:
+        return {}
+    if isinstance(parsed, Mapping) and str(parsed.get("decision") or "").strip():
+        return dict(parsed)
+    return {}
+
+
 def _normalize_decision_claim_aliases(
     decision: Mapping[str, Any],
 ) -> dict[str, Any]:
@@ -2496,6 +2548,8 @@ def _decision_from_provider_result(result: Any) -> dict[str, Any]:
         if content_from_reasoning
         else _parse_json_value(str(content or ""))
     )
+    if not parsed and not content_from_reasoning:
+        parsed = _parse_truncated_decision_object(content)
     if not parsed and reasoning_content:
         # A compatible provider can emit a short non-JSON acknowledgement in
         # ``content`` while placing the actual decision object in
