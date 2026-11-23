@@ -22,6 +22,11 @@ function Fail($message) {
     exit 1
 }
 
+function Get-LabCookie($cookieContainer, [string]$name) {
+    $uri = [Uri]::new($LabBase)
+    return $cookieContainer.GetCookies($uri) | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+}
+
 $health = Invoke-RestMethod -UseBasicParsing "$base/health"
 if ($health.status -ne "ok") { Fail "control-plane health is not ok" }
 
@@ -96,20 +101,38 @@ $securityTokenMatch = [regex]::Match(
     'name=["'']user_token["''][^>]*value=["'']([^"'']+)["'']',
     [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
 )
-$securityCookie = $securitySession.Cookies.GetCookies($LabBase)["security"]
+$securityCookie = Get-LabCookie $securitySession.Cookies "security"
+$selectedSecurity = [regex]::Match(
+    $securityPage.Content,
+    'name=["'']security["''][\s\S]*?<option[^>]*value=["'']([^"'']+)["''][^>]*selected',
+    [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+)
 if (-not $securityTokenMatch.Success) {
     Fail "unable to parse the lab security.php user_token"
 }
-if (-not $securityCookie -or $securityCookie.Value -ne "low") {
+if (
+    (-not $securityCookie -or $securityCookie.Value -ne "low") -and
+    (-not $selectedSecurity.Success -or $selectedSecurity.Groups[1].Value -ne "low")
+) {
     Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$LabBase/security.php" `
         -TimeoutSec 15 -WebSession $securitySession -Body @{
             security = "low"
             seclev_submit = "Submit"
             user_token = [System.Net.WebUtility]::HtmlDecode($securityTokenMatch.Groups[1].Value)
         } | Out-Null
-    $securityCookie = $securitySession.Cookies.GetCookies($LabBase)["security"]
+    $securityCookie = Get-LabCookie $securitySession.Cookies "security"
+    $securityPage = Invoke-WebRequest -UseBasicParsing -Uri "$LabBase/security.php" `
+        -TimeoutSec 15 -WebSession $securitySession
+    $selectedSecurity = [regex]::Match(
+        $securityPage.Content,
+        'name=["'']security["''][\s\S]*?<option[^>]*value=["'']([^"'']+)["''][^>]*selected',
+        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+    )
 }
-if (-not $securityCookie -or $securityCookie.Value -ne "low") {
+if (
+    (-not $securityCookie -or $securityCookie.Value -ne "low") -and
+    (-not $selectedSecurity.Success -or $selectedSecurity.Groups[1].Value -ne "low")
+) {
     Fail "DVWA security level could not be pinned to low"
 }
 Write-Host "lab security level: low"
