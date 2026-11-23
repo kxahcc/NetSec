@@ -713,6 +713,31 @@ def register_engagement_host_routes(
             run_id,
             state.model_dump(mode="json"),
         )
+        # Freeze the complete canonical ledger on the terminal callback.  The
+        # final workboard event may omit finding/verdict/debt rows for size, and
+        # a failure can occur before the graph reaches its ``finish`` node.  A
+        # terminal reader must not have to infer which earlier verify event was
+        # the last complete projection.
+        terminal_ledger = build_canonical_domain_ledger(state)
+        terminal_snapshot = build_host_report_snapshot(state, terminal_ledger)
+        emit_control_plane_event(
+            active_store,
+            engagement_id,
+            event_type="host.report.snapshot_recorded",
+            actor="host_target_agent",
+            run_id=run_id,
+            mission_id=state.mission_id or record.mission_id,
+            conversation_id=record.conversation_id,
+            graph_run_id=record.graph_run_id,
+            payload={
+                "schema_version": "netsec.host_terminal_report_snapshot/1",
+                "host_run_id": run_id,
+                "turn_index": state.turn_index,
+                "terminal_status": state.terminal_status,
+                "completion_status": loop_status,
+                "report_snapshot": terminal_snapshot.model_dump(mode="json"),
+            },
+        )
         updated = active_host_scheduler.complete_host_run(
             engagement_id,
             run_id,

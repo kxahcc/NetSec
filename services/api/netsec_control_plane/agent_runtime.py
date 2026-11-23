@@ -2887,6 +2887,37 @@ def _lightweight_context_window() -> AgentRuntimeContextWindow:
     )
 
 
+def run_owned_tasks(
+    *,
+    engagement_id: str,
+    events: tuple[AgentEvent, ...],
+    host_run_id: str,
+) -> tuple[AgentRuntimeTask, ...]:
+    """Explicit tasks owned by one Host run, including terminal rows.
+
+    Terminal closure needs this broader view because a task can reach
+    ``failed`` while its lease is still active.  ``open_tasks_for_run`` is the
+    workboard reading (non-terminal work only); lease cleanup must use the full
+    ownership view or the final run can report zero active tasks and one active
+    lease.
+    """
+
+    if not host_run_id:
+        return ()
+    tasks = build_runtime_explicit_tasks(
+        engagement_id=engagement_id,
+        events=events,
+        current_phase="host_pentest",
+        context_window=_lightweight_context_window(),
+    )
+    return tuple(
+        task
+        for task in tasks
+        if str(getattr(task, "host_run_id", "") or "") == host_run_id
+        and not _task_is_projection_only(task)
+    )
+
+
 def open_tasks_for_run(
     *,
     engagement_id: str,
@@ -2911,20 +2942,14 @@ def open_tasks_for_run(
     and lets the caller classify.
     """
 
-    if not host_run_id:
-        return ()
-    tasks = build_runtime_explicit_tasks(
-        engagement_id=engagement_id,
-        events=events,
-        current_phase="host_pentest",
-        context_window=_lightweight_context_window(),
-    )
     return tuple(
         task
-        for task in tasks
-        if str(getattr(task, "host_run_id", "") or "") == host_run_id
-        and str(getattr(task, "status", "") or "") not in _TERMINAL_TASK_STATUSES
-        and not _task_is_projection_only(task)
+        for task in run_owned_tasks(
+            engagement_id=engagement_id,
+            events=events,
+            host_run_id=host_run_id,
+        )
+        if str(getattr(task, "status", "") or "") not in _TERMINAL_TASK_STATUSES
     )
 
 

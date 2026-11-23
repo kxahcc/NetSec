@@ -17,7 +17,7 @@ from netsec_v2_contracts import ContractViolation, HostRunRecord, HostRunStatus
 
 from .agent_runtime import (
     AgentRuntimeTaskReleaseRequest,
-    open_tasks_for_run,
+    run_owned_tasks,
     task_with_release,
 )
 from .store import ControlPlaneStore
@@ -493,38 +493,47 @@ class HostRunScheduler:
     ) -> tuple[str, ...]:
         """Close every task the run still owns (F66 invariant I-A)."""
 
-        open_tasks = open_tasks_for_run(
+        owned_tasks = run_owned_tasks(
             engagement_id=engagement_id,
             events=self.store.list_events(engagement_id),
             host_run_id=run_id,
         )
         closed: list[str] = []
-        for task in open_tasks:
-            emit_control_plane_event(self.store,
-                engagement_id,
-                event_type="agent_runtime.task_updated",
-                actor=actor,
-                run_id=run_id,
-                payload={
-                    "task_id": task.task_id,
-                    "update": {
-                        "status": "cancelled",
-                        "next_action": next_action,
-                        "metadata": {
-                            "terminal_closure": True,
-                            "terminal_closure_reason": reason,
-                            "terminal_closure_run_id": run_id,
-                            "terminal_closure_previous_status": task.status,
+        terminal_statuses = {"completed", "failed", "cancelled"}
+        for task in owned_tasks:
+            task_is_open = task.status not in terminal_statuses
+            has_active_lease = task.lease is not None and task.lease.status == "active"
+            if not task_is_open and not has_active_lease:
+                continue
+            if task_is_open:
+                emit_control_plane_event(self.store,
+                    engagement_id,
+                    event_type="agent_runtime.task_updated",
+                    actor=actor,
+                    run_id=run_id,
+                    payload={
+                        "task_id": task.task_id,
+                        "update": {
+                            "status": "cancelled",
+                            "next_action": next_action,
+                            "metadata": {
+                                "terminal_closure": True,
+                                "terminal_closure_reason": reason,
+                                "terminal_closure_run_id": run_id,
+                                "terminal_closure_previous_status": task.status,
+                            },
                         },
                     },
-                },
-            )
-            if task.lease is not None and task.lease.status == "active":
+                )
+            if has_active_lease:
+                assert task.lease is not None
                 released_task = task_with_release(
                     task,
                     AgentRuntimeTaskReleaseRequest(
                         lease_id=task.lease.lease_id,
-                        status="cancelled",
+                        # A terminal row keeps its outcome. Only live work is
+                        # cancelled by terminal closure.
+                        status="cancelled" if task_is_open else task.status,
                         actor_id=actor,
                         reason=reason,
                         metadata={
@@ -565,7 +574,8 @@ class HostRunScheduler:
                         },
                     },
                 )
-            closed.append(task.task_id)
+            if task_is_open or has_active_lease:
+                closed.append(task.task_id)
         return tuple(closed)
 
     def assert_accepts_new_tasks(self, engagement_id: str, host_run_id: str) -> HostRunRecord:

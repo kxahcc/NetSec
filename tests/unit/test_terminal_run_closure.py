@@ -35,6 +35,8 @@ from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneSt
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeTaskCreateRequest,
     AgentRuntimeTaskLeaseRequest,
+    _lightweight_context_window,
+    build_runtime_explicit_tasks,
     open_tasks_for_run,
     task_from_create_request,
     task_with_lease,
@@ -192,6 +194,86 @@ def test_terminal_closure_releases_an_active_task_lease() -> None:
     assert len(release_events) == 1
     assert release_events[0].payload["lease"]["status"] == "released"
     assert release_events[0].payload["metadata"]["terminal_closure"] is True
+
+
+def test_terminal_closure_releases_a_lease_left_on_an_already_failed_task() -> None:
+    """A failed task is terminal work, but its lease is still a live resource.
+
+    R161 finished the Host task as ``failed`` before the scheduler closed the
+    run.  ``open_tasks_for_run`` correctly excluded that terminal task, and the
+    release branch therefore never ran: the run reported zero active tasks and
+    one active lease.  Terminal closure must release leases on terminal rows
+    without resurrecting their status.
+    """
+
+    store, engagement_id, run_id = _running_store()
+    task = task_from_create_request(
+        engagement_id=engagement_id,
+        current_phase="host_pentest",
+        request=AgentRuntimeTaskCreateRequest(
+            agent_role="host_pentest",
+            status="ready",
+            title="failed run task with a live lease",
+            objective="Prove terminal closure releases a lease after task failure.",
+            worker_kind="host_pentest",
+            host_run_id=run_id,
+            actor_id="operator",
+        ),
+    )
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_created",
+        actor="operator",
+        payload={"task": task.model_dump(mode="json")},
+    )
+    leased = task_with_lease(
+        task,
+        AgentRuntimeTaskLeaseRequest(
+            worker_id="worker-host",
+            holder_id="worker-host",
+            actor_id="worker-host",
+        ),
+    )
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_leased",
+        actor="worker-host",
+        payload={
+            "task_id": task.task_id,
+            "lease": leased.lease.model_dump(mode="json") if leased.lease else None,
+        },
+    )
+    assert leased.lease is not None
+    store.persist_runtime_lease(engagement_id, task.task_id, leased.lease)
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_updated",
+        actor="worker-host",
+        payload={
+            "task_id": task.task_id,
+            "update": {"status": "failed", "next_action": "inspect_host_run_recovery"},
+        },
+    )
+
+    completed = HostRunScheduler(store, executor=_RunningExecutor()).complete_host_run(
+        engagement_id,
+        run_id,
+        actor="agent_runtime",
+        outcome=HostRunStatus.FAILED,
+    )
+
+    assert completed.status is HostRunStatus.FAILED
+    assert store.load_runtime_lease(engagement_id, task.task_id).status == "released"
+    tasks = build_runtime_explicit_tasks(
+        engagement_id=engagement_id,
+        events=store.list_events(engagement_id),
+        current_phase="host_pentest",
+        context_window=_lightweight_context_window(),
+    )
+    failed = next(row for row in tasks if row.task_id == task.task_id)
+    assert failed.status == "failed"
+    assert failed.lease is not None
+    assert failed.lease.status == "released"
 
 
 def test_a_terminal_host_run_rejects_new_tasks() -> None:

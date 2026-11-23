@@ -161,3 +161,65 @@ def test_nonterminal_verify_projection_keeps_the_canonical_finding_rows() -> Non
     assert readings["domain_findings"] == (finding,)
     assert readings["domain_verdicts"] == (verdict,)
     assert readings["domain_coverage_debt"] == (debt,)
+
+
+def test_latest_workboard_event_does_not_erase_the_last_report_projection() -> None:
+    """A later event with obligations is not always the last security projection.
+
+    Host completion/failure events carry the latest scalar ledger counts but do
+    not repeat the finding rows. Report generation must join the newest
+    workboard event to the newest compatible projection rather than treating a
+    missing projection on the final event as an empty ledger.
+    """
+
+    finding = {
+        "finding_id": "finding-r161",
+        "title": "Canonical finding retained across terminal bookkeeping",
+        "target": "http://target.test/item",
+        "claim_class": "sqli",
+        "evidence_refs": ["ev-r161"],
+    }
+    projected = {
+        "event_type": "host.evidence.judged",
+        "payload": {
+            "host_run_id": "host-r161",
+            "obligations": [{"id": "obligation-r161", "status": "accepted"}],
+            "domain_ledger": {"finding_count": 1, "verdict_count": 1},
+            "report_projection": {
+                "host_run_id": "host-r161",
+                "counts": {
+                    "finding_count": 1,
+                    "confirmed_finding_count": 1,
+                    "verdict_count": 1,
+                    "coverage_debt_count": 0,
+                },
+                "findings": [finding],
+                "verdicts": [],
+                "coverage_debt": [],
+            },
+        },
+    }
+    terminal_bookkeeping = {
+        "event_type": "host.agent_turn.completed",
+        "payload": {
+            "host_run_id": "host-r161",
+            "obligations": [{"id": "obligation-r161", "status": "not_attempted"}],
+            "domain_ledger": {
+                "finding_count": 1,
+                "verdict_count": 1,
+                "coverage_debt_count": 3,
+            },
+            "domain_findings": [],
+            "domain_verdicts": [],
+            "coverage_debt": [],
+        },
+    }
+
+    readings = _writer_coverage_readings(
+        ledger=None,
+        events=(projected, terminal_bookkeeping),
+    )
+
+    assert readings["domain_finding_count"] == 1
+    assert readings["domain_findings"] == (finding,)
+    assert readings["host_report_snapshot"]["host_run_id"] == "host-r161"

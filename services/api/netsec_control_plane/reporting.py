@@ -529,6 +529,46 @@ def _host_obligation_report_fields(
     return indexed
 
 
+def _latest_host_report_projection(
+    events: Sequence[Any],
+    *,
+    host_run_id: str = "",
+) -> dict[str, Any]:
+    """Return the newest complete security projection for the active Host run.
+
+    Workboard snapshots and report projections are emitted by different Host
+    events.  Final completion/failure events carry the latest obligation and
+    scalar ledger readings, while the last full finding/verdict/evidence
+    projection can be one or more events earlier.  Reading only the final
+    event's payload therefore turned a populated ledger into an empty report
+    collection -- R161 reported 18 canonical findings beside four web
+    candidates and an external oracle count of zero.
+    """
+
+    expected_run = str(host_run_id or "").strip()
+    for event in reversed(events):
+        payload = (
+            event.get("payload")
+            if isinstance(event, Mapping)
+            else getattr(event, "payload", None)
+        )
+        if not isinstance(payload, Mapping):
+            continue
+        candidate: Mapping[str, Any] | None = None
+        for key in ("report_snapshot", "report_projection"):
+            value = payload.get(key)
+            if isinstance(value, Mapping) and value:
+                candidate = value
+                break
+        if candidate is None:
+            continue
+        candidate_run = str(candidate.get("host_run_id") or "").strip()
+        if expected_run and candidate_run and candidate_run != expected_run:
+            continue
+        return dict(candidate)
+    return {}
+
+
 def _writer_coverage_readings(
     *,
     ledger: Any,
@@ -618,12 +658,16 @@ def _writer_coverage_readings(
             if isinstance(host_payload.get("domain_ledger"), Mapping)
             else {}
         )
-        report_snapshot = (
+        inline_report_snapshot = (
             host_payload.get("report_snapshot")
             if isinstance(host_payload.get("report_snapshot"), Mapping)
             else host_payload.get("report_projection")
             if isinstance(host_payload.get("report_projection"), Mapping)
             else {}
+        )
+        report_snapshot = inline_report_snapshot or _latest_host_report_projection(
+            events,
+            host_run_id=str(host_payload.get("host_run_id") or ""),
         )
         if report_snapshot:
             # The Host checkpoint froze the canonical ledger once.  Reports may
@@ -695,7 +739,11 @@ def _writer_coverage_readings(
                 for row in report_snapshot.get("verdicts") or ()
                 if isinstance(row, Mapping)
             )
-        if domain_ledger and not report_snapshot:
+        if domain_ledger and not inline_report_snapshot:
+            # The newest workboard event owns the scalar ledger readings even
+            # when the last complete finding projection predates it.  Keep the
+            # rows from the projection, but never roll counts back to the older
+            # snapshot.
             canonical_debt_count = int(
                 domain_ledger.get("coverage_debt_count") or 0
             )
@@ -746,21 +794,21 @@ def _writer_coverage_readings(
             readings["domain_coverage_debt_by_kind"] = dict(
                 domain_ledger.get("coverage_debt_by_kind") or {}
             )
-            readings["domain_coverage_debt"] = tuple(
-                dict(row)
-                for row in host_payload.get("coverage_debt") or ()
-                if isinstance(row, Mapping)
-            )
-            readings["domain_verdicts"] = tuple(
-                dict(row)
-                for row in host_payload.get("domain_verdicts") or ()
-                if isinstance(row, Mapping)
-            )
-            readings["domain_findings"] = tuple(
-                dict(row)
-                for row in host_payload.get("domain_findings") or ()
-                if isinstance(row, Mapping)
-            )
+            # High-frequency and terminal bookkeeping events intentionally
+            # omit these arrays.  Only replace the complete projection when the
+            # current event actually carries a collection; otherwise keep the
+            # last canonical rows selected above.
+            for key, reading_key in (
+                ("coverage_debt", "domain_coverage_debt"),
+                ("domain_verdicts", "domain_verdicts"),
+                ("domain_findings", "domain_findings"),
+            ):
+                if host_payload.get(key) or not report_snapshot:
+                    readings[reading_key] = tuple(
+                        dict(row)
+                        for row in host_payload.get(key) or ()
+                        if isinstance(row, Mapping)
+                    )
     if not readings.get("host_target_terminal_status"):
         # A failed persistent target loop does not emit host.session.finished:
         # the failure is terminalised on the runtime task and host-run record.

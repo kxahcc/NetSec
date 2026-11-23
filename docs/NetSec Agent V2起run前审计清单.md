@@ -657,3 +657,30 @@ high-watermark 和能力不退化门后，才可申请下一次唯一 clean acce
 - [x] exact package `5ac41c440` 已部署 Kali r161；strict verify 通过，同包相关 suite
   `629 passed`；服务 idle、固定 deepseek-flash 1M/900K，live probe=`ok`。
 - [ ] 跨目标场景验证仍需完成；当前仍为 NO-GO。
+
+### R161 acceptance 结果（失败，禁止补跑）
+
+- [x] 唯一一次 R161 clean acceptance run 已执行，engagement `eng_r161_dvwa_20261123`；
+  Host `failed`，scorecard `0.61 / FAIL`。
+- [x] scorecard、oracle、contract replay、Host trace、behavior trace 已冻结。
+- [x] canonical ledger 有 18 findings / 9 classes，evidence binding 100%，replay state
+  invariants PASS。
+- [x] finish preflight 的 unknown terminal evidence 已通过 fail-first 回归修复；未知/截断 ref
+  被移除并记录，不再阻断终态。
+- [x] report projection 现跨最新 workboard 事件保留最后完整 projection；terminal callback
+  冻结完整 canonical snapshot。R161 trace 离线反事实投影为 18 confirmed、0 duplicate、
+  core 5/6、extended 6/8。
+- [x] terminal closure 会释放已 `failed` task 上的 active lease，同时保留 `failed` 状态；
+  `active task=0 / active lease=1` 的终态组合已由回归阻断。
+- [ ] R161 本身仍缺 setup exposure、CSP 和 user-directory evidence，不能由修复补造。
+- [ ] `http_state_change_workflow` 22 calls / 6 success / 15 failed；21 contract failures；
+  8 duplicate successful actions；6 次 intruder all-payload matched。
+- [ ] endpoint coverage 66.1%、39 debt、11 discovered endpoints 未访问；prompt median
+  74,399、cache 88.13%（scorecard 88.43%）仍高于/低于成熟门。
+- [x] post-R161 targeted Host/report/runtime/oracle/scorecard/replay suite `681 passed`；
+  全量 unit `4561 passed, 4 skipped`、guard `170 passed`、acceptance `264 passed`，
+  Ruff/compile/frontend gates 通过。
+- [ ] post-R161 exact package、远端 Kali 同包回归和新的 live run 尚未执行。
+
+当前继续保持 **NO-GO for another live run**。完整归因见
+`docs/r161-after-action.md`。

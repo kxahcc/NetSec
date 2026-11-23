@@ -16105,6 +16105,33 @@ def test_terminalization_closes_the_source_hypothesis() -> None:
     assert state.hypotheses[0]["matched_terminal_obligation_id"] == "obligation:open"
 
 
+def test_terminalization_drops_unknown_evidence_refs_before_finish_preflight() -> None:
+    state = _state(
+        obligations={
+            "obligation:open": {
+                "id": "obligation:open",
+                "claim_class": "brute_force",
+                "target": "http://target.test/login.php",
+                "status": "testing",
+                "evidence_refs": ["ev-known", "ev-missing-truncated"],
+            }
+        },
+        evidence_refs=["ev-known"],
+        evidence_index={"ev-known": {"evidence_id": "ev-known"}},
+    )
+
+    terminalized = _terminalize_unresolved_obligations(
+        state,
+        reason="proof_budget_exhausted",
+    )
+
+    assert terminalized == ("obligation:open",)
+    obligation = state.obligations["obligation:open"]
+    assert obligation["status"] == "not_attempted"
+    assert obligation["evidence_refs"] == ["ev-known"]
+    assert obligation["dropped_unknown_evidence_refs"] == ["ev-missing-truncated"]
+
+
 def test_settlement_budget_is_partial_when_a_discovered_endpoint_was_not_visited() -> None:
     runner = HostTargetLoopRunner(
         model_turn=lambda _state: {"decision": "finish"},

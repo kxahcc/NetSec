@@ -2291,3 +2291,31 @@ uploads directory。仍缺失：SQLi、文件上传、stored XSS、CSRF、brute-
 strict verify 通过，同包相关 suite `629 passed`；服务绑定 `5ac41c440b86`、dirty=false、
 worker running、active workload 全 0，固定 `deepseek_official / deepseek-flash`、
 1M/900K，live provider probe=`ok`。未启动新的 live run。
+
+## R161 clean acceptance run（2026-11-23）
+
+Engagement `eng_r161_dvwa_20261123`，build `5ac41c440b86`。唯一一次 R161 验收 run 的 Host
+终态为 `failed`，scorecard `0.61 / FAIL`；没有补跑。canonical ledger 有 18 findings、9
+classes、evidence binding 100%，但持久化报告只发布了 4 条 Web 候选，外部 oracle 因而读到
+0，Host finish preflight 还因一个截断的未知 evidence ref 失败。
+
+三个确定性根因已关闭：
+
+- settlement 终止 obligation 时验证 evidence id/alias，丢弃未知截断引用并记录到
+  `dropped_unknown_evidence_refs`，不再把内部证据投影错误变成 finish failure；
+- report reader 将最新 workboard scalar 与同一 Host run 的最后完整 report projection
+  合并；terminal callback 额外冻结 `host.report.snapshot_recorded`，失败/预算终态也不会丢
+  finding/verdict/debt 行；
+- terminal closure 使用完整 run-owned task 视图，会释放已 `failed` task 上的 active
+  lease，且保留 `failed` 状态，消除 `active task=0 / active lease=1`。
+
+R161 frozen trace 的离线反事实重放现可把 18 条 canonical rows 全部投影为 confirmed，得到
+18 unique / 0 duplicate、core 5/6、extended 6/8、evidence binding 100%。原始 R161 oracle
+仍保持 0，不改写失败基线。R161 本身仍缺 setup exposure、CSP 和 user-directory，且存在 22
+次 state workflow 中 15 次失败、21 次 contract failure、8 个 duplicate successful action、
+39 条 debt、endpoint coverage 66.1% 等行为缺口。
+
+相关 targeted suite `681 passed`；全量 unit `4561 passed, 4 skipped`、guard `170 passed`、
+acceptance/backend `264 passed`，Ruff/compile/frontend typecheck/build/i18n/bundle gates 通过。
+exact package、远端 Kali 和新的 live run 均未在本轮 post-R161 修复后执行；当前 **NO-GO**。
+完整归因见 `docs/r161-after-action.md`。

@@ -4168,6 +4168,17 @@ def test_host_start_gate_activates_one_persistent_target_session(
         event.event_type == "host_run.evidence_synced"
         for event in store.list_events(engagement_id)
     )
+    terminal_snapshot_event = next(
+        event
+        for event in reversed(store.list_events(engagement_id))
+        if event.event_type == "host.report.snapshot_recorded"
+    )
+    assert terminal_snapshot_event.payload["host_run_id"] == run_id
+    assert terminal_snapshot_event.payload["completion_status"] == "finished"
+    assert (
+        terminal_snapshot_event.payload["report_snapshot"]["terminal_status"]
+        == "finished"
+    )
     first_sync_count = sum(
         1
         for event in store.list_events(engagement_id)

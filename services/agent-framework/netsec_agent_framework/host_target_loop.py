@@ -10817,6 +10817,13 @@ def _terminalize_unresolved_obligations(
         if str(state.obligations[obligation_id].get("status") or "pending")
         not in terminal
     )
+    known_refs = set(_string_values(getattr(state, "evidence_refs", ())))
+    known_refs.update(str(key) for key in getattr(state, "evidence_index", {}))
+    known_aliases = {
+        alias
+        for reference in known_refs
+        for alias in _evidence_reference_aliases(reference)
+    }
     for obligation_id in targets:
         row = state.obligations[obligation_id]
         prior_status = str(row.get("status") or "pending")
@@ -10837,6 +10844,17 @@ def _terminalize_unresolved_obligations(
             + (f" Previous detail: {prior_reason}" if prior_reason else "")
         )
         row["terminalized_by"] = "host_settlement"
+        valid_refs: list[str] = []
+        dropped_refs: list[str] = []
+        for reference in _string_values(row.get("evidence_refs")):
+            aliases = _evidence_reference_aliases(reference)
+            if aliases.intersection(known_aliases):
+                valid_refs.append(reference)
+            else:
+                dropped_refs.append(reference)
+        row["evidence_refs"] = list(dict.fromkeys(valid_refs))
+        if dropped_refs:
+            row["dropped_unknown_evidence_refs"] = list(dict.fromkeys(dropped_refs))
         _reconcile_terminal_hypothesis_status(
             state,
             row,
